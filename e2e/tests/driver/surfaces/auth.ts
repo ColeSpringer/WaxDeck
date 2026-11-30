@@ -177,10 +177,8 @@ export class Shell extends Surface {
   /// the browser menu's for one. Once it is at rest, since a rebuild can
   /// replace its node and leave it no box for a moment.
   async pointAt(target: Locator): Promise<void> {
-    await rectAtRest(target);
-    const box = await target.boundingBox();
-    expect(box, 'the target reports a box to point at').toBeTruthy();
-    await this.ctx.page.mouse.move(box!.x + Math.min(8, box!.width / 2), box!.y + box!.height / 2, {
+    const box = await rectAtRest(target);
+    await this.ctx.page.mouse.move(box.x + Math.min(8, box.width / 2), box.y + box.height / 2, {
       steps: 4,
     });
   }

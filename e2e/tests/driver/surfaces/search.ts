@@ -4,7 +4,7 @@ import { Locator, expect } from '@playwright/test';
 import { SemanticsIds, sem } from '../../semantics-ids';
 import { Surface } from '../context';
 import { T } from '../budgets';
-import { clickThrough, submitThrough, typeInto } from '../gestures';
+import { clickThrough, submitThrough, typeOnce } from '../gestures';
 
 export class Search extends Surface {
   /// The field itself. At sidebar width it lives in the chrome header
@@ -33,8 +33,7 @@ export class Search extends Surface {
 
   /// Type a query and wait for the group that should answer it.
   async run(query: string, expecting: string): Promise<void> {
-    const page = this.ctx.page;
-    await typeInto(page, this.field(), query);
+    await this.refine(query);
     await this.hit(expecting, 0).waitFor({ timeout: T.nav });
   }
 
@@ -42,13 +41,18 @@ export class Search extends Surface {
   /// which it does in place of the location it had once the query settles.
   async refine(query: string): Promise<void> {
     const page = this.ctx.page;
-    await typeInto(page, this.field(), query);
-    await expect
-      .poll(() => new URL(page.url()).searchParams.get('q'), {
-        timeout: T.nav,
-        message: `the address bar should carry ${query}`,
-      })
-      .toBe(query);
+    const field = this.field();
+    await field.waitFor({ timeout: T.nav });
+    // WebKit can retain typed text in the DOM even when Flutter misses
+    // the edit. The address bar follows Flutter's query.
+    const expected = query.trim();
+    await expect(async () => {
+      await typeOnce(page, field, query);
+      await page.waitForURL((url) => (url.searchParams.get('q') ?? '') === expected, {
+        timeout: T.step,
+        waitUntil: 'commit',
+      });
+    }).toPass({ timeout: T.action });
   }
 
   /// Narrow to one group. A chip that covers nothing says so rather than

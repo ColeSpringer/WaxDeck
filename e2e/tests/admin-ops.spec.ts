@@ -232,21 +232,12 @@ test.describe.serial('catalog check and repair', () => {
         message: 'the repair should run to done',
       })
       .toBe('done');
-    // The jobs listed above the tasks push them past the fold on a stack
-    // that has run a while, so a row the list has not drawn in view is
-    // wheeled down to.
+    // The task list can still show Queued when the detail API says done.
+    // Keep its fetch budget and follow the row as other jobs move it.
     const row = app.admin.control(SemanticsIds.taskRow(taskId));
-    const drawn = await row.waitFor({ state: 'visible', timeout: T.step }).then(
-      () => true,
-      () => false,
-    );
-    if (!drawn) await wheelIntoView(app.page, row);
-    // The row's words are the name of the group inside it; its Dismiss
-    // button is the only text.
     const words = row.getByRole('group').first();
-    await expect(words).toHaveAccessibleName(/Catalog repair/);
-    await expect(words).toHaveAccessibleName(/Done/, { timeout: T.fetch });
-    await expect(words, 'the check after the repair reads clean').toHaveAccessibleName(/consistent/);
+    const settled = row.getByRole('group', { name: /Catalog repair.*\bDone\b.*\bconsistent\b/ });
+    await wheelIntoView(app.page, words, { by: 300, settled, within: T.fetch });
     const audit = await app.api.get('/admin/audit', {
       query: { action: 'catalog.repair', limit: 20 },
     });

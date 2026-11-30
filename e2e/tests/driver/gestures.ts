@@ -361,12 +361,6 @@ export async function clickInView(
   }).toPass({ timeout: T.action });
 }
 
-// Bring something below the fold into existence.
-//
-// A flutter list is slivers: a row that is not laid out publishes no
-// semantics node at all, so there is nothing to scroll to and only a
-// wheel over the canvas moves the list. `over` places the cursor for a
-// scroll view that is not the one under the middle of the window.
 // Parks the cursor where a wheel should land: over the given scroller's
 // centre clamped into the window - a pane partly off-screen otherwise
 // parks it outside, where every wheel is a silent no-op - or the
@@ -379,34 +373,64 @@ async function aimWheel(
 ) {
   const box = over === undefined ? null : await over.boundingBox();
   const clamp = (v: number, edge: number) => Math.min(Math.max(v, 2), edge - 2);
-  await page.mouse.move(
-    box === null ? width / 2 : clamp(box.x + box.width / 2, width),
-    box === null ? height / 2 : clamp(box.y + box.height / 2, height),
-  );
+  const x = box === null ? width / 2 : clamp(box.x + box.width / 2, width);
+  const y = box === null ? height / 2 : clamp(box.y + box.height / 2, height);
+  await page.mouse.move(x, y);
+  return y;
 }
 
+// Wheel a Flutter list until the target enters the viewport. A row the
+// sliver has not laid out publishes no semantics node to scroll to.
+// Supply `settled` to wait for a particular state on the visible row.
 export async function wheelIntoView(
   page: Page,
   target: Locator,
-  options: { over?: Locator; by?: number } = {},
+  options: { over?: Locator; by?: number; settled?: Locator; within?: number } = {},
 ) {
-  const { over, by = 600 } = options;
+  const { over, by = 600, settled = target, within = T.nav } = options;
   const view = page.viewportSize();
   const width = view?.width ?? (await page.evaluate(() => window.innerWidth));
   const height = view?.height ?? (await page.evaluate(() => window.innerHeight));
-  await aimWheel(page, over, width, height);
+  const wheelY = await aimWheel(page, over, width, height);
+  const step = Math.abs(by);
+  const deadline = Date.now() + within;
+  let delta = by;
   await expect(async () => {
-    await page.mouse.wheel(0, by);
-    await expect(target).toBeVisible({ timeout: 1_000 });
-  }).toPass({ timeout: T.nav });
+    // Use the same intersection signal as toBeInViewport so ancestor
+    // clipping counts even when the box is inside the window.
+    const position = await target.evaluateAll(([node]) => {
+      if (node === undefined) return null;
+      return new Promise<{ inView: boolean; centerY: number } | null>((resolve) => {
+        const observer = new IntersectionObserver(([entry]) => {
+          observer.disconnect();
+          const { y, width, height } = entry.boundingClientRect;
+          resolve(
+            width > 0 && height > 0
+              ? { inView: entry.intersectionRatio > 0, centerY: y + height / 2 }
+              : null,
+          );
+        });
+        observer.observe(node);
+        requestAnimationFrame(() => {});
+      });
+    });
+    if (!position?.inView) {
+      // A refresh can move the row either way. Keep the observed
+      // direction if Flutter culls the row on the next frame.
+      if (position !== null) delta = position.centerY < wheelY ? -step : step;
+      if (Date.now() >= deadline) throw new Error('out of time to wheel');
+      await page.mouse.wheel(0, delta);
+    }
+    await expect(settled).toBeInViewport({ timeout: 1_000 });
+  }).toPass({ timeout: within });
 }
 
 // Wheel a canvas surface until a click aimed at `target` lands on it:
 // the rect at rest, fully inside the window, and its centre inside the
 // window's middle half - or the best position its scroll can offer.
 //
-// `wheelIntoView` answers "does it exist yet"; this answers "can a
-// click land on it". Two refusals hide behind a node that looks fine.
+// `wheelIntoView` can stop at a partially visible row. Two refusals
+// can still keep a click from landing on it.
 // A node below the fold still reports a box, and Playwright's own
 // scroll moves the semantics overlay while the canvas stays put -
 // which is how choosing a crossfade value opened the rewind row's menu
@@ -474,10 +498,7 @@ export async function wheelIntoReach(
       // above the target moves it after this gesture returns, and a
       // stall read mid-glide is a scroll that has not landed yet, not
       // one that is spent.
-      await rectAtRest(target);
-      const rested = await target.boundingBox();
-      expect(rested, 'the target still reports a box at rest').toBeTruthy();
-      box = rested!;
+      box = await rectAtRest(target);
       if (inBand(box) && inWindow(box)) return;
       if (same(box)) {
         expect(
@@ -534,20 +555,23 @@ export async function dragOnto(page: Page, handle: Locator, onto: Locator) {
   await page.mouse.up();
 }
 
-// Two matching reads, 120 ms apart, are a rect at rest. A forced click
+// Return the box from two matching reads, 120 ms apart. A forced click
 // dispatches at a rect read a frame earlier, so a surface that moves
 // its controls while they stand - a menu repositioned as it grows, a
 // wizard card rebuilt as the scan behind it advances - gets the press
 // wherever the control used to be. Reduced motion shortens the moving
 // window without closing it.
 export async function rectAtRest(target: Locator) {
+  let settled: Awaited<ReturnType<Locator['boundingBox']>>;
   await expect(async () => {
     const before = await target.boundingBox();
     await new Promise((resolve) => setTimeout(resolve, 120));
     const after = await target.boundingBox();
     expect(before).toBeTruthy();
     expect(after).toEqual(before);
+    settled = after;
   }).toPass({ timeout: 4_000 });
+  return settled!;
 }
 
 // Above the action tier because a menu may be re-opened from scratch
