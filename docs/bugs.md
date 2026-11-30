@@ -38,4 +38,4 @@ List of current bugs or correctness issues. Also an area for me to keep my rambl
 
 [11-27-26] Should change the order of sections in the lower half of the sidebar on the left. Listening stats should be at the bottom and App settings at the top at the very least. (this is just on web. might also need to be rearranged on mobile/desktop if they are also in this same order for their equivalent)
 
-[11-27-26] Scrolling is laggy on the edit metadata page. Look into this problem in general in case it also shows in other places.
+[11-27-26] Scrolling up and down quickly is laggy on the edit metadata page. Look into this problem in general in case it also shows in other places.
