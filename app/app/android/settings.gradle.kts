@@ -10,6 +10,17 @@ pluginManagement {
 
     includeBuild("$flutterSdkPath/packages/flutter_tools/gradle")
 
+    resolutionStrategy {
+        eachPlugin {
+            val version = requested.version
+            if (requested.id.id == "org.jetbrains.kotlin.android" && version != null) {
+                // The Kotlin Android marker only publishes a POM. Resolve the implementation
+                // directly to skip Gradle's probe for a marker JAR.
+                useModule("org.jetbrains.kotlin:kotlin-gradle-plugin:$version")
+            }
+        }
+    }
+
     repositories {
         google()
         mavenCentral()
