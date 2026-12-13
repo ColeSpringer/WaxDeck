@@ -962,17 +962,18 @@ func (b *Bridge) AddRoot(name, path string) {
 // streaming from the new root works now, or, while the engine is away or
 // a reload could not reach it, that the root is held until the engine
 // answers and the root is offered again; any error names what an
-// administrator still has to do.
+// administrator still has to do (an *UnmountedError: the root is kept).
 //
 // Either both sides end up knowing the root or neither does. A refused
 // reload restores the config file and drops the root back out of the
-// bridge, for two reasons: the sidecar opens every root at startup, so
-// a path it refused would turn its next restart into a boot failure,
-// and a rejected root left in the set would be re-sent with the next
+// bridge: a rejected root left in the set would be re-sent with the next
 // library and take that one down with it. The lock ChangeRoots holds
 // spans the add as well as the reload for the same reason: two library
 // creates whose reloads interleaved would each carry the other's root,
-// and one bad path would roll the other's good one back out.
+// and one refused name would roll the other's good one back out. A root
+// whose folder the engine could not open is no refusal: it stays, and the
+// error is an *UnmountedError saying streaming starts once the engine can
+// open the folder.
 func (b *Bridge) SyncRoot(ctx context.Context, name, path string) error {
 	return b.ChangeRoots(ctx, []Root{{Name: name, Path: path}}, nil)
 }
@@ -1025,11 +1026,10 @@ func (b *Bridge) RootsReloadSupported() bool {
 // synchronously inside the request, so a reload racing the rename would
 // reconcile the pre-edit config and report a success that changed
 // nothing; writeRootsConfig returns only once its fsync and rename have
-// landed. The sidecar opens each root with os.Root during reconcile, so
-// a path it cannot see fails here with a clear error instead of half
-// working -- and a refusal puts the file back as it was, because the
-// sidecar opens its roots at startup too and would refuse to boot from
-// the config it just rejected.
+// landed. A refusal (a name it will not take) fails here with a clear
+// error and puts the file back as it was. A path it cannot open is no
+// refusal: the engine keeps the root, answers streams on it busy, and
+// mounts it itself once the folder opens.
 func (b *Bridge) ReloadRoots(ctx context.Context) error {
 	if b.configPath == "" {
 		return fmt.Errorf("flow: no sidecar config file is configured (set --flow-config)")
@@ -1047,13 +1047,17 @@ func (b *Bridge) ReloadRoots(ctx context.Context) error {
 	// serializing them costs nothing.
 	b.reloadMu.Lock()
 	defer b.reloadMu.Unlock()
-	return b.reloadRootsLocked(ctx, nil)
+	_, err := b.reloadRootsLocked(ctx, nil)
+	return err
 }
 
 // reloadRootsLocked is ReloadRoots' body, called with reloadMu held so
 // ChangeRoots can hold the lock across its own change of the table too.
 // drop names roots the change let go, which the file loses as well.
-func (b *Bridge) reloadRootsLocked(ctx context.Context, drop []string) error {
+// It also returns the roots the engine answered unmounted: a path it could
+// not open or found empty is kept in the set and retried by the engine
+// itself, not refused.
+func (b *Bridge) reloadRootsLocked(ctx context.Context, drop []string) ([]string, error) {
 	// The reconcile does not inherit the caller's cancellation. SyncRoot runs
 	// on the request context, and the rollback below restores the config file
 	// on any error, cancellation included, so an administrator whose browser
@@ -1071,10 +1075,10 @@ func (b *Bridge) reloadRootsLocked(ctx context.Context, drop []string) error {
 	}
 	prev, perm, err := readRootsConfig(b.configPath)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := writeRootSet(b.configPath, prev, perm, b.snapshotRoots(), drop); err != nil {
-		return err
+		return nil, err
 	}
 	// ReloadRoots answers (nil, err) on any failure, so the delta is read
 	// only past this branch.
@@ -1088,7 +1092,7 @@ func (b *Bridge) reloadRootsLocked(ctx context.Context, drop []string) error {
 		}
 		// %w, not %s: the client decodes the daemon's error envelope into a
 		// waxerr code, and re-stringifying here would throw that away.
-		return fmt.Errorf("flow: reloading sidecar roots: %w", err)
+		return nil, fmt.Errorf("flow: reloading sidecar roots: %w", err)
 	}
 	// An engine reading another file reloads without the root just written
 	// and still answers 200; the root would never stream, so the sync fails
@@ -1098,11 +1102,12 @@ func (b *Bridge) reloadRootsLocked(ctx context.Context, drop []string) error {
 			b.log.Error("restoring the sidecar config after a mismatched reload",
 				"path", b.configPath, "err", rerr)
 		}
-		return fmt.Errorf("flow: the sidecar reloaded without root %q; it reads a different file than %s", missing, b.configPath)
+		return nil, fmt.Errorf("flow: the sidecar reloaded without root %q; it reads a different file than %s", missing, b.configPath)
 	}
 	b.log.Info("waxflow roots reloaded",
-		"added", delta.Added, "removed", delta.Removed, "changed", delta.Changed, "roots", delta.Roots)
-	return nil
+		"added", delta.Added, "removed", delta.Removed, "changed", delta.Changed, "roots", delta.Roots,
+		"unmounted", delta.Unmounted)
+	return delta.Unmounted, nil
 }
 
 // missingRoot is the first root the bridge expects the sidecar to serve

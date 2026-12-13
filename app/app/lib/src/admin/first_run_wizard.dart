@@ -65,7 +65,7 @@ final firstRunProgressProvider =
 
 /// Whether the guided first run is on, and which step it is showing.
 ///
-/// Only entry is derived - an administrator on a server with no
+/// Only entry is derived - an administrator on a server with no added
 /// libraries. Steps two and three are reached by continuing, because
 /// both require libraries to exist, so a gate wide enough to re-derive
 /// them would put the wizard back on every healthy idle server.
@@ -91,7 +91,10 @@ class FirstRunWizard extends Notifier<FirstRunStep?> {
     final libraries = ref.watch(librariesProvider);
     // Nothing is decided while the answer is unknown.
     if (!libraries.hasValue) return _last;
-    final roots = libraries.value ?? const <LibraryInfo>[];
+    // The podcast library is the server's own, there from first boot.
+    final roots = [
+      ...?libraries.value?.where((library) => library.media != 'podcast'),
+    ];
 
     // Never entered and nothing to guide: a server that already has a
     // library was not started here.

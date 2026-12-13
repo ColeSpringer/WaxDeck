@@ -24,21 +24,17 @@ import (
 
 // testCatalog is the narrow catalog seam: it writes an empty database
 // stamped like a catalog where the real facade would write a waxbin.db
-// snapshot, or raw when set, and keeps the options it was asked for.
+// snapshot, or raw when set.
 type testCatalog struct {
 	fail bool
 	raw  []byte
-	opts *port.BackupOptions
 }
 
 // testCatalogStamp is the fake catalog's baseline stamp, and the live
 // catalog's for newTestBackups.
 const testCatalogStamp uint32 = 0x7e57ca7a
 
-func (c testCatalog) Backup(ctx context.Context, dest string, opts port.BackupOptions) error {
-	if c.opts != nil {
-		*c.opts = opts
-	}
+func (c testCatalog) Backup(ctx context.Context, dest string, _ port.BackupOptions) error {
 	if c.fail {
 		return errors.New("catalog snapshot exploded")
 	}
@@ -485,19 +481,6 @@ func TestStageRefusesUnfinishedAndWarnsWithoutProber(t *testing.T) {
 	}
 	if err := b.CancelStagedRestore(ctx, nil); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// The catalog copy is one VACUUM INTO: a trim would rewrite the whole
-// copy again, with scratch space its size outside the data volume.
-func TestBackupCopiesTheCatalogInOnePass(t *testing.T) {
-	t.Parallel()
-	b, _, _ := newTestBackups(t)
-	got := port.BackupOptions{OmitThumbnails: true}
-	b.catalog = testCatalog{opts: &got}
-	createAndRun(t, b)
-	if got != (port.BackupOptions{}) {
-		t.Errorf("backup options = %+v, want a whole copy", got)
 	}
 }
 

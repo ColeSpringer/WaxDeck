@@ -72,6 +72,7 @@ class EnrichmentLastRun {
     this.tagsUnrepresented = 0,
     this.tagsSkipped = 0,
     this.tagsReadOnly = 0,
+    this.idsHeld = 0,
     this.stalled = const [],
     this.finishedAt,
   });
@@ -190,6 +191,12 @@ class EnrichmentLastRun {
   /// Files left unwritten because their library is read-only; a later pass
   /// writes them once the flag clears.
   final int tagsReadOnly;
+
+  /// Files an album's or release group's id waits on. The id goes on every
+  /// member file in one pass or none, so it waits while one cannot take it: a
+  /// read-only library, a file off disk, or a format the tag writer does not
+  /// write.
+  final int idsHeld;
 
   /// Phases that ended early because every source serving them failed three
   /// times in a row and sat out the pass. The lookups they owe are asked once

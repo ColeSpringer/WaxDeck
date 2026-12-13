@@ -87,8 +87,8 @@ class NspGap {
   /// `window_not_whole_days`, `rating_not_whole_star`, `duration_not_whole_ms`,
   /// `value_too_large`, `unsupported_sort_field`, `random_with_sorts`,
   /// `extra_sort_term`, `random_needs_limit`, `limit_mode`, `limit_seed`,
-  /// `limit_budget`, `entity_widens` and `entity_files`. A client that does not
-  /// know a code shows `reason`.
+  /// `limit_budget`, `entity_widens`, `entity_files` and `bad_comment`. A
+  /// client that does not know a code shows `reason`.
   final String code;
 
   /// The field this gap is about, where one is named.

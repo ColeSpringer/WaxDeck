@@ -1263,8 +1263,13 @@ void main() {
       ..organizePlanResult = const OrganizePlan(
         profile: 'default',
         totalActions: 0,
-        held: 2,
-        heldByCode: {'untagged': 1, 'collision': 1},
+        held: 4,
+        heldByCode: {
+          'untagged': 1,
+          'collision': 1,
+          'root-unreachable': 1,
+          'linked-folder': 1,
+        },
         holds: [
           OrganizeHold(
             itemPid: 'tr-2',
@@ -1279,6 +1284,20 @@ void main() {
             code: 'collision',
             reason: 'twin-a.flac takes Pair/Doubles/01 Twin.flac first',
           ),
+          OrganizeHold(
+            itemPid: 'tr-4',
+            from: 'away.flac',
+            to: 'Share/Away/01 Away.flac',
+            code: 'root-unreachable',
+            reason: 'library root /share cannot be reached',
+          ),
+          OrganizeHold(
+            itemPid: 'tr-5',
+            from: 'linked.flac',
+            to: 'Classical/Linked/01 Linked.flac',
+            code: 'linked-folder',
+            reason: 'destination folder is reached through a link',
+          ),
         ],
       );
     await _pump(tester, repo);
@@ -1288,11 +1307,11 @@ void main() {
     final holds = find.bySemanticsIdentifier(SemanticsIds.organizeHolds);
     expect(holds, findsOneWidget);
     expect(
-      find.descendant(of: holds, matching: find.text('2 moves held back')),
+      find.descendant(of: holds, matching: find.text('4 moves held back')),
       findsOneWidget,
     );
     expect(
-      find.text('2 files held back'),
+      find.text('4 files held back'),
       findsNothing,
       reason: 'the table counts them once',
     );
@@ -1324,6 +1343,22 @@ void main() {
       ),
       findsOneWidget,
     );
+    for (final (from, words) in [
+      ('away.flac', "The library's folder is out of reach"),
+      (
+        'linked.flac',
+        'Its folder is reached through a link, which scans do not follow',
+      ),
+    ]) {
+      expect(
+        find.descendant(
+          of: find.bySemanticsIdentifier(SemanticsIds.organizeHold(from)),
+          matching: find.text(words),
+        ),
+        findsOneWidget,
+        reason: from,
+      );
+    }
   });
 
   testWidgets(

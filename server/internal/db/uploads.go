@@ -291,27 +291,6 @@ func (d *DB) UploadOwnsItem(ctx context.Context, userID, itemPID string) (bool, 
 	return true, nil
 }
 
-// ReviewEntryIDsForItem lists the review entries of the upload sessions
-// that produced a catalog item.
-func (d *DB) ReviewEntryIDsForItem(ctx context.Context, itemPID string) ([]string, error) {
-	rows, err := d.r.QueryContext(ctx, `
-		SELECT DISTINCT review_entry_id FROM uploads
-		WHERE item_pid = ? AND review_entry_id != ''`, itemPID)
-	if err != nil {
-		return nil, fmt.Errorf("db: listing an item's review entries: %w", err)
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("db: listing an item's review entries: %w", err)
-		}
-		out = append(out, id)
-	}
-	return out, rows.Err()
-}
-
 // UploadedItemPIDs reports which of the given catalog items an upload
 // session produced. The discovery sweeper asks: a file that arrived
 // through the upload pipeline was already reviewed on its way in, and

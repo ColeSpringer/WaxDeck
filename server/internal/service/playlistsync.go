@@ -1621,7 +1621,7 @@ func (l *Playlists) syncSourcePlaylistCover(ctx context.Context, pl *model.Playl
 		l.log.Warn("storing source playlist cover", "playlist", pl.PID, "err", err)
 		return
 	}
-	pl.HasArt = true
+	pl.ArtHash = l.storedPlaylistArtHash(ctx, pl.PID)
 	if err := l.db.PutPlaylistCover(ctx, wdb.PlaylistCover{
 		PlaylistPID: string(pl.PID),
 		Origin:      wdb.CoverSource,

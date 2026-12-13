@@ -341,6 +341,30 @@ func (l *Podcasts) markShowPrivate(ctx context.Context, showPID string) {
 	}
 }
 
+// showCredentialed reports whether the show is fetched with a credential
+// or ever was: a login, an address carrying a secret, or the mark either
+// left when it landed on the show. Only such a show moves between its
+// followers' pairs; the privacy mark, which any follower can set, does not
+// count. A mark that could not be read counts as unset.
+func (l *Podcasts) showCredentialed(ctx context.Context, pod *model.Podcast) bool {
+	if pod.AuthUser != "" || addressCarriesSecret(pod.FeedURL) {
+		return true
+	}
+	mark, err := l.db.SyncStateGet(ctx, syncKeyShowCredentialed+string(pod.PID))
+	if err != nil {
+		l.log.Warn("reading whether a show is credentialed", "show", string(pod.PID), "err", err)
+	}
+	return mark != ""
+}
+
+// markShowCredentialed records that a login or an address carrying a
+// secret landed on the show.
+func (l *Podcasts) markShowCredentialed(ctx context.Context, showPID string) {
+	if err := l.db.SyncStateSet(ctx, syncKeyShowCredentialed+showPID, "1"); err != nil {
+		l.log.Warn("marking show credentialed", "show", showPID, "err", err)
+	}
+}
+
 // SubscribedEpisodeFilter names which episodes a cross-show listing
 // keeps.
 type SubscribedEpisodeFilter string

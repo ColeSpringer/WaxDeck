@@ -22,14 +22,26 @@ import (
 
 // Source is what the source says about one download.
 type Source struct {
-	URL         string // written as SOURCE_URL
-	ID          string // written as SOURCE_ID
-	Author      string // the uploader; the file's ARTIST
-	Title       string
-	Description string
-	// Music cleans the title and reads an Art Track description; a
-	// podcast episode or an audiobook keeps its title as delivered.
+	URL    string // written as SOURCE_URL
+	ID     string // written as SOURCE_ID
+	Author string // the uploader; the file's ARTIST
+	Title  string
+	// ArtTrack is what an Art Track's description states, nil for any
+	// other upload.
+	ArtTrack *ArtTrack
+	// Music cleans the title and takes ArtTrack; a podcast episode or an
+	// audiobook keeps its title as delivered.
 	Music bool
+}
+
+// ArtTrack is the label's own metadata for an Art Track upload: its whole
+// title, credited artists, album and release date (YYYY-MM-DD, "" when it
+// states none).
+type ArtTrack struct {
+	Title    string
+	Artists  []string
+	Album    string
+	Released string
 }
 
 // ErrPostCommit says the tags landed and a step after the write failed.
@@ -37,8 +49,8 @@ var ErrPostCommit = errors.New("source tags written; a step after the write fail
 
 // Stamp writes the provenance tags and, from src, ARTIST without YouTube's
 // " - Topic" suffix; for music also the title without upload notes and,
-// when the description is an Art Track's for this title, its title,
-// artists, album and release date (no date when it states none). The
+// for an Art Track, its title, artists, album and release date (no date
+// when it states none). The
 // "Artist - Track" split is never written. A tag already holding what it
 // would get is left alone.
 func Stamp(ctx context.Context, path string, src Source) error {
@@ -108,14 +120,9 @@ func clean(src Source) cleaned {
 		return c
 	}
 	c.title = sourcenoise.CleanUploadNotes(src.Title)
-	// A title or artist holding the description's own separator mis-splits
-	// its title line, so the description counts only when its title is
-	// this video's, as it stands or cleaned for writing or for a search.
-	// Then it is the label's own metadata and wins whole: its title, and
-	// its release date or none.
-	if at, ok := sourcenoise.ParseArtTrackDescription(src.Description); ok &&
-		(sourcenoise.SameTitle(at.Title, src.Title) || sourcenoise.SameTitle(at.Title, c.title) ||
-			sourcenoise.SameTitle(at.Title, sourcenoise.CleanDescriptiveTitle(src.Title))) {
+	// The label's own metadata wins whole: its title, and its release date
+	// or none.
+	if at := src.ArtTrack; at != nil && at.Title != "" && len(at.Artists) > 0 {
 		c.artists, c.title, c.album, c.date = at.Artists, at.Title, at.Album, at.Released
 		c.dropDate = at.Released == ""
 	}

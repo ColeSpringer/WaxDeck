@@ -18,16 +18,11 @@ import (
 
 // The acquired-import sites (the merge tool's result, an upload's
 // duplicate probe, and the review settle of an upload) know that a file
-// arrived, not how. They pass no SourceType for that reason (a download's
-// settle names the source it came through): upstream reads an empty
-// one as "no claim about the mechanism", writing manual only when it
-// first records a row and leaving a standing origin alone on a
-// re-record. Passing manual is a claim, and a claim overwrites the rss
-// or youtube origin a download had already recorded.
-//
-// The control half is the point of the test: the same import stamped
-// manual does flatten the origin, so this fails if a site ever puts the
-// field back.
+// arrived, not how, and pass no SourceType (a download's settle names
+// the source it came through). An import that relinks a standing item
+// fills its origin only from the same acquisition, so neither no claim
+// nor a manual one replaces the rss or youtube origin a download had
+// already recorded.
 func TestAcquiredImportKeepsAStandingOrigin(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -36,7 +31,7 @@ func TestAcquiredImportKeepsAStandingOrigin(t *testing.T) {
 		want  model.SourceType
 	}{
 		{name: "no claim", claim: "", want: model.SourceYouTube},
-		{name: "manual claim", claim: model.SourceManual, want: model.SourceManual},
+		{name: "manual claim", claim: model.SourceManual, want: model.SourceYouTube},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

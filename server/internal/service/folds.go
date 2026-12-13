@@ -54,7 +54,24 @@ func (l *Reads) ListEntityFolds(ctx context.Context, uc *UserCtx, cursor string,
 	if !uc.Admin {
 		return nil, "", &Error{Kind: KindForbidden, Msg: "administrators only"}
 	}
-	return foldsPage(ctx, l.lib.EntityFolds, l.placeAlbumFolds, cursor, limit)
+	return foldsPage(ctx, l.allEntityFolds, l.placeAlbumFolds, cursor, limit)
+}
+
+// allEntityFolds reads every fold of a type, draining the catalog's pages.
+func (l *Reads) allEntityFolds(ctx context.Context, et model.MergeEntity) ([]model.EntityFold, error) {
+	var all []model.EntityFold
+	after := ""
+	for {
+		p, err := l.lib.EntityFolds(ctx, et, after, 0)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, p.Folds...)
+		if !p.HasMore {
+			return all, nil
+		}
+		after = p.Next
+	}
 }
 
 // placer places a page's album folds by key; one it cannot place is absent.

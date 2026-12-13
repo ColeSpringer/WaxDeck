@@ -1,8 +1,8 @@
 // Package sourcenoise reads the noise video platforms add to titles and
 // uploader names: YouTube's " - Topic" channel suffix, "(Official Video)"
-// style upload notes, "Artist - Track" descriptive titles, version tails, and
-// the description YouTube generates for Art Track uploads. Words are matched
-// whole, never as substrings, so "(Prodigal)" is not a producer note.
+// style upload notes, "Artist - Track" descriptive titles and version tails.
+// Words are matched whole, never as substrings, so "(Prodigal)" is not a
+// producer note.
 package sourcenoise
 
 import (

@@ -347,12 +347,11 @@ func TestAnUploadWithItsOwnRecordingStartsItsOwnItem(t *testing.T) {
 }
 
 // A file is held only while the library has its audio on disk: once the
-// item's own file went missing, the upload that could restore it is not
-// thrown away when the import cannot place it, and its bytes wait for
-// another try.
-func TestAnUploadOfAMissingFilesAudioKeepsItsBytes(t *testing.T) {
+// item's own file went missing, another account's upload of that audio
+// brings the item back in its place, and grants its uploader nothing.
+func TestAnUploadOfAMissingFilesAudioRestoresItsItem(t *testing.T) {
 	t.Parallel()
-	h, _ := joinHarness(t)
+	h, bob := joinHarness(t)
 	paths, err := fixtures.Generate(t.TempDir(), fixtures.Spec{
 		Name: "lost", Codec: fixtures.CodecFLAC, Duration: 2 * time.Second,
 		Tags: map[string]string{"TITLE": "Lost Song", "ARTIST": "Lost Band", "ALBUM": "Lost Album"},
@@ -362,22 +361,30 @@ func TestAnUploadOfAMissingFilesAudioKeepsItsBytes(t *testing.T) {
 	}
 	first := uploadFile(t, h, h.token, paths[0], "music", "")
 	decideAs(t, h, h.token, *first.ReviewEntryId, map[string]any{"action": "as-is"})
-	files := h.itemFiles(t, h.token, h.itemTitled(t, h.token, "Lost Song").Pid)
+	pid := h.itemTitled(t, h.token, "Lost Song").Pid
+	files := h.itemFiles(t, h.token, pid)
 	if len(files) != 1 || files[0].Path == nil {
 		t.Fatalf("files = %+v, want the one imported", files)
 	}
-	if err := os.Remove(*files[0].Path); err != nil {
+	place := *files[0].Path
+	if err := os.Remove(place); err != nil {
 		t.Fatal(err)
 	}
 	h.rescanAndWait(t)
 
-	again := uploadFile(t, h, h.token, paths[0], "music", "")
-	resp := h.postJSON(t, "/api/v1/review/queue/"+*again.ReviewEntryId+"/decide", map[string]any{"action": "as-is"})
-	if refusal := decodeStatus[Error](t, resp, 409, "the decide"); refusal.Code != "conflict" || !strings.Contains(refusal.Message, "lost.flac") {
-		t.Fatalf("refusal = %+v, want the plan's conflict naming the file", refusal)
+	again := uploadFile(t, h, bob, paths[0], "music", "")
+	decideAs(t, h, bob, *again.ReviewEntryId, map[string]any{"action": "as-is"})
+	if _, err := os.Stat(place); err != nil {
+		t.Fatalf("the item's file is not back in its place: %v", err)
 	}
-	if u := decode[Upload](t, get(t, h.ts, "/api/v1/uploads/"+again.Id, h.token)); u.State != "staged" {
-		t.Fatalf("session = %+v, want it still staged", u)
+	if files := h.itemFiles(t, h.token, pid); len(files) != 1 || files[0].Path == nil || *files[0].Path != place {
+		t.Fatalf("files = %+v, want the item's own file back at %s", files, place)
+	}
+	if mayCurateAs(t, h, bob, pid) {
+		t.Fatalf("the uploader may edit %s, the item their upload brought back", pid)
+	}
+	if u := decode[Upload](t, get(t, h.ts, "/api/v1/uploads/"+again.Id, bob)); u.State != "imported" {
+		t.Fatalf("session = %+v, want it imported", u)
 	}
 }
 

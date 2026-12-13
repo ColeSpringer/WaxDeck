@@ -33,6 +33,12 @@ type Subscription struct {
 	// Reads fill it; AttachSubscription takes the address it writes as an
 	// argument instead.
 	FeedURL string
+	// FeedLogin is the account's own feed login as SetSubscriptionLogin
+	// stored it, sealed; nil when it gave none.
+	FeedLogin []byte
+	// FeedHolder says the show is fetched with this account's address and
+	// login.
+	FeedHolder bool
 }
 
 const subscriptionCols = `user_id, show_pid, folder, private, retention_keep,
@@ -41,20 +47,22 @@ const subscriptionCols = `user_id, show_pid, folder, private, retention_keep,
 	created_at_ns, updated_at_ns`
 
 // subscriptionReadCols is what a read of a subscription row selects.
-const subscriptionReadCols = subscriptionCols + `, feed_url`
+const subscriptionReadCols = subscriptionCols + `, feed_url, feed_login, feed_holder`
 
 func scanSubscription(row interface{ Scan(...any) error }) (Subscription, error) {
 	var s Subscription
-	var private, autoDownload int64
+	var private, autoDownload, holder int64
 	var trim, boost sql.NullInt64
 	var include, exclude sql.NullString
 	err := row.Scan(&s.UserID, &s.ShowPID, &s.Folder, &private, &s.RetentionKeep,
 		&autoDownload, &s.Speed, &trim, &boost, &s.SkipIntroSec,
-		&s.SkipOutroSec, &include, &exclude, &s.CreatedAtNS, &s.UpdatedAtNS, &s.FeedURL)
+		&s.SkipOutroSec, &include, &exclude, &s.CreatedAtNS, &s.UpdatedAtNS, &s.FeedURL,
+		&s.FeedLogin, &holder)
 	if err != nil {
 		return Subscription{}, err
 	}
 	s.Private = private != 0
+	s.FeedHolder = holder != 0
 	s.AutoDownload = autoDownload != 0
 	if trim.Valid {
 		v := trim.Int64 != 0
@@ -134,6 +142,56 @@ func (d *DB) UpdateSubscriptionSettings(ctx context.Context, s Subscription) (bo
 		return false, fmt.Errorf("db: updating subscription settings: %w", err)
 	}
 	return n > 0, nil
+}
+
+// SetSubscriptionLogin stores the account's own sealed login for a show it
+// follows; a show it does not follow is left alone.
+func (d *DB) SetSubscriptionLogin(ctx context.Context, userID, showPID string, sealed []byte) error {
+	if _, err := d.w.ExecContext(ctx, `
+		UPDATE podcast_subscriptions SET feed_login = ? WHERE user_id = ? AND show_pid = ?`,
+		sealed, userID, showPID); err != nil {
+		return fmt.Errorf("db: storing a subscription login: %w", err)
+	}
+	return nil
+}
+
+// SetFeedHolder makes the account the show's one holder and reports
+// whether it follows the show; for one that does not, the show is left
+// with no holder, since its pair is the one the show uses now.
+func (d *DB) SetFeedHolder(ctx context.Context, showPID, userID string) (bool, error) {
+	tx, err := d.w.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("db: setting a feed holder: %w", err)
+	}
+	defer tx.Rollback()
+	var follows int
+	if err := tx.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM podcast_subscriptions WHERE user_id = ? AND show_pid = ?`,
+		userID, showPID).Scan(&follows); err != nil {
+		return false, fmt.Errorf("db: setting a feed holder: %w", err)
+	}
+	if follows == 0 {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE podcast_subscriptions SET feed_holder = 0 WHERE show_pid = ? AND feed_holder = 1`, showPID); err != nil {
+			return false, fmt.Errorf("db: setting a feed holder: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return false, fmt.Errorf("db: setting a feed holder: %w", err)
+		}
+		return false, nil
+	}
+	for _, q := range []string{
+		`UPDATE podcast_subscriptions SET feed_holder = 0 WHERE show_pid = ? AND feed_holder = 1 AND user_id <> ?`,
+		`UPDATE podcast_subscriptions SET feed_holder = 1 WHERE show_pid = ? AND user_id = ?`,
+	} {
+		if _, err := tx.ExecContext(ctx, q, showPID, userID); err != nil {
+			return false, fmt.Errorf("db: setting a feed holder: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("db: setting a feed holder: %w", err)
+	}
+	return true, nil
 }
 
 // SubscriptionFor reads one (user, show) subscription; ErrNotFound when

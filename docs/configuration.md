@@ -206,7 +206,7 @@ below are wired; `WAXDECK_ENGINE=0` with an empty `WAXDECK_FLOW_URL` in
   is created at runtime, then asks the sidecar to reload, so the new
   root streams without a restart. While the sidecar is not answering, a
   removed root still leaves the file, and a new one waits for its
-  answer, since only a reload checks that the sidecar can open it.
+  answer and goes into the file once the reload takes it.
 
 ## Single sign-on
 

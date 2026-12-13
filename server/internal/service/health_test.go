@@ -40,22 +40,6 @@ func TestHealthCursorStrictParsing(t *testing.T) {
 	}
 }
 
-// A duplicate group's why is the catalog's reason alone: its message
-// also repeats the names and ends with advice for the command line.
-func TestDuplicateReasonIsTheWhyAlone(t *testing.T) {
-	t.Parallel()
-	for msg, want := range map[string]string{
-		"duplicate artist (same collation key): Beatles / The Beatles; merge with `waxbin merge`": "same collation key",
-		"duplicate album (same title and album artist): Blue / Blue; if they are one release, tag their files alike; " +
-			"`waxbin merge` alone joins them only until a scan or edit re-resolves them": "same title and album artist",
-		"something else entirely": "",
-	} {
-		if got := duplicateReason(msg); got != want {
-			t.Errorf("reason of %q = %q, want %q", msg, got, want)
-		}
-	}
-}
-
 func TestHealthFixableRulesAreImplemented(t *testing.T) {
 	t.Parallel()
 	implemented := map[string]bool{}

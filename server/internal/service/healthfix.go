@@ -480,7 +480,7 @@ func (l *Health) pathFixSoFar(ctx context.Context, t *wdb.ToolTask, pf *pathFixP
 // profile places it.
 func (l *Health) itemsInPlace(ctx context.Context, pids []string) (map[model.PID]bool, error) {
 	plan, err := l.lib.PlanOrganize(ctx, visibleItems().WhereValues("pid", query.OpIn, query.Values(pids)...).Build(),
-		waxbin.OrganizeOptions{})
+		waxbin.OrganizeOptions{SkipDiskCheck: true})
 	if err != nil {
 		return nil, classify(err)
 	}
@@ -725,6 +725,10 @@ func holdLabel(c organize.HoldCode, readOnly string) string {
 		return "missing tags"
 	case organize.HoldMissing:
 		return "file not on disk"
+	case organize.HoldRootUnreachable:
+		return "library folder out of reach"
+	case organize.HoldLinkedFolder:
+		return "folder reached through a link"
 	case organize.HoldVirtual:
 		return "part of a cue rip"
 	case organize.HoldBookHeld:
@@ -839,7 +843,7 @@ func (l *Health) recheckHealthRule(ctx context.Context, rule string, scope []str
 }
 
 // plannedMovesOf is readPlannedMoves for the named items alone, so a
-// re-check stats their files rather than the library's.
+// re-check reads their places rather than the library's.
 func (l *Health) plannedMovesOf(ctx context.Context, pids []string) (map[model.PID]bool, error) {
 	out := map[model.PID]bool{}
 	for i := 0; i < len(pids); i += healthFixPathChunk {
@@ -848,7 +852,7 @@ func (l *Health) plannedMovesOf(ctx context.Context, pids []string) (map[model.P
 			l.pathPlanHook(chunk)
 		}
 		plan, err := l.lib.PlanOrganize(ctx, visibleItems().WhereValues("pid", query.OpIn, query.Values(chunk)...).Build(),
-			waxbin.OrganizeOptions{})
+			waxbin.OrganizeOptions{SkipDiskCheck: true})
 		if err != nil {
 			return nil, classify(err)
 		}

@@ -720,21 +720,31 @@ func untaggedBesideStrayFixture(t *testing.T) (context.Context, *Library, *UserC
 	return ctx, svc, uc, scope
 }
 
-// A move the disk holds back is still a misplaced file: the rule keeps
-// flagging a track whose folder is out of reach, rather than reading the
-// plan's hold as the file being in place.
-func TestAHeldMoveIsStillAPathMismatch(t *testing.T) {
+// The rule plans from the catalog alone, so a misplaced file stays
+// flagged while its library's folder is out of reach (a share not
+// mounted) rather than reading as in place, whole library and re-check
+// alike.
+func TestAMisplacedFileUnderAnUnmountedRootIsStillAPathMismatch(t *testing.T) {
 	t.Parallel()
-	ctx, svc, _, path, pid := managedTrackFixture(t)
+	ctx, svc, _, _, pid := managedTrackFixture(t)
 	_, bare, _ := parseAPIPID(pid)
 	if moves, err := svc.Health.readPlannedMoves(ctx); err != nil || !moves[bare] {
 		t.Fatalf("moves = %v (%v), want the misplaced track", moves, err)
 	}
-	if err := os.Rename(path, path+".away"); err != nil {
+	libs, err := svc.lib.Libraries(ctx)
+	if err != nil || len(libs) != 1 {
+		t.Fatalf("libraries = %v (%v), want the one", libs, err)
+	}
+	root := libs[0].DisplayRoot
+	if err := os.Rename(root, root+".away"); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = os.Rename(root+".away", root) })
 	if moves, err := svc.Health.readPlannedMoves(ctx); err != nil || !moves[bare] {
-		t.Fatalf("moves = %v (%v), want the track flagged while its file is out of reach", moves, err)
+		t.Fatalf("moves = %v (%v), want the track flagged while its library is out of reach", moves, err)
+	}
+	if moves, err := svc.Health.plannedMovesOf(ctx, []string{string(bare)}); err != nil || !moves[bare] {
+		t.Fatalf("re-check moves = %v (%v), want the track flagged while its library is out of reach", moves, err)
 	}
 }
 
@@ -959,6 +969,22 @@ func TestNarrowedPassesKeepTheirIdentityPhases(t *testing.T) {
 	} {
 		if got := itemPassPhases(c.wants, c.running); !slices.Equal(got, c.want) || (got == nil) != (c.want == nil) {
 			t.Errorf("itemPassPhases(%v) = %v, want %v", c.wants, got, c.want)
+		}
+	}
+}
+
+// A path fix's news words each hold code a person can meet, a folder
+// reached through a link included, not "held back".
+func TestHoldLabelNamesTheCodesAFixMeets(t *testing.T) {
+	t.Parallel()
+	for code, want := range map[organize.HoldCode]string{
+		organize.HoldRootUnreachable:      "library folder out of reach",
+		organize.HoldLinkedFolder:         "folder reached through a link",
+		organize.HoldMissing:              "file not on disk",
+		organize.HoldCode("no-such-code"): "held back",
+	} {
+		if got := holdLabel(code, "read-only server"); got != want {
+			t.Errorf("holdLabel(%q) = %q, want %q", code, got, want)
 		}
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/colespringer/waxbin"
+	"github.com/colespringer/waxbin/inbox"
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxdeck/fixtures"
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
@@ -339,21 +340,29 @@ func TestAHolderInAnotherLibraryDoesNotHoldAFile(t *testing.T) {
 	stagedStill(t, ctx, svc, up.ID)
 }
 
-// Only a refusal for a taken place can mean the library already has a
-// file where it would go; a file with no place, or one a failed check
-// stopped, is refused whatever the library holds.
+// Only a place a cataloged file takes can mean the library already has
+// a file where it would go; a file with no place, one a failed check
+// stopped, or a place an uncataloged file takes is refused whatever the
+// library holds.
 func TestOnlyATakenPlaceCanHoldAFile(t *testing.T) {
-	for reason, want := range map[string]bool{
-		"destination already exists in the library":       true,
-		"destination case-collides with a cataloged file": true,
-		"no destination: unsafe path segment":             false,
-		"dedup check failed: database is locked":          false,
-		"collision check failed: database is locked":      false,
-		"held with its book, whose part 2 will not land":  false,
-		"unreadable: meta.Read: bad frame":                false,
+	cataloged := &inbox.Occupant{Path: "/lib/a.flac", FilePID: "01JZX5N8QW3F4V9T2B7KDFILE00", ItemPID: "01JZX5N8QW3F4V9T2B7KDITEM00"}
+	for _, c := range []struct {
+		code     inbox.HoldCode
+		occupant *inbox.Occupant
+		want     bool
+	}{
+		{inbox.HoldExists, cataloged, true},
+		{inbox.HoldOccupiedCase, cataloged, true},
+		{inbox.HoldExists, &inbox.Occupant{Path: "/lib/a.flac"}, false},
+		{inbox.HoldNoDestination, nil, false},
+		{inbox.HoldDedupFailed, nil, false},
+		{inbox.HoldCollisionCheck, &inbox.Occupant{Path: "/lib/a.flac"}, false},
+		{inbox.HoldBook, &inbox.Occupant{StagedSrc: "/staging/2.flac"}, false},
+		{inbox.HoldUnreadable, nil, false},
 	} {
-		if got := placeTaken(reason); got != want {
-			t.Errorf("placeTaken(%q) = %v, want %v", reason, got, want)
+		a := &inbox.Action{Outcome: inbox.OutcomeQuarantine, Code: c.code, Occupant: c.occupant}
+		if got := takenPlace(a) != nil; got != c.want {
+			t.Errorf("takenPlace(%s, %+v) = %v, want %v", c.code, c.occupant, got, c.want)
 		}
 	}
 }
@@ -1001,12 +1010,13 @@ func TestMusicFromSideFoldersKeepsFolderOrder(t *testing.T) {
 	}
 }
 
-// Disc and track numbers that carry their totals ("3/12") order by the
-// number before the total under either grouping.
+// Disc and track numbers that carry their totals ("3/12", "3 of 12") order
+// by the number before the total under either grouping.
 func TestNumbersWithTotalsOrderByTheNumber(t *testing.T) {
 	files := []struct{ name, disc, track string }{
 		{"a", "1/2", "2/12"},
 		{"b", "1/2", "1/12"},
+		{"d", "2 of 2", "2 of 12"},
 		{"c", "2/2", "1/12"},
 	}
 	for _, grouping := range []string{groupingAlbum, groupingAuto} {
@@ -1027,7 +1037,7 @@ func TestNumbersWithTotalsOrderByTheNumber(t *testing.T) {
 			if err != nil || len(done.ReviewEntryIDs) != 1 {
 				t.Fatalf("batch = %v (%v), want one entry", done.ReviewEntryIDs, err)
 			}
-			if got, want := unitOrder(t, ctx, svc, done.ReviewEntryIDs[0]), "b,a,c"; got != want {
+			if got, want := unitOrder(t, ctx, svc, done.ReviewEntryIDs[0]), "b,a,c,d"; got != want {
 				t.Errorf("order = %s, want %s", got, want)
 			}
 		})

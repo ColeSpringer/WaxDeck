@@ -654,8 +654,9 @@ components:
             (entities with no items deleted), `orphansPending` (those
             its last orphans step noted for the next repair),
             `artSourcesReclaimed`, `thumbnailsReclaimed`,
-            `tagProvenanceReclaimed`, `strandedTagRowsReclaimed` and
-            `searchRowsRebuilt` (entries written or dropped); `runs`,
+            `tagProvenanceReclaimed`, `strandedTagRowsReclaimed`,
+            `strandedAssignmentsReclaimed` and `searchRowsRebuilt`
+            (entries written or dropped); `runs`,
             what each run of the task did: the steps it finished, in
             order, with `error` saying why a run stopped short and
             `handedOff` marking one a catalog hand-off cut short; and

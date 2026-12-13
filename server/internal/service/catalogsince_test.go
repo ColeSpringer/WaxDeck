@@ -36,8 +36,8 @@ func changesSince(t *testing.T, svc *Library, userID, cursor string) (pids []str
 }
 
 // A client that subscribes behind a change is told its name, by the
-// rules a live frame names it by: a track's cover names the track and
-// its album, an album's names the album and its tracks. One at the head
+// rules a live frame names it by: a track's cover names the track, its
+// album and the album's tracks, an album's names the album and its tracks. One at the head
 // is told nothing, and the cursor each answer hands on is at the head.
 func TestASubscribeBehindAChangeIsToldItsName(t *testing.T) {
 	t.Parallel()
@@ -61,8 +61,8 @@ func TestASubscribeBehindAChangeIsToldItsName(t *testing.T) {
 		t.Fatal(err)
 	}
 	pids, unnamed, after := changesSince(t, svc, uc.ID, before)
-	if unnamed || !slices.Equal(pids, sortedPIDs(album, track)) {
-		t.Fatalf("behind a track's cover: %v (unnamed %v), want the track %s and its album %s", pids, unnamed, track, album)
+	if want := albumWithTracks(t, ctx, svc, view.AlbumPID); unnamed || !slices.Equal(pids, want) {
+		t.Fatalf("behind a track's cover: %v (unnamed %v), want the track %s, its album %s and the album's tracks %v", pids, unnamed, track, album, want)
 	}
 	if pids, unnamed, _ := changesSince(t, svc, uc.ID, after); unnamed || len(pids) != 0 {
 		t.Fatalf("presenting the cursor that answer handed on: %v (unnamed %v), want nothing", pids, unnamed)
@@ -190,7 +190,7 @@ func TestARestrictedAccountBehindAChangeIsToldWhatItSees(t *testing.T) {
 	if err != nil || view.AlbumPID == "" {
 		t.Fatalf("the fixture track has no album: %+v (%v)", view, err)
 	}
-	behind := sortedPIDs(track, apiPID(PrefixAlbum, view.AlbumPID))
+	behind := albumWithTracks(t, ctx, svc, view.AlbumPID)
 
 	before := catalogCursorNow(t, ctx, svc, reader)
 	if pids, unnamed, _ := changesSince(t, svc, reader.ID, before); unnamed || len(pids) != 0 {
@@ -201,7 +201,7 @@ func TestARestrictedAccountBehindAChangeIsToldWhatItSees(t *testing.T) {
 	}
 	pids, unnamed, _ := changesSince(t, svc, reader.ID, before)
 	if unnamed || !slices.Equal(pids, behind) {
-		t.Fatalf("behind a change: %v (unnamed %v), want the track and its album %v", pids, unnamed, behind)
+		t.Fatalf("behind a change: %v (unnamed %v), want the album and its tracks %v", pids, unnamed, behind)
 	}
 	if _, named, unnamed := svc.CatalogFrameFor(reader.ID, "", pids); unnamed || len(named) != 0 {
 		t.Fatalf("the reader's frame: %v (unnamed %v), want nothing named", named, unnamed)

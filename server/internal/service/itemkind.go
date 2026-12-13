@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -140,7 +141,7 @@ func kindTally(raw string) *KindTallyDTO {
 	for _, p := range r.Converted {
 		out.Converted = append(out.Converted, string(p))
 	}
-	for _, p := range r.Created {
+	for _, p := range slices.Sorted(maps.Keys(r.Created)) {
 		out.Created = append(out.Created, string(p))
 	}
 	if len(r.Absorbed) > 0 {
@@ -265,7 +266,7 @@ func (l *Reads) followKindChange(ctx context.Context, j *model.Job) error {
 	albums := map[model.PID]model.PID{}
 	// An item gone since has nothing to move; a catalog that could not
 	// answer fails the follow-up, which keeps it for a repeat.
-	pids := slices.Concat(r.Converted, r.Created)
+	pids := slices.Concat(r.Converted, slices.Sorted(maps.Keys(r.Created)))
 	for _, to := range r.Absorbed {
 		pids = append(pids, to)
 	}
@@ -294,7 +295,7 @@ func (l *Reads) followKindChange(ctx context.Context, j *model.Job) error {
 			split = append(split, p)
 		}
 	}
-	for _, c := range r.Created {
+	for c := range r.Created {
 		it := items[c]
 		if it == nil {
 			continue
@@ -317,7 +318,7 @@ func (l *Reads) followKindChange(ctx context.Context, j *model.Job) error {
 		if err != nil {
 			readErr = cmp.Or(readErr, err)
 		} else if starter != "" && !l.userIsAdmin(ctx, starter) {
-			for _, c := range r.Created {
+			for c := range r.Created {
 				if _, ok := moves.Created[string(c)]; !ok {
 					moves.Grants[string(c)] = starter
 				}

@@ -20,7 +20,7 @@ func TestEnrichmentLastRunNamesEveryCounter(t *testing.T) {
 		if f := dv.Field(i); f.Kind() == reflect.Int {
 			f.SetInt(int64(i + 1))
 			name := dv.Type().Field(i).Name
-			want[strings.ToLower(name[:1])+name[1:]] = float64(i + 1)
+			want[lowerCamel(name)] = float64(i + 1)
 		}
 	}
 	dto.Stalled = []string{"lyrics"}
@@ -43,4 +43,17 @@ func TestEnrichmentLastRunNamesEveryCounter(t *testing.T) {
 			t.Errorf("%s = %v, want %v", key, got[key], n)
 		}
 	}
+}
+
+// lowerCamel is a Go field name's JSON spelling: its leading initialism
+// lowered whole, a plural's s with it (IDsHeld is idsHeld).
+func lowerCamel(name string) string {
+	n := 1
+	for n < len(name) && name[n] >= 'A' && name[n] <= 'Z' {
+		n++
+	}
+	if n > 1 && n < len(name) && name[n] != 's' {
+		n--
+	}
+	return strings.ToLower(name[:n]) + name[n:]
 }

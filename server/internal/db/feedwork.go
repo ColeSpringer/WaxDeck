@@ -13,12 +13,14 @@ import (
 // FeedState is the refresh scheduler's per-feed accounting. The catalog
 // keeps validators (ETag, Last-Modified) but no failure state; this row
 // is what auto-disable reads. LastError says why the last try failed and
-// never names the feed's address, which can be its own credential.
+// never names the feed's address, which can be its own credential;
+// LastReason is that failure's reason code.
 type FeedState struct {
 	ShowPID             string
 	ConsecutiveFailures int
 	Disabled            bool
 	LastError           string
+	LastReason          string
 	LastAttemptNS       int64
 	LastSyncedNS        int64
 }
@@ -29,9 +31,9 @@ func (d *DB) FeedStateFor(ctx context.Context, showPID string) (FeedState, error
 	var st FeedState
 	var disabled int64
 	err := d.r.QueryRowContext(ctx, `
-		SELECT show_pid, consecutive_failures, disabled, last_error, last_attempt_ns, last_synced_ns
+		SELECT show_pid, consecutive_failures, disabled, last_error, last_reason, last_attempt_ns, last_synced_ns
 		FROM feed_state WHERE show_pid = ?`, showPID).
-		Scan(&st.ShowPID, &st.ConsecutiveFailures, &disabled, &st.LastError, &st.LastAttemptNS, &st.LastSyncedNS)
+		Scan(&st.ShowPID, &st.ConsecutiveFailures, &disabled, &st.LastError, &st.LastReason, &st.LastAttemptNS, &st.LastSyncedNS)
 	if errors.Is(err, sql.ErrNoRows) {
 		return FeedState{ShowPID: showPID}, nil
 	}
@@ -53,6 +55,7 @@ func (d *DB) RecordFeedSuccess(ctx context.Context, showPID string, ns int64) er
 			consecutive_failures = 0,
 			disabled = 0,
 			last_error = '',
+			last_reason = '',
 			last_attempt_ns = excluded.last_attempt_ns,
 			last_synced_ns = excluded.last_synced_ns`,
 		showPID, ns, ns)
@@ -63,17 +66,19 @@ func (d *DB) RecordFeedSuccess(ctx context.Context, showPID string, ns int64) er
 }
 
 // RecordFeedFailure bumps the failure counter and disables the feed
-// once it reaches disableAfter. Returns the updated state.
-func (d *DB) RecordFeedFailure(ctx context.Context, showPID, msg string, ns int64, disableAfter int) (FeedState, error) {
+// once it reaches disableAfter, keeping the failure's reason code and
+// sentence. Returns the updated state.
+func (d *DB) RecordFeedFailure(ctx context.Context, showPID, reason, msg string, ns int64, disableAfter int) (FeedState, error) {
 	_, err := d.w.ExecContext(ctx, `
-		INSERT INTO feed_state (show_pid, consecutive_failures, disabled, last_error, last_attempt_ns, last_synced_ns)
-		VALUES (?, 1, CASE WHEN 1 >= ? THEN 1 ELSE 0 END, ?, ?, 0)
+		INSERT INTO feed_state (show_pid, consecutive_failures, disabled, last_error, last_reason, last_attempt_ns, last_synced_ns)
+		VALUES (?, 1, CASE WHEN 1 >= ? THEN 1 ELSE 0 END, ?, ?, ?, 0)
 		ON CONFLICT (show_pid) DO UPDATE SET
 			consecutive_failures = feed_state.consecutive_failures + 1,
 			disabled = CASE WHEN feed_state.consecutive_failures + 1 >= ? THEN 1 ELSE feed_state.disabled END,
 			last_error = excluded.last_error,
+			last_reason = excluded.last_reason,
 			last_attempt_ns = excluded.last_attempt_ns`,
-		showPID, disableAfter, msg, ns, disableAfter)
+		showPID, disableAfter, msg, reason, ns, disableAfter)
 	if err != nil {
 		return FeedState{}, fmt.Errorf("db: recording feed failure: %w", err)
 	}
@@ -110,9 +115,9 @@ func (d *DB) feedStateWrite(ctx context.Context, showPID string) (FeedState, err
 	var st FeedState
 	var disabled int64
 	err := d.w.QueryRowContext(ctx, `
-		SELECT show_pid, consecutive_failures, disabled, last_error, last_attempt_ns, last_synced_ns
+		SELECT show_pid, consecutive_failures, disabled, last_error, last_reason, last_attempt_ns, last_synced_ns
 		FROM feed_state WHERE show_pid = ?`, showPID).
-		Scan(&st.ShowPID, &st.ConsecutiveFailures, &disabled, &st.LastError, &st.LastAttemptNS, &st.LastSyncedNS)
+		Scan(&st.ShowPID, &st.ConsecutiveFailures, &disabled, &st.LastError, &st.LastReason, &st.LastAttemptNS, &st.LastSyncedNS)
 	if err != nil {
 		return FeedState{}, fmt.Errorf("db: reading feed state: %w", err)
 	}

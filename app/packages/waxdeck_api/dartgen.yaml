@@ -125,6 +125,7 @@ models:
       tagsUnrepresented: {default: 0}
       tagsSkipped: {default: 0}
       tagsReadOnly: {default: 0}
+      idsHeld: {default: 0}
       stalled: {default: [], unknownAs: drop}
   EnrichmentProvider:
     fields:

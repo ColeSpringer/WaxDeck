@@ -221,8 +221,8 @@ the other kind keeps that order. Folders compare level by level, each
 name naturally: a run of digits by its number, the text between as
 text, so `Part 2` comes before `Part 10`, `Vol 1 Part 2` before `Vol 1
 Part 10`, `Part 2/CD10` before `Part 10/CD1`, and `Side A` before
-`Side B`. A disc or track number written with its total (`3/12`)
-orders by the number before it. Files that came with no folder, such
+`Side B`. A disc or track number written with its total (`3/12` or
+`3 of 12`) orders by the number before it. Files that came with no folder, such
 as a music acquisition's downloads, go by disc and track number; an
 audiobook acquired from a list keeps the list's order. A book's parts
 often name only their chapters, or albums of their own, so a book in

@@ -28,9 +28,7 @@ func bulkTracks(prefix string, from, n int) []fixtures.Spec {
 	return specs
 }
 
-// sameArtistTracks are bulkTracks all by one artist in one genre. A
-// scanned track recounts the artist and genre it joins, so scanning
-// these is quadratic in n: use them only where the sharing is the point.
+// sameArtistTracks are bulkTracks all by one artist in one genre.
 func sameArtistTracks(prefix string, from, n int) []fixtures.Spec {
 	specs := bulkTracks(prefix, from, n)
 	for _, spec := range specs {

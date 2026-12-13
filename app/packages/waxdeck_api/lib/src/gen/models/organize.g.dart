@@ -152,9 +152,12 @@ class OrganizePlan {
   /// `held` by hold code: `collision` (another move of the pass claims the
   /// destination), `occupied` (a file the pass does not move holds it),
   /// `occupied-case` (one named apart from it only by case or Unicode form
-  /// stands beside it), `untagged`, `missing`, `virtual` (a cue rip's shared
-  /// file), `book-held` (another part of the book is held) and `read-only` (the
-  /// server is read-only). A code with nothing held is absent.
+  /// stands beside it), `untagged`, `missing`, `root-unreachable` (its
+  /// library's folder does not answer, as when a share is not mounted),
+  /// `linked-folder` (its destination folder is reached through a link below
+  /// the library's folder, which a scan does not follow), `virtual` (a cue
+  /// rip's shared file), `book-held` (another part of the book is held) and
+  /// `read-only` (the server is read-only). A code with nothing held is absent.
   final Map<String, int> heldByCode;
 
   /// The first five hundred moves held back.

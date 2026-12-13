@@ -571,6 +571,10 @@ func (l *Identity) DeleteAccount(ctx context.Context, actor *UserCtx, id string,
 	if err != nil {
 		return settled, err
 	}
+	// The account's feed logins stop before its subscriptions go.
+	if err := l.Podcasts.dropHeldLogins(ctx, id); err != nil {
+		return settled, err
+	}
 	// Counted before the rows go: the account's public links end with it,
 	// whatever they pointed at, and the record says how many.
 	ended, err := l.db.CountLiveShares(ctx, id, time.Now())

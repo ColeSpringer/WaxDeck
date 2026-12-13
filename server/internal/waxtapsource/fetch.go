@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/colespringer/waxbin/identity"
 	"github.com/colespringer/waxbin/source"
@@ -119,7 +120,7 @@ func (p *Provider) fetch(ctx context.Context, req source.FetchRequest, w io.Writ
 	p.log.Info("youtube download delivered", "video", videoID,
 		"client", res.Client, "via_watch_page", res.ViaWatchPage)
 	p.stampSourceTags(ctx, path, sourcetags.Source{
-		URL: req.URL, ID: videoID, Author: v.Author, Title: v.Title, Description: v.Description, Music: opts.Music,
+		URL: req.URL, ID: videoID, Author: v.Author, Title: v.Title, ArtTrack: artTrackOf(v.Music), Music: opts.Music,
 	})
 
 	f, err := os.Open(path)
@@ -229,7 +230,7 @@ func fetchEventOf(e waxtap.Event) (syncsource.FetchEvent, bool) {
 func (p *Provider) stampSourceTags(ctx context.Context, path string, src sourcetags.Source) {
 	if !p.cfg.EmbedMetadata {
 		// Nothing was embedded, so there is nothing to clean.
-		src.Author, src.Title, src.Description = "", "", ""
+		src.Author, src.Title, src.ArtTrack = "", "", nil
 	}
 	err := sourcetags.Stamp(ctx, path, src)
 	switch {
@@ -239,6 +240,19 @@ func (p *Provider) stampSourceTags(ctx context.Context, path string, src sourcet
 	default:
 		p.log.Warn("source tags skipped", "path", path, "err", err)
 	}
+}
+
+// artTrackOf is the Art Track metadata WaxTap read from a video's
+// description, nil for any other statement or none.
+func artTrackOf(m *waxtap.Music) *sourcetags.ArtTrack {
+	if m == nil || m.Source != waxtap.MusicFromDescription {
+		return nil
+	}
+	at := &sourcetags.ArtTrack{Title: m.Title, Artists: m.Artists, Album: m.Album}
+	if !m.ReleaseDate.IsZero() {
+		at.Released = m.ReleaseDate.Format(time.DateOnly)
+	}
+	return at
 }
 
 // transcodeFor maps a caller's format preference to the WaxTap transcode spec

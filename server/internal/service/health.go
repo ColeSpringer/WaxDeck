@@ -46,11 +46,8 @@ import (
 type Health struct {
 	*core
 	// pathPlanHook runs as the path rule plans the items it is given, nil
-	// for the whole library, and historyReadHook as the organize history
-	// reads the catalog's journal, in a test; nothing in the server sets
-	// them.
-	pathPlanHook    func(pids []string)
-	historyReadHook func()
+	// for the whole library, in a test; nothing in the server sets it.
+	pathPlanHook func(pids []string)
 	// jobOriginInsertHook stands in for recording who started a job, and
 	// awaitJobHook for waiting a catalog job out, in a test; nothing in the
 	// server sets them.
@@ -59,11 +56,9 @@ type Health struct {
 	// profilesMu serializes a saved profile's round trip.
 	profilesMu sync.Mutex
 	// runProfiles is the profile each organize run the history last listed
-	// laid out by, which a finished run never changes; history the
-	// journal's listing those runs come from.
+	// laid out by, which a finished run never changes.
 	runProfilesMu sync.Mutex
 	runProfiles   map[model.PID]string
-	history       organizeHistory
 	// sweeping is a health sweep in progress.
 	sweeping atomic.Bool
 	// sweepFailed is the last sweep having failed, until one lands.
@@ -552,8 +547,7 @@ func (l *Health) fileDiagnosticRules(ctx context.Context) (map[string]*fileFindi
 			add(ruleDurationMismatch)
 			ff.headerMS, ff.decodedMS = f.HeaderMS, f.DecodedMS
 		case model.CheckFileDiagnostic:
-			code, _, _ := strings.Cut(f.Message, ":")
-			switch model.DiagnosticCode(strings.TrimSpace(code)) {
+			switch model.DiagnosticCode(f.Reason) {
 			case model.DiagTagWriteUnsynced, model.DiagTagWriteLost:
 				add(ruleWriteUnsynced)
 			case model.DiagLegacyOnlyTags:
@@ -663,12 +657,14 @@ func (l *Health) itemFindings(ctx context.Context, it *model.ItemView, findings 
 }
 
 // owedToFiles drops the owed keys no file is to be written: a value a
-// clean-up pass set, which rewrites the catalog alone by design, and a
-// track's recording id (recordingIDField).
+// clean-up pass set, which rewrites the catalog alone by design, a
+// track's recording id (recordingIDField), and an album's or release
+// group's id, which WaxDeck keeps database-only (editorEntityFields).
 func (l *Health) owedToFiles(ctx context.Context, it *model.ItemView, keys []string) ([]string, error) {
-	if it.Kind == model.KindTrack {
-		keys = slices.DeleteFunc(slices.Clone(keys), func(k string) bool { return k == recordingIDField })
-	}
+	keys = slices.DeleteFunc(slices.Clone(keys), func(k string) bool {
+		return k == model.OwedAlbumMBID || k == model.OwedReleaseGroupMBID ||
+			(it.Kind == model.KindTrack && k == recordingIDField)
+	})
 	if len(keys) == 0 {
 		return nil, nil
 	}
@@ -704,7 +700,7 @@ func (l *Health) readPlannedMoves(ctx context.Context) (map[model.PID]bool, erro
 	if l.pathPlanHook != nil {
 		l.pathPlanHook(nil)
 	}
-	plan, err := l.lib.PlanOrganize(ctx, query.New(query.EntityItems).Build(), waxbin.OrganizeOptions{})
+	plan, err := l.lib.PlanOrganize(ctx, query.New(query.EntityItems).Build(), waxbin.OrganizeOptions{SkipDiskCheck: true})
 	if err != nil {
 		return nil, classify(err)
 	}
@@ -718,15 +714,15 @@ func (l *Health) readPlannedMoves(ctx context.Context) (map[model.PID]bool, erro
 }
 
 // misplaced reports whether the profile wants a's file elsewhere: a move,
-// or one held for how the disk and catalog stand now, which an unmounted
-// folder turns every move into.
+// or one the catalog holds back. The rule plans from the catalog alone,
+// so a file whose destination is taken, or whose folder is out of reach,
+// still counts.
 func misplaced(a *organize.Action) bool {
 	if a.Dst == "" || filepath.Clean(a.Src) == filepath.Clean(a.Dst) {
 		return false
 	}
 	switch a.Code {
-	case "", organize.HoldCollision, organize.HoldOccupied, organize.HoldOccupiedCase,
-		organize.HoldMissing, organize.HoldBookHeld:
+	case "", organize.HoldCollision, organize.HoldOccupied, organize.HoldOccupiedCase, organize.HoldBookHeld:
 		return true
 	}
 	return false
@@ -1198,61 +1194,26 @@ func (l *Health) ListDuplicateGroups(ctx context.Context, uc *UserCtx) ([]Duplic
 	if err != nil {
 		return nil, classify(err)
 	}
-	var findings []model.AuditFinding
-	byKind := map[read.EntityKind][]model.PID{}
+	out := make([]DuplicateGroupDTO, 0, min(len(rep.Findings), duplicateGroupCap))
 	for _, f := range rep.Findings {
-		if f.MergeType == "" || len(f.Entities) < 2 {
+		if f.MergeType == "" || len(f.Members) < 2 {
 			continue
 		}
-		if len(findings) >= duplicateGroupCap {
+		if len(out) >= duplicateGroupCap {
 			break
 		}
-		findings = append(findings, f)
-		kind := read.EntityKind(f.MergeType)
-		byKind[kind] = append(byKind[kind], f.Entities...)
-	}
-	// Names are read by pid, one call per kind: the finding's sentence
-	// separates them with " / ", which a name can hold too.
-	names := map[model.PID]string{}
-	for kind, pids := range byKind {
-		infos, err := l.lib.EntityByPIDs(ctx, kind, pids)
-		if err != nil {
-			return nil, classify(err)
-		}
-		for pid, info := range infos {
-			names[pid] = info.Name
-		}
-	}
-	out := make([]DuplicateGroupDTO, 0, len(findings))
-	for _, f := range findings {
 		g := DuplicateGroupDTO{
 			EntityType: strings.ReplaceAll(string(f.MergeType), "_", "-"),
-			Detail:     duplicateReason(f.Message),
-			Survivor:   DuplicateEntityDTO{PID: string(f.Entities[0]), Name: names[f.Entities[0]]},
-			Losers:     make([]DuplicateEntityDTO, 0, len(f.Entities)-1),
+			Detail:     f.Reason,
+			Survivor:   DuplicateEntityDTO{PID: string(f.Members[0].PID), Name: f.Members[0].Name},
+			Losers:     make([]DuplicateEntityDTO, 0, len(f.Members)-1),
 		}
-		for _, pid := range f.Entities[1:] {
-			g.Losers = append(g.Losers, DuplicateEntityDTO{PID: string(pid), Name: names[pid]})
+		for _, m := range f.Members[1:] {
+			g.Losers = append(g.Losers, DuplicateEntityDTO{PID: string(m.PID), Name: m.Name})
 		}
 		out = append(out, g)
 	}
 	return out, nil
-}
-
-// duplicateReason is why the audit paired a group, the parenthesis of
-// its message ("duplicate <type> (<reason>): ..."): the rest repeats the
-// names and closes with advice for the command line. Empty when the
-// message has another shape.
-func duplicateReason(msg string) string {
-	head, _, ok := strings.Cut(msg, "): ")
-	if !ok {
-		return ""
-	}
-	_, reason, ok := strings.Cut(head, " (")
-	if !ok {
-		return ""
-	}
-	return reason
 }
 
 // MergeDuplicates merges the losers into the survivor atomically.

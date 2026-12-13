@@ -191,8 +191,9 @@ func TestThePruneKeepsAnOrganizeRunInsideTheWindow(t *testing.T) {
 	}
 }
 
-// A history read with no limit lists every run, on one page.
-func TestAnOrganizeHistoryWithNoLimitListsEveryRun(t *testing.T) {
+// A history read with no limit reads the catalog's default page, which
+// holds the one run and no cursor.
+func TestAnOrganizeHistoryWithNoLimitReadsADefaultPage(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc, _, _ := managedTrackFixture(t)
 	rep, err := svc.Health.ApplyOrganize(ctx, uc, "", nil)
@@ -202,5 +203,34 @@ func TestAnOrganizeHistoryWithNoLimitListsEveryRun(t *testing.T) {
 	runs, next, err := svc.Health.OrganizeHistory(ctx, uc, "", 0)
 	if err != nil || len(runs) != 1 || runs[0].JobPID != rep.JobPID || next != "" {
 		t.Fatalf("history = %+v (next %q, %v), want the one run and no cursor", runs, next, err)
+	}
+}
+
+// The memory of each listed run's profile is held only while it is read
+// or written, never across the catalog's read of a run's job, so one
+// listing does not wait on another's reads.
+func TestRunProfilesAreNotLockedAcrossTheJobRead(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc, _, _ := managedTrackFixture(t)
+	apply, err := svc.Health.ApplyOrganize(ctx, uc, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, bare, _ := parseAPIPID(apply.JobPID)
+	held := false
+	read := func(ctx context.Context, pid model.PID) (*model.Job, error) {
+		if !svc.Health.runProfilesMu.TryLock() {
+			held = true
+		} else {
+			svc.Health.runProfilesMu.Unlock()
+		}
+		return svc.lib.Job(ctx, pid)
+	}
+	profiles := svc.Health.runProfilesWith(ctx, []model.OrganizeBatch{{JobPID: bare, Kind: "organize"}}, read)
+	if held {
+		t.Fatal("the profiles' lock was held across the catalog's job read")
+	}
+	if profiles[bare] == "" {
+		t.Fatalf("profiles = %v, want the run's", profiles)
 	}
 }

@@ -193,21 +193,29 @@ class _CheckResult extends StatelessWidget {
       (l10n.healthCatalogGenreTotals, check.genreRollupDrift),
       (l10n.healthCatalogReleaseGroupTotals, check.releaseGroupRollupDrift),
       (l10n.healthCatalogSortKeys, check.sortKeyDrift),
+      (l10n.healthCatalogSortSpellings, check.sortSpellingDrift),
       (l10n.healthCatalogBookLengths, check.bookDurationDrift),
       (l10n.healthCatalogBookIsbnKeys, check.bookIsbnKeyDrift),
       (l10n.healthCatalogAlbumYears, check.albumYearDrift),
       (l10n.healthCatalogReleaseYears, check.releaseYearDrift),
+      (l10n.healthCatalogCovers, check.coverDrift),
       (l10n.healthCatalogPlaylistNumbering, check.playlistPositionDrift),
       (l10n.healthCatalogUnusedImages, check.orphanArtSources),
       (l10n.healthCatalogUnusedThumbnails, check.orphanThumbnails),
       (l10n.healthCatalogReservedTagRecords, check.orphanTagProvenance),
       (l10n.healthCatalogRefusedTagRows, check.strandedTagRows),
+      (l10n.healthCatalogPartsOnNonBooks, check.strandedAssignments),
     ].where((row) => row.$2 > 0).toList();
+    // Recounts a scan still owes are neither drift nor untidy: the scan
+    // settles them by its end.
     final (verdict, tone) = !check.consistent
         ? (l10n.healthCatalogDrift, colors.error)
         : rows.isEmpty
         ? (l10n.healthCatalogClean, colors.success)
         : (l10n.healthCatalogTidy, colors.textPrimary);
+    if (check.rollupsPending > 0) {
+      rows.add((l10n.healthCatalogRecountsPending, check.rollupsPending));
+    }
     return Semantics(
       identifier: SemanticsIds.catalogCheckResult,
       container: true,

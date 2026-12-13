@@ -41,6 +41,9 @@ type feedServer struct {
 	// enclosure URL. "/hop/7" routes the audio through seven redirects
 	// first, the shape ad-tech prefix chains put on real enclosures.
 	enclosurePrefix string
+	// guid is the show's podcast:guid, its own per server: two feeds
+	// sharing one are one show to the catalog.
+	guid string
 }
 
 func newFeedServer(t *testing.T, episodes int) *feedServer {
@@ -86,6 +89,7 @@ func newFeedServer(t *testing.T, episodes int) *feedServer {
 	})
 	fs.ts = httptest.NewServer(mux)
 	t.Cleanup(fs.ts.Close)
+	fs.guid = "fixture-cast-" + strings.TrimPrefix(fs.ts.URL, "http://")
 	fs.writeFeed(t, episodes)
 	return fs
 }
@@ -142,7 +146,7 @@ func (fs *feedServer) writeFeedOf(t *testing.T, eps ...int) {
 <title>Fixture Cast</title>
 <itunes:author>Fixture Author</itunes:author>
 <description><![CDATA[A show about <i>fixtures</i>.]]></description>
-<podcast:guid>fixture-cast-guid</podcast:guid>
+<podcast:guid>` + fs.guid + `</podcast:guid>
 <podcast:medium>podcast</podcast:medium>
 <podcast:funding url="https://example.com/support">Support the show</podcast:funding>
 <podcast:person role="Host" href="https://example.com/host">Fixture Host</podcast:person>

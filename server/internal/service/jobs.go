@@ -773,7 +773,10 @@ func jobDTO(j *model.Job) Job {
 			out.Target.PID = apiPID(prefix, j.TargetPID)
 		}
 	}
-	out.readResult(j.Result)
+	// A running job's result is a checkpoint, not what it did.
+	if j.State != model.JobRunning {
+		out.readResult(j.Result)
+	}
 	return out
 }
 

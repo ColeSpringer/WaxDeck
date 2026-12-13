@@ -166,9 +166,11 @@ func (l *Playlists) ImportPlaylistNSP(ctx context.Context, uc *UserCtx, doc []by
 		if rep, _, cerr := nspImportCheck(rule); cerr == nil && !rep.OK() {
 			return Playlist{}, errInvalid(nspReasons(nspReport(rep), nil))
 		}
-		if q, err = playlist.ImportNSP(rule); err != nil {
+		im, err := playlist.ImportNSP(rule)
+		if err != nil {
 			return Playlist{}, nspRefused(err, KindInvalid)
 		}
+		q = im.Rule
 	}
 	vis := model.VisibilityPrivate
 	if meta.Public {
@@ -413,7 +415,11 @@ func nspHoldGroup(raw json.RawMessage, path string) (json.RawMessage, []playlist
 // round trip; the converter's own gaps are left to it.
 func nspHeldLeaf(leaf json.RawMessage, op string, val json.RawMessage, path string) (playlist.NSPGap, bool) {
 	q, err := playlist.ImportNSP(slices.Concat([]byte(`{"all":[`), leaf, []byte(`]}`)))
-	and, ok := q.Where.(query.And)
+	var where query.Node
+	if err == nil && q != nil {
+		where = q.Rule.Where
+	}
+	and, ok := where.(query.And)
 	if err != nil || !ok || len(and.Nodes) != 1 {
 		return playlist.NSPGap{}, false
 	}

@@ -368,6 +368,7 @@ func (l *Roots) unmountFlowRoot(ctx context.Context, name, path string) string {
 	l.flowSyncMu.Lock()
 	defer l.flowSyncMu.Unlock()
 	delete(l.flowRefused, name)
+	delete(l.flowUnmounted, name)
 	p := l.flowRoots.Load()
 	if p != nil && *p == nil {
 		return ""
@@ -409,6 +410,7 @@ func (l *Roots) unmountOwed(ctx context.Context, flow FlowRootSync) {
 		name := strings.TrimPrefix(key, flowUnmountKey)
 		if flow != nil && !l.mountKept(l.libraryRoots(), name, path) {
 			delete(l.flowRefused, name)
+			delete(l.flowUnmounted, name)
 			if err := flow.RemoveRoot(ctx, name); err != nil {
 				l.log.Warn("the streaming sidecar did not let go of a removed library's root", "library", name, "path", path, "err", err)
 				continue

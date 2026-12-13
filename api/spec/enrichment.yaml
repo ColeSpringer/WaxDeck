@@ -251,6 +251,7 @@ components:
           tagsUnrepresented,
           tagsSkipped,
           tagsReadOnly,
+          idsHeld,
           stalled,
         ]
       properties:
@@ -392,6 +393,13 @@ components:
           description: >
             Files left unwritten because their library is read-only; a
             later pass writes them once the flag clears.
+        idsHeld:
+          type: integer
+          description: >
+            Files an album's or release group's id waits on. The id goes
+            on every member file in one pass or none, so it waits while one
+            cannot take it: a read-only library, a file off disk, or a
+            format the tag writer does not write.
         stalled:
           type: array
           description: >

@@ -19,15 +19,15 @@ import (
 	"github.com/colespringer/waxdeck/server/internal/auth"
 )
 
-// rootEngine is a fake sidecar for root changes. It can be away, refuse
-// any reload whose config names a root it cannot open, drop a reload's
+// rootEngine is a fake sidecar for root changes. It can be away, answer
+// a root it cannot open as unmounted (the reload still succeeds), drop a reload's
 // connection unanswered, or hold a reload until released; it records
 // each reload with the root names its config file held then, as the real
 // one reconciles against that file.
 type rootEngine struct {
 	srv  *httptest.Server
 	away atomic.Bool
-	// cannotOpen is a root name the engine refuses to reload with.
+	// cannotOpen is a root name the engine keeps but answers unmounted.
 	cannotOpen atomic.Pointer[string]
 	dropReload atomic.Bool
 	// hold, when set, keeps a reload waiting until it is closed, after
@@ -67,15 +67,15 @@ func newRootEngine(t *testing.T, configPath string) *rootEngine {
 				e.entered <- struct{}{}
 				<-hold
 			}
+			// The real engine answers with the roots it now serves, and
+			// lists the ones it could not open as unmounted.
+			unmounted := []string{}
 			if bad := e.cannotOpen.Load(); bad != nil && slices.Contains(names, *bad) {
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusBadRequest)
-				fmt.Fprintf(w, `{"error":"opening root %s: no such file or directory","code":"invalid-request","schemaVersion":1}`, *bad)
-				return
+				unmounted = append(unmounted, *bad)
 			}
-			// The real engine answers with the roots it now serves.
 			served, _ := json.Marshal(names)
-			fmt.Fprintf(w, `{"schemaVersion":1,"added":[],"removed":[],"changed":[],"roots":%s}`, served)
+			gone, _ := json.Marshal(unmounted)
+			fmt.Fprintf(w, `{"schemaVersion":1,"added":[],"removed":[],"changed":[],"roots":%s,"unmounted":%s,"remounted":[]}`, served, gone)
 		default:
 			http.NotFound(w, r)
 		}
@@ -186,13 +186,12 @@ func TestARemovalWhileAwayIsWrittenAndReloadedOnceItAnswers(t *testing.T) {
 	}
 }
 
-// An add while the engine is away stays out of its config file, which is
-// what it opens at its next start: only a reload checks a root, so the
-// add waits, held, until the engine answers and it is offered again
-// through the usual write, reload and rollback. A root the engine refuses
-// therefore never appears in the file it boots from, before or after it
-// answers.
-func TestAnAddWhileAwayStaysOutOfTheConfigUntilAReloadChecksIt(t *testing.T) {
+// An add while the engine is away stays out of its config file until the
+// engine answers and a reload takes it: it is held, then offered again
+// through the usual write and reload. A root whose folder the engine could
+// not open is kept all the same (the engine retries it itself) and its
+// caller told.
+func TestAnAddWhileAwayWaitsForAReloadAndAnUnopenableRootIsKept(t *testing.T) {
 	path := writeConfig(t, t.TempDir())
 	e := newRootEngine(t, path)
 	bad := "books"
@@ -201,6 +200,9 @@ func TestAnAddWhileAwayStaysOutOfTheConfigUntilAReloadChecksIt(t *testing.T) {
 	ctx := context.Background()
 
 	books := t.TempDir()
+	if err := os.WriteFile(filepath.Join(books, "a.flac"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := b.SyncRoot(ctx, "books", books); err != nil {
 		t.Fatalf("an add while away = %v, want it held", err)
 	}
@@ -216,27 +218,21 @@ func TestAnAddWhileAwayStaysOutOfTheConfigUntilAReloadChecksIt(t *testing.T) {
 	if got := configRootNames(t, path); !slices.Equal(got, []string{"lib"}) {
 		t.Fatalf("config once the engine answered = %v, want it untouched", got)
 	}
-	// The offer the answer's re-sync makes: refused, so rolled back out.
-	if err := b.SyncRoot(ctx, "books", books); err == nil {
-		t.Fatal("a root the engine cannot open was taken")
+	// The offer the answer's re-sync makes: the engine cannot open the
+	// folder, which is no refusal.
+	err := b.SyncRoot(ctx, "books", books)
+	var unmounted *UnmountedError
+	if !errors.As(err, &unmounted) || !slices.Equal(unmounted.Roots, []string{"books"}) {
+		t.Fatalf("an add the engine answered unmounted = %v, want an UnmountedError naming books", err)
 	}
-	if got := configRootNames(t, path); !slices.Equal(got, []string{"lib"}) {
-		t.Fatalf("config after the refusal = %v, want the refused root never left in it", got)
+	if got := configRootNames(t, path); !slices.Equal(got, []string{"lib", "books"}) {
+		t.Fatalf("config after the unmounted answer = %v, want the root kept", got)
 	}
-	if got := b.RootNames(); !slices.Equal(got, []string{"lib"}) {
-		t.Fatalf("bridge roots after the refusal = %v, want lib alone", got)
+	if got := b.RootNames(); !slices.Equal(got, []string{"books", "lib"}) {
+		t.Fatalf("bridge roots after the unmounted answer = %v, want the root kept", got)
 	}
 	if n := len(e.reloadsSoFar()); n != 1 {
 		t.Fatalf("reloads = %d, want the one offer's", n)
-	}
-
-	// One it can open goes in through the same offer.
-	e.cannotOpen.Store(nil)
-	if err := b.SyncRoot(ctx, "books", books); err != nil {
-		t.Fatal(err)
-	}
-	if got := configRootNames(t, path); !slices.Equal(got, []string{"lib", "books"}) {
-		t.Fatalf("config after an accepted offer = %v, want lib and books", got)
 	}
 }
 

@@ -83,6 +83,7 @@
   "adminEnrichmentCoverageReleaseGroups": "Grupos de lanzamientos",
   "adminEnrichmentDeferred": "Pendientes",
   "adminEnrichmentIdentityStillAsks": "La identificación sigue consultando MusicBrainz",
+  "adminEnrichmentIdsHeld": "Archivos a la espera de un ID de álbum o de grupo de lanzamiento",
   "adminEnrichmentLastRunFinished": "Terminó {when}",
   "adminEnrichmentLastRunGroup": "Última pasada",
   "adminEnrichmentLastRunNone": "Todavía no ha terminado ninguna pasada.",

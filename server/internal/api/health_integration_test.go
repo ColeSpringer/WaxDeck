@@ -365,26 +365,23 @@ func TestHealthFindsAMisstatedPartOfABook(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	ctx := context.Background()
-	staged := t.TempDir()
-	bookDir, err := fixtures.GenerateBook(staged)
-	if err != nil {
-		t.Fatal(err)
-	}
-	understateMP4(t, filepath.Join(bookDir, "03 - Part Three.m4b"), 1, 2)
-	if err := os.CopyFS(filepath.Join(h.library, "book"), os.DirFS(staged)); err != nil {
-		t.Fatal(err)
-	}
+	paths := flacBook(t, filepath.Join(h.library, "book"), "Book Author", "The Book", []bookPart{
+		{"01 - Part One", "1", 4 * time.Second, 0},
+		{"02 - Part Two", "2", 5 * time.Second, 0},
+		{"03 - Part Three", "3", 6 * time.Second, 0},
+	})
+	understateFLAC(t, paths[2], 1, 2)
 	// A copy of the misstated part joins the book as a copy, never as a
 	// fourth part.
 	copied := filepath.Join(h.library, "copied part")
 	if err := os.MkdirAll(copied, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	part, err := os.ReadFile(filepath.Join(bookDir, "03 - Part Three.m4b"))
+	part, err := os.ReadFile(paths[2])
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(copied, "Part Three (copy).m4b"), part, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(copied, "Part Three (copy).flac"), part, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	h.rescanAndWait(t)
@@ -414,14 +411,10 @@ func TestHealthNamesNoPartForACopiedOneFileBook(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	staged := t.TempDir()
-	m4b, err := fixtures.GenerateM4B(filepath.Join(staged, "Solo Author", "Solo Book"), fixtures.Spec{
-		Name: "Solo Book", Duration: 6 * time.Second,
-		Tags: map[string]string{"TITLE": "Solo Book", "ALBUM": "Solo Book", "ARTIST": "Solo Author", "ALBUMARTIST": "Solo Author"},
+	paths := flacBook(t, filepath.Join(staged, "Solo Author", "Solo Book"), "Solo Author", "Solo Book", []bookPart{
+		{"Solo Book", "", 6 * time.Second, 0},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	understateMP4(t, m4b, 1, 2)
+	understateFLAC(t, paths[0], 1, 2)
 	for _, dir := range []string{"solo", "solo copy"} {
 		if err := os.CopyFS(filepath.Join(h.library, dir), os.DirFS(staged)); err != nil {
 			t.Fatal(err)

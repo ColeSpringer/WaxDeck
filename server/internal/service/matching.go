@@ -1130,7 +1130,7 @@ func (l *Ingest) matchTracks(ctx context.Context, docs []reviewTrackDoc) []match
 			t.Tags = map[string]string{}
 		}
 		if t.Fingerprint == "" && filepath.IsAbs(d.Path) {
-			t.Fingerprint, _ = l.fingerprintFile(ctx, d.Path, time.Duration(d.DurationMS)*time.Millisecond)
+			t.Fingerprint, _, _ = l.fingerprintFile(ctx, d.Path, time.Duration(d.DurationMS)*time.Millisecond)
 		}
 		out = append(out, t)
 	}

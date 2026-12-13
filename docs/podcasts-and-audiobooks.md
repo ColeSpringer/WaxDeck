@@ -27,9 +27,8 @@ fetch feeds or enclosures from private addresses.
 Podcasts live in a library of their own, the podcast library, and an
 account limited to chosen libraries sees and follows podcasts only when
 it is granted that one; it then hears every episode, fetched or not.
-The server creates the podcast library when it fetches its first
-episode, so on a new server subscribe and fetch one episode as an
-administrator before granting it. An account whose grant is taken away
+The podcast library is there from the server's start whenever a podcast
+directory is configured. An account whose grant is taken away
 lists no subscriptions and changes none, in the apps and in every
 podcast or Subsonic client; its subscriptions are kept, and come back
 with the grant. Meanwhile they bring no new-episode or disabled-feed
@@ -173,8 +172,44 @@ transcript and chapters are read from the feed, for them and no one
 else, with the login sent to the feed's own host and nowhere else.
 Chapters the server stored when it fetched an episode are shown to
 anyone who can see that episode. Fetching an episode to the server sends
-the login to the host the feed names for its audio, so audio on another
-host that wants the login plays once fetched.
+the login to the feed's own host too and nowhere else, so audio on
+another host that wants the login neither plays nor fetches.
+
+A members-only show (the server fetches it with a login, or by an
+address carrying one in a query parameter, or once did) followed by
+several accounts is refreshed and fetched with one follower's address
+and login on everyone's behalf, at first those of whoever subscribed it
+first. Each follower's own login is kept too, sealed. When the host
+refuses the show's address or login, says it is gone, or answers with a
+page that is not a feed (a sign-in page, say), or when the follower it
+belongs to unfollows, the next refresh moves the show to another
+follower's address and login; when none of theirs works either, it
+refreshes at its own address as before. A host that is down, slow or
+busy moves nothing. Subscribing again with your own address or login
+takes the show over at once when the host refused its address or login,
+said it is gone or answered with a page that is not a feed, or when that
+follower has left; the follower it belongs to subscribing again with a
+new address (a private link they reset, say) moves it there at once. A
+follower whose account is disabled for a while, or who loses the podcast
+library, keeps the show theirs. A move stays on the feed's own host (an
+http address and its https form count as one): an address another
+follower gave on any other host is never used for the show. When the
+follower it belongs to unfollows or their account is deleted, their
+login is dropped at once and never sent again. Their address stays until
+the next refresh moves the show to another follower on that host, and
+for good when there is none, since the show has no other; a feed that
+wants a login then fails until a follower subscribes again with their
+own. Other shows never move, even one a follower marked private or
+followed with a login of their own, and neither do YouTube shows. A
+public show whose host starts asking for a login at its address (a feed
+put behind a login, answering 401) takes the login of the first follower
+who then subscribes again at that address with one the show then syncs
+with, and is members-only from then on; any other refusal, a firewall's
+403 say, puts no login on it. A show's stored login is for its
+followers: subscribing with no login at the address of a show that holds
+one, when you do not follow it, is refused as the host would refuse it,
+so subscribe with your own login or by the private address you were
+given.
 
 ## OPML
 

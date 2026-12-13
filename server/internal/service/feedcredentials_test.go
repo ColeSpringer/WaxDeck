@@ -179,3 +179,55 @@ func TestAPrivateShowsTranscriptIsRefusedAsPrivate(t *testing.T) {
 		t.Errorf("the subscriber's transcript = %v", err)
 	}
 }
+
+// A show's stored login answers a re-add at its address that brings none,
+// so only someone who already follows it subscribes that way; anyone else
+// is refused as the host would refuse them, and subscribes with a login.
+func TestASubscribeWithNoLoginDoesNotSpendAnotherAccountsLogin(t *testing.T) {
+	c := newCredentialedShow(t)
+	acct, err := c.svc.Identity.CreateAccount(c.ctx, AccountCreate{Username: "bob", Password: "correct-horse"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bob, err := c.svc.Grants.UserCtxFor(c.ctx, acct.User)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = c.svc.Podcasts.Subscribe(c.ctx, bob, SubscribeRequest{URL: c.pod.FeedURL})
+	if KindOf(err) != KindUpstream || FeedFailureReason(err) != reasonHostRefused {
+		t.Fatalf("subscribing with no login to a show held by another's = %v, want host-refused", err)
+	}
+	if _, err := c.svc.db.SubscriptionFor(c.ctx, bob.ID, string(c.pod.PID)); !errors.Is(err, wdb.ErrNotFound) {
+		t.Errorf("the refused subscribe left a subscription (%v)", err)
+	}
+	if _, _, err := c.svc.Podcasts.Subscribe(c.ctx, c.admin, SubscribeRequest{URL: c.pod.FeedURL}); err != nil {
+		t.Errorf("its follower re-subscribing with no login = %v, want the subscription", err)
+	}
+	if _, _, err := c.svc.Podcasts.Subscribe(c.ctx, bob, SubscribeRequest{URL: c.pod.FeedURL, Username: "member", Password: "s3cret"}); err != nil {
+		t.Errorf("subscribing with the login = %v, want the subscription", err)
+	}
+}
+
+// A member subscribing by their own address, its token in the path as a
+// paid feed's is, joins a show fetched with another member's login: the
+// catalog fetched it with the member's address, not the stored login.
+func TestAMemberJoinsByTheirOwnPathTokenedAddress(t *testing.T) {
+	ctx, svc, admin, bob, _, _ := openOwnURLFixture(t)
+	host := newLoginShowHost(t, map[string]string{"ann": "ann-pass"})
+	host.allowToken("bob-token")
+	show := followShow(t, ctx, svc, admin, SubscribeRequest{URL: host.URL + "/feed.xml", Username: "ann", Password: "ann-pass"})
+	if got := followShow(t, ctx, svc, bob, SubscribeRequest{URL: host.URL + "/private/bob-token.rss"}); got != show {
+		t.Errorf("the member's own address landed as show %s, want %s", got, show)
+	}
+}
+
+// A login-less subscribe by another address of a show private by its
+// address joins it: no stored login was spent for the caller.
+func TestALoginlessReAddAtAnotherAddressJoins(t *testing.T) {
+	ctx, svc, admin, bob, _, host := openOwnURLFixture(t)
+	mine, _ := memberFeeds(host)
+	show := followShow(t, ctx, svc, admin, SubscribeRequest{URL: mine})
+	if got := followShow(t, ctx, svc, bob, SubscribeRequest{URL: host.URL + "/feed.xml"}); got != show {
+		t.Errorf("the other address landed as show %s, want %s", got, show)
+	}
+}

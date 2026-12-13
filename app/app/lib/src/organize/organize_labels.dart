@@ -14,6 +14,8 @@ String organizeHoldLabel(
   'occupied-case' => l10n.organizeHoldOccupiedCase,
   'untagged' => l10n.organizeHoldUntagged,
   'missing' => l10n.organizeHoldMissing,
+  'root-unreachable' => l10n.organizeHoldRootUnreachable,
+  'linked-folder' => l10n.organizeHoldLinkedFolder,
   'virtual' => l10n.organizeHoldVirtual,
   'book-held' => l10n.organizeHoldBookHeld,
   'read-only' when planned => l10n.organizeHoldServerReadOnly,

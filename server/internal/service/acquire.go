@@ -813,7 +813,7 @@ func (l *Ingest) fetchAcquireItem(ctx context.Context, provider source.Provider,
 		doc.TrackNo = match.ParseOrdinal(tags["TRACKNUMBER"])
 		length = dur
 	}
-	fp, fpSecs := l.fingerprintFile(ctx, final, length)
+	fp, _, fpSecs := l.fingerprintFile(ctx, final, length)
 	doc.Fingerprint = fp
 	doc.DurationMS = cmp.Or(length.Milliseconds(), int64(fpSecs)*1000)
 

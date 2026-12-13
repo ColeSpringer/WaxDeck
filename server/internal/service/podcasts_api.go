@@ -72,7 +72,8 @@ func (l *Podcasts) requirePodcastsOn() error {
 
 // Subscribe subscribes the caller to a show, cataloging it globally on
 // first subscription. Returns the subscription and whether it is new;
-// re-subscribing updates only supplied credentials (the rotation path).
+// re-subscribing keeps supplied credentials as the caller's own, and puts
+// them on the show as takeOver says.
 func (l *Podcasts) Subscribe(ctx context.Context, uc *UserCtx, req SubscribeRequest) (Subscription, bool, error) {
 	return l.subscribe(ctx, uc, req, subChangeMeta{})
 }
@@ -117,10 +118,14 @@ func (l *Podcasts) subscribe(ctx context.Context, uc *UserCtx, req SubscribeRequ
 	}
 
 	if meta.known != nil {
-		return l.attachSubscription(ctx, uc, meta.known, req, meta)
+		return l.attachSubscription(ctx, uc, meta.known, req, meta, false, false)
 	}
 	opts := podcast.AddOptions{User: req.Username, Pass: req.Password}
-	pod, err := l.lib.Podcasts().AddSource(ctx, rawURL, sourceType, opts)
+	if (opts.User != "" || opts.Pass != "") && l.loginSealer == nil {
+		// The follower's own login is kept sealed or not at all.
+		return Subscription{}, false, errNoSealer()
+	}
+	added, err := l.lib.Podcasts().AddSource(ctx, rawURL, sourceType, opts)
 	if err != nil {
 		out := l.classifyFeedErr(ctx, err)
 		if reason := FeedFailureReason(out); reason != "" {
@@ -128,17 +133,65 @@ func (l *Podcasts) subscribe(ctx context.Context, uc *UserCtx, req SubscribeRequ
 		}
 		return Subscription{}, false, out
 	}
-	// The catalog has just taken this address up as the show's, so a
-	// secret in it makes the show private before anything can refuse.
-	if addressCarriesSecret(rawURL) {
-		l.markShowPrivate(ctx, string(pod.PID))
+	loginGiven := opts.User != "" || opts.Pass != ""
+	credentialed := loginGiven || addressCarriesSecret(rawURL)
+	if added.Created {
+		// The catalog has just taken this address and login up as the
+		// show's, so a secret in either makes the show private before
+		// anything can refuse, and keeps it so, and movable between its
+		// members, once the login is gone.
+		if credentialed {
+			l.markShowPrivate(ctx, string(added.PID))
+			l.markShowCredentialed(ctx, string(added.PID))
+		}
+	} else if !loginGiven && added.Synced && added.AuthUser != "" {
+		// A re-add with no login that synced asked with the show's stored
+		// login, which is for its followers to spend, not for this caller.
+		if _, err := l.db.SubscriptionFor(ctx, uc.ID, string(added.PID)); errors.Is(err, wdb.ErrNotFound) {
+			return Subscription{}, false, &Error{Kind: KindUpstream, Msg: feedSentences[reasonHostRefused],
+				Err: &feedFault{reason: reasonHostRefused}}
+		} else if err != nil {
+			return Subscription{}, false, &Error{Kind: KindInternal, Err: err}
+		}
 	}
-	return l.attachSubscription(ctx, uc, pod, req, meta)
+	if added.Created || showWithheld(uc, added.Podcast) {
+		// Only a credentialed show has a holder.
+		return l.attachSubscription(ctx, uc, added.Podcast, req, meta, false, added.Created && credentialed)
+	}
+	// A takeover and the holder it makes land together, between any
+	// other moves of the show.
+	unlock, err := l.lockShow(ctx, added.PID)
+	if err != nil {
+		return Subscription{}, false, classify(err)
+	}
+	defer unlock()
+	pod, err := l.lib.Podcasts().Get(ctx, added.PID)
+	if err != nil {
+		return Subscription{}, false, classify(err)
+	}
+	setLogin, holds := false, false
+	if asked, err := l.parkStillAsked(ctx, uc.ID, string(pod.PID), meta); err != nil {
+		return Subscription{}, false, err
+	} else if asked {
+		pod, setLogin, holds = l.takeOver(ctx, uc, rawURL, sourceType, opts, pod)
+	}
+	sub, created, err := l.attachSubscription(ctx, uc, pod, req, meta, setLogin, holds)
+	if err != nil && holds {
+		// The show is on the caller's pair but the caller does not
+		// follow it: it is held by nobody, so the next refresh hands it
+		// to a follower.
+		if _, herr := l.db.SetFeedHolder(context.WithoutCancel(ctx), string(pod.PID), uc.ID); herr != nil {
+			l.log.Warn("recording a show's feed holder", "show", string(pod.PID), "err", herr)
+		}
+	}
+	return sub, created, err
 }
 
 // attachSubscription subscribes the caller to a cataloged show and
-// records who holds it: meta's device, or the first-party apps.
-func (l *Podcasts) attachSubscription(ctx context.Context, uc *UserCtx, pod *model.Podcast, req SubscribeRequest, meta subChangeMeta) (Subscription, bool, error) {
+// records who holds it: meta's device, or the first-party apps. A login
+// given is kept as the caller's own; setLogin puts it on the show too, and
+// holds makes the caller the follower the show is fetched for.
+func (l *Podcasts) attachSubscription(ctx context.Context, uc *UserCtx, pod *model.Podcast, req SubscribeRequest, meta subChangeMeta, setLogin, holds bool) (Subscription, bool, error) {
 	if showWithheld(uc, pod) {
 		return Subscription{}, false, &Error{Kind: KindForbidden,
 			Msg: "this account cannot subscribe to explicit shows"}
@@ -148,12 +201,19 @@ func (l *Podcasts) attachSubscription(ctx context.Context, uc *UserCtx, pod *mod
 	feedURL := strings.TrimSpace(req.URL)
 
 	hasCreds := req.Username != "" || req.Password != ""
+	var sealed []byte
 	if hasCreds {
-		// AddSource applies credentials on create; re-adding an existing
-		// show syncs but keeps old auth, so rotation writes explicitly.
+		var err error
+		if sealed, err = l.sealFollowerLogin(uc.ID, show, req.Username, req.Password); err != nil {
+			return Subscription{}, false, err
+		}
+	}
+	if hasCreds && setLogin {
+		// The holder's new login at the show's address: rotation.
 		if err := l.lib.Podcasts().SetAuth(ctx, pod.PID, req.Username, req.Password); err != nil {
 			return Subscription{}, false, classify(err)
 		}
+		l.markShowCredentialed(ctx, show)
 	}
 	// An address that carries a credential is as much the show's secret
 	// as a login; one no fetch put in the catalog is marked here.
@@ -195,6 +255,16 @@ func (l *Podcasts) attachSubscription(ctx context.Context, uc *UserCtx, pod *mod
 					l.markShowPrivate(ctx, show)
 				}
 				l.afterSubscriptionChange(ctx, uc, show, gpodderEventURL(pod, feedURL), "add", subChangeMeta{deviceID: holder})
+			}
+		}
+		if sealed != nil {
+			if err := l.db.SetSubscriptionLogin(ctx, uc.ID, show, sealed); err != nil {
+				return &Error{Kind: KindInternal, Err: err}
+			}
+		}
+		if holds {
+			if _, err := l.db.SetFeedHolder(ctx, show, uc.ID); err != nil {
+				return &Error{Kind: KindInternal, Err: err}
 			}
 		}
 		if meta.park != "" {
@@ -247,12 +317,12 @@ func (l *Podcasts) unsubscribe(ctx context.Context, uc *UserCtx, apiShowPID stri
 	// and every device's parked ask for the show, which a retry would land
 	// again.
 	var existed bool
-	if err := func() error {
+	if err := l.leaveHeldShow(ctx, pod.PID, uc.ID, func() (bool, error) {
 		defer l.lockMembership(uc.ID)()
 		var err error
 		var feedURL string
 		if existed, feedURL, err = l.db.RemoveSubscription(ctx, uc.ID, string(pod.PID)); err != nil {
-			return &Error{Kind: KindInternal, Err: err}
+			return false, &Error{Kind: KindInternal, Err: err}
 		}
 		if testHookMembership != nil {
 			testHookMembership("removed")
@@ -267,7 +337,7 @@ func (l *Podcasts) unsubscribe(ctx context.Context, uc *UserCtx, apiShowPID stri
 			l.Integrations.resolveNotificationsFor(ctx, apiPID(PrefixPodcast, pod.PID), uc.ID)
 		}
 		if err := l.dropShowParks(ctx, uc.ID, pod, feedURL); err != nil {
-			return err
+			return existed, err
 		}
 		if testHookMembership != nil {
 			testHookMembership("unsubscribe")
@@ -275,8 +345,8 @@ func (l *Podcasts) unsubscribe(ctx context.Context, uc *UserCtx, apiShowPID stri
 		if existed {
 			l.afterSubscriptionChange(ctx, uc, string(pod.PID), gpodderEventURL(pod, feedURL), "remove", meta)
 		}
-		return nil
-	}(); err != nil {
+		return existed, nil
+	}); err != nil {
 		return err
 	}
 	if !existed {

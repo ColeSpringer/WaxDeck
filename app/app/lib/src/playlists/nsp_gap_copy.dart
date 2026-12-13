@@ -36,6 +36,7 @@ String nspGapSentence(
     'days_not_number' => l10n.playlistNspGapDaysNotNumber(op, field),
     'range_shape' => l10n.playlistNspGapRangeShape(op, field),
     'bad_value' => l10n.playlistNspGapBadValue(op, field),
+    'bad_comment' => l10n.playlistNspGapBadComment,
     'bad_limit' => l10n.playlistNspGapBadLimit,
     'bad_offset' => l10n.playlistNspGapBadOffset,
     'bad_sort' => l10n.playlistNspGapBadSort,

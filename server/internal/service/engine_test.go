@@ -15,6 +15,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/colespringer/waxflow/source"
 
 	"github.com/colespringer/waxdeck/server/internal/auth"
 	"github.com/colespringer/waxdeck/server/internal/bridge/flow"
@@ -269,12 +272,13 @@ func TestTheServiceFollowsTheEngineAcrossABlip(t *testing.T) {
 }
 
 // fakeSidecar is a streaming sidecar a real bridge talks to: away until
-// told otherwise, it refuses to reload with a root it cannot open (the
-// one named, or one whose folder is not there), and it records the root
-// names its config file held at each reload, as the real one reconciles
-// against that file.
+// told otherwise, it answers a reload with a root it cannot open (the one
+// named, or one whose folder is not there) as unmounted, as the real one
+// does, and it records the root names its config file held at each
+// reload, as the real one reconciles against that file.
 type fakeSidecar struct {
 	away       atomic.Bool
+	noStatus   atomic.Bool
 	cannotOpen string
 	mu         sync.Mutex
 	reloads    [][]string
@@ -329,8 +333,7 @@ func sidecarConfigRoots(t *testing.T, path string) []Root {
 }
 
 // bridgeOverFakeSidecar is the real bridge, followed by svc from boot,
-// over a sidecar whose config file lists none of the catalog's roots (one
-// it refused before, say, which a refusal keeps out of the file), the
+// over a sidecar whose config file lists none of the catalog's roots, the
 // engine not answering yet. Its log reaches logs.
 func bridgeOverFakeSidecar(t *testing.T, ctx context.Context, svc *Library, cannotOpen string, logs *lockedBuffer) (*flow.Bridge, *fakeSidecar, string) {
 	t.Helper()
@@ -360,6 +363,26 @@ func bridgeOverFakeSidecar(t *testing.T, ctx context.Context, svc *Library, cann
 	return bridge, e, configPath
 }
 
+// whyUnmounted is what the real engine says of a root it cannot serve, in
+// the text GET /roots gives: a folder it cannot open, or one that opens
+// holding nothing but the placeholders a mount point carries. It is empty
+// for a root that is mounted.
+func (e *fakeSidecar) whyUnmounted(r Root) string {
+	if slices.Contains(strings.Split(e.cannotOpen, ","), r.Name) {
+		return "open " + r.Path + ": permission denied"
+	}
+	entries, err := os.ReadDir(r.Path)
+	if err != nil {
+		return "open " + r.Path + ": no such file or directory"
+	}
+	for _, en := range entries {
+		if !strings.HasPrefix(en.Name(), ".") {
+			return ""
+		}
+	}
+	return "read " + r.Path + ": " + source.ErrRootEmpty.Error()
+}
+
 // newFakeSidecar serves a fakeSidecar over the config file at configPath,
 // away until told otherwise.
 func newFakeSidecar(t *testing.T, configPath, cannotOpen string) (*fakeSidecar, *httptest.Server) {
@@ -375,7 +398,18 @@ func newFakeSidecar(t *testing.T, configPath, cannotOpen string) (*fakeSidecar, 
 		}
 		switch r.URL.Path {
 		case "/caps":
-			fmt.Fprint(w, `{"schemaVersion":1,"outputs":[{"name":"flac","live":true}],"delivery":{"progressive":true,"rootsReload":true},"dsp":{}}`)
+			fmt.Fprintf(w, `{"schemaVersion":1,"outputs":[{"name":"flac","live":true}],"delivery":{"progressive":true,"rootsReload":true,"rootsStatus":%t},"dsp":{}}`, !e.noStatus.Load())
+		case "/roots":
+			if e.noStatus.Load() {
+				http.NotFound(w, r)
+				return
+			}
+			status := []map[string]any{}
+			for _, r := range sidecarConfigRoots(t, configPath) {
+				why := e.whyUnmounted(r)
+				status = append(status, map[string]any{"name": r.Name, "path": r.Path, "mounted": why == "", "error": why, "since": time.Now()})
+			}
+			json.NewEncoder(w).Encode(map[string]any{"schemaVersion": 1, "roots": status})
 		case "/roots/reload":
 			roots := sidecarConfigRoots(t, configPath)
 			names := make([]string, 0, len(roots))
@@ -385,17 +419,17 @@ func newFakeSidecar(t *testing.T, configPath, cannotOpen string) (*fakeSidecar, 
 			e.mu.Lock()
 			e.reloads = append(e.reloads, names)
 			e.mu.Unlock()
+			unmounted := []string{}
 			for _, r := range roots {
-				if _, err := os.Stat(r.Path); r.Name == e.cannotOpen || err != nil {
-					w.Header().Set("Content-Type", "application/json")
-					w.WriteHeader(http.StatusBadRequest)
-					fmt.Fprintf(w, `{"error":"opening root %s: no such file or directory","code":"invalid-request","schemaVersion":1}`, r.Name)
-					return
+				if e.whyUnmounted(r) != "" {
+					unmounted = append(unmounted, r.Name)
 				}
 			}
-			// The real engine answers with the roots it now serves.
+			// The real engine answers with the roots it now serves, and
+			// lists the ones it could not open as unmounted.
 			served, _ := json.Marshal(names)
-			fmt.Fprintf(w, `{"schemaVersion":1,"added":[],"removed":[],"changed":[],"roots":%s}`, served)
+			gone, _ := json.Marshal(unmounted)
+			fmt.Fprintf(w, `{"schemaVersion":1,"added":[],"removed":[],"changed":[],"roots":%s,"unmounted":%s,"remounted":[]}`, served, gone)
 		default:
 			http.NotFound(w, r)
 		}
@@ -405,12 +439,11 @@ func newFakeSidecar(t *testing.T, configPath, cannotOpen string) (*fakeSidecar, 
 }
 
 // A root the sidecar cannot open, offered at a start while the engine is
-// not answering yet (every compose start), never reaches the config file
-// the sidecar boots from, before or after the engine answers: the bridge
-// holds it until a reload can check it, the engine's answer offers it
-// once, the reload refuses it, and the refusal is remembered as a refused
-// offer always is.
-func TestARootTheSidecarRefusesNeverReachesTheConfigItBootsFrom(t *testing.T) {
+// not answering yet (every compose start), is held until the engine
+// answers and a reload takes it. The engine keeps it, unmounted, and
+// retries it itself: the root goes into the config file and the bridge's
+// table, and it is not remembered as refused, so it is not offered again.
+func TestARootTheSidecarCannotOpenIsKeptAtItsAnswer(t *testing.T) {
 	t.Parallel()
 	ctx, svc, _ := newCatalogFixture(t)
 	logs := &lockedBuffer{}
@@ -423,20 +456,22 @@ func TestARootTheSidecarRefusesNeverReachesTheConfigItBootsFrom(t *testing.T) {
 	if err := bridge.Connect(ctx); err != nil {
 		t.Fatal(err)
 	}
-	libDir := svc.Roots.Table()[0].Path
 	waitFor(t, func() bool {
 		svc.Roots.flowSyncMu.Lock()
 		defer svc.Roots.flowSyncMu.Unlock()
-		return svc.Roots.flowRefused["lib"].path == libDir
-	}, "the refusal remembered as a refused offer is")
-	if got := sidecarConfigNames(t, configPath); len(got) != 0 {
-		t.Fatalf("config after the refusal = %v, want no roots", got)
+		return slices.Contains(bridge.RootNames(), "lib")
+	}, "the unmounted root kept at the answer")
+	if got := sidecarConfigNames(t, configPath); !slices.Equal(got, []string{"lib"}) {
+		t.Fatalf("config after the answer = %v, want lib kept", got)
+	}
+	svc.Roots.flowSyncMu.Lock()
+	refused := len(svc.Roots.flowRefused)
+	svc.Roots.flowSyncMu.Unlock()
+	if refused != 0 {
+		t.Fatalf("%d roots remembered as refused, want none: the engine took it", refused)
 	}
 	if n := e.offers("lib"); n != 1 {
-		t.Fatalf("the answer offered the refused root %d times, want once", n)
-	}
-	if slices.Contains(bridge.RootNames(), "lib") {
-		t.Fatal("the bridge maps a root the sidecar refused")
+		t.Fatalf("the answer offered lib %d times, want once", n)
 	}
 }
 

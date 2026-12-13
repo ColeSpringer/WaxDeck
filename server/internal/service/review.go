@@ -647,7 +647,7 @@ func (l *Ingest) setReleaseStatus(ctx context.Context, pid model.PID, unofficial
 	if unofficial {
 		values = []string{releaseStatusUnofficial}
 	}
-	_, _, err := l.lib.SetItemTag(ctx, pid, releaseStatusKey, values, waxbinTagOpts(unofficial, writeBack))
+	_, err := l.lib.SetItemTags(ctx, pid, []model.TagEdit{{Key: releaseStatusKey, Values: values}}, waxbinTagOpts(unofficial, writeBack))
 	return err
 }
 

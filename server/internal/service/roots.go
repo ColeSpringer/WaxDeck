@@ -50,7 +50,11 @@ type Roots struct {
 	// offer.
 	flowSyncMu  sync.Mutex
 	flowRefused map[string]flowRefusal
-	flowOutages atomic.Uint64
+	// flowUnmounted holds the roots the engine took but cannot open the
+	// folder of yet, by name, with the warning they were given: a create
+	// whose root a feed refresh taught first still says it.
+	flowUnmounted map[string]flowUnmount
+	flowOutages   atomic.Uint64
 	// streaming is the streaming engine's state as the bridge last said
 	// (SetEngineState), nil before anything was said.
 	streaming atomic.Pointer[EngineState]

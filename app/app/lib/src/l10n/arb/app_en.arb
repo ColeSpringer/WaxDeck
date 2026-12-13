@@ -466,6 +466,10 @@
   "@adminEnrichmentIdentityStillAsks": {
     "description": "Closes the MusicBrainz source's caption, after the built-in mark: switching this source off leaves out only its genres, and identity lookups still ask MusicBrainz. No full stop."
   },
+  "adminEnrichmentIdsHeld": "Files waiting on an album or release-group id",
+  "@adminEnrichmentIdsHeld": {
+    "description": "Tile: files an album's or release group's id waits on; the id goes on every member file in one pass or none."
+  },
   "adminEnrichmentLastRunFinished": "Finished {when}",
   "@adminEnrichmentLastRunFinished": {
     "description": "When the last pass finished. {when} is a relative time.",
@@ -5515,6 +5519,10 @@
   "@healthCatalogClean": {
     "description": "Result of a catalog check that found nothing out of step and nothing to tidy."
   },
+  "healthCatalogCovers": "Covers out of date",
+  "@healthCatalogCovers": {
+    "description": "Row of the catalog check counting items whose cover from their files is not the picture those files now hold."
+  },
   "healthCatalogDrift": "Out of step",
   "@healthCatalogDrift": {
     "description": "Result of a catalog check that found derived data out of step with the catalog's records; the counts follow."
@@ -5539,9 +5547,17 @@
   "@healthCatalogOverline": {
     "description": "Line above the Catalog check heading, naming what the check covers."
   },
+  "healthCatalogPartsOnNonBooks": "Book parts assigned to items that are no book",
+  "@healthCatalogPartsOnNonBooks": {
+    "description": "Row of the catalog check counting audiobook part assignments to items that are no longer books, which a repair deletes."
+  },
   "healthCatalogPlaylistNumbering": "Playlists numbered with gaps",
   "@healthCatalogPlaylistNumbering": {
     "description": "Row of the catalog check counting playlists whose entry positions have gaps; their order reads the same either way."
+  },
+  "healthCatalogRecountsPending": "Totals still to recount",
+  "@healthCatalogRecountsPending": {
+    "description": "Row of the catalog check counting artists, albums, release groups and genres a scan has yet to recount. Not drift: a running scan recounts them by its end."
   },
   "healthCatalogRefusedTagRows": "Tags under names no longer accepted",
   "@healthCatalogRefusedTagRows": {
@@ -5586,6 +5602,10 @@
   "healthCatalogSortKeys": "Names sorting out of place",
   "@healthCatalogSortKeys": {
     "description": "Row of the catalog check counting names whose stored sort key is not the one the catalog generates now."
+  },
+  "healthCatalogSortSpellings": "Sort spellings out of date",
+  "@healthCatalogSortSpellings": {
+    "description": "Row of the catalog check counting albums, release groups and artists whose sort spelling is not the one their tracks and books state most."
   },
   "healthCatalogTidy": "Consistent, but untidy",
   "@healthCatalogTidy": {
@@ -8648,6 +8668,10 @@
   "@organizeHoldCollision": {
     "description": "Why a move is held back: another move of the same run claims the place first."
   },
+  "organizeHoldLinkedFolder": "Its folder is reached through a link, which scans do not follow",
+  "@organizeHoldLinkedFolder": {
+    "description": "Why a move is held back: the destination folder sits behind a symbolic link below the library's folder, so a scan would not find the file there."
+  },
   "organizeHoldMissing": "The file is not on disk",
   "@organizeHoldMissing": {
     "description": "Why a move is held back: the catalog's file is gone from the disk."
@@ -8667,6 +8691,10 @@
   "organizeHoldReadOnly": "The library is read-only",
   "@organizeHoldReadOnly": {
     "description": "Why a run or an undo held a file back: its library is read-only."
+  },
+  "organizeHoldRootUnreachable": "The library's folder is out of reach",
+  "@organizeHoldRootUnreachable": {
+    "description": "Why a move is held back: the library's folder does not answer, as when a network share is not mounted."
   },
   "organizeHoldServerReadOnly": "The server is read-only",
   "@organizeHoldServerReadOnly": {
@@ -10252,6 +10280,10 @@
   "playlistNoManualLists": "No manual playlists yet.",
   "@playlistNoManualLists": {
     "description": "Said in the add-to-playlist sheet when the account owns no list an item could join."
+  },
+  "playlistNspGapBadComment": "The comment is not text a playlist description can hold, so it was left out.",
+  "@playlistNspGapBadComment": {
+    "description": "NSP gap sentence, import: the document's comment cannot become a playlist description."
   },
   "playlistNspGapBadLimit": "The limit is not a whole number.",
   "@playlistNspGapBadLimit": {

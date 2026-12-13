@@ -244,21 +244,21 @@ func TestFeedStateFailureAccounting(t *testing.T) {
 	d := openTest(t)
 	ctx := context.Background()
 
-	st, err := d.RecordFeedFailure(ctx, "show-1", "timeout", 10, 3)
+	st, err := d.RecordFeedFailure(ctx, "show-1", "unreachable", "timeout", 10, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if st.ConsecutiveFailures != 1 || st.Disabled {
 		t.Fatalf("after one failure: %+v", st)
 	}
-	if _, err := d.RecordFeedFailure(ctx, "show-1", "timeout", 20, 3); err != nil {
+	if _, err := d.RecordFeedFailure(ctx, "show-1", "unreachable", "timeout", 20, 3); err != nil {
 		t.Fatal(err)
 	}
-	st, err = d.RecordFeedFailure(ctx, "show-1", "timeout", 30, 3)
+	st, err = d.RecordFeedFailure(ctx, "show-1", "unreachable", "timeout", 30, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.ConsecutiveFailures != 3 || !st.Disabled {
+	if st.ConsecutiveFailures != 3 || !st.Disabled || st.LastReason != "unreachable" {
 		t.Fatalf("after three failures: %+v", st)
 	}
 
@@ -269,7 +269,7 @@ func TestFeedStateFailureAccounting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.ConsecutiveFailures != 0 || st.Disabled || st.LastSyncedNS != 40 {
+	if st.ConsecutiveFailures != 0 || st.Disabled || st.LastSyncedNS != 40 || st.LastReason != "" {
 		t.Fatalf("after recovery: %+v", st)
 	}
 }

@@ -579,10 +579,9 @@ paths:
         Administrators only. Unpaginated: libraries are a handful of roots,
         not a collection that grows with content.
 
-        The podcast library (`media` is `podcast`) is listed once the
-        server has fetched its first episode, which is when it is created.
-        Granting it grants podcasts: every show and every episode, fetched
-        or not.
+        The podcast library (`media` is `podcast`) is listed whenever the
+        server has a podcast directory. Granting it grants podcasts: every
+        show and every episode, fetched or not.
 
         `itemCount` is opt-in through `counts`, because it is the one
         field here that costs anything: the catalog has no library
@@ -9650,13 +9649,35 @@ paths:
         to the existing show without refetching. Subscribing to a show
         the caller already follows returns the existing subscription
         with its settings unchanged (200 instead of 201), except that
-        supplied credentials always replace the show's stored
-        credentials: re-subscribing with new credentials is the
-        rotation path. Credentials are stored once per show (the last
-        supplied set wins, whoever supplied it), apply to feed and
-        enclosure fetches, and are sealed at rest and never returned by
-        any endpoint. Supplying credentials, or subscribing by an address
-        that carries user info or a query parameter named like a
+        supplied credentials are kept as the caller's own. A show is
+        fetched, feed and enclosures, with one follower's address and
+        credentials, at first those of the follower who cataloged it;
+        the follower it is fetched for re-subscribing with new
+        credentials at the show's address is the rotation path, and with
+        a new address moves a members-only show onto it. Another
+        follower's subscribe, by its own address or with its own
+        credentials, moves a members-only show onto them when the show's
+        own address or credentials were last refused, reported gone or
+        answered with something that is not a feed, or when the follower
+        it was fetched for has unsubscribed, and otherwise leaves the
+        show as it is. Only a members-only show moves: one fetched, now
+        or before, with credentials or by an address that carries user
+        info or a query parameter named like a credential; a follower's
+        own credentials or private setting never make a show one, except
+        that a show whose own address was last refused, and asked again
+        without credentials answers 401, takes the credentials of a
+        subscribe at that address when the show then syncs with them,
+        and that subscriber becomes the one it is fetched for. A move
+        stays on the feed's own host, an http address and its https form
+        counting as one, and a YouTube show is never moved.
+        A subscribe with no credentials at the address of a show that
+        holds credentials, by a caller who does not follow it, would be
+        fetched with that show's credentials and is refused with
+        `feed-unreachable`, `params.reason` `host-refused`; one at any
+        other address is fetched with the caller's address alone.
+        Credentials are sealed
+        at rest and never returned by any endpoint. Supplying
+        credentials, or subscribing by an address that carries user info or a query parameter named like a
         credential, marks the show private (a global, sticky property;
         see the show schema). An account that may not manage podcasts,
         or cannot see the podcast library, is refused with `forbidden`.
@@ -13290,11 +13311,12 @@ paths:
         such as `(Live)`, `(Remix)`, `(Clean)`, `(Teaser)` or
         `(8D Audio)`, stay. Where a music source carries an
         auto-generated Art Track description, and that description names
-        the same title as the video, it supplies the title, the artist
-        (the artists it names, in place of the channel), the album and
-        the release date; one that gives no release date leaves the date
-        unwritten, and the upload date is never written in its place. A
-        description naming another title is not used. A music track with
+        the video's title (whole, where the video's title was cut
+        short), it supplies the title, the artist (the artists it names,
+        in place of the channel), the album and the release date; one
+        that gives no release date leaves the date unwritten, and the
+        upload date is never written in its place. A description naming
+        another title is not used. A music track with
         a title that still has no album once it lands, whether kept
         `as-is`, marked `unofficial`, or imported because its
         identification was declined, is given the album
@@ -14795,10 +14817,13 @@ components:
                 Present when the library exists but streaming from it does
                 not work yet, saying what an administrator still has to do.
                 Creating a root reconciles the WaxFlow sidecar so it serves
-                the same directory; where that cannot happen (a sidecar too
-                old to reload, a path it cannot open) browsing, downloading,
-                and direct playback still work and streaming waits for a
-                sidecar restart. Absent means streaming works now.
+                the same directory. A sidecar that cannot open the folder
+                yet keeps the root and mounts it by itself once the folder
+                opens (a container needs the folder mounted into it), and
+                one too old to reload needs a restart; browsing,
+                downloading, and direct playback work meanwhile. A folder
+                with nothing in it yet gives no warning. Absent means
+                streaming works now or will start by itself.
               example: >-
                 streaming from this library is not available yet: the
                 sidecar could not open /srv/media/audiobooks
@@ -15673,10 +15698,11 @@ components:
       required:
         [itemsMissingFromSearch, orphanSearchRows, artistRollupDrift,
         genreRollupDrift, releaseGroupRollupDrift, sortKeyDrift,
-        bookDurationDrift, bookIsbnKeyDrift, albumYearDrift,
-        releaseYearDrift, playlistPositionDrift, orphanArtSources,
+        sortSpellingDrift, bookDurationDrift, bookIsbnKeyDrift,
+        albumYearDrift, releaseYearDrift, coverDrift,
+        playlistPositionDrift, rollupsPending, orphanArtSources,
         orphanThumbnails, orphanTagProvenance, strandedTagRows,
-        consistent, reclaimable]
+        strandedAssignments, consistent, reclaimable]
       properties:
         itemsMissingFromSearch:
           type: integer
@@ -15706,6 +15732,11 @@ components:
           description: >
             Names whose stored sort key is not the one the catalog
             generates for them now, so they list out of place.
+        sortSpellingDrift:
+          type: integer
+          description: >
+            Albums, release groups and artists whose sort spelling is not
+            the one their tracks and books state most.
         bookDurationDrift:
           type: integer
           description: >
@@ -15724,12 +15755,26 @@ components:
           description: >
             Items whose release year differs from their track's or
             book's year.
+        coverDrift:
+          type: integer
+          description: >
+            Items whose cover from their files is not the picture those
+            files now hold.
         playlistPositionDrift:
           type: integer
           description: >
             Static playlists whose entry positions are not numbered from
             0 without gaps. Their order reads the same either way, so
             they do not count against `consistent`.
+        rollupsPending:
+          type: integer
+          description: >
+            Artists, albums, release groups and genres a running scan has
+            yet to recount; it recounts them by its end. While no scan
+            runs, those recounts are owed. A pending entity whose
+            rollup differs from its recount also shows in the drift
+            counts above; one whose rollup is right shows only here.
+            Does not count against `consistent`.
         orphanArtSources:
           type: integer
           description: Stored images no entity uses.
@@ -15746,17 +15791,23 @@ components:
           description: >
             Custom-tag values and locks under a key the catalog no longer
             accepts, and tag writes owed under a key no file can carry.
+        strandedAssignments:
+          type: integer
+          description: >
+            Audiobook part assignments to items that are no longer
+            books, which no scan applies.
         consistent:
           type: boolean
           description: >
-            True when every count is zero but `playlistPositionDrift`
-            and the four unused-row counts (`orphanArtSources`,
-            `orphanThumbnails`, `orphanTagProvenance`,
-            `strandedTagRows`).
+            True when every count is zero but `playlistPositionDrift`,
+            `rollupsPending` and the five unused-row counts
+            (`orphanArtSources`, `orphanThumbnails`,
+            `orphanTagProvenance`, `strandedTagRows`,
+            `strandedAssignments`).
         reclaimable:
           type: boolean
           description: >
-            True when any of the four unused-row counts is above zero:
+            True when any of the five unused-row counts is above zero:
             rows a repair deletes, which do not count against
             `consistent`.
 
@@ -17036,6 +17087,7 @@ components:
           tagsUnrepresented,
           tagsSkipped,
           tagsReadOnly,
+          idsHeld,
           stalled,
         ]
       properties:
@@ -17177,6 +17229,13 @@ components:
           description: >
             Files left unwritten because their library is read-only; a
             later pass writes them once the flag clears.
+        idsHeld:
+          type: integer
+          description: >
+            Files an album's or release group's id waits on. The id goes
+            on every member file in one pass or none, so it waits while one
+            cannot take it: a read-only library, a file off disk, or a
+            format the tag writer does not write.
         stalled:
           type: array
           description: >
@@ -21644,9 +21703,13 @@ components:
             claims the destination), `occupied` (a file the pass does not
             move holds it), `occupied-case` (one named apart from it only
             by case or Unicode form stands beside it), `untagged`,
-            `missing`, `virtual` (a cue rip's shared file), `book-held`
-            (another part of the book is held) and `read-only` (the server
-            is read-only). A code with nothing held is absent.
+            `missing`, `root-unreachable` (its library's folder does not
+            answer, as when a share is not mounted), `linked-folder` (its
+            destination folder is reached through a link below the library's
+            folder, which a scan does not follow), `virtual` (a cue rip's
+            shared file), `book-held` (another part of the book is held)
+            and `read-only` (the server is read-only). A code with nothing
+            held is absent.
           additionalProperties:
             type: integer
         holds:
@@ -21714,6 +21777,8 @@ components:
             - occupied-case
             - untagged
             - missing
+            - root-unreachable
+            - linked-folder
             - virtual
             - book-held
             - read-only
@@ -24079,9 +24144,9 @@ components:
             `duration_not_whole_ms`, `value_too_large`,
             `unsupported_sort_field`, `random_with_sorts`,
             `extra_sort_term`, `random_needs_limit`, `limit_mode`,
-            `limit_seed`, `limit_budget`, `entity_widens` and
-            `entity_files`. A client that does not know a code shows
-            `reason`.
+            `limit_seed`, `limit_budget`, `entity_widens`,
+            `entity_files` and `bad_comment`. A client that does not know a
+            code shows `reason`.
         field:
           type: string
           description: The field this gap is about, where one is named.
@@ -27306,8 +27371,9 @@ components:
             (entities with no items deleted), `orphansPending` (those
             its last orphans step noted for the next repair),
             `artSourcesReclaimed`, `thumbnailsReclaimed`,
-            `tagProvenanceReclaimed`, `strandedTagRowsReclaimed` and
-            `searchRowsRebuilt` (entries written or dropped); `runs`,
+            `tagProvenanceReclaimed`, `strandedTagRowsReclaimed`,
+            `strandedAssignmentsReclaimed` and `searchRowsRebuilt`
+            (entries written or dropped); `runs`,
             what each run of the task did: the steps it finished, in
             order, with `error` saying why a run stopped short and
             `handedOff` marking one a catalog hand-off cut short; and

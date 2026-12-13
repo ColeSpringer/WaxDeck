@@ -4,11 +4,10 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
 	"testing"
 
 	"github.com/colespringer/waxdeck/fixtures"
+	"github.com/colespringer/waxflow/m3u8"
 )
 
 // The conformance presentations are the tone as the streaming engine
@@ -22,7 +21,7 @@ func TestConformancePresentations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	codecs := map[string]string{"opus": `CODECS="Opus"`, "flac": `CODECS="fLaC"`}
+	codecs := map[string]string{"opus": "Opus", "flac": "fLaC"}
 	if len(masters) != len(fixtures.ConformancePresentationFormats) {
 		t.Fatalf("%d presentations, want one per format", len(masters))
 	}
@@ -47,41 +46,33 @@ func verifyPresentation(t *testing.T, dir string, tone fixtures.Spec, codecs str
 		}
 		return b
 	}
-	m := string(read("master.m3u8"))
-	if !strings.HasPrefix(m, "#EXTM3U\n") || !strings.Contains(m, "#EXT-X-STREAM-INF:BANDWIDTH=") ||
-		!strings.Contains(m, codecs) || !strings.Contains(m, "\nmedia.m3u8\n") {
-		t.Fatalf("master:\n%s", m)
+	master, err := m3u8.ParseMaster(string(read("master.m3u8")))
+	if err != nil {
+		t.Fatal(err)
 	}
-	media := string(read("media.m3u8"))
-	for _, want := range []string{"#EXT-X-PLAYLIST-TYPE:VOD\n", `#EXT-X-MAP:URI="init.mp4"`, "#EXT-X-ENDLIST\n"} {
-		if !strings.Contains(media, want) {
-			t.Fatalf("media playlist lacks %q:\n%s", want, media)
-		}
+	if len(master.Variants) != 1 || master.Variants[0].URI != "media.m3u8" || master.Variants[0].Codecs != codecs {
+		t.Fatalf("master variants %+v, want one media.m3u8 with codecs %q", master.Variants, codecs)
+	}
+	media, err := m3u8.ParseMedia(string(read("media.m3u8")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if media.InitURI != "init.mp4" || !media.End {
+		t.Fatalf("media playlist init %q end %v, want init.mp4 and an ENDLIST", media.InitURI, media.End)
 	}
 	if init := read("init.mp4"); len(init) < 8 || string(init[4:8]) != "ftyp" {
 		t.Fatalf("init header starts %q, want an ftyp box", init[:min(8, len(init))])
 	}
 	var total float64
-	var segments int
-	lines := strings.Split(media, "\n")
-	for i, line := range lines {
-		seconds, ok := strings.CutPrefix(line, "#EXTINF:")
-		if !ok {
-			continue
-		}
-		d, err := strconv.ParseFloat(strings.TrimSuffix(seconds, ","), 64)
-		if err != nil {
-			t.Fatalf("EXTINF %q: %v", line, err)
-		}
-		total += d
-		segments++
-		seg := read(lines[i+1])
+	for _, row := range media.Segments {
+		total += row.Seconds
+		seg := read(row.URI)
 		if len(seg) < 8 || (string(seg[4:8]) != "styp" && string(seg[4:8]) != "moof") {
-			t.Fatalf("segment %s starts %q, want an fMP4 fragment", lines[i+1], seg[:min(8, len(seg))])
+			t.Fatalf("segment %s starts %q, want an fMP4 fragment", row.URI, seg[:min(8, len(seg))])
 		}
 	}
-	if segments < 4 {
-		t.Fatalf("%d segments, want the tone cut every two seconds", segments)
+	if len(media.Segments) < 4 {
+		t.Fatalf("%d segments, want the tone cut every two seconds", len(media.Segments))
 	}
 	if want := tone.Duration.Seconds(); math.Abs(total-want) > 0.05 {
 		t.Fatalf("segments add up to %.3f s, want the tone's %.3f", total, want)

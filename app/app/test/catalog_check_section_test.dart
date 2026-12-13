@@ -31,6 +31,7 @@ CatalogConsistency _check({
   int itemsMissingFromSearch = 0,
   int playlistPositionDrift = 0,
   int orphanArtSources = 0,
+  int rollupsPending = 0,
 }) => CatalogConsistency(
   itemsMissingFromSearch: itemsMissingFromSearch,
   orphanSearchRows: 0,
@@ -38,15 +39,19 @@ CatalogConsistency _check({
   genreRollupDrift: 0,
   releaseGroupRollupDrift: 0,
   sortKeyDrift: sortKeyDrift,
+  sortSpellingDrift: 0,
   bookDurationDrift: 0,
   bookIsbnKeyDrift: 0,
   albumYearDrift: 0,
   releaseYearDrift: 0,
+  coverDrift: 0,
   playlistPositionDrift: playlistPositionDrift,
+  rollupsPending: rollupsPending,
   orphanArtSources: orphanArtSources,
   orphanThumbnails: 0,
   orphanTagProvenance: 0,
   strandedTagRows: 0,
+  strandedAssignments: 0,
   consistent: sortKeyDrift == 0 && itemsMissingFromSearch == 0,
   reclaimable: orphanArtSources > 0,
 );
@@ -210,15 +215,19 @@ void main() {
         genreRollupDrift: 4,
         releaseGroupRollupDrift: 5,
         sortKeyDrift: 6,
-        bookDurationDrift: 7,
-        bookIsbnKeyDrift: 8,
-        albumYearDrift: 9,
-        releaseYearDrift: 10,
-        playlistPositionDrift: 11,
-        orphanArtSources: 12,
-        orphanThumbnails: 13,
-        orphanTagProvenance: 14,
-        strandedTagRows: 15,
+        sortSpellingDrift: 7,
+        bookDurationDrift: 8,
+        bookIsbnKeyDrift: 9,
+        albumYearDrift: 10,
+        releaseYearDrift: 11,
+        coverDrift: 12,
+        playlistPositionDrift: 13,
+        orphanArtSources: 14,
+        orphanThumbnails: 15,
+        orphanTagProvenance: 16,
+        strandedTagRows: 17,
+        strandedAssignments: 18,
+        rollupsPending: 19,
         consistent: false,
         reclaimable: true,
       );
@@ -231,15 +240,19 @@ void main() {
       _l10n.healthCatalogGenreTotals,
       _l10n.healthCatalogReleaseGroupTotals,
       _l10n.healthCatalogSortKeys,
+      _l10n.healthCatalogSortSpellings,
       _l10n.healthCatalogBookLengths,
       _l10n.healthCatalogBookIsbnKeys,
       _l10n.healthCatalogAlbumYears,
       _l10n.healthCatalogReleaseYears,
+      _l10n.healthCatalogCovers,
       _l10n.healthCatalogPlaylistNumbering,
       _l10n.healthCatalogUnusedImages,
       _l10n.healthCatalogUnusedThumbnails,
       _l10n.healthCatalogReservedTagRecords,
       _l10n.healthCatalogRefusedTagRows,
+      _l10n.healthCatalogPartsOnNonBooks,
+      _l10n.healthCatalogRecountsPending,
     ];
     for (final (i, label) in labels.indexed) {
       expect(_besideLabel(label, i + 1), findsOneWidget, reason: label);
@@ -255,6 +268,16 @@ void main() {
     expect(_inResult(_l10n.healthCatalogTidy), findsOneWidget);
     expect(_inResult(_l10n.healthCatalogUnusedImages), findsOneWidget);
     expect(_inResult('3'), findsOneWidget);
+  });
+
+  testWidgets('recounts a scan still owes read neither as drift nor as '
+      'untidy', (tester) async {
+    final repo = _repo()..catalogConsistency = _check(rollupsPending: 4);
+    await _pump(tester, repo);
+    await _tap(tester, SemanticsIds.catalogCheckVerify);
+    expect(_inResult(_l10n.healthCatalogClean), findsOneWidget);
+    expect(_inResult(_l10n.healthCatalogRecountsPending), findsOneWidget);
+    expect(_inResult('4'), findsOneWidget);
   });
 
   testWidgets('a failed check says why', (tester) async {

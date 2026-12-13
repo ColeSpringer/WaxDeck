@@ -217,7 +217,9 @@ with how many files moved, were held back and failed.
 
 A backup is one zip archive holding both databases (the catalog via
 its own backup facility, the server database as a consistent
-snapshot). Media files are never included. The encryption keyfile is
+snapshot). Media files are never included, nor are generated
+thumbnails: they live in `waxbin.db.thumbs` beside the catalog and are
+made again as covers are viewed. The encryption keyfile is
 excluded by design: an archive holding both the database and the key
 would be plaintext-equivalent for stored credentials, so keep the
 keyfile safe separately.
@@ -350,13 +352,18 @@ attached to:
 ## Catalog check and repair
 
 The catalog keeps some values derived from its own records: the search
-index, the artist, genre and release-group totals, sort keys, book
-lengths and ISBN keys, album and release years, and playlist positions.
+index, the artist, genre and release-group totals, sort keys and the
+sort spellings albums, release groups and artists take from their
+tracks, book lengths and ISBN keys, album and release years, covers
+read from files, and playlist positions.
 **Catalog check**, at the end of the Health screen (administrators
 only), compares each with a fresh count and lists what disagrees (for
 the search index, the items it has no entry for and the entries with no
 item), beside the unused rows a repair deletes (images and thumbnails
-nothing uses, tag records nothing can reach). **Repair** asks first,
+nothing uses, tag records nothing can reach, audiobook part assignments
+to items that are no longer books). A scan recounts the totals it
+touches by its end, so a check during one lists those as still to
+recount rather than as out of step. **Repair** asks first,
 then queues a `catalog-repair` task you follow in Tasks: it recomputes
 what the check counts, deletes artists, albums, release groups, genres
 and series left with no items (once a repair at least a day earlier
@@ -433,7 +440,9 @@ leaves out its genres only; the identity lookups still run.
 source answered, walk by walk, how many lookups a failing source left
 owed for the next pass, and which phases stopped early because every
 source serving them failed three times in a row, and with tag
-write-back on, how many files a read-only library kept unwritten.
+write-back on, how many files a read-only library kept unwritten and
+how many files wait on an album or release-group id, which goes on
+every member file in one pass or none.
 **Response cache**
 holds the census and prune described under scheduled jobs.
 
@@ -626,12 +635,9 @@ server that finds no file at startup writes one with its configured
 roots, and a configured root an existing file does not list is added the
 same way when the server starts. While the engine
 is not answering (still starting, or stopped), a removed library still
-leaves the file at once, so the engine never starts on a folder that is
-gone, and the reload follows once it answers. A new one waits for that
-answer instead: only a reload checks that the engine can open a path,
-so one it cannot open never reaches the file it starts from (the
-configured roots a first start seeds are the exception, which is why
-compose mounts them in both containers). A reload the engine answers
+leaves the file at once, and the reload follows once it answers. A new
+one waits for that answer instead, and goes into the file once the
+reload takes it. A reload the engine answers
 without the root just written means it reads another file; the create
 then fails naming the path. Under
 compose the file lives in the `waxflow` volume both containers mount,
@@ -645,23 +651,23 @@ from a config file - pinning them with `WAXFLOW_ROOTS` disables the
 endpoint, since that variable is read once at process start. And a
 runtime-added root only streams if its path is already inside a volume
 the engine mounts; the reload reconciles names and paths, it cannot
-mount a filesystem. The engine opens each root while reconciling, so a
-path it cannot see fails the reload with a plain error rather than half
-working. Either way the library is created and keeps browsing and
-downloading; the reason streaming has to wait for an engine restart
-comes back on the create response, stays on the Libraries screen until
-the next one, and is recorded on the `library.create` audit entry.
+mount a filesystem. A path the engine cannot open (or finds empty) does
+not fail the reload: the engine keeps the root, asks players to retry
+streams from it, and mounts it by itself within seconds of the folder
+opening, with no restart. The library is created and keeps browsing and
+downloading either way; when the engine could not open a new library's
+folder, that reason comes back on the create response, stays on the
+Libraries screen until the next one, and is recorded on the
+`library.create` audit entry. A new library on a folder that is still
+empty gets no such note.
 
-The engine does not start while a folder its config names is missing. A
-library whose folder goes away after it was mounted (a folder renamed or
-deleted, a drive unplugged together with its mount point) stays in that
-config, so the engine's next start fails on it: the server keeps
-running and reports the engine unreachable, originals still play, and
-every library waits for transcoding, gapless playback, voice boost and
-the book tools until the engine starts again. Bring the folder back
-(mount the drive again), or remove the library, which takes the folder
-out of the config; the engine then starts on its next try. A drive
-unplugged while its mount point stays, empty, does not stop the engine.
+A library whose folder goes away after it was mounted (a folder renamed
+or deleted, a drive unplugged together with its mount point) stays in
+the config and no longer stops the engine from starting: it starts, the
+other libraries stream as before, and the missing one's streams answer
+retries until the folder is back and the engine mounts it. Originals
+keep playing meanwhile. Remove the library to take the folder out of the
+config.
 
 ## Removing a library
 

@@ -180,15 +180,20 @@ func newHarnessCore(t *testing.T, mutate func(*service.Config), engine harnessEn
 	if err != nil {
 		t.Fatal(err)
 	}
+	loginSealer, err := auth.NewAADSealer(secret, "waxdeck-feed-login-v1")
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	group := supervise.NewGroup(log)
 	h.group = group
 	cfg := service.Config{
-		DataDir:      dataDir,
-		Roots:        append([]service.Root{{Name: "lib", Path: h.library}}, extraRoots...),
-		Sealer:       sealer,
-		SecretCipher: cipher,
-		Logger:       log,
+		DataDir:         dataDir,
+		Roots:           append([]service.Root{{Name: "lib", Path: h.library}}, extraRoots...),
+		Sealer:          sealer,
+		SecretCipher:    cipher,
+		FeedLoginSealer: loginSealer,
+		Logger:          log,
 	}
 	if mutate != nil {
 		mutate(&cfg)

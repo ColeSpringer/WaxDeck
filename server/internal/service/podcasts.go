@@ -11,6 +11,7 @@ import (
 
 	"github.com/colespringer/waxbin/model"
 
+	"github.com/colespringer/waxdeck/server/internal/auth"
 	"github.com/colespringer/waxdeck/server/internal/providers"
 )
 
@@ -79,6 +80,11 @@ type Podcasts struct {
 	// podping holds the feed-URL index a chain notification resolves
 	// against, and the per-show floor between two podping-driven syncs.
 	podping podpingIndex
+	// loginSealer seals each follower's own feed login; see
+	// Config.FeedLoginSealer.
+	loginSealer *auth.AADSealer
+	// moves keeps two moves of one show from overlapping; see lockShow.
+	moves showMoves
 }
 
 func newPodcasts(c *core, cfg Config) *Podcasts {
@@ -89,6 +95,7 @@ func newPodcasts(c *core, cfg Config) *Podcasts {
 		retentionInUseWindow:  cmp.Or(cfg.RetentionInUseWindow, 2*time.Minute),
 		allowPrivateFeedHosts: cfg.AllowPrivateFeedHosts,
 		podcastDirectoryBase:  cfg.PodcastDirectoryBase,
+		loginSealer:           cfg.FeedLoginSealer,
 	}
 }
 

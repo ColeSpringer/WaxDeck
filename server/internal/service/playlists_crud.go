@@ -208,7 +208,7 @@ func (l *Playlists) createSmartFromQuery(
 	if _, err := l.lib.Count(ctx, q, owner); err != nil {
 		return Playlist{}, classify(err)
 	}
-	pid, err := l.lib.Playlists().CreateSmart(ctx, name, owner, vis, q)
+	pid, err := l.lib.Playlists().CreateSmart(ctx, name, "", owner, vis, q)
 	if err != nil {
 		return Playlist{}, classify(err)
 	}
@@ -434,7 +434,7 @@ func (l *Playlists) Items(ctx context.Context, uc *UserCtx, apiPlaylistPID, curs
 // list back when its members cannot be added: two writes behind one
 // call, so a failure leaves nothing for a retry to duplicate.
 func (l *Playlists) createStaticWith(ctx context.Context, name string, owner model.PID, vis model.PlaylistVisibility, items []model.PID) (model.PID, error) {
-	pid, err := l.lib.Playlists().CreateStatic(ctx, name, owner, vis)
+	pid, err := l.lib.Playlists().CreateStatic(ctx, name, "", owner, vis)
 	if err != nil {
 		return "", classify(err)
 	}

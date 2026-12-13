@@ -273,7 +273,6 @@ func (l *Integrations) RunPrune(ctx context.Context) error {
 		on, err := prune(ctx, time.Duration(days)*24*time.Hour)
 		record("organize journal", err)
 		if on > 0 {
-			l.Health.forgetOrganizeHistory()
 			l.log.Info("pruned organize journal", "rows", on, "retentionDays", days)
 		}
 	}

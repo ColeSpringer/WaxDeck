@@ -155,8 +155,21 @@ func (l *Playlists) syncPlaylistCover(ctx context.Context, pl *model.Playlist, i
 		l.log.Warn("storing playlist cover", "playlist", pl.PID, "err", err)
 		return
 	}
-	pl.HasArt = len(raw) > 0
+	pl.ArtHash = l.storedPlaylistArtHash(ctx, pl.PID)
 	l.recordGeneratedCover(ctx, pl.PID, fp, drawn)
+}
+
+// storedPlaylistArtHash is the hash the catalog serves for a playlist's
+// cover, which is not the hash of the bytes written: a large cover is
+// stored scaled.
+func (l *Playlists) storedPlaylistArtHash(ctx context.Context, pid model.PID) string {
+	ref := model.EntityRef{Type: model.ArtPlaylist, PID: pid}
+	hashes, err := l.lib.ArtHashes(ctx, []model.EntityRef{ref})
+	if err != nil {
+		l.log.Warn("reading playlist cover hash", "playlist", pid, "err", err)
+		return ""
+	}
+	return hashes[ref]
 }
 
 // recordGeneratedCover stamps the member set and art epoch a generated

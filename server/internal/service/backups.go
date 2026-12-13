@@ -323,8 +323,6 @@ func (b *Backups) buildArchive(ctx context.Context, row wdb.Backup) (int64, erro
 
 	catTmp := filepath.Join(dir, ".waxbin-"+row.ID+".tmp")
 	defer os.Remove(catTmp)
-	// A whole copy: leaving thumbnails out costs a second rewrite of it
-	// (docs/upstream-requests.md).
 	if err := b.catalog.Backup(ctx, catTmp, port.BackupOptions{}); err != nil {
 		return 0, fmt.Errorf("catalog snapshot: %w", err)
 	}

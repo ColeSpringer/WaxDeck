@@ -474,9 +474,13 @@ func (l *Tools) applyDeletion(ctx context.Context, plan *trash.Plan) (*trash.Rep
 	if err != nil {
 		return nil, nil, classifyMutation(err)
 	}
-	stayed := make(map[model.PID]string, len(rep.Failures))
+	own, sidecars := actionFailures(plan, rep)
+	for _, f := range sidecars {
+		l.log.Warn("a sidecar stayed beside a deleted file", "file", string(f.FilePID), "err", f.Err)
+	}
+	stayed := make(map[model.PID]string, len(own))
 	refused := false
-	for _, f := range rep.Failures {
+	for _, f := range own {
 		stayed[f.FilePID] = l.failureCause(f.Err)
 		refused = refused || l.Roots.storageRefused(f.Err) != ""
 	}
@@ -588,12 +592,35 @@ func (l *Tools) deletionRefused(plan *trash.Plan, rep *trash.Report, stayed map[
 
 // failedFiles are the files an applied plan tried to remove and could
 // not, as against the ones it skipped.
-func failedFiles(rep *trash.Report) map[model.PID]bool {
-	out := make(map[model.PID]bool, len(rep.Failures))
-	for _, f := range rep.Failures {
+func failedFiles(plan *trash.Plan, rep *trash.Report) map[model.PID]bool {
+	own, _ := actionFailures(plan, rep)
+	out := make(map[model.PID]bool, len(own))
+	for _, f := range own {
 		out[f.FilePID] = true
 	}
 	return out
+}
+
+// actionFailures splits an applied plan's failures into those of its
+// files themselves and those of sidecars that stayed beside a file that
+// went.
+func actionFailures(plan *trash.Plan, rep *trash.Report) (own, sidecars []trash.Failure) {
+	type file struct {
+		pid model.PID
+		src string
+	}
+	planned := make(map[file]bool, len(plan.Actions))
+	for _, a := range plan.Actions {
+		planned[file{a.FilePID, a.Src}] = true
+	}
+	for _, f := range rep.Failures {
+		if planned[file{f.FilePID, f.Src}] {
+			own = append(own, f)
+		} else {
+			sidecars = append(sidecars, f)
+		}
+	}
+	return own, sidecars
 }
 
 // libraryPath is where a planned file is, relative to its library's root
@@ -838,7 +865,7 @@ func (d *deletion) settle(out *DeleteItemsResultDTO, plan *trash.Plan, rep *tras
 	out.Trashed, out.Deleted, out.Failed = rep.Trashed, rep.Deleted, rep.Errored
 	out.DirsPruned, out.ReclaimedBytes = rep.DirsPruned, rep.ReclaimedBytes
 	d.applied = true
-	out.Entries = d.entriesWithout(plan, stayed, failedFiles(rep))
+	out.Entries = d.entriesWithout(plan, stayed, failedFiles(plan, rep))
 	for _, a := range plan.Actions {
 		why, ok := stayed[a.FilePID]
 		if !ok {
@@ -877,7 +904,7 @@ func stayedWarning(mode model.DeleteMode, src, why string) string {
 // each file it failed to remove, the item, the file's name and why.
 func (d *deletion) auditDetail(detail map[string]any, plan *trash.Plan, rep *trash.Report, stayed map[model.PID]string) map[string]any {
 	detail["trashed"], detail["deleted"], detail["failed"] = rep.Trashed, rep.Deleted, rep.Errored
-	failed := failedFiles(rep)
+	failed := failedFiles(plan, rep)
 	var failures []map[string]string
 	for _, a := range plan.Actions {
 		if failed[a.FilePID] {

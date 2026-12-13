@@ -246,15 +246,19 @@ class CatalogConsistency {
     required this.genreRollupDrift,
     required this.releaseGroupRollupDrift,
     required this.sortKeyDrift,
+    required this.sortSpellingDrift,
     required this.bookDurationDrift,
     required this.bookIsbnKeyDrift,
     required this.albumYearDrift,
     required this.releaseYearDrift,
+    required this.coverDrift,
     required this.playlistPositionDrift,
+    required this.rollupsPending,
     required this.orphanArtSources,
     required this.orphanThumbnails,
     required this.orphanTagProvenance,
     required this.strandedTagRows,
+    required this.strandedAssignments,
     required this.consistent,
     required this.reclaimable,
   });
@@ -278,6 +282,10 @@ class CatalogConsistency {
   /// now, so they list out of place.
   final int sortKeyDrift;
 
+  /// Albums, release groups and artists whose sort spelling is not the one
+  /// their tracks and books state most.
+  final int sortSpellingDrift;
+
   /// Books whose stored length differs from the sum of their parts.
   final int bookDurationDrift;
 
@@ -290,10 +298,21 @@ class CatalogConsistency {
   /// Items whose release year differs from their track's or book's year.
   final int releaseYearDrift;
 
+  /// Items whose cover from their files is not the picture those files now
+  /// hold.
+  final int coverDrift;
+
   /// Static playlists whose entry positions are not numbered from 0 without
   /// gaps. Their order reads the same either way, so they do not count against
   /// `consistent`.
   final int playlistPositionDrift;
+
+  /// Artists, albums, release groups and genres a running scan has yet to
+  /// recount; it recounts them by its end. While no scan runs, those recounts
+  /// are owed. A pending entity whose rollup differs from its recount also
+  /// shows in the drift counts above; one whose rollup is right shows only
+  /// here. Does not count against `consistent`.
+  final int rollupsPending;
 
   /// Stored images no entity uses.
   final int orphanArtSources;
@@ -309,12 +328,17 @@ class CatalogConsistency {
   /// tag writes owed under a key no file can carry.
   final int strandedTagRows;
 
-  /// True when every count is zero but `playlistPositionDrift` and the four
-  /// unused-row counts (`orphanArtSources`, `orphanThumbnails`,
-  /// `orphanTagProvenance`, `strandedTagRows`).
+  /// Audiobook part assignments to items that are no longer books, which no
+  /// scan applies.
+  final int strandedAssignments;
+
+  /// True when every count is zero but `playlistPositionDrift`,
+  /// `rollupsPending` and the five unused-row counts (`orphanArtSources`,
+  /// `orphanThumbnails`, `orphanTagProvenance`, `strandedTagRows`,
+  /// `strandedAssignments`).
   final bool consistent;
 
-  /// True when any of the four unused-row counts is above zero: rows a repair
+  /// True when any of the five unused-row counts is above zero: rows a repair
   /// deletes, which do not count against `consistent`.
   final bool reclaimable;
 }
@@ -726,10 +750,12 @@ class LibraryInfo {
 
   /// Present when the library exists but streaming from it does not work yet,
   /// saying what an administrator still has to do. Creating a root reconciles
-  /// the WaxFlow sidecar so it serves the same directory; where that cannot
-  /// happen (a sidecar too old to reload, a path it cannot open) browsing,
-  /// downloading, and direct playback still work and streaming waits for a
-  /// sidecar restart. Absent means streaming works now.
+  /// the WaxFlow sidecar so it serves the same directory. A sidecar that cannot
+  /// open the folder yet keeps the root and mounts it by itself once the folder
+  /// opens (a container needs the folder mounted into it), and one too old to
+  /// reload needs a restart; browsing, downloading, and direct playback work
+  /// meanwhile. A folder with nothing in it yet gives no warning. Absent means
+  /// streaming works now or will start by itself.
   final String? streamingWarning;
 
   /// Whether creating the library started a scan of every root. False when
@@ -1275,12 +1301,12 @@ class ToolTask {
   /// `sortKeysRewritten`, `orphansDeleted` (entities with no items deleted),
   /// `orphansPending` (those its last orphans step noted for the next repair),
   /// `artSourcesReclaimed`, `thumbnailsReclaimed`, `tagProvenanceReclaimed`,
-  /// `strandedTagRowsReclaimed` and `searchRowsRebuilt` (entries written or
-  /// dropped); `runs`, what each run of the task did: the steps it finished, in
-  /// order, with `error` saying why a run stopped short and `handedOff` marking
-  /// one a catalog hand-off cut short; and once it has run, `after`, the
-  /// `CatalogConsistency` its closing check read. A canceled task's counts say
-  /// what it did before it stopped.
+  /// `strandedTagRowsReclaimed`, `strandedAssignmentsReclaimed` and
+  /// `searchRowsRebuilt` (entries written or dropped); `runs`, what each run of
+  /// the task did: the steps it finished, in order, with `error` saying why a
+  /// run stopped short and `handedOff` marking one a catalog hand-off cut
+  /// short; and once it has run, `after`, the `CatalogConsistency` its closing
+  /// check read. A canceled task's counts say what it did before it stopped.
   final Map<String, Object?>? summary;
 }
 

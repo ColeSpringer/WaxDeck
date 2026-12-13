@@ -20,7 +20,7 @@ func (l *Playlists) dto(ctx context.Context, uc *UserCtx, pl *model.Playlist, wi
 		Visibility: string(pl.Visibility),
 		OwnerName:  pl.OwnerName,
 		IsOwner:    string(pl.OwnerPID) == uc.CatalogPID,
-		HasArt:     pl.HasArt,
+		HasArt:     pl.ArtHash != "",
 		CreatedAt:  time.Unix(0, pl.CreatedAt).UTC(),
 		UpdatedAt:  time.Unix(0, pl.UpdatedAt).UTC(),
 	}

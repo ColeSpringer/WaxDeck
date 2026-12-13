@@ -43,9 +43,13 @@ func (l *Editor) SetItemTag(ctx context.Context, uc *UserCtx, apiPID, key string
 			return TagEditOutcomeDTO{}, err
 		}
 	}
-	canon, stored, err := l.lib.SetItemTag(ctx, it.PID, key, values, waxbin.TagEditOptions{
+	res, err := l.lib.SetItemTags(ctx, it.PID, []model.TagEdit{{Key: key, Values: values}}, waxbin.TagEditOptions{
 		Lock: model.LockOf(p.Lock), Force: p.Force, WriteBack: p.WriteBack,
 	})
+	canon, stored := key, 0
+	if len(res.Tags) == 1 {
+		canon, stored = res.Tags[0].Key, res.Tags[0].Stored
+	}
 	// A file that could not take the values leaves the edit standing.
 	outcome, err := editOutcomeFromWriteBack(err)
 	if err != nil {
@@ -67,7 +71,7 @@ func (l *Editor) ClearItemTag(ctx context.Context, uc *UserCtx, apiPID, key stri
 			return EditOutcomeDTO{}, err
 		}
 	}
-	_, _, err = l.lib.SetItemTag(ctx, it.PID, key, nil, waxbin.TagEditOptions{
+	_, err = l.lib.SetItemTags(ctx, it.PID, []model.TagEdit{{Key: key}}, waxbin.TagEditOptions{
 		Lock: model.LockOff, Force: true, WriteBack: p.WriteBack,
 	})
 	return editOutcomeFromWriteBack(err)

@@ -9,10 +9,9 @@ paths:
         Administrators only. Unpaginated: libraries are a handful of roots,
         not a collection that grows with content.
 
-        The podcast library (`media` is `podcast`) is listed once the
-        server has fetched its first episode, which is when it is created.
-        Granting it grants podcasts: every show and every episode, fetched
-        or not.
+        The podcast library (`media` is `podcast`) is listed whenever the
+        server has a podcast directory. Granting it grants podcasts: every
+        show and every episode, fetched or not.
 
         `itemCount` is opt-in through `counts`, because it is the one
         field here that costs anything: the catalog has no library
@@ -1832,10 +1831,13 @@ components:
                 Present when the library exists but streaming from it does
                 not work yet, saying what an administrator still has to do.
                 Creating a root reconciles the WaxFlow sidecar so it serves
-                the same directory; where that cannot happen (a sidecar too
-                old to reload, a path it cannot open) browsing, downloading,
-                and direct playback still work and streaming waits for a
-                sidecar restart. Absent means streaming works now.
+                the same directory. A sidecar that cannot open the folder
+                yet keeps the root and mounts it by itself once the folder
+                opens (a container needs the folder mounted into it), and
+                one too old to reload needs a restart; browsing,
+                downloading, and direct playback work meanwhile. A folder
+                with nothing in it yet gives no warning. Absent means
+                streaming works now or will start by itself.
               example: >-
                 streaming from this library is not available yet: the
                 sidecar could not open /srv/media/audiobooks
@@ -2710,10 +2712,11 @@ components:
       required:
         [itemsMissingFromSearch, orphanSearchRows, artistRollupDrift,
         genreRollupDrift, releaseGroupRollupDrift, sortKeyDrift,
-        bookDurationDrift, bookIsbnKeyDrift, albumYearDrift,
-        releaseYearDrift, playlistPositionDrift, orphanArtSources,
+        sortSpellingDrift, bookDurationDrift, bookIsbnKeyDrift,
+        albumYearDrift, releaseYearDrift, coverDrift,
+        playlistPositionDrift, rollupsPending, orphanArtSources,
         orphanThumbnails, orphanTagProvenance, strandedTagRows,
-        consistent, reclaimable]
+        strandedAssignments, consistent, reclaimable]
       properties:
         itemsMissingFromSearch:
           type: integer
@@ -2743,6 +2746,11 @@ components:
           description: >
             Names whose stored sort key is not the one the catalog
             generates for them now, so they list out of place.
+        sortSpellingDrift:
+          type: integer
+          description: >
+            Albums, release groups and artists whose sort spelling is not
+            the one their tracks and books state most.
         bookDurationDrift:
           type: integer
           description: >
@@ -2761,12 +2769,26 @@ components:
           description: >
             Items whose release year differs from their track's or
             book's year.
+        coverDrift:
+          type: integer
+          description: >
+            Items whose cover from their files is not the picture those
+            files now hold.
         playlistPositionDrift:
           type: integer
           description: >
             Static playlists whose entry positions are not numbered from
             0 without gaps. Their order reads the same either way, so
             they do not count against `consistent`.
+        rollupsPending:
+          type: integer
+          description: >
+            Artists, albums, release groups and genres a running scan has
+            yet to recount; it recounts them by its end. While no scan
+            runs, those recounts are owed. A pending entity whose
+            rollup differs from its recount also shows in the drift
+            counts above; one whose rollup is right shows only here.
+            Does not count against `consistent`.
         orphanArtSources:
           type: integer
           description: Stored images no entity uses.
@@ -2783,17 +2805,23 @@ components:
           description: >
             Custom-tag values and locks under a key the catalog no longer
             accepts, and tag writes owed under a key no file can carry.
+        strandedAssignments:
+          type: integer
+          description: >
+            Audiobook part assignments to items that are no longer
+            books, which no scan applies.
         consistent:
           type: boolean
           description: >
-            True when every count is zero but `playlistPositionDrift`
-            and the four unused-row counts (`orphanArtSources`,
-            `orphanThumbnails`, `orphanTagProvenance`,
-            `strandedTagRows`).
+            True when every count is zero but `playlistPositionDrift`,
+            `rollupsPending` and the five unused-row counts
+            (`orphanArtSources`, `orphanThumbnails`,
+            `orphanTagProvenance`, `strandedTagRows`,
+            `strandedAssignments`).
         reclaimable:
           type: boolean
           description: >
-            True when any of the four unused-row counts is above zero:
+            True when any of the five unused-row counts is above zero:
             rows a repair deletes, which do not count against
             `consistent`.
 

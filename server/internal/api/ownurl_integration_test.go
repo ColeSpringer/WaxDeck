@@ -26,22 +26,22 @@ func guidFeedHost(t *testing.T) string {
 
 // A follower is handed the address it subscribed a show by wherever a
 // client reads one: the show and subscription views, the export and
-// Subsonic's getPodcasts, whatever the catalog took up from the last
-// account to add the show. Someone who does not follow it is shown the
-// catalog's.
+// Subsonic's getPodcasts, though the catalog keeps the address of the
+// first account to add the show. Someone who does not follow it is shown
+// the catalog's.
 func TestAFollowerIsHandedItsOwnAddress(t *testing.T) {
 	t.Parallel()
 	h := newPodcastHarness(t)
 	host := guidFeedHost(t)
 	mine, theirs := host+"/mine.xml", host+"/theirs.xml"
+	_, bob := listenerAccount(t, h, "bob", false)
+	wantStatus(t, reqAs(t, h, http.MethodPost, "/api/v1/podcasts", bob, map[string]any{"url": theirs}),
+		http.StatusCreated, "the first follower's subscribe")
 	resp := h.postJSON(t, "/api/v1/podcasts", map[string]any{"url": mine})
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("subscribing by %s = %d", mine, resp.StatusCode)
 	}
 	show := decode[Subscription](t, resp).Show.Pid
-	_, bob := listenerAccount(t, h, "bob", false)
-	wantStatus(t, reqAs(t, h, http.MethodPost, "/api/v1/podcasts", bob, map[string]any{"url": theirs}),
-		http.StatusCreated, "the other follower's subscribe")
 	_, carol := listenerAccount(t, h, "carol", false)
 
 	shown := func(token string) string {

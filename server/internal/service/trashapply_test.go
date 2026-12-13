@@ -13,6 +13,7 @@ import (
 	"github.com/colespringer/waxbin"
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/query"
+	"github.com/colespringer/waxbin/trash"
 
 	"github.com/colespringer/waxdeck/fixtures"
 )
@@ -278,5 +279,28 @@ func TestACopyJoiningMidDeleteOutsideTheCallersReachStays(t *testing.T) {
 				t.Errorf("entry names %+v, want the caller's own file alone", fl)
 			}
 		}
+	}
+}
+
+// A sidecar the delete could not take along (a lyrics file on a share
+// that refuses it) is listed among the run's failures beside the file
+// that went: only a failure of the file itself keeps it.
+func TestASidecarThatStayedDoesNotKeepItsFile(t *testing.T) {
+	t.Parallel()
+	const went, stuck = model.PID("01JZX5N8QW3F4V9T2B7KDFILEA0"), model.PID("01JZX5N8QW3F4V9T2B7KDFILEB0")
+	plan := &trash.Plan{Actions: []trash.Action{
+		{FilePID: went, Src: "/lib/a/one.flac"},
+		{FilePID: stuck, Src: "/lib/a/two.flac"},
+	}}
+	rep := &trash.Report{Failures: []trash.Failure{
+		{FilePID: went, Src: "/lib/a/one.lrc", Err: "permission denied"},
+		{FilePID: stuck, Src: "/lib/a/two.flac", Err: "permission denied"},
+	}}
+	own, sidecars := actionFailures(plan, rep)
+	if len(own) != 1 || own[0].FilePID != stuck || len(sidecars) != 1 || sidecars[0].Src != "/lib/a/one.lrc" {
+		t.Fatalf("action failures = %+v, sidecars %+v; want two.flac's and one.lrc's apart", own, sidecars)
+	}
+	if failed := failedFiles(plan, rep); failed[went] || !failed[stuck] {
+		t.Fatalf("failed files = %v, want two.flac's alone", failed)
 	}
 }

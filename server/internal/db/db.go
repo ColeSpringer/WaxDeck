@@ -274,11 +274,13 @@ const baselineSchema = `
 	-- is distinct from an explicit 0 or false. Retention resolves
 	-- across a show's subscribers as the most generous union, so
 	-- sweeps read podcast_subscriptions by show. A subscription's
-	-- feed_url is the URL the account last subscribed the show by: the
-	-- catalog keeps one per show, the one added last, which can be
-	-- another subscriber's own. feed_state carries
-	-- the refresh scheduler's per-feed failure accounting (the catalog
-	-- keeps none). silence_maps cache the streaming sidecar's silence
+	-- feed_url is the URL the account last subscribed the show by, and
+	-- feed_login its own login: the catalog keeps one address and login
+	-- per show, the feed_holder's, which the others take over when the
+	-- show holds a credential and its stored access lapsed or its holder
+	-- left. feed_state carries the refresh scheduler's per-feed failure
+	-- accounting (the catalog keeps none), the last failure's reason
+	-- among it. silence_maps cache the streaming sidecar's silence
 	-- analysis keyed by audio essence, so retags and moves never
 	-- invalidate a map but a re-encode or a detector revision does.
 	-- The three queue tables are durable work queues drained by
@@ -325,9 +327,16 @@ const baselineSchema = `
 		created_at_ns    INTEGER NOT NULL,
 		updated_at_ns    INTEGER NOT NULL,
 		feed_url         TEXT    NOT NULL DEFAULT '',
+		-- The account's own feed login, sealed and bound to the account
+		-- and the show; NULL when it gave none.
+		feed_login       BLOB,
+		-- Set on the one follower whose address and login the show is
+		-- fetched with.
+		feed_holder      INTEGER NOT NULL DEFAULT 0,
 		PRIMARY KEY (user_id, show_pid)
 	);
 	CREATE INDEX podcast_subscriptions_by_show ON podcast_subscriptions (show_pid);
+	CREATE UNIQUE INDEX podcast_subscriptions_feed_holder ON podcast_subscriptions (show_pid) WHERE feed_holder = 1;
 	CREATE TABLE book_settings (
 		user_id       TEXT    NOT NULL REFERENCES users(id) ON DELETE CASCADE,
 		book_pid      TEXT    NOT NULL,
@@ -363,6 +372,7 @@ const baselineSchema = `
 		consecutive_failures INTEGER NOT NULL DEFAULT 0,
 		disabled             INTEGER NOT NULL DEFAULT 0,
 		last_error           TEXT    NOT NULL DEFAULT '',
+		last_reason          TEXT    NOT NULL DEFAULT '',
 		last_attempt_ns      INTEGER NOT NULL DEFAULT 0,
 		last_synced_ns       INTEGER NOT NULL DEFAULT 0
 	);

@@ -35,6 +35,7 @@ const (
 	catalogRepairArt           = "art"
 	catalogRepairTagProvenance = "tag-provenance"
 	catalogRepairStrandedTags  = "stranded-tags"
+	catalogRepairStrandedParts = "stranded-assignments"
 	catalogRepairSearch        = "search"
 	catalogRepairVerify        = "verify"
 )
@@ -47,6 +48,7 @@ var catalogRepairWords = map[string]string{
 	catalogRepairArt:           "reclaiming unused images",
 	catalogRepairTagProvenance: "reclaiming records under reserved tag keys",
 	catalogRepairStrandedTags:  "reclaiming tag rows under refused keys",
+	catalogRepairStrandedParts: "reclaiming part assignments to items that are no book",
 	catalogRepairSearch:        "rebuilding the search index",
 	catalogRepairVerify:        "checking the catalog again",
 }
@@ -61,15 +63,19 @@ type CatalogConsistencyDTO struct {
 	GenreRollupDrift        int  `json:"genreRollupDrift"`
 	ReleaseGroupRollupDrift int  `json:"releaseGroupRollupDrift"`
 	SortKeyDrift            int  `json:"sortKeyDrift"`
+	SortSpellingDrift       int  `json:"sortSpellingDrift"`
 	BookDurationDrift       int  `json:"bookDurationDrift"`
 	BookISBNKeyDrift        int  `json:"bookIsbnKeyDrift"`
 	AlbumYearDrift          int  `json:"albumYearDrift"`
 	ReleaseYearDrift        int  `json:"releaseYearDrift"`
+	CoverDrift              int  `json:"coverDrift"`
 	PlaylistPositionDrift   int  `json:"playlistPositionDrift"`
+	RollupsPending          int  `json:"rollupsPending"`
 	OrphanArtSources        int  `json:"orphanArtSources"`
 	OrphanThumbnails        int  `json:"orphanThumbnails"`
 	OrphanTagProvenance     int  `json:"orphanTagProvenance"`
 	StrandedTagRows         int  `json:"strandedTagRows"`
+	StrandedAssignments     int  `json:"strandedAssignments"`
 	Consistent              bool `json:"consistent"`
 	Reclaimable             bool `json:"reclaimable"`
 }
@@ -96,15 +102,19 @@ func (l *Library) verifyCatalog(ctx context.Context) (CatalogConsistencyDTO, err
 		GenreRollupDrift:        rep.GenreRollupDrift,
 		ReleaseGroupRollupDrift: rep.ReleaseGroupRollupDrift,
 		SortKeyDrift:            rep.SortKeyDrift,
+		SortSpellingDrift:       rep.SortSpellingDrift,
 		BookDurationDrift:       rep.BookDurationDrift,
 		BookISBNKeyDrift:        rep.BookISBNKeyDrift,
 		AlbumYearDrift:          rep.AlbumYearDrift,
 		ReleaseYearDrift:        rep.ReleaseYearDrift,
+		CoverDrift:              rep.CoverDrift,
 		PlaylistPositionDrift:   rep.PlaylistPositionDrift,
+		RollupsPending:          rep.RollupsPending,
 		OrphanArtSources:        rep.OrphanArtSources,
 		OrphanThumbnails:        rep.OrphanThumbnails,
 		OrphanTagProvenance:     rep.OrphanReservedTagProvenance,
 		StrandedTagRows:         rep.StrandedTagKeyRows,
+		StrandedAssignments:     rep.StrandedAssignments,
 		Consistent:              rep.Consistent(),
 		Reclaimable:             rep.Reclaimable(),
 	}, nil
@@ -135,14 +145,15 @@ type catalogRepairSummary struct {
 	OrphansDeleted    *int `json:"orphansDeleted,omitempty"`
 	// OrphansPending is what the last orphans step left for the next
 	// repair: a standing count, so it is replaced rather than added up.
-	OrphansPending           *int                   `json:"orphansPending,omitempty"`
-	ArtSourcesReclaimed      *int                   `json:"artSourcesReclaimed,omitempty"`
-	ThumbnailsReclaimed      *int                   `json:"thumbnailsReclaimed,omitempty"`
-	TagProvenanceReclaimed   *int                   `json:"tagProvenanceReclaimed,omitempty"`
-	StrandedTagRowsReclaimed *int                   `json:"strandedTagRowsReclaimed,omitempty"`
-	SearchRowsRebuilt        *int                   `json:"searchRowsRebuilt,omitempty"`
-	Runs                     []catalogRepairRun     `json:"runs,omitempty"`
-	After                    *CatalogConsistencyDTO `json:"after,omitempty"`
+	OrphansPending               *int                   `json:"orphansPending,omitempty"`
+	ArtSourcesReclaimed          *int                   `json:"artSourcesReclaimed,omitempty"`
+	ThumbnailsReclaimed          *int                   `json:"thumbnailsReclaimed,omitempty"`
+	TagProvenanceReclaimed       *int                   `json:"tagProvenanceReclaimed,omitempty"`
+	StrandedTagRowsReclaimed     *int                   `json:"strandedTagRowsReclaimed,omitempty"`
+	StrandedAssignmentsReclaimed *int                   `json:"strandedAssignmentsReclaimed,omitempty"`
+	SearchRowsRebuilt            *int                   `json:"searchRowsRebuilt,omitempty"`
+	Runs                         []catalogRepairRun     `json:"runs,omitempty"`
+	After                        *CatalogConsistencyDTO `json:"after,omitempty"`
 }
 
 // catalogRepairRun is what one run of a repair did: the steps it finished,
@@ -205,7 +216,7 @@ func (l *Library) runCatalogRepair(ctx context.Context, t *wdb.ToolTask) error {
 			if err := l.db.SyncStateSet(context.WithoutCancel(ctx), syncKeyCatalogResyncOwed, t.ID); err != nil {
 				return &Error{Kind: KindInternal, Err: err}
 			}
-			err := l.lib.RefreshRollups(ctx)
+			_, err := l.lib.RefreshRollups(ctx)
 			if err != nil && !sum.ran(catalogRepairRollups) {
 				// Its one transaction rolled back, and no earlier run's
 				// rollups stand: nothing is owed.
@@ -248,6 +259,13 @@ func (l *Library) runCatalogRepair(ctx context.Context, t *wdb.ToolTask) error {
 			n, err := l.lib.GCStrandedTagKeys(ctx)
 			if err == nil || n > 0 {
 				sum.StrandedTagRowsReclaimed = tally(sum.StrandedTagRowsReclaimed, n)
+			}
+			return err
+		}},
+		{catalogRepairStrandedParts, func() error {
+			n, err := l.lib.GCStrandedAssignments(ctx)
+			if err == nil || n > 0 {
+				sum.StrandedAssignmentsReclaimed = tally(sum.StrandedAssignmentsReclaimed, n)
 			}
 			return err
 		}},

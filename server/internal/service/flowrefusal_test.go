@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -73,10 +74,10 @@ func TestAnAnswersResyncLeavesARefusalItsOwnEngineGave(t *testing.T) {
 		"lib, refused before this outage, offered again at its answer")
 }
 
-// Through the real bridge, nothing is remembered as refused or warned of
-// while the engine is away: a folder mounted later that comes back during
-// an outage, and a library created during it, are held for the engine,
-// and its answer offers each once and takes it.
+// Through the real bridge, a library on a folder the engine cannot open is
+// warned of and kept, not remembered as refused, and nothing is refused or
+// warned of while the engine is away: a library created during an outage
+// is held for the engine, and its answer offers it once and takes it.
 func TestNothingIsRefusedWhileTheEngineIsAway(t *testing.T) {
 	t.Parallel()
 	dataDir := t.TempDir()
@@ -108,29 +109,22 @@ func TestNothingIsRefusedWhileTheEngineIsAway(t *testing.T) {
 	}
 	later := filepath.Join(t.TempDir(), "later")
 	if info, err := svc.Roots.AddLibrary(ctx, uc, AddLibraryInput{Name: "later", Path: later, AllowAbsent: true}); err != nil || info.StreamingWarning == "" {
-		t.Fatalf("an absent folder: %+v %v, want the sidecar's refusal", info, err)
+		t.Fatalf("an absent folder: %+v %v, want a streaming warning", info, err)
 	}
 	waitFor(t, func() bool {
 		running, err := svc.Jobs.catalogJobRunning(ctx)
 		return err == nil && !running
 	}, "the create's scan to end")
-	if !svc.Roots.flowRefusedAt("later", later) {
-		t.Fatal("the missing folder's refusal was not remembered")
+	if svc.Roots.flowRefusedAt("later", later) || !slices.Contains(bridge.RootNames(), "later") {
+		t.Fatal("the engine kept the missing folder's root, so it is no refusal")
 	}
 
 	sidecar.away.Store(true)
 	if bridge.Connect(ctx) == nil {
 		t.Fatal("an engine that is away answered")
 	}
-	const warned = "the streaming sidecar did not take a library's root"
+	const warned = "the streaming sidecar cannot open a library's folder yet"
 	warns := strings.Count(logged.String(), warned)
-	if err := os.Mkdir(later, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.Rescan(ctx, false); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, func() bool { return !svc.Roots.flowRefusedAt("later", later) }, "the old refusal forgotten once the folder is back")
 	talks := t.TempDir()
 	if info, err := svc.Roots.AddLibrary(ctx, uc, AddLibraryInput{Name: "talks", Path: talks}); err != nil ||
 		!strings.Contains(info.StreamingWarning, "when the streaming engine answers again") {
@@ -149,8 +143,8 @@ func TestNothingIsRefusedWhileTheEngineIsAway(t *testing.T) {
 	if n := strings.Count(logged.String(), warned); n != warns {
 		t.Errorf("%d refusals warned of while the engine was away, want none", n-warns)
 	}
-	if got := sidecarConfigNames(t, configPath); !slices.Equal(got, []string{"configured"}) {
-		t.Errorf("the config lists %v while the engine is away, want no unchecked root", got)
+	if got := sidecarConfigNames(t, configPath); !slices.Equal(got, []string{"configured", "later"}) {
+		t.Errorf("the config lists %v while the engine is away, want no unchecked root beside the one the engine kept", got)
 	}
 
 	reloads := func() int {
@@ -164,13 +158,73 @@ func TestNothingIsRefusedWhileTheEngineIsAway(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool {
-		names := bridge.RootNames()
-		return slices.Contains(names, "later") && slices.Contains(names, "talks")
-	}, "both offered and taken at the engine's answer")
+		return slices.Contains(bridge.RootNames(), "talks")
+	}, "the created library offered and taken at the engine's answer")
 	svc.Roots.flowSyncMu.Lock()
 	reloaded := reloads() - before
 	svc.Roots.flowSyncMu.Unlock()
-	if reloaded != 2 {
-		t.Errorf("the answer reloaded %d times, want one offer of each", reloaded)
+	if reloaded != 1 {
+		t.Errorf("the answer reloaded %d times, want the one offer", reloaded)
+	}
+}
+
+// A root the engine took but could not open is warned of, kept and not
+// remembered as refused. The engine also answers a folder with nothing in
+// it unmounted until a file lands: that is no warning, and the engine says
+// which it is, so a folder it cannot open is warned of whatever WaxDeck
+// sees there (the engine may run in a container that does not mount it).
+// An engine that cannot say gets the warning.
+func TestAnUnmountedRootIsWarnedOfUnlessTheEngineFindsItsFolderEmpty(t *testing.T) {
+	t.Parallel()
+	ctx, svc, _ := newCatalogFixture(t)
+	bridge, e, _ := bridgeOverFakeSidecar(t, ctx, svc, "full,walled", &lockedBuffer{})
+	e.away.Store(false)
+	if err := bridge.Connect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	teach := func(name, path string) string {
+		svc.Roots.flowSyncMu.Lock()
+		defer svc.Roots.flowSyncMu.Unlock()
+		return svc.Roots.teachFlowRoot(ctx, bridge, name, path)
+	}
+
+	empty := t.TempDir()
+	if err := os.WriteFile(filepath.Join(empty, ".hidden"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if w := teach("empty", empty); w != "" {
+		t.Fatalf("a folder the engine finds empty warned %q, want nothing", w)
+	}
+	// A caller that gave up mid-create still gets the engine's answer.
+	gaveUp, cancel := context.WithCancel(ctx)
+	cancel()
+	svc.Roots.flowSyncMu.Lock()
+	w := svc.Roots.teachFlowRoot(gaveUp, bridge, "abandoned", t.TempDir())
+	svc.Roots.flowSyncMu.Unlock()
+	if w != "" {
+		t.Fatalf("a cancelled caller over a folder the engine finds empty warned %q, want nothing", w)
+	}
+	full := t.TempDir()
+	if err := os.WriteFile(filepath.Join(full, "a.flac"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if w := teach("full", full); !strings.Contains(w, "not available yet") {
+		t.Fatalf("a folder the engine cannot open warned %q, want the streaming warning", w)
+	}
+	if w := teach("walled", t.TempDir()); !strings.Contains(w, "not available yet") {
+		t.Fatalf("a folder the engine cannot open, empty where WaxDeck looks, warned %q, want the streaming warning", w)
+	}
+	if w := teach("gone", filepath.Join(t.TempDir(), "gone")); w == "" {
+		t.Fatal("an absent folder gave no warning")
+	}
+	e.noStatus.Store(true)
+	if err := bridge.Connect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if w := teach("unasked", t.TempDir()); !strings.Contains(w, "not available yet") {
+		t.Fatalf("an engine that cannot report its roots left %q, want the streaming warning", w)
+	}
+	if len(svc.Roots.flowRefused) != 0 {
+		t.Fatalf("flowRefused = %v, want none: the engine kept the roots", svc.Roots.flowRefused)
 	}
 }

@@ -93,6 +93,10 @@ type Config struct {
 	// at rest; the catalog binds each secret's key as AAD. Removing an
 	// adopted cipher bricks sealed rows, so this is wired once and kept.
 	SecretCipher *auth.AADSealer
+	// FeedLoginSealer seals each follower's own feed login at rest, bound
+	// to the follower and the show. Nil refuses a subscribe that gives a
+	// login.
+	FeedLoginSealer *auth.AADSealer
 	// CursorSealer seals a listing cursor that stands on a row the caller
 	// may not see, so the position travels and the row's fields do not.
 	// Nil seals under a key minted for the process, whose cursors stop
@@ -712,7 +716,7 @@ func summary(it *model.ItemView) ItemSummary {
 		AlbumPID:        entityAPIPID(PrefixAlbum, it.AlbumPID),
 		TrackNo:         it.TrackNo,
 		DiscNo:          it.DiscNo,
-		SortKey:         model.SortKey(it.Title),
+		SortKey:         model.SortKey(cmp.Or(it.TitleSort, it.Title)),
 		ArtistSort:      artistSort(it),
 		DurationMS:      it.DurationMS,
 		Virtual:         it.Virtual,

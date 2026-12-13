@@ -3,12 +3,12 @@
 package testfpcalc
 
 import (
-	"encoding/base64"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -32,36 +32,6 @@ func Write(t testing.TB, stdout, stderr string, code int) string {
 func WriteLogging(t testing.TB, stdout, stderr string, code int) (bin, calls string) {
 	t.Helper()
 	return write(t, stdout, stderr, code)
-}
-
-// WriteOverlapping is WriteLogging for a stand-in that takes a moment
-// over each run and logs its start and end as lines of their own, which
-// Overlapped reads. No lock decides it: a lock taken through a shell tool
-// is only as exclusive as that tool makes it, and uutils mkdir lets two
-// racing runs both through.
-func WriteOverlapping(t testing.TB, stdout string) (bin, calls string) {
-	t.Helper()
-	return writeScript(t, stdout, "", 0, func(_, calls string) string {
-		return fmt.Sprintf("echo start >> '%[1]s'\nsleep 0.5\necho end >> '%[1]s'\n", calls)
-	})
-}
-
-// Overlapped reports whether a WriteOverlapping log holds a run that
-// started while another was still going.
-func Overlapped(log string) bool {
-	running := 0
-	for line := range strings.SplitSeq(log, "\n") {
-		switch line {
-		case "start":
-			if running > 0 {
-				return true
-			}
-			running++
-		case "end":
-			running--
-		}
-	}
-	return false
 }
 
 // WriteHanging returns a stand-in that never finishes on its own. It
@@ -105,10 +75,13 @@ func writeScript(t testing.TB, stdout, stderr string, code int, body func(dir, c
 	return bin, calls
 }
 
-// Compressed is fpcalc -json output holding a compressed fingerprint of
-// n values, for a file of the given seconds: 948 values cover the 120
-// seconds fpcalc reads by default, 300 about 40.
-func Compressed(seconds float64, n int) string {
-	fp := base64.RawURLEncoding.EncodeToString([]byte{1, byte(n >> 16), byte(n >> 8), byte(n), 0x5a, 0xc3})
-	return fmt.Sprintf(`{"duration": %.2f, "fingerprint": "%s"}`, seconds, fp)
+// Raw is fpcalc -json -raw output holding n fingerprint values, for a
+// file of the given seconds: 948 values cover the 120 seconds fpcalc reads
+// by default, 300 about 40.
+func Raw(seconds float64, n int) string {
+	vals := make([]string, n)
+	for i := range vals {
+		vals[i] = strconv.FormatUint(uint64(uint32(i)*2654435761&0x7fffffff|1), 10)
+	}
+	return fmt.Sprintf(`{"duration": %.2f, "fingerprint": [%s]}`, seconds, strings.Join(vals, ","))
 }

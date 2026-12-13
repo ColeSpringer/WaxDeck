@@ -602,6 +602,7 @@ class _LastRun extends StatelessWidget {
       (l10n.adminEnrichmentTagsUnrepresented, run.tagsUnrepresented),
       (l10n.adminEnrichmentTagsSkipped, run.tagsSkipped),
       (l10n.adminEnrichmentTagsReadOnly, run.tagsReadOnly),
+      (l10n.adminEnrichmentIdsHeld, run.idsHeld),
     ];
     final finished = run.finishedAt;
     return Column(

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -774,28 +775,24 @@ func failFollowSets(t *testing.T, ctx context.Context, svc *Library) func() {
 	return func() { rename("podcast_subscriptions_away", "podcast_subscriptions") }
 }
 
-// failLibraryList makes a reload of the catalog's library list fail, for
-// real, and holds what the failure leaves - no reload for a while, the
-// podcast library's answer no judgment - until the returned func lets the
-// next look reload.
+// failLibraryList makes every read of the catalog's library list fail
+// until the returned func lets the next look read it again.
 func failLibraryList(t *testing.T, ctx context.Context, svc *Library) func() {
 	t.Helper()
-	due := func(at time.Time) {
+	hook := func(h func(context.Context) ([]*model.Library, error)) {
 		svc.Grants.libDirs.mu.Lock()
-		svc.Grants.libDirs.missed = at
+		svc.Grants.libraryListHook = h
 		svc.Grants.libDirs.mu.Unlock()
 	}
 	if _, read := svc.Grants.podcastLibrary(ctx); !read {
 		t.Fatal("the library list could not be read to start with")
 	}
-	due(time.Time{})
-	failing, cancel := context.WithCancel(ctx)
-	cancel()
-	if _, read := svc.Grants.podcastLibrary(failing); read {
-		t.Fatal("a library list reload under a cancelled context was read")
+	hook(func(context.Context) ([]*model.Library, error) { return nil, errors.New("library list unreadable") })
+	svc.Grants.invalidateAttribution()
+	if _, read := svc.Grants.podcastLibrary(ctx); read {
+		t.Fatal("a failed library list read was read")
 	}
-	due(time.Now().Add(time.Hour))
-	return func() { due(time.Time{}) }
+	return func() { hook(nil) }
 }
 
 // A listing that cannot read the library list hides every episode from a

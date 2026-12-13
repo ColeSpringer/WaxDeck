@@ -442,6 +442,15 @@ Every entry carries a gate tag saying what actually blocks it:
   them at the replacement (dropping what the new catalog lacks, after
   telling each subscriber) is the fix.
 
+- `[in-repo]` **A show whose feed moved to another host cannot be moved
+  by its followers.** A show's refreshes and its followers' takeovers
+  move it only within its stored address's host, by design, so no
+  account can move a show onto a feed it controls. A show whose host
+  migrated to another, and whose old address later stops answering,
+  stays on the dead address however its followers subscribe again. An
+  administrator's "this feed moved" action over WaxBin's
+  `ReplaceAddress` would move it.
+
 - `[decision]` **A library root that hangs inside a walk can still
   stall the library watcher.** Every stat, walk and mount-table read
   runs in a per-root look off the watcher's loop, so a root whose folder

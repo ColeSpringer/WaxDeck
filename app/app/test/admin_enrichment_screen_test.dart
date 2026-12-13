@@ -299,6 +299,7 @@ void main() {
           artistsMatched: 271,
           artFetched: 58,
           tagsReadOnly: 9,
+          idsHeld: 4,
           finishedAt: DateTime.utc(2026, 9, 27, 3, 45),
         ),
       ),
@@ -314,6 +315,11 @@ void main() {
       find.descendant(of: readOnly, matching: find.text('9')),
       findsOneWidget,
     );
+    final held = find.ancestor(
+      of: find.text('Files waiting on an album or release-group id'),
+      matching: find.byType(StatTile),
+    );
+    expect(find.descendant(of: held, matching: find.text('4')), findsOneWidget);
     expect(find.text('No pass has finished yet.'), findsNothing);
   });
 

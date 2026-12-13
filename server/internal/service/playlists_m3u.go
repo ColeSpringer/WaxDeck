@@ -60,7 +60,7 @@ func (l *Playlists) ImportPlaylistM3U(ctx context.Context, uc *UserCtx, name, vi
 		return M3uImportOutcome{}, err
 	}
 	owner := model.PID(uc.CatalogPID)
-	if err := l.lib.Playlists().CheckImport(ctx, name, owner, vis); err != nil {
+	if err := l.lib.Playlists().CheckImport(ctx, name, "", owner, vis); err != nil {
 		return M3uImportOutcome{}, classify(err)
 	}
 	lines, err := l.resolveM3U(ctx, uc, content)

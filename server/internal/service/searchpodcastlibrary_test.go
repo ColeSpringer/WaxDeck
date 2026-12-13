@@ -86,9 +86,6 @@ func TestSearchFollowsThePodcastLibraryRule(t *testing.T) {
 	svc, _ = open(moved)
 	f.svc = svc
 	fetch(f, episodes[0])
-	svc.Grants.libDirs.mu.Lock()
-	svc.Grants.libDirs.missed = time.Now().Add(-2 * time.Second)
-	svc.Grants.libDirs.mu.Unlock()
 	fresh, _ := svc.Grants.podcastLibrary(f.ctx)
 	if fresh == "" || fresh == old {
 		t.Fatalf("the podcast library after the move = %q, want a new one beside %q", fresh, old)

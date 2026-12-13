@@ -11,13 +11,13 @@ abstract interface class AdminApi {
   /// The catalog's libraries, for granting per-library visibility.
   /// Administrators only. Unpaginated: libraries are a handful of roots, not a
   /// collection that grows with content. The podcast library (`media` is
-  /// `podcast`) is listed once the server has fetched its first episode, which
-  /// is when it is created. Granting it grants podcasts: every show and every
-  /// episode, fetched or not. `itemCount` is opt-in through `counts`, because
-  /// it is the one field here that costs anything: the catalog has no library
-  /// dimension, so counting a root means matching every item's path against it.
-  /// Callers that want the names and pids - a permission editor, a
-  /// matching-mode menu - should leave it off.
+  /// `podcast`) is listed whenever the server has a podcast directory. Granting
+  /// it grants podcasts: every show and every episode, fetched or not.
+  /// `itemCount` is opt-in through `counts`, because it is the one field here
+  /// that costs anything: the catalog has no library dimension, so counting a
+  /// root means matching every item's path against it. Callers that want the
+  /// names and pids - a permission editor, a matching-mode menu - should leave
+  /// it off.
   Future<List<LibraryInfo>> listLibraries({bool counts = false});
 
   /// `POST /libraries`: Create a library at runtime.

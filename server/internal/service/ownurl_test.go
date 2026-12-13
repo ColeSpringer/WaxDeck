@@ -103,10 +103,9 @@ func followerViews(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx,
 	return out
 }
 
-// Each follower is shown the address it subscribed a show by, whatever
-// spelling the catalog took up from the last adder, and is handed it in
-// its export; someone who does not follow the show is shown the
-// catalog's.
+// Each follower is shown the address it subscribed a show by, though the
+// catalog keeps the first adder's, and is handed it in its export;
+// someone who does not follow the show is shown the catalog's.
 func TestAFollowerIsShownItsOwnAddress(t *testing.T) {
 	ctx, svc, admin, bob, carol, host := openOwnURLFixture(t)
 	mine, theirs := host.URL+"/mine.xml", host.URL+"/theirs.xml"
@@ -114,52 +113,68 @@ func TestAFollowerIsShownItsOwnAddress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	since := ""
-	for cursor := ""; ; {
-		page, err := svc.SyncCatalogSnapshot(ctx, admin, cursor, 500)
-		if err != nil {
-			t.Fatal(err)
-		}
-		since = page.NextSince
-		if cursor = page.NextCursor; cursor == "" {
-			break
-		}
-	}
 	if _, _, err := svc.Podcasts.Subscribe(ctx, bob, SubscribeRequest{URL: theirs}); err != nil {
 		t.Fatal(err)
 	}
 	_, bare, _ := parseAPIPID(sub.Show.PID)
-	if got := catalogURL(t, ctx, svc, string(bare)); got != theirs {
-		t.Fatalf("the catalog holds the show as %s, want the last adder's %s", got, theirs)
+	if got := catalogURL(t, ctx, svc, string(bare)); got != mine {
+		t.Fatalf("the catalog holds the show as %s, want the first adder's %s", got, mine)
 	}
-
-	views := followerViews(t, ctx, svc, admin, sub.Show.PID)
-	delta, err := svc.SyncCatalogDelta(ctx, admin, since, 500)
-	if err != nil {
+	// A change to the show after both follow it, which each one's catalog
+	// delta carries.
+	since := map[*UserCtx]string{}
+	for _, uc := range []*UserCtx{admin, bob} {
+		for cursor := ""; ; {
+			page, err := svc.SyncCatalogSnapshot(ctx, uc, cursor, 500)
+			if err != nil {
+				t.Fatal(err)
+			}
+			since[uc] = page.NextSince
+			if cursor = page.NextCursor; cursor == "" {
+				break
+			}
+		}
+	}
+	host.retitle("Guid Show Renamed")
+	if _, err := svc.Podcasts.syncShow(ctx, bare, syncOwn); err != nil {
 		t.Fatal(err)
 	}
-	for _, e := range delta.Entries {
-		if e.Show != nil && e.Show.PID == sub.Show.PID {
-			views["the catalog delta"] = e.Show.FeedURL
+	deltaURL := func(uc *UserCtx) (string, bool) {
+		t.Helper()
+		delta, err := svc.SyncCatalogDelta(ctx, uc, since[uc], 500)
+		if err != nil {
+			t.Fatal(err)
 		}
+		for _, e := range delta.Entries {
+			if e.Show != nil && e.Show.PID == sub.Show.PID {
+				return e.Show.FeedURL, true
+			}
+		}
+		return "", false
 	}
+	if got, ok := deltaURL(admin); !ok || got != mine {
+		t.Errorf("the catalog delta gives the first follower %q (present %v), want its own %s", got, ok, mine)
+	}
+
+	views := followerViews(t, ctx, svc, bob, sub.Show.PID)
+	views["the catalog delta"], _ = deltaURL(bob)
 	for _, what := range []string{"the show detail", "the subscription list", "the catalog mirror", "the catalog delta", "the server stream"} {
-		if got, ok := views[what]; !ok || got != mine {
-			t.Errorf("%s gives the follower %q (present %v), want its own %s", what, got, ok, mine)
+		if got, ok := views[what]; !ok || got != theirs {
+			t.Errorf("%s gives the follower %q (present %v), want its own %s", what, got, ok, theirs)
 		}
 	}
-	if got := exportedURLs(t, ctx, svc, admin); len(got) != 1 || got[0] != mine {
-		t.Errorf("the export names %v, want the follower's own %s", got, mine)
+	if got := exportedURLs(t, ctx, svc, bob); len(got) != 1 || got[0] != theirs {
+		t.Errorf("the export names %v, want the follower's own %s", got, theirs)
 	}
-	if got := followerViews(t, ctx, svc, bob, sub.Show.PID)["the show detail"]; got != theirs {
-		t.Errorf("the other follower is shown %q, want its own %s", got, theirs)
+	if got := followerViews(t, ctx, svc, admin, sub.Show.PID)["the show detail"]; got != mine {
+		t.Errorf("the first follower is shown %q, want its own %s", got, mine)
 	}
 	detail, err := svc.Podcasts.DetailFor(ctx, carol, sub.Show.PID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if detail.Show.FeedURL != theirs {
-		t.Errorf("someone who does not follow the show is shown %q, want the catalog's %s", detail.Show.FeedURL, theirs)
+	if detail.Show.FeedURL != mine {
+		t.Errorf("someone who does not follow the show is shown %q, want the catalog's %s", detail.Show.FeedURL, mine)
 	}
 }
 
@@ -276,10 +291,10 @@ func TestASubscribeByAnAddressCarryingASecretMakesTheShowPrivate(t *testing.T) {
 	}
 }
 
-// A subscribe by an address that carries a secret makes the show private
-// even when the subscribe is then refused: the catalog took the address up
-// as the show's before the refusal, so no one who does not follow the show
-// is shown it.
+// A first subscribe by an address that carries a secret makes the show
+// private even when the subscribe is then refused: the catalog took the
+// address up as the show's before the refusal, so no one who does not
+// follow the show is shown it.
 func TestARefusedSubscribeLeavesNoSecretAddressPublic(t *testing.T) {
 	dir := t.TempDir()
 	ctx, svc, admin, _ := openServiceAt(t, dir, func(cfg *Config) {
@@ -295,10 +310,6 @@ func TestARefusedSubscribeLeavesNoSecretAddressPublic(t *testing.T) {
 </channel></rss>`, r.Host)
 	}))
 	t.Cleanup(host.Close)
-	sub, _, err := svc.Podcasts.Subscribe(ctx, admin, SubscribeRequest{URL: host.URL + "/feed.xml"})
-	if err != nil {
-		t.Fatal(err)
-	}
 	account := func(name string, explicit bool) *UserCtx {
 		t.Helper()
 		perms := DefaultPermissions()
@@ -317,6 +328,10 @@ func TestARefusedSubscribeLeavesNoSecretAddressPublic(t *testing.T) {
 	secret := host.URL + "/feed.xml?token=kidsecret"
 	if _, _, err := svc.Podcasts.Subscribe(ctx, kid, SubscribeRequest{URL: secret}); KindOf(err) != KindForbidden {
 		t.Fatalf("the kid's subscribe = %v, want the explicit show refused", err)
+	}
+	sub, _, err := svc.Podcasts.Subscribe(ctx, admin, SubscribeRequest{URL: host.URL + "/feed.xml"})
+	if err != nil {
+		t.Fatal(err)
 	}
 	detail, err := svc.Podcasts.DetailFor(ctx, carol, sub.Show.PID)
 	if err != nil {

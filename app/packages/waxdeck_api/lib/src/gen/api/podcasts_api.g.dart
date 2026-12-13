@@ -26,12 +26,31 @@ abstract interface class PodcastsApi {
   /// `youtube`); later subscribers attach to the existing show without
   /// refetching. Subscribing to a show the caller already follows returns the
   /// existing subscription with its settings unchanged (200 instead of 201),
-  /// except that supplied credentials always replace the show's stored
-  /// credentials: re-subscribing with new credentials is the rotation path.
-  /// Credentials are stored once per show (the last supplied set wins, whoever
-  /// supplied it), apply to feed and enclosure fetches, and are sealed at rest
-  /// and never returned by any endpoint. Supplying credentials, or subscribing
-  /// by an address that carries user info or a query parameter named like a
+  /// except that supplied credentials are kept as the caller's own. A show is
+  /// fetched, feed and enclosures, with one follower's address and credentials,
+  /// at first those of the follower who cataloged it; the follower it is
+  /// fetched for re-subscribing with new credentials at the show's address is
+  /// the rotation path, and with a new address moves a members-only show onto
+  /// it. Another follower's subscribe, by its own address or with its own
+  /// credentials, moves a members-only show onto them when the show's own
+  /// address or credentials were last refused, reported gone or answered with
+  /// something that is not a feed, or when the follower it was fetched for has
+  /// unsubscribed, and otherwise leaves the show as it is. Only a members-only
+  /// show moves: one fetched, now or before, with credentials or by an address
+  /// that carries user info or a query parameter named like a credential; a
+  /// follower's own credentials or private setting never make a show one,
+  /// except that a show whose own address was last refused, and asked again
+  /// without credentials answers 401, takes the credentials of a subscribe at
+  /// that address when the show then syncs with them, and that subscriber
+  /// becomes the one it is fetched for. A move stays on the feed's own host, an
+  /// http address and its https form counting as one, and a YouTube show is
+  /// never moved. A subscribe with no credentials at the address of a show that
+  /// holds credentials, by a caller who does not follow it, would be fetched
+  /// with that show's credentials and is refused with `feed-unreachable`,
+  /// `params.reason` `host-refused`; one at any other address is fetched with
+  /// the caller's address alone. Credentials are sealed at rest and never
+  /// returned by any endpoint. Supplying credentials, or subscribing by an
+  /// address that carries user info or a query parameter named like a
   /// credential, marks the show private (a global, sticky property; see the
   /// show schema). An account that may not manage podcasts, or cannot see the
   /// podcast library, is refused with `forbidden`. A server whose podcasts are

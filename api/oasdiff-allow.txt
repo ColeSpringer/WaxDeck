@@ -4,3 +4,13 @@ GET /stats/top added the new `authors` enum value to the `kind` response propert
 GET /stats/top added the new `books` enum value to the `kind` response property for the response status `200`
 GET /stats/top added the new `episodes` enum value to the `kind` response property for the response status `200`
 GET /stats/top added the new `tracks` enum value to the `kind` response property for the response status `200`
+# A library whose folder does not answer now holds its moves under its
+# own code, where the catalog used to say `missing` for each file.
+POST /organize/apply added the new `root-unreachable` enum value to the `holds/items/code` response property for the response status `200`
+POST /organize/preview added the new `root-unreachable` enum value to the `holds/items/code` response property for the response status `200`
+POST /organize/undo added the new `root-unreachable` enum value to the `holds/items/code` response property for the response status `200`
+# A destination folder reached through a link below the library root,
+# which a scan does not follow, is held under its own code.
+POST /organize/apply added the new `linked-folder` enum value to the `holds/items/code` response property for the response status `200`
+POST /organize/preview added the new `linked-folder` enum value to the `holds/items/code` response property for the response status `200`
+POST /organize/undo added the new `linked-folder` enum value to the `holds/items/code` response property for the response status `200`

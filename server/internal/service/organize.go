@@ -5,16 +5,13 @@ package service
 // recomputed server-side, so a stale preview can never apply.
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
-	"sort"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -24,6 +21,7 @@ import (
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/organize"
 	"github.com/colespringer/waxbin/query"
+	"github.com/colespringer/waxbin/waxerr"
 
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
 )
@@ -983,20 +981,16 @@ func (l *Health) recheckRunPaths(ctx context.Context, jobPID string, o wdb.JobOr
 }
 
 // journalCommitted is how many file moves the organize journal holds
-// committed for a run; 0 when it cannot say. The catalog reads one run's
-// count only as part of the whole listing, which the history keeps.
+// committed for a run; 0 when it holds none or cannot say.
 func (l *Health) journalCommitted(ctx context.Context, pid model.PID) int {
-	batches, err := l.organizeBatches(ctx)
+	b, err := l.lib.OrganizeBatchByJob(ctx, pid)
 	if err != nil {
-		l.log.Warn("organize: reading a run's journal", "job", string(pid), "err", err)
+		if waxerr.CodeOf(err) != waxerr.CodeNotFound {
+			l.log.Warn("organize: reading a run's journal", "job", string(pid), "err", err)
+		}
 		return 0
 	}
-	for _, b := range batches {
-		if b.JobPID == pid {
-			return b.Committed
-		}
-	}
-	return 0
+	return b.Committed
 }
 
 // jobEndAudit is the audit row of a job's end, as Audit.Record writes one, with
@@ -1082,31 +1076,23 @@ func organizeRunResult(j *model.Job) *organize.RunResult {
 
 // OrganizeHistory lists the organize runs, and undos of them, whose moves
 // the catalog's journal still holds, newest first by when each started, a
-// page of limit after cursor (every one when limit is not positive),
-// answering the next page's cursor ("" on the last). Administrators only.
+// page of limit after cursor (the catalog's default page when limit is
+// not positive), answering the next page's cursor ("" on the last).
+// Administrators only.
 func (l *Health) OrganizeHistory(ctx context.Context, uc *UserCtx, cursor string, limit int) ([]OrganizeBatchDTO, string, error) {
 	if !uc.Admin {
 		return nil, "", &Error{Kind: KindForbidden, Msg: "administrators only"}
 	}
-	beforeNS, beforeID, err := decodeTimeCursor(cursor)
+	_, after, err := decodeTimeCursor(cursor)
 	if err != nil {
 		return nil, "", errInvalid("bad cursor")
 	}
-	// Every run the journal holds, paged here: a non-positive limit lists
-	// them all, and the journal keeps no more than the retention window's.
-	all, err := l.organizeBatches(ctx)
+	page, err := l.lib.OrganizeHistory(ctx, model.PID(after), limit)
 	if err != nil {
-		return nil, "", err
+		return nil, "", classify(err)
 	}
-	if cursor != "" {
-		all = all[sort.Search(len(all), func(i int) bool {
-			b := all[i]
-			return b.StartedAt < beforeNS || (b.StartedAt == beforeNS && string(b.JobPID) < beforeID)
-		}):]
-	}
-	batches, next := all, ""
-	if limit > 0 && len(all) > limit {
-		batches = all[:limit]
+	batches, next := page.Batches, ""
+	if page.HasMore && len(batches) > 0 {
 		last := batches[len(batches)-1]
 		next = encodeTimeCursor(last.StartedAt, string(last.JobPID))
 	}
@@ -1122,67 +1108,6 @@ func (l *Health) OrganizeHistory(ctx context.Context, uc *UserCtx, cursor string
 		out = append(out, dto)
 	}
 	return out, next, nil
-}
-
-// organizeHistory is the organize journal's listing as last read, newest
-// first by start, and the catalog's change position and generation it was
-// read at: the catalog lists the journal only whole, each row of it, so
-// the pages of an unchanged journal share one listing. epoch counts the
-// listings dropped for a change no catalog change records.
-type organizeHistory struct {
-	mu      sync.Mutex
-	read    bool
-	gen     string
-	seq     int64
-	epoch   uint64
-	batches []model.OrganizeBatch
-}
-
-// organizeBatches is every run the organize journal holds, newest first by
-// when each started, listed again only once the catalog has changed since
-// the last listing. Callers share the slice and never change it.
-func (l *Health) organizeBatches(ctx context.Context) ([]model.OrganizeBatch, error) {
-	// The position before the listing: a change during it only makes the
-	// next call list again.
-	seq, err := l.lib.LatestChangeSeq(ctx)
-	if err != nil {
-		return nil, classify(err)
-	}
-	gen := l.library.feedGeneration()
-	h := &l.history
-	h.mu.Lock()
-	if h.read && h.seq == seq && h.gen == gen {
-		defer h.mu.Unlock()
-		return h.batches, nil
-	}
-	epoch := h.epoch
-	h.mu.Unlock()
-	if l.historyReadHook != nil {
-		l.historyReadHook()
-	}
-	all, err := l.lib.OrganizeHistory(ctx, 0)
-	if err != nil {
-		return nil, classify(err)
-	}
-	slices.SortFunc(all, func(a, b model.OrganizeBatch) int {
-		return cmp.Or(cmp.Compare(b.StartedAt, a.StartedAt), cmp.Compare(b.JobPID, a.JobPID))
-	})
-	h.mu.Lock()
-	if h.epoch == epoch {
-		h.read, h.seq, h.gen, h.batches = true, seq, gen, all
-	}
-	h.mu.Unlock()
-	return all, nil
-}
-
-// forgetOrganizeHistory drops the kept listing after a change to the
-// journal the catalog records no change for: the scheduled prune.
-func (l *Health) forgetOrganizeHistory() {
-	h := &l.history
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.epoch++
-	h.read, h.batches = false, nil
 }
 
 // runProfilesOf reads the profile each listed organize run laid out by (an

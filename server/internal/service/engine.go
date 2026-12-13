@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"maps"
 
 	"github.com/colespringer/waxdeck/server/internal/bridge/flow"
@@ -72,6 +73,13 @@ func (l *Roots) FollowEngine(ctx context.Context, b EngineBridge) {
 		l.SetEngineState(ctx, EngineState{Configured: true})
 	})
 	b.OnHeld(l.OfferHeldRoots)
+}
+
+// engineKeepsRoot reports a root offer the engine took but could not open
+// the folder of yet, which it retries itself.
+func engineKeepsRoot(err error) bool {
+	var unmounted *flow.UnmountedError
+	return errors.As(err, &unmounted)
 }
 
 // OfferHeldRoots offers the engine again the roots it held for an answer,

@@ -43,9 +43,9 @@ func historyRow(entityType string, op model.ChangeOp) model.Change {
 	return model.Change{EntityType: entityType, EntityPID: model.PID(ulid.Make().String()), Op: op}
 }
 
-// A track's new cover names the track and, from the read at the drain,
-// its album: an album with no cover of its own draws a member's, and the
-// write logs no album row.
+// A track's new cover names the track, its album and the album's tracks:
+// an album with no cover of its own draws a member's, so the write logs an
+// album row, and an album's row names its members.
 func TestATracksNewArtNamesTheTrackAndItsAlbum(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc := newCatalogFixture(t)
@@ -56,23 +56,13 @@ func TestATracksNewArtNamesTheTrackAndItsAlbum(t *testing.T) {
 	}
 	album := apiPID(PrefixAlbum, view.AlbumPID)
 	quietChanges(t, svc)
-	head := feedTail(svc)
 
 	if _, err := svc.Editor.SetItemArtwork(ctx, uc, track, "front", coverPNG(t, 40), false, false); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := svc.lib.Changes(ctx, head)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, ch := range rows {
-		if ch.EntityType == "album" {
-			t.Fatalf("the write logged an album row, which names the album on its own: %+v", rows)
-		}
-	}
 	pids, unnamed := changesAfter(t, ctx, svc)
-	if unnamed || !slices.Equal(pids, sortedPIDs(album, track)) {
-		t.Fatalf("changes = %v (unnamed %v), want the track %s and its album %s", pids, unnamed, track, album)
+	if want := albumWithTracks(t, ctx, svc, view.AlbumPID); unnamed || !slices.Equal(pids, want) || !slices.Contains(pids, track) {
+		t.Fatalf("changes = %v (unnamed %v), want the track %s, its album %s and the album's tracks %v", pids, unnamed, track, album, want)
 	}
 	if pids, unnamed, _ := svc.DrainCatalogChanges(); len(pids) != 0 || unnamed {
 		t.Fatalf("a second drain = %v (unnamed %v), want nothing", pids, unnamed)
@@ -84,18 +74,41 @@ func sortedPIDs(pids ...string) []string {
 	return pids
 }
 
-// An artist's portrait, the write that logs no item row, names the artist.
+// albumWithTracks is an album's API pid and its tracks', sorted: what a
+// change to the album's cover names.
+func albumWithTracks(t *testing.T, ctx context.Context, svc *Library, album model.PID, more ...string) []string {
+	t.Helper()
+	tracks, err := svc.lib.Query(ctx, visibleItems().Where("album_pid", query.OpIs, string(album)).Build(), "")
+	if err != nil || len(tracks) == 0 {
+		t.Fatalf("the album %s has %d tracks (%v)", album, len(tracks), err)
+	}
+	pids := append([]string{apiPID(PrefixAlbum, album)}, more...)
+	for _, tr := range tracks {
+		pids = append(pids, itemAPIPID(tr))
+	}
+	return sortedPIDs(pids...)
+}
+
+// An artist's portrait, the write that logs no item row, names the artist,
+// and the album and release group that draw it as their cover, with the
+// album's tracks.
 func TestAnArtistPortraitNamesTheArtist(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc := newCatalogFixture(t)
 	_, artist := fixtureEntityPIDs(t, ctx, svc, uc)
+	_, bare := fixtureTrackPID(t, ctx, svc, uc, "Amber Waves")
+	view, err := svc.lib.Get(ctx, bare)
+	if err != nil || view.AlbumPID == "" || view.ReleaseGroupPID == "" {
+		t.Fatalf("the fixture track has no album or release group: %+v (%v)", view, err)
+	}
+	want := albumWithTracks(t, ctx, svc, view.AlbumPID, artist, apiPID(PrefixReleaseGroup, view.ReleaseGroupPID))
 	quietChanges(t, svc)
 
 	if _, err := svc.Editor.SetEntityArtwork(ctx, uc, "artist", artist, "front", coverPNG(t, 40), false); err != nil {
 		t.Fatal(err)
 	}
-	if pids, unnamed := changesAfter(t, ctx, svc); unnamed || !slices.Equal(pids, []string{artist}) {
-		t.Fatalf("changes = %v (unnamed %v), want the artist %s", pids, unnamed, artist)
+	if pids, unnamed := changesAfter(t, ctx, svc); unnamed || !slices.Equal(pids, want) {
+		t.Fatalf("changes = %v (unnamed %v), want %v", pids, unnamed, want)
 	}
 }
 

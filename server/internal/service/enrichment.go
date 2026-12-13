@@ -122,8 +122,9 @@ type EnrichmentLastRunDTO struct {
 	// Images handed to the catalog, and album fronts reused from the group's.
 	ArtFetched, AuxArtFetched, ArtReused int
 	// Zero unless the run wrote tags. TagsReadOnly counts files a
-	// read-only library kept unwritten.
-	TagsWritten, TagsFailed, TagsUnrepresented, TagsSkipped, TagsReadOnly int
+	// read-only library kept unwritten, IDsHeld files an album's or
+	// release group's id waits on.
+	TagsWritten, TagsFailed, TagsUnrepresented, TagsSkipped, TagsReadOnly, IDsHeld int
 	// Stalled names, by API phase, what ended early for want of a source.
 	Stalled []string
 	// 0 means no pass has finished, so the zeros above mean "not yet".
@@ -148,6 +149,7 @@ func lastRunFrom(r enrich.Result, finishedAtNS int64) *EnrichmentLastRunDTO {
 		ArtFetched: r.ArtFetched, AuxArtFetched: r.AuxArtFetched, ArtReused: r.ArtReused,
 		TagsWritten: r.TagsWritten, TagsFailed: r.TagsFailed,
 		TagsUnrepresented: r.TagsUnrepresented, TagsSkipped: r.TagsSkipped, TagsReadOnly: r.TagsReadOnly,
+		IDsHeld:      r.IDsHeld,
 		Stalled:      apiNames(r.Stalled),
 		FinishedAtNS: finishedAtNS,
 	}

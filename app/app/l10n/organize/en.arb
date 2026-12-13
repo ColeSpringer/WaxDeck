@@ -147,6 +147,10 @@
   "@organizeHoldCollision": {
     "description": "Why a move is held back: another move of the same run claims the place first."
   },
+  "organizeHoldLinkedFolder": "Its folder is reached through a link, which scans do not follow",
+  "@organizeHoldLinkedFolder": {
+    "description": "Why a move is held back: the destination folder sits behind a symbolic link below the library's folder, so a scan would not find the file there."
+  },
   "organizeHoldMissing": "The file is not on disk",
   "@organizeHoldMissing": {
     "description": "Why a move is held back: the catalog's file is gone from the disk."
@@ -166,6 +170,10 @@
   "organizeHoldReadOnly": "The library is read-only",
   "@organizeHoldReadOnly": {
     "description": "Why a run or an undo held a file back: its library is read-only."
+  },
+  "organizeHoldRootUnreachable": "The library's folder is out of reach",
+  "@organizeHoldRootUnreachable": {
+    "description": "Why a move is held back: the library's folder does not answer, as when a network share is not mounted."
   },
   "organizeHoldServerReadOnly": "The server is read-only",
   "@organizeHoldServerReadOnly": {

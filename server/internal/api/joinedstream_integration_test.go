@@ -72,9 +72,8 @@ func encodeMP3(w http.ResponseWriter, r *http.Request, path string) {
 	}
 	waxflow.New().Transcode(r.Context(), container.BytesSource(data), strings.TrimPrefix(filepath.Ext(path), "."), w,
 		waxflow.TranscodeOptions{
-			Format: "mp3", MP3Bitrate: atoi("bitrate") * 1000, Rate: atoi("rate"), Channels: atoi("ch"),
-			Tags: []container.Tag{{Key: "TITLE", Value: filepath.Base(path)}},
-		})
+			Format: "mp3", Bitrate: atoi("bitrate") * 1000, Rate: atoi("rate"), Channels: atoi("ch"),
+		}, waxflow.WithTags([]container.Tag{{Key: "TITLE", Value: filepath.Base(path)}}))
 }
 
 // mp3Seconds is how long the engine's own decoder reads an MP3 stream to be.

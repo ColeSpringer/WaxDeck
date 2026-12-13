@@ -8,54 +8,8 @@ today). Agents: when you defer something because it needs upstream
 support, add it here in the same change; do not bury it in a progress
 note.
 
-
 ## WaxBin
 
-- **Concurrent catalog reads stop scaling at a few cores.** Under load
-  the catalog-backed endpoints plateaued near one client's throughput
-  (`/items/{pid}` went from 781 to 987 requests a second between 1 and
-  50 clients, each request costing about three times the CPU, measured
-  before WaxBin cached its hot read statements), while endpoints that
-  never touch the catalog reach 13k a second. The profile points at
-  modernc.org/sqlite's libc: one allocator mutex around every malloc
-  and free, and one LRU mutex per page fetch. WaxBin opens one writer
-  and eight readers, so the pool is not the limit, and WaxBin owns the
-  dependency. Wanted: the report to modernc, with WaxBin's
-  `BenchmarkReadScaling` (`store/sqlite/readscale_bench_test.go`, a
-  `RunParallel` over the item, search and browse reads) attached.
-  Shipped workaround: WaxDeck keeps the statements per request down
-  (batch reads rather than a point read per row), which lowers the cost
-  without lifting the ceiling.
-- **Leaving thumbnails out of a backup costs a second full rewrite.**
-  `port.TrimBackupFile` follows the `VACUUM INTO` with a `DELETE` and a
-  plain `VACUUM` of the copy, which reads and writes it again and needs
-  scratch space its size in SQLite's temp directory (in a container,
-  usually the image layer rather than the data volume). Wanted: a copy
-  that leaves tables out in one pass. Shipped workaround: WaxDeck's
-  backups copy everything, thumbnails included.
-- **Planning an organize pass stats every file.** `PlanOrganize` runs
-  `Hold`, so a plan Lstats each source and lists each destination
-  folder; on a network share that is minutes for a large library, and
-  an unmounted root turns every move into a `missing` hold. Wanted: a
-  plan without the disk pass, for a caller that needs only where each
-  file belongs. Shipped workaround: WaxDeck's path-mismatch health rule
-  counts a move held for how the disk and catalog stand (its
-  destination taken, its file missing, another part of its book held)
-  as misplaced, and pays the disk pass on its daily sweep.
-- **The organize history is listed only whole.** `OrganizeHistory`
-  groups every journal row before its limit applies (about 75 ms per
-  100k moves), orders by the last move rather than the start, and no
-  call reads one run's counts. Wanted: a keyset page by start time and a
-  one-run read. Shipped workaround: WaxDeck keeps the sorted listing
-  until the catalog's change position moves (or its own prune runs, or
-  the catalog reopens),
-  pages it in memory, and reads a killed run's committed count from it.
-- **`AddRoot` stats the root even with `AllowAbsent`, with no
-  deadline.** `config.CheckFolder` stats the path to refuse a file, so
-  a hung network mount blocks the call, and WaxDeck registers its
-  configured roots during startup. Wanted: a bounded check, or none
-  under `AllowAbsent`. Shipped workaround: WaxDeck logs each
-  registration first, so a stalled start names the root it is on.
 - **This build's catalog stamp is not exported.**
   `sqlite.BaselineFingerprint` is the only way to the value a catalog's
   `user_version` must hold, and hosts stay off `store/sqlite`. Wanted:
@@ -167,15 +121,6 @@ note.
   caller's listing scope and ranked by name the way the artist group
   is; it misses an author whose name is the query when none of their
   books makes the top book hits.
-- **Entity counts include the trash.** `EntityInfo.ItemCount` and
-  `TotalDurationMS` count every member, trashed ones included, while
-  every listing leaves the trash out, so an album or series holding a
-  trashed member advertises one more than it lists. Wanted: the counts
-  over members not in the trash, or a trashed count beside them.
-  Shipped workaround: a series detail counts the books it lists, and an
-  artist card the tracks or books it opens; the album read, the series
-  listing and the album and release-group cards carry the catalog's
-  numbers.
 - **A failed permanent delete does not say whether the file left the
   disk.** `trash.Service.apply` removes the file and then detaches it,
   and a store error at the detach is a `Failure` like any other, so a
@@ -230,14 +175,6 @@ note.
   nothing widens, but the folded tracks' listens and play-state stamps
   keep their deleted pids (their health rows go at the next sweep), and
   a split's new parts grant their book's uploader nothing.
-- **A missing file's own row blocks the upload that would restore it.**
-  The import's collision check (`DisplayPathExistsFold`) counts a
-  missing file's catalog row, so re-uploading that very audio quarantines
-  with "destination case-collides with a cataloged file" and cannot land.
-  Wanted: a missing row of the same audio left out of the check, or the
-  import taking the row back. Shipped workaround: WaxDeck keeps the
-  staged copy and fails the decide with the planner's reason, rather
-  than calling the file held and removing it.
 - **A held lease and the kind refusals are told apart by their words.**
   `jobs` answers a lease another job holds with `CodeConflict` and the
   sentence "another job holds scope ...", which is also the code of a
@@ -247,13 +184,6 @@ note.
   (a sentinel or its own code) and typed kind refusals. Shipped
   workaround: WaxDeck matches the sentences, and a test drives a kind
   change into a real held lease so a reworded refusal fails there.
-- **A file's two fingerprint forms take two fpcalc runs.** The
-  compressed form AcoustID takes and the raw vector `ResolveRef`
-  compares come from separate `fpcalc` runs (`-raw` prints one or the
-  other), each decoding up to two minutes of audio. Wanted: an encoder
-  of the compressed form from the raw vector in `fingerprint`, so one
-  run serves both. Shipped workaround: an upload's completion runs the
-  two side by side.
 - **Custom tags are written one key per file rewrite.** `SetItemTag`
   takes one key, so a save that sets or clears several custom tags (or
   marks an item unofficial beside them) with write-back rewrites the
@@ -324,19 +254,6 @@ note.
   keeps a book's parts in one unit (by album, else by folder) and an
   audiobook list is one unit, so the parts reach that step together. A
   unit plan would make the stamp unnecessary.
-- **Importing a book's later parts logs a failed provenance write.**
-  Applying an `ImportAcquired` plan (the inbox's `importOne`) stamps
-  each placed file with the acquisition through
-  `store.PutAcquisitionForFile`, which finds the item only by a
-  `primary` or `alternate` file edge; a book's second and later parts
-  are `part` edges, so the lookup misses and the import logs `recording
-  acquisition provenance ... no cataloged item backs the placed file`
-  for every part after the first. Nothing is lost: part one stamps the
-  one item that owns every part, and the file still imports and
-  catalogs. Wanted: the lookup to accept a `part` edge (or the stamp to
-  be skipped once the item has its row), so a multi-part import is
-  quiet. Shipped workaround: none needed; the warning is noise, and a
-  test pins that the book keeps its origin.
 - **A duplicate audit finding's reason is only in its sentence.**
   `AuditFinding` has no field for why a duplicate group was paired
   ("shared MBID", "same collation key", `model.ReasonSameAlbumName`), so
@@ -361,12 +278,6 @@ note.
   fold's folder by a present file of the album that sits in it, leaving
   unplaced a folder no such file sits in any longer or one two places
   fold to alike, a test pinning each key form.
-- **Folds are read a whole type at a time.** `EntityFolds(ctx, et)`
-  answers every fold of a type, so a host paging the folds re-reads
-  every fold of a type for each page of it. Wanted: a bounded
-  `EntityFolds(ctx, et, afterKey, limit)` in key order. Shipped
-  workaround: WaxDeck pages over the whole per-type reads, reading a type
-  only while a page has room.
 - **An unfold leaves the files the fold kept where they are.** After
   `UnfoldEntity` a file spelled the unfolded way resolves under its own
   name only once it is added, moved, replaced or retagged: a rescan,
@@ -413,22 +324,6 @@ note.
   off the stable fragments of those messages, and tests run each
   failure through the real client, so a change of wording fails there
   rather than reaching a listener as the wrong sentence.
-- **Log lines name whole feed, cover and transcript addresses.** A
-  private show's addresses can carry its token, and WaxBin logs them
-  whole: `podcast image fetch failed`, `podcast image undecodable`,
-  `chapters fetch failed`, `chapters parse failed` and `transcript fetch
-  failed` (Debug) log `url` and an error that repeats it, `OPML import:
-  feed failed` (Warn) logs the feed URL, and `watch: podcast sync failed`
-  (Warn) logs a sync error whose text names the feed whenever the
-  request fails, the host answers with an error status or the body runs
-  past the cap, as those `netsafe` errors' texts do. Wanted: the host
-  alone in a log line, and `netsafe`
-  errors that name the host rather than the URL, since their text
-  reaches every caller's log. Shipped workaround: the logger WaxDeck
-  hands WaxBin cuts every web address in a line, in its message or any
-  value, to its scheme and host; WaxDeck's own feed, transcript and
-  download failure lines log a reason and a cause, and its chapters
-  lines the host and a cause, never the error.
 - **A book's timeline runs a part by its chapter marks.** `bookChapters`
   advances the book timeline by each part's effective length (its chapter
   extent where CHAP frames or a chapter track run past the measured
@@ -444,23 +339,6 @@ note.
   catalog's timeline from part starts read off the marks themselves,
   which is exact unless a user-curated book has a part with no mark of
   its own whose embedded marks ran past its audio.
-- **`CurrentChapter` names the next chapter in a gap between two.** Its
-  doc promises the nearest preceding chapter when a position falls
-  between spans, but the store's loop answers the first chapter ending
-  after the position: with chapters at 0-60 s and 90-120 s, 75 s names
-  the second. `BookResume` reads its chapter through the same loop.
-  Wanted: the last chapter starting at or before the position (the first
-  before any), as documented. Shipped workaround: WaxDeck calls neither;
-  it names a resume's chapter from the marks it serves, the way its
-  player names the chapter playing.
-- **The older `/blob/master/` Podcasting 2.0 namespace spelling is not
-  aliased.** `nsAliases` maps the GitHub address ending
-  `/blob/main/docs/1.0.md` onto the current namespace, so a feed
-  declaring that one parses with its credits, chapters and transcripts;
-  one declaring the same address with `/blob/master/` reads as having
-  none of them. No feed is known to use it. Wanted: that spelling in the
-  same table. Shipped workaround: none needed today; a feed test pins
-  the aliased spelling, so a WaxBin bump cannot lose it unnoticed.
 - **An episode's chapters are read only by a download.** `Download`
   fetches the chapters document after attaching the file, and
   `PutEpisodeChapters` refuses an episode with no file, so one that is
@@ -509,49 +387,6 @@ note.
   the catalog's own keys (`sortKey`, `artistSortKey` on every item), so
   every list agrees with the server; a TITLESORT edit is kept as a custom
   tag and orders nothing.
-- **The podcast library exists only after the first download.**
-  `podcast.Service` creates it lazily (`EnsurePodcastLibrary`, reached
-  from `Download` and `ImportEpisodeFile` only), and a host cannot
-  register it itself: `AddRoot` and `Options.Roots` refuse a root that
-  overlaps the podcast dir. Until something is fetched there is no pid
-  to grant, so an account limited to chosen libraries cannot be given
-  podcasts. Wanted: the library created when the podcast service opens
-  with a dir configured, or an exported ensure. Shipped workaround: the
-  docs tell an administrator to fetch one episode before granting it,
-  and WaxDeck throttles the attribution reloads its lookups of the
-  missing library cost.
-- **A download sends a show's credentials to whatever host its enclosure
-  names.** `HTTPProvider.Fetch` sets the show's stored basic auth on the
-  enclosure URL, so a credentialed feed whose enclosures carry a
-  measurement prefix or sit on another host hands the login to that
-  host, and Go's redirect rule keeps it across a hop to another port, a
-  scheme or a subdomain. The same rule drops it for the rest of a chain
-  once a hop leaves for another domain, so audio a prefix sends back to
-  the feed's own host is asked for there without it. Wanted: the
-  credentials on every request at the feed's own origin (scheme, host
-  and port), a redirect hop that lands there included, and on no other.
-  Shipped workaround: WaxDeck's own requests for a show's files (the
-  stream relay and its warm-up, transcripts and chapters) hold that
-  rule; fetching an episode to the server still goes through the
-  download.
-- **A download's transcript and chapters are fetched with no login.**
-  `Download` reads the episode's transcript and chapters documents
-  through the guarded client with no basic auth, so a credentialed
-  show's documents at its feed's own origin are refused on every
-  download and the episode's transcript never reaches the search index.
-  Wanted: the show's credentials on those requests at the feed's own
-  origin, by the rule the entry above asks of the enclosure. Shipped
-  workaround: WaxDeck reads a credentialed show's transcript and
-  chapters itself, with the login at the feed's origin, and capturing
-  the transcript hands its text to the index through `PutTranscript`.
-- **A password that cannot be read still sends half a login.**
-  `authFor` answers the user name alone on any `GetSecret` error, a
-  store failure or a sealed secret with no cipher included, so the
-  download goes out without the password and the host's refusal is
-  counted against the episode. Wanted: a read failure other than
-  not-found failing the download as the catalog's. Shipped workaround:
-  WaxDeck's own requests send no login on such a failure and answer
-  the server's error; a download still goes through `authFor`.
 - **The download's type gate is not the relay's.** `HTTPProvider.Fetch`
   accepts `audio/*`, `video/*`, `application/ogg`, `application/mp4`
   and octet-stream, and requires a type, so a host labelling MP3
@@ -582,17 +417,6 @@ note.
   host is such a literal is refused with `blocked-address` (a name or a
   redirect that leads there is not); the catalog's fetches of addresses
   a feed names have none.
-- **A re-add takes the re-adder's address as the show's.** `AddSource`
-  upserts a show it already holds with `feed_url` set to the address it
-  was just given, so a second subscriber's personal address (a token in
-  its query, a login in its user info) becomes the address every reader
-  of the show sees. Wanted: an add option that keeps a held show's stored
-  address. Shipped workaround: WaxDeck gives each follower the address
-  it subscribed by, and marks the show private, which hides its address
-  from everyone who does not follow it, right after an add whose address
-  carries a credential and before anything can refuse the subscribe; a
-  read in the moment between the add and the mark still sees the new
-  address.
 - **Feed and episode titles are kept at any length.** The feed parser
   trims a channel's and an item's title but never cuts one, so a feed
   can carry a title as long as the 16 MiB a feed may be, and every
@@ -619,20 +443,6 @@ note.
   the module in use and fails when the two differ, so a bump that adds a
   per-user field cannot pass unnoticed. Delete the table and the test
   when the call lands.
-- **A scan's rollup upkeep grows with the entities it touches.**
-  `PutScannedTrack` recomputes the touched artist's, release group's and
-  genres' rollups from the base tables inside each track's transaction,
-  so a write's cost grows with the size of the entities it joins, and a
-  first scan is quadratic in its biggest genre or artist. Measured at
-  the pinned build without the race detector: 20,000 tracks by one
-  artist in one genre take 624s through `PutScannedTrack`, the last at
-  52 ms each, against 78s when every track has its own. Wanted: one
-  refresh per touched entity per scan or batch of writes, keeping the
-  per-write recompute for single edits. Shipped workaround: none for
-  the scan. In tests, `bulkTracks` gives each track an artist of its own
-  and no genre, and `sameArtistTracks`, one artist and one genre for the
-  test about sharing them, carries the warning; drop the warning when
-  this lands.
 - **`RefreshRollups` says nothing of what it rewrote.** The repair verb
   recomputes every rollup, book length and ISBN key, album and release
   year and playlist position and answers only an error, and the release
@@ -644,16 +454,6 @@ note.
   rewrites. Shipped workaround: when a catalog repair whose rollups step
   ran ends, WaxDeck mints a new catalog sync generation, so every client
   re-mirrors the catalog once, whether or not anything moved.
-- **Each scanned file reads every file in its library.**
-  `fileByEssenceGoneTx` filters `file` on `essence_hash` and
-  `library_id`, and with no `ANALYZE` statistics SQLite plans it on
-  `file_library` rather than `file_essence`, so every write walks the
-  library's files and a first scan is quadratic in the library's size.
-  With every entity distinct, the per-track cost climbs from 2 ms to
-  6 ms over 20,000 tracks, more than half of it this lookup by the end.
-  Wanted: the lookup planned on `file_essence` (`INDEXED BY`, an
-  `(essence_hash, library_id)` index, or statistics). Shipped
-  workaround: none.
 - **Playlists carry no description.** `model.Playlist` has a name and
   no description, so the `comment` a Subsonic client sends with
   `createPlaylist` or `updatePlaylist` has nowhere to go, and no
@@ -887,15 +687,6 @@ note.
   library takes music, which lands the parts as tracks with no book
   stamp, or discard it and acquire the list again with a transcoded
   format (`mp3`, `opus`, `flac`), whose files take tags.
-- **The catalog does not build on the BSDs.** `internal/diskfree` is one
-  `//go:build unix` file that reads `syscall.Statfs` with Linux and
-  Darwin field types: FreeBSD stops on `Bavail` being signed, OpenBSD
-  names the fields `F_bavail` and `F_bsize`, and NetBSD has no `Statfs`
-  at all (x/sys/unix has its `Statvfs`). modernc.org/sqlite builds on
-  all three, so this file is the first thing a BSD build of WaxDeck
-  stops on. Wanted: per-platform probes (x/sys/unix carries each one),
-  or a fallback that reports no answer. Shipped workaround: none needed;
-  WaxDeck builds and ships Linux, macOS and Windows only.
 
 ## WaxTap
 
@@ -914,15 +705,6 @@ note.
   for three minutes is stopped and the task waits as `stalled` to try
   again. It watches the whole download, not one chunk, so a chunk that
   hangs while the others still move goes on to the chunk deadline.
-- **`EmbedMetadata` writes the channel as ARTIST verbatim.** For an Art
-  Track upload that channel is YouTube's auto-generated "<Artist> -
-  Topic", and the video's description states the real artists, album
-  and release date, which the embed leaves out (no ALBUM, and the
-  upload date as the date). Wanted: an embed option that drops the
-  " - Topic" suffix and reads an Art Track description into ARTIST,
-  ALBUM and the date. Shipped workaround: WaxDeck's own tag pass after
-  every download (`server/internal/sourcetags`) rewrites them in the
-  same WaxLabel write as its provenance tags.
 - **`PlaylistUnavailableError` does not say private from deleted.** A
   private list carries only YouTube's alert text, in YouTube's language,
   and a deleted one is `ErrPlaylistUnavailable` over an HTTP 404, so a
@@ -1008,27 +790,3 @@ note.
   is unreachable would unmount a library over a passing blip; the
   server reports the engine unreachable, and docs/admin-and-ops.md tells
   the operator to bring the folder back or remove the library.
-- **The HLS playlist writer is internal.** `internal/hls` writes the
-  master and media playlists the server answers, so a host that renders a
-  presentation itself through the exported segmenter (WaxDeck's
-  conformance fixtures render one item's presentation for the players to
-  play offline) cannot write them the same way. Wanted: the writer
-  exported (`Master` and `Media`, or a `SegmentPlan` method that writes
-  the media playlist). Shipped workaround: `fixtures/presentation.go`
-  writes both in the engine's form, and its test pins their shape.
-- Stop logging a client disconnect as WARN "live stream truncated" (PLAY-26 side note).
-- refuse legacy RIFF-wrapped WavPack streams if not supported.
-
-## WaxLabel
-
-- **A numbering tag written "3 of 12" reads as no number.**
-  `tag.ParseNumPair` splits the number from its total only at a `/`,
-  so a track or disc number written "3 of 12" (a form some taggers
-  write) parses as 0: the file sorts first in its unit, lands with no
-  track number, and a book's part counts as unnumbered. Wanted: the
-  number before an `of` read as the number, and the total after it as
-  the total. Shipped workaround: none; WaxDeck's own reader
-  (`match.ParseOrdinal`) takes the leading digits, but it only sees the
-  numbers WaxLabel's projection hands it, and reading the raw value
-  past WaxLabel would leave WaxDeck and the catalog disagreeing on a
-  part's place.

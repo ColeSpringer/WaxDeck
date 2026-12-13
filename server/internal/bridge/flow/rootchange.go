@@ -9,19 +9,21 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/colespringer/waxflow/client"
+	"github.com/colespringer/waxflow/source"
 )
 
 // Every runtime change to the roots the bridge maps goes through
 // ChangeRoots, whether the engine is answering or not. The sidecar's
-// config file is what it opens at its next start, and a root it cannot
-// open there stops it starting, so a root reaches that file only through
-// a reload that checks it. While the engine is away a removal is written
-// at once (letting a root go can never stop a start) and reloaded when it
-// answers; an add is held, out of the table and the file, until the
-// engine answers and it is offered again through the usual write, reload
-// and rollback.
+// config file is what it opens at its next start, and a root reaches it
+// only through a reload, which answers which roots the engine could not
+// open (it keeps them and retries them itself). While the engine is away
+// a removal is written at once (letting a root go can never stop a start)
+// and reloaded when it answers; an add is held, out of the table and the
+// file, until the engine answers and it is offered again through the
+// usual write, reload and rollback.
 
 // ErrRootHeld is an add the engine did not answer the reload for while it
 // was up: held, as an add made while it is away is, and offered again when
@@ -71,6 +73,74 @@ func (b *Bridge) ChangeRoots(ctx context.Context, add []Root, drop []string) err
 	return b.changeAndReloadLocked(ctx, add, drop)
 }
 
+// UnmountedError is the answer for roots the engine took but could not open
+// yet: they stay in the bridge's table and the sidecar's file, the engine
+// retries them itself, and streams on them answer busy until a folder opens.
+// An empty folder is also answered unmounted until something lands in it;
+// that is no error here, since the engine says so itself (GET /roots) and
+// the bridge asks it, so it names only the roots the engine could not open.
+type UnmountedError struct{ Roots []string }
+
+func (e *UnmountedError) Error() string {
+	return fmt.Sprintf("the streaming engine cannot open the folder of %s yet; streaming starts by itself once it can, "+
+		"and when the engine runs in a container that means mounting the folder into that container too", strings.Join(e.Roots, ", "))
+}
+
+// unmountedAdds is the error for the added roots the engine answered
+// unmounted, or nil.
+func unmountedAdds(add []Root, unmounted []string) error {
+	var names []string
+	for _, r := range add {
+		if slices.Contains(unmounted, r.Name) {
+			names = append(names, r.Name)
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	return &UnmountedError{Roots: names}
+}
+
+// unmountedBesidesEmpty drops from names the roots the engine reports
+// unmounted for nothing but an empty folder, which it mounts by itself once
+// a file lands. An engine that cannot be asked leaves the list as it is.
+func (b *Bridge) unmountedBesidesEmpty(ctx context.Context, names []string) []string {
+	if len(names) == 0 {
+		return names
+	}
+	if caps := b.Caps(); caps == nil || !caps.Delivery.RootsStatus {
+		return names
+	}
+	// Asked as the reload was: cut loose from a caller that gave up, and
+	// bounded, since the reload lock is held for the answer.
+	ctx = context.WithoutCancel(ctx)
+	if b.reloadTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, b.reloadTimeout)
+		defer cancel()
+	}
+	status, err := b.client.Roots(ctx)
+	if err != nil {
+		b.log.Warn("asking the streaming engine why a root is unmounted", "err", err)
+		return names
+	}
+	var out []string
+	for _, name := range names {
+		i := slices.IndexFunc(status.Roots, func(r client.RootStatus) bool { return r.Name == name })
+		if i < 0 {
+			out = append(out, name)
+			continue
+		}
+		// The engine's text for an empty folder ends in the error's own:
+		// "read /music: the folder is empty". One that mounted since
+		// answered is no warning either.
+		if r := status.Roots[i]; !r.Mounted && !strings.HasSuffix(r.Error, ": "+source.ErrRootEmpty.Error()) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
 // byHand is the error for roots added where WaxDeck cannot reach the
 // sidecar's configuration, nil when nothing was added: a removal needs no
 // hand, since a sidecar serving a root nothing maps any more harms nothing.
@@ -92,11 +162,11 @@ func (b *Bridge) changeAndReloadLocked(ctx context.Context, add []Root, drop []s
 		return nil
 	}
 	added, dropped := b.applyRoots(add, drop)
-	err := b.reloadRootsLocked(ctx, drop)
+	unmounted, err := b.reloadRootsLocked(ctx, drop)
 	if err == nil {
 		// The reload carried every removal left pending too.
 		b.clearDropsLocked()
-		return nil
+		return unmountedAdds(add, b.unmountedBesidesEmpty(ctx, unmounted))
 	}
 	// The file is back as it was (reloadRootsLocked) and the adds go back
 	// out of the table. A removal stands whatever the reload said.
@@ -151,8 +221,7 @@ func (b *Bridge) offerHeld() {
 // changeUnreloadableLocked takes a change for a sidecar that serves no
 // reloads. A removal is written to its config, which takes effect at its
 // next start, whether or not the bridge mapped the root. An add is not:
-// the reload is what proves the sidecar can see a path, and a config it
-// cannot open is a boot failure. The bridge keeps the root either way:
+// the reload is what tells whether the sidecar can see a path. The bridge keeps the root either way:
 // its table is WaxDeck's own view, and an operator who adds the root to
 // the sidecar and restarts it gets streaming without restarting WaxDeck
 // too.
@@ -224,7 +293,7 @@ func (b *Bridge) reloadPending(ctx context.Context, caps *client.Caps) error {
 		b.clearDropsLocked()
 		return nil
 	}
-	err := b.reloadRootsLocked(ctx, drops)
+	_, err := b.reloadRootsLocked(ctx, drops)
 	switch {
 	case err == nil:
 	case notAnswered(err):

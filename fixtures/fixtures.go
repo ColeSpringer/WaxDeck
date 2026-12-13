@@ -635,10 +635,9 @@ func (s Spec) render(r route) ([]byte, error) {
 	opts := waxflow.TranscodeOptions{
 		Format:    r.format,
 		Container: r.variant,
-		Tags:      containerTags(s.Tags, r),
-		Chapters:  containerChapters(s.Chapters),
 	}
-	if _, err := engine.Transcode(context.Background(), container.BytesSource(wav), "wav", dst, opts); err != nil {
+	if _, err := engine.Transcode(context.Background(), container.BytesSource(wav), "wav", dst, opts,
+		waxflow.WithTags(containerTags(s.Tags, r)), waxflow.WithChapters(containerChapters(s.Chapters))); err != nil {
 		return nil, err
 	}
 	return dst.b, nil

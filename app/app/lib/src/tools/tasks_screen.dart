@@ -1353,10 +1353,11 @@ const _reclaimedCounts = [
   'thumbnailsReclaimed',
   'tagProvenanceReclaimed',
   'strandedTagRowsReclaimed',
+  'strandedAssignmentsReclaimed',
 ];
 
 /// The counts of a catalog check that hold it back from consistent: all
-/// but the playlist numbering and the unused rows.
+/// but the playlist numbering, the recounts a scan owes and the unused rows.
 const _driftCounts = [
   'itemsMissingFromSearch',
   'orphanSearchRows',
@@ -1364,8 +1365,10 @@ const _driftCounts = [
   'genreRollupDrift',
   'releaseGroupRollupDrift',
   'sortKeyDrift',
+  'sortSpellingDrift',
   'bookDurationDrift',
   'bookIsbnKeyDrift',
   'albumYearDrift',
   'releaseYearDrift',
+  'coverDrift',
 ];

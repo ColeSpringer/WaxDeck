@@ -15,6 +15,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -115,14 +116,13 @@ type Provider struct {
 
 var _ source.Provider = (*Provider)(nil)
 
-// tapTimeouts are the CLI's, but for the chunk: a long file runs four 10 MiB
-// chunks at once, unattended here, and 120s would fail it below 2.8 Mbit/s.
+// tapTimeouts are the CLI's.
 var tapTimeouts = waxtap.Timeouts{
 	Extraction:   45 * time.Second,
 	Resolve:      30 * time.Second,
 	WebContext:   60 * time.Second,
 	SponsorBlock: 10 * time.Second,
-	ChunkRetry:   10 * time.Minute,
+	Stall:        30 * time.Second,
 }
 
 // New builds a Provider over a real WaxTap client.
@@ -253,7 +253,11 @@ func (p *Provider) enumerate(ctx context.Context, req source.Request, pending Pe
 	// Counted before the live and undeliverable entries drop out, as the
 	// playlist snapshot counts its cut; a poll that met its last-seen
 	// entry stopped there, which is no cap.
-	if keepCap(pl, p.cfg.MaxItems) && eo.OnCut != nil && lastSeen == "" {
+	cut := keepCap(pl, p.cfg.MaxItems)
+	if err := pageFailed(pl, cut); err != nil {
+		return nil, sourceErr(ctx, "waxtapsource.Enumerate", err)
+	}
+	if cut && eo.OnCut != nil && lastSeen == "" {
 		eo.OnCut()
 	}
 
@@ -566,14 +570,29 @@ func pastCap(maxItems int) int {
 }
 
 // keepCap trims a listing asked for with pastCap back to maxItems and
-// reports whether the cap cut it: the entry past it exists, or the source
-// has more to list.
+// reports whether the cap cut it: the entry past it exists.
 func keepCap(pl *waxtap.Playlist, maxItems int) bool {
 	if maxItems > 0 && len(pl.Entries) > maxItems {
 		pl.Entries = pl.Entries[:maxItems]
 		return true
 	}
-	return pl.Continuation != ""
+	return false
+}
+
+// pageFailed is the failure of a page a listing the cap did not cut could
+// not read, nil when it read them all. WaxTap keeps the entries before
+// such a page, with the failure in Errors and a resume point at the page;
+// taken as the whole list, a poll would move its cursor past the rest.
+func pageFailed(pl *waxtap.Playlist, cut bool) error {
+	if cut || pl.Continuation == "" {
+		return nil
+	}
+	for _, err := range slices.Backward(pl.Errors) {
+		if _, ok := errors.AsType[*waxtap.EnrichError](err); !ok {
+			return err
+		}
+	}
+	return errors.New("waxtapsource: a page of the listing could not be read")
 }
 
 // enrichedOptions builds the enumeration options both listing paths share: a
@@ -625,9 +644,10 @@ func enrichedOptions(maxItems, budget int) waxtap.EnumerateOptions {
 // new upload is members-only is a verdict, and holding the cursor on it
 // would re-list that video every poll for as long as it stood alone.
 //
-// Errors that are not per-entry enrichment failures are the listing's own
-// partial-page failures, which enumeration has always tolerated; they are
-// logged and the pass carries on.
+// Errors that are not per-entry enrichment failures are entries the listing
+// could not parse, which enumeration tolerates (a page it could not read
+// failed the call first, see pageFailed); they are logged and the pass
+// carries on.
 func (p *Provider) enrichFailures(pl *waxtap.Playlist) (failures map[int]error, wholesale bool) {
 	if len(pl.Errors) == 0 {
 		return nil, false

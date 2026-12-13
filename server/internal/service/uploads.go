@@ -1016,22 +1016,8 @@ func (l *Ingest) CompleteUpload(ctx context.Context, uc *UserCtx, id string) (Up
 	// The file's own length, which fpcalc's whole seconds only stand in
 	// for when the parse could not say.
 	length := doc.Properties().Duration()
-	// The raw form the catalog compares recordings by is read beside
-	// the compressed one, not after it: each is fpcalc decoding up to
-	// two minutes of audio inside this request. A content duplicate
-	// needs neither.
-	raw := make(chan []uint32, 1)
-	if u.DuplicatePID != "" || !l.workers.GoOnce(ctx, "upload-fingerprint", func(ctx context.Context) error {
-		var sub []uint32
-		defer func() { raw <- sub }()
-		sub = l.rawFingerprint(ctx, final, length)
-		return nil
-	}) {
-		raw <- nil
-	}
-	fp, fpSecs := l.fingerprintFile(ctx, final, length)
+	fp, rawFP, fpSecs := l.fingerprintFile(ctx, final, length)
 	durMS := cmp.Or(length.Milliseconds(), int64(fpSecs)*1000)
-	rawFP := <-raw
 	if u.DuplicatePID == "" {
 		ref := model.PortableRef{
 			Kind:       kind,
@@ -1267,13 +1253,13 @@ func (l *Ingest) importEntryFiles(ctx context.Context, entry *wdb.ReviewEntry, p
 		} else if res, err = l.planImport(ctx, waxbin.AcquiredFile{Path: doc.Path}, kind, doc.importMeta()); err != nil {
 			return fail(classifyMutation(err))
 		}
-		switch {
-		case l.heldWhereItGoes(ctx, res, doc):
+		switch holder := l.heldWhereItGoes(ctx, res); {
+		case holder != "":
 			// The audio is already where these tags would put it, so the
 			// staged copy adds nothing: settling removes it, granting
 			// nothing.
 			doc.Held = true
-			imported[doc.Path] = importedFile{pid: string(res.AlreadyPresentPID),
+			imported[doc.Path] = importedFile{pid: string(holder),
 				essence: res.Plan.Actions[0].Essence, joined: true}
 			warnings = append(warnings, name+": already in the library; nothing was added")
 		case res.Plan != nil:
@@ -1731,7 +1717,7 @@ func (l *Ingest) preflightImport(ctx context.Context, payload *reviewPayload, ki
 				return nil, nil, out
 			}
 			failures = append(failures, name+": "+l.failureWords(cmp.Or(waxDetail(err), err.Error())))
-		case l.heldWhereItGoes(ctx, res, &doc):
+		case l.heldWhereItGoes(ctx, res) != "":
 			// Nothing to move; the import says so.
 		case res.Plan == nil || res.Plan.Importable() != 1:
 			reason := "the import planner produced nothing"

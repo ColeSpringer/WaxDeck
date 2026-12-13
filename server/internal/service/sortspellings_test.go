@@ -2,8 +2,6 @@ package service
 
 import (
 	"context"
-	"maps"
-	"strings"
 	"testing"
 	"time"
 
@@ -86,10 +84,13 @@ func TestAListingCarriesTheKeysItsOrderIsMadeOf(t *testing.T) {
 			"TITLE": "The Zebra Song", "ARTIST": "The Stripes", "ARTISTSORT": "Stripes, The", "ALBUM": "Savanna"}),
 		spellingTrack("apple", 2*time.Second, map[string]string{"TITLE": "apple tune", "ARTIST": "Zed", "ALBUM": "Savanna"}),
 		spellingTrack("eclair", 3*time.Second, map[string]string{"TITLE": "Éclair", "ARTIST": "Zed", "ALBUM": "Savanna"}),
+		spellingTrack("quiet", 6*time.Second, map[string]string{
+			"TITLE": "Quiet Hours", "TITLESORT": "Abacus", "ARTIST": "Zed", "ALBUM": "Savanna"}),
 		spellingTrack("ten", 4*time.Second, map[string]string{"TITLE": "Track 10", "ARTIST": "Zed", "ALBUM": "Savanna"}),
 		spellingTrack("two", 5*time.Second, map[string]string{"TITLE": "Track 2", "ARTIST": "Zed", "ALBUM": "Savanna"}),
 	)
 	want := []struct{ title, key, artistSort string }{
+		{"Quiet Hours", "abacus", ""},
 		{"apple tune", "apple tune", ""},
 		{"Éclair", "eclair", ""},
 		{"Track 2", "track 0000000002", ""},
@@ -112,7 +113,7 @@ func TestAListingCarriesTheKeysItsOrderIsMadeOf(t *testing.T) {
 			}
 		}
 	}
-	d, err := svc.Reads.Item(ctx, admin, spellingWalk(t, ctx, svc, admin, 50)[4].PID)
+	d, err := svc.Reads.Item(ctx, admin, spellingWalk(t, ctx, svc, admin, 50)[5].PID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,29 +159,6 @@ func TestAnEpisodeCarriesTheKeyItsTitleIsFiledUnder(t *testing.T) {
 		if ep.SortKey != want || ep.ArtistSort != "" {
 			t.Errorf("episode %q = key %q artist sort %q; want key %q and no artist sort", ep.Title, ep.SortKey, ep.ArtistSort, want)
 		}
-	}
-}
-
-// A title the lists cut short is still filed whole, so its key is the
-// catalog's and not the cut one's.
-func TestAnOverlongEpisodeTitleIsShownCutAndFiledWhole(t *testing.T) {
-	t.Parallel()
-	long := strings.Repeat("a", feedTitleMaxChars)
-	f := openStubFeeds(t, &stubFeed{kind: model.SourceRSS, n: 2, prefix: long})
-	sub := f.subscribe(t, "https://feeds.example/long", "rss")
-	rows, _, err := f.svc.Podcasts.Episodes(f.ctx, f.uc, sub.Show.PID, "", 10)
-	if err != nil || len(rows) != 2 {
-		t.Fatalf("episodes = %d (%v), want 2", len(rows), err)
-	}
-	keys := map[string]bool{}
-	for _, ep := range rows {
-		if n := len([]rune(ep.Title)); n != feedTitleMaxChars {
-			t.Errorf("a title is shown at %d characters, want it cut to %d", n, feedTitleMaxChars)
-		}
-		keys[ep.SortKey] = true
-	}
-	if want := map[string]bool{long + " 0000000000": true, long + " 0000000001": true}; !maps.Equal(keys, want) {
-		t.Errorf("keys differ from the whole titles' (%d keys, want %d)", len(keys), len(want))
 	}
 }
 

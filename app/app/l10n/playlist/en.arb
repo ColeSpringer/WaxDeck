@@ -560,6 +560,10 @@
   "@playlistNoManualLists": {
     "description": "Said in the add-to-playlist sheet when the account owns no list an item could join."
   },
+  "playlistNspGapBadComment": "The comment is not text a playlist description can hold, so it was left out.",
+  "@playlistNspGapBadComment": {
+    "description": "NSP gap sentence, import: the document's comment cannot become a playlist description."
+  },
   "playlistNspGapBadLimit": "The limit is not a whole number.",
   "@playlistNspGapBadLimit": {
     "description": "NSP gap sentence, import: the document's limit is not an integer."

@@ -105,6 +105,7 @@
   "playlistNameOptional": "Nombre de la lista (opcional)",
   "playlistNameRequired": "Una lista de reproducción necesita un nombre.",
   "playlistNoManualLists": "Todavía no hay listas manuales.",
+  "playlistNspGapBadComment": "El comentario no es un texto que una descripción de lista pueda contener, así que se omitió.",
   "playlistNspGapBadLimit": "El límite no es un número entero.",
   "playlistNspGapBadOffset": "El desplazamiento no es un número entero.",
   "playlistNspGapBadOrder": "No se puede leer el sentido del orden; debería ser asc o desc.",

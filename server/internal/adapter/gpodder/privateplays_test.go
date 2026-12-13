@@ -58,17 +58,18 @@ func (e *env) playEpisode(uc *service.UserCtx, show string) {
 
 // A private show's play reaches a device named by its episode's guid and
 // by the episode's link without its query or user info when the catalog
-// holds another follower's address, and so that follower's links with
-// its token. The follower whose address the catalog holds, and an open
+// holds another follower's address (the first to add the show), and so
+// that follower's links with its token. The follower whose address the
+// catalog holds, and an open
 // show, have their plays name the link as it is, with no guid.
 func TestAPrivateShowsPlayCarriesNoOtherAccountsToken(t *testing.T) {
 	e := newEnv(t)
 	host := linkedFeeds(t)
-	members := e.subscribeFirstParty(host + "/members?token=alice")
 	bob := e.listener("bob")
 	if _, _, err := e.svc.Podcasts.Subscribe(e.ctx, bob, service.SubscribeRequest{URL: host + "/members?token=bob"}); err != nil {
 		t.Fatal(err)
 	}
+	members := e.subscribeFirstParty(host + "/members?token=alice")
 	open := e.subscribeFirstParty(host + "/open")
 	for _, show := range []string{members, open} {
 		e.playEpisode(e.uc, show)

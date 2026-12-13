@@ -403,6 +403,10 @@
   "@adminEnrichmentIdentityStillAsks": {
     "description": "Closes the MusicBrainz source's caption, after the built-in mark: switching this source off leaves out only its genres, and identity lookups still ask MusicBrainz. No full stop."
   },
+  "adminEnrichmentIdsHeld": "Files waiting on an album or release-group id",
+  "@adminEnrichmentIdsHeld": {
+    "description": "Tile: files an album's or release group's id waits on; the id goes on every member file in one pass or none."
+  },
   "adminEnrichmentLastRunFinished": "Finished {when}",
   "@adminEnrichmentLastRunFinished": {
     "description": "When the last pass finished. {when} is a relative time.",

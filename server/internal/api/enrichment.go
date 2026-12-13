@@ -78,6 +78,7 @@ func enrichmentLastRun(r *service.EnrichmentLastRunDTO) *EnrichmentLastRun {
 		ArtFetched: r.ArtFetched, AuxArtFetched: r.AuxArtFetched, ArtReused: r.ArtReused,
 		TagsWritten: r.TagsWritten, TagsFailed: r.TagsFailed,
 		TagsUnrepresented: r.TagsUnrepresented, TagsSkipped: r.TagsSkipped, TagsReadOnly: r.TagsReadOnly,
+		IdsHeld: r.IDsHeld,
 		Stalled: make([]EnrichmentPhase, 0, len(r.Stalled)),
 	}
 	for _, ph := range r.Stalled {

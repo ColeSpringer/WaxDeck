@@ -52,7 +52,7 @@ func (l *Ingest) itemWriteDrift(ctx context.Context, it *model.ItemView) (writeD
 
 // fixWriteDrift writes an item's lagging values into its files, counting
 // it filled only once nothing is owed: a write the file refused is
-// skipped as refused, and a value left owed (an album's, or an origin's,
+// skipped as refused, and a value left owed (a cover or an origin,
 // which their own editors write) as still out of sync. A refusal from a
 // file the item is not graded by, a copy in a read-only library, does
 // not hold back a fill.
@@ -216,7 +216,7 @@ func (l *Ingest) payWriteDrift(ctx context.Context, it *model.ItemView, drift wr
 				}
 			}
 			a := attributionOf(model.TagLockField(key))
-			_, _, err := l.lib.SetItemTag(ctx, it.PID, key, vals, waxbin.TagEditOptions{
+			_, err := l.lib.SetItemTags(ctx, it.PID, []model.TagEdit{{Key: key, Values: vals}}, waxbin.TagEditOptions{
 				WriteBack: true, Force: true, Lock: model.LockUnchanged, Source: a.Source, Provider: a.Provider,
 			})
 			errs = append(errs, err)

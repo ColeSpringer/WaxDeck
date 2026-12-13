@@ -100,6 +100,7 @@ func TestPermanentJobErrClassifiesEveryCode(t *testing.T) {
 		waxerr.CodeOverloaded:         false,
 		waxerr.CodeCanceled:           false,
 		waxerr.CodeCatalogUnavailable: false,
+		waxerr.CodeRootUnavailable:    false,
 		waxerr.CodeInternal:           false,
 	}
 	for _, code := range waxerr.Codes() {

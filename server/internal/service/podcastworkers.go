@@ -33,8 +33,10 @@ const (
 	// fetchMaxAttempts caps enclosure download retries; the row then
 	// reads as failed on the episode summary until re-queued.
 	fetchMaxAttempts = 5
-	// fetchLease bounds one download attempt; a crashed worker's row
-	// becomes claimable again when it expires.
+	// fetchLease is how long a claimed row stays claimed: a crashed
+	// worker's row becomes claimable again when it expires. A download
+	// can outlast it (only silences end one), which the single fetch
+	// worker never re-leases under.
 	fetchLease = 30 * time.Minute
 )
 
@@ -217,12 +219,31 @@ const (
 // fans out what a change implies: auto-download for what the sync added
 // and a retention re-evaluation.
 func (l *Podcasts) syncShow(ctx context.Context, showPID model.PID, origin syncOrigin) (int, error) {
+	// One move of a show at a time, and arrivals counted from after the
+	// last one.
+	unlock, err := l.lockShow(ctx, showPID)
+	if err != nil {
+		return 0, classify(err)
+	}
+	defer unlock()
 	pod, err := l.lib.Podcasts().Get(ctx, showPID)
 	if err != nil {
 		l.syncWithoutVerdict(ctx, showPID, origin, err)
 		return 0, classify(err)
 	}
 	started := time.Now().UnixNano()
+	// A ping never moves a show; this server's own refresh first hands a
+	// show its holder left to a follower's own address and login, or drops
+	// that holder's login, and syncs the stored address when nothing moved.
+	var asked []feedPair
+	heir := ""
+	if origin == syncOwn {
+		var n int
+		var moved bool
+		if n, moved, asked, heir = l.handOverIfUnheld(ctx, pod, started); moved {
+			return n, nil
+		}
+	}
 	res, err := l.lib.Podcasts().Sync(ctx, showPID)
 	now := time.Now().UnixNano()
 	if err != nil {
@@ -235,12 +256,15 @@ func (l *Podcasts) syncShow(ctx context.Context, showPID model.PID, origin syncO
 			}
 			return 0, classify(err)
 		}
+		if n, moved := l.handOverOnFailure(ctx, pod, started, err, asked); moved {
+			return n, nil
+		}
 		unreachable := feedUnreachable(err)
 		reason, cause := FeedFailureReason(unreachable), feedCause(err)
 		l.log.Warn("feed sync failed", "show", string(showPID), "reason", reason, "cause", cause)
 		// The error repeats the feed's address, which can be its own
 		// credential: the state keeps the sentence and the cause instead.
-		st, dbErr := l.db.RecordFeedFailure(ctx, string(showPID),
+		st, dbErr := l.db.RecordFeedFailure(ctx, string(showPID), reason,
 			fmt.Sprintf("%s (%s)", feedSentences[reason], cause), now, feedDisableAfter)
 		if dbErr != nil {
 			l.log.Warn("recording feed failure", "show", string(showPID), "err", dbErr)
@@ -274,16 +298,28 @@ func (l *Podcasts) syncShow(ctx context.Context, showPID model.PID, origin syncO
 		}
 		return 0, unreachable
 	}
-	if err := l.db.RecordFeedSuccess(ctx, string(showPID), now); err != nil {
-		l.log.Warn("recording feed success", "show", string(showPID), "err", err)
-	}
-	if res.EpisodesAdded > 0 {
-		l.handleArrivals(ctx, pod, started, res.EpisodesAdded)
-		if err := l.db.EnqueueRetention(ctx, string(showPID), now); err != nil {
-			l.log.Warn("queuing retention", "show", string(showPID), "err", err)
+	if heir != "" {
+		if ok, herr := l.db.SetFeedHolder(ctx, string(showPID), heir); herr != nil || !ok {
+			l.log.Warn("recording a show's feed holder", "show", string(showPID), "user", heir, "err", herr)
 		}
 	}
+	l.recordSyncSuccess(ctx, pod, started, res.EpisodesAdded)
 	return res.EpisodesAdded, nil
+}
+
+// recordSyncSuccess records a sync of the show that worked and handles
+// what it added, those the catalog created at or after started.
+func (l *Podcasts) recordSyncSuccess(ctx context.Context, pod *model.Podcast, started int64, added int) {
+	now := time.Now().UnixNano()
+	if err := l.db.RecordFeedSuccess(ctx, string(pod.PID), now); err != nil {
+		l.log.Warn("recording feed success", "show", string(pod.PID), "err", err)
+	}
+	if added > 0 {
+		l.handleArrivals(ctx, pod, started, added)
+		if err := l.db.EnqueueRetention(ctx, string(pod.PID), now); err != nil {
+			l.log.Warn("queuing retention", "show", string(pod.PID), "err", err)
+		}
+	}
 }
 
 // handleArrivals tells subscribers what a sync added, those the catalog
@@ -574,7 +610,6 @@ func (l *Podcasts) downloadHeld(ctx context.Context, showPID, episodePID model.P
 	defer hold.Unlock()
 	res, err := l.lib.Podcasts().Download(ctx, episodePID)
 	if err == nil {
-		l.Grants.podcastLibraryMayHaveLanded()
 		landed()
 	}
 	return res, err

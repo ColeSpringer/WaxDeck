@@ -32,9 +32,9 @@ type rootCreates struct {
 	// folder, which every create comparing with that folder shares: one
 	// that hangs holds a single worker, however often creates ask.
 	folders map[string]*folderStat
-	// look, wait and stat stand in for lookAt, folderCheckWait and the
-	// stat of a library's folder in tests; free, when set, runs once a
-	// create's checks have passed and before it stores anything.
+	// look, wait and stat stand in for lookAt, folderCheckWait and the stat
+	// of a library's folder in tests; free, when set, runs once a create's
+	// checks have passed and before it stores anything.
 	look func(path string) folderAnswer
 	wait time.Duration
 	stat func(path string) (fs.FileInfo, error)

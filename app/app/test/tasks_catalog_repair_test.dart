@@ -19,15 +19,19 @@ Map<String, Object?> _after({
     'genreRollupDrift',
     'releaseGroupRollupDrift',
     'sortKeyDrift',
+    'sortSpellingDrift',
     'bookDurationDrift',
     'bookIsbnKeyDrift',
     'albumYearDrift',
     'releaseYearDrift',
+    'coverDrift',
     'playlistPositionDrift',
+    'rollupsPending',
     'orphanArtSources',
     'orphanThumbnails',
     'orphanTagProvenance',
     'strandedTagRows',
+    'strandedAssignments',
   ])
     key: counts[key] ?? 0,
   'consistent': consistent,
@@ -47,6 +51,7 @@ Map<String, Object?> _summary(
     'thumbnailsReclaimed',
     'tagProvenanceReclaimed',
     'strandedTagRowsReclaimed',
+    'strandedAssignmentsReclaimed',
     'searchRowsRebuilt',
   ])
     key: steps[key] ?? 0,
@@ -73,6 +78,7 @@ void main() {
           'thumbnailsReclaimed': 12,
           'tagProvenanceReclaimed': 13,
           'strandedTagRowsReclaimed': 14,
+          'strandedAssignmentsReclaimed': 15,
           'searchRowsRebuilt': 11,
         }, after: _after()),
       )
@@ -89,9 +95,13 @@ void main() {
             counts: {
               'sortKeyDrift': 2,
               'itemsMissingFromSearch': 1,
-              // Neither counts against consistency.
+              'sortSpellingDrift': 4,
+              'coverDrift': 5,
+              // None of these counts against consistency.
               'playlistPositionDrift': 3,
+              'rollupsPending': 6,
               'orphanArtSources': 4,
+              'strandedAssignments': 7,
             },
           ),
         ),
@@ -124,12 +134,12 @@ void main() {
         'tt-done',
         find.text(
           'sort keys rewritten 6, empty entries removed 1, unused rows '
-          'reclaimed 50, search rows rebuilt 11, consistent',
+          'reclaimed 65, search rows rebuilt 11, consistent',
         ),
       ),
       findsOneWidget,
     );
-    expect(inRow('tt-left', find.text('still out of step 3')), findsOneWidget);
+    expect(inRow('tt-left', find.text('still out of step 12')), findsOneWidget);
     expect(
       find.byKey(const Key('task-summary-tt-running')),
       findsNothing,

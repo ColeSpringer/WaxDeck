@@ -11,7 +11,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/query"
@@ -27,6 +26,9 @@ type Grants struct {
 	// libDirs caches path-to-library attribution: which library holds a
 	// path, for visibility checks and every other caller of libraryForPath.
 	libDirs libraryDirs
+	// libraryListHook stands in for the table's read of the catalog's
+	// libraries in a test; set under libDirs.mu.
+	libraryListHook func(context.Context) ([]*model.Library, error)
 }
 
 func newGrants(c *core, _ Config) *Grants { return &Grants{core: c} }
@@ -167,20 +169,11 @@ type libraryDirs struct {
 	mu   sync.Mutex
 	dirs []libraryDir
 	// podcast is the podcast library's bare PID, recorded as the table
-	// loads; empty while there is none. podcastAtRoot says it is the one
-	// at the configured directory rather than one an earlier directory
-	// left.
-	podcast       string
-	podcastAtRoot bool
+	// loads; empty while there is none.
+	podcast string
 	// podcasts is every podcast-mode library, an earlier directory's
 	// included.
 	podcasts []string
-	// missed is when podcastLibrary last reloaded the table without
-	// finding the podcast library; zero when it has not. missFailed says
-	// that reload failed and no load has worked since, so the table is of
-	// unknown age.
-	missed     time.Time
-	missFailed bool
 }
 
 type libraryDir struct {
@@ -194,15 +187,14 @@ type libraryDir struct {
 // once rather than on the first cache miss under the new root.
 func (l *Grants) invalidateAttribution() {
 	l.libDirs.mu.Lock()
-	l.libDirs.dirs, l.libDirs.podcast, l.libDirs.podcastAtRoot, l.libDirs.missed = nil, "", false, time.Time{}
-	l.libDirs.podcasts, l.libDirs.missFailed = nil, false
+	l.libDirs.dirs, l.libDirs.podcast, l.libDirs.podcasts = nil, "", nil
 	l.libDirs.mu.Unlock()
 }
 
 // attribution returns the attribution table, loading it on first use.
 // forceReload refreshes it (a miss may mean a library appeared since).
 func (l *Grants) attribution(ctx context.Context, forceReload bool) ([]libraryDir, error) {
-	dirs, _, _, err := l.attributionTable(ctx, forceReload)
+	dirs, _, err := l.attributionTable(ctx, forceReload)
 	return dirs, err
 }
 
@@ -211,15 +203,14 @@ func (l *Grants) attribution(ctx context.Context, forceReload bool) ([]libraryDi
 // the stored root: where the platform folds case the catalog keeps the
 // spelling it first saw. A server that changed its podcast directory has
 // the old library too, and the one at the configured root, by the rule
-// the catalog matches roots with, is the one downloads land in now;
-// atRoot says the one recorded is that one.
-func (l *Grants) attributionTable(ctx context.Context, forceReload bool) (dirs []libraryDir, podcast string, atRoot bool, err error) {
+// the catalog matches roots with, is the one downloads land in now.
+func (l *Grants) attributionTable(ctx context.Context, forceReload bool) (dirs []libraryDir, podcast string, err error) {
 	l.libDirs.mu.Lock()
 	defer l.libDirs.mu.Unlock()
 	if err = l.loadLibraryDirs(ctx, forceReload); err != nil {
-		return nil, "", false, err
+		return nil, "", err
 	}
-	return l.libDirs.dirs, l.libDirs.podcast, l.libDirs.podcastAtRoot, nil
+	return l.libDirs.dirs, l.libDirs.podcast, nil
 }
 
 // loadLibraryDirs reads the attribution table into libDirs, unless it
@@ -228,7 +219,11 @@ func (l *Grants) loadLibraryDirs(ctx context.Context, forceReload bool) error {
 	if l.libDirs.dirs != nil && !forceReload {
 		return nil
 	}
-	libs, err := l.lib.Libraries(ctx)
+	read := l.lib.Libraries
+	if l.libraryListHook != nil {
+		read = l.libraryListHook
+	}
+	libs, err := read(ctx)
 	if err != nil {
 		return classify(err)
 	}
@@ -254,8 +249,8 @@ func (l *Grants) loadLibraryDirs(ctx context.Context, forceReload bool) error {
 		})
 	}
 	sort.Slice(dirs, func(i, j int) bool { return len(dirs[i].path) > len(dirs[j].path) })
-	l.libDirs.dirs, l.libDirs.podcast, l.libDirs.podcastAtRoot = dirs, podcast, atRoot
-	l.libDirs.podcasts, l.libDirs.missFailed = podcasts, false
+	l.libDirs.dirs, l.libDirs.podcast = dirs, podcast
+	l.libDirs.podcasts = podcasts
 	return nil
 }
 
@@ -419,62 +414,18 @@ func (l *Grants) podcastsJudged(ctx context.Context, uc *UserCtx) (visible, judg
 }
 
 // podcastLibrary answers the podcast library's pid, empty without a
-// podcast dir and until the catalog creates the library, which it does on
-// the first episode download, and whether the table read it stands on
-// worked: false when a load failed and none has worked since, the pid then
-// being what an earlier load left, if anything. A miss, no library or only
-// one an earlier podcast directory left, reloads the attribution table at
-// most once a second rather than on every call: every episode offered a
-// restricted reader asks, and on a server that has fetched nothing every
-// ask misses. The earlier directory's library stands in meanwhile.
+// podcast dir, and whether the table read it stands on worked. The
+// catalog makes the library when it opens, so the table holds it from
+// its first load.
 func (l *Grants) podcastLibrary(ctx context.Context) (pid string, read bool) {
 	if l.Podcasts.podcastDir == "" {
 		return "", true
 	}
-	_, pid, atRoot, err := l.attributionTable(ctx, false)
+	_, pid, err := l.attributionTable(ctx, false)
 	if err != nil {
 		return "", false
 	}
-	if atRoot {
-		return pid, true
-	}
-	// On the monotonic clock: a wall clock stepped back would otherwise
-	// hold the next reload off for the length of the step.
-	l.libDirs.mu.Lock()
-	due := l.libDirs.missed.IsZero() || time.Since(l.libDirs.missed) >= time.Second
-	if due {
-		l.libDirs.missed = time.Now()
-	}
-	failed := l.libDirs.missFailed
-	l.libDirs.mu.Unlock()
-	if !due {
-		return pid, !failed
-	}
-	_, fresh, _, err := l.attributionTable(ctx, true)
-	if err != nil {
-		l.libDirs.mu.Lock()
-		l.libDirs.missFailed = true
-		l.libDirs.mu.Unlock()
-		return pid, false
-	}
-	return fresh, true
-}
-
-// podcastLibraryMayHaveLanded drops a library table that does not hold
-// the podcast library at the configured directory, so the next lookup
-// reloads it at once: the catalog creates that library on the first
-// download, and a miss holds the table's next reload off for a second,
-// which would tell every request meanwhile there is none.
-func (l *Grants) podcastLibraryMayHaveLanded() {
-	if l.Podcasts.podcastDir == "" {
-		return
-	}
-	l.libDirs.mu.Lock()
-	known := l.libDirs.podcastAtRoot
-	l.libDirs.mu.Unlock()
-	if !known {
-		l.invalidateAttribution()
-	}
+	return pid, true
 }
 
 // getVisibleItem is getItem plus the visibility check: an item outside

@@ -315,9 +315,9 @@ func TestReloadRootsWritesThenPosts(t *testing.T) {
 	}
 }
 
-// TestSyncRootRollsBackARefusal: a root the sidecar cannot open must not
-// survive in the config. It opens its roots at startup too, so a
-// leftover would turn the next restart into a boot failure.
+// TestSyncRootRollsBackARefusal: a root the sidecar refuses (a name it
+// will not take) must not survive in the config, or it would be sent
+// again with the next library.
 func TestSyncRootRollsBackARefusal(t *testing.T) {
 	path := writeConfig(t, t.TempDir())
 	before, err := os.ReadFile(path)
@@ -328,14 +328,14 @@ func TestSyncRootRollsBackARefusal(t *testing.T) {
 		func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadRequest)
-			fmt.Fprint(w, `{"error":"opening root books: no such file or directory","code":"invalid-request","schemaVersion":1}`)
+			fmt.Fprint(w, `{"error":"source: duplicate root name \"books\"","code":"invalid-request","schemaVersion":1}`)
 		})
 
 	err = b.SyncRoot(context.Background(), "books", "/books")
 	if err == nil {
 		t.Fatal("SyncRoot = nil on a refused reload, want the sidecar's reason")
 	}
-	if !strings.Contains(err.Error(), "opening root books") {
+	if !strings.Contains(err.Error(), "duplicate root name") {
 		t.Errorf("error = %v, want it to carry the sidecar's message", err)
 	}
 	after, err := os.ReadFile(path)
@@ -379,8 +379,8 @@ func TestSyncRootCarriesTheSidecarsCode(t *testing.T) {
 }
 
 // TestSyncRootSurvivesAnEarlierRefusal is the cascade the rollback
-// exists to stop: one library with a path the sidecar cannot see must
-// not block every library created after it.
+// exists to stop: one root the sidecar refused must not block every
+// library created after it.
 func TestSyncRootSurvivesAnEarlierRefusal(t *testing.T) {
 	path := writeConfig(t, t.TempDir())
 	refuse := true
@@ -389,7 +389,7 @@ func TestSyncRootSurvivesAnEarlierRefusal(t *testing.T) {
 			if refuse {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusBadRequest)
-				fmt.Fprint(w, `{"error":"opening root bad: no such file or directory","code":"invalid-request","schemaVersion":1}`)
+				fmt.Fprint(w, `{"error":"source: root name \"bad\" must be non-empty without '/' or ':'","code":"invalid-request","schemaVersion":1}`)
 				return
 			}
 			fmt.Fprint(w, `{"schemaVersion":1,"added":["good"],"removed":[],"changed":[],"roots":["lib","good"]}`)

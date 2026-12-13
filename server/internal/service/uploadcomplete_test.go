@@ -357,12 +357,11 @@ func TestOnlyUnreadableBytesEndASession(t *testing.T) {
 	}
 }
 
-// A complete reads a file's two fingerprint forms side by side rather
-// than one after the other: each is fpcalc decoding up to two minutes of
-// audio inside the request.
-func TestACompleteReadsBothFingerprintFormsAtOnce(t *testing.T) {
+// A complete runs fpcalc once per file: the one -raw read serves both the
+// catalog's comparison and the compressed form AcoustID takes.
+func TestACompleteRunsFpcalcOnce(t *testing.T) {
 	ctx, svc, uc := uploadFixture(t)
-	bin, calls := testfpcalc.WriteOverlapping(t, testfpcalc.Compressed(2, 30))
+	bin, calls := testfpcalc.WriteLogging(t, testfpcalc.Raw(2, 30), "", 0)
 	svc.Ingest.fpcalcPath = bin
 	up := receivedUpload(t, ctx, svc, uc)
 	if _, err := svc.Ingest.CompleteUpload(ctx, uc, up.ID); err != nil {
@@ -372,8 +371,9 @@ func TestACompleteReadsBothFingerprintFormsAtOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(log), "-raw") || !testfpcalc.Overlapped(string(log)) {
-		t.Fatalf("fpcalc runs:\n%s\nwant the raw and compressed forms read at once", log)
+	runs := strings.Split(strings.TrimSpace(string(log)), "\n")
+	if len(runs) != 1 || !strings.Contains(runs[0], "-raw") {
+		t.Fatalf("fpcalc runs:\n%s\nwant one run, with -raw", log)
 	}
 }
 

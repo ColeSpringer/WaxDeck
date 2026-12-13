@@ -33,11 +33,11 @@ func TestCatalogCheckAndRepair(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.Exec("UPDATE artist SET sort_key = 'zzzz stale'"); err != nil {
+	if _, err := db.Exec("UPDATE playable_item SET sort_key = 'zzzz stale' WHERE id = (SELECT MIN(id) FROM playable_item)"); err != nil {
 		t.Fatal(err)
 	}
 	if c := check(); c.Consistent || c.SortKeyDrift != 1 {
-		t.Fatalf("the check after a planted key = %+v, want the one artist drifted", c)
+		t.Fatalf("the check after a planted key = %+v, want the one item drifted", c)
 	}
 
 	task := decodeStatus[ToolTask](t, h.postJSON(t, "/api/v1/admin/catalog/repair", nil), 202, "repair")
@@ -123,7 +123,8 @@ func TestCatalogConsistencyWire(t *testing.T) {
 		ItemsMissingFromSearch: 1, OrphanSearchRows: 2, ArtistRollupDrift: 3, GenreRollupDrift: 4,
 		ReleaseGroupRollupDrift: 5, SortKeyDrift: 6, BookDurationDrift: 7, BookISBNKeyDrift: 8,
 		AlbumYearDrift: 9, ReleaseYearDrift: 10, PlaylistPositionDrift: 11, OrphanArtSources: 12,
-		OrphanThumbnails: 13, OrphanTagProvenance: 14, StrandedTagRows: 15, Reclaimable: true,
+		OrphanThumbnails: 13, OrphanTagProvenance: 14, StrandedTagRows: 15, SortSpellingDrift: 16,
+		CoverDrift: 17, RollupsPending: 18, StrandedAssignments: 19, Reclaimable: true,
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -138,6 +139,7 @@ func TestCatalogConsistencyWire(t *testing.T) {
 		"bookDurationDrift": 7.0, "bookIsbnKeyDrift": 8.0, "albumYearDrift": 9.0,
 		"releaseYearDrift": 10.0, "playlistPositionDrift": 11.0, "orphanArtSources": 12.0,
 		"orphanThumbnails": 13.0, "orphanTagProvenance": 14.0, "strandedTagRows": 15.0,
+		"sortSpellingDrift": 16.0, "coverDrift": 17.0, "rollupsPending": 18.0, "strandedAssignments": 19.0,
 		"consistent": false, "reclaimable": true,
 	}
 	if len(got) != len(want) {
@@ -154,7 +156,8 @@ func TestCatalogConsistencyWire(t *testing.T) {
 		ItemsMissingFromSearch: 1, OrphanSearchRows: 2, ArtistRollupDrift: 3, GenreRollupDrift: 4,
 		ReleaseGroupRollupDrift: 5, SortKeyDrift: 6, BookDurationDrift: 7, BookISBNKeyDrift: 8,
 		AlbumYearDrift: 9, ReleaseYearDrift: 10, PlaylistPositionDrift: 11, OrphanArtSources: 12,
-		OrphanThumbnails: 13, OrphanTagProvenance: 14, StrandedTagRows: 15, Reclaimable: true,
+		OrphanThumbnails: 13, OrphanTagProvenance: 14, StrandedTagRows: 15, SortSpellingDrift: 16,
+		CoverDrift: 17, RollupsPending: 18, StrandedAssignments: 19, Reclaimable: true,
 	})
 	if err != nil {
 		t.Fatal(err)

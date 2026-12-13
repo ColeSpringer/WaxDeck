@@ -971,20 +971,9 @@ func (l *Podcasts) landingHolders(ctx context.Context, userID, show string, meta
 	if meta.park == "" {
 		return []string{meta.deviceID}, nil
 	}
-	asks, err := l.db.GpodderParkAsks(ctx, userID, meta.park)
+	asks, asking, err := l.parkAsks(ctx, userID, show, meta.park)
 	if err != nil {
-		return nil, &Error{Kind: KindInternal, Err: err}
-	}
-	change, changed, err := l.db.GpodderShowChange(ctx, userID, show)
-	if err != nil {
-		return nil, &Error{Kind: KindInternal, Err: err}
-	}
-	var asking []string
-	for _, a := range asks {
-		if changed && change.Action == "remove" && a.CreatedAtNS/int64(time.Second) <= change.TsSec {
-			continue
-		}
-		asking = append(asking, a.DeviceID)
+		return nil, err
 	}
 	if meta.parkOnly {
 		if len(asking) == 0 {
@@ -1004,6 +993,36 @@ func (l *Podcasts) landingHolders(ctx context.Context, userID, show string, meta
 		}
 	}
 	return holders, nil
+}
+
+// parkAsks answers a parked feed's asks and the devices among them still
+// asking for the show: those no later removal of it withdrew.
+func (l *Podcasts) parkAsks(ctx context.Context, userID, show, park string) (asks []wdb.GpodderPending, asking []string, err error) {
+	asks, err = l.db.GpodderParkAsks(ctx, userID, park)
+	if err != nil {
+		return nil, nil, &Error{Kind: KindInternal, Err: err}
+	}
+	change, changed, err := l.db.GpodderShowChange(ctx, userID, show)
+	if err != nil {
+		return nil, nil, &Error{Kind: KindInternal, Err: err}
+	}
+	for _, a := range asks {
+		if changed && change.Action == "remove" && a.CreatedAtNS/int64(time.Second) <= change.TsSec {
+			continue
+		}
+		asking = append(asking, a.DeviceID)
+	}
+	return asks, asking, nil
+}
+
+// parkStillAsked reports whether a subscribe can land: anything but a
+// retry's landing of a parked feed no device asks for any more.
+func (l *Podcasts) parkStillAsked(ctx context.Context, userID, show string, meta subChangeMeta) (bool, error) {
+	if !meta.parkOnly {
+		return true, nil
+	}
+	_, asking, err := l.parkAsks(ctx, userID, show, meta.park)
+	return len(asking) > 0, err
 }
 
 // dropShowParks withdraws the account's parked asks for a show under any

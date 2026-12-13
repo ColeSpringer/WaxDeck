@@ -19,6 +19,7 @@ import (
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/port"
 
+	"github.com/colespringer/waxdeck/server/internal/auth"
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
 	"github.com/colespringer/waxdeck/server/internal/supervise"
 )
@@ -41,6 +42,12 @@ func openServiceAt(t *testing.T, dataDir string, mutate func(*Config)) (context.
 	if err := os.MkdirAll(cfg.Roots[0].Path, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	loginSealer, err := auth.NewAADSealer([]byte("0123456789abcdef0123456789abcdef"), "waxdeck-feed-login-v1")
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	cfg.FeedLoginSealer = loginSealer
 	if mutate != nil {
 		mutate(&cfg)
 	}

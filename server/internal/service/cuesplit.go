@@ -304,7 +304,7 @@ func (c *cueSplit) importPieces(ctx context.Context) error {
 		rest = append(rest, i)
 	}
 	if len(rest) > 0 {
-		missing, standing, err := c.importRest(ctx, rest, pids)
+		missing, standing, readOnly, err := c.importRest(ctx, rest, pids)
 		if err != nil {
 			return err
 		}
@@ -329,7 +329,7 @@ func (c *cueSplit) importPieces(ctx context.Context) error {
 			}
 			why := fmt.Errorf("%d of %d pieces did not become tracks (%s); the rip stays, and the split tries them again",
 				len(missing), n, strings.Join(missing, "; "))
-			if slices.ContainsFunc(missing, refusedReadOnly) {
+			if readOnly {
 				// Waited out as the flag it is.
 				return c.wait(ctx, &Error{Kind: KindReadOnly, Msg: why.Error()})
 			}
@@ -354,21 +354,26 @@ func (c *cueSplit) recordTracks(pids []model.PID) {
 // importRest imports the pieces rest names, recording where the import
 // puts each and the audio of each before it runs, fills the tracks they
 // became into pids, and answers the pieces that did not become one, each
-// with why, and whether every one of them was refused for good by the
-// import's plan, which no wait changes.
-func (c *cueSplit) importRest(ctx context.Context, rest []int, pids []model.PID) ([]string, bool, error) {
+// with why, whether every one of them was refused for good by the
+// import's plan, which no wait changes, and whether the plan refused one
+// for a library flagged read-only.
+func (c *cueSplit) importRest(ctx context.Context, rest []int, pids []model.PID) ([]string, bool, bool, error) {
 	dir := filepath.Dir(c.piecePath(rest[0]))
 	plan, err := c.l.lib.PlanImport(ctx, waxbin.ImportRequest{Source: dir, DupPolicy: model.DupAllow})
 	if err != nil {
-		return nil, false, c.wait(ctx, classify(err))
+		return nil, false, false, c.wait(ctx, classify(err))
 	}
 	n := len(c.p.PieceNames)
 	if len(c.p.PieceDests) != n || len(c.p.PieceEssences) != n {
 		c.p.PieceDests, c.p.PieceEssences = make([]string, n), make([]string, n)
 	}
-	refused := map[int]string{}
+	type refusal struct {
+		why              string
+		passes, readOnly bool
+	}
+	refused := map[int]refusal{}
 	for _, i := range rest {
-		refused[i] = "the import has no place for it"
+		refused[i] = refusal{why: "the import has no place for it"}
 		for _, a := range plan.Actions {
 			if a.Src != c.piecePath(i) {
 				continue
@@ -377,35 +382,39 @@ func (c *cueSplit) importRest(ctx context.Context, rest []int, pids []model.PID)
 				c.p.PieceDests[i], c.p.PieceEssences[i] = a.Dst, a.Essence
 				delete(refused, i)
 			} else if a.Reason != "" {
-				refused[i] = c.l.Ingest.scrubStoragePaths(a.Reason)
+				readOnly := a.Code == inbox.HoldReadOnlyLibrary ||
+					a.Code == inbox.HoldNoLibrary && c.l.kindRoutesReadOnly(ctx, cmp.Or(a.Kind, model.KindTrack))
+				refused[i] = refusal{why: c.l.Ingest.scrubStoragePaths(a.Reason), readOnly: readOnly,
+					passes: readOnly || a.Code == inbox.HoldDedupFailed || a.Code == inbox.HoldCollisionCheck}
 			}
 		}
 	}
 	if err := c.mark(ctx, cueStepImporting); err != nil {
-		return nil, false, c.wait(ctx, err)
+		return nil, false, false, c.wait(ctx, err)
 	}
 	if err := c.l.crashPoint("importing"); err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	report, err := c.l.toolImport(ctx, plan)
 	if err != nil {
 		// What landed before the failure is found at its recorded place
 		// by the rerun, which imports the rest.
-		return nil, false, c.wait(ctx, classifyMutation(err))
+		return nil, false, false, c.wait(ctx, classifyMutation(err))
 	}
 	if err := c.l.crashPoint("import"); err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	failed := map[string]string{}
 	for _, f := range report.Failures {
 		failed[f.Src] = c.l.failureCause(f.Err)
 	}
 	var missing []string
-	standing := true
+	standing, readOnly := true, false
 	for _, i := range rest {
-		if why, ok := refused[i]; ok {
-			missing = append(missing, filepath.Base(c.p.PieceNames[i])+": "+why)
-			standing = standing && !refusalPasses(why)
+		if r, ok := refused[i]; ok {
+			missing = append(missing, filepath.Base(c.p.PieceNames[i])+": "+r.why)
+			standing = standing && !r.passes
+			readOnly = readOnly || r.readOnly
 			continue
 		}
 		pid, err := c.landed(ctx, i)
@@ -420,22 +429,34 @@ func (c *cueSplit) importRest(ctx context.Context, rest []int, pids []model.PID)
 		}
 		pids[i] = pid
 	}
-	return missing, len(missing) > 0 && standing, nil
+	return missing, len(missing) > 0 && standing, readOnly, nil
 }
 
-// refusalPasses reports whether an import plan's refusal of a file may
-// pass by waiting: a check of the catalog that failed, or a library the
-// file goes to flagged read-only, rather than a place another file holds
-// or a file the plan cannot read or place. The plan says which only in
-// its words.
-func refusalPasses(why string) bool {
-	return strings.Contains(why, "check failed") || refusedReadOnly(why)
-}
-
-// refusedReadOnly reports an import plan's refusal of a file for the
-// read-only flag of the library it goes to.
-func refusedReadOnly(why string) bool {
-	return strings.Contains(why, "is read-only")
+// kindRoutesReadOnly reports whether the managed library an import
+// routes kind to is flagged read-only, which a plan across several
+// managed libraries refuses a file as having no library for.
+func (l *Tools) kindRoutesReadOnly(ctx context.Context, kind model.Kind) bool {
+	libs, err := l.lib.Libraries(ctx)
+	if err != nil {
+		return false
+	}
+	var typed, mixed []*model.Library
+	for _, lib := range libs {
+		switch {
+		case lib.Mode != model.ModeManaged:
+		case lib.MediaType() == model.MediaMixed:
+			mixed = append(mixed, lib)
+		case lib.MediaType().Accepts(kind):
+			typed = append(typed, lib)
+		}
+	}
+	switch {
+	case len(typed) == 1:
+		return typed[0].ReadOnly
+	case len(typed) == 0 && len(mixed) == 1:
+		return mixed[0].ReadOnly
+	}
+	return false
 }
 
 // landed answers the track a piece became. One the run recorded is the

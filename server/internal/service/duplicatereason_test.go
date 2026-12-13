@@ -12,10 +12,10 @@ import (
 	"github.com/colespringer/waxdeck/fixtures"
 )
 
-// The duplicates listing reads its why off the catalog's own audit
-// sentence, so the real audit is what pins it: every reason the catalog
-// pairs entities for comes through, and a reworded sentence fails here
-// rather than reaching the screen as an empty why.
+// The duplicates listing's why is the audit finding's own reason, so the
+// real audit is what pins it: every reason the catalog pairs entities for
+// comes through, and a new wording shows here rather than on the screen
+// as an empty why.
 func TestTheDuplicatesListingReadsEveryReasonTheAuditGives(t *testing.T) {
 	t.Parallel()
 	const mbid = "11111111-1111-4111-8111-111111111111"
@@ -62,7 +62,7 @@ func TestTheDuplicatesListingReadsEveryReasonTheAuditGives(t *testing.T) {
 		}
 	}
 	slices.Sort(reasons)
-	want := []string{model.ReasonSameAlbumName, "same collation key", "shared MBID"}
+	want := []string{string(model.ReasonSameAlbumName), string(model.ReasonSameCollationKey), string(model.ReasonSharedMBID)}
 	slices.Sort(want)
 	if !slices.Equal(reasons, want) {
 		t.Fatalf("reasons = %q, want every reason the audit gives: %q", reasons, want)

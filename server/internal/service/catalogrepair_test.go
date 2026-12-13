@@ -42,6 +42,18 @@ func repairFixture(t *testing.T) (context.Context, *Library, *UserCtx) {
 	}})
 }
 
+// thumbsDB opens the thumbnail file beside the service's catalog,
+// read-write, to plant thumbnails no image uses.
+func thumbsDB(t *testing.T, svc *Library) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+svc.catalogPath+".thumbs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
 // catalogDB opens the service's catalog database beside it, read-write,
 // to plant what no catalog verb writes.
 func catalogDB(t *testing.T, svc *Library) *sql.DB {
@@ -66,10 +78,11 @@ func plant(t *testing.T, db *sql.DB, want int64, stmt string, args ...any) {
 	}
 }
 
-// seedCatalogDrift plants a different number of rows under every count
-// the check makes but the two a library without books cannot carry, and
-// two genres with no items: one a repair a day ago already found so, one
-// it has not. It answers the check it expects.
+// seedCatalogDrift plants rows under every count the check makes but the
+// two a library without books cannot carry and covers, which need
+// pictures in the files, and two genres with no items: one a repair a day
+// ago already found so, one it has not. It answers the check it expects;
+// a planted sort spelling also moves its entity's key.
 func seedCatalogDrift(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx) CatalogConsistencyDTO {
 	t.Helper()
 	pids := fixtureItemPIDs(t, ctx, svc, uc)
@@ -92,17 +105,18 @@ func seedCatalogDrift(t *testing.T, ctx context.Context, svc *Library, uc *UserC
 	plant(t, db, 3, "UPDATE artist_rollup SET track_count = track_count + 7 WHERE artist_id IN (SELECT id FROM artist ORDER BY id LIMIT 3)")
 	plant(t, db, 4, "UPDATE genre_rollup SET track_count = track_count + 7 WHERE genre_id IN (SELECT id FROM genre ORDER BY id LIMIT 4)")
 	plant(t, db, 5, "UPDATE release_group_rollup SET track_count = track_count + 7 WHERE release_group_id IN (SELECT id FROM release_group ORDER BY id LIMIT 5)")
-	plant(t, db, 6, "UPDATE artist SET sort_key = 'zzzz ' || sort_key WHERE id IN (SELECT id FROM artist ORDER BY id LIMIT 6)")
+	plant(t, db, 6, "UPDATE playable_item SET sort_key = 'zzzz ' || sort_key WHERE id IN (SELECT id FROM playable_item ORDER BY id LIMIT 6)")
 	plant(t, db, 7, "UPDATE album SET year = 1901 WHERE id IN (SELECT id FROM album ORDER BY id LIMIT 7)")
 	plant(t, db, 8, "UPDATE playable_item SET release_year = 1902 WHERE id IN (SELECT id FROM playable_item ORDER BY id LIMIT 8)")
 	plant(t, db, 2, "UPDATE playlist_item SET position = position + 10 WHERE playlist_id = (SELECT id FROM playlist WHERE name = 'Gappy')")
+	thumbs := thumbsDB(t, svc)
 	for i := range 11 {
 		plant(t, db, 1, "INSERT INTO art_source (hash, format, width, height, size, created_at, data) VALUES (?, 'png', 1, 1, 1, 1, x'00')",
 			fmt.Sprintf("orphan-%d", i))
-		plant(t, db, 1, "INSERT INTO thumb_cache (source_hash, size, format, width, height, created_at, data) VALUES (?, 64, 'png', 1, 1, 1, x'00')",
+		plant(t, thumbs, 1, "INSERT INTO thumb (source_hash, size, format, width, height, created_at, data) VALUES (?, 64, 'png', 1, 1, 1, x'00')",
 			fmt.Sprintf("orphan-%d", i))
 	}
-	plant(t, db, 1, "INSERT INTO thumb_cache (source_hash, size, format, width, height, created_at, data) VALUES ('orphan-0', 128, 'png', 1, 1, 1, x'00')")
+	plant(t, thumbs, 1, "INSERT INTO thumb (source_hash, size, format, width, height, created_at, data) VALUES ('orphan-0', 128, 'png', 1, 1, 1, x'00')")
 	for _, key := range model.ReservedTagKeys()[:13] {
 		plant(t, db, 1, "INSERT INTO field_provenance (item_id, field, source, locked, value, updated_at) VALUES (?, ?, 'user', 0, 'x', 1)",
 			before, model.TagLockField(key))
@@ -110,6 +124,12 @@ func seedCatalogDrift(t *testing.T, ctx context.Context, svc *Library, uc *UserC
 	for i := range 14 {
 		plant(t, db, 1, "INSERT INTO item_tag (item_id, key, value, position) VALUES (?, 'not a key', 'x', ?)", last, i)
 	}
+	for i := range 15 {
+		plant(t, db, 1, "INSERT INTO assigned_part (essence_hash, item_id) VALUES (?, ?)", fmt.Sprintf("stranded-%d", i), last)
+	}
+	plant(t, db, 4, "INSERT INTO rollup_dirty (kind, entity_id) SELECT 'artist', id FROM artist ORDER BY id LIMIT 4")
+	plant(t, db, 7, "UPDATE album SET title_sort = 'zz planted' WHERE id IN (SELECT id FROM album ORDER BY id LIMIT 7)")
+	plant(t, db, 3, "UPDATE release_group SET title_sort = 'zz planted' WHERE id IN (SELECT id FROM release_group ORDER BY id LIMIT 3)")
 	for _, name := range []string{"Gone Genre", "Fresh Genre"} {
 		plant(t, db, 1, "INSERT INTO genre (pid, facet, name, match_key, sort_key) VALUES (?, 'genre', ?, ?, ?)",
 			string(model.NewPID()), name, model.SortKey(name), model.SortKey(name))
@@ -118,9 +138,9 @@ func seedCatalogDrift(t *testing.T, ctx context.Context, svc *Library, uc *UserC
 	plant(t, db, 1, "INSERT INTO orphan_candidate (entity_type, entity_id, first_seen) SELECT 'genre', id, 1 FROM genre WHERE name = 'Gone Genre'")
 	return CatalogConsistencyDTO{
 		ItemsMissingFromSearch: 9, OrphanSearchRows: 2, ArtistRollupDrift: 3, GenreRollupDrift: 4,
-		ReleaseGroupRollupDrift: 5, SortKeyDrift: 6, AlbumYearDrift: 7, ReleaseYearDrift: 8,
+		ReleaseGroupRollupDrift: 5, SortKeyDrift: 16, AlbumYearDrift: 7, ReleaseYearDrift: 8,
 		PlaylistPositionDrift: 1, OrphanArtSources: 11, OrphanThumbnails: 12, OrphanTagProvenance: 13,
-		StrandedTagRows: 14, Reclaimable: true,
+		StrandedTagRows: 14, StrandedAssignments: 15, RollupsPending: 4, SortSpellingDrift: 10, Reclaimable: true,
 	}
 }
 
@@ -206,7 +226,8 @@ func TestACatalogRepairClearsWhatTheCheckCounts(t *testing.T) {
 	}
 	every := []catalogRepairRun{{Steps: []string{
 		catalogRepairRollups, catalogRepairSortKeys, catalogRepairOrphans, catalogRepairArt,
-		catalogRepairTagProvenance, catalogRepairStrandedTags, catalogRepairSearch, catalogRepairVerify,
+		catalogRepairTagProvenance, catalogRepairStrandedTags, catalogRepairStrandedParts,
+		catalogRepairSearch, catalogRepairVerify,
 	}}}
 	if runs := repairRuns(t, sum); !reflect.DeepEqual(runs, every) {
 		t.Fatalf("the repair's runs = %+v, want one run of every step", runs)
@@ -217,7 +238,7 @@ func TestACatalogRepairClearsWhatTheCheckCounts(t *testing.T) {
 		"sortKeysRewritten": 6.0, "orphansDeleted": 1.0, "orphansPending": 1.0,
 		"artSourcesReclaimed": 11.0, "thumbnailsReclaimed": 12.0,
 		"tagProvenanceReclaimed": 13.0, "strandedTagRowsReclaimed": 14.0,
-		"searchRowsRebuilt": 11.0,
+		"strandedAssignmentsReclaimed": 15.0, "searchRowsRebuilt": 11.0,
 	}; !maps.Equal(sum, want) {
 		t.Fatalf("the summary = %v, want %v", sum, want)
 	}
@@ -267,14 +288,14 @@ func TestACatalogRepairRunsOneAtATime(t *testing.T) {
 func TestACatalogRepairRunsOnAReadOnlyServer(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc := newCatalogFixture(t)
-	execCatalog(t, svc.catalogPath, "UPDATE artist SET sort_key = 'zzzz stale'")
+	execCatalog(t, svc.catalogPath, "UPDATE playable_item SET sort_key = 'zzzz stale' WHERE id IN (SELECT id FROM playable_item ORDER BY id LIMIT 2)")
 	setServerReadOnly(t, ctx, svc, true)
 	task, err := svc.StartCatalogRepair(ctx, uc)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if sum := repairSummary(t, ctx, svc, uc, task.ID); sum["sortKeysRewritten"] != 2.0 || !afterCheck(t, sum).Consistent {
-		t.Fatalf("the read-only repair = %v, want both artists' keys rewritten and the catalog clean", sum)
+		t.Fatalf("the read-only repair = %v, want both items' keys rewritten and the catalog clean", sum)
 	}
 }
 
@@ -352,8 +373,8 @@ func TestAFailedRepairStepIsNamed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Three of its eight steps reported before the fourth failed.
-	if row.State != taskStateFailed || row.Error != "reclaiming unused images: boom" || row.ProgressPct != 37.5 {
+	// Three of its nine steps reported before the fourth failed.
+	if row.State != taskStateFailed || row.Error != "reclaiming unused images: boom" || row.ProgressPct != 100*3.0/9 {
 		t.Fatalf("the failed repair = %+v, want it failed at the art step, three steps in", row)
 	}
 	sum := storedSummary(t, ctx, svc, task.ID)
@@ -363,7 +384,7 @@ func TestAFailedRepairStepIsNamed(t *testing.T) {
 		}
 	}
 	for _, never := range []string{"artSourcesReclaimed", "thumbnailsReclaimed", "tagProvenanceReclaimed",
-		"strandedTagRowsReclaimed", "searchRowsRebuilt", "after"} {
+		"strandedTagRowsReclaimed", "strandedAssignmentsReclaimed", "searchRowsRebuilt", "after"} {
 		if _, ok := sum[never]; ok {
 			t.Errorf("the summary %v carries %s, which never ran", sum, never)
 		}
@@ -400,7 +421,7 @@ func repairRuns(t *testing.T, doc map[string]any) []catalogRepairRun {
 func TestARetriedRepairResumesAfterItsLastStep(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc := newCatalogFixture(t)
-	execCatalog(t, svc.catalogPath, "UPDATE artist SET sort_key = 'zzzz stale' WHERE name = 'Brass Nine'")
+	execCatalog(t, svc.catalogPath, "UPDATE playable_item SET sort_key = 'zzzz stale' WHERE id = (SELECT MIN(id) FROM playable_item)")
 	var ran []string
 	svc.catalogRepairHook = func(step string) error {
 		ran = append(ran, step)
@@ -432,7 +453,8 @@ func TestARetriedRepairResumesAfterItsLastStep(t *testing.T) {
 	if !svc.Tools.drainToolTasksAt(ctx, longDrain, time.Now().Add(time.Hour).UnixNano()) {
 		t.Fatal("the cut repair did not run again")
 	}
-	rest := []string{catalogRepairArt, catalogRepairTagProvenance, catalogRepairStrandedTags, catalogRepairSearch, catalogRepairVerify}
+	rest := []string{catalogRepairArt, catalogRepairTagProvenance, catalogRepairStrandedTags,
+		catalogRepairStrandedParts, catalogRepairSearch, catalogRepairVerify}
 	if !slices.Equal(ran, rest) {
 		t.Fatalf("the second run took %v, want only the steps the first did not finish, %v", ran, rest)
 	}
@@ -457,7 +479,7 @@ func TestARetriedRepairResumesAfterItsLastStep(t *testing.T) {
 func TestACatalogRepairWaitsOutAHandOff(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc := newCatalogFixture(t)
-	execCatalog(t, svc.catalogPath, "UPDATE artist SET sort_key = 'zzzz stale' WHERE name = 'Brass Nine'")
+	execCatalog(t, svc.catalogPath, "UPDATE playable_item SET sort_key = 'zzzz stale' WHERE id = (SELECT MIN(id) FROM playable_item)")
 	woken := func() bool {
 		select {
 		case <-svc.catalogWake:
@@ -507,7 +529,7 @@ func TestACatalogRepairWaitsOutAHandOff(t *testing.T) {
 	if sum["sortKeysRewritten"] != 1.0 || steps[2] != catalogRepairRollups {
 		t.Fatalf("the second run = %v after steps %v, want it from the start, rewriting the key", sum, steps)
 	}
-	if runs := repairRuns(t, sum); len(runs) != 2 || runs[1].HandedOff || len(runs[1].Steps) != 8 {
+	if runs := repairRuns(t, sum); len(runs) != 2 || runs[1].HandedOff || len(runs[1].Steps) != 9 {
 		t.Fatalf("the runs = %+v, want the cut run, then one of every step", runs)
 	}
 	feedCaughtUp(t, ctx, svc)

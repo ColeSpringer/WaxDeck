@@ -1,7 +1,6 @@
 package api
 
 import (
-	"bytes"
 	"encoding/binary"
 	"fmt"
 	"net/http"
@@ -636,30 +635,35 @@ func TestWaveformWholeBook(t *testing.T) {
 	}
 }
 
-// understateMP4 rewrites the first media header's duration to num/den of
-// itself, leaving the samples in place.
-func understateMP4(t *testing.T, path string, num, den uint64) {
+// bookPart is one FLAC part flacBook writes.
+type bookPart struct {
+	name, track   string
+	tone, silence time.Duration
+}
+
+// flacBook writes a multi-file audiobook of FLAC parts under dir, its
+// genre the book signal, and returns the parts' paths in reading order.
+// FLAC because its STREAMINFO can state a length its frames do not hold;
+// an MP4's is read from its sample table, as players read it.
+func flacBook(t *testing.T, dir, author, title string, parts []bookPart) []string {
 	t.Helper()
-	b, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
+	var out []string
+	for _, p := range parts {
+		tags := map[string]string{
+			"TITLE": p.name, "ALBUM": title, "ARTIST": author, "ALBUMARTIST": author, "GENRE": "Audiobook",
+		}
+		if p.track != "" {
+			tags["TRACKNUMBER"] = p.track
+		}
+		paths, err := fixtures.Generate(dir, fixtures.Spec{
+			Name: p.name, Codec: fixtures.CodecFLAC, Duration: p.tone, TrailSilence: p.silence, Tags: tags,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, paths...)
 	}
-	i := bytes.Index(b, []byte("mdhd"))
-	if i < 4 {
-		t.Fatalf("%s has no media header", path)
-	}
-	switch size := binary.BigEndian.Uint32(b[i-4:]); {
-	case size == 32 && b[i+4] == 0:
-		d := uint64(binary.BigEndian.Uint32(b[i+20:]))
-		binary.BigEndian.PutUint32(b[i+20:], uint32(d*num/den))
-	case size == 44 && b[i+4] == 1:
-		binary.BigEndian.PutUint64(b[i+28:], binary.BigEndian.Uint64(b[i+28:])*num/den)
-	default:
-		t.Fatalf("%s: unexpected media header (size %d, version %d)", path, size, b[i+4])
-	}
-	if err := os.WriteFile(path, b, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	return out
 }
 
 // The stitch lays each part over its span on the book's timeline, the
@@ -668,29 +672,12 @@ func understateMP4(t *testing.T, path string, num, den uint64) {
 func TestWholeBookWaveformFollowsTheBookTimeline(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	bookDir := filepath.Join(h.library, "Lying Author", "The Lying Book")
-	for _, p := range []struct {
-		name, track   string
-		tone, silence time.Duration
-	}{
+	paths := flacBook(t, filepath.Join(h.library, "Lying Author", "The Lying Book"), "Lying Author", "The Lying Book", []bookPart{
 		{"01 - One", "1", 4 * time.Second, 0},
 		{"02 - Two", "2", 3 * time.Second, 2 * time.Second},
 		{"03 - Three", "3", 6 * time.Second, 0},
-	} {
-		path, err := fixtures.GenerateM4B(bookDir, fixtures.Spec{
-			Name: p.name, Duration: p.tone, TrailSilence: p.silence,
-			Tags: map[string]string{
-				"TITLE": p.name, "ALBUM": "The Lying Book", "ARTIST": "Lying Author",
-				"ALBUMARTIST": "Lying Author", "TRACKNUMBER": p.track,
-			},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if p.track == "1" {
-			understateMP4(t, path, 1, 2)
-		}
-	}
+	})
+	understateFLAC(t, paths[0], 1, 2)
 	h.rescanAndWait(t)
 	analyzeAndWait(t, h)
 	books := h.items(t, "?mediaType=audiobook").Items

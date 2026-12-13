@@ -371,8 +371,8 @@ func TestASplitPartIsCreditedOnlyToTheBookItCameFrom(t *testing.T) {
 		name, result string
 		want         map[string]string
 	}{
-		{"one book split", `{"converted":["` + a + `"],"created":["` + part + `"]}`, map[string]string{part: a}},
-		{"a second book folded", `{"converted":["` + a + `"],"absorbed":{"` + b + `":"` + loose + `"},"created":["` + part + `"]}`, map[string]string{}},
+		{"one book split", `{"converted":["` + a + `"],"created":{"` + part + `":"` + a + `"}}`, map[string]string{part: a}},
+		{"a second book folded", `{"converted":["` + a + `"],"absorbed":{"` + b + `":"` + loose + `"},"created":{"` + part + `":"` + a + `"}}`, map[string]string{}},
 	} {
 		var got wdb.KindMoves
 		svc.Reads.remapHook = func(_ context.Context, m wdb.KindMoves) error {
@@ -420,7 +420,7 @@ func TestAJobsListReadsEachItemOnce(t *testing.T) {
 }
 
 // A part split out by a change someone who is not an administrator
-// started, whose source the report cannot say, is granted to them: every
+// started, whose source its books cannot tell, is granted to them: every
 // item they named was theirs to edit, so whichever book it came from, it
 // is too. An administrator's change grants nothing on that guess.
 func TestAnUnplacedSplitPartIsGrantedToAStarterWhoMayEditEveryBook(t *testing.T) {
@@ -447,7 +447,7 @@ func TestAnUnplacedSplitPartIsGrantedToAStarterWhoMayEditEveryBook(t *testing.T)
 			return nil
 		}
 		j := &model.Job{PID: model.PID("01JZX5N8QW3F4V9T2B7KD" + strings.ToUpper(c.name[:3]) + "JOB"), Kind: "set-kind",
-			State: model.JobDone, Result: `{"converted":["` + a + `","` + b + `"],"created":["` + part + `"]}`}
+			State: model.JobDone, Result: `{"converted":["` + a + `","` + b + `"],"created":{"` + part + `":"` + a + `"}}`}
 		if err := svc.db.InsertJobOrigin(ctx, wdb.JobOrigin{PID: string(j.PID), UserID: c.starter, CreatedAtNS: 1}); err != nil {
 			t.Fatal(err)
 		}
@@ -455,5 +455,20 @@ func TestAnUnplacedSplitPartIsGrantedToAStarterWhoMayEditEveryBook(t *testing.T)
 		if len(got.Created) != 0 || len(got.Grants) != len(c.want) || got.Grants[part] != c.want[part] {
 			t.Errorf("%s: created %v, grants %v; want no source and grants %v", c.name, got.Created, got.Grants, c.want)
 		}
+	}
+}
+
+// A kind change's tally is what it did once it ends: while it runs, its
+// job holds only how far its reads got, and the tally stays absent.
+func TestARunningKindChangeShowsNoTally(t *testing.T) {
+	t.Parallel()
+	j := jobDTO(&model.Job{PID: "01JZX5N8QW3F4V9T2B7KDKINDJ0", Kind: "set-kind", State: model.JobRunning, Result: `{"reads":3}`})
+	if j.SetKind != nil {
+		t.Fatalf("running kind change tally = %+v, want none", j.SetKind)
+	}
+	j = jobDTO(&model.Job{PID: "01JZX5N8QW3F4V9T2B7KDKINDJ0", Kind: "set-kind", State: model.JobDone,
+		Result: `{"converted":["01JZX5N8QW3F4V9T2B7KDBOOKA0"],"reads":1}`})
+	if j.SetKind == nil || len(j.SetKind.Converted) != 1 {
+		t.Fatalf("finished kind change tally = %+v, want the converted book", j.SetKind)
 	}
 }

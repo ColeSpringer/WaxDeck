@@ -87,6 +87,8 @@ Future<void> _pump(WidgetTester tester, ProviderContainer container) async {
 LibraryInfo _library({int? items}) =>
     LibraryInfo(pid: 'lb-1', name: 'Music', itemCount: items);
 
+const _podcasts = LibraryInfo(pid: 'lb-pc', name: 'podcasts', media: 'podcast');
+
 Job _scan(String state) => Job(pid: 'jb-1', kind: 'scan', state: state);
 
 Finder _step(FirstRunStep step) =>
@@ -295,6 +297,32 @@ void main() {
     final repo = _repo()
       ..libraries.add(_library())
       ..jobs = <Job>[_scan('running')]
+      ..healthSummary = const HealthSummary(
+        score: 0,
+        totalItems: 0,
+        evaluatedItems: 0,
+        warmingUp: true,
+      );
+    await _pump(tester, _container(repo));
+
+    expect(find.bySemanticsIdentifier(SemanticsIds.adminWizard), findsNothing);
+  });
+
+  // The server makes its podcast library itself at first boot, so a fresh
+  // install lists it before anybody has added anything.
+  testWidgets('a server whose only library is the podcast one opens on '
+      'step one', (tester) async {
+    final container = _container(_repo()..libraries.add(_podcasts));
+    await _pump(tester, container);
+
+    expect(_step(FirstRunStep.addLibrary), findsOneWidget);
+  });
+
+  testWidgets('the podcast library beside a music one summons nothing', (
+    tester,
+  ) async {
+    final repo = _repo()
+      ..libraries.addAll([_podcasts, _library()])
       ..healthSummary = const HealthSummary(
         score: 0,
         totalItems: 0,

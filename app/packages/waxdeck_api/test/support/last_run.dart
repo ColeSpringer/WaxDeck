@@ -32,6 +32,7 @@ const lastRunCounters = [
   'tagsUnrepresented',
   'tagsSkipped',
   'tagsReadOnly',
+  'idsHeld',
 ];
 
 /// A last run with every counter at zero and these phases stalled.

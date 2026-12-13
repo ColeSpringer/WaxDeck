@@ -37,12 +37,16 @@ func (p *Provider) PlaylistSnapshot(ctx context.Context, url string, opts syncso
 	if err != nil {
 		return nil, err
 	}
+	cut := keepCap(pl, maxEntries)
+	if err := pageFailed(pl, cut); err != nil {
+		return nil, err
+	}
 	snap := &syncsource.PlaylistSnapshot{
 		ID:          pl.ID,
 		IdentityKey: identityKey(pl.ID),
 		Title:       pl.Title,
 		Author:      pl.Author,
-		Truncated:   keepCap(pl, maxEntries),
+		Truncated:   cut,
 	}
 	failures, wholesale := p.enrichFailures(pl)
 	for i := range pl.Entries {

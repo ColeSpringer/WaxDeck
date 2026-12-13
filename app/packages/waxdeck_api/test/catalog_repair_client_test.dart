@@ -45,6 +45,10 @@ class _CatalogAdapter implements HttpClientAdapter {
                 'orphanThumbnails': 13,
                 'orphanTagProvenance': 14,
                 'strandedTagRows': 15,
+                'sortSpellingDrift': 16,
+                'coverDrift': 17,
+                'rollupsPending': 18,
+                'strandedAssignments': 19,
                 'consistent': false,
                 'reclaimable': true,
               },
@@ -83,8 +87,12 @@ void main() {
         c.orphanThumbnails,
         c.orphanTagProvenance,
         c.strandedTagRows,
+        c.sortSpellingDrift,
+        c.coverDrift,
+        c.rollupsPending,
+        c.strandedAssignments,
       ],
-      [for (var i = 1; i <= 15; i++) i],
+      [for (var i = 1; i <= 19; i++) i],
     );
     expect(c.consistent, isFalse);
     expect(c.reclaimable, isTrue);

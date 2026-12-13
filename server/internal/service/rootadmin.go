@@ -689,10 +689,9 @@ func (l *Roots) AddLibrary(ctx context.Context, uc *UserCtx, in AddLibraryInput)
 	apiLibPID := apiPID(PrefixLibrary, lib.PID)
 	detail := map[string]any{"name": name, "path": path, "media": string(media), "managed": in.Managed}
 	if streamWarning != "" {
-		// The reload error is the verification that the sidecar can see the
-		// path (it opens each root with os.Root while reconciling), so it
-		// belongs where the administrator who made the change will find it,
-		// not only in the server log.
+		// What the sidecar said of the new root (a folder it cannot open
+		// yet) belongs where the administrator who made the change will
+		// find it, not only in the server log.
 		detail["streamingWarning"] = streamWarning
 	}
 	l.Audit.Record(ctx, uc, "library.create", AuditTarget{Kind: "library", PID: apiLibPID, Name: name}, detail)
@@ -718,6 +717,8 @@ func (l *Roots) syncFlowRoot(ctx context.Context, name, path string) string {
 	warning := ""
 	if !slices.Contains(flow.RootNames(), name) {
 		warning = l.teachFlowRoot(ctx, flow, name, path)
+	} else if u := l.flowUnmounted[name]; u.path == path {
+		warning = u.warning
 	}
 	// A root taken while the engine is away is written for the sidecar and
 	// reloaded when the engine answers: nothing refused it, and nothing
@@ -736,6 +737,10 @@ type flowRefusal struct {
 	outages uint64
 }
 
+// flowUnmount is a root the engine kept without opening its folder: the
+// path, and the warning an administrator was given.
+type flowUnmount struct{ path, warning string }
+
 // teachFlowRoot offers the bridge one root, remembering a refusal. The
 // caller holds flowSyncMu.
 func (l *Roots) teachFlowRoot(ctx context.Context, flow FlowRootSync, name, path string) string {
@@ -743,7 +748,20 @@ func (l *Roots) teachFlowRoot(ctx context.Context, flow FlowRootSync, name, path
 	err := flow.SyncRoot(ctx, name, path)
 	if err == nil {
 		delete(l.flowRefused, name)
+		delete(l.flowUnmounted, name)
 		return ""
+	}
+	if engineKeepsRoot(err) {
+		// The engine took the root and keeps trying to open it: nothing is
+		// refused, so it is not offered again, and the folder is the fix.
+		delete(l.flowRefused, name)
+		warning := "streaming from this library is not available yet: " + err.Error()
+		if l.flowUnmounted == nil {
+			l.flowUnmounted = map[string]flowUnmount{}
+		}
+		l.flowUnmounted[name] = flowUnmount{path: path, warning: warning}
+		l.log.Warn("the streaming sidecar cannot open a library's folder yet", "library", name, "err", err)
+		return warning
 	}
 	if l.flowRefused == nil {
 		l.flowRefused = map[string]flowRefusal{}

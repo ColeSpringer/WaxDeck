@@ -28,6 +28,11 @@ func newServiceConfig(ctx context.Context, cfg *config, secret []byte, store *db
 	if err != nil {
 		return service.Config{}, err
 	}
+	// Each follower's own feed login, sealed bound to follower and show.
+	feedLoginSealer, err := auth.NewAADSealer(secret, "waxdeck-feed-login-v1")
+	if err != nil {
+		return service.Config{}, err
+	}
 	// Listing cursors that stand on a row the caller may not see travel
 	// sealed, under a subkey of the same secret so they outlive a restart.
 	cursorSealer, err := auth.NewSealer(secret, "waxdeck-cursor-v1")
@@ -71,6 +76,7 @@ func newServiceConfig(ctx context.Context, cfg *config, secret []byte, store *db
 		ResetStaleCatalog:         cfg.core.resetCatalog,
 		Sealer:                    sealer,
 		SecretCipher:              catalogCipher,
+		FeedLoginSealer:           feedLoginSealer,
 		CursorSealer:              cursorSealer,
 		PodcastDir:                podcastDir,
 		PodcastRootName:           cfg.podcasts.rootName,

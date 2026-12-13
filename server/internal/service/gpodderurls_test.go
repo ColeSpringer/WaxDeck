@@ -1,8 +1,10 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -23,29 +25,80 @@ type guidShowHost struct {
 	mu   sync.Mutex
 	fail map[string]int
 	hits map[string]int
+	move map[string]string
+	// title is the show's title, "Guid Show" when empty.
+	title string
+	// extra are episodes served after the first; held are paths whose
+	// asks wait for the channel to close, each ask told on entered.
+	extra   []string
+	held    map[string]chan struct{}
+	entered chan string
 }
 
 func newGuidShowHost(t *testing.T) *guidShowHost {
 	t.Helper()
-	h := &guidShowHost{fail: map[string]int{}, hits: map[string]int{}}
+	h := &guidShowHost{fail: map[string]int{}, hits: map[string]int{}, move: map[string]string{},
+		held: map[string]chan struct{}{}, entered: make(chan string, 16)}
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h.mu.Lock()
 		h.hits[r.URL.Path]++
-		status := h.fail[r.URL.Path]
+		status, moved, title := h.fail[r.URL.Path], h.move[r.URL.Path], cmp.Or(h.title, "Guid Show")
+		guid, extra, held := "917393e3-1b1e-5cef-ace4-edaa54e1f810", slices.Clone(h.extra), h.held[r.URL.Path]
 		h.mu.Unlock()
+		if held != nil {
+			h.entered <- r.URL.Path
+			<-held
+		}
+		if moved != "" {
+			http.Redirect(w, r, moved, http.StatusMovedPermanently)
+			return
+		}
 		if status != 0 {
 			http.Error(w, "not now", status)
 			return
 		}
 		w.Header().Set("Content-Type", "application/rss+xml")
-		fmt.Fprintf(w, `<?xml version="1.0"?><rss version="2.0" xmlns:podcast="https://podcastindex.org/namespace/1.0"><channel><title>Guid Show</title>
-<podcast:guid>917393e3-1b1e-5cef-ace4-edaa54e1f810</podcast:guid>
+		fmt.Fprintf(w, `<?xml version="1.0"?><rss version="2.0" xmlns:podcast="https://podcastindex.org/namespace/1.0"><channel><title>%s</title>
+<podcast:guid>%s</podcast:guid>
 <item><title>One</title><guid>guid-1</guid><enclosure url="http://%s/one.mp3" type="audio/mpeg" length="1"/></item>
-</channel></rss>`, r.Host)
+`, title, guid, r.Host)
+		for _, ep := range extra {
+			fmt.Fprintf(w, `<item><title>%s</title><guid>%s</guid><enclosure url="http://%s/%s.mp3" type="audio/mpeg" length="1"/></item>
+`, ep, ep, r.Host, ep)
+		}
+		io.WriteString(w, `</channel></rss>`)
 	}))
 	t.Cleanup(ts.Close)
 	h.URL = ts.URL
 	return h
+}
+
+// retitle makes the show answer under another title.
+func (h *guidShowHost) retitle(title string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.title = title
+}
+
+// addEpisode makes the show carry another episode.
+func (h *guidShowHost) addEpisode(title string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.extra = append(h.extra, title)
+}
+
+// hold makes path's asks wait until release runs.
+func (h *guidShowHost) hold(path string) (release func()) {
+	ch := make(chan struct{})
+	h.mu.Lock()
+	h.held[path] = ch
+	h.mu.Unlock()
+	return sync.OnceFunc(func() {
+		h.mu.Lock()
+		delete(h.held, path)
+		h.mu.Unlock()
+		close(ch)
+	})
 }
 
 // failWith makes path answer status, 0 for the feed again.
@@ -53,6 +106,26 @@ func (h *guidShowHost) failWith(path string, status int) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.fail[path] = status
+}
+
+// moveTo makes path answer a permanent move to another path.
+func (h *guidShowHost) moveTo(path, to string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.move[path] = to
+}
+
+// movedFeed moves the show's feed from path to the address to and syncs
+// it, which is how the catalog comes to call a show by another URL.
+func movedFeed(t *testing.T, ctx context.Context, svc *Library, host *guidShowHost, show, path, to string) {
+	t.Helper()
+	host.moveTo(path, strings.TrimPrefix(to, host.URL))
+	if _, err := svc.Podcasts.syncShow(ctx, model.PID(show), syncOwn); err != nil {
+		t.Fatal(err)
+	}
+	if got := catalogURL(t, ctx, svc, show); got != to {
+		t.Fatalf("the catalog holds the moved show as %q, want %q", got, to)
+	}
 }
 
 func (h *guidShowHost) hitsOf(path string) int {
@@ -103,18 +176,14 @@ func changeLog(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx) []s
 func TestAShowIsOneChangeWhateverTheCatalogCallsIt(t *testing.T) {
 	for _, how := range []string{"in the apps", "from the phone"} {
 		t.Run(how, func(t *testing.T) {
-			ctx, svc, uc, feed := openPodcastFixture(t)
-			respelled := feed + "/"
+			ctx, svc, uc, _ := openPodcastFixture(t)
+			host := newGuidShowHost(t)
+			feed := host.URL + "/feed.xml"
 			if out, err := svc.Podcasts.GpodderApplyChanges(ctx, uc, "phone", []string{feed}, nil); err != nil || out[feed] != GpodderLanded {
 				t.Fatalf("the phone's add = %v (%v)", out, err)
 			}
 			show := theOnlyShow(t, ctx, svc, uc)
-			if _, _, err := svc.Podcasts.Subscribe(ctx, secondListener(t, ctx, svc), SubscribeRequest{URL: respelled}); err != nil {
-				t.Fatal(err)
-			}
-			if got := catalogURL(t, ctx, svc, show); got != respelled {
-				t.Fatalf("the catalog holds the show as %q, want the other subscriber's %q", got, respelled)
-			}
+			movedFeed(t, ctx, svc, host, show, "/feed.xml", feed+"/")
 			switch how {
 			case "in the apps":
 				if err := svc.Podcasts.Unsubscribe(ctx, uc, apiPID(PrefixPodcast, model.PID(show)), false); err != nil {
@@ -138,17 +207,15 @@ func TestAShowIsOneChangeWhateverTheCatalogCallsIt(t *testing.T) {
 	}
 }
 
-// respellers re-point the catalog's URL for a show to b, by another
-// account's subscribe or by the account's own in the apps, which makes b
-// the account's URL too.
-var respellers = map[string]func(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, b string){
-	"another account": func(t *testing.T, ctx context.Context, svc *Library, _ *UserCtx, b string) {
+// respellers have a show, held at the host's /a.xml, called b: by the
+// catalog, when the feed moves there, or by the account, which subscribes
+// by b in the apps.
+var respellers = map[string]func(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, host *guidShowHost, show, b string){
+	"the feed moving": func(t *testing.T, ctx context.Context, svc *Library, _ *UserCtx, host *guidShowHost, show, b string) {
 		t.Helper()
-		if _, _, err := svc.Podcasts.Subscribe(ctx, secondListener(t, ctx, svc), SubscribeRequest{URL: b}); err != nil {
-			t.Fatal(err)
-		}
+		movedFeed(t, ctx, svc, host, show, "/a.xml", b)
 	},
-	"the apps": func(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, b string) {
+	"the apps": func(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, _ *guidShowHost, _, b string) {
 		t.Helper()
 		if _, _, err := svc.Podcasts.Subscribe(ctx, uc, SubscribeRequest{URL: b}); err != nil {
 			t.Fatal(err)
@@ -157,7 +224,7 @@ var respellers = map[string]func(t *testing.T, ctx context.Context, svc *Library
 }
 
 // A list that names a show by the device's own URL names that show,
-// without a fetch, after the catalog and even the account took up another
+// without a fetch, after the catalog or the account took up another
 // URL: the host failing or gone costs the device nothing.
 func TestAListNamesAShowByTheDevicesOwnURL(t *testing.T) {
 	for who, respell := range respellers {
@@ -175,10 +242,7 @@ func TestAListNamesAShowByTheDevicesOwnURL(t *testing.T) {
 			if _, err := svc.Podcasts.PutSubscriptionSettings(ctx, uc, apiPID(PrefixPodcast, model.PID(show)), SubscriptionSettings{Folder: "Keep"}); err != nil {
 				t.Fatal(err)
 			}
-			respell(t, ctx, svc, uc, b)
-			if got := catalogURL(t, ctx, svc, show); got != b {
-				t.Fatalf("the catalog holds the show as %q, want %q", got, b)
-			}
+			respell(t, ctx, svc, uc, host, show, b)
 			for _, status := range []int{http.StatusServiceUnavailable, http.StatusNotFound} {
 				host.failWith("/a.xml", status)
 				hits := host.hitsOf("/a.xml")
@@ -228,7 +292,7 @@ func TestAListWithAParkedFeedLetsGoOfNothing(t *testing.T) {
 }
 
 // A remove names a show by the device's own URL too, whatever the
-// catalog and the account call it now.
+// catalog or the account call it now.
 func TestARemoveNamesAShowByTheDevicesOwnURL(t *testing.T) {
 	for who, respell := range respellers {
 		t.Run(who, func(t *testing.T) {
@@ -242,10 +306,7 @@ func TestARemoveNamesAShowByTheDevicesOwnURL(t *testing.T) {
 				t.Fatalf("the phone's add = %v (%v)", out, err)
 			}
 			show := theOnlyShow(t, ctx, svc, uc)
-			respell(t, ctx, svc, uc, b)
-			if got := catalogURL(t, ctx, svc, show); got != b {
-				t.Fatalf("the catalog holds the show as %q, want %q", got, b)
-			}
+			respell(t, ctx, svc, uc, host, show, b)
 			if _, err := svc.Podcasts.GpodderApplyChanges(ctx, uc, "phone", nil, []string{a}); err != nil {
 				t.Fatal(err)
 			}

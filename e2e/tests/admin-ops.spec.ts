@@ -726,8 +726,8 @@ test('an admin merges a book from its page and it stays in its library', async (
 // the root browses and downloads while streaming waits for a restart.
 // The stack runs a file-configured sidecar, so this drives the real
 // loop: WaxDeck rewrites the roots array, posts /roots/reload, and the
-// sidecar opens the new root with os.Root while reconciling. A path it
-// cannot see fails there, and the reason lands on the audit entry.
+// sidecar reconciles the new root. A path it cannot open yet is kept and
+// reported unmounted, and the reason lands on the audit entry.
 //
 // The new root is deliberately empty. The reload is what is under test,
 // and adding media here would shift the fixture listings the specs
@@ -769,8 +769,8 @@ test('a library created at runtime reaches the streaming sidecar and leaves it o
     expect(created.path, 'the create names the root it registered').toBe(extra);
     expect(await sidecarNames(), 'the sidecar file names the new root').toContain('runtime');
 
-    // The sidecar's own reconcile is the verification: a refusal (a path
-    // it cannot open, a reload it does not serve) is recorded here.
+    // The sidecar's own reconcile is the verification: a folder it cannot
+    // open yet, or a reload it does not serve, is recorded here.
     const audit = await app.api.get('/admin/audit', {
       query: { action: 'library.create', limit: 10 },
     });

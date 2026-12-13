@@ -520,7 +520,7 @@ func (l *Editor) clearPlaylistArtwork(ctx context.Context, uc *UserCtx, apiPlayl
 		if err := l.db.DeletePlaylistCover(ctx, string(pl.PID)); err != nil {
 			return classify(err)
 		}
-		pl.HasArt = false
+		pl.ArtHash = ""
 	}
 	if err := l.lib.SetEntityArt(ctx, model.ArtPlaylist, pl.PID, role, nil, waxbin.ArtEditOptions{
 		Lock: model.LockOff, Force: true,

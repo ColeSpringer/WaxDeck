@@ -909,7 +909,7 @@ func TestSharedListExportsOnlyTheViewersMembers(t *testing.T) {
 	}
 	_, bare, _ := parseAPIPID(pl.PID)
 	var want bytes.Buffer
-	if err := f.svc.lib.Playlists().ExportM3U8(f.ctx, bare, &want, model.PID(f.uc.CatalogPID)); err != nil {
+	if _, err := f.svc.lib.Playlists().ExportM3U8(f.ctx, bare, &want, model.PID(f.uc.CatalogPID)); err != nil {
 		t.Fatal(err)
 	}
 	if mine != want.String() {

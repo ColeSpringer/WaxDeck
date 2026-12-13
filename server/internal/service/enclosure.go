@@ -312,8 +312,8 @@ func (l *Podcasts) feedCredentials(ctx context.Context, userID string, pod *mode
 	}
 	pass, err := l.feedSecret(ctx, pod.PID)
 	if waxerr.CodeOf(err) == waxerr.CodeNotFound {
-		// A login kept without its password: the user half alone, which is
-		// what the download sends.
+		// A login kept without its password: the user half alone. A
+		// download refuses such a show until the password is set again.
 		return pod.AuthUser, "", nil
 	}
 	if err != nil {
