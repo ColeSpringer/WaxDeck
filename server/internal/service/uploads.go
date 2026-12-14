@@ -1211,6 +1211,23 @@ type heldFile struct {
 // the item holding a place only to someone who may see it.
 func (l *Ingest) importEntryFiles(ctx context.Context, uc *UserCtx, entry *wdb.ReviewEntry, payload *reviewPayload) ([]string, error) {
 	var warnings, failures, unwritable []string
+	// A part held only with its book says nothing of its own: it waits
+	// for a part refused on its own, whose words say what to fix.
+	var heldWithBook []string
+	refuse := func(name string, code inbox.HoldCode, reason string, occ *inbox.Occupant) {
+		words := l.refusalWords(ctx, uc, name, code, reason, occ)
+		if code == inbox.HoldBook {
+			heldWithBook = append(heldWithBook, words)
+		} else {
+			failures = append(failures, words)
+		}
+	}
+	refusals := func() []string {
+		if len(failures) > 0 {
+			return failures
+		}
+		return heldWithBook
+	}
 	// Staging path -> what landed, for every file that entered the
 	// library (a zero value when the imported item did not resolve).
 	// Settling keys on membership, and a failed decide persists the
@@ -1220,9 +1237,13 @@ func (l *Ingest) importEntryFiles(ctx context.Context, uc *UserCtx, entry *wdb.R
 	// is the only place that knows it, and the playlist-sync map keeps
 	// it for its self-heal.
 	imported := map[string]importedFile{}
+	// What landed is recorded even when a server stop cuts the decide
+	// short: its staged copies have moved, so an entry that forgot them
+	// could never be retried.
+	record := context.WithoutCancel(ctx)
 	fail := func(err error) ([]string, error) {
-		l.persistDecideProgress(ctx, entry, payload)
-		l.settleImportedUploads(ctx, entry, imported)
+		l.persistDecideProgress(record, entry, payload)
+		l.settleImportedUploads(record, entry, imported)
 		return warnings, err
 	}
 	// What an earlier attempt created is this entry's own: a retried
@@ -1305,14 +1326,14 @@ func (l *Ingest) importEntryFiles(ctx context.Context, uc *UserCtx, entry *wdb.R
 		default:
 			holder := l.heldWhereItGoes(ctx, a)
 			if holder == "" && !claimedBySameAudio(a, bySrc) {
-				failures = append(failures, l.refusalWords(ctx, uc, name, a.Code, a.Reason, a.Occupant))
+				refuse(name, a.Code, a.Reason, a.Occupant)
 				continue
 			}
 			held = append(held, heldFile{doc: i, holder: holder, essence: a.Essence})
 		}
 	}
-	if len(failures) > 0 {
-		return fail(&Error{Kind: KindConflict, Msg: failuresMessage(failures)})
+	if words := refusals(); len(words) > 0 {
+		return fail(&Error{Kind: KindConflict, Msg: failuresMessage(words)})
 	}
 	for _, h := range held {
 		// Settling removes the staged copy, granting nothing.
@@ -1359,7 +1380,7 @@ func (l *Ingest) importEntryFiles(ctx context.Context, uc *UserCtx, entry *wdb.R
 				case h != nil && h.Code == inbox.HoldReadOnlyLibrary:
 					readOnly = true
 				case h != nil:
-					failures = append(failures, l.refusalWords(ctx, uc, name, h.Code, h.Reason, h.Occupant))
+					refuse(name, h.Code, h.Reason, h.Occupant)
 				case why != "":
 					if cause := l.Roots.storageRefused(why); cause != "" {
 						unwritable = append(unwritable, errStorageUnwritableFor(name, cause).Msg)
@@ -1403,13 +1424,16 @@ func (l *Ingest) importEntryFiles(ctx context.Context, uc *UserCtx, entry *wdb.R
 	}
 	// A folder that refused a file is said first: it is the operator's
 	// to fix, and the other failures may be its echo.
+	words := refusals()
 	if len(unwritable) > 0 {
-		return fail(&Error{Kind: KindStorageUnwritable, Msg: failuresMessage(append(unwritable, failures...))})
+		return fail(&Error{Kind: KindStorageUnwritable, Msg: failuresMessage(append(unwritable, words...))})
 	}
-	if len(failures) > 0 {
-		return fail(&Error{Kind: KindConflict, Msg: failuresMessage(failures)})
+	if len(words) > 0 {
+		return fail(&Error{Kind: KindConflict, Msg: failuresMessage(words)})
 	}
-	l.settleImportedUploads(ctx, entry, imported)
+	// The caller records the decision, which a stop can cut short too.
+	l.storeLanded(record, entry, payload)
+	l.settleImportedUploads(record, entry, imported)
 	return warnings, nil
 }
 
@@ -1507,6 +1531,28 @@ func (l *Ingest) persistDecideProgress(ctx context.Context, entry *wdb.ReviewEnt
 		l.log.Warn("persisting partial import", "entry", entry.ID, "err", uerr)
 	}
 	*entry = row
+}
+
+// storeLanded records on the stored entry what a decision that goes on
+// moved, and the medium it landed as, leaving the caller's entry and
+// payload to the decision it records next: a stop that cuts that short
+// leaves an entry a retry finishes, not one naming staged files that
+// have moved.
+func (l *Ingest) storeLanded(ctx context.Context, entry *wdb.ReviewEntry, payload *reviewPayload) {
+	row, stored := *entry, *payload
+	if fresh, err := l.db.ReviewEntryByID(ctx, entry.ID); err == nil {
+		var fp reviewPayload
+		if json.Unmarshal([]byte(fresh.Payload), &fp) == nil {
+			fp.Tracks = payload.Tracks
+			stored = fp
+		}
+		row = fresh
+	}
+	row.MediaType, row.Title = entry.MediaType, entry.Title
+	row.Payload = marshalJSON(stored)
+	if err := l.db.UpdateReviewEntry(ctx, row); err != nil {
+		l.log.Warn("recording an import's landed files", "entry", entry.ID, "err", err)
+	}
 }
 
 // isBookMedia reports whether an API media type selects books.

@@ -847,6 +847,94 @@ func TestABooksLaterPartsAreItsOwnNotJoined(t *testing.T) {
 	wantPartsOfOneBook(t, ctx, svc, id, warnings)
 }
 
+// A book refused for one part says why that part was refused, whichever
+// part it is: the parts held with it only wait for it.
+func TestABookRefusedForOnePartSaysThatPartsReason(t *testing.T) {
+	ctx, svc, uc := managedUploadFixture(t)
+	dir := t.TempDir()
+	id := pendingUnitOf(t, ctx, svc, uc, "audiobook",
+		bookPart(t, dir, "part-1", "Chapter One", "1"), bookPart(t, dir, "part-2", "Chapter Two", "2"),
+		bookPart(t, dir, "part-3", "Chapter Three", "3"))
+	// A file the catalog does not know stands where the second part goes.
+	svc.Ingest.planUnitHook = func(ctx context.Context, files []waxbin.AcquiredFile, kind model.Kind, meta waxbin.AcquiredMeta) (*waxbin.AcquiredUnitResult, error) {
+		res, err := svc.lib.ImportAcquiredUnit(ctx, files, kind, meta)
+		if err != nil {
+			return res, err
+		}
+		for _, a := range res.Plan.Actions {
+			if filepath.Base(a.Src) != "part-2.flac" {
+				continue
+			}
+			if err := os.MkdirAll(filepath.Dir(a.Dst), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(a.Dst, []byte("not this part"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return svc.lib.ImportAcquiredUnit(ctx, files, kind, meta)
+	}
+	_, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
+	if want := "part-2.flac: destination already exists in the library"; KindOf(err) != KindConflict || err.Error() != want {
+		t.Fatalf("decision = %v, want a conflict saying %q", err, want)
+	}
+}
+
+// A decide a server stop cuts short records the parts that landed, whose
+// staged copies are gone, whether the stop came between parts or as the
+// last one landed: the retry lands the rest onto their book.
+func TestADecideAStopCutsShortKeepsWhatLanded(t *testing.T) {
+	for _, landing := range []int{1, 3} {
+		ctx, svc, uc := managedUploadFixture(t)
+		dir := t.TempDir()
+		id := pendingUnitOf(t, ctx, svc, uc, "audiobook",
+			bookPart(t, dir, "part-1", "Chapter One", "1"), bookPart(t, dir, "part-2", "Chapter Two", "2"),
+			bookPart(t, dir, "part-3", "Chapter Three", "3"))
+		entry, err := svc.db.ReviewEntryByID(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, payload := decidedEntry(t, ctx, svc, id)
+		// The stop ends the decide's context while the import moves the
+		// parts; the import stops between files, as WaxBin's does.
+		decide, stop := context.WithCancel(ctx)
+		svc.Ingest.applyImportHook = func(_ context.Context, plan *inbox.Plan) (*inbox.Report, error) {
+			moved := *plan
+			moved.Actions = nil
+			for _, a := range plan.Actions {
+				if a.Outcome == inbox.OutcomeImport && len(moved.Actions) < landing {
+					moved.Actions = append(moved.Actions, a)
+				}
+			}
+			rep, err := svc.lib.ApplyImport(ctx, &moved)
+			stop()
+			if err == nil && landing < len(payload.Tracks) {
+				err = context.Canceled
+			}
+			return rep, err
+		}
+		// The caller's record of the decision is what the stop cuts short.
+		svc.Ingest.importEntryFiles(decide, uc, &entry, &payload)
+		svc.Ingest.applyImportHook = nil
+
+		_, kept := decidedEntry(t, ctx, svc, id)
+		recorded := 0
+		for _, doc := range kept.Tracks {
+			if doc.Imported && doc.PID != "" {
+				recorded++
+			}
+		}
+		if recorded != landing {
+			t.Fatalf("%d of 3 landing: the entry records %d landed, want them all", landing, recorded)
+		}
+		_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
+		if err != nil {
+			t.Fatalf("%d of 3 landing: the retry = %v", landing, err)
+		}
+		wantPartsOfOneBook(t, ctx, svc, id, warnings)
+	}
+}
+
 // downloadedEntry stages downloaded music files as an acquisition's
 // review entry, each file with its own address, and answers the entry
 // and its payload.

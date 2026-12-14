@@ -237,6 +237,10 @@ func TestARemovedLibrarysItemsAreHiddenNotRemoved(t *testing.T) {
 		}
 		return pid != ""
 	}, "the track cataloged")
+	waitFor(t, func() bool {
+		running, err := svc.Jobs.catalogJobRunning(ctx)
+		return err == nil && !running
+	}, "the create's scan to end")
 	snap, err := svc.SyncCatalogSnapshot(ctx, admin, "", 500)
 	if err != nil {
 		t.Fatal(err)
