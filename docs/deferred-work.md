@@ -438,34 +438,19 @@ Every entry carries a gate tag saying what actually blocks it:
   administrator's "this feed moved" action over WaxBin's
   `ReplaceAddress` would move it.
 
-- `[decision]` **A library root that hangs inside a walk can still
-  stall the library watcher.** Every stat, walk and mount-table read
-  runs in a per-root look off the watcher's loop, so a root whose folder
-  stops answering holds only its own look. But fsnotify holds its
-  watcher's lock across `inotify_add_watch`, which resolves the path,
-  so a hard network mount that stops answering in the middle of a
-  walk's `Add` blocks the loop's table calls (`WatchList`, `Remove`) and
-  fsnotify's own event reader until the mount answers. The window is the
-  walk of a root taken up (a new or returning root, a lost watch, a
-  mount change, an overflow) and the arm of each directory created under
-  a root (an album folder copied in), not each recheck. Isolating it
-  means one kernel watcher per root, which spends the per-user
-  `fs.inotify.max_user_instances` budget (128 by default, shared with
-  every other process of that user). Blocked on the owner's call on
-  that trade-off.
-
 - `[decision]` **A worker stuck in a hung stat holds up server
-  shutdown.** The library watcher's looks and a create's stats of
-  library folders run on supervised workers, and a stat on a hard mount
-  whose server is gone never returns, so `group.Wait()` in
-  `cmd/waxdeck` waits on it unbounded and the service manager's stop
-  timeout ends the process. Each hung folder holds at most one such
-  worker per watcher run and one for creates, however often it is
-  asked. The ways out each change a contract: a probe-worker kind in
-  `supervise` that `Wait` does not count (CLAUDE.md rule 7), or a
-  bounded wait in main, which would let `svc.Close` race workers that
-  are slow rather than hung. Blocked on the owner's call on that
-  trade-off.
+  shutdown.** A console create's look at a library folder, the library
+  watcher's look for a folder back from an outage (the same look, one per
+  folder however often it is asked) and the watcher's scan worker run on
+  supervised workers, and a stat on a hard mount whose server is gone
+  never returns, so `group.Wait()` in `cmd/waxdeck` waits on it unbounded
+  and the service manager's stop timeout ends the process. A hung folder
+  holds at most one look, and the watcher's scans, which run one at a
+  time, at most its scan worker; WaxBin's watcher stats off the group and
+  never holds shutdown. The ways out each change a contract: a
+  probe-worker kind in `supervise` that `Wait` does not count, or a
+  bounded wait in main, which would let `svc.Close` race workers that are
+  slow rather than hung. Blocked on the owner's call on that trade-off.
 
 - `[third-party]` **desktop_drop still applies the Kotlin Gradle plugin.**
   Flutter 3.50's Android build warns that the 0.8.4 pin applies it while

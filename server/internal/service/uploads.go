@@ -1239,6 +1239,7 @@ func (l *Ingest) importEntryFiles(ctx context.Context, entry *wdb.ReviewEntry, p
 		return fail(&Error{Kind: KindConflict, Msg: failuresMessage(failures)})
 	}
 	feed := l.followCreated(ctx)
+	defer l.Roots.holdWatcher()()
 	for i := range payload.Tracks {
 		doc := &payload.Tracks[i]
 		name := filepath.Base(doc.Path)

@@ -20,9 +20,7 @@ import (
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/organize"
 	"github.com/colespringer/waxbin/podcast"
-	"github.com/colespringer/waxbin/query"
 
-	"github.com/colespringer/waxdeck/fixtures"
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
 	"github.com/colespringer/waxdeck/server/internal/supervise"
 )
@@ -232,9 +230,18 @@ func TestALibraryCreatedAtASymlinkIsStoredAsTyped(t *testing.T) {
 		{"linked", filepath.Join(base, "link"), "Already Behind The Link"},
 		{"parented", filepath.Join(base, "parent", "music"), "Already Through The Parent"},
 	} {
+		// A create while the last create's scan still runs starts none, and
+		// a scan's items show before it ends.
+		waitForWatch(t, func() bool {
+			running, err := svc.Jobs.catalogJobRunning(ctx)
+			return err == nil && !running
+		}, "the catalog to be idle")
 		info, err := svc.Roots.AddLibrary(ctx, uc, AddLibraryInput{Name: c.name, Path: c.typed})
 		if err != nil {
 			t.Fatalf("a create at %s = %v", c.typed, err)
+		}
+		if !info.ScanStarted {
+			t.Fatalf("the create at %s started no scan", c.typed)
 		}
 		if info.Path != c.typed || info.Name != c.name {
 			t.Errorf("created %s at %q, want %s at the path as typed, %q", info.Name, info.Path, c.name, c.typed)
@@ -785,7 +792,9 @@ func rootAt(svc *Library, path string) (Root, bool) {
 func TestARuntimeLibraryKeepsItsNameAndPolicyAcrossARestart(t *testing.T) {
 	t.Parallel()
 	dataDir, books := t.TempDir(), t.TempDir()
-	watch := func(c *Config) { c.WatchLibraries, c.WatchSettle = true, 50*time.Millisecond }
+	watch := func(c *Config) {
+		c.WatchLibraries, c.WatchSettle, c.WatchTick, c.WatchRescan = true, 50*time.Millisecond, 100*time.Millisecond, time.Hour
+	}
 	ctx, svc, uc, stop := openServiceAt(t, dataDir, watch)
 	if _, err := svc.Roots.AddLibrary(ctx, uc, AddLibraryInput{Name: "books", Path: books, Managed: true}); err != nil {
 		t.Fatal(err)
@@ -794,45 +803,37 @@ func TestARuntimeLibraryKeepsItsNameAndPolicyAcrossARestart(t *testing.T) {
 	stop()
 
 	ctx, svc, _, _ = openServiceAt(t, dataDir, watch)
-	if r, ok := rootAt(svc, books); !ok || r.Name != "books" || !r.Managed {
+	r, ok := rootAt(svc, books)
+	if !ok || r.Name != "books" || !r.Managed {
 		t.Fatalf("root after a restart = %+v (found %v), want books, managed", r, ok)
 	}
-	// The start's first pass arms it like every root it opens with: no
-	// catch-up scan on top of what the restart owes.
-	awaitClosed(t, svc.Roots.watchReady, "the watcher to arm after the restart")
-	svc.Roots.watchQueue.mu.Lock()
-	_, pending := svc.Roots.watchQueue.dirs[books]
-	svc.Roots.watchQueue.mu.Unlock()
-	if pending {
-		t.Error("the restart owed a library it already watched a catch-up scan")
+	// The restart's own libraries are covered by its start: its ticks scan
+	// none of them whole on top of it.
+	rec := dropAndWaitForTheWatcher(t, ctx, svc, books, "Dropped After The Restart")
+	rec.awaitTicks(t, r.PID, 3)
+	if whole := rec.scans(r.PID, ""); len(whole) != 0 {
+		t.Errorf("the restart scanned a library it already watched whole %d times", len(whole))
 	}
-	dropAndWaitForTheWatcher(t, ctx, svc, books, "Dropped After The Restart")
 }
 
-// dropAndWaitForTheWatcher drops a track into dir once no catalog job
-// runs, so only the watcher can catalog it, and waits until it does.
-func dropAndWaitForTheWatcher(t *testing.T, ctx context.Context, svc *Library, dir, title string) {
+// dropAndWaitForTheWatcher drops a track into a new folder in dir once the
+// watcher reports its events and no catalog job runs, so only the watcher
+// can catalog it, and waits until it does.
+func dropAndWaitForTheWatcher(t *testing.T, ctx context.Context, svc *Library, dir, title string) *watchRecord {
 	t.Helper()
-	select {
-	case <-svc.Roots.watchReady:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the watcher never armed")
-	}
-	waitFor(t, func() bool {
+	rec := recordWatch(svc)
+	awaitWatched(t, rec, dir)
+	waitForWatch(t, func() bool {
 		running, err := svc.Jobs.catalogJobRunning(ctx)
 		return err == nil && !running
 	}, "the library's first scan to end")
-	if _, err := fixtures.Generate(dir, fixtures.Spec{
-		Name: strings.ReplaceAll(strings.ToLower(title), " ", "-"), Codec: fixtures.CodecFLAC, Duration: 2 * time.Second,
-		Tags: map[string]string{"TITLE": title, "ARTIST": "Watch Ensemble"},
-	}); err != nil {
+	album := filepath.Join(dir, title)
+	if err := os.Mkdir(album, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, func() bool {
-		items, err := svc.lib.Query(ctx, query.New(query.EntityItems).
-			Where("title", query.OpIs, title).Limit(1).Build(), "")
-		return err == nil && len(items) > 0
-	}, "the watcher cataloging "+title)
+	dropTrack(t, album, title)
+	waitForTitle(t, ctx, svc, title)
+	return rec
 }
 
 // A configured root's media set at runtime is the catalog's, which the

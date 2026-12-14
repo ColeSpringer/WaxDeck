@@ -716,11 +716,11 @@ func TestASplitThatCannotGoOnRemovesTheFolderItMade(t *testing.T) {
 	if _, err := svc.Tools.StartBookSplit(ctx, uc, apiPID(PrefixBook, book), false); err != nil {
 		t.Fatal(err)
 	}
-	// The library's root stops taking the trash's folder once the pieces
-	// are staged.
+	// The library's root and the trash folder its check made there stop
+	// taking files once the pieces are staged.
 	svc.Tools.toolStepHook = func(step string) error {
 		if step == "staged" {
-			lockFolder(t, root)
+			lockProbedRoot(t, root)
 		}
 		return nil
 	}

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/colespringer/waxdeck/server/internal/auth"
 	"github.com/colespringer/waxdeck/server/internal/db"
@@ -73,6 +74,7 @@ func newServiceConfig(ctx context.Context, cfg *config, secret []byte, store *db
 		UploadFormats:             splitNonEmpty(cfg.roots.uploadFormats, ","),
 		ScanOnStart:               cfg.core.scanOnStart && len(cfg.core.libraryRoots) > 0,
 		WatchLibraries:            cfg.roots.watch,
+		WatchRescan:               time.Duration(cfg.roots.rescanMinutes) * time.Minute,
 		ResetStaleCatalog:         cfg.core.resetCatalog,
 		Sealer:                    sealer,
 		SecretCipher:              catalogCipher,

@@ -5,7 +5,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/fsnotify/fsnotify"
+	"github.com/colespringer/waxbin/model"
 )
 
 // Roots is the library roots: creating, removing and probing them,
@@ -61,43 +61,28 @@ type Roots struct {
 	// startupScan is whether this start scans every library, which takes
 	// back what a removal the last stop cut short let go of.
 	startupScan bool
-	// watchQueue holds the event-touched directories waiting out their
-	// settle window; watchScans carries settled batches to the scan
-	// worker, so scans never run on the event loop; watchNudge wakes
-	// the library watcher to re-arm over a fresh root table after a
-	// runtime library create; watchReady closes once the first arm
-	// pass finishes, so a test can order its drop after the watches
-	// exist.
-	watchQueue     *watchPending
-	watchScans     chan []string
-	watchNudge     chan struct{}
-	watchReady     chan struct{}
-	watchReadyOnce sync.Once
-	// watchRecheck is Config.WatchRecheck.
-	watchRecheck time.Duration
-	// watchScanHook runs as the watcher scans a settled directory, or lets
-	// go of one a catalog scan covered, in a test; nothing in the server
-	// sets it.
-	watchScanHook func(dir string, scanned bool)
-	// watchArmHook runs as a watcher pass starts arming its roots (false)
-	// and once they are armed (true), in a test; nothing in the server
-	// sets it. Atomic, since a test sets it while the watcher runs.
-	watchArmHook atomic.Pointer[func(armed bool)]
-	// watchLookHook runs at each stage of a look at a root, before its
-	// stat ("stat"), its walk ("walk"), each watch a rewalk prunes
-	// ("prune") and each create it arms ("arm"), and on the loop as a
-	// renamed directory's watch drops ("drop") and as a create is queued
-	// for a root's look ("queue");
-	// watchMountsHook stands in for the mount-table read; watchCheckHook
-	// runs once the watcher has acted on a look's answer;
-	// watchLookWait stands in for how long a pass waits for its looks;
-	// watcher is the running kernel watcher, for a test to drop a watch
-	// the way an unmount does. Tests only, like the hooks above.
-	watchLookHook   atomic.Pointer[func(stage, path string)]
-	watchMountsHook atomic.Pointer[func() (string, error)]
-	watchCheckHook  atomic.Pointer[func(root string)]
-	watchLookWait   atomic.Int64
-	watcher         atomic.Pointer[fsnotify.Watcher]
+	// watchQueue holds what the library watcher asked to scan, for its
+	// scan worker; watchNudge starts a watcher waiting for a first root.
+	watchQueue *watchPending
+	watchNudge chan struct{}
+	// watchYield is the hold a person's file change takes on the
+	// watcher's scans (holdWatcher).
+	watchYield watchYield
+	// watchTick and watchRescan are Config.WatchTick and WatchRescan.
+	watchTick   time.Duration
+	watchRescan time.Duration
+	// watchDegraded counts the watcher's checks that read degraded in this
+	// process, which pace its next check.
+	watchDegraded atomic.Int32
+	// watchDegradedChecks stands in for watchDegradedChecks, watchMaxDirs
+	// caps the folders the live layer arms, watchRescanHook runs as the
+	// watcher hands over a settled folder or a tick ("" for the folder),
+	// and watchScanHook as the scan worker has scanned a folder ("" for a
+	// whole library). Tests only: nothing in the server sets them.
+	watchDegradedChecks atomic.Pointer[[]time.Duration]
+	watchMaxDirs        atomic.Int64
+	watchRescanHook     atomic.Pointer[func(pid model.PID, dir string)]
+	watchScanHook       atomic.Pointer[func(pid, dir string)]
 }
 
 func newRoots(c *core, cfg Config) *Roots {
@@ -108,9 +93,8 @@ func newRoots(c *core, cfg Config) *Roots {
 		podcastRootName: cfg.PodcastRootName,
 		rootProbeEvery:  cfg.RootProbeEvery,
 		watchQueue:      newWatchPending(cfg.WatchSettle),
-		watchRecheck:    cfg.WatchRecheck,
-		watchScans:      make(chan []string, 1),
+		watchTick:       cfg.WatchTick,
+		watchRescan:     cfg.WatchRescan,
 		watchNudge:      make(chan struct{}, 1),
-		watchReady:      make(chan struct{}),
 	}
 }

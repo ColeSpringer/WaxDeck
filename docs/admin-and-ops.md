@@ -604,7 +604,8 @@ it left out.
 **Folder mounted later** registers a path whose folder is not there yet,
 such as a drive that is mounted after the server starts: its scans
 report it unreachable until the folder appears, and once it does the
-watcher takes it up and the streaming engine is offered it again.
+library watcher (when on) finds it within a minute, scans it and
+watches it, and the streaming engine is offered it again.
 Browsing and downloading its files work as soon as the scan indexes
 them. The catalog keeps the root with its managed policy and the server
 keeps its name, so after a restart it is still watched, still an upload
@@ -726,16 +727,30 @@ roots named in `WAXDECK_MANAGED_ROOTS` (or created as managed in the
 console) receive uploads and organizer moves.
 
 Discovery is live. The server watches the library roots
-(`WAXDECK_LIBRARY_WATCH`, on by default) and scans a directory once its
+(`WAXDECK_LIBRARY_WATCH`, on by default) and scans a folder once its
 contents have been event-quiet for ten seconds, so a multi-file album
-copy arrives whole instead of one file at a time. Watches are armed per
-directory; a very large library can exhaust the kernel's inotify budget,
-in which case the log says so and the unwatched remainder is covered by
-scans alone. Network mounts (NFS, SMB, 9p) rarely deliver change events
-at all: disable the watcher there and enable the daily **scan** schedule
-instead, which performs the same intake on a cadence. The two coexist
-fine - the watcher's scans are the ordinary incremental kind that
-fast-path unchanged files.
+copy arrives whole instead of one file at a time. Change events speed
+discovery up; they are not what it rests on. On Linux a watch is armed
+per folder, and a very large library can exhaust the kernel's inotify
+budget, in which case the log says so and the watcher starts again ten
+minutes later; it is checked again ten minutes after the first restart,
+an hour after the second and six hours after the third, and when it
+still falls short then, says so once and keeps the folders it watches
+until the server restarts, the timed rescan covering the rest. On macOS
+and the BSDs each watched folder holds a file descriptor open, and the
+watcher takes at most three quarters of the open-file limit. On Windows
+one watch covers a root whole, so folders
+inside it can still be renamed while it runs. Network mounts (NFS, SMB,
+9p) rarely deliver change events at all. What events miss, the watcher's
+timed rescan covers: it rescans a library whole once
+`WAXDECK_LIBRARY_RESCAN_MINUTES` (30 by default) have passed since a whole
+scan of its folder last ended, so a network mount needs no scan schedule
+of its own. Its scans are the ordinary incremental kind that fast-path
+unchanged files. It rescans at most one library a minute, and steps
+aside for a change someone makes to a library's files (a delete, an
+organize, a kind change, an upload), running again a minute later; a
+manual or scheduled scan still holds the catalog until it ends, and such
+a change made during one is still turned away as busy.
 
 Dropped files are cataloged as-is immediately; browsing and playback
 never wait on identification. What a file becomes follows its library's

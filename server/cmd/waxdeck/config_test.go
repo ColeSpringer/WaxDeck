@@ -94,6 +94,7 @@ func TestParseConfigRefusesSettingsTheServerCannotRunWith(t *testing.T) {
 	}{
 		{[]string{"-session-cap=0"}, "WAXDECK_SESSION_CAP"},
 		{[]string{"-enrichment-retry-misses-days=-1"}, "WAXDECK_ENRICHMENT_RETRY_MISSES_DAYS"},
+		{[]string{"-library-rescan-minutes=-1"}, "WAXDECK_LIBRARY_RESCAN_MINUTES"},
 		{[]string{"-library-roots", "music"}, `bad library root "music"`},
 		{[]string{"-cast-devices", "Kitchen=192.168.1.50"}, `bad cast device "Kitchen=192.168.1.50"`},
 		{[]string{"-cast-devices", "192.168.1.50:8009"}, `bad cast device "192.168.1.50:8009"`},

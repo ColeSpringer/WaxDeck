@@ -87,7 +87,7 @@ func (l *Roots) refreshLibraryState(ctx context.Context) {
 	for i := range roots {
 		roots[i].Unwritable = roots[i].Managed && unwritable[roots[i].Path]
 	}
-	// The first build arms the watcher itself; a re-arm drops events.
+	// The first build is the one the watcher starts with.
 	first := !l.rootsBuilt
 	moved := !first && !slices.EqualFunc(l.roots, roots, func(a, b Root) bool { return a.Path == b.Path })
 	changed := !first && !slices.Equal(l.roots, roots)
@@ -350,8 +350,8 @@ func (l *Roots) libraryItemCount(ctx context.Context, libraryPID model.PID) int6
 	return int64(n)
 }
 
-// nudgeWatcher re-arms the library watcher over the current root table;
-// a no-op when the watcher is off.
+// nudgeWatcher starts a library watcher waiting for its first root; a
+// running one follows the root table at its next tick.
 func (l *Roots) nudgeWatcher() {
 	select {
 	case l.watchNudge <- struct{}{}:
@@ -572,7 +572,9 @@ func (l *Roots) SetLibraryMedia(ctx context.Context, uc *UserCtx, apiLibraryPID,
 	force := to != model.MediaAudiobook
 	// It runs to its end: stopped part way it leaves files in the old
 	// medium, which the unforced scans after it skip as unchanged.
+	release := l.holdWatcher()
 	_, scanErr := l.Jobs.startScan(l.procCtx, wdb.JobOrigin{UserID: uc.ID}, true, waxbin.ScanRequest{LibraryPID: pid, Force: force})
+	release()
 	if scanErr != nil {
 		l.log.Warn("a library's media changed while a catalog job is running; rescan it once the job ends",
 			"library", apiLibraryPID, "force", force, "err", scanErr)
@@ -676,7 +678,9 @@ func (l *Roots) AddLibrary(ctx context.Context, uc *UserCtx, in AddLibraryInput)
 	// already in flight was snapshotted before this root existed and will not
 	// cover it, so on a conflict the root waits for the next scan; log that so
 	// the gap is visible rather than silently swallowed.
+	release := l.holdWatcher()
 	_, scanErr := l.library.Rescan(ctx, false)
+	release()
 	if scanErr != nil {
 		if jobs.IsLeaseHeld(scanErr) {
 			l.log.Warn("library created while a catalog job is running; its root will index on the next scan, or rescan manually",
@@ -862,7 +866,9 @@ func (l *Roots) RemoveLibrary(ctx context.Context, uc *UserCtx, apiLibraryPID st
 	}
 	// Kept before the start: the job can end before its origin lands.
 	seq := l.removals.begin(pid, removal{name: facts.Name, path: facts.Path, userID: uc.ID})
+	release := l.holdWatcher()
 	jobPID, err := l.lib.StartRemoveRoot(l.procCtx, pid, waxbin.RemoveRootOptions{})
+	release()
 	if err != nil {
 		l.removals.abandon(pid, seq)
 		return Job{}, classifyMutation(err)

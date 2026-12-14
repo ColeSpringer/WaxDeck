@@ -20,8 +20,9 @@ rematch pressed on an item, and a scan. A rematch pressed by an
 uploader rather than an administrator opens an entry of their own,
 holding only the tracks their uploads brought in. A scan is what covers
 files dropped into a library root by hand: the server watches its roots
-and scans a dropped directory seconds after it goes quiet (network
-mounts without change events lean on the scan schedule instead), and a
+and scans a dropped directory seconds after it goes quiet (on a network
+mount without change events, its timed rescan of the library finds it
+instead), and a
 background pass follows the catalog's change log and opens an album-unit
 entry for what a scan added, waiting for the scan to settle first so an
 album arrives whole rather than one entry per file indexed so far. It watches from the

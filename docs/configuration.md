@@ -161,8 +161,21 @@ Read by compose itself, not the server. Paths resolve beside
   Curated edits survive it.
 - `WAXDECK_LIBRARY_WATCH` (default `true`): watch the library roots
   and catalog files placed there by hand without waiting for a rescan.
-  Network mounts (NFS, SMB, 9p) rarely deliver change events; disable
-  it there and enable the daily scan schedule instead.
+  Network mounts (NFS, SMB, 9p) rarely deliver change events; the
+  watcher's own timed rescan below covers them, so it can stay on there.
+- `WAXDECK_LIBRARY_RESCAN_MINUTES` (default `30`): while the watcher
+  runs, rescan a library whole once this many minutes have passed since
+  a whole scan of its folder last ended (the startup scan, a manual or
+  scheduled rescan, or the watcher's own), catching what change events
+  missed: a network mount, a spent inotify budget, an overflow. The
+  rescan is the incremental kind, but on a network share it still reads
+  every file's size and time. `0` turns it off; the scan schedule then
+  stands alone, though a library no scan has covered yet (a root the
+  command line added) is still scanned once. Libraries due together are
+  rescanned a minute apart, and the rescan steps aside for a change
+  someone makes to a library's files (a delete, an organize, a kind
+  change, an upload) and runs again a minute later; a manual or
+  scheduled scan still holds the catalog until it ends.
 - `WAXDECK_UPLOAD_FORMATS`: file extensions uploads accept, comma
   separated. Replaces the default set (see
   [uploads](curation-and-metadata.md)) rather than extending it; empty

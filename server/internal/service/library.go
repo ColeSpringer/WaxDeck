@@ -72,9 +72,14 @@ type Config struct {
 	// files placed there by hand are cataloged without waiting for a
 	// manual rescan or the scan schedule.
 	WatchLibraries bool
-	// WatchRecheck is how often the watcher looks again for a root folder
-	// that was not there; zero is a minute.
-	WatchRecheck time.Duration
+	// WatchTick is how often the watcher re-reads the root table, arms a
+	// root folder that is there again and asks whether a library's whole
+	// rescan is due; zero is a minute.
+	WatchTick time.Duration
+	// WatchRescan is the watcher's backstop: a library is rescanned whole
+	// once this long has passed since a whole scan of its folder last
+	// ended. Zero turns it off, but for a library no scan has covered.
+	WatchRescan time.Duration
 	// WatchSettle is how long a directory must stay event-quiet before
 	// its scoped rescan fires; zero means the ten-second default. Tests
 	// set it short.

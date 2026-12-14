@@ -680,7 +680,9 @@ func (l *Health) ApplyOrganize(ctx context.Context, uc *UserCtx, profile string,
 		l.Jobs.notifyWorkDone(ctx, uc, Job{Kind: "organize", Organize: organizeTally(plan.Profile, rep)})
 		return l.organizeReport(ctx, "", rep, plan), nil
 	}
+	release := l.Roots.holdWatcher()
 	pid, err := l.lib.RunOrganize(l.procCtx, sc.q, sc.opts)
+	release()
 	if err != nil {
 		return OrganizeReportDTO{}, classifyMutation(err)
 	}
@@ -1169,7 +1171,9 @@ func (l *Health) UndoOrganize(ctx context.Context, uc *UserCtx, apiJobPID string
 	if err := l.Settings.CheckWritable(ctx, ""); err != nil {
 		return OrganizeReportDTO{}, err
 	}
+	release := l.Roots.holdWatcher()
 	pid, err := l.lib.RunOrganizeUndo(l.procCtx, undone)
+	release()
 	if err != nil {
 		return OrganizeReportDTO{}, classifyMutation(err)
 	}

@@ -79,7 +79,9 @@ func (l *Reads) SetItemsKind(ctx context.Context, uc *UserCtx, apiPIDs []string,
 			target = itemAPIPID(it)
 		}
 	}
+	release := l.Roots.holdWatcher()
 	jobPID, err := l.lib.StartSetItemKind(l.procCtx, pids, kind, waxbin.KindOptions{WriteBack: writeBack, Force: true})
+	release()
 	if err != nil {
 		return Job{}, l.kindRefusal(err)
 	}

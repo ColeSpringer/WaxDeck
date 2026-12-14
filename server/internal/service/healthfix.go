@@ -690,7 +690,9 @@ func (l *Health) fixPaths(ctx context.Context, pids []string, sum *healthFixSumm
 // error beside what it did.
 func (l *Health) organizePaths(ctx context.Context, q query.Query, pf *pathFixProgress, save func(),
 	prog *toolProgress) (*organize.Report, error) {
+	release := l.Roots.holdWatcher()
 	pid, err := l.lib.RunOrganize(l.procCtx, q, waxbin.OrganizeOptions{})
+	release()
 	if err != nil {
 		return nil, classifyMutation(err)
 	}

@@ -112,7 +112,10 @@ func (l *Tools) RestoreTrashEntry(ctx context.Context, uc *UserCtx, apiTrashID s
 		return err
 	}
 	target, detail := l.trashRestoreAudit(ctx, apiTrashID, pid)
-	if err := l.lib.RestoreTrash(ctx, pid); err != nil {
+	release := l.Roots.holdWatcher()
+	err := l.lib.RestoreTrash(ctx, pid)
+	release()
+	if err != nil {
 		// A folder that will not take the file back is the library's to
 		// fix, as on the way into the trash.
 		if cause := l.Roots.storageRefused(err.Error()); cause != "" {
@@ -123,7 +126,7 @@ func (l *Tools) RestoreTrashEntry(ctx context.Context, uc *UserCtx, apiTrashID s
 		if KindOf(err) == KindNotFound {
 			return errNotFound("no trash entry with id " + apiTrashID)
 		}
-		return classify(err)
+		return classifyMutation(err)
 	}
 	l.Audit.Record(ctx, uc, "trash.restore", target, detail)
 	return nil
@@ -137,9 +140,11 @@ func (l *Tools) EmptyTrash(ctx context.Context, uc *UserCtx) (TrashEmptyDTO, err
 	if err := l.Settings.CheckWritable(ctx, ""); err != nil {
 		return TrashEmptyDTO{}, err
 	}
+	release := l.Roots.holdWatcher()
 	rep, err := l.lib.EmptyTrash(ctx, waxbin.EmptyTrashOptions{})
+	release()
 	if err != nil {
-		return TrashEmptyDTO{}, classify(err)
+		return TrashEmptyDTO{}, classifyMutation(err)
 	}
 	out := trashEmptyDTO(rep)
 	l.Audit.Record(ctx, uc, "trash.empty", AuditTarget{Kind: "trash"},
@@ -162,9 +167,11 @@ func (l *Tools) PurgeTrashEntry(ctx context.Context, uc *UserCtx, apiTrashID str
 	if err := l.Settings.CheckWritable(ctx, ""); err != nil {
 		return 0, err
 	}
+	release := l.Roots.holdWatcher()
 	reclaimed, err := l.lib.PurgeTrash(ctx, pid)
+	release()
 	if err != nil {
-		return 0, classify(err)
+		return 0, classifyMutation(err)
 	}
 	l.Audit.Record(ctx, uc, "trash.purge", AuditTarget{Kind: "trash", PID: apiTrashID},
 		map[string]any{"reclaimedBytes": reclaimed})
@@ -490,7 +497,9 @@ func (l *Tools) applyDeletion(ctx context.Context, plan *trash.Plan) (*trash.Rep
 	}
 	// Not cut short between files: a run stopped half way moves files
 	// that nothing then records.
+	release := l.Roots.holdWatcher()
 	rep, err := l.applyDelete(context.WithoutCancel(ctx), plan)
+	release()
 	if err != nil {
 		return nil, nil, classifyMutation(err)
 	}

@@ -107,6 +107,14 @@ func TestAReadOnlyServerWritesNoProbeAtItsStart(t *testing.T) {
 	}
 }
 
+// lockProbedRoot takes writes away from a probed root and the trash
+// folder the probe writes in, as an ownership change over the tree does.
+func lockProbedRoot(t *testing.T, root string) {
+	t.Helper()
+	chmodFor(t, filepath.Join(root, model.TrashDirName), 0o555)
+	chmodFor(t, root, 0o555)
+}
+
 // listedWritable is what the listing says of the library at root.
 func listedWritable(t *testing.T, ctx context.Context, svc *Library, root string) *bool {
 	t.Helper()
@@ -135,7 +143,7 @@ func TestARefusedUploadProbesTheRootsAgain(t *testing.T) {
 			root = r.Path
 		}
 	}
-	lockFolder(t, root)
+	lockProbedRoot(t, root)
 	if w := listedWritable(t, ctx, svc, root); w == nil || !*w {
 		t.Fatalf("before any write the root lists writable %s, want the boot probe's answer", said(w))
 	}
@@ -192,7 +200,7 @@ func TestARefusedOrganizeProbesTheRootsAgain(t *testing.T) {
 		t.Fatalf("items = %d (%v), want the stray track", len(items), err)
 	}
 	waitFor(t, svc.Roots.rootProbe.idle, "the boot probe pass to end")
-	lockFolder(t, root)
+	lockProbedRoot(t, root)
 	rep, err := svc.Health.ApplyOrganize(ctx, uc, "", nil)
 	if err != nil || rep.Failed == 0 {
 		t.Fatalf("apply = %+v (%v), want the move refused", rep, err)
@@ -212,7 +220,7 @@ func TestARefreshKeepsTheAnswerOfAProbeLandingMidway(t *testing.T) {
 	if w := listedWritable(t, ctx, svc, open); w == nil || !*w {
 		t.Fatalf("at the start the root lists writable %s, want true", said(w))
 	}
-	chmodFor(t, open, 0o555)
+	lockProbedRoot(t, open)
 	var once sync.Once
 	svc.Roots.refreshMu.Lock()
 	svc.Roots.refreshHook = func() {
@@ -258,7 +266,7 @@ func TestLiftingALibrarysReadOnlyFlagProbesIt(t *testing.T) {
 	if err := svc.Settings.LibraryReadOnlySet(ctx, uc, pid, true); err != nil {
 		t.Fatal(err)
 	}
-	chmodFor(t, flipped, 0o555)
+	lockProbedRoot(t, flipped)
 	waitFor(t, svc.Roots.rootProbe.idle, "any probe pass to end")
 	n, mtime := folderState(t, other)
 	if err := svc.Settings.LibraryReadOnlySet(ctx, uc, pid, false); err != nil {
@@ -286,7 +294,7 @@ func TestLiftingTheServersReadOnlySwitchProbesTheRoots(t *testing.T) {
 	if _, err := svc.Settings.AdminSettingsPut(ctx, uc, everySetting(st)); err != nil {
 		t.Fatal(err)
 	}
-	chmodFor(t, flipped, 0o555)
+	lockProbedRoot(t, flipped)
 	st.ReadOnly = false
 	if _, err := svc.Settings.AdminSettingsPut(ctx, uc, everySetting(st)); err != nil {
 		t.Fatal(err)

@@ -107,6 +107,7 @@ type rootsConfig struct {
 	managed       string
 	audiobook     string
 	watch         bool
+	rescanMinutes int
 	uploadFormats string
 }
 
@@ -203,7 +204,8 @@ func parseConfig(fs *flag.FlagSet, args []string, lookupEnv func(string) (string
 
 		managedRoots = fs.String("managed-roots", envOr("WAXDECK_MANAGED_ROOTS", ""), "library root names (comma separated) the catalog may place files into: uploads import there and the organizer may move files there; unlisted roots stay strictly in place")
 		bookRoots    = fs.String("audiobook-roots", envOr("WAXDECK_AUDIOBOOK_ROOTS", ""), "library root names (comma separated) that hold audiobooks: every audio file in them is cataloged as a book; unlisted roots hold whatever they were set to, mixed when new")
-		watchRoots   = env.Bool("library-watch", "WAXDECK_LIBRARY_WATCH", true, "watch the library roots and catalog files placed there by hand without waiting for a rescan. On by default; set WAXDECK_LIBRARY_WATCH=false to disable. Network mounts (NFS, SMB, 9p) rarely deliver change events; enable the scan schedule there instead")
+		watchRoots   = env.Bool("library-watch", "WAXDECK_LIBRARY_WATCH", true, "watch the library roots and catalog files placed there by hand without waiting for a rescan. On by default; set WAXDECK_LIBRARY_WATCH=false to disable. Network mounts (NFS, SMB, 9p) rarely deliver change events, so the watcher also rescans each library whole on a timer (WAXDECK_LIBRARY_RESCAN_MINUTES)")
+		rescanMin    = env.Int("library-rescan-minutes", "WAXDECK_LIBRARY_RESCAN_MINUTES", 30, "minutes after a library's last whole scan that the library watcher rescans it whole, catching what change events missed (a network mount, a spent inotify budget); 0 turns it off, and the scan schedule then stands alone")
 
 		uploadFormats = fs.String("upload-formats", envOr("WAXDECK_UPLOAD_FORMATS", ""), "file extensions uploads accept, comma separated. Replaces the default set rather than extending it; empty keeps the default (every format the catalog scans and the decode stack reads). DRM containers (aax, aaxc) are refused regardless")
 
@@ -311,6 +313,7 @@ func parseConfig(fs *flag.FlagSet, args []string, lookupEnv func(string) (string
 			managed:       *managedRoots,
 			audiobook:     *bookRoots,
 			watch:         *watchRoots,
+			rescanMinutes: *rescanMin,
 			uploadFormats: *uploadFormats,
 		},
 		matching: matchingConfig{
@@ -359,6 +362,9 @@ func parseConfig(fs *flag.FlagSet, args []string, lookupEnv func(string) (string
 	}
 	if cfg.core.sessionCap, err = sessionCapFrom(*sessionCap); err != nil {
 		return nil, err
+	}
+	if cfg.roots.rescanMinutes < 0 {
+		return nil, fmt.Errorf("WAXDECK_LIBRARY_RESCAN_MINUTES is %d; want 0 to turn the rescan off, or more", cfg.roots.rescanMinutes)
 	}
 	if cfg.core.libraryRoots, err = parseRoots(*rootsFlag); err != nil {
 		return nil, err

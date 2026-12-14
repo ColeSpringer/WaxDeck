@@ -345,3 +345,33 @@ func TestADeleteInAnInPlaceLibraryKeepsTheFolder(t *testing.T) {
 		t.Errorf("the deleted track is still in its folder (%v)", err)
 	}
 }
+
+// Restoring, purging or emptying the trash while a scan holds the library's
+// files is refused as busy, which clears on its own, not as a conflict to
+// fix; once the scan ends the restore goes ahead.
+func TestTrashChangesDuringAScanAreCatalogBusy(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc, stray := fillerLibrary(t)
+	if _, err := svc.Tools.DeleteItems(ctx, uc, []string{stray}, "trash", false); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := svc.lib.Trash(ctx, false, 0)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("trash = %+v (%v), want the stray", entries, err)
+	}
+	entry := apiPID(PrefixTrash, entries[0].PID)
+	scan := startForcedRescan(t, ctx, svc)
+	if err := svc.Tools.RestoreTrashEntry(ctx, uc, entry); KindOf(err) != KindCatalogBusy {
+		t.Errorf("restore during the rescan = %v (kind %q), want catalog-busy", err, KindOf(err))
+	}
+	if _, err := svc.Tools.PurgeTrashEntry(ctx, uc, entry); KindOf(err) != KindCatalogBusy {
+		t.Errorf("purge during the rescan = %v (kind %q), want catalog-busy", err, KindOf(err))
+	}
+	if _, err := svc.Tools.EmptyTrash(ctx, uc); KindOf(err) != KindCatalogBusy {
+		t.Errorf("empty during the rescan = %v (kind %q), want catalog-busy", err, KindOf(err))
+	}
+	waitForEnd(t, ctx, svc, scan)
+	if err := svc.Tools.RestoreTrashEntry(ctx, uc, entry); err != nil {
+		t.Fatalf("restore after the rescan = %v", err)
+	}
+}

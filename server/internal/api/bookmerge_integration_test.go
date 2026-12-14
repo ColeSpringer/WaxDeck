@@ -165,12 +165,16 @@ func TestAMergeWhoseTrashFailsWritesNothing(t *testing.T) {
 	h := newToolHarness(t)
 	root, bookDir, book := booksLibrary(t, h)
 	task := decodeStatus[ToolTask](t, h.postJSON(t, "/api/v1/books/"+book.Pid+"/merge", map[string]any{}), 202, "queue the merge")
-	// The book's folder still takes writes; the library's root, where
-	// the trash would be made, stopped since the merge was queued.
-	if err := os.Chmod(root, 0o555); err != nil {
-		t.Fatal(err)
+	// The book's folder still takes writes; the library's root and the
+	// trash the queue's check made there stopped since the merge was
+	// queued, as a remount or an ownership change takes both.
+	trash := filepath.Join(root, ".waxbin-trash")
+	for _, dir := range []string{trash, root} {
+		if err := os.Chmod(dir, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 	}
-	t.Cleanup(func() { _ = os.Chmod(root, 0o755) })
 	drainToolTasks(t, h)
 	done := h.toolTask(t, task.Id)
 	if done.State != "failed" || !strings.Contains(deref(done.Error), "permission denied") {
