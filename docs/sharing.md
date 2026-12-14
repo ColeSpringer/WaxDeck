@@ -26,10 +26,10 @@ changes back. A link belongs to the account that made it and ends when
 that account is deleted, a playlist handed to another account on the way
 included: the new owner does not publish what the old one did. A track
 link to a track that joins a book (**Treat as
-audiobook** on an album, say) is revoked rather than widened into the
-whole book; a link to a lone track that becomes a book follows it. A
-track that a scan makes a book, as moving its library onto Audiobooks
-does, answers its track links as if it were gone.
+audiobook** on an album, or a scan that reads the album as one book, as
+moving its library onto Audiobooks does) is revoked rather than widened
+into the whole book; a link to a lone track that becomes a book either
+way follows it.
 Creating a link writes an audit entry naming its target,
 and an administrator revoking someone else's link writes another. `GET /api/v1/shares` lists your links
 (administrators can list everyone's with `all=true`), and

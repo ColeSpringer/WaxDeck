@@ -189,16 +189,6 @@ func (s *catalogRepairSummary) resumeAt(steps []string) int {
 	return next
 }
 
-// ran reports whether a run finished the step.
-func (s *catalogRepairSummary) ran(step string) bool {
-	for _, r := range s.Runs {
-		if slices.Contains(r.Steps, step) {
-			return true
-		}
-	}
-	return false
-}
-
 // runCatalogRepair runs a repair's steps, then checks again, starting after
 // the last step an earlier run finished. Each step recomputes from the
 // catalog's own rows, so one cut short partway is safe to run again.
@@ -209,28 +199,30 @@ func (l *Library) runCatalogRepair(ctx context.Context, t *wdb.ToolTask) error {
 		name string
 		run  func() error
 	}{
-		// The reset its writes call for is owed before they land, so the
+		// The keys these two steps move order client lists, and the book
+		// lengths the first rewrites show in them, with no delta carrying
+		// either, so each owes a reset before its writes land, and the
 		// process stopping anywhere from here to the repair's end still
 		// leaves it to give at the next start.
 		{catalogRepairRollups, func() error {
-			if err := l.db.SyncStateSet(context.WithoutCancel(ctx), syncKeyCatalogResyncOwed, t.ID); err != nil {
-				return &Error{Kind: KindInternal, Err: err}
-			}
-			_, err := l.lib.RefreshRollups(ctx)
-			if err != nil && !sum.ran(catalogRepairRollups) {
-				// Its one transaction rolled back, and no earlier run's
-				// rollups stand: nothing is owed.
-				l.forgetOwedResync(ctx)
-			}
-			return err
+			return l.moveCatalogKeys(ctx, t.ID, func() (int, error) {
+				rep, err := l.lib.RefreshRollups(ctx)
+				if err != nil {
+					// Its one transaction rolled back.
+					return 0, err
+				}
+				return rep.SortSpellingKeys + rep.BookDurations, nil
+			})
 		}},
 		// A step that fails partway still counts the rows it changed.
 		{catalogRepairSortKeys, func() error {
-			n, err := l.lib.RefreshSortKeys(ctx)
-			if err == nil || n > 0 {
-				sum.SortKeysRewritten = tally(sum.SortKeysRewritten, n)
-			}
-			return err
+			return l.moveCatalogKeys(ctx, t.ID, func() (int, error) {
+				n, err := l.lib.RefreshSortKeys(ctx)
+				if err == nil || n > 0 {
+					sum.SortKeysRewritten = tally(sum.SortKeysRewritten, n)
+				}
+				return n, err
+			})
 		}},
 		{catalogRepairOrphans, func() error {
 			rep, err := l.lib.GCOrphans(ctx)
@@ -334,6 +326,27 @@ func (l *Library) runCatalogRepair(ctx context.Context, t *wdb.ToolTask) error {
 	return nil
 }
 
+// moveCatalogKeys runs a step that can move what clients list with no
+// delta (sort keys, book lengths), owing the reset before it runs and
+// forgetting it once the step moved none, unless an earlier step or
+// attempt left it owed: that one may have moved some.
+func (l *Library) moveCatalogKeys(ctx context.Context, taskID string, step func() (int, error)) error {
+	owed, err := l.db.SyncStateGet(context.WithoutCancel(ctx), syncKeyCatalogResyncOwed)
+	if err != nil {
+		return &Error{Kind: KindInternal, Err: err}
+	}
+	if owed != taskID {
+		if err := l.db.SyncStateSet(context.WithoutCancel(ctx), syncKeyCatalogResyncOwed, taskID); err != nil {
+			return &Error{Kind: KindInternal, Err: err}
+		}
+	}
+	moved, err := step()
+	if moved == 0 && owed != taskID {
+		l.forgetOwedResync(ctx)
+	}
+	return err
+}
+
 // catalogRepairStop is a step's failure as the run records it and the
 // drain takes it: a hand-off that cut the run short is waited out, the
 // attempt not counted, and anything else fails the attempt, saying which
@@ -350,12 +363,12 @@ func (l *Library) catalogRepairStop(run *catalogRepairRun, step string, err erro
 }
 
 // catalogRepairEnded records a repair's end, however it ended: who asked
-// for it and what it did. One whose rollups step ran gives the reset it
-// owes, sending every client back to a snapshot of the catalog, once: the
-// release years that step puts back emit no delta, and the sort keys the
-// step after it rewrites for artists and albums emit only artist and
-// album deltas, which reach no client; both order what clients list. An
-// end already on the record is not told again, so a settle the startup
+// for it and what it did. One that moved a sort key or rewrote a book's
+// length gives the reset it owes, sending every client back to a snapshot
+// of the catalog, once: the album, release-group and artist keys order
+// what clients list, and their moves emit only entity deltas, which reach
+// no client; a book's length is its item's, and its rewrite emits nothing.
+// An end already on the record is not told again, so a settle the startup
 // pass redoes tells it once.
 func (l *Library) catalogRepairEnded(ctx context.Context, t *wdb.ToolTask) {
 	if l.catalogRepairEndHook != nil && l.catalogRepairEndHook() {
@@ -367,13 +380,12 @@ func (l *Library) catalogRepairEnded(ctx context.Context, t *wdb.ToolTask) {
 	} else if told {
 		return
 	}
-	var sum catalogRepairSummary
-	_ = json.Unmarshal([]byte(t.Summary), &sum)
 	owed, err := l.db.SyncStateGet(ctx, syncKeyCatalogResyncOwed)
 	if err != nil {
+		// Paid rather than risked: a client left on stale order.
 		l.log.Warn("reading the catalog reset a repair owes", "task", t.ID, "err", err)
 	}
-	if owed == t.ID || sum.ran(catalogRepairRollups) {
+	if owed == t.ID || err != nil {
 		l.payOwedResync(ctx)
 	}
 	detail := map[string]any{}

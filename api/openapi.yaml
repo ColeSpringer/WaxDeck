@@ -217,9 +217,8 @@ info:
       its own; and a cancel of a running catalog job this server cannot
       stop carries `reason: job-runs-to-end` (a job that always runs to
       its end: one of a kind that does, or a library's rescan after its
-      media changed) or `reason: job-not-held` (a job this server
-      process holds no way to stop: one the command line submitted, or
-      one run inside a request or another task). Under `source-refused`,
+      media changed) or `reason: job-not-held` (a scan or enrichment
+      run inside a request or another task). Under `source-refused`,
       `reason` says why, one of
       `playlist-unavailable` (private or deleted), `playlist-empty`,
       `video-private` (sign-in required), `video-unavailable` (removed),
@@ -623,9 +622,9 @@ paths:
         the inbox folders, and the podcast download dir), cataloged, and
         scanned in the background; browsing and downloading its files work
         as soon as the scan indexes them. A path that is a symbolic link,
-        or runs through one, is stored and returned as the folder the link
-        points to, followed as far as it goes when that folder is not
-        there yet; repointing the link later does not move the library.
+        or runs through one, is stored and returned as given and scanned as
+        the folder the link reaches, so a link repointed later moves the
+        library with it; links inside the library are not followed.
         Streaming through the WaxFlow sidecar also needs the sidecar to
         mount the same-named root, so a runtime-added root streams once
         the sidecar learns it, while downloads and direct playback do not
@@ -812,17 +811,18 @@ paths:
         ends `canceled`, or `done` when it finished first. The `job`
         marker fires when the cancel is asked for and again when the job
         ends. A job that has already ended answers unchanged, with no
-        error. A job canceled on request files no notification, except a
-        health fix's pass: its fix still files its notice, which says the
-        pass was canceled rather than calling it failed, and what its
-        re-check found. One that ends `canceled` with no cancel asked
-        for, as when the server shuts down under it, still tells its
-        starter the server stopped before it finished.
+        error. A job canceled through this endpoint files no
+        notification, except a health fix's pass: its fix still files its
+        notice, which says the pass was canceled rather than calling it
+        failed, and what its re-check found. Any other job that ends
+        `canceled` tells its starter why: the server stopped before it
+        finished, as when it shuts down under it, or the command line
+        canceled it.
 
 
         What can be canceled: a scan, an analyze pass and an enrichment
-        pass this server started, whether an administrator, the schedule
-        or the server itself started it. A canceled one keeps what it did
+        pass, whether an administrator, the schedule, the server itself
+        or the command line started it. A canceled one keeps what it did
         before it stopped (the files it scanned, the files it analyzed,
         the lookups it stored). An ordinary run's next pass carries on
         from there; a forced one (a scan or enrichment with `force`, or
@@ -832,10 +832,9 @@ paths:
         an organize run or undo, the rescan a library's media change
         starts, a job that answers the request that started it (an
         upload's import, a delete, a trash restore, emptying the trash or
-        a purge) and a timeline measurement; and so does a scan,
-        analysis or enrichment this server process holds no way to stop:
-        one the command line submitted, or one run inside a request or
-        another task (one item's enrichment, a watched folder's scan).
+        a purge) and a timeline measurement; and so does a scan or
+        enrichment run inside a request or another task (one item's
+        enrichment, a watched folder's scan), which ends with it.
       tags: [admin]
       responses:
         "200":
@@ -857,8 +856,8 @@ paths:
             `conflict` with `params.reason` naming why a running job
             cannot be canceled: `job-runs-to-end`, a job that always
             runs to its end (one of a kind that does, or a library's
-            rescan after its media changed), or `job-not-held`, a job
-            this server process holds no way to stop (see above).
+            rescan after its media changed), or `job-not-held`, a scan or
+            enrichment run inside a request or another task (see above).
           content:
             application/json:
               schema:
@@ -2061,13 +2060,13 @@ paths:
         spending an attempt, and the next starts over. A step the catalog
         refuses ends the repair as failed, and so does a third attempt
         that fails. It writes no file in any
-        library, so it runs on a read-only server too. The release years
-        a repair puts back, and the sort keys it rewrites other than an
-        item's own, reach no sync delta, so a repair that got past its
-        first step makes every client re-mirror the catalog once, when
-        it ends: every catalog sync cursor handed out before then
-        answers 410 `sync-reset` at its next use, and connected clients
-        are told to pull at once. One at a time:
+        library, so it runs on a read-only server too. The artist, album
+        and release-group sort keys a repair moves, and the book lengths
+        it rewrites, reach no sync delta, so a repair that moved one
+        makes every client re-mirror the catalog once, when it ends:
+        every catalog sync cursor handed out before then answers 410
+        `sync-reset` at its next use, and connected clients are told to
+        pull at once. One at a time:
         `conflict` while one is queued or running. Administrators only.
       tags: [admin]
       responses:
@@ -4204,11 +4203,12 @@ paths:
         PIDs that cannot be answered for are omitted rather than
         erroring. Of the omissions, `departed` names the ones gone for
         everyone: no item answers to the PID any more (a kind change
-        folded it into another) or ever did. An archived item (in the
-        trash, purged from it, deleted permanently, or its library
-        removed) is answered as `GET /items/{pid}` answers it, since
-        adding a removed library's folder again brings its items back
-        under the same PIDs. One merely out of the caller's sight (a
+        folded it into another) or ever did, or its item was purged from
+        the trash, deleted permanently or pruned, with nothing left to
+        restore it. An item in the trash or whose library was removed is
+        answered as `GET /items/{pid}` answers it, since a restore or
+        adding the library's folder again brings it back under the same
+        PID. One merely out of the caller's sight (a
         library grant, a content setting) stays an unnamed omission,
         because it can come back. A client holding a list may drop
         exactly the departed PIDs.
@@ -4708,9 +4708,10 @@ paths:
         Deletes items' files, to the catalog trash by default
         (reversible from the trash surface) or permanently (`mode`
         `permanent`, administrators only). `dryRun` answers the plan
-        (which files and the sidecars that go with them, how many
-        bytes) without deleting, and the response reports the same
-        entries when it applies. Deleting
+        (which files and the sidecars that go with them, the folders
+        the deletion empties and removes, how many bytes) without
+        deleting, and the response reports the same entries when it
+        applies. Deleting
         needs the `delete` permission or the admin role, and every
         pid must be visible to the caller (`not-found` otherwise).
         Items keep their catalog identity: an item that loses its
@@ -4727,13 +4728,14 @@ paths:
         cue sheet carves out of one file go together: naming some but
         not all is `invalid-request` with `params.reason` `cue-rip`.
         A file the filesystem will not move stays where it is and is
-        never reported gone. When no file went, the call answers
-        `storage-unwritable` for a folder that refused the move (its
-        permissions, or a read-only mount) and `internal` for any other
-        failure, and nothing changed. When some went, it answers what
-        did: `entries` count the files that went, each entry's `failed`
-        and `error` say what stayed of its item and why, and the result
-        totals both.
+        never reported gone; a warning says where a failed delete left
+        a file it had already moved or removed. When every file stayed
+        where it was, the call answers `storage-unwritable` for a
+        folder that refused the move (its permissions, or a read-only
+        mount) and `internal` for any other failure, and nothing
+        changed. Otherwise it answers what happened: `entries` count
+        the files that went, each entry's `failed` and `error` say what
+        of its item failed and why, and the result totals both.
       tags: [library]
       requestBody:
         required: true
@@ -12251,17 +12253,17 @@ paths:
         rolled back (a full restore of the server), even once that history
         has grown past the cursor again, one from a rebuilt catalog,
         one handed out before a catalog repair (`POST
-        /admin/catalog/repair`) that got past its first step, since what
-        the repair rewrites reaches no delta, and, for a caller granted
-        only some libraries, one from before the server last rebuilt its
-        record of which library each item sat in: drop the mirror and
-        snapshot again. Short of those, snapshot-minted
-        cursors stay serviceable for at least the server's change
-        retention horizon. A snapshot carries no tombstones, so a client
-        that re-mirrors learns which of the items it holds downloads for
-        are gone for good from `POST /sync/catalog/removed`. The
-        WebSocket channel (`api/events.md`) signals when to pull deltas;
-        polling works without it.
+        /admin/catalog/repair`) that moved an artist, album or
+        release-group sort key or rewrote a book's length, since those
+        moves reach no delta, and, for a caller granted only some
+        libraries, one from before the server last rebuilt its record of
+        which library each item sat in: drop the mirror and snapshot
+        again. Short of those, snapshot-minted cursors stay serviceable
+        for at least the server's change retention horizon. A snapshot
+        carries no tombstones, so a client that re-mirrors learns which
+        of the items it holds downloads for are gone for good from `POST
+        /sync/catalog/removed`. The WebSocket channel (`api/events.md`)
+        signals when to pull deltas; polling works without it.
       tags: [sync]
       parameters:
         - name: since
@@ -12311,19 +12313,20 @@ paths:
         Names, of the items asked about, those the server can never put
         back: the question a snapshot cannot answer, since it lists only
         what is present. It names an item the catalog still holds whose
-        audio was deleted outright, or that is in the trash with nothing
-        left to restore it from, which is when a `delete` tombstone for
-        it carries the `removed` reason (see the entry schema). An item
-        that is out of the caller's sight but could return (not granted,
-        a show not subscribed to) or is in the trash with its undo
-        journal is not named, so a device keeps what it downloaded of
-        it. Nor is a PID the catalog holds no row for, whether its item
-        was dropped or was never in this catalog (a download another
-        server gave the device): the device keeps those bytes. A PID
-        without an item prefix (an album's, an artist's), or no PID at
-        all, is never named. A POST because the PID list rides the body;
-        nothing changes server-side. The response repeats each named PID
-        as it was asked, in request order.
+        audio was deleted outright or pruned, or that was purged from
+        the trash, with nothing left to restore it from, which is when a
+        `delete` tombstone for it carries the `removed` reason (see the
+        entry schema). An item that is out of the caller's sight but
+        could return (not granted, a show not subscribed to), is in the
+        trash with its undo journal, or whose library was removed is not
+        named, so a device keeps what it downloaded of it. Nor is a PID
+        the catalog holds no row for, whether its item was dropped or
+        was never in this catalog (a download another server gave the
+        device): the device keeps those bytes. A PID without an item
+        prefix (an album's, an artist's), or no PID at all, is never
+        named. A POST because the PID list rides the body; nothing
+        changes server-side. The response repeats each named PID as it
+        was asked, in request order.
       tags: [sync]
       requestBody:
         required: true
@@ -14925,10 +14928,10 @@ components:
           type: boolean
           description: >
             True while the job runs and `cancelJob` would stop it now: a
-            scan, analyze or enrichment pass this server started, not yet
-            asked to cancel, other than the rescan a library's media
-            change starts. Always false for a reader who is not an
-            administrator.
+            scan, analyze or enrichment pass not yet asked to cancel,
+            other than the rescan a library's media change starts and one
+            run inside a request or another task. Always false for a
+            reader who is not an administrator.
         cancelRequested:
           type: boolean
           description: >
@@ -14975,7 +14978,9 @@ components:
             whose files are gone, `promoted` copies that took a gone
             file's place, `dropped` the records of gone files removed, and
             `walkErrors` entries the scan could not read, which no file
-            count holds. `rootUnreachable` says a library's folder could
+            count holds, and `links` the symbolic links below a library's
+            folder it met and did not follow, whose files it does not
+            catalog. `rootUnreachable` says a library's folder could
             not be reached, so nothing under it was marked missing, and
             `subPathGone` that the folder asked for was not there. For
             administrators, `runs` lists each library's own counts in the
@@ -18843,12 +18848,14 @@ components:
           default: []
           description: >
             The requested PIDs gone for everyone: no item answers to it
-            any more (a kind change folded it into another) or ever did.
-            An archived item is answered rather than named here. One
-            merely out of the caller's sight (a grant, a content
-            setting) is not named either, because it can come back. As
-            requested, in request order, a repeated PID once, and empty
-            (left off the wire) when no miss was one of these.
+            any more (a kind change folded it into another) or ever did,
+            or its item was purged from the trash, deleted permanently
+            or pruned, with nothing left to restore it. An item in the
+            trash or whose library was removed is answered rather than
+            named here. One merely out of the caller's sight (a grant, a
+            content setting) is not named either, because it can come
+            back. As requested, in request order, a repeated PID once,
+            and empty (left off the wire) when no miss was one of these.
           items:
             type: string
             pattern: "^(tr|ep|bk)-[0-9A-HJKMNP-TV-Z]{26}$"
@@ -19177,9 +19184,13 @@ components:
           description: >
             What the deletion did beside removing files, in sentences: a
             copy that took a deleted file's place, and a file it could
-            not remove, which stayed and is not counted in `entries`. A
-            whole-item delete names each under its item's name. Absent
-            when there is nothing to say.
+            not remove, which is not counted in `entries`: one that
+            stayed, one a `permanent` deletion removed from the disk
+            though the catalog still lists it, or one that went to the
+            trash though the catalog could not record it, which the
+            catalog finishes when it next opens. A whole-item delete
+            names each under its item's name. Absent when there is
+            nothing to say.
           items:
             type: string
         trashed:
@@ -19196,6 +19207,19 @@ components:
             Files the deletion tried to remove and could not, which
             stayed where they were; `entries` say whose. Absent from a
             plan.
+        folders:
+          type: array
+          default: []
+          description: >
+            The folders the deletion empties and removes, with the
+            companions that go with each: into the trash for `trash`,
+            for good for `permanent`. A plan reads them as they stand
+            now, so a file that arrives meanwhile, or a file that fails
+            to go, keeps its folder; an applied result names those that
+            went. An in-place library's companions keep their folder.
+            Absent when none goes.
+          items:
+            $ref: "#/components/schemas/DeleteFolder"
         dirsPruned:
           type: integer
           description: >
@@ -19207,6 +19231,25 @@ components:
             Disk space the deletion freed: the files a `permanent`
             deletion removed. A move to the trash frees nothing until the
             trash is emptied. Absent from a plan.
+
+    DeleteFolder:
+      type: object
+      description: A folder a deletion empties and removes.
+      required: [path]
+      properties:
+        path:
+          type: string
+          description: The folder, relative to its library's root.
+          example: Hum Collective/Shell Songs
+        companions:
+          type: array
+          default: []
+          description: >
+            The files that go with the folder, by name: its cover,
+            notes, rip logs and other companions. Absent when none goes.
+          items:
+            type: string
+            example: cover.jpg
 
     DeletePlanEntry:
       type: object
@@ -26376,8 +26419,10 @@ components:
           description: >
             Stable machine-readable reason, which says what to do next.
             `not-found`: the track no longer holds the audio the key names
-            (rewritten, replaced, re-cut, trashed or gone), its work is
-            dropped, and the vector is not to be sent again.
+            (rewritten, replaced, re-cut, trashed with nothing left to
+            restore it, or gone), its work is dropped, and the vector is
+            not to be sent again. A track in the trash that a restore
+            would bring back with that audio still holds it.
             `invalid-request`: the vector itself is wrong (a malformed pid
             or key, a length that disagrees with `dims`, or all zeros), and
             the work stays leased and is offered again when its lease
@@ -26852,11 +26897,13 @@ components:
           description: >
             Why a `delete` arrived, absent on every other operation.
             `removed` means the server cannot put it back: the audio was
-            deleted outright rather than to the trash, or the catalog
-            dropped the row. `hidden` means it left this caller's view
-            and is recoverable: deleted to the trash with its undo
-            journal, a file re-homed under a library they are not
-            granted, or an item their content settings now deny.
+            deleted outright or pruned, or purged from the trash, with
+            nothing left to restore it, or the catalog dropped the row.
+            `hidden` means it left this caller's view and is recoverable:
+            deleted to the trash with its undo journal, its library
+            removed (adding the folder back brings it back), a file
+            re-homed under a library they are not granted, or an item
+            their content settings now deny.
 
 
             Unsubscribing from a show sends no tombstone at all. It bumps
@@ -27295,8 +27342,7 @@ components:
             `catalog-busy` (another job holds the catalog),
             `catalog-maintenance`, `read-only` (a library it works in is
             flagged read-only), `storage-unwritable` (a folder refuses
-            the server), `engine-unavailable`, `part-missing` (a file the
-            catalog has is not where it says), `put-back-blocked` (a file
+            the server), `engine-unavailable`, `put-back-blocked` (a file
             going back from the trash cannot) or `stopped` (the server
             stopped or the run ran out of time). A `catalog-repair` that
             a catalog hand-off cut short waits too, with

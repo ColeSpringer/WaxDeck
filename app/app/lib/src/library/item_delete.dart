@@ -420,6 +420,18 @@ class _DeleteItemsDialogState extends State<_DeleteItemsDialog> {
     // The covers, lyrics and other files named for those files, which go
     // with them.
     final sidecars = [for (final entry in plan.entries) ...entry.sidecars];
+    // The folders the deletion empties and removes, each with the files
+    // left in it that go too.
+    final folders = [
+      for (final folder in plan.folders)
+        if (folder.companions.isEmpty)
+          folder.path
+        else
+          l10n.libraryDeleteFolderWith(
+            folder.path,
+            folder.companions.join(', '),
+          ),
+    ];
     // Scrolls rather than overflows on a short window, so every choice
     // stays reachable.
     return AlertDialog(
@@ -452,6 +464,17 @@ class _DeleteItemsDialogState extends State<_DeleteItemsDialog> {
                 identifier: SemanticsIds.itemDeleteSidecars,
                 spoken: l10n.libraryDeletePreviewSidecars,
                 heading: l10n.libraryDeleteSidecarsHeading(sidecars.length),
+              ),
+            ),
+          if (folders.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: WaxSpace.s8),
+              child: _PathList(
+                paths: folders,
+                identifier: SemanticsIds.itemDeleteFolders,
+                spoken: l10n.libraryDeletePreviewFolders,
+                heading: l10n.libraryDeleteFoldersHeading(folders.length),
+                moreRows: l10n.libraryDeleteMoreFolders,
               ),
             ),
           if (plan.entries.isNotEmpty &&
@@ -508,6 +531,7 @@ class _PathList extends StatelessWidget {
     required this.identifier,
     required this.spoken,
     this.heading,
+    this.moreRows,
   });
 
   final List<String> paths;
@@ -518,6 +542,9 @@ class _PathList extends StatelessWidget {
 
   final String? heading;
 
+  /// The last line for the rows past the first few; files by default.
+  final String Function(int count)? moreRows;
+
   /// How many paths are named before the rest are counted.
   static const _named = 5;
 
@@ -525,7 +552,7 @@ class _PathList extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final more = paths.length > _named
-        ? l10n.libraryDeleteMoreFiles(paths.length - _named)
+        ? (moreRows ?? l10n.libraryDeleteMoreFiles)(paths.length - _named)
         : null;
     return Semantics(
       identifier: identifier,

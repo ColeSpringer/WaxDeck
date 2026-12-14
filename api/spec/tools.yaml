@@ -578,8 +578,7 @@ components:
             `catalog-busy` (another job holds the catalog),
             `catalog-maintenance`, `read-only` (a library it works in is
             flagged read-only), `storage-unwritable` (a folder refuses
-            the server), `engine-unavailable`, `part-missing` (a file the
-            catalog has is not where it says), `put-back-blocked` (a file
+            the server), `engine-unavailable`, `put-back-blocked` (a file
             going back from the trash cannot) or `stopped` (the server
             stopped or the run ran out of time). A `catalog-repair` that
             a catalog hand-off cut short waits too, with

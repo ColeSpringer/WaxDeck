@@ -10,14 +10,6 @@ note.
 
 ## WaxBin
 
-- **This build's catalog stamp is not exported.**
-  `sqlite.BaselineFingerprint` is the only way to the value a catalog's
-  `user_version` must hold, and hosts stay off `store/sqlite`. Wanted:
-  the fingerprint, or a header check over a reader, from `port`, so an
-  archived catalog can be judged without extracting it. Shipped
-  workaround: restore staging compares the archived header with the
-  live catalog's stamp, and the start validates the extracted file with
-  `port.ValidateBackup` before swapping it in.
 - **Ref resolution cannot be scoped to what a caller may hold.**
   `ResolveRefWith`, asked to take ties between copies of one recording,
   settles one by taking the present item with the lowest pid, blind to
@@ -121,39 +113,6 @@ note.
   caller's listing scope and ranked by name the way the artist group
   is; it misses an author whose name is the query when none of their
   books makes the top book hits.
-- **A failed permanent delete does not say whether the file left the
-  disk.** `trash.Service.apply` removes the file and then detaches it,
-  and a store error at the detach is a `Failure` like any other, so a
-  caller cannot tell a file still in place from one gone from the disk
-  that the catalog still lists. Wanted: the failure saying which (a
-  flag on `trash.Failure`, or a code). Shipped workaround: WaxDeck
-  checks the disk before it calls a failed permanent delete's file
-  "stayed", and says "deleted, but the catalog still lists it" for one
-  that is gone.
-- **A trash move a crash cuts between the move and its catalog write
-  strands the file.** `trash.Service.apply` moves the file into
-  `.waxbin-trash` and then records it; a process that dies between the
-  two leaves the file in the trash folder with no journal row, so it
-  cannot be restored, while the catalog lists it where it was. Wanted:
-  the journal row written first (and dropped if the move fails), or a
-  sweep at open that matches unjournaled trash files to cataloged files
-  gone from their paths. Shipped workaround: a book merge or split
-  rerun after such a crash finds the part missing from where the
-  catalog has it, puts back what else its trash took and ends keeping
-  its output, naming the trash folder to look in; the stranded part is
-  moved back by hand.
-- **A delete plan does not say which folders the run will remove.**
-  `trash.Plan.Sidecars` lists the files named for each deleted file,
-  but when a delete leaves a folder in a managed library holding only
-  junk and companions (a folder cover, notes, rip logs), the run prunes
-  it and the companions go with it, and nothing before the run says so.
-  A trash delete keeps them in the trash's folder store, but a
-  permanent delete removes them for good; the report counts `DirsPruned`
-  after. Wanted: the plan listing the folders it would empty and the
-  companions that follow them, replayed the way `Sidecars` replays the
-  run. Shipped workaround: the delete preview names each file's sidecars
-  and the user doc says a folder's cover and notes go unlisted; the
-  applied result reports how many folders went.
 - **An import's report does not say which files joined an existing
   item.** `inbox.FileOutcome` names the item a file backs and whether
   it was attached as a copy, but not whether the item already existed:
@@ -165,25 +124,6 @@ note.
   counts the file's item as the import's only when its create row
   arrived after it; an unreadable feed grants nothing, and an item
   someone else creates during that one apply still reads as made.
-- **A scan that changes items' kind reports no fold map.** A library
-  moved onto Audiobooks, or tags that now make tracks one book, re-kind
-  items on the scan: the first track becomes the book in place and the
-  rest fold into it and are deleted. `SetItemKind`'s `KindReport` says
-  what folded where; `scan.Result` does not. Wanted: the same report
-  (`Converted`, `Absorbed`, `Created`) from a scan. Shipped workaround:
-  a track's share link refuses to serve the book its track became, so
-  nothing widens, but the folded tracks' listens and play-state stamps
-  keep their deleted pids (their health rows go at the next sweep), and
-  a split's new parts grant their book's uploader nothing.
-- **A held lease and the kind refusals are told apart by their words.**
-  `jobs` answers a lease another job holds with `CodeConflict` and the
-  sentence "another job holds scope ...", which is also the code of a
-  kind change's part not on disk, and `SetItemKind`'s refusals (a cue
-  track, a shared file, a cue sheet beside) are `CodeInvalid` told apart
-  by text that also embeds paths. Wanted: a typed lease-held marker
-  (a sentinel or its own code) and typed kind refusals. Shipped
-  workaround: WaxDeck matches the sentences, and a test drives a kind
-  change into a real held lease so a reworded refusal fails there.
 - **Custom tags are written one key per file rewrite.** `SetItemTag`
   takes one key, so a save that sets or clears several custom tags (or
   marks an item unofficial beside them) with write-back rewrites the
@@ -207,29 +147,12 @@ note.
   failed catalog check ("check failed") or a target library flagged
   read-only ("is read-only"), matched by its words.
 - **Apply-time refusals are only counted.** `ApplyImport` quarantines an
-  action whose library was flagged read-only since the plan, and
-  `ApplyDelete` skips one whose library turned read-only or whose cue
-  rip's tracks changed, each on a private copy of the plan, so the
-  reports (`inbox.Report.Quarantined`, `trash.Report.Skipped`) count
-  them and name neither the file nor why. Wanted: the reports naming
-  each such action with its reason, as `Failures` names the errored ones.
-  Shipped workaround: WaxDeck re-reads the target library's read-only
-  flag for an import that landed nothing, and, for a delete, re-reads
-  the items' files to find which stayed and words the cause from the
-  library's flag.
-- **A kind change's report is lost with a crash, and does not say where a
-  split part came from.** `SetItemKind` writes its `KindReport` when the
-  job finalizes, so a process killed mid-change (SIGKILL, OOM, power)
-  leaves the job crashed with no result while files 1..k already
-  converted, folded and split; and `KindReport.Created` is a flat list,
-  so a part minted by a change that split several books cannot be told
-  from which. Wanted: the report written as each file commits (or
-  recoverable from the job's journal), and `Created` mapping each part to
-  the item it came from. Shipped workaround: a crashed change remaps
-  nothing (folded items keep their listens, play-state stamps, playlist
-  entries and shares on their pids; split parts get no grant), and a
-  multi-book split's parts are credited by album, by the only book split,
-  or, when a non-administrator started it, to that starter.
+  action whose library was flagged read-only since the plan, on a
+  private copy of the plan, so its report (`inbox.Report.Quarantined`)
+  counts them and names neither the file nor why. Wanted: the report
+  naming each such action with its reason, as `Failures` names the
+  errored ones. Shipped workaround: WaxDeck re-reads the target
+  library's read-only flag for an import that landed nothing.
 - **A unit's files are planned one at a time.** `ImportAcquired` plans
   one file against the library as it stands, so a unit (a book's parts,
   an album) is planned twice: once up front, to refuse it whole before
@@ -443,17 +366,6 @@ note.
   the module in use and fails when the two differ, so a bump that adds a
   per-user field cannot pass unnoticed. Delete the table and the test
   when the call lands.
-- **`RefreshRollups` says nothing of what it rewrote.** The repair verb
-  recomputes every rollup, book length and ISBN key, album and release
-  year and playlist position and answers only an error, and the release
-  years it puts back are the key the newest list pages by, written with
-  no delta. A host cannot tell whether a run moved any list's order, so
-  it cannot tell clients holding page cursors to start again only when
-  one did. Wanted: what it rewrote, counted per kind, or item deltas for
-  the release years it moves, as `RefreshSortKeys` emits for the keys it
-  rewrites. Shipped workaround: when a catalog repair whose rollups step
-  ran ends, WaxDeck mints a new catalog sync generation, so every client
-  re-mirrors the catalog once, whether or not anything moved.
 - **Playlists carry no description.** `model.Playlist` has a name and
   no description, so the `comment` a Subsonic client sends with
   `createPlaylist` or `updatePlaylist` has nowhere to go, and no
@@ -471,62 +383,6 @@ note.
   an upload flagged as a fingerprint duplicate of a library file has no
   end-to-end test, since the library file's fingerprint comes from the
   catalog's analysis.
-- **A whole-library scan of a root that is a symlink finds nothing.**
-  The scan walks the root as stored with `filepath.WalkDir`, which does
-  not descend a root that is itself a symlink, and no error says so: a
-  library at `/srv/music -> /mnt/nas/music` scans zero files. A scan
-  with a `SubPath` under that root resolves through the link and works,
-  so WaxDeck's watcher, which scans changed directories by `SubPath`,
-  covers such a root only while eight or fewer directories change at
-  once; past that it runs one whole-library scan, which finds nothing.
-  A library added at a symlink path would start empty, since the
-  create's scan is a whole-library one. Wanted: a scan that follows a
-  symlinked root and keeps the root's own paths for what it finds, so
-  the path an administrator typed could be stored as typed. Shipped
-  workaround: WaxDeck stores the folder a symlinked path names when a
-  library is created, following the links as far as they go when that
-  folder is not there yet (a drive mounted later), so its scans walk a
-  real folder. A root named in the configuration or stored before that,
-  or one whose links could not be followed at create (a loop, a
-  permission error, logged), keeps its path and still scans nothing
-  whole-library.
-- **An archived item does not say why it was archived.** `RemoveRoot`
-  archives each item left with no file, keeping its pid so `AddRoot` of
-  the same path and a scan re-link it, and a permanent delete, a prune
-  or a purge archives the same way. A removal drops the library's trash
-  rows, a purge deletes its own, and a permanent or prune delete writes
-  none, so `RestorableTrash` answers nothing for any of them, and
-  `ItemView` and `RemoveRootReport` hold nothing else that tells them
-  apart. Two WaxDeck readers need the difference: the item lookup's
-  `departed` (`ResolveItems`), which should name a deleted or purged
-  item and never a removed library's, and the sync tombstone
-  (`tombstoneReason`, `RemovedItems`), which tells a device whether a
-  download's bytes are gone for good. Wanted: an archive reason on each
-  archived item (a root removal, which `AddRoot` and a scan undo, or a
-  delete: permanent, prune, purge), readable in batch beside
-  `RestorableTrash`. Shipped workaround: the item lookup answers every
-  archived item as `GET /items/{pid}` does, so a purged or deleted item
-  lingers in a queue until the player reaches it and skips it with a
-  notice, and the sync feed still names every archived item with no
-  trash row `removed`, so removing a library reclaims its downloads on
-  every device although its items come back with the folder.
-- **A change does not say where its item sat.** A `Changes` row names
-  an entity, an op and a sequence. WaxDeck's catalog delta decides
-  whether an account granted some libraries is owed an item's tombstone
-  from a journal of the library each item sat in, read from the item when
-  the journal reaches a change to it. An item moved twice between two of
-  those reads, A to B to C, is placed in C, and the journal never learns
-  of B: an account granted B but not A or C that was handed the item in B
-  meanwhile is sent no tombstone, and keeps the row until it next mirrors.
-  Wanted: the library the item's primary file sits under after the
-  change, on the change row (or a mark on a change that moves an item
-  between libraries), readable with the rows. Shipped workaround: the
-  journal follows each change within milliseconds of it and places the
-  item where it sits then (a file re-homed between libraries writes
-  several change rows in one scan and is one placement); a journal that
-  fell behind is caught up the same way, a batch at a time; an item it
-  cannot place at all (a trash row naming no library the server can
-  place) is tombstoned to every such account.
 - **Synced lyrics come back in the order the writer sent them.**
   `putLyricsTx` stores `Lyrics.Synced` as given and `Lyrics` reads the
   array back unchanged, although `model.Lyrics` documents the lines as
@@ -537,19 +393,6 @@ note.
   WaxDeck sorts stably at each read site, `syncedInTimeOrder` in
   `server/internal/service/reads.go` (the lyrics read, the editor's LRC
   text and the enrichment proposal), and goes when the ask lands.
-- **A trash entry does not say what audio it holds.** `TrashFile`
-  stores the trashed file's essence on the trash row, but
-  `model.TrashEntry` leaves it out, and the row of a trashed carved rip
-  names only one of its tracks. WaxDeck checks a reported sonic vector
-  against the audio its track holds, and a trashed track has no file to
-  check: a track leased under one key, rewritten by a scan, pulled by
-  pid and then trashed would have the rewrite's vector filed under the
-  old key. Wanted: the essence on `TrashEntry`, and so on what
-  `RestorableTrash` answers, for every track the trashed file carried,
-  carved ones included, so a vector reported for a restorably trashed
-  track can be filed when its key's audio is the trashed file's.
-  Shipped workaround: such a vector is refused as `not-found` and its
-  work dropped; a restore queues the track for a full analysis.
 - **Art has no version a URL can carry.** Item views, entity cards and
   facet buckets carry nothing that changes when an entity's picture
   does, so WaxDeck's art URLs name the entity alone and their responses
@@ -657,19 +500,6 @@ note.
   caller must not write: each such edit leaves an info-level
   `tag_write_owed` row for `mbid` on the file, which the diagnostics
   dashboard lists for good.
-- **A catalog job a command line submits cannot be canceled.** A job
-  started through the proxy WaxDeck hosts (`Library.Serve`) runs under
-  WaxBin's own lifetime context (`startJob` runs a job under the
-  context its caller passes), and the facade has no call that stops one
-  job: `jobs.Run` ends a job canceled only when that context is, which
-  for such a job is the server stopping. A long scan or enrich pass a
-  command line started by mistake runs to its end. Wanted:
-  `CancelJob(ctx, pid)`, which cancels the job's context so it ends
-  `canceled` with what it finished kept, as a shutdown leaves it.
-  Shipped workaround: WaxDeck runs each scan, analysis and enrichment
-  it starts itself under a context of its own and cancels those
-  (`POST /jobs/{pid}/cancel`); a command line's job answers `conflict`
-  (`job-not-held`) and runs to its end.
 - **A book part lands in its book only by its file's tags.**
   `AcquiredMeta`'s track and book placement carries a profile, copy and
   duplicate policy, and no album, book or part number, so
@@ -687,6 +517,27 @@ note.
   library takes music, which lands the parts as tracks with no book
   stamp, or discard it and acquire the list again with a transcoded
   format (`mp3`, `opus`, `flac`), whose files take tags.
+- **A part landing at a book's end unfinishes its listeners silently.**
+  `unfinishForArrivalTx` (store/sqlite/fold.go) clears `finished` with
+  no `play_state` row, unlike every place the catalog moves itself
+  (`playStateMovedTx`), and a part at the end shifts no place that would
+  log one. Real use: a multi-part audiobook whose last part downloads
+  after the listener reached the end of the others, which marked it
+  finished; their other devices keep showing it finished. Wanted: the
+  same `play_state` row when the clear changes one. Shipped workaround:
+  none; the holder's next write of the book refreshes their devices.
+- **A repair's book lengths move with no change row.** `RefreshRollups`
+  rewrites each drifted `book.total_duration_ms`
+  (`refreshAllBookDurations`) without logging a change, though a book's
+  item view reads its length from that column; the release years, album
+  years and covers the same call rewrites each log their own update.
+  Real use: an audiobook that lost its last part before its total was
+  cleared keeps its old length, and so wrong progress and time left, on
+  every mirrored device after an admin runs the repair the health check
+  offers. Wanted: an item update row for each book whose total it
+  rewrote. Shipped workaround: a repair that rewrote any book's length
+  sends every client back to a snapshot, a whole re-mirror of the
+  catalog for each device.
 
 ## WaxTap
 

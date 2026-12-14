@@ -278,8 +278,10 @@ components:
           description: >
             Stable machine-readable reason, which says what to do next.
             `not-found`: the track no longer holds the audio the key names
-            (rewritten, replaced, re-cut, trashed or gone), its work is
-            dropped, and the vector is not to be sent again.
+            (rewritten, replaced, re-cut, trashed with nothing left to
+            restore it, or gone), its work is dropped, and the vector is
+            not to be sent again. A track in the trash that a restore
+            would bring back with that audio still holds it.
             `invalid-request`: the vector itself is wrong (a malformed pid
             or key, a length that disagrees with `dims`, or all zeros), and
             the work stays leased and is offered again when its lease

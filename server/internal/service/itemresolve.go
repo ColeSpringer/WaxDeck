@@ -17,14 +17,14 @@ const maxItemLookup = 100
 //
 // A pid the caller cannot be answered for is left out rather than erroring.
 // Departed is the subset gone for everyone: the catalog holds no item under
-// its ULID (a kind change folded it into another), or the one it holds is of
-// a kind the prefix never reaches. An archived item (in the trash, purged
-// from it, deleted permanently, or its library removed) is answered as that
-// read answers it: the catalog does not say which archive a re-added folder
-// undoes, and a client dropping a removed library's items would lose what
-// the re-add brings back. One out of the caller's sight, a grant or a
-// content rule away, is left out unnamed, because each of those can end
-// with the item back, and a client dropping it would turn that into a loss.
+// its ULID (a kind change folded it into another), the one it holds is of a
+// kind the prefix never reaches, or it was purged from the trash, pruned or
+// deleted permanently with nothing left to restore it. An item in the trash
+// or whose library was removed is answered as that read answers it: a
+// restore or a re-added folder brings it back under the same pid. One out of
+// the caller's sight, a grant or a content rule away, is left out unnamed,
+// because each of those can end with the item back, and a client dropping
+// it would turn that into a loss.
 func (l *Reads) ResolveItems(ctx context.Context, uc *UserCtx, apiPIDs []string) ([]ItemSummary, []string, error) {
 	if len(apiPIDs) > maxItemLookup {
 		return nil, nil, errInvalid(fmt.Sprintf("at most %d pids", maxItemLookup))
@@ -58,8 +58,18 @@ func (l *Reads) ResolveItems(ctx context.Context, uc *UserCtx, apiPIDs []string)
 		return nil, nil, err
 	}
 	shown := make(map[model.PID]bool, len(views))
+	var forGood []model.PID
 	for pid, v := range views {
 		shown[pid] = l.Grants.viewVisible(ctx, uc, v) && l.Grants.contentAllows(ctx, uc, verdicts, v)
+		if archivedForGood(v) {
+			forGood = append(forGood, pid)
+		}
+	}
+	var restorable map[model.PID][]model.TrashEntry
+	if len(forGood) > 0 {
+		if restorable, err = l.lib.RestorableTrash(ctx, forGood); err != nil {
+			return nil, nil, classify(err)
+		}
 	}
 
 	out := make([]ItemSummary, 0, len(asks))
@@ -67,7 +77,7 @@ func (l *Reads) ResolveItems(ctx context.Context, uc *UserCtx, apiPIDs []string)
 	named := map[string]bool{}
 	for _, a := range asks {
 		v := views[a.pid]
-		if v == nil || !prefixFitsKind(a.prefix, v.Kind) {
+		if v == nil || !prefixFitsKind(a.prefix, v.Kind) || (archivedForGood(v) && len(restorable[a.pid]) == 0) {
 			if !named[a.api] {
 				named[a.api] = true
 				departed = append(departed, a.api)

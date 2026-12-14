@@ -16,12 +16,11 @@ import (
 )
 
 // The library journal follows the catalog's change log and records which
-// library each item sat in, which a change row does not say: it names an
-// entity, an op and a position. The catalog delta reads it to tell an
-// item a restricted caller may hold from one only ever in libraries
-// outside its grants. The library is read from the item when the journal
-// reaches a change to it, so an item is placed where it sits at each
-// read; a library it passed through between two reads is not recorded.
+// library each item sat in, from each item row's own library. The catalog
+// delta reads it to tell an item a restricted caller may hold from one
+// only ever in libraries outside its grants. The rows say where an item
+// sat since; the journal keeps where it sat at a cursor, which may be a
+// row the log has long pruned.
 
 // Journal markers beside library pids. An episode sits in the podcast
 // library fetched or not (viewVisible's rule), so it is recorded under
@@ -104,11 +103,13 @@ func (l *Library) openLibraryJournal(ctx context.Context, continuous bool, floor
 	return nil
 }
 
-// runLibraryJournal keeps the journal up with the change log, woken by
-// the feed when an item changes and on a slow tick, and alone starts it
-// over when it is stale. A read that fails is tried again after a
-// backoff, nudges ignored, so a walk that keeps failing runs at that
-// pace whatever the clients retrying on it do.
+// runLibraryJournal keeps the journal up with the change log on a slow
+// tick, woken when a reader waits on it or the catalog was replaced, and
+// alone starts it over when it is stale. Each row says where its item
+// sat, so the follower may run behind; the delta reads the journal on to
+// its own page first. A read that fails is tried again after a backoff,
+// nudges ignored, so a walk that keeps failing runs at that pace whatever
+// the clients retrying on it do.
 func (l *Library) runLibraryJournal(ctx context.Context) error {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
@@ -361,16 +362,15 @@ func journalPlaceOf(it *model.ItemView) string {
 	return string(it.LibraryPID)
 }
 
-// journalRows records what one batch of change rows moved: each changed
-// item placed, at the first of its rows the batch holds, in the library
-// it sits in now, where that is not where the journal has it (a file
-// re-homed between libraries writes several rows in one scan, and is one
-// placement); an episode always in the podcast library; the drop of an
-// item whose row the catalog deleted. A replaced catalog's row starts the
-// journal over instead.
+// journalRows records what one batch of change rows moved: each item row
+// that places its item somewhere the journal does not have it, at that
+// row's own position; an episode downloaded in the podcast library; the
+// drop of an item whose row the catalog deleted. A row naming no library
+// (a fileless or archived item) keeps the place it left, and the item is
+// read only where the journal has never placed it. A replaced catalog's
+// row starts the journal over instead.
 func (l *Library) journalRows(ctx context.Context, rows []model.Change) error {
-	first := map[model.PID]int64{}
-	dropped := map[model.PID]int64{}
+	byItem := map[model.PID][]model.Change{}
 	var pids []model.PID
 	j := &l.libJournal
 	through, throughTS := j.through, j.throughTS
@@ -383,24 +383,13 @@ func (l *Library) journalRows(ctx context.Context, rows []model.Change) error {
 		if ch.EntityType != "item" {
 			continue
 		}
-		if _, seen := first[ch.EntityPID]; !seen {
-			first[ch.EntityPID] = ch.Seq
+		if _, seen := byItem[ch.EntityPID]; !seen {
 			pids = append(pids, ch.EntityPID)
 		}
-		if ch.Op == model.OpDelete {
-			dropped[ch.EntityPID] = ch.Seq
-		}
+		byItem[ch.EntityPID] = append(byItem[ch.EntityPID], ch)
 	}
 	var moves []wdb.ItemLibrary
 	if len(pids) > 0 {
-		views, err := l.lib.GetMany(ctx, pids)
-		if err != nil {
-			return classify(err)
-		}
-		byPID := make(map[model.PID]*model.ItemView, len(views))
-		for _, v := range views {
-			byPID[v.PID] = v
-		}
 		keys := make([]string, len(pids))
 		for i, pid := range pids {
 			keys[i] = string(pid)
@@ -409,10 +398,30 @@ func (l *Library) journalRows(ctx context.Context, rows []model.Change) error {
 		if err != nil {
 			return &Error{Kind: KindInternal, Err: err}
 		}
+		podcast, known := l.Grants.podcastLibrary(ctx)
+		if !known {
+			return &Error{Kind: KindInternal, Err: errors.New("service: reading the podcast library")}
+		}
+		var unplaced []model.PID
 		for _, pid := range pids {
-			if row, ok := journalMove(pid, byPID[pid], latest[string(pid)], first[pid], dropped); ok {
-				moves = append(moves, row)
+			if len(latest[string(pid)]) == 0 && !slices.ContainsFunc(byItem[pid], func(ch model.Change) bool {
+				return ch.LibraryPID != "" || ch.Op == model.OpDelete
+			}) {
+				unplaced = append(unplaced, pid)
 			}
+		}
+		views := map[model.PID]*model.ItemView{}
+		if len(unplaced) > 0 {
+			got, err := l.lib.GetMany(ctx, unplaced)
+			if err != nil {
+				return classify(err)
+			}
+			for _, v := range got {
+				views[v.PID] = v
+			}
+		}
+		for _, pid := range pids {
+			moves = append(moves, journalMoves(pid, byItem[pid], latest[string(pid)], views[pid], podcast)...)
 		}
 	}
 	if err := l.db.RecordItemLibraries(ctx, moves, &wdb.LibraryJournalState{
@@ -424,34 +433,49 @@ func (l *Library) journalRows(ctx context.Context, rows []model.Change) error {
 	return nil
 }
 
-// journalMove is the row one item's changes in a batch record, if any,
-// against the libraries the journal has it in now (latest). See
+// journalMoves is the rows one item's change rows in a batch record
+// against the libraries the journal has it in now (latest). v is the
+// item's view, read only when the journal has never placed it and no row
+// names a library: an unfetched episode sits in the podcast library, an
+// archived item where the journal cannot say, anything else nowhere. See
 // journalRows.
-func journalMove(pid model.PID, v *model.ItemView, latest []string, first int64, dropped map[model.PID]int64) (wdb.ItemLibrary, bool) {
+func journalMoves(pid model.PID, rows []model.Change, latest []string, v *model.ItemView, podcast string) []wdb.ItemLibrary {
 	is := func(lib string) bool { return len(latest) == 1 && latest[0] == lib }
-	if v == nil {
-		// Gone: the drop where this batch holds the change deleting it,
-		// and nothing where it does not, which that change's batch does.
-		seq, ok := dropped[pid]
-		if !ok || len(latest) == 0 || is("") {
-			return wdb.ItemLibrary{}, false
+	var out []wdb.ItemLibrary
+	for _, ch := range rows {
+		if ch.Op == model.OpDelete {
+			if len(latest) == 0 || is("") {
+				continue
+			}
+			out = append(out, wdb.ItemLibrary{ItemPID: string(pid), Seq: ch.Seq})
+			latest = []string{""}
+			continue
 		}
-		return wdb.ItemLibrary{ItemPID: string(pid), Seq: seq}, true
-	}
-	lib := journalPlaceOf(v)
-	if lib == "" && len(latest) == 0 {
-		// Never placed and fileless now: in the trash, it was placed by
-		// nothing the journal saw; otherwise it sits in no library.
-		lib = journalNowhere
-		if archived(v) {
-			lib = journalUnsure
+		lib := string(ch.LibraryPID)
+		if lib != "" && lib == podcast {
+			lib = journalPodcast
 		}
+		if lib == "" {
+			if len(latest) > 0 || v == nil {
+				// A fileless item keeps the library it left.
+				continue
+			}
+			switch {
+			case v.Kind == model.KindEpisode:
+				lib = journalPodcast
+			case archived(v):
+				lib = journalUnsure
+			default:
+				lib = journalNowhere
+			}
+		}
+		if is(lib) {
+			continue
+		}
+		out = append(out, wdb.ItemLibrary{ItemPID: string(pid), Seq: ch.Seq, LibraryPID: lib})
+		latest = []string{lib}
 	}
-	if lib == "" || is(lib) {
-		// A fileless item keeps the library it left.
-		return wdb.ItemLibrary{}, false
-	}
-	return wdb.ItemLibrary{ItemPID: string(pid), Seq: first, LibraryPID: lib}, true
+	return out
 }
 
 // viewLibrary is where the journal would place an item from its view, for

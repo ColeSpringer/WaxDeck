@@ -567,6 +567,9 @@ mixin FakeLibrary on FakeRepositoryState implements LibraryApi {
   /// What an applied [deleteLibraryItems] says beside removing files.
   List<String> deleteItemsWarnings = const [];
 
+  /// The folders a [deleteLibraryItems] empties and removes.
+  List<DeleteFolder> deleteItemsFolders = const [];
+
   final List<({List<String> pids, String? mode, bool dryRun})>
   deleteItemsCalls = [];
 
@@ -617,6 +620,7 @@ mixin FakeLibrary on FakeRepositoryState implements LibraryApi {
       applied: !dryRun,
       mode: mode,
       entries: entries,
+      folders: deleteItemsFolders,
       warnings: warnings,
       trashed: mode == 'permanent' ? 0 : went,
       deleted: mode == 'permanent' ? went : 0,

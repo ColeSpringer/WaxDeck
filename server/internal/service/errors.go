@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/colespringer/waxbin/jobs"
 	"github.com/colespringer/waxbin/waxerr"
 )
 
@@ -90,13 +91,12 @@ const (
 )
 
 // classifyMutation is classify for a call that takes a shared
-// file-mutation scope. A conflict there is another job holding the
-// scope, which clears on its own, so it answers catalog-busy rather
-// than the conflict that means the caller has to change something.
+// file-mutation scope. Another job holding the scope clears on its own,
+// so it answers catalog-busy rather than the conflict that means the
+// caller has to change something.
 func classifyMutation(err error) error {
-	out := classify(err)
-	if KindOf(out) != KindConflict {
-		return out
+	if !jobs.IsLeaseHeld(err) {
+		return classify(err)
 	}
 	return &Error{
 		Kind: KindCatalogBusy,

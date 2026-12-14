@@ -3,12 +3,15 @@ package service
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/colespringer/waxbin"
+	"github.com/colespringer/waxbin/jobs"
 	"github.com/colespringer/waxbin/model"
+	"github.com/colespringer/waxbin/waxerr"
 
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
 )
@@ -82,8 +85,9 @@ func TestAScanTellsTheAdministratorWhoStartedIt(t *testing.T) {
 }
 
 // A finished scan's line counts its copies, and says when the walk could
-// not read entries or reach a library's folder: those are not errored
-// files, so the errored count alone would read clean.
+// not read entries, left links unfollowed or could not reach a library's
+// folder: those are not errored files, so the errored count alone would
+// read clean.
 func TestAScanBodySaysWhatItCouldNotRead(t *testing.T) {
 	t.Parallel()
 	clean := Job{Kind: "scan", Scan: &ScanTallyDTO{Created: 3, Updated: 1, Copies: 2, Missing: 1}}
@@ -103,6 +107,10 @@ func TestAScanBodySaysWhatItCouldNotRead(t *testing.T) {
 	if got, want := jobBody(several), "Scan: 2 added, 0 updated, 0 copies, 0 missing, 0 errored, 1 unreadable; the folder of Archive is not reachable"; got != want {
 		t.Errorf("several-library body = %q, want %q", got, want)
 	}
+	linked := Job{Kind: "scan", Scan: &ScanTallyDTO{Created: 1, WalkErrors: 1, Links: 2}}
+	if got, want := jobBody(linked), "Scan: 1 added, 0 updated, 0 copies, 0 missing, 0 errored, 1 unreadable, 2 links not followed"; got != want {
+		t.Errorf("linked body = %q, want %q", got, want)
+	}
 }
 
 // An analysis line says when fingerprints fell back to the pure-Go form,
@@ -121,7 +129,7 @@ func TestAnAnalyzeNoticeCountsFallbacks(t *testing.T) {
 }
 
 // A scan nobody started, the scheduler's or a new library's, tells
-// nobody: it leaves no one to tell.
+// nobody: its origin, kept for its follow-up, names no one.
 func TestAScanNobodyStartedTellsNobody(t *testing.T) {
 	t.Parallel()
 	ctx, svc, a := openEnrichFixture(t, func(*Config) {})
@@ -129,11 +137,15 @@ func TestAScanNobodyStartedTellsNobody(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if origins, err := svc.db.JobOrigins(ctx); err != nil || len(origins) > 0 {
-		t.Fatalf("origins = %+v (%v), want none", origins, err)
+	if origins, err := svc.db.JobOrigins(ctx); err != nil || slices.ContainsFunc(origins, func(o wdb.JobOrigin) bool { return o.UserID != "" }) {
+		t.Fatalf("origins = %+v (%v), want none naming anyone", origins, err)
 	}
 	_, pid, _ := parseAPIPID(job.PID)
 	waitForJob(t, ctx, svc, pid)
+	waitFor(t, func() bool {
+		origins, err := svc.db.JobOrigins(ctx)
+		return err == nil && len(origins) == 0
+	}, "the scan's end should be settled")
 
 	mine, err := svc.RescanFor(ctx, a, false)
 	if err != nil {
@@ -167,8 +179,9 @@ func TestAJobThatEndsBeforeItsStarterIsRecordedStillTellsThem(t *testing.T) {
 	}, "the settled origin should be gone")
 }
 
-// A job that failed says why, and one cut off by the server stopping
-// says that instead of the catalog's words for it.
+// A job that failed says why, one cut off by the server stopping says
+// that instead of the catalog's words for it, and one a cancel through
+// the catalog ended (the command line's) says it was canceled.
 func TestAFailedJobSaysWhy(t *testing.T) {
 	t.Parallel()
 	ctx, svc, a := openEnrichFixture(t, func(*Config) {})
@@ -176,18 +189,21 @@ func TestAFailedJobSaysWhy(t *testing.T) {
 	for _, tc := range []struct {
 		state  model.JobState
 		reason string
+		code   waxerr.Code
+		why    waxerr.Reason
 		body   string
 	}{
-		{model.JobFailed, "the disk went away", "Analysis: the disk went away"},
-		{model.JobFailed, "analyze: canceled: context canceled", "Analysis: the server stopped before it finished"},
-		{model.JobCrashed, "reclaimed: owner not live", "Analysis: the server stopped before it finished"},
-		{model.JobCanceled, "interrupted before it finished", "Analysis: the server stopped before it finished"},
+		{model.JobFailed, "the disk went away", waxerr.CodeIO, "", "Analysis: the disk went away"},
+		{model.JobFailed, "analyze: canceled: context canceled", waxerr.CodeCanceled, "", "Analysis: the server stopped before it finished"},
+		{model.JobCrashed, "reclaimed: owner not live", "", "", "Analysis: the server stopped before it finished"},
+		{model.JobCanceled, "interrupted before it finished", waxerr.CodeCanceled, "", "Analysis: the server stopped before it finished"},
+		{model.JobCanceled, "canceled on request", waxerr.CodeCanceled, jobs.ReasonCancelRequested, "Analysis: it was canceled"},
 	} {
 		pid := model.NewPID()
 		if err := svc.db.InsertJobOrigin(ctx, wdb.JobOrigin{PID: string(pid), UserID: a.ID, CreatedAtNS: 1}); err != nil {
 			t.Fatal(err)
 		}
-		svc.Jobs.settleJobOrigin(ctx, &model.Job{PID: pid, Kind: "analyze", State: tc.state, Error: tc.reason})
+		svc.Jobs.settleJobOrigin(ctx, &model.Job{PID: pid, Kind: "analyze", State: tc.state, Error: tc.reason, ErrorCode: tc.code, ErrorReason: tc.why})
 		want[pid] = tc.body
 	}
 	rows := inboxOf(t, ctx, svc, a, "job-finished", "job-failed")

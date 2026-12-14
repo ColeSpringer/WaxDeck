@@ -458,7 +458,9 @@ func (l *Tools) scan(ctx context.Context, req waxbin.ScanRequest) error {
 			return err
 		}
 	}
-	_, err := l.lib.Scan(ctx, req)
+	defer l.Jobs.inlineCall("scan")()
+	res, err := l.lib.Scan(ctx, req)
+	l.Jobs.keepScanFollowUp(ctx, res)
 	return err
 }
 
@@ -504,16 +506,18 @@ func (l *Tools) writeErr(err error) error {
 // the catalog last recorded progress there. The carry writes the place
 // back at that time rather than now, so a merged or split book keeps
 // its rank on the in-progress shelf instead of jumping to the top.
+// account is the account holding it, told of the carry.
 type toolPosition struct {
 	positionMS int64
 	atNS       int64
+	account    string
 }
 
 // collectToolPositions reads every account's saved position for the
 // given items; zero positions are omitted.
 func (l *Tools) collectToolPositions(ctx context.Context, items []model.PID) map[model.PID]map[model.PID]toolPosition {
 	out := map[model.PID]map[model.PID]toolPosition{}
-	l.forEachCatalogUser(ctx, func(userPID model.PID) {
+	l.forEachCatalogUser(ctx, func(account string, userPID model.PID) {
 		for _, item := range items {
 			st, err := l.lib.Playback().State(ctx, userPID, item)
 			if err != nil || st == nil || st.PositionMS <= 0 {
@@ -524,7 +528,7 @@ func (l *Tools) collectToolPositions(ctx context.Context, items []model.PID) map
 				m = map[model.PID]toolPosition{}
 				out[userPID] = m
 			}
-			m[item] = toolPosition{positionMS: st.PositionMS, atNS: st.LastProgressAt}
+			m[item] = toolPosition{positionMS: st.PositionMS, atNS: st.LastProgressAt, account: account}
 		}
 	})
 	return out
@@ -539,12 +543,12 @@ func (p toolPosition) asOf() *int64 {
 	return &p.atNS
 }
 
-// forEachCatalogUser pages every WaxDeck account and hands the catalog
-// user pid of each to fn.
-func (l *Tools) forEachCatalogUser(ctx context.Context, fn func(model.PID)) {
+// forEachCatalogUser pages every WaxDeck account and hands each, with
+// the catalog user pid it acts as, to fn.
+func (l *Tools) forEachCatalogUser(ctx context.Context, fn func(account string, userPID model.PID)) {
 	err := l.db.EachUser(ctx, func(u *wdb.User) error {
 		if pid := l.Identity.catalogPID(u); pid != "" {
-			fn(model.PID(pid))
+			fn(u.ID, model.PID(pid))
 		}
 		return nil
 	})
@@ -668,10 +672,10 @@ func (l *Tools) applyToolTrash(ctx context.Context, plan *trash.Plan) (int, *Err
 	if len(stayed) == 0 {
 		return rep.Trashed, nil
 	}
-	first, cause := "", ""
+	first, cause, code := "", "", trash.SkipCode("")
 	for _, a := range plan.Actions {
-		if why, ok := stayed[a.FilePID]; ok {
-			first, cause = libraryPath(a), why
+		if left, ok := stayed[a.FilePID]; ok {
+			first, cause, code = libraryPath(a), left.why, left.code
 			break
 		}
 	}
@@ -679,9 +683,9 @@ func (l *Tools) applyToolTrash(ctx context.Context, plan *trash.Plan) (int, *Err
 	switch refusal := storageRefusal(cause); {
 	case refusal != "":
 		kind, cause = KindStorageUnwritable, refusal
-	case cause == "library is read-only":
+	case code == trash.SkipReadOnly:
 		kind = KindReadOnly
-	case strings.HasPrefix(cause, "the cue rip's tracks changed"):
+	case code == trash.SkipRipChanged:
 		kind = KindConflict
 	}
 	return rep.Trashed, &Error{Kind: kind, Err: errToolPermanent, Msg: fmt.Sprintf(

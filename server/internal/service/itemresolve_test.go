@@ -139,11 +139,10 @@ func TestResolveItemsRefusesWhatIsNotAnItemLookup(t *testing.T) {
 }
 
 // What the catalog did to an item decides what the lookup says: one a kind
-// change folded into another is departed, while one in the trash, one
-// purged from it and one deleted permanently are each answered as the
-// item's own read answers them, since the catalog keeps no word on which
-// archive a re-added folder undoes; and to a caller they are out of sight
-// for, they are left out unnamed.
+// change folded into another, one purged from the trash and one deleted
+// permanently are departed, to every caller, since nothing brings them
+// back; one in the trash is answered as the item's own read answers it,
+// and left out unnamed to a caller it is out of sight for.
 func TestResolveItemsAfterAFoldATrashAndAPurge(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc := newCatalogFixtureWith(t, catalogFixtureOptions{extra: func(t *testing.T, dir string) {
@@ -187,17 +186,11 @@ func TestResolveItemsAfterAFoldATrashAndAPurge(t *testing.T) {
 		t.Fatal(err)
 	}
 	book := PrefixBook + "-" + one[strings.IndexByte(one, '-')+1:]
-	if got, want := summaryPIDs(items), []string{book, trashed, purged, deleted}; !slices.Equal(got, want) {
+	if got, want := summaryPIDs(items), []string{book, trashed}; !slices.Equal(got, want) {
 		t.Fatalf("answered %v, want %v", got, want)
 	}
-	if want := []string{two}; !slices.Equal(departed, want) {
+	if want := []string{two, purged, deleted}; !slices.Equal(departed, want) {
 		t.Fatalf("departed = %v, want %v", departed, want)
-	}
-	// The item's own read answers all three as the lookup does.
-	for _, pid := range []string{trashed, purged, deleted} {
-		if _, err := svc.Reads.Item(ctx, uc, pid); err != nil {
-			t.Fatalf("%s reads as %v, want it answered as before", pid, err)
-		}
 	}
 
 	restricted := &UserCtx{
@@ -212,8 +205,8 @@ func TestResolveItemsAfterAFoldATrashAndAPurge(t *testing.T) {
 	if len(items) != 0 {
 		t.Fatalf("out of the grant answered %v, want nothing", summaryPIDs(items))
 	}
-	if want := []string{two}; !slices.Equal(departed, want) {
-		t.Fatalf("out of the grant departed = %v, want %v and the archived ones unnamed", departed, want)
+	if want := []string{two, purged, deleted}; !slices.Equal(departed, want) {
+		t.Fatalf("out of the grant departed = %v, want %v and the trashed one unnamed", departed, want)
 	}
 }
 

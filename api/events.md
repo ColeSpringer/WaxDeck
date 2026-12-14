@@ -235,14 +235,15 @@ visibility-grant changes, a catalog repair, and a cursor past the end of
 the server's history or from a history it has rolled back (a full restore
 of the server) surface the same way through a 410 `sync-reset` on the sync
 endpoints, so a full resync is a first-class client path, exercised
-continuously in tests. A repair that got past its first step rewrote
-values mirrors hold with no change for each, so when it ends every catalog
-cursor from before then answers that 410, and connected clients get a
+continuously in tests. A repair that moved an artist, album or
+release-group sort key or rewrote a book's length changed what mirrors
+hold with no change they receive, so when it ends every catalog cursor
+from before then answers that 410, and connected clients get a
 `catalog` invalidation to pull at once: every client re-mirrors the
-catalog once. A
-snapshot carries no tombstones, so a client that holds downloads asks
-`/sync/catalog/removed` about those it fetched from this server and no
-longer lists, and frees what the server can never put back.
+catalog once. A snapshot carries no tombstones, so a client that holds
+downloads asks `/sync/catalog/removed` about those it fetched from this
+server and no longer lists, and frees what the server can never put
+back.
 
 ## Topics and cursors
 
@@ -306,8 +307,10 @@ silently serving diverged history.
 WaxBin's change log has no user dimension for `play_state`, `bookmark`,
 `play_queue`, and `playlist` rows. The hub filters those entity types out of
 catalog fan-out entirely. Play state and bookmarks are re-emitted user-scoped
-on the server cursor (`play-state` and `bookmarks`; WaxDeck is the sole
-writer, so it knows the acting user at write time); a queue travels no
+on the server cursor (`play-state` and `bookmarks`; WaxDeck knows the
+acting user at write time, and a place the catalog moves itself, as when
+a part joins or leaves a book, goes to every account holding play state
+on the item); a queue travels no
 stream, and a device restores one from the account's playback session
 history. No client ever sees another user's listening activity.
 

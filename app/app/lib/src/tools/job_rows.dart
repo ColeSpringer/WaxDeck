@@ -219,6 +219,10 @@ class JobRow extends ConsumerWidget {
           // unreachable folder is none at all: the counts alone read clean.
           if (n('walkErrors') case final v? when v > 0)
             l10n.toolsCountUnreadable(v),
+          // Links inside a library are not followed; their files are not
+          // cataloged, which the counts alone would not say.
+          if (n('links') case final v? when v > 0)
+            l10n.toolsCountLinksNotFollowed(v),
           if (r['rootUnreachable'] == true) l10n.toolsRootUnreachable,
         ],
         'enrich' => <String>[

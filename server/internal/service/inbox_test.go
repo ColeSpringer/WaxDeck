@@ -1210,7 +1210,7 @@ func TestKeyedEventsFoldWhereTheyAreEmitted(t *testing.T) {
 	}
 
 	b := newBackups(svc.db, testCatalog{}, svc.Audit, svc.Integrations, svc.log, t.TempDir(), nil)
-	b.catalogStamp = func(context.Context) (uint32, error) { return testCatalogStamp, nil }
+	b.catalogStamp = func() (int32, error) { return testCatalogStamp, nil }
 	for range 2 {
 		createAndRun(t, b)
 	}

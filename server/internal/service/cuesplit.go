@@ -562,8 +562,8 @@ func (c *cueSplit) retire(ctx context.Context) error {
 }
 
 // carry copies each account's place in a carved track onto the piece it
-// became, while the rip still carves them. A rip whose tracks are gone
-// leaves nothing to carry.
+// became, while the rip still carves them, and tells the account. A rip
+// whose tracks are gone leaves nothing to carry.
 func (c *cueSplit) carry(ctx context.Context) error {
 	seed, err := c.l.lib.Get(ctx, c.seed)
 	if err != nil {
@@ -589,7 +589,9 @@ func (c *cueSplit) carry(ctx context.Context) error {
 			if pos := byItem[sib]; pos.positionMS > 0 && i < len(c.p.PiecePIDs) && c.p.PiecePIDs[i] != "" {
 				if err := c.l.lib.Playback().Checkpoint(ctx, userPID, model.PID(c.p.PiecePIDs[i]), pos.positionMS, pos.asOf()); err != nil {
 					c.l.log.Warn("carrying cue split position", "user", string(userPID), "err", err)
+					continue
 				}
+				c.l.emitUserEvent(ctx, pos.account, eventPlayState, c.p.PiecePIDs[i])
 			}
 		}
 	}

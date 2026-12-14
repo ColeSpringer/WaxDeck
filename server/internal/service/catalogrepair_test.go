@@ -299,11 +299,9 @@ func TestACatalogRepairRunsOnAReadOnlyServer(t *testing.T) {
 	}
 }
 
-// The release years and sort keys a repair rewrites order the catalog's
-// lists, and the catalog does not say which years it rewrote, so a repair
-// that got past its first step wakes connected clients when it ends, as
-// the feed does for an item's change, and their pull finds their cursors
-// retired. One stopped before it changed anything tells them nothing.
+// A release year a repair puts back reaches clients as its item's change:
+// the feed wakes them, and their cursors still serve. One stopped before
+// it changed anything tells them nothing.
 func TestARepairTellsClientsTheCatalogMoved(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc := newCatalogFixture(t)
@@ -317,6 +315,7 @@ func TestARepairTellsClientsTheCatalogMoved(t *testing.T) {
 		}
 	}
 	woken()
+	before := snapshotSince(t, ctx, svc, uc)
 	execCatalog(t, svc.catalogPath, "UPDATE playable_item SET release_year = 1902 WHERE id = (SELECT MIN(id) FROM playable_item)")
 	if c, err := svc.CatalogConsistency(ctx, uc); err != nil || c.ReleaseYearDrift != 1 {
 		t.Fatalf("the check after a planted year = %+v (%v), want the one item drifted", c, err)
@@ -330,6 +329,9 @@ func TestARepairTellsClientsTheCatalogMoved(t *testing.T) {
 	}
 	if !woken() {
 		t.Error("a repair that rewrote a release year did not wake the clients")
+	}
+	if retired(t, ctx, svc, uc, before) {
+		t.Error("a repair that moved no key retired the cursors")
 	}
 
 	svc.catalogRepairHook = func(step string) error {

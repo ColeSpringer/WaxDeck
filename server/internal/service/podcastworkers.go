@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/colespringer/waxbin/jobs"
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/podcast"
 	"github.com/colespringer/waxbin/source"
@@ -765,7 +766,7 @@ func (l *Podcasts) sweepShowRetention(ctx context.Context, showPID model.PID) er
 
 	res, err := l.lib.Podcasts().ApplyRetention(ctx, showPID)
 	if err != nil {
-		if KindOf(err) == KindConflict {
+		if jobs.IsLeaseHeld(err) {
 			// Another holder of the podcast filesystem lease. Same
 			// deferral as in-use above: try the show again next cycle.
 			l.log.Debug("retention deferred by a busy podcast lease", "show", string(showPID))

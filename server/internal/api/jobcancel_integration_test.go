@@ -119,10 +119,10 @@ func TestATimelineMeasurementRunsToItsEnd(t *testing.T) {
 	wantStatus(t, reqAs(t, h, "POST", "/api/v1/jobs/"+job.Pid+"/cancel", tokens[0], nil), 404, "another account's cancel")
 }
 
-// A pass the command line submitted runs under the catalog's own context,
-// out of this server's reach: its cancel is refused naming why, and the
-// pass runs on.
-func TestACancelOfAPassTheServerDoesNotHoldIsRefused(t *testing.T) {
+// A pass the command line submitted through the catalog's socket cancels
+// as one the server started does: it reads cancelable, its cancel answers
+// it winding down, and it ends canceled.
+func TestACancelOfAPassTheCommandLineSubmittedEndsIt(t *testing.T) {
 	t.Parallel()
 	p := newHeldLyrics()
 	var dataDir string
@@ -137,14 +137,24 @@ func TestACancelOfAPassTheServerDoesNotHoldIsRefused(t *testing.T) {
 	}
 	<-p.asked
 	jobPath := "/api/v1/jobs/" + service.PrefixJob + "-" + string(pid)
-	if j := decodeStatus[Job](t, get(t, h.ts, jobPath, h.token), 200, "the pass"); j.State != "running" || j.Cancelable {
-		t.Fatalf("the command line's pass = %+v, want running and not cancelable", j)
+	if j := decodeStatus[Job](t, get(t, h.ts, jobPath, h.token), 200, "the pass"); j.State != "running" || !j.Cancelable {
+		t.Fatalf("the command line's pass = %+v, want running and cancelable", j)
 	}
-	refused := decodeStatus[Error](t, reqAs(t, h, "POST", jobPath+"/cancel", h.token, nil), 409, "its cancel")
-	if refused.Code != "conflict" || refused.Params == nil || (*refused.Params)["reason"] != "job-not-held" {
-		t.Errorf("the refusal = %+v, want a conflict naming job-not-held", refused)
+	asked := decodeStatus[Job](t, reqAs(t, h, "POST", jobPath+"/cancel", h.token, nil), 200, "its cancel")
+	if asked.State != "running" || !asked.CancelRequested || asked.Cancelable {
+		t.Fatalf("the cancel's answer = %+v, want running with the cancel asked for", asked)
 	}
-	if j := decodeStatus[Job](t, get(t, h.ts, jobPath, h.token), 200, "the pass"); j.State != "running" {
-		t.Errorf("after the refused cancel the pass = %+v, want it running on", j)
+	<-p.ended
+	p.letGo()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		j := decodeStatus[Job](t, get(t, h.ts, jobPath, h.token), 200, "the pass")
+		if j.State == "canceled" {
+			break
+		}
+		if j.State != "running" || time.Now().After(deadline) {
+			t.Fatalf("the pass = %+v, want it to end canceled", j)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }

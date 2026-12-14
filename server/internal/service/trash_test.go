@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -270,7 +271,8 @@ func coverInTrash(t *testing.T, root string) bool {
 
 // Deleting a managed folder's last track prunes the folder and counts
 // it. Its cover is the folder's, not a sidecar of the track: trashed in
-// a trash delete, gone in a permanent one.
+// a trash delete, gone in a permanent one. The plan names the folder and
+// its cover before anything moves, and the result what went.
 func TestADeleteOfAFoldersLastTrackPrunesTheFolder(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"trash", "permanent"} {
@@ -286,12 +288,19 @@ func TestADeleteOfAFoldersLastTrackPrunesTheFolder(t *testing.T) {
 		if got := sidecarsAcross(plan); len(got) != 0 {
 			t.Errorf("%s plan sidecars = %q, want none: the cover belongs to the folder", mode, got)
 		}
+		want := []DeleteFolderDTO{{Path: "Words", Companions: []string{"cover.jpg"}}}
+		if !reflect.DeepEqual(plan.Folders, want) {
+			t.Errorf("%s plan folders = %+v, want the folder with its cover", mode, plan.Folders)
+		}
 		res, err := svc.Tools.DeleteItems(ctx, admin, []string{pid}, mode, false)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if res.DirsPruned != 1 {
 			t.Errorf("%s delete pruned %d folders, want the one it emptied", mode, res.DirsPruned)
+		}
+		if !reflect.DeepEqual(res.Folders, want) {
+			t.Errorf("%s delete folders = %+v, want the folder with its cover", mode, res.Folders)
 		}
 		if got := sidecarsAcross(res); len(got) != 0 {
 			t.Errorf("%s delete sidecars = %q, want none: the cover belongs to the folder", mode, got)
@@ -322,8 +331,13 @@ func TestADeleteInAnInPlaceLibraryKeepsTheFolder(t *testing.T) {
 	if _, err := svc.lib.Scan(ctx, waxbin.ScanRequest{}); err != nil {
 		t.Fatal(err)
 	}
-	res, err := svc.Tools.DeleteItems(ctx, admin, []string{itemPIDByTitle(t, ctx, svc, admin, "Words Song")}, "trash", false)
-	if err != nil || res.Trashed != 1 || res.DirsPruned != 0 {
+	pid := itemPIDByTitle(t, ctx, svc, admin, "Words Song")
+	plan, err := svc.Tools.DeleteItems(ctx, admin, []string{pid}, "trash", true)
+	if err != nil || len(plan.Folders) != 0 {
+		t.Fatalf("plan = %+v (%v), want no folder named", plan, err)
+	}
+	res, err := svc.Tools.DeleteItems(ctx, admin, []string{pid}, "trash", false)
+	if err != nil || res.Trashed != 1 || res.DirsPruned != 0 || len(res.Folders) != 0 {
 		t.Fatalf("delete = %+v (%v), want the track trashed and no folder pruned", res, err)
 	}
 	trashFileStillThere(t, filepath.Join(folder, "cover.jpg"), "the in-place folder's cover")

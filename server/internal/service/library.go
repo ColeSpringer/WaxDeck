@@ -281,7 +281,7 @@ type Library struct {
 	feed      syncFeed
 	serverGen string
 	// libJournal records which library each item sat in, followed off the
-	// change log; journalWake is the feed's lossy nudge when an item moves.
+	// change log; journalWake is the lossy nudge to its follower.
 	libJournal  libraryJournal
 	journalWake chan struct{}
 	// catalogWake is the lossy wakeup hint the event hub fans out as
@@ -588,9 +588,7 @@ func Open(ctx context.Context, cfg Config, store *wdb.DB, group *supervise.Group
 
 	if cfg.ScanOnStart {
 		group.GoOnce(ctx, "startup-scan", func(ctx context.Context) error {
-			pid, err := l.Jobs.startCancelable(ctx, wdb.JobOrigin{}, func(ctx context.Context) (model.PID, error) {
-				return l.lib.StartScan(ctx, waxbin.ScanRequest{})
-			})
+			pid, err := l.Jobs.startScan(ctx, wdb.JobOrigin{}, false, waxbin.ScanRequest{})
 			if err != nil {
 				return err
 			}
@@ -661,9 +659,7 @@ func (l *Library) startScan(ctx context.Context, userID string, force bool) (Job
 			return Job{}, err
 		}
 	}
-	pid, err := l.Jobs.startCancelable(l.procCtx, wdb.JobOrigin{UserID: userID}, func(ctx context.Context) (model.PID, error) {
-		return l.lib.StartScan(ctx, waxbin.ScanRequest{Force: force})
-	})
+	pid, err := l.Jobs.startScan(l.procCtx, wdb.JobOrigin{UserID: userID}, false, waxbin.ScanRequest{Force: force})
 	if err != nil {
 		return Job{}, classify(err)
 	}

@@ -1443,6 +1443,26 @@ Map<String, Object?> encodeCustomTag(CustomTag value) => {
   'values': value.values,
 };
 
+DeleteFolder decodeDeleteFolder(Map<String, Object?> json, WireContext ctx) {
+  const type = 'DeleteFolder';
+  return DeleteFolder(
+    path: readRequired(json, 'path', type, wireString),
+    companions:
+        readOptional(
+          json,
+          'companions',
+          type,
+          (v, at) => wireList(v, at, wireString),
+        ) ??
+        const [],
+  );
+}
+
+Map<String, Object?> encodeDeleteFolder(DeleteFolder value) => {
+  'path': value.path,
+  'companions': value.companions,
+};
+
 DeleteItemFilesRequest decodeDeleteItemFilesRequest(
   Map<String, Object?> json,
   WireContext ctx,
@@ -1516,6 +1536,18 @@ DeleteItemsResult decodeDeleteItemsResult(
     trashed: readOptional(json, 'trashed', type, wireInt) ?? 0,
     deleted: readOptional(json, 'deleted', type, wireInt) ?? 0,
     failed: readOptional(json, 'failed', type, wireInt) ?? 0,
+    folders:
+        readOptional(
+          json,
+          'folders',
+          type,
+          (v, at) => wireList(
+            v,
+            at,
+            (e, at) => decodeDeleteFolder(wireObject(e, at), ctx),
+          ),
+        ) ??
+        const [],
     dirsPruned: readOptional(json, 'dirsPruned', type, wireInt) ?? 0,
     reclaimedBytes: readOptional(json, 'reclaimedBytes', type, wireInt) ?? 0,
   );
@@ -1529,6 +1561,7 @@ Map<String, Object?> encodeDeleteItemsResult(DeleteItemsResult value) => {
   'trashed': value.trashed,
   'deleted': value.deleted,
   'failed': value.failed,
+  'folders': [for (final e in value.folders) encodeDeleteFolder(e)],
   'dirsPruned': value.dirsPruned,
   'reclaimedBytes': value.reclaimedBytes,
 };

@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/colespringer/waxbin/jobs"
 	"github.com/colespringer/waxbin/model"
+	"github.com/colespringer/waxbin/waxerr"
 )
 
 // jobNames words a job kind, as its finished and failed titles.
@@ -78,6 +80,12 @@ func jobBody(j Job) string {
 			subject, r.Created, r.Updated, r.Copies, r.Missing, r.Errored)
 		if r.WalkErrors > 0 {
 			body += fmt.Sprintf(", %d unreadable", r.WalkErrors)
+		}
+		switch {
+		case r.Links == 1:
+			body += ", 1 link not followed"
+		case r.Links > 1:
+			body += fmt.Sprintf(", %d links not followed", r.Links)
 		}
 		if r.RootUnreachable {
 			body += "; " + unreachableFolders(r)
@@ -167,12 +175,15 @@ func (l *Jobs) notifyJobEnd(ctx context.Context, userID string, j Job) {
 		jobSubjectOf(j)+": "+jobFailure(j), j.PID, []string{userID})
 }
 
-// jobFailure says why a job did not finish. A server that stopped under
-// it is said plainly: the catalog records that as a crashed or canceled
-// job, or a failure wrapping a context's "context canceled".
+// jobFailure says why a job did not finish. A cancel through the catalog
+// (the command line's) says so; a server that stopped under it is said
+// plainly: the catalog records that as a crashed or canceled job.
 func jobFailure(j Job) string {
+	if j.ErrorReason == string(jobs.ReasonCancelRequested) {
+		return "it was canceled"
+	}
 	if s := model.JobState(j.State); s == model.JobCrashed || s == model.JobCanceled ||
-		strings.Contains(j.Error, context.Canceled.Error()) {
+		j.ErrorCode == string(waxerr.CodeCanceled) {
 		return "the server stopped before it finished"
 	}
 	return cmp.Or(j.Error, "no reason was recorded")

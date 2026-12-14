@@ -40,11 +40,12 @@ class CatalogSyncEntry {
   final String pid;
 
   /// Why a `delete` arrived, absent on every other operation. `removed` means
-  /// the server cannot put it back: the audio was deleted outright rather than
-  /// to the trash, or the catalog dropped the row. `hidden` means it left this
-  /// caller's view and is recoverable: deleted to the trash with its undo
-  /// journal, a file re-homed under a library they are not granted, or an item
-  /// their content settings now deny.
+  /// the server cannot put it back: the audio was deleted outright or pruned,
+  /// or purged from the trash, with nothing left to restore it, or the catalog
+  /// dropped the row. `hidden` means it left this caller's view and is
+  /// recoverable: deleted to the trash with its undo journal, its library
+  /// removed (adding the folder back brings it back), a file re-homed under a
+  /// library they are not granted, or an item their content settings now deny.
   ///
   /// Unsubscribing from a show sends no tombstone at all. It bumps the caller's
   /// grant epoch, which retires their cursors and forces a clean re-mirror, so

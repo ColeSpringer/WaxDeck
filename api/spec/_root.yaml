@@ -218,9 +218,8 @@ info:
       its own; and a cancel of a running catalog job this server cannot
       stop carries `reason: job-runs-to-end` (a job that always runs to
       its end: one of a kind that does, or a library's rescan after its
-      media changed) or `reason: job-not-held` (a job this server
-      process holds no way to stop: one the command line submitted, or
-      one run inside a request or another task). Under `source-refused`,
+      media changed) or `reason: job-not-held` (a scan or enrichment
+      run inside a request or another task). Under `source-refused`,
       `reason` says why, one of
       `playlist-unavailable` (private or deleted), `playlist-empty`,
       `video-private` (sign-in required), `video-unavailable` (removed),

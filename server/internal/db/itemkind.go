@@ -12,14 +12,12 @@ import (
 // KindMoves is what a kind change asks of WaxDeck's own rows: Absorbed
 // maps each bare item pid folded away to the bare pid of the item that
 // took it in, Kinds gives each item that changed kind, or took others
-// in, the media type it has now (music or audiobook), Created maps
-// each part a book split minted to the item it was split from, and
-// Grants each minted part to the account granted it directly.
+// in, the media type it has now (music or audiobook), and Created maps
+// each part a book split minted to the item it was split from.
 type KindMoves struct {
 	Absorbed map[string]string
 	Kinds    map[string]string
 	Created  map[string]string
-	Grants   map[string]string
 }
 
 // remapTables are the map tables a remap fills. They live and die inside
@@ -79,7 +77,7 @@ const (
 // than widened into the whole book. A folded-away item's tool tasks,
 // audit entries and bookmarks stay where they were: what was done to it,
 // and a place inside it, mean nothing on the item that took it in. A
-// split's new parts are granted to whoever could edit the book they came
+// split's new parts are granted to whoever could edit the item they came
 // from. An upload's own grant never moves: folding an uploader's item
 // into someone else's must not hand them that one. Run twice it finds
 // nothing left to move.
@@ -189,13 +187,6 @@ func (d *DB) RemapItems(ctx context.Context, m KindMoves) error {
 		return err
 	}
 	now := time.Now().UnixNano()
-	// An account deleted since the change has nothing to be granted.
-	for part, user := range m.Grants {
-		if err := exec("grants", `INSERT OR IGNORE INTO item_grants (user_id, item_pid, created_at_ns)
-			SELECT id, upper(?), ? FROM users WHERE id = ?`, part, now, user); err != nil {
-			return err
-		}
-	}
 	for part, from := range m.Created {
 		if err := exec("grants", `INSERT OR IGNORE INTO item_grants (user_id, item_pid, created_at_ns)
 			SELECT user_id, upper(?), ? FROM uploads WHERE item_pid = upper(?)

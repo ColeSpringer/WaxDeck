@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/colespringer/waxbin/model"
+	"github.com/colespringer/waxbin/trash"
 )
 
 // A delete the request's own cancellation reaches mid-run still finishes
@@ -64,6 +66,33 @@ func TestADeleteSkippedWholeAsItRanIsRefused(t *testing.T) {
 	}
 }
 
+// A permanent delete whose file left the disk before the catalog's write
+// failed (a full data volume, a database busy past its timeout) changed
+// something, so it answers what happened rather than a refusal.
+func TestAPermanentDeleteWhoseCatalogWriteFailedSaysTheFileWent(t *testing.T) {
+	t.Parallel()
+	ctx, svc, admin, _, tracks := newTrashFixture(t, "Doomed")
+	tr := tracks["Doomed"]
+	execCatalog(t, svc.catalogPath, `CREATE TRIGGER refuse_detach BEFORE DELETE ON file
+		BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+	res, err := svc.Tools.DeleteItems(ctx, admin, []string{tr.pid}, "permanent", false)
+	if err != nil {
+		t.Fatalf("a delete whose file left the disk = %v, want its result", err)
+	}
+	if res.Failed != 1 || len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "was deleted, but the catalog still lists it") {
+		t.Errorf("result = %+v, want the one file said deleted though the catalog still lists it", res)
+	}
+	if _, err := os.Stat(tr.path); !os.IsNotExist(err) {
+		t.Fatalf("the file is still in place: %v", err)
+	}
+	if got := auditDetails(t, ctx, svc, "items.delete.refused"); len(got) != 0 {
+		t.Errorf("items.delete.refused audits = %v, want none", got)
+	}
+	if got := auditDetails(t, ctx, svc, "items.delete"); len(got) != 1 {
+		t.Errorf("items.delete audits = %v, want the delete recorded", got)
+	}
+}
+
 // A resolve whose every move failed for a reason other than a refused
 // write is recorded as refused, as the same failure through a delete is.
 func TestAnUpgradeThatMovedNothingIsAuditedAsRefused(t *testing.T) {
@@ -93,25 +122,73 @@ func TestATrashedFileOfAGoneLibraryIsNamedByItsFile(t *testing.T) {
 	}
 }
 
-// A permanent delete that removed a file the catalog then failed to let
-// go of says so: the file is gone, though the delete counted it failed.
-func TestAPermanentDeleteSaysWhenAFileWentButStaysListed(t *testing.T) {
+// A failed delete says where it left the file: in place, gone from the
+// disk though the catalog still lists it (a permanent delete whose
+// catalog write failed), or in the trash with no record yet (a trash
+// move whose catalog write and move back both failed).
+func TestAFailedDeleteSaysWhereItLeftTheFile(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	here := filepath.Join(dir, "here.flac")
-	if err := os.WriteFile(here, []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
+	root := filepath.Join(string(filepath.Separator), "srv", "music")
+	a := trash.Action{Src: filepath.Join(root, "Album", "song.flac"), Root: root}
+	failed := func(disk trash.DiskState, trashPath string) stayedFile {
+		return stayedFile{why: "database is locked", failure: trash.Failure{Src: a.Src, Disk: disk, TrashPath: trashPath}}
 	}
-	gone := filepath.Join(dir, "gone.flac")
-	if got := stayedWarning(model.DeletePermanent, here, "database is locked"); got != "here.flac stayed: database is locked" {
-		t.Errorf("a file still on disk = %q", got)
+	if got := stayedWarning(a, failed(trash.DiskInPlace, "")); got != "song.flac stayed: database is locked" {
+		t.Errorf("a file in place = %q", got)
 	}
-	if got := stayedWarning(model.DeletePermanent, gone, "database is locked"); !strings.Contains(got, "gone.flac was deleted") ||
-		!strings.Contains(got, "still lists it") {
-		t.Errorf("a permanent delete's removed file = %q, want it said gone and still listed", got)
+	if got := stayedWarning(a, failed(trash.DiskRemoved, "")); got != "song.flac was deleted, but the catalog still lists it: database is locked" {
+		t.Errorf("a removed file = %q", got)
 	}
-	if got := stayedWarning(model.DeleteTrash, gone, "permission denied"); got != "gone.flac stayed: permission denied" {
-		t.Errorf("a trash move = %q", got)
+	stranded := filepath.Join(root, model.TrashDirName, "01JZX5N8QW3F4V9T2B7KDENTRY0", "song.flac")
+	got := stayedWarning(a, failed(trash.DiskStranded, stranded))
+	if !strings.Contains(got, "song.flac went to the trash") || !strings.Contains(got, model.TrashDirName+"/01JZX5N8QW3F4V9T2B7KDENTRY0/song.flac") ||
+		strings.Contains(got, root) {
+		t.Errorf("a stranded file = %q, want it said in the trash, by its place in the library", got)
+	}
+	if got := stayedWarning(a, stayedFile{why: "library is read-only", code: trash.SkipReadOnly}); got != "song.flac stayed: library is read-only" {
+		t.Errorf("a skipped file = %q", got)
+	}
+}
+
+// A failed file's audit record says where the delete left it, as its
+// warning does: a permanent delete's file gone from the disk is not one
+// that stayed.
+func TestAFailedFileIsAuditedWithWhereItLeftIt(t *testing.T) {
+	t.Parallel()
+	const file, item = model.PID("01JZX5N8QW3F4V9T2B7KDFILEA0"), model.PID("01JZX5N8QW3F4V9T2B7KDITEMA0")
+	a := trash.Action{ItemPID: item, FilePID: file, Src: "/srv/music/Album/song.flac", Root: "/srv/music"}
+	plan := &trash.Plan{Mode: model.DeletePermanent, Actions: []trash.Action{a}}
+	f := trash.Failure{FilePID: file, Src: a.Src, Disk: trash.DiskRemoved, Err: "database is locked"}
+	rep := &trash.Report{Errored: 1, Failures: []trash.Failure{f}}
+	stayed := map[model.PID]stayedFile{file: {why: "database is locked", failure: f}}
+	d := newDeletion(nil)
+	d.apiPIDs[item] = "tr-1"
+	want := map[string]string{"pid": "tr-1", "file": "song.flac", "reason": "database is locked", "disk": "removed"}
+	got, _ := d.auditDetail(map[string]any{}, plan, rep, stayed)["failures"].([]map[string]string)
+	if len(got) != 1 || !maps.Equal(got[0], want) {
+		t.Errorf("delete audit failures = %v, want %v", got, want)
+	}
+	run := upgradeRun{plan: plan, rep: rep, stayed: stayed}
+	got, _ = run.record(map[string]any{}, func(model.PID) string { return "tr-1" })["failures"].([]map[string]string)
+	if len(got) != 1 || !maps.Equal(got[0], want) {
+		t.Errorf("upgrade audit failures = %v, want %v", got, want)
+	}
+}
+
+// An upgrade whose file a failed catalog write left in the trash says
+// so, rather than that the file could not be moved.
+func TestAnUpgradeSaysWhereAFailedWriteLeftItsFile(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join(string(filepath.Separator), "srv", "music")
+	a := trash.Action{Src: filepath.Join(root, "Album", "song.mp3"), Root: root}
+	stranded := stayedFile{why: "database is locked", failure: trash.Failure{Src: a.Src, Disk: trash.DiskStranded,
+		TrashPath: filepath.Join(root, model.TrashDirName, "01JZX5N8QW3F4V9T2B7KDENTRY0", "song.mp3")}}
+	if got := upgradeLeftError(1, a, stranded).Msg; !strings.Contains(got, "song.mp3 went to the trash") || strings.Contains(got, "could not be moved") {
+		t.Errorf("a stranded file = %q, want it said in the trash", got)
+	}
+	inPlace := stayedFile{why: "permission denied", failure: trash.Failure{Src: a.Src, Disk: trash.DiskInPlace}}
+	if got := upgradeLeftError(1, a, inPlace).Msg; got != "1 of the files could not be moved to the trash: permission denied" {
+		t.Errorf("a file in place = %q", got)
 	}
 }
 

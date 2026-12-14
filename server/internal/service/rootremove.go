@@ -250,9 +250,7 @@ func (l *Roots) removedLibraryName(ctx context.Context, apiLib string) string {
 // scan takes back. A catalog busy with another job leaves them to the
 // library's next scan.
 func (l *Roots) rescanKeptLibrary(lib model.PID) {
-	if _, err := l.Jobs.startCancelable(l.procCtx, wdb.JobOrigin{}, func(ctx context.Context) (model.PID, error) {
-		return l.lib.StartScan(ctx, waxbin.ScanRequest{LibraryPID: lib})
-	}); err != nil {
+	if _, err := l.Jobs.startScan(l.procCtx, wdb.JobOrigin{}, false, waxbin.ScanRequest{LibraryPID: lib}); err != nil {
 		l.log.Warn("scanning a library a removal left; its next scan takes back what the removal let go of",
 			"library", apiPID(PrefixLibrary, lib), "err", err)
 	}

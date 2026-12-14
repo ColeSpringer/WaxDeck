@@ -74,7 +74,7 @@ func TestScanTallyAddsUp(t *testing.T) {
 		if seen := count(t, r, "filesSeen"); seen != audio+count(t, r, "skipped") {
 			t.Errorf("%s: files seen %d, want audio %d and skipped %d: %v", label, seen, audio, count(t, r, "skipped"), r)
 		}
-		for _, key := range []string{"relinked", "reread", "missing", "promoted", "dropped", "walkErrors"} {
+		for _, key := range []string{"relinked", "reread", "missing", "promoted", "dropped", "walkErrors", "links"} {
 			count(t, r, key)
 		}
 		if r["rootUnreachable"] != false || r["subPathGone"] != false {

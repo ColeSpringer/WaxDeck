@@ -319,6 +319,16 @@
       }
     }
   },
+  "toolsCountLinksNotFollowed": "links not followed {count}",
+  "@toolsCountLinksNotFollowed": {
+    "description": "Counter in a finished scan's result: symbolic links inside a library folder that the scan met and did not follow, so the files they point to are not in the catalog. Shown only when there were any. Lower case: it sits in a comma-separated run of counters.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
   "toolsCountLyrics": "lyrics {count}",
   "@toolsCountLyrics": {
     "description": "Counter in a finished enrichment's result: tracks some source answered lyrics for. Lower case: it sits in a comma-separated run of counters.",
@@ -958,10 +968,6 @@
   "toolsWaitOther": "Something passing got in the way.",
   "@toolsWaitOther": {
     "description": "Why a waiting task waits, when the cause has no sentence of its own; the server's words follow."
-  },
-  "toolsWaitPartMissing": "A book file is missing; if it stays gone, this undoes its moves and stops.",
-  "@toolsWaitPartMissing": {
-    "description": "Why a book merge or split waits: one of the book's files is missing from where the catalog has it."
   },
   "toolsWaitPutBackBlocked": "A file cannot leave the trash: free its place or fix its folder.",
   "@toolsWaitPutBackBlocked": {

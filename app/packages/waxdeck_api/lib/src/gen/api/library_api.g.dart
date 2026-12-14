@@ -142,13 +142,14 @@ abstract interface class LibraryApi {
   ///
   /// PIDs that cannot be answered for are omitted rather than erroring. Of the
   /// omissions, `departed` names the ones gone for everyone: no item answers to
-  /// the PID any more (a kind change folded it into another) or ever did. An
-  /// archived item (in the trash, purged from it, deleted permanently, or its
-  /// library removed) is answered as `GET /items/{pid}` answers it, since
-  /// adding a removed library's folder again brings its items back under the
-  /// same PIDs. One merely out of the caller's sight (a library grant, a
-  /// content setting) stays an unnamed omission, because it can come back. A
-  /// client holding a list may drop exactly the departed PIDs.
+  /// the PID any more (a kind change folded it into another) or ever did, or
+  /// its item was purged from the trash, deleted permanently or pruned, with
+  /// nothing left to restore it. An item in the trash or whose library was
+  /// removed is answered as `GET /items/{pid}` answers it, since a restore or
+  /// adding the library's folder again brings it back under the same PID. One
+  /// merely out of the caller's sight (a library grant, a content setting)
+  /// stays an unnamed omission, because it can come back. A client holding a
+  /// list may drop exactly the departed PIDs.
   ///
   /// At most 100 PIDs per request (`invalid-request` past that); a longer list
   /// is read in pieces.
@@ -236,26 +237,29 @@ abstract interface class LibraryApi {
   /// Deletes items' files, to the catalog trash by default (reversible from the
   /// trash surface) or permanently (`mode` `permanent`, administrators only).
   /// `dryRun` answers the plan (which files and the sidecars that go with them,
-  /// how many bytes) without deleting, and the response reports the same
-  /// entries when it applies. Deleting needs the `delete` permission or the
-  /// admin role, and every pid must be visible to the caller (`not-found`
-  /// otherwise). Items keep their catalog identity: an item that loses its last
-  /// file is archived, not erased, and play history survives. An item's copies
-  /// (getItemFiles) go with it, except one in a read-only library or a library
-  /// the caller cannot see, which stays and keeps the item (`itemSurvives`). A
-  /// read-only library holding the item's own file answers `read-only`. Podcast
-  /// episodes are not deletable here, and one anywhere in `pids` refuses the
-  /// whole call (`invalid-request`): the podcast download tree owns its own
-  /// files, and removing an episode's download is its own endpoint, keeping the
-  /// episode re-fetchable rather than journalling a restore. The tracks a cue
-  /// sheet carves out of one file go together: naming some but not all is
+  /// the folders the deletion empties and removes, how many bytes) without
+  /// deleting, and the response reports the same entries when it applies.
+  /// Deleting needs the `delete` permission or the admin role, and every pid
+  /// must be visible to the caller (`not-found` otherwise). Items keep their
+  /// catalog identity: an item that loses its last file is archived, not
+  /// erased, and play history survives. An item's copies (getItemFiles) go with
+  /// it, except one in a read-only library or a library the caller cannot see,
+  /// which stays and keeps the item (`itemSurvives`). A read-only library
+  /// holding the item's own file answers `read-only`. Podcast episodes are not
+  /// deletable here, and one anywhere in `pids` refuses the whole call
+  /// (`invalid-request`): the podcast download tree owns its own files, and
+  /// removing an episode's download is its own endpoint, keeping the episode
+  /// re-fetchable rather than journalling a restore. The tracks a cue sheet
+  /// carves out of one file go together: naming some but not all is
   /// `invalid-request` with `params.reason` `cue-rip`. A file the filesystem
-  /// will not move stays where it is and is never reported gone. When no file
-  /// went, the call answers `storage-unwritable` for a folder that refused the
-  /// move (its permissions, or a read-only mount) and `internal` for any other
-  /// failure, and nothing changed. When some went, it answers what did:
-  /// `entries` count the files that went, each entry's `failed` and `error` say
-  /// what stayed of its item and why, and the result totals both.
+  /// will not move stays where it is and is never reported gone; a warning says
+  /// where a failed delete left a file it had already moved or removed. When
+  /// every file stayed where it was, the call answers `storage-unwritable` for
+  /// a folder that refused the move (its permissions, or a read-only mount) and
+  /// `internal` for any other failure, and nothing changed. Otherwise it
+  /// answers what happened: `entries` count the files that went, each entry's
+  /// `failed` and `error` say what of its item failed and why, and the result
+  /// totals both.
   Future<DeleteItemsResult> deleteLibraryItems({
     required List<String> pids,
     String? mode,

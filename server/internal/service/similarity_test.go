@@ -337,8 +337,8 @@ func TestAWorkerThatCannotReadAWindowIsNotHandedOne(t *testing.T) {
 	}
 }
 
-// Trashing a rip trashes one file, which the journal logs against one of
-// its tracks: every sibling's vector stays for the restore. The delete
+// Trashing a rip trashes one file, whose entry lists every track it
+// carried: every sibling's vector stays for the restore. The delete
 // names both tracks, since a rip goes whole or not at all.
 func TestTrashingACarvedRipKeepsEverySiblingsVector(t *testing.T) {
 	t.Parallel()

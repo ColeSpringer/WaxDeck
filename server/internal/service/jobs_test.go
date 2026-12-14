@@ -434,7 +434,7 @@ func TestReadResultCarriesTheScanPartition(t *testing.T) {
 	total := scan.Result{
 		FilesSeen: 12, AudioFiles: 10, ItemsCreated: 2, ItemsUpdated: 1, SidecarsUpdated: 1,
 		Copies: 2, Unchanged: 3, Errored: 1, Relinked: 1, Reread: 4, Missing: 1,
-		Promoted: 1, Dropped: 2, Skipped: 2, WalkErrors: 1, RootUnreachable: true,
+		Promoted: 1, Dropped: 2, Skipped: 2, WalkErrors: 1, Links: 3, RootUnreachable: true,
 	}
 	raw, err := json.Marshal(struct {
 		scan.Result
@@ -456,7 +456,7 @@ func TestReadResultCarriesTheScanPartition(t *testing.T) {
 	want := ScanTallyDTO{
 		FilesSeen: 12, AudioFiles: 10, Created: 2, Updated: 1, SidecarsUpdated: 1,
 		Copies: 2, Unchanged: 3, Errored: 1, Relinked: 1, Reread: 4, Missing: 1,
-		Promoted: 1, Dropped: 2, Skipped: 2, WalkErrors: 1, RootUnreachable: true,
+		Promoted: 1, Dropped: 2, Skipped: 2, WalkErrors: 1, Links: 3, RootUnreachable: true,
 	}
 	if j.Scan == nil {
 		t.Fatal("no tally read")

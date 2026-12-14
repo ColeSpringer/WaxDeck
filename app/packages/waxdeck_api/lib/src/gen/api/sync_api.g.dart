@@ -39,15 +39,15 @@ abstract interface class SyncApi {
   /// history it has since rolled back (a full restore of the server), even once
   /// that history has grown past the cursor again, one from a rebuilt catalog,
   /// one handed out before a catalog repair (`POST /admin/catalog/repair`) that
-  /// got past its first step, since what the repair rewrites reaches no delta,
-  /// and, for a caller granted only some libraries, one from before the server
-  /// last rebuilt its record of which library each item sat in: drop the mirror
-  /// and snapshot again. Short of those, snapshot-minted cursors stay
-  /// serviceable for at least the server's change retention horizon. A snapshot
-  /// carries no tombstones, so a client that re-mirrors learns which of the
-  /// items it holds downloads for are gone for good from
-  /// `POST /sync/catalog/removed`. The WebSocket channel (`api/events.md`)
-  /// signals when to pull deltas; polling works without it.
+  /// moved an artist, album or release-group sort key or rewrote a book's
+  /// length, since those moves reach no delta, and, for a caller granted only
+  /// some libraries, one from before the server last rebuilt its record of
+  /// which library each item sat in: drop the mirror and snapshot again. Short
+  /// of those, snapshot-minted cursors stay serviceable for at least the
+  /// server's change retention horizon. A snapshot carries no tombstones, so a
+  /// client that re-mirrors learns which of the items it holds downloads for
+  /// are gone for good from `POST /sync/catalog/removed`. The WebSocket channel
+  /// (`api/events.md`) signals when to pull deltas; polling works without it.
   Future<CatalogSyncPage> syncCatalog({
     String? since,
     String? cursor,
@@ -58,18 +58,19 @@ abstract interface class SyncApi {
   ///
   /// Names, of the items asked about, those the server can never put back: the
   /// question a snapshot cannot answer, since it lists only what is present. It
-  /// names an item the catalog still holds whose audio was deleted outright, or
-  /// that is in the trash with nothing left to restore it from, which is when a
-  /// `delete` tombstone for it carries the `removed` reason (see the entry
-  /// schema). An item that is out of the caller's sight but could return (not
-  /// granted, a show not subscribed to) or is in the trash with its undo
-  /// journal is not named, so a device keeps what it downloaded of it. Nor is a
-  /// PID the catalog holds no row for, whether its item was dropped or was
-  /// never in this catalog (a download another server gave the device): the
-  /// device keeps those bytes. A PID without an item prefix (an album's, an
-  /// artist's), or no PID at all, is never named. A POST because the PID list
-  /// rides the body; nothing changes server-side. The response repeats each
-  /// named PID as it was asked, in request order.
+  /// names an item the catalog still holds whose audio was deleted outright or
+  /// pruned, or that was purged from the trash, with nothing left to restore it
+  /// from, which is when a `delete` tombstone for it carries the `removed`
+  /// reason (see the entry schema). An item that is out of the caller's sight
+  /// but could return (not granted, a show not subscribed to), is in the trash
+  /// with its undo journal, or whose library was removed is not named, so a
+  /// device keeps what it downloaded of it. Nor is a PID the catalog holds no
+  /// row for, whether its item was dropped or was never in this catalog (a
+  /// download another server gave the device): the device keeps those bytes. A
+  /// PID without an item prefix (an album's, an artist's), or no PID at all, is
+  /// never named. A POST because the PID list rides the body; nothing changes
+  /// server-side. The response repeats each named PID as it was asked, in
+  /// request order.
   Future<List<String>> syncCatalogRemoved(List<String> pids);
 
   /// `GET /sync/server`: Mirror the caller's server-side state (changed-since

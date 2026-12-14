@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -347,16 +346,24 @@ func (l *Similarity) retireAnalysis(ctx context.Context, w wdb.SimilarityWork, r
 // for a cue-carved track the essence and its frame window, so the tracks
 // of one rip never share a vector. Opaque to workers.
 func analysisKey(essence string, it *model.ItemView) string {
-	if essence == "" || !it.Virtual {
-		return essence
-	}
-	return fmt.Sprintf("%s%s%d-%d", essence, wdb.CarvedKeyMark, it.StartFrames, it.EndFrames)
+	return windowKey(essence, it.Virtual, it.StartFrames, it.EndFrames)
 }
 
-// keyAudio is the file essence an analysis key belongs to.
-func keyAudio(key string) string {
-	essence, _, _ := strings.Cut(key, wdb.CarvedKeyMark)
-	return essence
+// windowKey is analysisKey from an item's window, wherever it is read.
+func windowKey(essence string, virtual bool, start, end int64) string {
+	if essence == "" || !virtual {
+		return essence
+	}
+	return fmt.Sprintf("%s%s%d-%d", essence, wdb.CarvedKeyMark, start, end)
+}
+
+// trashHolds reports whether one of an item's restorable trash entries
+// would bring back the audio key names for it.
+func trashHolds(entries []model.TrashEntry, pid model.PID, key string) bool {
+	return slices.ContainsFunc(entries, func(e model.TrashEntry) bool {
+		ti, ok := e.Item(pid)
+		return ok && windowKey(e.EssenceHash, ti.Virtual, ti.StartFrames, ti.EndFrames) == key
+	})
 }
 
 func (l *Similarity) completeAnalysis(ctx context.Context, essence string) {
@@ -783,10 +790,11 @@ func (l *Similarity) LeaseSimilarityWork(ctx context.Context, limit int, windows
 // IngestEmbeddings records a worker's batch: vectors persist by analysis
 // key, the engine updates its neighbor graph incrementally, and the touched
 // edge lists persist. A new model replaces coverage (models never mix). A
-// vector for audio its track no longer holds, a trashed track's included, is
-// refused as not-found; one whose track the catalog could not read is
-// refused as internal, its work left leased to come back. A hand-off ends
-// the report, as does a request that ends mid-report.
+// vector for audio its track no longer holds, in its file or in a trash
+// entry that can bring it back, is refused as not-found; one whose track
+// the catalog could not read is refused as internal, its work left leased
+// to come back. A hand-off ends the report, as does a request that ends
+// mid-report.
 func (l *Similarity) IngestEmbeddings(ctx context.Context, mdl string, dims int, batch []EmbeddingUpload) (EmbeddingIngestResult, error) {
 	if err := l.warmSimilarity(ctx); err != nil {
 		return EmbeddingIngestResult{}, err
@@ -879,18 +887,23 @@ func (l *Similarity) IngestEmbeddings(ctx context.Context, mdl string, dims int,
 }
 
 // holdsSonicKey reports whether the catalog, read now, files the track's
-// audio under key. A track in the trash holds none: it has no file to check
-// key against, and a rewrite before the trash would have had a worker pull
-// other audio by its pid.
+// audio under key: in its file, or for a track in the trash, in an entry
+// that can bring it back with that audio.
 func (l *Similarity) holdsSonicKey(ctx context.Context, pid model.PID, key string) (bool, error) {
 	_, _, err := l.sonicTrack(ctx, pid, key)
 	switch {
 	case err == nil:
 		return true, nil
-	case errors.Is(err, errAnalysisStale), KindOf(err) == KindNotFound:
+	case errors.Is(err, errAnalysisStale):
 		return false, nil
+	case KindOf(err) != KindNotFound:
+		return false, err
 	}
-	return false, err
+	entries, err := l.lib.RestorableTrash(ctx, []model.PID{pid})
+	if err != nil {
+		return false, classify(err)
+	}
+	return trashHolds(entries[pid], pid, key), nil
 }
 
 // mustVector reads back the normalized stored vector for persistence
@@ -1051,18 +1064,16 @@ func (l *Similarity) Sweep(ctx context.Context) (bool, error) {
 	}
 	// A trashed item is archived and has lost its file row, exactly like a
 	// permanently deleted one, so absence from the live set cannot tell
-	// the two apart on its own. The trash journal can, and it is the
-	// distinction that matters: trashing is restorable and leaves the
-	// bytes on disk, so pruning here charged a full
-	// re-analysis for every trash and restore of a file that never moved.
+	// the two apart on its own. The trash journal can: a key stays while
+	// a restorable entry of the item it was recorded against would bring
+	// that audio back, so a trash and restore costs no re-analysis.
 	// RestorableTrash is batched and index-served, and absence from its
 	// map is the answer for "nothing restorable".
 	//
-	// It keys on the item the vector was recorded against. Two items
-	// sharing one essence are already collapsed by that recording, so the
-	// residual case - the recorded item purged while a second item with
-	// the same audio is only trashed - prunes and costs one re-analysis
-	// on restore, which is the pre-existing price rather than a new one.
+	// Two items sharing one essence are already collapsed by that
+	// recording, so the residual case - the recorded item purged while a
+	// second item with the same audio is only trashed - prunes and costs
+	// one re-analysis on restore.
 	if len(stale) > 0 {
 		pids := make([]model.PID, 0, len(stale))
 		for _, essence := range stale {
@@ -1072,15 +1083,9 @@ func (l *Similarity) Sweep(ctx context.Context) (bool, error) {
 		if err != nil {
 			return worked, classify(err)
 		}
-		// A trashed rip is logged against one of its tracks: a key kept
-		// keeps every key of its audio.
-		kept := map[string]bool{}
-		for _, key := range stale {
-			if len(restorable[owner[key]]) > 0 {
-				kept[keyAudio(key)] = true
-			}
-		}
-		stale = slices.DeleteFunc(stale, func(key string) bool { return kept[keyAudio(key)] })
+		stale = slices.DeleteFunc(stale, func(key string) bool {
+			return trashHolds(restorable[owner[key]], owner[key], key)
+		})
 	}
 	for _, essence := range stale {
 		affected, err := l.db.RemoveEmbedding(ctx, essence)

@@ -15,28 +15,26 @@ import 'queue_item.dart';
 /// by an editor here: a rename, a new credit, a move to another album, a
 /// kind change.
 ///
-/// Run once a run of catalog changes goes quiet, and in part when a
-/// write lands here ([QueueRecheck.redraw]), one lookup per
-/// [itemLookupCap] queued items. One whose row now draws differently has
-/// its summary replaced (a book played from its screen composed again from
-/// a fresh read of its detail, as its play composed it) and its row read
-/// again, and the entry playing is named anew where it stands: its session, its stream and its place are
-/// not touched. One that is now another kind leaves the queue, as a
-/// watched kind change lets it go, whatever the queue was built from: the
-/// conversion was somebody's act. Unless it is the entry playing or
-/// parked, which has its summary replaced, its row read again and a park
-/// naming it offered anew, so it plays on and reads as what it is. One
-/// the server names departed
-/// (folded into a book) leaves the queue as a watched kind change lets it
-/// go, but with no stop: playing, it plays on and the queue moves past it
-/// at its end; parked, what follows takes over the park; standing on the
-/// deck (paused, or failed), what follows waits in its place and the
-/// listener is told. One archived (trashed, purged, deleted, or its
-/// library removed) stays: the server cannot yet tell a removed library's
-/// archive, which adding the folder again undoes, from a delete's, so it
-/// answers every archived item, and one that cannot start is skipped when
-/// reached. One merely out of sight stays too, since it can come back, and
-/// so does every item a failed lookup asked about. Summaries the queue
+/// Run once a run of catalog changes goes quiet, and in part when a write
+/// lands here ([QueueRecheck.redraw]), one lookup per [itemLookupCap]
+/// queued items. One whose row now draws differently has its summary
+/// replaced (a book played from its screen composed again from a fresh read
+/// of its detail, as its play composed it) and its row read again, and the
+/// entry playing is named anew where it stands: its session, its stream and
+/// its place are not touched. One that is now another kind leaves the
+/// queue, as a watched kind change lets it go, whatever the queue was built
+/// from: the conversion was somebody's act. Unless it is the entry playing
+/// or parked, which has its summary replaced, its row read again and a park
+/// naming it offered anew, so it plays on and reads as what it is. One the
+/// server names departed (folded into a book, or purged, pruned or deleted
+/// for good) leaves the queue as a watched kind change lets it go, but with
+/// no stop: playing, it plays on and the queue moves past it at its end;
+/// parked, what follows takes over the park; standing on the deck (paused,
+/// or failed), what follows waits in its place and the listener is told.
+/// One in the trash or whose library was removed stays, since a restore or
+/// a re-added folder brings it back, and one that cannot start is skipped
+/// when reached. One merely out of sight stays too, since it can come back,
+/// and so does every item a failed lookup asked about. Summaries the queue
 /// does not hold are let go too, so none is left unchecked.
 final queueRecheckProvider = Provider<QueueRecheck>(QueueRecheck.new);
 

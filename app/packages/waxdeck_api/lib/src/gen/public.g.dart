@@ -107,6 +107,7 @@ export 'models/library.g.dart'
         AlbumDetail,
         ArtRoleInfo,
         ArtRoles,
+        DeleteFolder,
         DeleteItemsResult,
         DeletePlanEntry,
         DeletePlanFile,

@@ -27,14 +27,21 @@ func retired(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, since
 	return err != nil
 }
 
-// The release years a repair puts back reach no delta, and the sort keys
-// it rewrites order lists the delta does not carry, so a repair that got
-// past its first step sends every mirror back to a snapshot once it ends:
-// a cursor handed out before it, or while it ran, answers sync-reset, and
-// one handed out after it does not.
+// plantArtistKey leaves one artist's sort key stale, so a repair's rollups
+// step moves it.
+func plantArtistKey(t *testing.T, svc *Library) {
+	t.Helper()
+	plant(t, catalogDB(t, svc), 1, "UPDATE artist SET sort_key = 'zzzz ' || sort_key WHERE id = (SELECT MIN(id) FROM artist)")
+}
+
+// The album, release-group and artist keys a repair moves order lists the
+// delta does not carry, so a repair that moved one sends every mirror back
+// to a snapshot once it ends: a cursor handed out before it, or while it
+// ran, answers sync-reset, and one handed out after it does not.
 func TestARepairRetiresEveryCatalogCursor(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc := newCatalogFixture(t)
+	plantArtistKey(t, svc)
 	before := snapshotSince(t, ctx, svc, uc)
 	var during string
 	svc.catalogRepairHook = func(step string) error {
@@ -59,12 +66,50 @@ func TestARepairRetiresEveryCatalogCursor(t *testing.T) {
 	}
 }
 
+// A book's length reaches mirrors only on its item, and the repair that
+// rewrites a drifted one logs no change for it, so that repair sends every
+// mirror back to a snapshot too, with no sort key moved.
+func TestARepairThatRewroteABookLengthRetiresEveryCatalogCursor(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc, _, _, _ := bookToolFixture(t, false)
+	plant(t, catalogDB(t, svc), 1, "UPDATE book SET total_duration_ms = total_duration_ms + 60000")
+	before := snapshotSince(t, ctx, svc, uc)
+	task, err := svc.StartCatalogRepair(ctx, uc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repairSummary(t, ctx, svc, uc, task.ID)
+	if !retired(t, ctx, svc, uc, before) {
+		t.Error("a cursor from before a repair that rewrote a book's length still serves")
+	}
+}
+
+// A repair of a catalog whose keys all stand moves no list, so every
+// mirror keeps its cursor.
+func TestARepairThatMovedNoKeyRetiresNoCursor(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc := newCatalogFixture(t)
+	before := snapshotSince(t, ctx, svc, uc)
+	task, err := svc.StartCatalogRepair(ctx, uc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repairSummary(t, ctx, svc, uc, task.ID)
+	if retired(t, ctx, svc, uc, before) {
+		t.Error("a repair that moved no key retired the cursors")
+	}
+	if owed, err := svc.db.SyncStateGet(ctx, syncKeyCatalogResyncOwed); err != nil || owed != "" {
+		t.Errorf("owed reset = %q (%v), want none", owed, err)
+	}
+}
+
 // A repair refused at its first step changed nothing, and one a hand-off
 // cut short is followed by a run that starts over: neither retires a
 // cursor, and the run that finishes after the hand-off does.
 func TestARepairRetiresCursorsOnlyOnceItHasRun(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc := newCatalogFixture(t)
+	plantArtistKey(t, svc)
 	before := snapshotSince(t, ctx, svc, uc)
 	svc.catalogRepairHook = func(step string) error {
 		if step == catalogRepairRollups {

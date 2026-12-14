@@ -17,6 +17,7 @@ import (
 
 	"github.com/colespringer/waxbin"
 	"github.com/colespringer/waxbin/enrich"
+	"github.com/colespringer/waxbin/jobs"
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/query"
 	"github.com/colespringer/waxbin/read"
@@ -690,9 +691,11 @@ func (l *Enrichment) enrichItemCatalogPass(ctx context.Context, it *model.ItemVi
 	// Item-scoped, fill-when-empty: the engine enriches this item's own
 	// entities and never overwrites, so a provider only fills real gaps. It
 	// runs synchronously under the engine's shared enrich lease.
+	inline := l.Jobs.inlineCall("enrich")
 	_, err := l.lib.Enrich(ctx, waxbin.EnrichOptions{ItemPID: it.PID, Phases: phases})
+	inline()
 	if err != nil {
-		if KindOf(classify(err)) == KindConflict {
+		if jobs.IsLeaseHeld(err) {
 			// A concurrent enrich (a whole-catalog pass, or another fetch)
 			// holds the lease: the unmet wants read as deferred, not a false
 			// success, so the user knows to retry them.

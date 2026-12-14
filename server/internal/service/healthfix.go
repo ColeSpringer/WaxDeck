@@ -23,6 +23,7 @@ import (
 
 	"github.com/colespringer/waxbin"
 	"github.com/colespringer/waxbin/enrich"
+	"github.com/colespringer/waxbin/jobs"
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/organize"
 	"github.com/colespringer/waxbin/query"
@@ -268,7 +269,7 @@ func (l *Health) StartHealthFix(ctx context.Context, uc *UserCtx, rule string, a
 		walk, force := fixPhases(rule, l.lib.EnrichmentPhases())
 		pid, err := l.Enrichment.startEnrichJob(ctx, uc, waxbin.EnrichOptions{Phases: walk, ForcePhases: force}, rule)
 		if err != nil {
-			if KindOf(classify(err)) == KindConflict {
+			if jobs.IsLeaseHeld(err) {
 				return HealthFixStartDTO{}, errEnrichBusy
 			}
 			return HealthFixStartDTO{}, l.Enrichment.explainEnrichRefusal(err, apiNames(force))

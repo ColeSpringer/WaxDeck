@@ -59,19 +59,14 @@ const (
 // delete, and only one can be undone. Reclaiming a download on the wrong
 // one costs somebody the whole transfer again after a restore, which is
 // why the download stays in place.
-//
-// The catalog is no help in telling them apart, and that is worth
-// stating because it is the obvious first guess: every delete mode
-// "preserves the logical item, archiving it when it loses its last
-// file" (model.DeleteMode), so trash and permanent alike emit OpUpdate
-// to archived and neither ever drops the row. What differs is whether
-// the bytes are recoverable, which is what the trash journal answers.
 const (
 	// syncReasonRemoved: gone for good. A permanent or prune delete
-	// unlinked the file, so nothing on the server can put it back.
+	// unlinked the file, or the trash entry that held it was purged, and
+	// no entry is left to restore it.
 	syncReasonRemoved = "removed"
 	// syncReasonHidden: out of this caller's sight, and recoverable. A
-	// trashed file with its journal row, a show unsubscribed, a file
+	// trashed file with its journal row, a library removed (adding its
+	// folder back brings the item back), a show unsubscribed, a file
 	// re-homed out of their grant.
 	syncReasonHidden = "hidden"
 )
@@ -143,21 +138,38 @@ func (l *Library) restorableItems(ctx context.Context, pids []model.PID) func() 
 	})
 }
 
-// tombstoneReason says what a client may reclaim for an archived item.
+// tombstoneReason says what a client may reclaim for an archived item:
+// removed when a delete nothing undoes archived it and the trash holds no
+// entry to restore it (a book a prune archived can still hold a part
+// trashed before).
 //
 // A nil thunk means the caller has no journal to consult (the snapshot,
 // which drops its tombstones anyway) and a nil map means the read
 // failed; both answer hidden. Keeping bytes that could have gone is
 // cheaper than deleting bytes that should have stayed.
-func tombstoneReason(restorable func() map[string]trashPlaces, pid model.PID) string {
-	if restorable == nil {
+func tombstoneReason(restorable func() map[string]trashPlaces, it *model.ItemView) string {
+	if restorable == nil || !archivedForGood(it) {
 		return syncReasonHidden
 	}
 	live := restorable()
-	if _, held := live[string(pid)]; live == nil || held {
+	if _, held := live[string(it.PID)]; live == nil || held {
 		return syncReasonHidden
 	}
 	return syncReasonRemoved
+}
+
+// archivedForGood reports whether an archived item was purged from the
+// trash, pruned or deleted permanently, rather than trashed or left by its
+// library's removal. A trash entry may still bring it back.
+func archivedForGood(it *model.ItemView) bool {
+	if !archived(it) {
+		return false
+	}
+	switch it.ArchiveReason {
+	case model.ArchivePurge, model.ArchivePrune, model.ArchivePermanent:
+		return true
+	}
+	return false
 }
 
 // archivedInReach reports whether an archived item's tombstone may go to
@@ -194,7 +206,7 @@ func (l *Library) archivedTombstone(it *model.ItemView, restorable func() map[st
 	return CatalogSyncEntry{
 		Op:     syncOpDelete,
 		PID:    itemAPIPID(it),
-		Reason: tombstoneReason(restorable, it.PID),
+		Reason: tombstoneReason(restorable, it),
 	}
 }
 
@@ -347,6 +359,16 @@ type syncFeed struct {
 	// under mu: each keeps its own lock, a leaf never taken with mu held.
 	changes    catalogChanges
 	showCovers showCoverLog
+	// played holds the play_state rows the feed has yet to follow,
+	// under mu; follow serializes the passes that follow them.
+	played []playedRow
+	follow sync.Mutex
+}
+
+// playedRow is a play_state row and the time of the row before it.
+type playedRow struct {
+	ch     model.Change
+	prevTS int64
 }
 
 // feedKey names a change row across catalogs: a replaced catalog reuses
@@ -369,13 +391,6 @@ func (l *Library) catalogGeneration() int64 {
 	l.feed.mu.Lock()
 	defer l.feed.mu.Unlock()
 	return l.feed.mints
-}
-
-// feedGeneration is the generation the catalog feed streams under.
-func (l *Library) feedGeneration() string {
-	l.feed.mu.Lock()
-	defer l.feed.mu.Unlock()
-	return l.feed.gen
 }
 
 // Sync-state keys in waxdeck.db.
@@ -541,10 +556,14 @@ func (l *Library) runCatalogFeed(ctx context.Context) error {
 				continue
 			}
 			l.advanceFeed(ctx, ch)
+			if len(sub) == 0 {
+				l.followPlayState(ctx)
+			}
 		case <-ticker.C:
 			if len(sub) == 0 && !l.Maintenance() {
 				l.redrainCatalog(ctx)
 			}
+			l.followPlayState(ctx)
 			l.persistFeedCursor(ctx, false)
 		}
 	}
@@ -590,6 +609,7 @@ func (l *Library) drainCatalog(ctx context.Context) error {
 		for _, ch := range rows {
 			l.advanceFeed(ctx, ch)
 		}
+		l.followPlayState(ctx)
 	}
 }
 
@@ -637,15 +657,15 @@ func (l *Library) advanceFeed(ctx context.Context, ch model.Change) {
 	}
 	l.feed.mu.Lock()
 	if ch.Seq > l.feed.tail {
+		if ch.EntityType == "play_state" && !history {
+			l.feed.played = append(l.feed.played, playedRow{ch, l.feed.tailTS})
+		}
 		l.feed.tail = ch.Seq
 		l.feed.tailTS = ch.TS
 	}
 	l.feed.mu.Unlock()
 	if ch.EntityType == "job" {
 		l.Jobs.followJob(ch.EntityPID)
-	}
-	if ch.EntityType == "item" {
-		l.wakeLibraryJournal()
 	}
 	// New tracks are what the analysis queue waits on: an item created, or
 	// a library added or brought back. Departures (a file gone missing is
@@ -665,6 +685,67 @@ func (l *Library) advanceFeed(ctx context.Context, ch model.Change) {
 	}
 	if wakes {
 		l.wakeCatalog()
+	}
+}
+
+// followPlayState tells each holder of an item whose play state the
+// catalog moved itself (a part joining or leaving a book, a chapter edit,
+// a fold) to read it again. A play_state row names only its item, and a
+// listener's own write, already told by its call, logs one too, stamping
+// its writer after the row before; a move stamps no one. So a row no
+// holder's stamp postdates the row before is a move, and any other is
+// passed over, a holder who wrote since included: that row can no longer
+// be told from an own write.
+func (l *Library) followPlayState(ctx context.Context) {
+	l.feed.follow.Lock()
+	defer l.feed.follow.Unlock()
+	l.feed.mu.Lock()
+	rows := l.feed.played
+	l.feed.played = nil
+	l.feed.mu.Unlock()
+	if len(rows) == 0 {
+		return
+	}
+	pids := make([]model.PID, 0, len(rows))
+	for _, r := range rows {
+		pids = append(pids, r.ch.EntityPID)
+	}
+	states, err := l.lib.PlayStatesForItems(ctx, pids)
+	if err != nil {
+		if ctx.Err() == nil {
+			l.log.Warn("reading the play state the catalog moved", "err", err)
+		}
+		return
+	}
+	var moved []model.PID
+	seen := make(map[model.PID]bool)
+	for _, r := range rows {
+		pid := r.ch.EntityPID
+		held := states[pid]
+		if len(held) == 0 || seen[pid] {
+			continue
+		}
+		written := slices.ContainsFunc(held, func(s model.PlayState) bool {
+			return s.UpdatedAt > r.prevTS
+		})
+		if !written {
+			seen[pid] = true
+			moved = append(moved, pid)
+		}
+	}
+	if len(moved) == 0 {
+		return
+	}
+	accounts := make(map[model.PID][]string)
+	l.Tools.forEachCatalogUser(ctx, func(account string, user model.PID) {
+		accounts[user] = append(accounts[user], account)
+	})
+	for _, pid := range moved {
+		for _, st := range states[pid] {
+			for _, account := range accounts[st.UserPID] {
+				l.emitUserEvent(ctx, account, eventPlayState, string(pid))
+			}
+		}
 	}
 }
 
@@ -1358,11 +1439,12 @@ func (l *Library) SyncCatalogDelta(ctx context.Context, uc *UserCtx, since strin
 const MaxRemovedAsk = 500
 
 // RemovedItems names, of the items asked about, those the catalog holds
-// archived with nothing left to restore them from: the delta's `removed`
-// for a row it still has. It is for a client whose snapshot carries no
-// tombstones. The journal read is the delta's own (one that cannot be read
-// names nothing), and the answer does not depend on who asks; an item
-// merely out of the caller's sight is not named. Nor is a pid the catalog
+// purged from the trash, pruned or deleted permanently with nothing left
+// to restore them from: the delta's `removed` for a row it still has. It
+// is for a client whose snapshot carries no tombstones. The journal read
+// is the delta's own (one that cannot be read names nothing), and the
+// answer does not depend on who asks; an item merely out of the caller's
+// sight, or a removed library's, is not named. Nor is a pid the catalog
 // holds no row for: it may be one dropped here or one never minted here (a
 // device holding another server's downloads), and that ambiguity keeps
 // bytes. A pid without an item prefix, or no pid at all, is skipped.
@@ -1404,17 +1486,17 @@ func (l *Library) RemovedItems(ctx context.Context, apiPIDs []string) ([]string,
 		return nil, classify(err)
 	}
 	byPID := make(map[model.PID]*model.ItemView, len(views))
-	var inTrash []model.PID
+	var gone []model.PID
 	for _, v := range views {
 		byPID[v.PID] = v
-		if archived(v) {
-			inTrash = append(inTrash, v.PID)
+		if archivedForGood(v) {
+			gone = append(gone, v.PID)
 		}
 	}
-	restorable := l.restorableItems(ctx, inTrash)
+	restorable := l.restorableItems(ctx, gone)
 	for _, a := range asks {
 		v := byPID[a.pid]
-		if archived(v) && tombstoneReason(restorable, v.PID) == syncReasonRemoved {
+		if archivedForGood(v) && tombstoneReason(restorable, v) == syncReasonRemoved {
 			out = append(out, a.api)
 		}
 	}

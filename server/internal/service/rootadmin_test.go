@@ -209,10 +209,9 @@ func TestAddingALibraryAtARegisteredFolderByAnotherPathIsRefused(t *testing.T) {
 }
 
 // A library created at a symlink, or at a path that runs through one, is
-// stored as the folder the link names: the catalog's whole-library scan
-// does not follow a symlinked root, so the track already there is
-// cataloged only this way.
-func TestALibraryCreatedAtASymlinkIsStoredAsItsFolder(t *testing.T) {
+// stored as typed, and its whole-library scan walks the folder the link
+// reaches: the track already there is cataloged.
+func TestALibraryCreatedAtASymlinkIsStoredAsTyped(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc, _ := openServiceAt(t, t.TempDir(), nil)
 	base := resolvedTempDir(t)
@@ -229,102 +228,25 @@ func TestALibraryCreatedAtASymlinkIsStoredAsItsFolder(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, c := range []struct{ name, typed, want, title string }{
-		{"linked", filepath.Join(base, "link"), itself, "Already Behind The Link"},
-		{"parented", filepath.Join(base, "parent", "music"), through, "Already Through The Parent"},
+	for _, c := range []struct{ name, typed, title string }{
+		{"linked", filepath.Join(base, "link"), "Already Behind The Link"},
+		{"parented", filepath.Join(base, "parent", "music"), "Already Through The Parent"},
 	} {
 		info, err := svc.Roots.AddLibrary(ctx, uc, AddLibraryInput{Name: c.name, Path: c.typed})
 		if err != nil {
 			t.Fatalf("a create at %s = %v", c.typed, err)
 		}
-		if info.Path != c.want || info.Name != c.name {
-			t.Errorf("created %s at %q, want %s at the folder the link names, %q", info.Name, info.Path, c.name, c.want)
+		if info.Path != c.typed || info.Name != c.name {
+			t.Errorf("created %s at %q, want %s at the path as typed, %q", info.Name, info.Path, c.name, c.typed)
 		}
 		stored, err := svc.db.LibraryRootsList(ctx)
-		if err != nil || !slices.ContainsFunc(stored, func(r wdb.LibraryRoot) bool { return r.Name == c.name && r.Path == c.want }) {
-			t.Errorf("stored names = %+v (%v), want %s at %s", stored, err, c.name, c.want)
+		if err != nil || !slices.ContainsFunc(stored, func(r wdb.LibraryRoot) bool { return r.Name == c.name && r.Path == c.typed }) {
+			t.Errorf("stored names = %+v (%v), want %s at %s", stored, err, c.name, c.typed)
 		}
-		if r, ok := rootAt(svc, c.want); !ok || r.Name != c.name {
-			t.Errorf("root table entry = %+v (found %v), want %s at %s", r, ok, c.name, c.want)
+		if r, ok := rootAt(svc, c.typed); !ok || r.Name != c.name {
+			t.Errorf("root table entry = %+v (found %v), want %s at %s", r, ok, c.name, c.typed)
 		}
 		waitForTitle(t, ctx, svc, c.title)
-	}
-}
-
-// A library added before its folder is there is stored as the folder a
-// symlink names all the same, through a link whose target is not there
-// yet and through a link to the parent of a folder not there yet: once
-// the drive mounts, its scans walk a real folder.
-func TestALibraryAtASymlinkToAFolderNotThereYetIsStoredAsThatFolder(t *testing.T) {
-	t.Parallel()
-	ctx, svc, uc, _ := openServiceAt(t, t.TempDir(), nil)
-	base := resolvedTempDir(t)
-	later := filepath.Join(base, "mnt", "later")
-	if err := os.Mkdir(filepath.Join(base, "mnt"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	dangling := filepath.Join(base, "dangling")
-	// A relative target, as `ln -s mnt/later dangling` makes.
-	if err := os.Symlink(filepath.Join("mnt", "later"), dangling); err != nil {
-		t.Fatal(err)
-	}
-	parent := filepath.Join(base, "parent")
-	if err := os.Symlink(filepath.Join(base, "mnt"), parent); err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range []struct{ name, typed, want string }{
-		{"dangling", dangling, later},
-		{"through", filepath.Join(parent, "elsewhere"), filepath.Join(base, "mnt", "elsewhere")},
-	} {
-		info, err := svc.Roots.AddLibrary(ctx, uc, AddLibraryInput{Name: c.name, Path: c.typed, AllowAbsent: true})
-		if err != nil {
-			t.Fatalf("a create at %s = %v", c.typed, err)
-		}
-		if info.Path != c.want {
-			t.Errorf("created %s at %q, want the folder the link names, %q", c.name, info.Path, c.want)
-		}
-		if r, ok := rootAt(svc, c.want); !ok || r.Name != c.name {
-			t.Errorf("root table entry = %+v (found %v), want %s at %s", r, ok, c.name, c.want)
-		}
-	}
-}
-
-// A link not there yet whose relative target climbs out of its folder,
-// reached through a linked folder, is followed from where the link really
-// is, as the system follows it: the library is stored at that folder, not
-// at the one the path's spelling suggests, whose files stay out of it.
-func TestADanglingRelativeLinkIsFollowedFromWhereItIs(t *testing.T) {
-	t.Parallel()
-	ctx, svc, uc, _ := openServiceAt(t, t.TempDir(), nil)
-	base := resolvedTempDir(t)
-	sub := filepath.Join(base, "x", "y", "sub")
-	unrelated := filepath.Join(base, "mnt", "later")
-	for _, dir := range []string{sub, unrelated} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	dropTrack(t, unrelated, "Not This Library's")
-	if err := os.Symlink(filepath.Join("x", "y", "sub"), filepath.Join(base, "sp")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(filepath.Join("..", "mnt", "later"), filepath.Join(sub, "d")); err != nil {
-		t.Fatal(err)
-	}
-	info, err := svc.Roots.AddLibrary(ctx, uc, AddLibraryInput{Name: "climbing", Path: filepath.Join(base, "sp", "d"), AllowAbsent: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := filepath.Join(base, "x", "y", "mnt", "later"); info.Path != want {
-		t.Errorf("created at %q, want %q, where the system follows the link", info.Path, want)
-	}
-	waitFor(t, func() bool {
-		running, err := svc.Jobs.catalogJobRunning(ctx)
-		return err == nil && !running
-	}, "the create's scan to end")
-	items, err := svc.lib.Query(ctx, query.New(query.EntityItems).Where("title", query.OpIs, "Not This Library's").Limit(1).Build(), "")
-	if err != nil || len(items) > 0 {
-		t.Errorf("the catalog holds %d items from the unrelated folder (%v), want none", len(items), err)
 	}
 }
 
@@ -346,73 +268,6 @@ func TestALibraryUnderAFileIsRefused(t *testing.T) {
 	}
 	if roots := svc.Roots.Table(); len(roots) != 1 {
 		t.Errorf("roots = %+v, want the configured root alone", roots)
-	}
-}
-
-// A link not there yet whose absolute target climbs with ".." past a
-// linked folder climbs out of the folder that link names, as the system
-// follows it, not out of the target's spelling.
-func TestADanglingAbsoluteLinkClimbsFromWhereItsFoldersAre(t *testing.T) {
-	t.Parallel()
-	base := resolvedTempDir(t)
-	if err := os.MkdirAll(filepath.Join(base, "x", "y", "sub"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(filepath.Join("x", "y", "sub"), filepath.Join(base, "sp")); err != nil {
-		t.Fatal(err)
-	}
-	link := filepath.Join(base, "d")
-	if err := os.Symlink(base+"/sp/../mnt/later", link); err != nil {
-		t.Fatal(err)
-	}
-	want := filepath.Join(base, "x", "y", "mnt", "later")
-	if got, err := resolveFolder(link); err != nil || got != want {
-		t.Errorf("resolveFolder(%s) = %q, %v, want %q", link, got, err, want)
-	}
-}
-
-// A ".." that would climb out of a link not followable yet (its folder not
-// mounted) cannot be answered as the system will answer it once it is, so
-// the path is kept as given rather than guessed from its spelling.
-func TestAClimbOutOfALinkNotThereYetKeepsThePathAsGiven(t *testing.T) {
-	t.Parallel()
-	base := resolvedTempDir(t)
-	if err := os.Symlink(filepath.Join(base, "elsewhere", "mnt"), filepath.Join(base, "dang")); err != nil {
-		t.Fatal(err)
-	}
-	link := filepath.Join(base, "d")
-	if err := os.Symlink(base+"/dang/../x", link); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := resolveFolder(link); err == nil {
-		t.Errorf("resolveFolder(%s) = %q, want it to give up, keeping the path as given", link, got)
-	}
-	ctx, svc, uc, _ := openServiceAt(t, t.TempDir(), nil)
-	info, err := svc.Roots.AddLibrary(ctx, uc, AddLibraryInput{Name: "climbing", Path: link, AllowAbsent: true})
-	if err != nil || info.Path != link {
-		t.Errorf("created at %q (%v), want the path as given, %q", info.Path, err, link)
-	}
-}
-
-// resolveFolder steps up through any number of absent folders, and
-// through a path under a file, without reading either as a link it
-// could not follow.
-func TestResolveFolderStepsUpThroughWhatIsNotThere(t *testing.T) {
-	t.Parallel()
-	base := resolvedTempDir(t)
-	deep := base
-	for i := range 45 {
-		deep = filepath.Join(deep, fmt.Sprintf("absent-%d", i))
-	}
-	if got, err := resolveFolder(deep); err != nil || got != deep {
-		t.Errorf("resolveFolder(45 absent folders) = %q, %v, want the path as it is", got, err)
-	}
-	file := filepath.Join(base, "file")
-	if err := os.WriteFile(file, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := resolveFolder(filepath.Join(file, "below")); err != nil || got != filepath.Join(file, "below") {
-		t.Errorf("resolveFolder(under a file) = %q, %v, want the path as it is", got, err)
 	}
 }
 

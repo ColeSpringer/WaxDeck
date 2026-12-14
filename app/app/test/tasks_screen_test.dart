@@ -330,9 +330,6 @@ void main() {
           'A folder it writes to refuses the server. Fix its ownership and '
           'permissions.',
       'engine-unavailable': 'The audio engine is not available.',
-      'part-missing':
-          'A book file is missing; if it stays gone, this undoes its moves '
-          'and stops.',
       'put-back-blocked':
           'A file cannot leave the trash: free its place or fix its folder.',
       'stopped': 'Cut short by a server stop or a time limit.',
@@ -1682,7 +1679,7 @@ void main() {
     );
   });
 
-  testWidgets('a finished scan lists its copies and what it could not read', (
+  testWidgets('a scan lists copies and what it could not read or follow', (
     tester,
   ) async {
     final started = DateTime.utc(2026, 9, 29, 10);
@@ -1716,6 +1713,7 @@ void main() {
                 'missing': 0,
                 'errored': 0,
                 'walkErrors': 1,
+                'links': 2,
                 'rootUnreachable': true,
                 'runs': [
                   run('Music', 412, 2),
@@ -1732,7 +1730,7 @@ void main() {
         of: scan,
         matching: find.text(
           'added 3, updated 1, copies 2, missing 0, errored 0, '
-          'unreadable 1, folder not reachable',
+          'unreadable 1, links not followed 2, folder not reachable',
         ),
       ),
       findsOneWidget,
@@ -3441,8 +3439,8 @@ void main() {
 
       expect(
         shellMessageText(raisedMessage(tester)),
-        'This server holds no way to stop this job: it was started from the '
-        'command line, or it runs inside other work. It runs to its end.',
+        'This job runs inside other work and ends with it, so it cannot be '
+        'canceled on its own.',
       );
       expect(cancelControl('jb-a'), findsOneWidget);
     });

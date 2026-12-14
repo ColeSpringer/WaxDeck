@@ -20,6 +20,7 @@ import (
 	"github.com/fsnotify/fsnotify"
 
 	"github.com/colespringer/waxbin"
+	"github.com/colespringer/waxbin/jobs"
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/scan"
 )
@@ -1226,10 +1227,13 @@ func (l *Roots) runWatchScans(ctx context.Context, due []string) {
 			if ctx.Err() != nil {
 				return
 			}
+			inline := l.Jobs.inlineCall("scan")
 			res, err := l.lib.Scan(ctx, waxbin.ScanRequest{LibraryPID: model.PID(pid), SubPath: dir})
+			inline()
+			l.Jobs.keepScanFollowUp(ctx, res)
 			if err != nil {
 				serr := classify(err)
-				if KindOf(serr) == KindConflict {
+				if jobs.IsLeaseHeld(err) {
 					// Another filesystem mutator took the lease since the
 					// check above; wait it out and settle again. Only what
 					// has not scanned yet goes back.

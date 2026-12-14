@@ -354,6 +354,58 @@ func TestARealReHomeIsTombstonedOnlyToTheLibraryItLeft(t *testing.T) {
 	}
 }
 
+// A track moved twice while the journal is held off, A to B and then B to
+// C, is placed in each library it passed through: a reader granted B alone,
+// whose snapshot pages could have handed it the track while it sat there,
+// is sent its tombstone. Each source root is padded: a scan keeps a root's
+// only file where it was when it vanishes.
+func TestATrackMovedThroughALibraryIsTombstonedToIt(t *testing.T) {
+	t.Parallel()
+	aDir, bDir, cDir := t.TempDir(), t.TempDir(), t.TempDir()
+	specs := []fixtures.Spec{journalSong("mover", "Mover Song")}
+	for i := range 3 {
+		specs = append(specs, journalSong(fmt.Sprintf("pad%d", i), fmt.Sprintf("Pad %d", i)))
+	}
+	if _, err := fixtures.Generate(aDir, specs...); err != nil {
+		t.Fatal(err)
+	}
+	var bSpecs []fixtures.Spec
+	for i := range 3 {
+		bSpecs = append(bSpecs, journalSong(fmt.Sprintf("bpad%d", i), fmt.Sprintf("B Pad %d", i)))
+	}
+	if _, err := fixtures.Generate(bDir, bSpecs...); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixtures.Generate(cDir, journalSong("c", "C Song")); err != nil {
+		t.Fatal(err)
+	}
+	ctx, svc, admin := managedUploadFixture(t,
+		Root{Name: "a", Path: aDir}, Root{Name: "b", Path: bDir}, Root{Name: "c", Path: cDir})
+	if _, err := svc.lib.Scan(ctx, waxbin.ScanRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	libs := map[string]string{}
+	for _, root := range svc.Roots.libraryRoots() {
+		libs[root.Name] = root.PID
+	}
+	r := journalReach{ctx: ctx, svc: svc, admin: admin}
+	mover := bareOf(t, r.item(t, "Mover Song"))
+	reader := grantedReader(t, ctx, svc, "b-reader", libs["b"])
+	since := r.snapshotAs(t, reader)
+
+	svc.libJournal.mu.Lock()
+	r.move(t, "mover.flac", aDir, bDir)
+	r.move(t, "mover.flac", bDir, cDir)
+	svc.libJournal.mu.Unlock()
+	settleCatalogFeed(t, svc)
+	if it, err := svc.lib.Get(ctx, mover); err != nil || string(it.LibraryPID) != libs["c"] {
+		t.Fatalf("after the moves the track sits in %q (%v), want the last library", it.LibraryPID, err)
+	}
+	if g := r.deltaAs(t, reader, since)[mover]; g != "delete hidden" {
+		t.Errorf("the reader granted the library the track passed through is sent %q, want a hidden tombstone", g)
+	}
+}
+
 // A journal held off through a scan of thousands of files into a library
 // the reader is not granted, a backlog larger than one of its reads holds
 // many times over, is caught up placing every item by its library: none

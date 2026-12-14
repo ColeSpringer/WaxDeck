@@ -2,9 +2,8 @@ package service
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
-	"database/sql"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -152,9 +151,9 @@ type Backups struct {
 	log     *slog.Logger
 	dataDir string
 	prober  KeyProber
-	// catalogStamp reads the live catalog's baseline stamp, the one an
+	// catalogStamp is this build's catalog baseline stamp, the one an
 	// archive's catalog must carry to restore.
-	catalogStamp func(context.Context) (uint32, error)
+	catalogStamp func() (int32, error)
 	// now is the clock, injectable so tests control file names and
 	// retention ordering.
 	now func() time.Time
@@ -172,9 +171,7 @@ type Backups struct {
 // marker at its top level). prober may be nil until the key preflight
 // is wired; staging then reports the gap as a warning.
 func NewBackups(l *Library, dataDir string, prober KeyProber) *Backups {
-	b := newBackups(l.db, l.lib, l.Audit, l.Integrations, l.log, dataDir, prober)
-	b.catalogStamp = func(ctx context.Context) (uint32, error) { return catalogFileStamp(ctx, l.catalogPath) }
-	return b
+	return newBackups(l.db, l.lib, l.Audit, l.Integrations, l.log, dataDir, prober)
 }
 
 func newBackups(store *wdb.DB, catalog backupCatalog, audit backupAuditor, notify backupNotifier, log *slog.Logger, dataDir string, prober KeyProber) *Backups {
@@ -182,14 +179,15 @@ func newBackups(store *wdb.DB, catalog backupCatalog, audit backupAuditor, notif
 		log = slog.New(slog.DiscardHandler)
 	}
 	return &Backups{
-		db:      store,
-		catalog: catalog,
-		audit:   audit,
-		notify:  notify,
-		log:     log,
-		dataDir: dataDir,
-		prober:  prober,
-		now:     time.Now,
+		db:           store,
+		catalog:      catalog,
+		audit:        audit,
+		notify:       notify,
+		log:          log,
+		dataDir:      dataDir,
+		prober:       prober,
+		now:          time.Now,
+		catalogStamp: port.BaselineStamp,
 	}
 }
 
@@ -499,22 +497,9 @@ func (b *Backups) liveSchemaVersion(ctx context.Context) (int, error) {
 	return v, err
 }
 
-// sqliteHeaderVersion reads user_version from a database's header,
-// where WaxBin keeps a catalog's baseline stamp.
-func sqliteHeaderVersion(r io.Reader) (uint32, error) {
-	var hdr [100]byte
-	if _, err := io.ReadFull(r, hdr[:]); err != nil {
-		return 0, errors.New("file too small for an sqlite database")
-	}
-	if string(hdr[:16]) != "SQLite format 3\x00" {
-		return 0, errors.New("not an sqlite database")
-	}
-	return binary.BigEndian.Uint32(hdr[60:64]), nil
-}
-
 // archiveEntryStamp reads an archived database's stamp from its header
 // alone, so a catalog of any size is never extracted to be judged.
-func archiveEntryStamp(archive, entry string) (uint32, error) {
+func archiveEntryStamp(archive, entry string) (int32, error) {
 	zr, err := zip.OpenReader(archive)
 	if err != nil {
 		return 0, err
@@ -525,22 +510,16 @@ func archiveEntryStamp(archive, entry string) (uint32, error) {
 		return 0, err
 	}
 	defer rc.Close()
-	return sqliteHeaderVersion(rc)
-}
-
-// catalogFileStamp reads a catalog's stamp through SQLite, which also
-// sees a stamp still in the WAL of a catalog just created.
-func catalogFileStamp(ctx context.Context, path string) (uint32, error) {
-	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
-	if err != nil {
+	var hdr [100]byte
+	n, err := io.ReadFull(rc, hdr[:])
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
 		return 0, err
 	}
-	defer db.Close()
-	var v int64
-	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
-		return 0, err
+	stamp, err := port.ReadStamp(bytes.NewReader(hdr[:n]))
+	if waxerr.Is(err, waxerr.CodeInvalid) {
+		return 0, errors.New("not an sqlite database")
 	}
-	return uint32(int32(v)), nil
+	return stamp, err
 }
 
 // applyRetention prunes finished non-imported backups: newest-first
@@ -854,9 +833,9 @@ func (b *Backups) checkArchiveSchemas(ctx context.Context, archive, probeDB stri
 	if err != nil {
 		return &Error{Kind: KindInvalid, Msg: "the archive's catalog is unreadable: " + err.Error()}
 	}
-	want, err := b.catalogStamp(ctx)
+	want, err := b.catalogStamp()
 	if err != nil {
-		return &Error{Kind: KindInternal, Err: fmt.Errorf("reading the live catalog's stamp: %w", err)}
+		return &Error{Kind: KindInternal, Err: fmt.Errorf("reading this build's catalog stamp: %w", err)}
 	}
 	if got != want {
 		return stale

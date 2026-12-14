@@ -11,9 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/colespringer/waxbin/model"
-	"github.com/colespringer/waxbin/waxerr"
-
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
 )
 
@@ -33,7 +30,7 @@ func busyOnce(op string) func(string) error {
 			return nil
 		}
 		done = true
-		return waxerr.New(waxerr.CodeConflict, "jobs.Run", "another job holds scope fs-mutate")
+		return leaseHeld()
 	}
 }
 
@@ -417,52 +414,6 @@ func flagReadOnly(t *testing.T, ctx context.Context, svc *Library, on bool) {
 		}
 	}
 	svc.Roots.refreshLibraryState(ctx)
-}
-
-// A part the catalog has that is not on disk where it has it, as the
-// trash leaves one a crash cut between its move and its record, stops the
-// merge after a few waits: what its trash took comes back, and its
-// output, which holds that part's audio, stays and is named, with where
-// to look for the part.
-func TestAPartMissingFromItsPlaceStopsTheMergeKeepingItsOutput(t *testing.T) {
-	t.Parallel()
-	ctx, svc, uc, book, dir, _ := bookToolFixture(t, true)
-	if _, err := svc.Tools.StartBookMerge(ctx, uc, apiPID(PrefixBook, book), nil, false); err != nil {
-		t.Fatal(err)
-	}
-	parts := partFiles(t, ctx, svc, book)
-	cd2 := filepath.Join(dir, "CD2", "part 2.m4b")
-	svc.Tools.toolStepHook = stopAt("trashing", func() {
-		trashAs(t, ctx, svc, taskTypeBookMerge, parts[0])
-		stranded := filepath.Join(filepath.Dir(filepath.Dir(dir)), model.TrashDirName, "lost", "part 2.m4b")
-		if err := os.MkdirAll(filepath.Dir(stranded), 0o755); err != nil {
-			t.Error(err)
-		}
-		if err := os.Rename(cd2, stranded); err != nil {
-			t.Error(err)
-		}
-	})
-	if err := attempt(t, ctx, svc, 1); !errors.Is(err, errStopped) {
-		t.Fatalf("first attempt = %v, want it stopped mid-trash", err)
-	}
-	svc.Tools.toolStepHook = nil
-	var err error
-	for n := 2; n <= 2+toolStrandWaits; n++ {
-		err = attempt(t, ctx, svc, n)
-		if _, ok := errors.AsType[*toolRetry](err); !ok {
-			break
-		}
-	}
-	if !errors.Is(err, errToolPermanent) || !strings.Contains(err.Error(), model.TrashDirName) ||
-		!strings.Contains(err.Error(), "CD2/part 2.m4b") || !strings.Contains(err.Error(), "the merged book waits") {
-		t.Fatalf("the merge = %v, want it stopped naming the part, where to look, and its output", err)
-	}
-	if left := hiddenLeft(t, dir); len(left) != 1 {
-		t.Errorf("hidden copies = %q, want the output kept", left)
-	}
-	if trash := activeTrash(t, ctx, svc); len(trash) != 0 {
-		t.Errorf("trash = %q, want what the run took put back", trash)
-	}
 }
 
 // A run that stopped after it recorded itself and before the task was

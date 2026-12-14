@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -20,6 +21,8 @@ func TestARepairsResetSurvivesACrashAtItsEnd(t *testing.T) {
 		t.Fatal("a start with no repair behind it retired the cursors")
 	}
 
+	scannedArtist(t, ctx, svc, uc)
+	plantArtistKey(t, svc)
 	svc.catalogRepairEndHook = func() bool { return true }
 	task, err := svc.StartCatalogRepair(ctx, uc)
 	if err != nil {
@@ -47,13 +50,15 @@ func TestARepairsResetSurvivesACrashAtItsEnd(t *testing.T) {
 	}
 }
 
-// A repair the process stopped partway, past its rollups step, gives the
-// reset it owes at its own end rather than at the next start, so clients
-// re-mirror once, after everything it rewrites.
+// A repair the process stopped partway, past a rollups step that moved a
+// key, gives the reset it owes at its own end rather than at the next
+// start, so clients re-mirror once, after everything it rewrites.
 func TestARepairCutShortGivesItsResetAtItsEnd(t *testing.T) {
 	t.Parallel()
 	dataDir := t.TempDir()
 	ctx, svc, uc, stop := openServiceAt(t, dataDir, nil)
+	scannedArtist(t, ctx, svc, uc)
+	plantArtistKey(t, svc)
 	before := snapshotSince(t, ctx, svc, uc)
 	svc.catalogRepairHook = func(step string) error {
 		if step == catalogRepairSortKeys {
@@ -113,4 +118,21 @@ func TestAFailedRollupsStepOwesNoReset(t *testing.T) {
 	if err := svc.lib.EndMaintenance(ctx); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// scannedArtist gives an empty library a scanned track, so its catalog
+// holds an artist, and waits for the scan to end, so nothing else writes
+// to the catalog.
+func scannedArtist(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx) {
+	t.Helper()
+	dir := t.TempDir()
+	dropTrack(t, dir, "Keyed")
+	if _, err := svc.Roots.AddLibrary(ctx, uc, AddLibraryInput{Name: "keyed", Path: dir}); err != nil {
+		t.Fatal(err)
+	}
+	waitForTitle(t, ctx, svc, "Keyed")
+	waitFor(t, func() bool {
+		running, err := svc.Jobs.catalogJobRunning(ctx)
+		return err == nil && !running
+	}, "the create's scan to end")
 }

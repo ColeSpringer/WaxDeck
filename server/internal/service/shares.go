@@ -431,9 +431,9 @@ func (l *Reads) ResolveShare(ctx context.Context, shareID string) (*SharePublic,
 		if !l.Grants.offers(ctx, owner, it) {
 			return nil, errNotFound("no such share")
 		}
-		// A track's link never serves the book its track became: a scan
-		// that folds tracks into a book reports no fold for the link to
-		// follow, and the book holds parts the owner never shared.
+		// A track's link never serves the book its track became: until
+		// WaxDeck's rows follow the change, the link still reads as a
+		// track's, and the book holds parts the owner never shared.
 		if row.TargetKind == "track" && it.Kind != model.KindTrack {
 			return nil, errNotFound("no such share")
 		}

@@ -150,6 +150,9 @@ type Job struct {
 	// Cancelable says a cancel would stop the running job now;
 	// CancelRequested that one was asked for and it is winding down.
 	Cancelable, CancelRequested bool
+	// ErrorCode and ErrorReason are the catalog's class and reason of the
+	// error that ended a failed or canceled job.
+	ErrorCode, ErrorReason string
 }
 
 // JobTargetDTO names a targeted job's target: its type (item, artist,
@@ -163,12 +166,12 @@ type JobTargetDTO struct {
 // ScanTallyDTO is what a scan did, in files: AudioFiles is Created,
 // Updated, SidecarsUpdated, Copies, Unchanged and Errored together, and
 // FilesSeen is AudioFiles and Skipped. Relinked and Reread count among
-// those, Missing counts items, Promoted and Dropped gone files' rows, and
+// those, Missing counts items, Promoted and Dropped gone files' rows,
 // WalkErrors the entries the walk could not read, which no file count
-// holds.
+// holds, and Links the links below a root it did not follow.
 type ScanTallyDTO struct {
 	FilesSeen, AudioFiles, Created, Updated, SidecarsUpdated, Copies, Unchanged, Errored int
-	Relinked, Reread, Missing, Promoted, Dropped, Skipped, WalkErrors                    int
+	Relinked, Reread, Missing, Promoted, Dropped, Skipped, WalkErrors, Links             int
 	RootUnreachable, SubPathGone                                                         bool
 	// Runs is each library's own part of the scan, named from the root
 	// table, and RootsUnreachable names those whose folder it could not

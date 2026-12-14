@@ -248,12 +248,21 @@ type DeleteItemsResultDTO struct {
 	Applied        bool
 	Mode           string
 	Entries        []DeletePlanDTO
+	Folders        []DeleteFolderDTO
 	Warnings       []string
 	Trashed        int
 	Deleted        int
 	Failed         int
 	DirsPruned     int
 	ReclaimedBytes int64
+}
+
+// DeleteFolderDTO is a folder a deletion empties and removes, relative
+// to its library's root, with the companions (a cover, notes, rip logs)
+// that go with it, by name.
+type DeleteFolderDTO struct {
+	Path       string
+	Companions []string
 }
 
 // errEpisodeNotDeletable refuses a podcast episode on a delete surface.
@@ -334,6 +343,7 @@ func (l *Tools) DeleteItems(ctx context.Context, uc *UserCtx, apiPIDs []string, 
 	d.keepUnseen(plan)
 	out := DeleteItemsResultDTO{Mode: mode, Entries: d.entries(plan)}
 	if dryRun {
+		out.Folders = folderDTOs(plan, plan.Folders(d.sidecars))
 		return out, nil
 	}
 	// A started delete finishes and is recorded, whatever happens to the
@@ -440,6 +450,7 @@ func (l *Tools) DeleteItemFiles(ctx context.Context, uc *UserCtx, apiItemPID str
 	}
 	out := DeleteItemsResultDTO{Mode: mode, Entries: d.entries(plan)}
 	if dryRun {
+		out.Folders = folderDTOs(plan, plan.Folders(d.sidecars))
 		return out, nil
 	}
 	ctx = context.WithoutCancel(ctx)
@@ -459,12 +470,21 @@ func (l *Tools) DeleteItemFiles(ctx context.Context, uc *UserCtx, apiItemPID str
 	return out, nil
 }
 
+// stayedFile is why a planned file of an applied delete did not go: a
+// failure, saying where it left the file, or the catalog's skip as the
+// run went (its library flagged read-only, or its cue rip's tracks
+// changed, since the plan), by code.
+type stayedFile struct {
+	why     string
+	failure trash.Failure
+	code    trash.SkipCode
+}
+
 // applyDeletion applies a delete plan and maps each planned file that
-// stayed to why, in words: the run goes on past a move it could not
-// make, and skips an action whose library was flagged read-only, or whose
-// cue rip's tracks changed, since the plan, so the plan alone would
+// stayed to why: the run goes on past a move it could not make, and
+// skips an action the plan no longer holds for, so the plan alone would
 // report the file gone.
-func (l *Tools) applyDeletion(ctx context.Context, plan *trash.Plan) (*trash.Report, map[model.PID]string, error) {
+func (l *Tools) applyDeletion(ctx context.Context, plan *trash.Plan) (*trash.Report, map[model.PID]stayedFile, error) {
 	if l.deleteApplyHook != nil {
 		l.deleteApplyHook(ctx)
 	}
@@ -478,20 +498,22 @@ func (l *Tools) applyDeletion(ctx context.Context, plan *trash.Plan) (*trash.Rep
 	for _, f := range sidecars {
 		l.log.Warn("a sidecar stayed beside a deleted file", "file", string(f.FilePID), "err", f.Err)
 	}
-	stayed := make(map[model.PID]string, len(own))
+	stayed := make(map[model.PID]stayedFile, len(own))
 	refused := false
 	for _, f := range own {
-		stayed[f.FilePID] = l.failureCause(f.Err)
+		stayed[f.FilePID] = stayedFile{why: l.failureCause(f.Err), failure: f}
 		refused = refused || l.Roots.storageRefused(f.Err) != ""
 	}
-	planned := 0
+	planned := map[model.PID]bool{}
 	for _, a := range plan.Actions {
 		if a.Skip {
-			planned++
+			planned[a.FilePID] = true
 		}
 	}
-	if rep.Skipped > planned {
-		l.skippedAsItRan(ctx, plan, stayed)
+	for _, sk := range rep.Skips {
+		if !planned[sk.FilePID] {
+			stayed[sk.FilePID] = stayedFile{why: sk.Reason, code: sk.Code}
+		}
 	}
 	return rep, stayed, nil
 }
@@ -507,44 +529,6 @@ func (l *Tools) applyDelete(ctx context.Context, plan *trash.Plan) (*trash.Repor
 	return l.lib.ApplyDelete(ctx, plan)
 }
 
-// skippedAsItRan adds to stayed each file the catalog skipped as the
-// delete ran, which its report counts and does not name: a file its item
-// still holds after the run did not go.
-func (l *Tools) skippedAsItRan(ctx context.Context, plan *trash.Plan, stayed map[model.PID]string) {
-	readOnly := map[model.PID]bool{}
-	libs, err := l.lib.Libraries(ctx)
-	if err != nil {
-		l.log.Warn("reading the libraries a delete skipped in", "err", err)
-	}
-	for _, lib := range libs {
-		readOnly[lib.PID] = lib.ReadOnly
-	}
-	held := map[model.PID]map[model.PID]model.ItemFileRef{}
-	for _, a := range plan.Actions {
-		if _, ok := stayed[a.FilePID]; a.Skip || ok {
-			continue
-		}
-		files, read := held[a.ItemPID]
-		if !read {
-			refs, err := l.lib.ItemFiles(ctx, a.ItemPID)
-			if err != nil {
-				l.log.Warn("reading the files a delete skipped", "item", string(a.ItemPID), "err", err)
-			}
-			files = make(map[model.PID]model.ItemFileRef, len(refs))
-			for _, ref := range refs {
-				files[ref.FilePID] = ref
-			}
-			held[a.ItemPID] = files
-		}
-		if ref, kept := files[a.FilePID]; kept {
-			stayed[a.FilePID] = "the cue rip's tracks changed since the plan"
-			if readOnly[ref.LibraryPID] {
-				stayed[a.FilePID] = "library is read-only"
-			}
-		}
-	}
-}
-
 // errNothingDeleted marks the refusal of an applied delete that moved no
 // file, which every caller records as a refused delete.
 var errNothingDeleted = errors.New("nothing was deleted")
@@ -553,9 +537,9 @@ var errNothingDeleted = errors.New("nothing was deleted")
 // while one was due to go: a folder that would not take the move is the
 // library's to fix, a library flagged read-only or a cue rip changed since
 // the plan is said as such, anything else is the server's. Nil once a
-// file went.
-func (l *Tools) deletionRefused(plan *trash.Plan, rep *trash.Report, stayed map[model.PID]string) *Error {
-	if rep.Trashed+rep.Deleted > 0 {
+// file went, or left its place though the catalog's write failed.
+func (l *Tools) deletionRefused(plan *trash.Plan, rep *trash.Report, stayed map[model.PID]stayedFile) *Error {
+	if rep.Trashed+rep.Deleted > 0 || leftItsPlace(stayed) {
 		return nil
 	}
 	for _, f := range rep.Failures {
@@ -569,14 +553,15 @@ func (l *Tools) deletionRefused(plan *trash.Plan, rep *trash.Report, stayed map[
 		return &Error{Kind: KindInternal, Err: errNothingDeleted,
 			Msg: "the delete failed: " + l.failureCause(rep.Failures[0].Err)}
 	}
-	// Skipped as it ran: the reasons are the ones skippedAsItRan wrote.
 	readOnly, changed := false, false
 	for _, a := range plan.Actions {
-		switch why, ok := stayed[a.FilePID]; {
-		case !ok || a.Skip:
-		case why == "library is read-only":
+		if a.Skip {
+			continue
+		}
+		switch stayed[a.FilePID].code {
+		case trash.SkipReadOnly:
 			readOnly = true
-		default:
+		case trash.SkipRipChanged:
 			changed = true
 		}
 	}
@@ -588,6 +573,17 @@ func (l *Tools) deletionRefused(plan *trash.Plan, rep *trash.Report, stayed map[
 			Msg: "the cue rip's tracks changed since the delete was planned, so nothing was deleted; try again"}
 	}
 	return nil
+}
+
+// leftItsPlace reports whether a failed file of a run left the disk or
+// went to the trash before the catalog's write failed.
+func leftItsPlace(stayed map[model.PID]stayedFile) bool {
+	for _, s := range stayed {
+		if d := s.failure.Disk; d == trash.DiskRemoved || d == trash.DiskStranded {
+			return true
+		}
+	}
+	return false
 }
 
 // failedFiles are the files an applied plan tried to remove and could
@@ -783,7 +779,7 @@ func (d *deletion) entries(plan *trash.Plan) []DeletePlanDTO {
 // entriesWithout is entries less the files that stayed. An item a
 // skipped or staying file holds survives, and one the run failed to
 // remove counts against its item with why.
-func (d *deletion) entriesWithout(plan *trash.Plan, stayed map[model.PID]string, failed map[model.PID]bool) []DeletePlanDTO {
+func (d *deletion) entriesWithout(plan *trash.Plan, stayed map[model.PID]stayedFile, failed map[model.PID]bool) []DeletePlanDTO {
 	if !d.read {
 		d.sidecars, d.read = plan.Sidecars(), true
 	}
@@ -804,7 +800,7 @@ func (d *deletion) entriesWithout(plan *trash.Plan, stayed map[model.PID]string,
 		return dto
 	}
 	for i, a := range plan.Actions {
-		if why, ok := stayed[a.FilePID]; a.Skip || ok {
+		if left, ok := stayed[a.FilePID]; a.Skip || ok {
 			kept[a.ItemPID] = true
 			for _, track := range a.Tracks {
 				kept[track] = true
@@ -813,7 +809,7 @@ func (d *deletion) entriesWithout(plan *trash.Plan, stayed map[model.PID]string,
 				dto := entry(a.ItemPID, a.Src)
 				dto.Failed++
 				if dto.Error == "" {
-					dto.Error = why
+					dto.Error = left.why
 				}
 			}
 			continue
@@ -860,18 +856,19 @@ func (d *deletion) entriesWithout(plan *trash.Plan, stayed map[model.PID]string,
 // settle reports an applied plan into out: its totals, and what went,
 // less the files that stayed, each named in a warning, under its item's
 // name for a call that names items.
-func (d *deletion) settle(out *DeleteItemsResultDTO, plan *trash.Plan, rep *trash.Report, stayed map[model.PID]string, byItem bool) {
+func (d *deletion) settle(out *DeleteItemsResultDTO, plan *trash.Plan, rep *trash.Report, stayed map[model.PID]stayedFile, byItem bool) {
 	out.Applied = true
 	out.Trashed, out.Deleted, out.Failed = rep.Trashed, rep.Deleted, rep.Errored
 	out.DirsPruned, out.ReclaimedBytes = rep.DirsPruned, rep.ReclaimedBytes
+	out.Folders = folderDTOs(plan, rep.Pruned)
 	d.applied = true
 	out.Entries = d.entriesWithout(plan, stayed, failedFiles(plan, rep))
 	for _, a := range plan.Actions {
-		why, ok := stayed[a.FilePID]
+		left, ok := stayed[a.FilePID]
 		if !ok {
 			continue
 		}
-		w := stayedWarning(plan.Mode, a.Src, why)
+		w := stayedWarning(a, left)
 		if byItem {
 			w = d.names[a.ItemPID] + ": " + w
 		}
@@ -888,28 +885,61 @@ func goneFromDisk(path string) bool {
 }
 
 // stayedWarning says what became of a planned file the delete reports
-// failed: it stayed, unless a permanent delete removed it from the disk
-// before the catalog refused to let go of it.
-func stayedWarning(mode model.DeleteMode, src, why string) string {
-	name := filepath.Base(src)
-	if mode.BypassesTrash() {
-		if _, err := os.Lstat(src); errors.Is(err, os.ErrNotExist) {
-			return name + " was deleted, but the catalog still lists it: " + why
-		}
+// failed or skipped: it stayed, unless the disk changed before the
+// catalog's write failed, removing it or leaving it in the trash for the
+// catalog to settle when it next opens.
+func stayedWarning(a trash.Action, left stayedFile) string {
+	name := filepath.Base(a.Src)
+	switch left.failure.Disk {
+	case trash.DiskRemoved:
+		return name + " was deleted, but the catalog still lists it: " + left.why
+	case trash.DiskStranded:
+		return name + " went to the trash (" + pathBelow(a.Root, left.failure.TrashPath) +
+			"), but the catalog could not record it and finishes the move when it next opens: " + left.why
 	}
-	return name + " stayed: " + why
+	return name + " stayed: " + left.why
+}
+
+// audited is a file that did not go as an audit record names it: its
+// item, its name, why, and where a failure left it.
+func (s stayedFile) audited(itemPID string, a trash.Action) map[string]string {
+	out := map[string]string{"pid": itemPID, "file": filepath.Base(a.Src), "reason": s.why}
+	if s.failure.Disk != "" {
+		out["disk"] = string(s.failure.Disk)
+	}
+	return out
+}
+
+// folderDTOs are the folders a deletion empties and removes, each
+// relative to the library root of the files it held.
+func folderDTOs(plan *trash.Plan, folders []trash.PrunedFolder) []DeleteFolderDTO {
+	out := make([]DeleteFolderDTO, 0, len(folders))
+	for _, f := range folders {
+		dto := DeleteFolderDTO{Path: filepath.Base(f.Dir)}
+		for _, a := range plan.Actions {
+			if strings.HasPrefix(a.Src, f.Dir+string(filepath.Separator)) {
+				dto.Path = pathBelow(a.Root, f.Dir)
+				break
+			}
+		}
+		for _, c := range f.Companions {
+			dto.Companions = append(dto.Companions, filepath.Base(c))
+		}
+		out = append(out, dto)
+	}
+	return out
 }
 
 // auditDetail is a delete's audit detail with the run's totals and, for
-// each file it failed to remove, the item, the file's name and why.
-func (d *deletion) auditDetail(detail map[string]any, plan *trash.Plan, rep *trash.Report, stayed map[model.PID]string) map[string]any {
+// each file it failed to remove, the item, the file's name, why and
+// where the failure left it.
+func (d *deletion) auditDetail(detail map[string]any, plan *trash.Plan, rep *trash.Report, stayed map[model.PID]stayedFile) map[string]any {
 	detail["trashed"], detail["deleted"], detail["failed"] = rep.Trashed, rep.Deleted, rep.Errored
 	failed := failedFiles(plan, rep)
 	var failures []map[string]string
 	for _, a := range plan.Actions {
 		if failed[a.FilePID] {
-			failures = append(failures, map[string]string{
-				"pid": d.apiPIDs[a.ItemPID], "file": filepath.Base(a.Src), "reason": stayed[a.FilePID]})
+			failures = append(failures, stayed[a.FilePID].audited(d.apiPIDs[a.ItemPID], a))
 		}
 	}
 	if len(failures) > 0 {

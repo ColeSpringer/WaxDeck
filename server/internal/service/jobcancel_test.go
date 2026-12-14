@@ -11,6 +11,7 @@ import (
 
 	"github.com/colespringer/waxbin"
 	"github.com/colespringer/waxbin/enrich"
+	"github.com/colespringer/waxbin/jobs"
 	"github.com/colespringer/waxbin/model"
 
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
@@ -161,13 +162,15 @@ func TestAJobEndingOnItsOwnLetsGoOfItsCancel(t *testing.T) {
 	waitFor(t, func() bool { return heldCancels(svc) == 0 }, "every ended pass's cancel should be let go")
 }
 
-// A running job this process holds no cancel for, as one the command line
-// submits, is refused with its reason, as is anyone but an administrator; a
-// pid naming no job is not found.
-func TestACancelTheServerCannotGiveIsRefused(t *testing.T) {
+// A running pass this process did not start, as one the command line
+// submits, is canceled through the catalog and ends canceled on request;
+// while the server runs a call of its kind inside other work, which may be
+// that very pass, its cancel is refused naming why. Only an administrator
+// cancels, and a pid naming no job is not found.
+func TestACancelReachesAPassTheServerDidNotStart(t *testing.T) {
 	t.Parallel()
-	a := gatedLyricist("a")
-	ctx, svc, admin, _ := openLyricsFixture(t, a)
+	p := newHeldLookup()
+	ctx, svc, admin, _ := openLyricsFixture(t, p)
 	acct, err := svc.Identity.CreateAccount(ctx, AccountCreate{Username: "listener", Password: "correct-horse"})
 	if err != nil {
 		t.Fatal(err)
@@ -181,16 +184,22 @@ func TestACancelTheServerCannotGiveIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer waitForJob(t, ctx, svc, pid)
-	defer a.open()
-	<-a.asked
+	defer p.letGo()
+	<-p.asked
 	apiJob := apiPID(PrefixJob, pid)
 
+	inline := svc.Jobs.inlineCall("enrich")
 	if job, err := svc.Jobs.Status(ctx, apiJob); err != nil || job.Cancelable {
-		t.Fatalf("a pass the server holds no cancel for = %+v (%v), want not cancelable", job, err)
+		t.Fatalf("a pass while an inline enrichment runs = %+v (%v), want not cancelable", job, err)
 	}
 	_, err = svc.Jobs.CancelFor(ctx, admin, apiJob)
 	if KindOf(err) != KindConflict || RefusalParams(err)["reason"] != refusalJobNotHeld {
 		t.Fatalf("its cancel = %v (%v), want a conflict naming %s", err, RefusalParams(err), refusalJobNotHeld)
+	}
+	inline()
+
+	if job, err := svc.Jobs.Status(ctx, apiJob); err != nil || !job.Cancelable || job.CancelRequested {
+		t.Fatalf("the pass = %+v (%v), want cancelable", job, err)
 	}
 	if _, err := svc.Jobs.CancelFor(ctx, listener, apiJob); KindOf(err) != KindForbidden {
 		t.Errorf("a non-administrator's cancel = %v, want forbidden", err)
@@ -198,8 +207,61 @@ func TestACancelTheServerCannotGiveIsRefused(t *testing.T) {
 	if _, err := svc.Jobs.CancelFor(ctx, admin, "jb-01JZX5N8QW3F4V9T2B7KDEXAMPL"); KindOf(err) != KindNotFound {
 		t.Errorf("a cancel of no job = %v, want not-found", err)
 	}
-	if job, err := svc.lib.Job(ctx, pid); err != nil || job.State != model.JobRunning {
-		t.Errorf("after the refused cancels the pass = %+v (%v), want it running on", job, err)
+	got, err := svc.Jobs.CancelFor(ctx, admin, apiJob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != "running" || !got.CancelRequested || got.Cancelable {
+		t.Fatalf("the cancel's answer = %+v, want running with the cancel asked for", got)
+	}
+	<-p.ended
+	p.letGo()
+	waitForJob(t, ctx, svc, pid)
+	if end, err := svc.lib.Job(ctx, pid); err != nil || end.State != model.JobCanceled || end.ErrorReason != jobs.ReasonCancelRequested {
+		t.Fatalf("the ended pass = %+v (%v), want canceled on request", end, err)
+	}
+	waitFor(t, func() bool { return heldCancels(svc) == 0 }, "the ended pass should be let go")
+}
+
+// An item's fetch runs the catalog's pass inside its request, so the pass
+// it lists reads not cancelable while it runs and its cancel is refused
+// naming why: it ends with the fetch.
+func TestAnItemFetchsPassIsNotCanceledOnItsOwn(t *testing.T) {
+	t.Parallel()
+	p := newHeldLookup()
+	ctx, svc, admin, _ := openLyricsFixture(t, p)
+	apiItem, _ := fixtureTrackPID(t, ctx, svc, admin, "Amber Waves")
+	// Standing in for the registration a contact brings; ranked first, it
+	// leaves the want to the catalog's pass.
+	svc.Enrichment.sources.builtins = []enrich.Provider{&lyricist{name: enrich.ProviderLRCLIB}}
+	if _, err := svc.Enrichment.PutEnrichmentSources(ctx, admin, []EnrichmentSource{{"lrclib", true}, {"held", true}}); err != nil {
+		t.Fatal(err)
+	}
+	fetched := make(chan error, 1)
+	go func() {
+		_, _, err := svc.Enrichment.EnrichItemFor(ctx, admin, apiItem, []string{enrichWantLyrics}, nil)
+		fetched <- err
+	}()
+	defer func() {
+		p.letGo()
+		if err := <-fetched; err != nil {
+			t.Errorf("the fetch = %v", err)
+		}
+	}()
+	<-p.asked
+	apiJob := apiPID(PrefixJob, newestJob(t, ctx, svc, "enrich"))
+
+	if job, err := svc.Jobs.Status(ctx, apiJob); err != nil || job.State != "running" || job.Cancelable {
+		t.Fatalf("the fetch's pass = %+v (%v), want running and not cancelable", job, err)
+	}
+	_, err := svc.Jobs.CancelFor(ctx, admin, apiJob)
+	if KindOf(err) != KindConflict || RefusalParams(err)["reason"] != refusalJobNotHeld {
+		t.Fatalf("its cancel = %v (%v), want a conflict naming %s", err, RefusalParams(err), refusalJobNotHeld)
+	}
+	select {
+	case <-p.ended:
+		t.Fatal("the refused cancel stopped the fetch's pass")
+	default:
 	}
 }
 

@@ -84,8 +84,10 @@ bearer:
      zeros. The work stays leased and comes back in a later batch once
      its lease lapses.
    - `not-found`: the track no longer holds the audio the key names (it
-     was rewritten, replaced, re-cut, trashed, or left the library). Its
-     work is dropped; do not send the vector again.
+     was rewritten, replaced, re-cut, trashed with nothing left to restore
+     it, or left the library). Its work is dropped; do not send the vector
+     again. A track in the trash that a restore would bring back with that
+     audio still holds it, so its vector is filed.
    - `internal`: the server could not read its catalog to check the
      vector. The work comes back in a later batch once its lease lapses.
 

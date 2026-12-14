@@ -1,0 +1,184 @@
+package service
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+
+	"github.com/colespringer/waxbin"
+	"github.com/colespringer/waxbin/model"
+)
+
+// heldPlaces is what uc's server delta since a cursor says of its play
+// state, by api pid: what a second device of the account follows.
+func heldPlaces(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, since string) map[string]int64 {
+	t.Helper()
+	out := map[string]int64{}
+	for {
+		delta, err := svc.SyncServerDelta(ctx, uc, since, 500)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range delta.Events {
+			if e.Kind == eventPlayState && e.PlayState != nil {
+				out[e.PID] = e.PlayState.PositionMS
+			}
+		}
+		since = delta.NextSince
+		if !delta.More {
+			return out
+		}
+	}
+}
+
+// A book merge carries each holder's place onto the book it makes, and
+// the holder's other devices are told it is there.
+func TestABookMergeTellsEachHolderWhereItCarriedTheirPlace(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc, book, _, _ := bookToolFixture(t, false)
+	if _, err := svc.Playback.Checkpoint(ctx, uc, apiPID(PrefixBook, book), 4200, nil); err != nil {
+		t.Fatal(err)
+	}
+	since, err := svc.MintServerCursor(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := svc.Tools.StartBookMerge(ctx, uc, apiPID(PrefixBook, book), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := attempt(t, ctx, svc, 1); err != nil {
+		t.Fatal(err)
+	}
+	done := toolTask(t, ctx, svc, task.ID)
+	if done.State != taskStateDone || len(done.ResultPIDs) != 1 {
+		t.Fatalf("task = %s (error %q), results %v; want it done with the merged book", done.State, done.Error, done.ResultPIDs)
+	}
+	if got, ok := heldPlaces(t, ctx, svc, uc, since)[done.ResultPIDs[0]]; !ok || got != 4200 {
+		t.Fatalf("the holder's delta says %d of the merged book (sent %v), want 4200", got, ok)
+	}
+}
+
+// A CUE split carries each holder's place in a carved track onto the
+// piece it becomes, and the holder's other devices are told it is there.
+func TestACueSplitTellsEachHolderWhereItCarriedTheirPlace(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc, one, _, _ := cueSplitFixture(t)
+	if _, err := svc.Playback.Checkpoint(ctx, uc, one, 1500, nil); err != nil {
+		t.Fatal(err)
+	}
+	since, err := svc.MintServerCursor(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := svc.Tools.StartCueSplit(ctx, uc, one, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := attempt(t, ctx, svc, 1); err != nil {
+		t.Fatal(err)
+	}
+	done := toolTask(t, ctx, svc, task.ID)
+	if done.State != taskStateDone || len(done.ResultPIDs) != 2 {
+		t.Fatalf("task = %s (error %q), results %v; want it done with two tracks", done.State, done.Error, done.ResultPIDs)
+	}
+	if got, ok := heldPlaces(t, ctx, svc, uc, since)[done.ResultPIDs[0]]; !ok || got != 1500 {
+		t.Fatalf("the holder's delta says %d of the first piece (sent %v), want 1500", got, ok)
+	}
+}
+
+// A part that lands in a book's folder after listening started, before
+// the listener's place, moves that place on by its length in the catalog,
+// and the listener's other devices are told where it went.
+func TestAPartLandingMidBookTellsEachHolderWhereTheirPlaceMoved(t *testing.T) {
+	t.Parallel()
+	var root string
+	ctx, svc, uc := openEnrichFixture(t, func(c *Config) { root = c.Roots[0].Path })
+	dir := filepath.Join(root, "Tess Tool", "Tool Book")
+	toolBook(t, dir, 1)
+	toolBook(t, dir, 3)
+	if _, err := svc.lib.Scan(ctx, waxbin.ScanRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	book, parts := theToolBook(t, svc)
+	if parts != 2 {
+		t.Fatalf("parts = %d, want the two as one book", parts)
+	}
+	api := apiPID(PrefixBook, book)
+	// A second into the third part, which follows the 3s first.
+	if _, err := svc.Playback.Checkpoint(ctx, uc, api, 4000, nil); err != nil {
+		t.Fatal(err)
+	}
+	since, err := svc.MintServerCursor(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	toolBook(t, dir, 2)
+	if _, err := svc.lib.Scan(ctx, waxbin.ScanRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, parts := theToolBook(t, svc); parts != 3 {
+		t.Fatalf("parts = %d, want the late part in the book", parts)
+	}
+	st, err := svc.lib.Playback().State(ctx, model.PID(uc.CatalogPID), book)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.PositionMS != 8000 {
+		t.Fatalf("the catalog holds the place at %d, want 8000: the 4s part landed before it", st.PositionMS)
+	}
+	waitFor(t, func() bool {
+		return heldPlaces(t, ctx, svc, uc, since)[api] == 8000
+	}, "the holder's delta telling the moved place")
+}
+
+// A listener's own checkpoint is told once, by the call that made it:
+// the feed passes over the row it logs, and another holder of the same
+// book hears nothing of it.
+func TestAListenersOwnCheckpointIsToldOnce(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc, book, _, _ := bookToolFixture(t, false)
+	acct, err := svc.Identity.CreateAccount(ctx, AccountCreate{
+		Username: "bea", Password: "correct-horse", Roles: []string{"admin"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bea, err := svc.Grants.UserCtxFor(ctx, acct.User)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Playback.Checkpoint(ctx, bea, apiPID(PrefixBook, book), 1000, nil); err != nil {
+		t.Fatal(err)
+	}
+	feedCaughtUp(t, ctx, svc)
+	svc.followPlayState(ctx)
+	since, _, err := svc.db.LatestEvent(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Playback.Checkpoint(ctx, uc, apiPID(PrefixBook, book), 500, nil); err != nil {
+		t.Fatal(err)
+	}
+	feedCaughtUp(t, ctx, svc)
+	svc.followPlayState(ctx)
+	for _, who := range []struct {
+		name string
+		uc   *UserCtx
+		want int
+	}{{"the listener", uc, 1}, {"the other holder", bea, 0}} {
+		events, _, err := svc.db.EventsSince(ctx, who.uc.ID, since, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, e := range events {
+			if e.Kind == eventPlayState && e.ItemPID == string(book) {
+				n++
+			}
+		}
+		if n != who.want {
+			t.Errorf("%s was told of the checkpoint %d times, want %d", who.name, n, who.want)
+		}
+	}
+}

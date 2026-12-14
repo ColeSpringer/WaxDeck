@@ -368,7 +368,6 @@ class _TaskRow extends ConsumerWidget {
         'read-only' => l10n.toolsWaitReadOnly,
         'storage-unwritable' => l10n.toolsWaitStorageUnwritable,
         'engine-unavailable' => l10n.toolsWaitEngineUnavailable,
-        'part-missing' => l10n.toolsWaitPartMissing,
         'put-back-blocked' => l10n.toolsWaitPutBackBlocked,
         'stopped' => l10n.toolsWaitStopped,
         'source-retry' => l10n.toolsWaitSourceRetry,

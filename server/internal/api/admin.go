@@ -461,6 +461,17 @@ func deleteResultJSON(res service.DeleteItemsResultDTO) DeleteItemsResult {
 		}
 		out.Entries = append(out.Entries, row)
 	}
+	if len(res.Folders) > 0 {
+		folders := make([]DeleteFolder, 0, len(res.Folders))
+		for _, f := range res.Folders {
+			folder := DeleteFolder{Path: f.Path}
+			if len(f.Companions) > 0 {
+				folder.Companions = new(append([]string{}, f.Companions...))
+			}
+			folders = append(folders, folder)
+		}
+		out.Folders = &folders
+	}
 	if len(res.Warnings) > 0 {
 		out.Warnings = &res.Warnings
 	}

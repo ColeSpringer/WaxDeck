@@ -1,16 +1,18 @@
 package service
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
 
 	"github.com/colespringer/waxbin"
+	"github.com/colespringer/waxbin/jobs"
 	"github.com/colespringer/waxbin/model"
+	"github.com/colespringer/waxbin/scan"
 	"github.com/colespringer/waxbin/waxerr"
 
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
@@ -100,34 +102,31 @@ func (l *Reads) SetItemsKind(ctx context.Context, uc *UserCtx, apiPIDs []string,
 
 // kindRefusal words a refused kind change. WaxBin's refusals name display
 // paths and bare pids, which are not every caller's to read, so each is
-// logged and answered in WaxDeck's words; its two conflicts, a lease
-// another job holds and a part not on disk, are told apart by the message.
+// logged and answered in WaxDeck's words, told apart by its reason.
 func (l *Reads) kindRefusal(err error) error {
-	msg := err.Error()
-	switch waxerr.CodeOf(err) {
-	case waxerr.CodeConflict:
-		if strings.Contains(msg, "another job holds scope") {
-			return classifyMutation(err)
-		}
-		l.log.Info("a kind change was refused", "err", err)
-		return &Error{Kind: KindConflict, Err: err,
-			Msg: "a file of one of these items is not on disk, so it cannot be read as the new kind"}
-	case waxerr.CodeInvalid:
-		l.log.Info("a kind change was refused", "err", err)
-		var why string
-		switch {
-		case strings.Contains(msg, "is a cue track"):
-			why = "one of these items is a cue track, whose kind follows the file it is cut from"
-		case strings.Contains(msg, "shares the file"):
-			why = "one of these items shares its file with another item"
-		case strings.Contains(msg, "cue sheet beside"):
-			why = "one of these items has a cue sheet beside its file, which would cut it into cue tracks; move the sheet aside first"
-		default:
-			why = "these items cannot change kind"
-		}
-		return &Error{Kind: KindInvalid, Msg: why, Err: err}
+	if jobs.IsLeaseHeld(err) {
+		return classifyMutation(err)
 	}
-	return classify(err)
+	var why string
+	kind := KindInvalid
+	switch waxerr.ReasonOf(err) {
+	case waxbin.ReasonKindNotOnDisk, waxbin.ReasonKindNoFile:
+		kind = KindConflict
+		why = "a file of one of these items is not on disk, so it cannot be read as the new kind"
+	case waxbin.ReasonKindCueTrack:
+		why = "one of these items is a cue track, whose kind follows the file it is cut from"
+	case waxbin.ReasonKindSharedFile:
+		why = "one of these items shares its file with another item"
+	case waxbin.ReasonKindCueSheet:
+		why = "one of these items has a cue sheet beside its file, which would cut it into cue tracks; move the sheet aside first"
+	default:
+		if waxerr.CodeOf(err) != waxerr.CodeInvalid {
+			return classify(err)
+		}
+		why = "these items cannot change kind"
+	}
+	l.log.Info("a kind change was refused", "err", err)
+	return &Error{Kind: kind, Msg: why, Err: err}
 }
 
 // kindTally reads a finished kind change's report, its pids still bare
@@ -243,93 +242,92 @@ func (l *Reads) readItems(ctx context.Context, pids []model.PID) (map[model.PID]
 	return out, nil
 }
 
-// followKindChange brings WaxDeck's own rows to a finished kind change:
-// rows keyed by a pid folded away move to the item that took it in,
-// rows holding a pid's prefixed form take the prefix its kind has now,
-// and the parts a book split minted are granted to whoever could edit
-// the book. Run again it finds nothing left to move, so a restart
-// repeating it is harmless; a failure is answered, for the caller to
-// keep the job's origin and try again at the next start.
+// followIdentities brings WaxDeck's own rows to the items an ended job
+// re-kinded, folded or minted: a kind change's, or a scan's. Run again it
+// finds nothing left to move, so a restart repeating it is harmless; a
+// failure is answered, for the caller to keep the job's origin and try
+// again at the next start.
+func (l *Reads) followIdentities(ctx context.Context, j *model.Job) error {
+	switch j.Kind {
+	case "set-kind":
+		return l.followKindChange(ctx, j)
+	case "scan":
+		return l.followScanIdentities(ctx, j)
+	}
+	return nil
+}
+
+// followKindChange follows a kind change's report.
 func (l *Reads) followKindChange(ctx context.Context, j *model.Job) error {
+	var r waxbin.KindReport
+	if j.Result != "" {
+		if err := json.Unmarshal([]byte(j.Result), &r); err != nil {
+			l.log.Warn("reading a kind change's report", "job", string(j.PID), "err", err)
+			return nil
+		}
+	}
+	// The catalog completes a crashed change's report from what it
+	// recorded when it opens; one it could not is completed by a later
+	// open. A change cut off before it named its targets did nothing.
+	if j.State == model.JobCrashed && j.Params != "" && len(r.Targets) == 0 {
+		return errors.New("the report of a kind change a crash cut off is not complete yet")
+	}
+	return l.remapIdentities(ctx, j.PID, r.Converted, r.Absorbed, r.Created)
+}
+
+// followScanIdentities follows what a scan did to items' pids, which its
+// job records whenever it changed anything.
+func (l *Reads) followScanIdentities(ctx context.Context, j *model.Job) error {
 	if j.Result == "" {
 		return nil
 	}
-	var r waxbin.KindReport
+	var r struct{ scan.Result }
 	if err := json.Unmarshal([]byte(j.Result), &r); err != nil {
-		l.log.Warn("reading a kind change's report", "job", string(j.PID), "err", err)
+		l.log.Warn("reading a scan's result", "job", string(j.PID), "err", err)
+		return nil
+	}
+	return l.remapIdentities(ctx, j.PID, r.Converted, r.Absorbed, r.Created)
+}
+
+// remapIdentities moves WaxDeck's rows after job changed items' kind:
+// rows keyed by a pid folded away move to the item that took it in, rows
+// holding a pid's prefixed form take the prefix its kind has now, and
+// each part a split minted is granted to whoever could edit the item it
+// came from.
+func (l *Reads) remapIdentities(ctx context.Context, job model.PID, converted []model.PID, absorbed, created map[model.PID]model.PID) error {
+	if len(converted) == 0 && len(absorbed) == 0 && len(created) == 0 {
 		return nil
 	}
 	// A bounded transaction: a stop asked for mid-way must not cut it.
 	ctx = context.WithoutCancel(ctx)
-	moves := wdb.KindMoves{Absorbed: map[string]string{}, Kinds: map[string]string{}, Created: map[string]string{},
-		Grants: map[string]string{}}
-	albums := map[model.PID]model.PID{}
+	moves := wdb.KindMoves{Absorbed: map[string]string{}, Kinds: map[string]string{}, Created: map[string]string{}}
 	// An item gone since has nothing to move; a catalog that could not
 	// answer fails the follow-up, which keeps it for a repeat.
-	pids := slices.Concat(r.Converted, slices.Sorted(maps.Keys(r.Created)))
-	for _, to := range r.Absorbed {
+	pids := slices.Clone(converted)
+	for _, to := range absorbed {
 		pids = append(pids, to)
 	}
-	items, readErr := l.readItems(ctx, pids)
+	items, err := l.readItems(ctx, pids)
+	if err != nil {
+		l.log.Warn("reading the items a job changed the kind of", "job", string(job), "err", err)
+		return err
+	}
 	kindOf := func(p model.PID) {
 		if it := items[p]; it != nil {
 			moves.Kinds[string(p)] = mediaTypeForKind(it.Kind)
-			albums[p] = it.AlbumPID
 		}
 	}
-	for _, p := range r.Converted {
+	for _, p := range converted {
 		kindOf(p)
 	}
-	for from, to := range r.Absorbed {
+	for from, to := range absorbed {
 		moves.Absorbed[string(from)] = string(to)
 		kindOf(to)
 	}
-	// A split part came from the converted item on its album: the book
-	// keeps its pid on its first part, and the others land beside it.
-	// One on no such album is the split book's only when the change
-	// split that one book and folded no other, which could have minted
-	// it too.
-	var split []model.PID
-	for _, p := range r.Converted {
-		if moves.Kinds[string(p)] == "music" {
-			split = append(split, p)
-		}
+	for part, from := range created {
+		moves.Created[string(part)] = string(from)
 	}
-	for c := range r.Created {
-		it := items[c]
-		if it == nil {
-			continue
-		}
-		for _, p := range split {
-			if albums[p] != "" && albums[p] == it.AlbumPID {
-				moves.Created[string(c)] = string(p)
-				break
-			}
-		}
-		if _, ok := moves.Created[string(c)]; !ok && len(split) == 1 && len(r.Absorbed) == 0 {
-			moves.Created[string(c)] = string(split[0])
-		}
-	}
-	// A part no book can be named for is still its starter's when they
-	// are not an administrator: they could edit every item they named,
-	// so whichever it came from, they may edit the part too.
-	if unplaced := len(r.Created) - len(moves.Created); unplaced > 0 {
-		starter, err := l.Jobs.starter(ctx, j.PID)
-		if err != nil {
-			readErr = cmp.Or(readErr, err)
-		} else if starter != "" && !l.userIsAdmin(ctx, starter) {
-			for c := range r.Created {
-				if _, ok := moves.Created[string(c)]; !ok {
-					moves.Grants[string(c)] = starter
-				}
-			}
-		}
-	}
-	if readErr != nil {
-		l.log.Warn("reading a kind change's items", "job", string(j.PID), "err", readErr)
-		return readErr
-	}
-	if len(moves.Absorbed) == 0 && len(moves.Kinds) == 0 && len(moves.Created) == 0 && len(moves.Grants) == 0 {
+	if len(moves.Absorbed) == 0 && len(moves.Kinds) == 0 && len(moves.Created) == 0 {
 		return nil
 	}
 	remap := l.db.RemapItems
@@ -337,15 +335,8 @@ func (l *Reads) followKindChange(ctx context.Context, j *model.Job) error {
 		remap = l.remapHook
 	}
 	if err := remap(ctx, moves); err != nil {
-		l.log.Warn("moving WaxDeck's rows after a kind change", "job", string(j.PID), "err", err)
+		l.log.Warn("moving WaxDeck's rows after items changed kind", "job", string(job), "err", err)
 		return err
 	}
 	return nil
-}
-
-// userIsAdmin reports whether an account holds the administrator role; one
-// that cannot be read does not.
-func (l *Reads) userIsAdmin(ctx context.Context, userID string) bool {
-	u, err := l.db.UserByID(ctx, userID)
-	return err == nil && hasRole(u.Roles, "admin")
 }

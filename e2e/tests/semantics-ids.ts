@@ -409,6 +409,7 @@ export const SemanticsIds = {
   item: (pid: string | number) => `item-${pid}`,
   itemDelete: 'item-delete',
   itemDeleteConfirm: 'item-delete-confirm',
+  itemDeleteFolders: 'item-delete-folders',
   itemDeleteMode: (mode: string | number) => `item-delete-mode-${mode}`,
   itemDeletePaths: 'item-delete-paths',
   itemDeleteRip: 'item-delete-rip',

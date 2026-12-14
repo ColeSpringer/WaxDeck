@@ -241,11 +241,9 @@ type toolTaskParams struct {
 	Idents map[string]fileIdent `json:"idents,omitempty"`
 	// TrashedFrom is where each source was, in source order, when the
 	// run's trash took it ("" for one it has not taken); Forward says the
-	// run can only go on, what its trash took being gone from the trash;
-	// StrandWaits counts the waits on a source missing from its place.
+	// run can only go on, what its trash took being gone from the trash.
 	TrashedFrom []string `json:"trashedFrom,omitempty"`
 	Forward     bool     `json:"forward,omitempty"`
-	StrandWaits int      `json:"strandWaits,omitempty"`
 	// A book tool's run: when its trash started (what a put-back takes
 	// back is what the trash took from then on), the names its outputs
 	// take, the book the scan made of them, and the failure an undo ends

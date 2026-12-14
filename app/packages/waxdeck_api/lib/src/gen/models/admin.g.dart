@@ -509,9 +509,9 @@ class Job {
   final String state;
 
   /// True while the job runs and `cancelJob` would stop it now: a scan, analyze
-  /// or enrichment pass this server started, not yet asked to cancel, other
-  /// than the rescan a library's media change starts. Always false for a reader
-  /// who is not an administrator.
+  /// or enrichment pass not yet asked to cancel, other than the rescan a
+  /// library's media change starts and one run inside a request or another
+  /// task. Always false for a reader who is not an administrator.
   final bool cancelable;
 
   /// True while a `running` job that was asked to cancel winds down. It then
@@ -546,15 +546,17 @@ class Job {
   /// rather than recognized by size and time) count among the audio files;
   /// `missing` counts items whose files are gone, `promoted` copies that took a
   /// gone file's place, `dropped` the records of gone files removed, and
-  /// `walkErrors` entries the scan could not read, which no file count holds.
-  /// `rootUnreachable` says a library's folder could not be reached, so nothing
-  /// under it was marked missing, and `subPathGone` that the folder asked for
-  /// was not there. For administrators, `runs` lists each library's own counts
-  /// in the same words, with its `libraryPid` and `library` name, and
-  /// `rootsUnreachable` names the libraries whose folder could not be reached.
-  /// An `analyze` pass reports `analyzed`, `loudnessMeasured`, `measureFailed`,
-  /// `skipped` and `errored`, with `fingerprintFallbacks` (files fpcalc could
-  /// not read, fingerprinted another way that does not group with fpcalc's) and
+  /// `walkErrors` entries the scan could not read, which no file count holds,
+  /// and `links` the symbolic links below a library's folder it met and did not
+  /// follow, whose files it does not catalog. `rootUnreachable` says a
+  /// library's folder could not be reached, so nothing under it was marked
+  /// missing, and `subPathGone` that the folder asked for was not there. For
+  /// administrators, `runs` lists each library's own counts in the same words,
+  /// with its `libraryPid` and `library` name, and `rootsUnreachable` names the
+  /// libraries whose folder could not be reached. An `analyze` pass reports
+  /// `analyzed`, `loudnessMeasured`, `measureFailed`, `skipped` and `errored`,
+  /// with `fingerprintFallbacks` (files fpcalc could not read, fingerprinted
+  /// another way that does not group with fpcalc's) and
   /// `fingerprintPartialReads` (fpcalc reads kept although they ended in an
   /// error, their fingerprint covering the span analyzed); an `enrich` pass the
   /// same tallies as the enrichment status's `lastRun`; an `organize` run
@@ -1245,7 +1247,6 @@ class ToolTask {
   /// `catalog-busy` (another job holds the catalog), `catalog-maintenance`,
   /// `read-only` (a library it works in is flagged read-only),
   /// `storage-unwritable` (a folder refuses the server), `engine-unavailable`,
-  /// `part-missing` (a file the catalog has is not where it says),
   /// `put-back-blocked` (a file going back from the trash cannot) or `stopped`
   /// (the server stopped or the run ran out of time). A `catalog-repair` that a
   /// catalog hand-off cut short waits too, with `catalog-maintenance`, and

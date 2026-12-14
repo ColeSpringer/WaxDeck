@@ -27,6 +27,29 @@ func TestADeleteResultCarriesTheSidecarsItNames(t *testing.T) {
 	}
 }
 
+// A delete result names the folders it removes, each with its companions
+// where it has them, and no folder list where none goes.
+func TestADeleteResultCarriesTheFoldersItRemoves(t *testing.T) {
+	t.Parallel()
+	res := deleteResultJSON(service.DeleteItemsResultDTO{Folders: []service.DeleteFolderDTO{
+		{Path: "Artist/Album", Companions: []string{"cover.jpg", "rip.log"}},
+		{Path: "Artist"},
+	}})
+	if res.Folders == nil || len(*res.Folders) != 2 {
+		t.Fatalf("folders = %v, want both", res.Folders)
+	}
+	album, artist := (*res.Folders)[0], (*res.Folders)[1]
+	if album.Path != "Artist/Album" || album.Companions == nil || !slices.Equal(*album.Companions, []string{"cover.jpg", "rip.log"}) {
+		t.Errorf("album folder = %+v, want its cover and rip log", album)
+	}
+	if artist.Path != "Artist" || artist.Companions != nil {
+		t.Errorf("artist folder = %+v, want no companions", artist)
+	}
+	if res := deleteResultJSON(service.DeleteItemsResultDTO{}); res.Folders != nil {
+		t.Errorf("no folders = %v, want them absent", *res.Folders)
+	}
+}
+
 // Both delete verbs preview the sidecars that go with a file and report
 // them once it has gone, each as a place in the library.
 func TestBothDeleteVerbsNameTheSidecarsThatGoWithAFile(t *testing.T) {

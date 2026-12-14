@@ -16,6 +16,7 @@ import (
 
 	"github.com/colespringer/waxbin"
 	"github.com/colespringer/waxbin/config"
+	"github.com/colespringer/waxbin/jobs"
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/organize"
 	"github.com/colespringer/waxbin/query"
@@ -571,9 +572,7 @@ func (l *Roots) SetLibraryMedia(ctx context.Context, uc *UserCtx, apiLibraryPID,
 	force := to != model.MediaAudiobook
 	// It runs to its end: stopped part way it leaves files in the old
 	// medium, which the unforced scans after it skip as unchanged.
-	_, scanErr := l.Jobs.startRunToEnd(l.procCtx, wdb.JobOrigin{UserID: uc.ID}, func(ctx context.Context) (model.PID, error) {
-		return l.lib.StartScan(ctx, waxbin.ScanRequest{LibraryPID: pid, Force: force})
-	})
+	_, scanErr := l.Jobs.startScan(l.procCtx, wdb.JobOrigin{UserID: uc.ID}, true, waxbin.ScanRequest{LibraryPID: pid, Force: force})
 	if scanErr != nil {
 		l.log.Warn("a library's media changed while a catalog job is running; rescan it once the job ends",
 			"library", apiLibraryPID, "force", force, "err", scanErr)
@@ -665,7 +664,7 @@ func (l *Roots) AddLibrary(ctx context.Context, uc *UserCtx, in AddLibraryInput)
 	if in.Managed {
 		mode = model.ModeManaged
 	}
-	lib, path, err := l.registerRoot(ctx, name, path, mode, media, in.AllowAbsent)
+	lib, err := l.registerRoot(ctx, name, path, mode, media, in.AllowAbsent)
 	if err != nil {
 		return LibraryInfo{}, err
 	}
@@ -679,7 +678,7 @@ func (l *Roots) AddLibrary(ctx context.Context, uc *UserCtx, in AddLibraryInput)
 	// the gap is visible rather than silently swallowed.
 	_, scanErr := l.library.Rescan(ctx, false)
 	if scanErr != nil {
-		if KindOf(scanErr) == KindConflict {
+		if jobs.IsLeaseHeld(scanErr) {
 			l.log.Warn("library created while a catalog job is running; its root will index on the next scan, or rescan manually",
 				"library", name)
 		} else {
@@ -777,27 +776,20 @@ func (l *Roots) teachFlowRoot(ctx context.Context, flow FlowRootSync, name, path
 // folder is looked at off every lock, within a bound, so a mount that
 // stopped answering fails this create alone; the write probe goes only
 // into a folder no library holds, never on a read-only server. path is
-// absolute and clean; allowAbsent takes a folder that does not answer yet.
-// It answers the path stored: path with its symlinks followed, when they
-// can be.
-func (l *Roots) registerRoot(ctx context.Context, name, path string, mode model.Mode, media model.MediaType, allowAbsent bool) (*model.Library, string, error) {
+// absolute and clean, and stored as given; allowAbsent takes a folder that
+// does not answer yet.
+func (l *Roots) registerRoot(ctx context.Context, name, path string, mode model.Mode, media model.MediaType, allowAbsent bool) (*model.Library, error) {
 	claim, release, err := l.claimRoot(ctx, name, path, mode == model.ModeManaged)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	defer release()
-	probed, folder, resolved, err := l.lookAtFolder(ctx, claim, allowAbsent)
+	probed, folder, err := l.lookAtFolder(ctx, claim, allowAbsent)
 	if err != nil {
-		return nil, "", err
-	}
-	// The catalog's whole-library scan does not follow a root that is a
-	// symlink, so a path that is one, or runs through one, is stored as
-	// the folder it names.
-	if resolved != "" {
-		path = rootKey(resolved)
+		return nil, err
 	}
 	if err := l.stillFree(ctx, claim, path, folder); err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	if l.creates.free != nil {
 		l.creates.free()
@@ -812,7 +804,7 @@ func (l *Roots) registerRoot(ctx context.Context, name, path string, mode model.
 	if err := l.db.LibraryRootsUpsert(ctx, wdb.LibraryRoot{
 		Path: key, Name: name, CreatedAtNS: time.Now().UnixNano(),
 	}); err != nil {
-		return nil, "", &Error{Kind: KindInternal, Err: err}
+		return nil, &Error{Kind: KindInternal, Err: err}
 	}
 	var opts []waxbin.RootOption
 	if allowAbsent {
@@ -829,9 +821,9 @@ func (l *Roots) registerRoot(ctx context.Context, name, path string, mode model.
 		if derr := l.db.LibraryRootsDelete(context.WithoutCancel(ctx), key); derr != nil {
 			l.log.Warn("dropping the name of a library the catalog refused", "library", name, "err", derr)
 		}
-		return nil, "", classify(err)
+		return nil, classify(err)
 	}
-	return lib, path, nil
+	return lib, nil
 }
 
 // RemoveLibrary takes a library out of the catalog, its files staying on

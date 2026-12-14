@@ -27,6 +27,30 @@
   "@libraryDeleteFilesMenu": {
     "description": "Row in an item's overflow menu that opens the delete dialog. The ellipsis says a dialog follows."
   },
+  "libraryDeleteFolderWith": "{folder}, with {names}",
+  "@libraryDeleteFolderWith": {
+    "description": "One row of the delete dialog's folder list: a folder the deletion empties and removes, by its place in its library, then the files left in it that go with it (a cover, notes, rip logs).",
+    "placeholders": {
+      "folder": {
+        "type": "String",
+        "example": "Hum Collective/Shell Songs"
+      },
+      "names": {
+        "type": "String",
+        "example": "cover.jpg, rip.log"
+      }
+    }
+  },
+  "libraryDeleteFoldersHeading": "{count, plural, =1{Also removes 1 folder, with what is left in it:} other{Also removes {count} folders, with what is left in them:}}",
+  "@libraryDeleteFoldersHeading": {
+    "description": "Line over the delete dialog's list of folders the deletion empties and removes, with the covers, notes and other files left in them, which go too. Said once, over the list.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "1"
+      }
+    }
+  },
   "libraryDeleteKeepsItem": "The item stays in your library on its remaining files.",
   "@libraryDeleteKeepsItem": {
     "description": "Sentence in the delete dialog when the item keeps a file after the deletion (a copy that takes the deleted file's place, or a file left where it is), so the item is not removed from the library."
@@ -58,6 +82,16 @@
       "count": {
         "type": "int",
         "example": "35"
+      }
+    }
+  },
+  "libraryDeleteMoreFolders": "{count, plural, =1{and 1 more folder} other{and {count} more folders}}",
+  "@libraryDeleteMoreFolders": {
+    "description": "Last line of the delete dialog's folder list when it names only the first few folders: how many more the deletion removes.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "6"
       }
     }
   },
@@ -107,6 +141,19 @@
       "list": {
         "type": "String",
         "example": "Hum Collective/Shell Songs/01 - Hell Shell.m4a, Hum Collective/Shell Songs/02 - Tide.m4a"
+      }
+    }
+  },
+  "libraryDeletePreviewFolders": "{count, plural, =1{1 folder} other{{count} folders}}: {list}",
+  "@libraryDeletePreviewFolders": {
+    "description": "What a screen reader hears for the delete dialog's folder list: how many folders the deletion empties and removes, then each by its place in its library, with the files left in it.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "list": {
+        "type": "String",
+        "example": "Hum Collective/Shell Songs, with cover.jpg, rip.log"
       }
     }
   },

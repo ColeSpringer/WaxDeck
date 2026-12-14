@@ -7,7 +7,6 @@ import (
 
 	"github.com/colespringer/waxbin"
 	"github.com/colespringer/waxbin/inbox"
-	"github.com/colespringer/waxbin/waxerr"
 )
 
 // busyCatalog makes every import meet a lease another job holds while
@@ -15,7 +14,7 @@ import (
 func busyCatalog(svc *Library, busy *atomic.Bool) {
 	svc.Ingest.applyImportHook = func(ctx context.Context, plan *inbox.Plan) (*inbox.Report, error) {
 		if busy.Load() {
-			return nil, waxerr.New(waxerr.CodeConflict, "jobs.Run", "another job holds scope fs-mutate")
+			return nil, leaseHeld()
 		}
 		return svc.lib.ApplyImport(ctx, plan)
 	}

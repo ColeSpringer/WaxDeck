@@ -1508,7 +1508,7 @@ func scanTallyJSON(r service.ScanTallyDTO) map[string]any {
 		"updated": r.Updated, "sidecarsUpdated": r.SidecarsUpdated, "copies": r.Copies,
 		"unchanged": r.Unchanged, "errored": r.Errored, "relinked": r.Relinked,
 		"reread": r.Reread, "missing": r.Missing, "promoted": r.Promoted, "dropped": r.Dropped,
-		"skipped": r.Skipped, "walkErrors": r.WalkErrors,
+		"skipped": r.Skipped, "walkErrors": r.WalkErrors, "links": r.Links,
 		"rootUnreachable": r.RootUnreachable, "subPathGone": r.SubPathGone,
 	}
 }

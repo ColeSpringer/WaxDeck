@@ -321,11 +321,10 @@ func TestTheSimilarityLeaseKeepsBackWorkTheTrackNoLongerHolds(t *testing.T) {
 	}
 }
 
-// A track trashed while its work is out is refused the vector reported for
-// it, and the work is dropped: the trashed track has no file to check the
-// key against, and a rewrite before the trash would have had the worker
-// pull, by pid, other audio than the key names.
-func TestAVectorReportedForATrashedTrackIsRefused(t *testing.T) {
+// A track trashed while its work is out still holds the audio the work
+// names, in the trash entry that brings it back: the vector reported for
+// it is filed, the sweep keeps it, and the restore costs no analysis.
+func TestAVectorReportedForATrashedTrackIsFiledForItsRestore(t *testing.T) {
 	t.Parallel()
 	s := newRewrittenTrack(t)
 	w, ok := leaseAll(t, s.ctx, s.svc)[s.pid]
@@ -342,13 +341,67 @@ func TestAVectorReportedForATrashedTrackIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if res.Accepted != 1 || len(res.Rejected) != 0 {
+		t.Fatalf("report = %+v, want the vector filed", res)
+	}
+	sweep := func(when string) {
+		t.Helper()
+		forgetSweep(s.svc)
+		if _, err := s.svc.Similarity.Sweep(s.ctx); err != nil {
+			t.Fatal(err)
+		}
+		if !s.vectorUnder(t, w.Essence) {
+			t.Fatalf("%s: the trashed track's vector is gone", when)
+		}
+		if s.queued(t, w.Essence) {
+			t.Fatalf("%s: the track's work is queued again", when)
+		}
+	}
+	sweep("in the trash")
+
+	entries, err := s.svc.Tools.TrashEntries(s.ctx, s.uc, false, 50)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("trash = %+v (%v), want one entry", entries, err)
+	}
+	if err := s.svc.Tools.RestoreTrashEntry(s.ctx, s.uc, entries[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if s.key(t) != w.Essence {
+		t.Fatalf("the restored track keys %s, want the leased %s", s.key(t), w.Essence)
+	}
+	sweep("after the restore")
+}
+
+// One purged from the trash before its vector comes back holds no audio
+// the vector could be filed against: it is refused as not-found and its
+// work dropped.
+func TestAVectorReportedForAPurgedTrackIsRefused(t *testing.T) {
+	t.Parallel()
+	s := newRewrittenTrack(t)
+	w, ok := leaseAll(t, s.ctx, s.svc)[s.pid]
+	if !ok {
+		t.Fatal("the track was not handed out")
+	}
+	if _, err := s.svc.Tools.DeleteItems(s.ctx, s.uc, []string{s.pid}, "trash", false); err != nil {
+		t.Fatal(err)
+	}
+	if emptied, err := s.svc.Tools.EmptyTrash(s.ctx, s.uc); err != nil || emptied.Purged != 1 {
+		t.Fatalf("emptying the trash = %+v (%v), want one file purged", emptied, err)
+	}
+
+	res, err := s.svc.Similarity.IngestEmbeddings(s.ctx, "test", 8, []EmbeddingUpload{
+		{PID: w.PID, Essence: w.Essence, Vector: []float32{1, 0, 0, 0, 0, 0, 0, 0}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if res.Accepted != 0 || res.Replaced != 0 || len(res.Rejected) != 1 || res.Rejected[0].Code != "not-found" {
 		t.Fatalf("report = %+v, want it refused as not-found", res)
 	}
 	if s.vectorUnder(t, w.Essence) {
-		t.Error("the vector reported for the trashed track was filed")
+		t.Error("the vector reported for the purged track was filed")
 	}
 	if s.queued(t, w.Essence) {
-		t.Error("the trashed track's work stays queued")
+		t.Error("the purged track's work stays queued")
 	}
 }

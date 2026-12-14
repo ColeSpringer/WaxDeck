@@ -4,20 +4,24 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/colespringer/waxbin"
+	"github.com/colespringer/waxbin/config"
 	"github.com/colespringer/waxbin/model"
 
+	"github.com/colespringer/waxdeck/fixtures"
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
 )
 
 // WaxBin's kind refusals are answered in WaxDeck's words, with no path or
-// bare pid, and a reword upstream fails here rather than falling through
-// to the generic sentence.
+// bare pid.
 func TestKindRefusalsKeepTheirWording(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc := newCueFixture(t)
@@ -355,38 +359,127 @@ func TestAnUnownedKindFollowUpThatFailsIsTriedOncePerPass(t *testing.T) {
 	}
 }
 
-// A part a split minted is credited to the book it came from: the book
-// on its album, or the one book the change split when there was only
-// that one. With a second book folded into a track already there, an
-// unmatched part could be either's, so it is credited to neither.
-func TestASplitPartIsCreditedOnlyToTheBookItCameFrom(t *testing.T) {
+// A part a split minted is credited to the item its report names as its
+// source: a change that split two books and folded a third credits each
+// part to its own book.
+func TestASplitPartIsCreditedToTheItemItCameFrom(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc := newCatalogFixture(t)
-	const a, b, loose, part = "01JZX5N8QW3F4V9T2B7KDBOOKA0", "01JZX5N8QW3F4V9T2B7KDBOOKB0", "01JZX5N8QW3F4V9T2B7KDLOOSE0", "01JZX5N8QW3F4V9T2B7KDPART00"
-	albums := map[model.PID]model.PID{a: "01JZX5N8QW3F4V9T2B7KDALBA00", loose: "01JZX5N8QW3F4V9T2B7KDALBL00", part: "01JZX5N8QW3F4V9T2B7KDALBP00"}
+	const a, b, c, loose = "01JZX5N8QW3F4V9T2B7KDBOOKA0", "01JZX5N8QW3F4V9T2B7KDBOOKB0", "01JZX5N8QW3F4V9T2B7KDBOOKC0", "01JZX5N8QW3F4V9T2B7KDLOOSE0"
+	const partA, partB = "01JZX5N8QW3F4V9T2B7KDPARTA0", "01JZX5N8QW3F4V9T2B7KDPARTB0"
 	svc.Reads.kindReadHook = func(_ context.Context, pid model.PID) (*model.ItemView, error) {
-		return &model.ItemView{PID: pid, Kind: model.KindTrack, AlbumPID: albums[pid]}, nil
+		return &model.ItemView{PID: pid, Kind: model.KindTrack}, nil
 	}
-	for _, c := range []struct {
-		name, result string
-		want         map[string]string
-	}{
-		{"one book split", `{"converted":["` + a + `"],"created":{"` + part + `":"` + a + `"}}`, map[string]string{part: a}},
-		{"a second book folded", `{"converted":["` + a + `"],"absorbed":{"` + b + `":"` + loose + `"},"created":{"` + part + `":"` + a + `"}}`, map[string]string{}},
-	} {
-		var got wdb.KindMoves
-		svc.Reads.remapHook = func(_ context.Context, m wdb.KindMoves) error {
-			got = m
-			return nil
-		}
-		j := &model.Job{PID: model.PID("01JZX5N8QW3F4V9T2B7KD" + strings.ToUpper(c.name[:3]) + "JOB"), Kind: "set-kind", State: model.JobDone, Result: c.result}
+	var got wdb.KindMoves
+	svc.Reads.remapHook = func(_ context.Context, m wdb.KindMoves) error {
+		got = m
+		return nil
+	}
+	j := &model.Job{PID: "01JZX5N8QW3F4V9T2B7KDSPLITJ", Kind: "set-kind", State: model.JobDone,
+		Result: `{"converted":["` + a + `","` + b + `"],"absorbed":{"` + c + `":"` + loose + `"},"created":{"` + partA + `":"` + a + `","` + partB + `":"` + b + `"}}`}
+	if err := svc.db.InsertJobOrigin(ctx, wdb.JobOrigin{PID: string(j.PID), UserID: uc.ID, CreatedAtNS: 1}); err != nil {
+		t.Fatal(err)
+	}
+	svc.Jobs.settleJobOrigin(ctx, j)
+	if want := map[string]string{partA: a, partB: b}; !maps.Equal(got.Created, want) {
+		t.Fatalf("created = %v, want %v", got.Created, want)
+	}
+}
+
+// A kind change a crash cut off, whose report the catalog could not
+// complete when it opened, is kept for the next start rather than settled
+// as a change that did nothing: the open then completes it first. One cut
+// off before its first checkpoint has no result at all.
+func TestACutOffKindChangeLeftIncompleteIsKeptForTheNextStart(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc := newCatalogFixture(t)
+	const book = "01JZX5N8QW3F4V9T2B7KDBOOK00"
+	svc.Reads.kindReadHook = func(_ context.Context, pid model.PID) (*model.ItemView, error) {
+		return &model.ItemView{PID: pid, Kind: model.KindBook}, nil
+	}
+	for i, last := range []string{`{"reads":1}`, ""} {
+		j := &model.Job{PID: model.PID(fmt.Sprintf("01JZX5N8QW3F4V9T2B7KDCUTJ%d", i)), Kind: "set-kind", State: model.JobCrashed,
+			Params: `{"targets":["` + book + `"],"kind":"book"}`, Result: last}
 		if err := svc.db.InsertJobOrigin(ctx, wdb.JobOrigin{PID: string(j.PID), UserID: uc.ID, CreatedAtNS: 1}); err != nil {
 			t.Fatal(err)
 		}
-		svc.Jobs.settleJobOrigin(ctx, j)
-		if len(got.Created) != len(c.want) || (len(c.want) > 0 && got.Created[part] != c.want[part]) {
-			t.Errorf("%s: created = %v, want %v", c.name, got.Created, c.want)
+		var remapped []wdb.KindMoves
+		svc.Reads.remapHook = func(_ context.Context, m wdb.KindMoves) error {
+			remapped = append(remapped, m)
+			return nil
 		}
+		svc.Jobs.settleJobOrigin(ctx, j)
+		if has, err := svc.db.HasJobOrigin(ctx, string(j.PID)); err != nil || !has || len(remapped) != 0 {
+			t.Fatalf("result %q: origin %v (%v), remaps %v; want the origin kept and nothing moved", last, has, err, remapped)
+		}
+		nextStart(t, ctx, svc)
+		j.Result = `{"converted":["` + book + `"],"targets":["` + book + `"],"reads":1}`
+		svc.Jobs.settleJobOrigin(ctx, j)
+		if has, err := svc.db.HasJobOrigin(ctx, string(j.PID)); err != nil || has ||
+			len(remapped) != 1 || remapped[0].Kinds[book] != "audiobook" {
+			t.Fatalf("result %q, after the repeat: origin %v (%v), remaps %v; want the book's kind moved and the origin gone", last, has, err, remapped)
+		}
+	}
+}
+
+// A kind change the server's crash cut off is followed once the server is
+// back: the catalog completes its report when it opens, and the start's
+// settle moves WaxDeck's rows by it and tells its starter.
+func TestAKindChangeACrashCutOffIsFollowedAtTheNextStart(t *testing.T) {
+	t.Parallel()
+	dataDir := t.TempDir()
+	if _, err := fixtures.Generate(filepath.Join(dataDir, "configured"), fixtures.Spec{
+		Name: "amber", Codec: fixtures.CodecFLAC, Duration: 2 * time.Second,
+		Tags: map[string]string{"TITLE": "Amber Waves", "ARTIST": "Test Ensemble", "ALBUM": "Signal Garden"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, svc, uc, stop := openServiceAt(t, dataDir, nil)
+	if _, err := svc.lib.Scan(ctx, waxbin.ScanRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	page, err := svc.Reads.Items(ctx, uc, ItemFilter{}, "", 10)
+	if err != nil || len(page.Items) != 1 {
+		t.Fatalf("items = %+v (%v), want the one track", page, err)
+	}
+	track := page.Items[0].PID
+	_, bare, _ := parseAPIPID(track)
+	if _, err := svc.db.Writer().ExecContext(ctx, `INSERT INTO subsonic_bookmarks (user_id, item_pid, position_ms, created_at_ns, updated_at_ns)
+		VALUES (?, ?, 5000, 1, 1)`, uc.ID, track); err != nil {
+		t.Fatal(err)
+	}
+	// The change lands in the catalog, and the server stops before
+	// WaxDeck's rows follow it.
+	svc.Reads.remapHook = func(context.Context, wdb.KindMoves) error { return errors.New("stopped") }
+	job, err := svc.Reads.SetItemsKind(ctx, uc, []string{track}, "audiobook", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, jobPID, _ := parseAPIPID(job.PID)
+	waitFor(t, func() bool {
+		j, err := svc.lib.Job(ctx, jobPID)
+		return err == nil && j.State != model.JobRunning
+	}, "the kind change should end")
+	stop()
+	// What a crash leaves: the job running, its result its last checkpoint.
+	execCatalog(t, filepath.Join(dataDir, "waxbin.db"),
+		`UPDATE job SET state = 'running', result = '{"reads":0}' WHERE pid = '`+string(jobPID)+`'`)
+
+	ctx, svc, uc, _ = openServiceAt(t, dataDir, nil)
+	waitFor(t, func() bool {
+		has, err := svc.db.HasJobOrigin(ctx, string(jobPID))
+		return err == nil && !has
+	}, "the start should settle the cut-off change")
+	if j, err := svc.lib.Job(ctx, jobPID); err != nil || j.State != model.JobCrashed {
+		t.Fatalf("job = %+v (%v), want it reclaimed as crashed", j, err)
+	}
+	var held string
+	if err := svc.db.Reader().QueryRowContext(ctx, `SELECT item_pid FROM subsonic_bookmarks WHERE user_id = ?`, uc.ID).Scan(&held); err != nil ||
+		held != "bk-"+string(bare) {
+		t.Fatalf("bookmark on %q (%v), want it on the book bk-%s", held, err, bare)
+	}
+	if rows := inboxOf(t, ctx, svc, uc, "job-finished", "job-failed"); len(rows) != 1 || rows[0].TargetPID != job.PID {
+		t.Errorf("inbox = %+v, want the change's end told", rows)
 	}
 }
 
@@ -419,45 +512,6 @@ func TestAJobsListReadsEachItemOnce(t *testing.T) {
 	}
 }
 
-// A part split out by a change someone who is not an administrator
-// started, whose source its books cannot tell, is granted to them: every
-// item they named was theirs to edit, so whichever book it came from, it
-// is too. An administrator's change grants nothing on that guess.
-func TestAnUnplacedSplitPartIsGrantedToAStarterWhoMayEditEveryBook(t *testing.T) {
-	t.Parallel()
-	ctx, svc, admin := newCatalogFixture(t)
-	acct, err := svc.Identity.CreateAccount(ctx, AccountCreate{Username: "splitter", Password: "correct-horse", UploadEnabled: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	const a, b, part = "01JZX5N8QW3F4V9T2B7KDBOOKA0", "01JZX5N8QW3F4V9T2B7KDBOOKB0", "01JZX5N8QW3F4V9T2B7KDPART00"
-	svc.Reads.kindReadHook = func(_ context.Context, pid model.PID) (*model.ItemView, error) {
-		return &model.ItemView{PID: pid, Kind: model.KindTrack}, nil
-	}
-	for _, c := range []struct {
-		name, starter string
-		want          map[string]string
-	}{
-		{"a curator's split", acct.User.ID, map[string]string{part: acct.User.ID}},
-		{"an administrator's split", admin.ID, map[string]string{}},
-	} {
-		var got wdb.KindMoves
-		svc.Reads.remapHook = func(_ context.Context, m wdb.KindMoves) error {
-			got = m
-			return nil
-		}
-		j := &model.Job{PID: model.PID("01JZX5N8QW3F4V9T2B7KD" + strings.ToUpper(c.name[:3]) + "JOB"), Kind: "set-kind",
-			State: model.JobDone, Result: `{"converted":["` + a + `","` + b + `"],"created":{"` + part + `":"` + a + `"}}`}
-		if err := svc.db.InsertJobOrigin(ctx, wdb.JobOrigin{PID: string(j.PID), UserID: c.starter, CreatedAtNS: 1}); err != nil {
-			t.Fatal(err)
-		}
-		svc.Jobs.settleJobOrigin(ctx, j)
-		if len(got.Created) != 0 || len(got.Grants) != len(c.want) || got.Grants[part] != c.want[part] {
-			t.Errorf("%s: created %v, grants %v; want no source and grants %v", c.name, got.Created, got.Grants, c.want)
-		}
-	}
-}
-
 // A kind change's tally is what it did once it ends: while it runs, its
 // job holds only how far its reads got, and the tally stays absent.
 func TestARunningKindChangeShowsNoTally(t *testing.T) {
@@ -471,4 +525,171 @@ func TestARunningKindChangeShowsNoTally(t *testing.T) {
 	if j.SetKind == nil || len(j.SetKind.Converted) != 1 {
 		t.Fatalf("finished kind change tally = %+v, want the converted book", j.SetKind)
 	}
+}
+
+// scanReKindsTracks gives each fixture track a listen and a play-state
+// stamp, moves the library onto Audiobooks through rescan, and waits for
+// the rescan's folds to reach WaxDeck's rows: every listen and stamp then
+// names an item the catalog still has, as a book.
+func scanReKindsTracks(t *testing.T, rescan func(ctx context.Context, svc *Library, uc *UserCtx, lib LibraryInfo)) {
+	t.Helper()
+	ctx, svc, uc := newCatalogFixture(t)
+	libs, err := svc.Roots.Libraries(ctx)
+	if err != nil || len(libs) != 1 {
+		t.Fatalf("libraries = %+v (%v), want the fixture root", libs, err)
+	}
+	tracks := seedTrackRows(t, ctx, svc, uc)
+	rescan(ctx, svc, uc, libs[0])
+	awaitRowsOnBooks(t, ctx, svc, uc, tracks)
+}
+
+// seedTrackRows gives each track a listen and a play-state stamp, and
+// answers how many tracks there are.
+func seedTrackRows(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx) int {
+	t.Helper()
+	var sessions []wdb.ListenSession
+	for i, apiPID := range fixtureItemPIDs(t, ctx, svc, uc) {
+		_, bare, _ := parseAPIPID(apiPID)
+		sessions = append(sessions, wdb.ListenSession{UserID: uc.ID, SessionID: fmt.Sprintf("s-%d", i), ItemPID: string(bare),
+			MediaType: "music", StartedAt: time.Now(), MsPlayed: 60000})
+		if _, err := svc.db.Writer().ExecContext(ctx, `INSERT INTO play_state_stamps (user_id, item_pid, position_ns) VALUES (?, ?, ?)`,
+			uc.ID, string(bare), int64(i+1)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := svc.db.InsertListens(ctx, sessions); err != nil {
+		t.Fatal(err)
+	}
+	return len(sessions)
+}
+
+// awaitRowsOnBooks waits for every listen and stamp to name a book the
+// catalog has, after a scan folded the given number of tracks into books.
+func awaitRowsOnBooks(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, tracks int) {
+	t.Helper()
+	page, err := svc.Reads.Items(ctx, uc, ItemFilter{}, "", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	books := map[string]bool{}
+	for _, it := range page.Items {
+		if _, bare, _ := parseAPIPID(it.PID); strings.HasPrefix(it.PID, PrefixBook+"-") {
+			books[string(bare)] = true
+		}
+	}
+	if len(books) == 0 || len(page.Items) >= tracks {
+		t.Fatalf("items after the rescan = %+v, want the tracks folded into books", page.Items)
+	}
+	const (
+		listens = `SELECT item_pid, media_type FROM listen_sessions WHERE user_id = ?`
+		stamps  = `SELECT item_pid, 'audiobook' FROM play_state_stamps WHERE user_id = ?`
+	)
+	held := func(q string) [][2]string {
+		rows, err := svc.db.Reader().QueryContext(ctx, q, uc.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var out [][2]string
+		for rows.Next() {
+			var r [2]string
+			if err := rows.Scan(&r[0], &r[1]); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, r)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	moved := func() bool {
+		for _, r := range slices.Concat(held(listens), held(stamps)) {
+			if !books[r[0]] || r[1] != "audiobook" {
+				return false
+			}
+		}
+		return true
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for !moved() {
+		if time.Now().After(deadline) {
+			t.Fatalf("after the rescan listens are on %v and stamps on %v, want each on a book of %v",
+				held(listens), held(stamps), books)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// The rescan a library's move onto Audiobooks starts folds its tracks
+// into books, and their listens and play-state stamps follow.
+func TestAMediaChangeRescanMovesTheFoldedTracksRows(t *testing.T) {
+	t.Parallel()
+	scanReKindsTracks(t, func(ctx context.Context, svc *Library, uc *UserCtx, lib LibraryInfo) {
+		info, err := svc.Roots.SetLibraryMedia(ctx, uc, lib.PID, "audiobook")
+		if err != nil || !info.ScanStarted {
+			t.Fatalf("the media change = %+v (%v), want its rescan started", info, err)
+		}
+		waitForJob(t, ctx, svc, newestJob(t, ctx, svc, "scan"))
+	})
+}
+
+// A scan nobody here started, the watcher's or a command line's, that
+// folds tracks into books moves their rows the same way.
+func TestAnUnownedScanThatFoldsTracksMovesTheirRows(t *testing.T) {
+	t.Parallel()
+	scanReKindsTracks(t, func(ctx context.Context, svc *Library, uc *UserCtx, lib LibraryInfo) {
+		_, bare, _ := parseAPIPID(lib.PID)
+		root, err := svc.Roots.libraryByPID(ctx, bare)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.lib.AddRoot(ctx, config.Root{Path: root.DisplayRoot, Mode: root.Mode, Media: model.MediaAudiobook, Profile: root.Profile}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.lib.Scan(ctx, waxbin.ScanRequest{LibraryPID: bare}); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// A scan the server started that ends after the job follower stopped,
+// as one a shutdown cuts short does, is followed at the next start: the
+// catalog records its folds after the follower is gone.
+func TestAScanEndingAfterTheFollowerStoppedIsFollowedAtTheNextStart(t *testing.T) {
+	t.Parallel()
+	dataDir := t.TempDir()
+	for _, title := range []string{"One", "Two", "Three", "Four"} {
+		if _, err := fixtures.Generate(filepath.Join(dataDir, "configured", "Signal Garden"), fixtures.Spec{
+			Name: strings.ToLower(title), Codec: fixtures.CodecFLAC, Duration: 2 * time.Second,
+			Tags: map[string]string{"TITLE": title, "ARTIST": "Test Ensemble", "ALBUM": "Signal Garden"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, svc, uc, stop := openServiceAt(t, dataDir, nil)
+	if _, err := svc.lib.Scan(ctx, waxbin.ScanRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	tracks := seedTrackRows(t, ctx, svc, uc)
+	libs, err := svc.lib.Libraries(ctx)
+	if err != nil || len(libs) != 1 {
+		t.Fatalf("libraries = %+v (%v), want the configured root", libs, err)
+	}
+	root := libs[0]
+	if _, err := svc.lib.AddRoot(ctx, config.Root{Path: root.DisplayRoot, Mode: root.Mode, Media: model.MediaAudiobook, Profile: root.Profile}); err != nil {
+		t.Fatal(err)
+	}
+	// The follower reads nothing from here, as once a stop has ended it.
+	svc.maintenance.Store(true)
+	job, err := svc.Rescan(ctx, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, pid, _ := parseAPIPID(job.PID)
+	waitForJob(t, ctx, svc, pid)
+	stop()
+
+	ctx, svc, uc, _ = openServiceAt(t, dataDir, nil)
+	awaitRowsOnBooks(t, ctx, svc, uc, tracks)
 }

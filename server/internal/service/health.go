@@ -1427,7 +1427,7 @@ func (l *Health) ResolveUpgrade(ctx context.Context, uc *UserCtx, req UpgradeRes
 	ctx = context.WithoutCancel(ctx)
 	run, err := l.applyUpgradeDelete(ctx, plan, "")
 	switch {
-	case run.trashed() > 0:
+	case run.changed():
 		apiOf := make(map[model.PID]string, len(req.RemoveItemPIDs))
 		for _, p := range req.RemoveItemPIDs {
 			if _, pid, ok := parseAPIPID(p); ok {
@@ -1526,7 +1526,7 @@ func (l *Health) resolveUpgradeFiles(ctx context.Context, uc *UserCtx, item mode
 	ctx = context.WithoutCancel(ctx)
 	run, err := l.applyUpgradeDelete(ctx, plan, item)
 	switch {
-	case run.trashed() > 0:
+	case run.changed():
 		removed := slices.DeleteFunc(slices.Clone(files), func(f model.PID) bool {
 			_, stayed := run.stayed[f]
 			return stayed
@@ -1551,7 +1551,7 @@ func (l *Health) resolveUpgradeFiles(ctx context.Context, uc *UserCtx, item mode
 type upgradeRun struct {
 	plan   *trash.Plan
 	rep    *trash.Report
-	stayed map[model.PID]string
+	stayed map[model.PID]stayedFile
 }
 
 // trashed is how many files went to the trash.
@@ -1560,6 +1560,12 @@ func (r upgradeRun) trashed() int {
 		return 0
 	}
 	return r.rep.Trashed
+}
+
+// changed reports whether the run moved a file, counting one a failed
+// catalog write left in the trash.
+func (r upgradeRun) changed() bool {
+	return r.trashed() > 0 || leftItsPlace(r.stayed)
 }
 
 // left reports whether a planned file of item stayed, which keeps it. A
@@ -1576,12 +1582,12 @@ func (r upgradeRun) left(item model.PID) bool {
 
 // record adds to an upgrade's audit detail the files the run left, as a
 // delete records them: how many, and each with its item (as itemPID
-// names it), its name and why.
+// names it), its name, why, and where a failure left it.
 func (r upgradeRun) record(detail map[string]any, itemPID func(model.PID) string) map[string]any {
 	var failures []map[string]string
 	for _, a := range r.plan.Actions {
-		if why, ok := r.stayed[a.FilePID]; ok {
-			failures = append(failures, map[string]string{"pid": itemPID(a.ItemPID), "file": filepath.Base(a.Src), "reason": why})
+		if left, ok := r.stayed[a.FilePID]; ok {
+			failures = append(failures, left.audited(itemPID(a.ItemPID), a))
 		}
 	}
 	if len(failures) > 0 {
@@ -1614,15 +1620,23 @@ func (l *Health) applyUpgradeDelete(ctx context.Context, plan *trash.Plan, item 
 		return run, refused
 	}
 	if left := rep.Errored + rep.Skipped; left > 0 {
-		reason := ""
 		for _, a := range plan.Actions {
-			if why, ok := stayed[a.FilePID]; ok {
-				reason = ": " + why
-				break
+			if stay, ok := stayed[a.FilePID]; ok {
+				return run, upgradeLeftError(left, a, stay)
 			}
 		}
-		return run, &Error{Kind: KindConflict,
-			Msg: fmt.Sprintf("%d of the files could not be moved to the trash%s", left, reason)}
+		return run, &Error{Kind: KindConflict, Msg: fmt.Sprintf("%d of the files could not be moved to the trash", left)}
 	}
 	return run, nil
+}
+
+// upgradeLeftError refuses an upgrade some of whose files did not go, by
+// the first of them, said as its delete warning says it: one a failed
+// catalog write left removed or in the trash is not one that stayed.
+func upgradeLeftError(left int, a trash.Action, stay stayedFile) *Error {
+	msg := fmt.Sprintf("%d of the files could not be moved to the trash: %s", left, stay.why)
+	if disk := stay.failure.Disk; disk != "" && disk != trash.DiskInPlace {
+		msg = fmt.Sprintf("%d of the files did not go to the trash as planned: %s", left, stayedWarning(a, stay))
+	}
+	return &Error{Kind: KindConflict, Msg: msg}
 }

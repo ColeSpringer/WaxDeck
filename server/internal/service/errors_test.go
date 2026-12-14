@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/colespringer/waxbin"
+	"github.com/colespringer/waxbin/jobs"
 	"github.com/colespringer/waxbin/waxerr"
 
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
@@ -84,8 +86,7 @@ func TestClassifiedMessagesDropOperationNames(t *testing.T) {
 		err  error
 		want string
 	}{
-		{"one layer", waxerr.New(waxerr.CodeConflict, "jobs.Run", "another job holds scope fs-mutate"),
-			"another job holds scope fs-mutate"},
+		{"one layer", leaseHeld(), "another job holds scope fs-mutate"},
 		{"a wrapped refusal", waxerr.Wrap(waxerr.CodeInvalid, "store.EditItemFields",
 			waxerr.New(waxerr.CodeInvalid, "editfield.parse", `year: "abc" is not a number`)),
 			`year: "abc" is not a number`},
@@ -99,12 +100,51 @@ func TestClassifiedMessagesDropOperationNames(t *testing.T) {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
 	}
-	if busy := classifyMutation(waxerr.New(waxerr.CodeConflict, "jobs.Run", "another job holds scope fs-mutate")); KindOf(busy) != KindCatalogBusy || strings.Contains(busy.Error(), "jobs.") {
+	if busy := classifyMutation(leaseHeld()); KindOf(busy) != KindCatalogBusy || strings.Contains(busy.Error(), "jobs.") {
 		t.Errorf("lease contention = %v (%s), want catalog-busy without the op", busy, KindOf(busy))
 	}
 	var se *Error
 	if !errors.As(classify(waxerr.New(waxerr.CodeIO, "store.Open", "disk on fire")), &se) || se.Msg != "" {
 		t.Errorf("internal failure message = %q, want none", se.Msg)
+	}
+}
+
+// leaseHeld is the conflict a catalog job answers while another job holds
+// its scope.
+func leaseHeld() error {
+	return waxerr.New(waxerr.CodeConflict, "jobs.Run", "another job holds scope fs-mutate").WithReason(jobs.ReasonLeaseHeld)
+}
+
+// Only a held lease reads as a busy catalog, known by its reason whatever
+// its words; any other conflict is the caller's to resolve.
+func TestOnlyAHeldLeaseReadsBusy(t *testing.T) {
+	t.Parallel()
+	proxied := waxerr.New(waxerr.CodeConflict, "proxy", "lease taken").WithReason(jobs.ReasonLeaseHeld)
+	for _, err := range []error{leaseHeld(), proxied} {
+		if got := classifyMutation(err); KindOf(got) != KindCatalogBusy {
+			t.Errorf("%v = %s, want catalog-busy", err, KindOf(got))
+		}
+	}
+	notOnDisk := waxerr.New(waxerr.CodeConflict, "waxbin.StartSetItemKind", "a.flac is not on disk").WithReason(waxbin.ReasonKindNotOnDisk)
+	if got := classifyMutation(notOnDisk); KindOf(got) != KindConflict {
+		t.Errorf("a file not on disk = %s, want conflict", KindOf(got))
+	}
+
+	l := bareLibrary(&core{log: slog.New(slog.DiscardHandler)})
+	for _, c := range []struct {
+		err  error
+		kind ErrorKind
+		want string
+	}{
+		{proxied, KindCatalogBusy, "a conflicting catalog job is already running"},
+		{waxerr.New(waxerr.CodeConflict, "op", "x").WithReason(waxbin.ReasonKindNoFile), KindConflict, "is not on disk"},
+		{waxerr.New(waxerr.CodeInvalid, "op", "x").WithReason(waxbin.ReasonKindCueTrack), KindInvalid, "is a cue track"},
+		{waxerr.New(waxerr.CodeInvalid, "op", "x").WithReason(waxbin.ReasonKindSharedFile), KindInvalid, "shares its file"},
+		{waxerr.New(waxerr.CodeInvalid, "op", "x").WithReason(waxbin.ReasonKindCueSheet), KindInvalid, "has a cue sheet beside its file"},
+	} {
+		if got := l.Reads.kindRefusal(c.err); KindOf(got) != c.kind || !strings.Contains(got.Error(), c.want) {
+			t.Errorf("%s refusal = %v (%s), want %s saying %q", waxerr.ReasonOf(c.err), got, KindOf(got), c.kind, c.want)
+		}
 	}
 }
 
@@ -123,8 +163,7 @@ func TestATaskFailureReadsWithoutOperationNames(t *testing.T) {
 	}{
 		{"a sibling's prefix", errors.New("waxtap: extraction failed (YouTube may have changed)"),
 			"extraction failed (YouTube may have changed)", "extraction failed (YouTube may have changed)"},
-		{"a catalog refusal", fmt.Errorf("%w: %w", errToolPermanent,
-			waxerr.New(waxerr.CodeConflict, "jobs.Run", "another job holds scope fs-mutate")),
+		{"a catalog refusal", fmt.Errorf("%w: %w", errToolPermanent, leaseHeld()),
 			"another job holds scope fs-mutate", "another job holds scope fs-mutate"},
 		{"a permanent failure", fmt.Errorf("%w: bad item pid %q", errToolPermanent, "x"),
 			`bad item pid "x"`, `bad item pid "x"`},

@@ -170,6 +170,18 @@ class ArtRoles {
   final ArtSource? artSource;
 }
 
+/// A folder a deletion empties and removes.
+class DeleteFolder {
+  const DeleteFolder({required this.path, this.companions = const []});
+
+  /// The folder, relative to its library's root.
+  final String path;
+
+  /// The files that go with the folder, by name: its cover, notes, rip logs and
+  /// other companions. Absent when none goes.
+  final List<String> companions;
+}
+
 /// A deletion (or a dry-run plan) of some of one item's files.
 class DeleteItemFilesRequest {
   const DeleteItemFilesRequest({
@@ -218,6 +230,7 @@ class DeleteItemsResult {
     this.trashed = 0,
     this.deleted = 0,
     this.failed = 0,
+    this.folders = const [],
     this.dirsPruned = 0,
     this.reclaimedBytes = 0,
   });
@@ -232,9 +245,12 @@ class DeleteItemsResult {
   final List<DeletePlanEntry> entries;
 
   /// What the deletion did beside removing files, in sentences: a copy that
-  /// took a deleted file's place, and a file it could not remove, which stayed
-  /// and is not counted in `entries`. A whole-item delete names each under its
-  /// item's name. Absent when there is nothing to say.
+  /// took a deleted file's place, and a file it could not remove, which is not
+  /// counted in `entries`: one that stayed, one a `permanent` deletion removed
+  /// from the disk though the catalog still lists it, or one that went to the
+  /// trash though the catalog could not record it, which the catalog finishes
+  /// when it next opens. A whole-item delete names each under its item's name.
+  /// Absent when there is nothing to say.
   final List<String> warnings;
 
   /// Files moved to the trash. Absent from a plan.
@@ -246,6 +262,14 @@ class DeleteItemsResult {
   /// Files the deletion tried to remove and could not, which stayed where they
   /// were; `entries` say whose. Absent from a plan.
   final int failed;
+
+  /// The folders the deletion empties and removes, with the companions that go
+  /// with each: into the trash for `trash`, for good for `permanent`. A plan
+  /// reads them as they stand now, so a file that arrives meanwhile, or a file
+  /// that fails to go, keeps its folder; an applied result names those that
+  /// went. An in-place library's companions keep their folder. Absent when none
+  /// goes.
+  final List<DeleteFolder> folders;
 
   /// Folders the deletion emptied and removed. Absent from a plan.
   final int dirsPruned;
@@ -681,11 +705,13 @@ class ItemResolution {
   final List<ItemSummary> items;
 
   /// The requested PIDs gone for everyone: no item answers to it any more (a
-  /// kind change folded it into another) or ever did. An archived item is
-  /// answered rather than named here. One merely out of the caller's sight (a
-  /// grant, a content setting) is not named either, because it can come back.
-  /// As requested, in request order, a repeated PID once, and empty (left off
-  /// the wire) when no miss was one of these.
+  /// kind change folded it into another) or ever did, or its item was purged
+  /// from the trash, deleted permanently or pruned, with nothing left to
+  /// restore it. An item in the trash or whose library was removed is answered
+  /// rather than named here. One merely out of the caller's sight (a grant, a
+  /// content setting) is not named either, because it can come back. As
+  /// requested, in request order, a repeated PID once, and empty (left off the
+  /// wire) when no miss was one of these.
   final List<String> departed;
 }
 

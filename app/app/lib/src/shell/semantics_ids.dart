@@ -426,6 +426,7 @@ abstract final class SemanticsIds {
   static String item(Object pid) => 'item-$pid';
   static const String itemDelete = 'item-delete';
   static const String itemDeleteConfirm = 'item-delete-confirm';
+  static const String itemDeleteFolders = 'item-delete-folders';
   static String itemDeleteMode(Object mode) => 'item-delete-mode-$mode';
   static const String itemDeletePaths = 'item-delete-paths';
   static const String itemDeleteRip = 'item-delete-rip';

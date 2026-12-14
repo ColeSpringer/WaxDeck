@@ -30,9 +30,9 @@ type testCatalog struct {
 	raw  []byte
 }
 
-// testCatalogStamp is the fake catalog's baseline stamp, and the live
-// catalog's for newTestBackups.
-const testCatalogStamp uint32 = 0x7e57ca7a
+// testCatalogStamp is the fake catalog's baseline stamp, and the one
+// newTestBackups's build carries.
+const testCatalogStamp int32 = 0x7e57ca7a
 
 func (c testCatalog) Backup(ctx context.Context, dest string, _ port.BackupOptions) error {
 	if c.fail {
@@ -46,7 +46,7 @@ func (c testCatalog) Backup(ctx context.Context, dest string, _ port.BackupOptio
 		return err
 	}
 	defer db.Close()
-	_, err = db.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", int32(testCatalogStamp)))
+	_, err = db.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", testCatalogStamp))
 	return err
 }
 
@@ -67,7 +67,7 @@ func newTestBackups(t *testing.T) (*Backups, *wdb.DB, string) {
 	}
 	l := bareLibrary(&core{db: d, log: slog.New(slog.DiscardHandler)})
 	b := newBackups(d, testCatalog{}, l.Audit, l.Integrations, l.log, dataDir, nil)
-	b.catalogStamp = func(context.Context) (uint32, error) { return testCatalogStamp, nil }
+	b.catalogStamp = func() (int32, error) { return testCatalogStamp, nil }
 	clk := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	b.now = func() time.Time {
 		clk = clk.Add(time.Minute)
@@ -162,7 +162,7 @@ func TestBackupRunProducesArchive(t *testing.T) {
 		rc.Close()
 		entries[f.Name] = buf.Bytes()
 	}
-	if stamp, err := sqliteHeaderVersion(bytes.NewReader(entries["waxbin.db"])); err != nil || stamp != testCatalogStamp {
+	if stamp, err := port.ReadStamp(bytes.NewReader(entries["waxbin.db"])); err != nil || stamp != testCatalogStamp {
 		t.Fatalf("waxbin.db entry stamp = (%x, %v), want the catalog's snapshot", stamp, err)
 	}
 	if !bytes.HasPrefix(entries["waxdeck.db"], []byte("SQLite format 3\x00")) {
@@ -484,9 +484,9 @@ func TestStageRefusesUnfinishedAndWarnsWithoutProber(t *testing.T) {
 	}
 }
 
-// Staging reads the live catalog's stamp from the file the server has
-// open, so a backup this server just took stages.
-func TestABackupStagesUnderTheLiveCatalogsStamp(t *testing.T) {
+// A backup this server just took carries this build's stamp, so it
+// stages.
+func TestABackupStagesUnderThisBuildsStamp(t *testing.T) {
 	t.Parallel()
 	ctx, svc, _ := newCatalogFixture(t)
 	b := NewBackups(svc, t.TempDir(), nil)
@@ -523,18 +523,9 @@ func TestStageRefusesACatalogFromAnotherBaseline(t *testing.T) {
 	}
 
 	b, _, dataDir := newTestBackups(t)
-	b.catalogStamp = func(ctx context.Context) (uint32, error) {
-		return catalogFileStamp(ctx, filepath.Join(t.TempDir(), "absent.db"))
-	}
+	b.catalogStamp = port.BaselineStamp
 	b.catalog = testCatalog{raw: healthy}
 	healthyRow := createAndRun(t, b)
-	_, err = b.StageRestore(ctx, nil, healthyRow.ID)
-	wantKind(t, err, KindInternal)
-	live := filepath.Join(t.TempDir(), "live.db")
-	if err := os.WriteFile(live, healthy, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	b.catalogStamp = func(ctx context.Context) (uint32, error) { return catalogFileStamp(ctx, live) }
 	b.catalog = testCatalog{raw: stale}
 	_, err = b.StageRestore(ctx, nil, createAndRun(t, b).ID)
 	wantKind(t, err, KindInvalid)

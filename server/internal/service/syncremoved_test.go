@@ -5,8 +5,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/colespringer/waxbin/model"
+	"github.com/colespringer/waxdeck/fixtures"
 	"github.com/oklog/ulid/v2"
 )
 
@@ -202,5 +204,54 @@ func TestRemovedItemsAnswerAsAsked(t *testing.T) {
 	}
 	if got, err := f.svc.RemovedItems(f.ctx, tooMany[:500]); err != nil || len(got) != 1 {
 		t.Fatalf("500 repeats of one pid = %v (%v), want it once", got, err)
+	}
+}
+
+// Removing a library archives its items until its folder is added again,
+// and the re-add's scan brings each back under its pid: a device keeps the
+// bytes it downloaded. The delta hides them and RemovedItems names none.
+func TestARemovedLibrarysItemsAreHiddenNotRemoved(t *testing.T) {
+	t.Parallel()
+	ctx, svc, admin, _ := openServiceAt(t, t.TempDir(), nil)
+	dir := t.TempDir()
+	if _, err := fixtures.Generate(dir, fixtures.Spec{
+		Name: "round-trip", Codec: fixtures.CodecFLAC, Duration: 2 * time.Second,
+		Tags: map[string]string{"TITLE": "Round Trip", "ARTIST": "Remover"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	lib, err := svc.Roots.AddLibrary(ctx, admin, AddLibraryInput{Name: "music", Path: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pid string
+	waitFor(t, func() bool {
+		page, err := svc.Reads.Items(ctx, admin, ItemFilter{}, "", 50)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, it := range page.Items {
+			if it.Title == "Round Trip" {
+				pid = it.PID
+			}
+		}
+		return pid != ""
+	}, "the track cataloged")
+	snap, err := svc.SyncCatalogSnapshot(ctx, admin, "", 500)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := svc.Roots.RemoveLibrary(ctx, admin, lib.PID); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return removalAudit(t, ctx, svc, lib.PID) != nil }, "the removal audited")
+
+	f := removedFixture{ctx: ctx, svc: svc, admin: admin, snapshot: snap.NextSince}
+	if got := f.tombstones(t)[pid]; got != syncReasonHidden {
+		t.Fatalf("the delta's reason for %s = %q, want %q", pid, got, syncReasonHidden)
+	}
+	if got, err := svc.RemovedItems(ctx, []string{pid}); err != nil || len(got) != 0 {
+		t.Fatalf("a removed library's item was named: %v (%v)", got, err)
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/colespringer/waxbin"
 	"github.com/colespringer/waxbin/analyze"
 	"github.com/colespringer/waxbin/enrich"
 	"github.com/colespringer/waxbin/model"
@@ -79,8 +80,8 @@ type jobWatch struct {
 	changed map[model.PID]struct{}
 	running map[model.PID]string
 	read    map[model.PID]model.Job
-	// held is each job this process started and may cancel, until a read
-	// finds it ended and lets go of it.
+	// held is each job this process started and may cancel, or asked the
+	// catalog to cancel, until a read finds it ended and lets go of it.
 	held map[model.PID]*heldJob
 	// bound is the context of each job started under one of its own whose
 	// kind runs to its end, or whose kind its start could not read:
@@ -90,6 +91,10 @@ type jobWatch struct {
 	// toEnd is the context of each job its start restricted to run to its
 	// end: released at its end, and never canceled.
 	toEnd map[model.PID]context.CancelFunc
+	// inline counts the calls of each kind the server runs inside other
+	// work right now; each kind runs under an exclusive lease, so a running
+	// job of a kind counted here may be one of them.
+	inline map[string]int
 }
 
 // heldJob is the cancel of the context a job runs under, and whether a
@@ -175,16 +180,49 @@ func (w *jobWatch) askCancel(pid model.PID, kind string) bool {
 	return true
 }
 
-// cancelState answers whether askCancel would stop a running job of kind
-// now, and whether a cancel was asked of it.
+// askedThroughCatalog marks a job the catalog was asked to cancel, which
+// this process holds no context for, as held with its cancel asked for.
+func (w *jobWatch) askedThroughCatalog(pid model.PID) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.held == nil {
+		w.held = map[model.PID]*heldJob{}
+	}
+	w.held[pid] = &heldJob{cancel: func() {}, requested: true}
+}
+
+// cancelState answers whether a cancel would stop a running job of kind
+// now, and whether a cancel was asked of it. One this process holds no
+// context for stops through the catalog unless its start restricted it to
+// run to its end or it may be a call the server runs inside other work.
 func (w *jobWatch) cancelState(pid model.PID, kind string) (cancelable, requested bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if h, ok := w.held[pid]; ok {
 		return !h.requested, h.requested
 	}
-	_, bound := w.bound[pid]
-	return bound && cancelableJobKinds[kind], false
+	if _, bound := w.bound[pid]; bound {
+		return cancelableJobKinds[kind], false
+	}
+	_, toEnd := w.toEnd[pid]
+	return !toEnd && cancelableJobKinds[kind] && w.inline[kind] == 0, false
+}
+
+// inlineCall counts a catalog call of kind the server makes inside other
+// work until the returned func is called.
+func (l *Jobs) inlineCall(kind string) func() {
+	w := &l.jobs
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.inline == nil {
+		w.inline = map[string]int{}
+	}
+	w.inline[kind]++
+	return sync.OnceFunc(func() {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		w.inline[kind]--
+	})
 }
 
 func (w *jobWatch) saw(pid model.PID) {
@@ -509,9 +547,10 @@ func (l *Jobs) announceJobs(ctx context.Context, seen map[model.PID]jobSeen, job
 		l.Roots.noteRefusedMoves(&j)
 		// Most jobs have no one to tell: an upload's imports, deletes,
 		// the scheduler's own runs. Only a pass's pictures matter then,
-		// a kind change's pids, which WaxDeck's own rows follow, and a
-		// removed library, whose name and grants WaxDeck keeps.
-		if j.Kind == "enrich" || j.Kind == "set-kind" || j.Kind == "remove-root" || l.hasOrigin(ctx, j.PID) {
+		// the pids a kind change or a scan changed, which WaxDeck's own
+		// rows follow, and a removed library, whose name and grants
+		// WaxDeck keeps.
+		if j.Kind == "enrich" || j.Kind == "set-kind" || j.Kind == "scan" || j.Kind == "remove-root" || l.hasOrigin(ctx, j.PID) {
 			l.settleLater(func(ctx context.Context) { l.onJobFinished(ctx, &j) })
 		}
 	}
@@ -596,16 +635,16 @@ func (l *Jobs) onJobFinished(ctx context.Context, j *model.Job) {
 		(*hook)(j, false)
 		defer (*hook)(j, true)
 	}
-	// A kind change WaxDeck started is followed up when its origin
-	// settles, which a restart repeats; one started elsewhere has no
-	// origin, so a follow-up that fails leaves one of no one's for the
+	// A kind change or scan WaxDeck started is followed up when its
+	// origin settles, which a restart repeats; one started elsewhere has
+	// no origin, so a follow-up that fails leaves one of no one's for the
 	// next start to repeat, and nothing else of the job is to settle.
-	if j.Kind == "set-kind" && !l.hasOrigin(ctx, j.PID) {
-		if l.Reads.followKindChange(ctx, j) != nil {
+	if (j.Kind == "set-kind" || j.Kind == "scan") && !l.hasOrigin(ctx, j.PID) {
+		if l.Reads.followIdentities(ctx, j) != nil {
 			if err := l.db.InsertJobOrigin(context.WithoutCancel(ctx), wdb.JobOrigin{
 				PID: string(j.PID), CreatedAtNS: time.Now().UnixNano(),
 			}); err != nil {
-				l.log.Warn("keeping a kind change's follow-up for a repeat", "job", string(j.PID), "err", err)
+				l.log.Warn("keeping a job's follow-up for a repeat", "job", string(j.PID), "err", err)
 			}
 		}
 		return
@@ -679,7 +718,7 @@ func (l *Jobs) settleJobOrigin(ctx context.Context, j *model.Job) {
 	// Its rows follow before anyone is told: the reader opens what the
 	// change made. A follow-up that failed keeps the origin, so the next
 	// start's settle repeats it.
-	if j.Kind == "set-kind" && l.Reads.followKindChange(ctx, j) != nil {
+	if l.Reads.followIdentities(ctx, j) != nil {
 		return
 	}
 	removed, err := l.Roots.followRootRemoval(ctx, j, o)
@@ -761,6 +800,7 @@ func jobDTO(j *model.Job) Job {
 		Message:  j.Message,
 		Error:    j.Error,
 	}
+	out.ErrorCode, out.ErrorReason = string(j.ErrorCode), string(j.ErrorReason)
 	if j.StartedAt > 0 {
 		out.StartedAt = time.Unix(0, j.StartedAt).UTC()
 	}
@@ -903,7 +943,7 @@ func scanTally(r scan.Result) ScanTallyDTO {
 		Updated: r.ItemsUpdated, SidecarsUpdated: r.SidecarsUpdated, Copies: r.Copies,
 		Unchanged: r.Unchanged, Errored: r.Errored, Relinked: r.Relinked, Reread: r.Reread,
 		Missing: r.Missing, Promoted: r.Promoted, Dropped: r.Dropped, Skipped: r.Skipped,
-		WalkErrors: r.WalkErrors, RootUnreachable: r.RootUnreachable, SubPathGone: r.SubPathGone,
+		WalkErrors: r.WalkErrors, Links: r.Links, RootUnreachable: r.RootUnreachable, SubPathGone: r.SubPathGone,
 	}
 }
 
@@ -981,16 +1021,39 @@ func (l *Jobs) followStarted(ctx context.Context, pid model.PID, userID string) 
 // origin goes in before the job is held or followed, so no cancel or end
 // can be settled without it; an end that came first is settled here.
 func (l *Jobs) startCancelable(parent context.Context, o wdb.JobOrigin, start func(context.Context) (model.PID, error)) (model.PID, error) {
-	return l.startJob(parent, o, false, start)
+	return l.startJob(parent, o, false, false, start)
 }
 
 // startRunToEnd is startCancelable for a job that must run to its end
 // whatever its kind: its context is only released at its end.
 func (l *Jobs) startRunToEnd(parent context.Context, o wdb.JobOrigin, start func(context.Context) (model.PID, error)) (model.PID, error) {
-	return l.startJob(parent, o, true, start)
+	return l.startJob(parent, o, true, false, start)
 }
 
-func (l *Jobs) startJob(parent context.Context, o wdb.JobOrigin, toEnd bool, start func(context.Context) (model.PID, error)) (model.PID, error) {
+// startScan starts a scan as startCancelable, or startRunToEnd, does,
+// recording its origin whoever asked: a stop ends the follower before the
+// catalog's close cuts the scan short, and the folds it records then are
+// followed from the origin at the next start.
+func (l *Jobs) startScan(parent context.Context, o wdb.JobOrigin, toEnd bool, req waxbin.ScanRequest) (model.PID, error) {
+	return l.startJob(parent, o, toEnd, true, func(ctx context.Context) (model.PID, error) {
+		return l.lib.StartScan(ctx, req)
+	})
+}
+
+// keepScanFollowUp records an origin of no one's for an inline scan that
+// changed items' identities, which a stop may have ended after the
+// follower: the next start then follows it, if nothing here has.
+func (l *Jobs) keepScanFollowUp(ctx context.Context, res *waxbin.ScanResult) {
+	if res == nil || res.JobPID == "" {
+		return
+	}
+	if t := res.Total; len(t.Converted) == 0 && len(t.Absorbed) == 0 && len(t.Created) == 0 {
+		return
+	}
+	_ = l.adoptJobWith(ctx, wdb.JobOrigin{PID: string(res.JobPID)})
+}
+
+func (l *Jobs) startJob(parent context.Context, o wdb.JobOrigin, toEnd, keep bool, start func(context.Context) (model.PID, error)) (model.PID, error) {
 	ctx, cancel := context.WithCancel(parent)
 	pid, err := start(ctx)
 	if err != nil {
@@ -998,7 +1061,7 @@ func (l *Jobs) startJob(parent context.Context, o wdb.JobOrigin, toEnd bool, sta
 		return pid, err
 	}
 	o.PID = string(pid)
-	recorded := o.UserID != "" && l.recordOrigin(parent, o) == nil
+	recorded := (o.UserID != "" || keep) && l.recordOrigin(parent, o) == nil
 	j, err := l.readStarted(context.WithoutCancel(parent), pid)
 	switch {
 	case err != nil:
@@ -1046,9 +1109,8 @@ const (
 )
 
 // uncancelable is the refusal of a cancel of a running job of kind that
-// this process holds no cancel for: one its start restricted to run to
-// its end (toEnd), one the command line submitted, or one a request or a
-// worker runs inline.
+// nothing stops: one its start restricted to run to its end (toEnd), or
+// one a request or a worker runs inline.
 func uncancelable(kind string, toEnd bool) *Error {
 	if toEnd {
 		return &Error{Kind: KindConflict, Msg: "this job runs to its end and cannot be canceled",
@@ -1058,7 +1120,7 @@ func uncancelable(kind string, toEnd bool) *Error {
 		return &Error{Kind: KindConflict, Msg: "this kind of job runs to its end and cannot be canceled",
 			Params: map[string]string{"reason": refusalJobRunsToEnd}}
 	}
-	return &Error{Kind: KindConflict, Msg: "this server holds no way to stop the job: the command line submitted it, or it runs inside other work",
+	return &Error{Kind: KindConflict, Msg: "this job runs inside a request or another task and ends with it",
 		Params: map[string]string{"reason": refusalJobNotHeld}}
 }
 
@@ -1071,10 +1133,10 @@ func (l *Jobs) jobOut(j *model.Job) Job {
 	return out
 }
 
-// CancelFor asks a running job this process started to stop, and answers
-// it as it then stands: running with the cancel asked for, or unchanged
-// once ended. Administrators only: anyone else gets what reading the job
-// gives them, or forbidden where they may read it.
+// CancelFor asks a running job to stop, and answers it as it then stands:
+// running with the cancel asked for, or unchanged once ended.
+// Administrators only: anyone else gets what reading the job gives them,
+// or forbidden where they may read it.
 func (l *Jobs) CancelFor(ctx context.Context, uc *UserCtx, apiJobPID string) (Job, error) {
 	if !uc.Admin {
 		if _, err := l.StatusFor(ctx, uc, apiJobPID); err != nil {
@@ -1103,7 +1165,13 @@ func (l *Jobs) CancelFor(ctx context.Context, uc *UserCtx, apiJobPID string) (Jo
 				return Job{}, &Error{Kind: KindInternal, Err: err}
 			}
 		}
-		if !l.jobs.askCancel(pid, j.Kind) {
+		asked := l.jobs.askCancel(pid, j.Kind)
+		if !asked {
+			if asked, err = l.cancelUnheld(ctx, pid, j.Kind); err != nil {
+				return Job{}, err
+			}
+		}
+		if !asked {
 			// One that ended since is answered as it stands.
 			again, err := l.lib.Job(ctx, pid)
 			if err != nil {
@@ -1117,6 +1185,26 @@ func (l *Jobs) CancelFor(ctx context.Context, uc *UserCtx, apiJobPID string) (Jo
 		}
 	}
 	return l.Status(ctx, apiJobPID)
+}
+
+// cancelUnheld cancels through the catalog a running job this process
+// holds no context for, as one the command line submitted, when
+// cancelState says a cancel stops it.
+func (l *Jobs) cancelUnheld(ctx context.Context, pid model.PID, kind string) (bool, error) {
+	if cancelable, _ := l.jobs.cancelState(pid, kind); !cancelable {
+		return false, nil
+	}
+	switch err := l.lib.CancelJob(ctx, pid); {
+	case err == nil:
+		l.jobs.askedThroughCatalog(pid)
+		l.followJob(pid)
+		return true, nil
+	case waxerr.Is(err, waxerr.CodeConflict):
+		// Another process runs it.
+		return false, nil
+	default:
+		return false, classify(err)
+	}
 }
 
 // announceCancel tells the administrators, who list every running job,

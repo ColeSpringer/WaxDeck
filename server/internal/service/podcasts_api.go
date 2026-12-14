@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/colespringer/waxbin/jobs"
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/podcast"
 	"github.com/colespringer/waxbin/query"
@@ -449,7 +450,7 @@ func (l *Podcasts) removeShowDownloads(ctx context.Context, showPID model.PID) {
 		for _, ep := range remaining {
 			res, err := l.lib.Podcasts().Unfetch(cleanupCtx, ep)
 			if err != nil {
-				if KindOf(err) == KindConflict {
+				if jobs.IsLeaseHeld(err) {
 					contended = append(contended, ep)
 					continue
 				}

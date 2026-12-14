@@ -64,10 +64,6 @@ const (
 	// pass before it ends the task safely for its step: the six hours a
 	// health fix may run, the longest a task here is given.
 	toolWaitCap = healthFixTimeout
-	// toolStrandWaits is how often a run waits for a source missing from
-	// where the catalog has it before it stops: a move in progress lands
-	// in that time; a file the trash moved without a record does not.
-	toolStrandWaits = 3
 	// toolCrashRuns is how many runs of a task in a row may end with the
 	// server, never coming back, before the task is parked rather than
 	// run at the next start again.
@@ -674,24 +670,15 @@ func (b *bookTool) changed(what string) error {
 // present are the indexes of the sources the book still holds, each
 // pointed at the file that holds it now (pairs): a source an undo put
 // back is cataloged anew, and a run that then goes on trashes it again.
-// A source whose own file the catalog has where the disk does not is
-// present too, for stranded to find.
 func (b *bookTool) present(ctx context.Context) ([]int, error) {
 	refs, err := b.l.lib.ItemFiles(ctx, b.book)
 	if err != nil {
 		return nil, classify(err)
 	}
-	cataloged := make(map[model.PID]bool, len(refs))
-	for _, r := range refs {
-		cataloged[r.FilePID] = true
-	}
 	var out []int
 	for i, j := range b.pairs(refs) {
-		switch {
-		case j >= 0:
+		if j >= 0 {
 			b.pointAt(i, refs[j].FilePID)
-			out = append(out, i)
-		case cataloged[b.sources[i].file]:
 			out = append(out, i)
 		}
 	}
@@ -717,9 +704,6 @@ func (b *bookTool) makeRoom(ctx context.Context) error {
 	present, err := b.present(ctx)
 	if err != nil {
 		return b.wait(ctx, err)
-	}
-	if i, ok := b.stranded(ctx, present); ok {
-		return b.strand(ctx, i)
 	}
 	if len(present) > 0 {
 		if b.p.TrashFromNS == 0 {
@@ -825,54 +809,6 @@ func (b *bookTool) settleTrashOrLog(ctx context.Context) {
 		b.l.log.Warn("settling a book tool's trash", "task", b.t.ID, "err", err)
 	}
 }
-
-// stranded answers the index of a source the catalog still has that is
-// not on disk where it has it now.
-func (b *bookTool) stranded(ctx context.Context, present []int) (int, bool) {
-	for _, i := range present {
-		if !onDisk(b.current(ctx, i)) {
-			return i, true
-		}
-	}
-	return 0, false
-}
-
-// strand stops a run a source of which is missing from where the catalog
-// has it now: after the run's trash started, the catalog's own trash
-// leaves that when a crash cuts it between a move and its record. A few
-// waits, counted apart from others, give a move in progress time to
-// land; then the run puts back what its trash took and ends keeping its
-// outputs, which hold that source's audio, saying where to look.
-func (b *bookTool) strand(ctx context.Context, i int) error {
-	path := b.current(ctx, i)
-	why := fmt.Sprintf("%s is not where the catalog has it", b.l.Ingest.scrubStoragePaths(path))
-	if b.p.TrashFromNS != 0 {
-		why += fmt.Sprintf("; if the trash moved it without a record, it is in the %s folder of the %s library",
-			model.TrashDirName, cmp.Or(b.l.libraryNameOf(path), "book's"))
-	}
-	if b.p.StrandWaits < toolStrandWaits {
-		b.p.StrandWaits++
-		return b.wait(ctx, &strandErr{msg: why})
-	}
-	if left, err := b.putBack(ctx); left > 0 {
-		return b.wait(ctx, b.puttingBack(err))
-	}
-	b.settleTrashOrLog(ctx)
-	e := &Error{Kind: KindConflict, Err: errToolPermanent, Msg: why}
-	if left := b.whereEnded(ctx); left != "" {
-		e.Msg += "; " + left
-	}
-	b.auditFailed(ctx, e)
-	if err := b.mark(ctx, ""); err != nil {
-		b.l.log.Warn("recording a book tool's stop", "task", b.t.ID, "err", err)
-	}
-	return e
-}
-
-// strandErr is a source missing from its place, which a run waits on.
-type strandErr struct{ msg string }
-
-func (e *strandErr) Error() string { return e.msg }
 
 // fail ends a run a failure that will not pass stopped once its outputs
 // were staged. With nothing taken by its trash its outputs go and the run
@@ -1302,13 +1238,16 @@ func (b *bookTool) complete(ctx context.Context) ([]string, error) {
 	}
 	pid := model.PID(b.p.ResultPID)
 	// A book's position is a book-timeline millisecond whatever its files,
-	// so each account's carries onto the new book unchanged. It is read
-	// from the book worked on, which the trash archives, not forgets.
+	// so each account's carries onto the new book unchanged, and its other
+	// devices are told. It is read from the book worked on, which the trash
+	// archives, not forgets.
 	for userPID, byItem := range b.l.collectToolPositions(ctx, []model.PID{b.book}) {
 		if pos := byItem[b.book]; pos.positionMS > 0 {
 			if err := b.l.lib.Playback().Checkpoint(ctx, userPID, pid, pos.positionMS, pos.asOf()); err != nil {
 				b.l.log.Warn("carrying a book tool's resume position", "user", string(userPID), "err", err)
+				continue
 			}
+			b.l.emitUserEvent(ctx, pos.account, eventPlayState, string(pid))
 		}
 	}
 	result := apiPID(PrefixBook, pid)
@@ -1435,11 +1374,8 @@ func (r *toolRun) waitedOut() bool {
 
 // waitReasonOf names what a run waits on, for a client to word.
 func waitReasonOf(err error) string {
-	var strand *strandErr
 	var putBack *putBackErr
 	switch {
-	case errors.As(err, &strand):
-		return "part-missing"
 	case errors.As(err, &putBack):
 		return "put-back-blocked"
 	case engineAwayErr(err):
@@ -1468,7 +1404,7 @@ func waitReasonOf(err error) string {
 // start drops what the run recorded on its way.
 func (r *toolRun) mark(ctx context.Context, step string) error {
 	if step != r.p.Step {
-		r.p.Waits, r.p.WaitFromNS, r.p.StrandWaits = 0, 0, 0
+		r.p.Waits, r.p.WaitFromNS = 0, 0
 	}
 	r.p.Step = step
 	if step != "" {

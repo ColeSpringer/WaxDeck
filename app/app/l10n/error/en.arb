@@ -185,9 +185,9 @@
   "@errorInvalidRequest": {
     "description": "Error sentence for the spec code `invalid-request`."
   },
-  "errorJobNotHeld": "This server holds no way to stop this job: it was started from the command line, or it runs inside other work. It runs to its end.",
+  "errorJobNotHeld": "This job runs inside other work and ends with it, so it cannot be canceled on its own.",
   "@errorJobNotHeld": {
-    "description": "Error sentence for a cancel refused with `conflict` and the params' reason job-not-held: a running library job this server cannot stop, because the command line submitted it or it runs inline inside a request or another task (one item's enrichment, a watched folder's scan)."
+    "description": "Error sentence for a cancel refused with `conflict` and the params' reason job-not-held: a running library job that runs inline inside a request or another task (one item's enrichment, a watched folder's scan), so it stops only with that work."
   },
   "errorJobRunsToEnd": "This job runs to its end, so it cannot be canceled.",
   "@errorJobRunsToEnd": {

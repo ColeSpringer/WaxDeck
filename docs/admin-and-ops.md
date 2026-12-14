@@ -381,9 +381,10 @@ in all; one a maintenance hand-off cuts short waits it out and starts
 over. A step the catalog refuses, or a third failed attempt, ends the
 repair as failed. The task's summary lists the steps each run finished.
 It writes no file in your libraries,
-so it runs on a read-only server too. The release years and sort keys a
-repair rewrites order what devices list and reach them no other way, so
-when a repair that got past its first step ends, every device
+so it runs on a read-only server too. The artist, album and release
+group sort keys a repair moves order what devices list, and the book
+lengths it rewrites show in those lists; neither reaches devices any
+other way, so when a repair that moved one ends, every device
 re-mirrors the catalog once: at once if it is connected, otherwise when
 it next syncs. A catalog the
 server built fresh reads consistent and stays so, which makes a repair
@@ -461,13 +462,16 @@ it that go with it, and the bytes) before anything moves. A cover or
 lyrics file that another file of the same name still uses stays, and
 goes with the last of them. A delete that leaves a folder in a managed
 library holding only covers, notes and other companions removes the
-folder with them, and the preview does not list those: a trash delete
-keeps them in the trash, a permanent delete removes them for good. An
-in-place library keeps its companions, and their folder. A move the
-library's folder refuses (its permissions, or a read-only mount) is
-reported, never recorded as done: the file stays, a delete that moved
-nothing is refused and audited as refused, and one that moved some
-files says how many stayed and why. The tracks a cue sheet cuts from
+folder with them, and the preview lists each such folder and what goes
+with it: a trash delete keeps them in the trash, a permanent delete
+removes them for good. An in-place library keeps its companions, and
+their folder. A move the library's folder refuses (its permissions, or
+a read-only mount) is reported, never recorded as done: the file stays,
+a delete that moved nothing is refused and audited as refused, and one
+that moved some files says how many stayed and why. A file whose move
+or removal went through while its catalog record failed is said as
+such: deleted though still listed, or in the trash, which the catalog
+settles when it next opens. The tracks a cue sheet cuts from
 one file share it, so they are deleted together or not at all: one
 alone is refused, and the app offers the tracks asked for together with
 every other track their file holds.
@@ -593,8 +597,10 @@ and list, answering within 15 seconds, writable by the server when the
 library is managed and the server is not read-only, not overlapping an
 existing root, the inbox, or the podcast download dir), cataloged, and
 scanned in the background. A path that is a symlink, or runs through
-one, is stored as the folder the link points to, even when that folder
-is not there yet; repointing the link later does not move the library.
+one, is stored as typed and scanned as the folder the link reaches, so
+repointing the link later moves the library with it. Links inside a
+library are not followed: a scan counts them, and its row says how many
+it left out.
 **Folder mounted later** registers a path whose folder is not there yet,
 such as a drive that is mounted after the server starts: its scans
 report it unreachable until the folder appears, and once it does the
@@ -882,9 +888,9 @@ WebSocket channel; `GET /api/v1/tools/tasks/{id}/events` serves a task's
 lifecycle as server-sent events for anything that prefers a plain HTTP
 stream.
 
-An administrator can cancel a running scan, analysis or enrichment pass
-that this server started, whoever or whatever started it (an
-administrator, the schedule, the startup scan, a health fix): its row
+An administrator can cancel a running scan, analysis or enrichment pass,
+whoever or whatever started it (an administrator, the schedule, the
+startup scan, a health fix, the `waxbin` command line): its row
 has a stop control, which asks first. A canceled job reads Canceling
 while it winds down and Stopped once it ends, or Done when it finished
 first. It keeps what it did before it stopped (the files it scanned or
@@ -894,14 +900,15 @@ enrichment that asks again) is not resumed, so start it again to finish
 it. A cancel somebody asked for files no notification for anyone, the
 job's starter included, except a health fix: it still files its notice,
 which says its pass was canceled and what its re-check found. A job the
-server's shutdown stopped still tells its starter. Every other job runs
+server's shutdown stopped still tells its starter, as does one the
+command line canceled. Stopping the server cancels a command line's
+running job, which keeps what it did. Every other job runs
 to its end: a kind change, a library removal, an organize run or its
 undo, the rescan a library's media change starts (stopped part way, it
 would leave files in the old class), the per-request jobs (an upload's
-imports, deletes, restores, emptying the trash, purges), and any job
-this server process holds no way to stop: one submitted from the
-`waxbin` command line, or one run inside other work, such as a single
-item's enrichment or the watcher's scan of a folder
+imports, deletes, restores, emptying the trash, purges), and a scan or
+enrichment run inside other work, such as a single item's enrichment or
+the watcher's scan of a folder, which ends with that work
 (`POST /api/v1/jobs/{pid}/cancel` answers these with `conflict`).
 
 A task that has not finished has a stop control too, for its owner and

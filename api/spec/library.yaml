@@ -462,11 +462,12 @@ paths:
         PIDs that cannot be answered for are omitted rather than
         erroring. Of the omissions, `departed` names the ones gone for
         everyone: no item answers to the PID any more (a kind change
-        folded it into another) or ever did. An archived item (in the
-        trash, purged from it, deleted permanently, or its library
-        removed) is answered as `GET /items/{pid}` answers it, since
-        adding a removed library's folder again brings its items back
-        under the same PIDs. One merely out of the caller's sight (a
+        folded it into another) or ever did, or its item was purged from
+        the trash, deleted permanently or pruned, with nothing left to
+        restore it. An item in the trash or whose library was removed is
+        answered as `GET /items/{pid}` answers it, since a restore or
+        adding the library's folder again brings it back under the same
+        PID. One merely out of the caller's sight (a
         library grant, a content setting) stays an unnamed omission,
         because it can come back. A client holding a list may drop
         exactly the departed PIDs.
@@ -966,9 +967,10 @@ paths:
         Deletes items' files, to the catalog trash by default
         (reversible from the trash surface) or permanently (`mode`
         `permanent`, administrators only). `dryRun` answers the plan
-        (which files and the sidecars that go with them, how many
-        bytes) without deleting, and the response reports the same
-        entries when it applies. Deleting
+        (which files and the sidecars that go with them, the folders
+        the deletion empties and removes, how many bytes) without
+        deleting, and the response reports the same entries when it
+        applies. Deleting
         needs the `delete` permission or the admin role, and every
         pid must be visible to the caller (`not-found` otherwise).
         Items keep their catalog identity: an item that loses its
@@ -985,13 +987,14 @@ paths:
         cue sheet carves out of one file go together: naming some but
         not all is `invalid-request` with `params.reason` `cue-rip`.
         A file the filesystem will not move stays where it is and is
-        never reported gone. When no file went, the call answers
-        `storage-unwritable` for a folder that refused the move (its
-        permissions, or a read-only mount) and `internal` for any other
-        failure, and nothing changed. When some went, it answers what
-        did: `entries` count the files that went, each entry's `failed`
-        and `error` say what stayed of its item and why, and the result
-        totals both.
+        never reported gone; a warning says where a failed delete left
+        a file it had already moved or removed. When every file stayed
+        where it was, the call answers `storage-unwritable` for a
+        folder that refused the move (its permissions, or a read-only
+        mount) and `internal` for any other failure, and nothing
+        changed. Otherwise it answers what happened: `entries` count
+        the files that went, each entry's `failed` and `error` say what
+        of its item failed and why, and the result totals both.
       tags: [library]
       requestBody:
         required: true
@@ -1317,12 +1320,14 @@ components:
           default: []
           description: >
             The requested PIDs gone for everyone: no item answers to it
-            any more (a kind change folded it into another) or ever did.
-            An archived item is answered rather than named here. One
-            merely out of the caller's sight (a grant, a content
-            setting) is not named either, because it can come back. As
-            requested, in request order, a repeated PID once, and empty
-            (left off the wire) when no miss was one of these.
+            any more (a kind change folded it into another) or ever did,
+            or its item was purged from the trash, deleted permanently
+            or pruned, with nothing left to restore it. An item in the
+            trash or whose library was removed is answered rather than
+            named here. One merely out of the caller's sight (a grant, a
+            content setting) is not named either, because it can come
+            back. As requested, in request order, a repeated PID once,
+            and empty (left off the wire) when no miss was one of these.
           items:
             type: string
             pattern: "^(tr|ep|bk)-[0-9A-HJKMNP-TV-Z]{26}$"
@@ -1651,9 +1656,13 @@ components:
           description: >
             What the deletion did beside removing files, in sentences: a
             copy that took a deleted file's place, and a file it could
-            not remove, which stayed and is not counted in `entries`. A
-            whole-item delete names each under its item's name. Absent
-            when there is nothing to say.
+            not remove, which is not counted in `entries`: one that
+            stayed, one a `permanent` deletion removed from the disk
+            though the catalog still lists it, or one that went to the
+            trash though the catalog could not record it, which the
+            catalog finishes when it next opens. A whole-item delete
+            names each under its item's name. Absent when there is
+            nothing to say.
           items:
             type: string
         trashed:
@@ -1670,6 +1679,19 @@ components:
             Files the deletion tried to remove and could not, which
             stayed where they were; `entries` say whose. Absent from a
             plan.
+        folders:
+          type: array
+          default: []
+          description: >
+            The folders the deletion empties and removes, with the
+            companions that go with each: into the trash for `trash`,
+            for good for `permanent`. A plan reads them as they stand
+            now, so a file that arrives meanwhile, or a file that fails
+            to go, keeps its folder; an applied result names those that
+            went. An in-place library's companions keep their folder.
+            Absent when none goes.
+          items:
+            $ref: "#/components/schemas/DeleteFolder"
         dirsPruned:
           type: integer
           description: >
@@ -1681,6 +1703,25 @@ components:
             Disk space the deletion freed: the files a `permanent`
             deletion removed. A move to the trash frees nothing until the
             trash is emptied. Absent from a plan.
+
+    DeleteFolder:
+      type: object
+      description: A folder a deletion empties and removes.
+      required: [path]
+      properties:
+        path:
+          type: string
+          description: The folder, relative to its library's root.
+          example: Hum Collective/Shell Songs
+        companions:
+          type: array
+          default: []
+          description: >
+            The files that go with the folder, by name: its cover,
+            notes, rip logs and other companions. Absent when none goes.
+          items:
+            type: string
+            example: cover.jpg
 
     DeletePlanEntry:
       type: object

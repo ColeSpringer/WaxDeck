@@ -421,19 +421,6 @@ Every entry carries a gate tag saying what actually blocks it:
   pair. Moving the job and `make up` onto the published image, pinned
   with `WAXFLOW_TAG`, waits on that image existing, and on the owner's
   standing call to make no upstream release asks.
-- `[upstream]` **An item moved through a library between two of the
-  library journal's reads is not tombstoned to an account granted that
-  library but neither the one it left nor the one it reached.** The catalog delta sends an account granted some
-  libraries a tombstone only for an item that sat in its libraries at
-  the cursor or since, from a journal that places each item, at each
-  change it reads, in the library it sits in then (a file re-homed
-  between libraries is one placement, however many change rows the scan
-  writes for it; a journal that fell behind is caught up the same way, a
-  batch at a time). An item moved twice between two of those reads, A to
-  B to C, is placed in C, so an account granted B but not A or C that was
-  handed it in B meanwhile is sent no tombstone and keeps the row until
-  it next mirrors. Blocked on WaxBin: "A change does not say where its
-  item sat" in upstream-requests.md.
 
 - `[in-repo]` **A live catalog restore leaves server rows naming the old
   catalog's pids.** Podcast subscriptions and feed state keep shows the

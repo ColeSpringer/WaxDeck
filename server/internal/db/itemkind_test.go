@@ -349,25 +349,3 @@ func TestARemapThatFailsLeavesNoMapTablesBehind(t *testing.T) {
 		t.Fatalf("health row = %q (%v), want the run after the failed one to land", media, err)
 	}
 }
-
-// A part granted to an account directly is that account's to edit after
-// the remap, and only theirs; one granted to an account deleted since
-// grants nothing and stops nothing else.
-func TestARemapGrantsAPartToTheAccountNamed(t *testing.T) {
-	d := openTest(t)
-	ctx := context.Background()
-	for _, u := range []string{"us-split", "us-other"} {
-		if err := d.CreateUser(ctx, mkUser(u, u, nil), false); err != nil {
-			t.Fatal(err)
-		}
-	}
-	const part, orphan = "01JZX5N8QW3F4V9T2B7KDPART00", "01JZX5N8QW3F4V9T2B7KDPART01"
-	if err := d.RemapItems(ctx, KindMoves{Grants: map[string]string{part: "us-split", orphan: "us-gone"}}); err != nil {
-		t.Fatal(err)
-	}
-	for user, want := range map[string]bool{"us-split": true, "us-other": false} {
-		if owns, err := d.UploadOwnsItem(ctx, user, part); err != nil || owns != want {
-			t.Errorf("%s may edit the part = %v (%v), want %v", user, owns, err, want)
-		}
-	}
-}

@@ -338,6 +338,112 @@ void main() {
     );
   });
 
+  testWidgets('the preview names the folders the delete removes, with '
+      'what goes with them', (tester) async {
+    final repo = FakeRepository(
+      sessionState: const SessionState(authenticated: true, user: _admin),
+      items: [testItem('tr-1')],
+    );
+    repo.deletePlansByPid['tr-1'] = const DeletePlanEntry(
+      pid: 'tr-1',
+      files: 1,
+      bytes: 1024,
+      paths: ['Hum Collective/Shell Songs/01.flac'],
+      sidecars: ['Hum Collective/Shell Songs/01.lrc'],
+    );
+    repo.deleteItemsFolders = const [
+      DeleteFolder(
+        path: 'Hum Collective/Shell Songs',
+        companions: ['cover.jpg', 'rip.log'],
+      ),
+      DeleteFolder(path: 'Hum Collective'),
+    ];
+    await _mount(tester, repo);
+    await tester.pumpAndSettle();
+
+    await _delete(tester);
+
+    expect(
+      find.text('Also removes 2 folders, with what is left in them:'),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Hum Collective/Shell Songs, with cover.jpg, rip.log'),
+      findsOneWidget,
+    );
+    expect(find.text('Hum Collective'), findsOneWidget);
+    // Under the sidecars, not among them.
+    expect(
+      tester
+          .getTopLeft(
+            find.text('Also removes 2 folders, with what is left in them:'),
+          )
+          .dy,
+      greaterThan(
+        tester.getTopLeft(find.text('Hum Collective/Shell Songs/01.lrc')).dy,
+      ),
+    );
+    expect(
+      find.bySemanticsLabel(
+        '2 folders: Hum Collective/Shell Songs, with cover.jpg, rip.log, '
+        'Hum Collective',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.bySemanticsIdentifier(SemanticsIds.itemDeleteFolders),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('many folders are capped and counted as folders', (tester) async {
+    final repo = FakeRepository(
+      sessionState: const SessionState(authenticated: true, user: _admin),
+      items: [testItem('tr-1')],
+    );
+    repo.deleteItemsFolders = [
+      for (var i = 1; i <= 7; i++) DeleteFolder(path: 'Album $i'),
+    ];
+    await _mount(tester, repo);
+    await tester.pumpAndSettle();
+
+    await _delete(tester);
+
+    expect(find.text('Album 5'), findsOneWidget);
+    expect(find.text('Album 6'), findsNothing);
+    expect(find.text('and 2 more folders'), findsOneWidget);
+  });
+
+  testWidgets('a plan that removes no folder says nothing of folders', (
+    tester,
+  ) async {
+    final repo = FakeRepository(
+      sessionState: const SessionState(authenticated: true, user: _admin),
+      items: [testItem('tr-1')],
+    );
+    await _mount(tester, repo);
+    await tester.pumpAndSettle();
+
+    await _delete(tester);
+
+    expect(find.textContaining('with what is left in'), findsNothing);
+    expect(
+      find.bySemanticsIdentifier(SemanticsIds.itemDeleteFolders),
+      findsNothing,
+    );
+  });
+
+  test('the folder lines read in Spanish too', () {
+    expect(
+      AppLocalizationsEs().libraryDeleteFoldersHeading(1),
+      'También elimina 1 carpeta, con lo que queda en ella:',
+    );
+    expect(
+      AppLocalizationsEs().libraryDeleteFolderWith('Álbum', 'cover.jpg'),
+      'Álbum, con cover.jpg',
+    );
+  });
+
   test('the sidecar line reads in Spanish too', () {
     expect(
       AppLocalizationsEs().libraryDeleteSidecarsHeading(1),

@@ -29,10 +29,10 @@ abstract interface class AdminApi {
   /// and the podcast download dir), cataloged, and scanned in the background;
   /// browsing and downloading its files work as soon as the scan indexes them.
   /// A path that is a symbolic link, or runs through one, is stored and
-  /// returned as the folder the link points to, followed as far as it goes when
-  /// that folder is not there yet; repointing the link later does not move the
-  /// library. Streaming through the WaxFlow sidecar also needs the sidecar to
-  /// mount the same-named root, so a runtime-added root streams once the
+  /// returned as given and scanned as the folder the link reaches, so a link
+  /// repointed later moves the library with it; links inside the library are
+  /// not followed. Streaming through the WaxFlow sidecar also needs the sidecar
+  /// to mount the same-named root, so a runtime-added root streams once the
   /// sidecar learns it, while downloads and direct playback do not wait on
   /// that; when the sidecar cannot be brought to the new root the 201 carries
   /// `streamingWarning` saying so, rather than reporting a plain success.
@@ -80,15 +80,16 @@ abstract interface class AdminApi {
   /// winds down; it then ends `canceled`, or `done` when it finished first. The
   /// `job` marker fires when the cancel is asked for and again when the job
   /// ends. A job that has already ended answers unchanged, with no error. A job
-  /// canceled on request files no notification, except a health fix's pass: its
-  /// fix still files its notice, which says the pass was canceled rather than
-  /// calling it failed, and what its re-check found. One that ends `canceled`
-  /// with no cancel asked for, as when the server shuts down under it, still
-  /// tells its starter the server stopped before it finished.
+  /// canceled through this endpoint files no notification, except a health
+  /// fix's pass: its fix still files its notice, which says the pass was
+  /// canceled rather than calling it failed, and what its re-check found. Any
+  /// other job that ends `canceled` tells its starter why: the server stopped
+  /// before it finished, as when it shuts down under it, or the command line
+  /// canceled it.
   ///
-  /// What can be canceled: a scan, an analyze pass and an enrichment pass this
-  /// server started, whether an administrator, the schedule or the server
-  /// itself started it. A canceled one keeps what it did before it stopped (the
+  /// What can be canceled: a scan, an analyze pass and an enrichment pass,
+  /// whether an administrator, the schedule, the server itself or the command
+  /// line started it. A canceled one keeps what it did before it stopped (the
   /// files it scanned, the files it analyzed, the lookups it stored). An
   /// ordinary run's next pass carries on from there; a forced one (a scan or
   /// enrichment with `force`, or an enrichment's `forcePhases`) is not resumed,
@@ -97,9 +98,8 @@ abstract interface class AdminApi {
   /// organize run or undo, the rescan a library's media change starts, a job
   /// that answers the request that started it (an upload's import, a delete, a
   /// trash restore, emptying the trash or a purge) and a timeline measurement;
-  /// and so does a scan, analysis or enrichment this server process holds no
-  /// way to stop: one the command line submitted, or one run inside a request
-  /// or another task (one item's enrichment, a watched folder's scan).
+  /// and so does a scan or enrichment run inside a request or another task (one
+  /// item's enrichment, a watched folder's scan), which ends with it.
   Future<Job> cancelJob(String pid);
 
   /// `DELETE /libraries/{pid}`: Remove a library.
@@ -507,12 +507,12 @@ abstract interface class AdminApi {
   /// spending an attempt, and the next starts over. A step the catalog refuses
   /// ends the repair as failed, and so does a third attempt that fails. It
   /// writes no file in any library, so it runs on a read-only server too. The
-  /// release years a repair puts back, and the sort keys it rewrites other than
-  /// an item's own, reach no sync delta, so a repair that got past its first
-  /// step makes every client re-mirror the catalog once, when it ends: every
-  /// catalog sync cursor handed out before then answers 410 `sync-reset` at its
-  /// next use, and connected clients are told to pull at once. One at a time:
-  /// `conflict` while one is queued or running. Administrators only.
+  /// artist, album and release-group sort keys a repair moves, and the book
+  /// lengths it rewrites, reach no sync delta, so a repair that moved one makes
+  /// every client re-mirror the catalog once, when it ends: every catalog sync
+  /// cursor handed out before then answers 410 `sync-reset` at its next use,
+  /// and connected clients are told to pull at once. One at a time: `conflict`
+  /// while one is queued or running. Administrators only.
   Future<ToolTask> repairCatalog();
 
   /// `GET /admin/enrichment-cache`: Census the enrichment response cache.
