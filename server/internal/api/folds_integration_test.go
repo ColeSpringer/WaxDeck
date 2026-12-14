@@ -59,7 +59,7 @@ func TestAMergedNameIsListedAndUnfolded(t *testing.T) {
 	if len(folds) != 1 {
 		t.Fatalf("folds = %+v, want the merge's", folds)
 	}
-	if f := folds[0]; f.EntityType != "artist" || f.Key != key || f.Spelling != key ||
+	if f := folds[0]; f.EntityType != "artist" || f.Key != key || f.Spelling != grp.Losers[0].Name ||
 		f.EntityPid != "ar-"+grp.Survivor.Pid || f.EntityName != grp.Survivor.Name || f.CreatedAt.IsZero() {
 		t.Fatalf("fold = %+v, want %q under the survivor %s", f, key, grp.Survivor.Pid)
 	}
@@ -87,8 +87,14 @@ func TestAMergedNameIsListedAndUnfolded(t *testing.T) {
 	wantStatus(t, reqAs(t, h, "POST", "/api/v1/library/folds/unfold", sam, map[string]any{"entityType": "artist", "keys": []string{key}}),
 		403, "a member's unfold")
 
-	wantStatus(t, h.postJSON(t, "/api/v1/library/folds/unfold", map[string]any{"entityType": "artist", "keys": []string{key}}),
-		204, "the unfold")
+	job := decodeStatus[Job](t, h.postJSON(t, "/api/v1/library/folds/unfold", map[string]any{"entityType": "artist", "keys": []string{key}}),
+		202, "the unfold")
+	if job.Kind != "unfold" {
+		t.Fatalf("the unfold started %+v, want an unfold job", job)
+	}
+	if j := waitForJobDone(t, h, h.token, job.Pid); j.State != "done" {
+		t.Fatalf("the unfold ended %+v", j)
+	}
 	if folds := listed(); len(folds) != 0 {
 		t.Fatalf("folds after the unfold = %+v, want none", folds)
 	}
@@ -131,7 +137,7 @@ func TestAFoldCarriesWhatTellsItApart(t *testing.T) {
 		if f.Key != merged.Folds[0] {
 			continue
 		}
-		if f.Spelling != "kilo artist - kilo album" || f.Folder == nil || *f.Folder != "Kilo Again" ||
+		if f.Spelling != "Kilo Album" || f.Folder == nil || *f.Folder != "Kilo Again" ||
 			f.Library == nil || *f.Library != "dupes" || f.Facet != nil {
 			t.Fatalf("fold = %+v (folder %v, library %v), want Kilo Again within dupes", f, deref(f.Folder), deref(f.Library))
 		}

@@ -156,11 +156,11 @@ void main() {
 
     await _tap(tester, unfold);
     expect(find.text('Unfold this name?'), findsOneWidget);
-    expect(find.textContaining('New or changed files spelled'), findsOneWidget);
+    expect(find.textContaining('are read again'), findsOneWidget);
     expect(
-      find.textContaining('stay until they change'),
+      find.textContaining('"The Beatles" holds included'),
       findsOneWidget,
-      reason: 'the dialog says the filed ones are left where they are',
+      reason: 'the dialog says the filed ones are read again too',
     );
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
@@ -180,9 +180,12 @@ void main() {
       findsNothing,
     );
     expect(find.text('No folded names'), findsOneWidget);
+    final message = container.read(shellMessagesProvider);
+    expect(shellMessageText(message), '"beatles" is unfolding');
     expect(
-      shellMessageText(container.read(shellMessagesProvider)),
-      '"beatles" is unfolded',
+      message!.actionLabel,
+      'Tasks',
+      reason: 'the job that reads the files again is followed in Tasks',
     );
   });
 
@@ -319,7 +322,7 @@ void main() {
     expect(repo.unfoldCalls.single.keys, ['beatles']);
     expect(
       shellMessageText(container.read(shellMessagesProvider)),
-      '"beatles" is unfolded',
+      '"beatles" is unfolding',
     );
     gate.complete();
     await tester.pumpAndSettle();
@@ -350,7 +353,8 @@ void main() {
           'al-1',
           'Blue',
           spelling: 'joni - blue',
-          library: 'Music',
+          folder: 'Blue',
+          library: 'Music HD',
         ),
         _fold(
           'genre',
@@ -378,7 +382,7 @@ void main() {
       within('album', 'al:a', 'In Joni/Blue Again in Music'),
       findsOneWidget,
     );
-    expect(within('album', 'al:b', 'At the top of Music'), findsOneWidget);
+    expect(within('album', 'al:b', 'In Blue in Music HD'), findsOneWidget);
     expect(within('genre', 'genre:chill', 'Genre'), findsOneWidget);
     expect(within('genre', 'mood:chill', 'Mood'), findsOneWidget);
   });
@@ -436,11 +440,11 @@ void main() {
     expect(repo.unfoldCalls.single.keys, ['al:b']);
     expect(
       shellMessageText(container.read(shellMessagesProvider)),
-      '"joni - blue" (In Joni/Blue Three in Music) is unfolded',
+      '"joni - blue" (In Joni/Blue Three in Music) is unfolding',
     );
   });
 
-  testWidgets('album folds no file places say when each was folded', (
+  testWidgets('album folds with no folder say when each was folded', (
     tester,
   ) async {
     final first = DateTime.utc(2026, 10, 1, 9, 30);
@@ -554,7 +558,7 @@ void main() {
     expect(repo.unfoldCalls.single.keys, ['al:b']);
     expect(
       shellMessageText(container.read(shellMessagesProvider)),
-      '"joni - blue" ($folded, 2 of 2) is unfolded',
+      '"joni - blue" ($folded, 2 of 2) is unfolding',
     );
   });
 
@@ -655,10 +659,19 @@ void main() {
       ..duplicateGroups = const [
         DuplicateGroup(
           entityType: 'artist',
-          survivor: DuplicateEntity(pid: 'ar-1', name: 'The Cardinal Waves'),
+          reason: DuplicateReason.sameCollationKey,
+          survivor: DuplicateEntity(
+            pid: 'ar-1',
+            name: 'The Cardinal Waves',
+            trackCount: 2,
+          ),
           losers: [
-            DuplicateEntity(pid: 'ar-2', name: 'Cardinal Waves'),
-            DuplicateEntity(pid: 'ar-3', name: 'Cardinal Waves!'),
+            DuplicateEntity(pid: 'ar-2', name: 'Cardinal Waves', trackCount: 1),
+            DuplicateEntity(
+              pid: 'ar-3',
+              name: 'Cardinal Waves!',
+              trackCount: 1,
+            ),
           ],
         ),
       ];

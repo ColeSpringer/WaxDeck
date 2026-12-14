@@ -1573,12 +1573,17 @@ mixin _HealthCalls on _WaxDeckTransport implements HealthApi {
       );
 
   @override
-  Future<void> unfoldEntities({
+  Future<Job> unfoldEntities({
     required String entityType,
     required List<String> keys,
   }) => _guard(() async {
-    await _unfoldEntities(
+    final response = await _unfoldEntities(
       body: UnfoldRequest(entityType: entityType, keys: keys),
+    );
+    return _decode(
+      response,
+      'unfoldEntities',
+      (v, at) => decodeJob(wireObject(v, at), _wire),
     );
   });
 

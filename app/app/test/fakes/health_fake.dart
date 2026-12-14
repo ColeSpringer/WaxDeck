@@ -230,9 +230,10 @@ mixin FakeHealth on FakeRepositoryState implements HealthApi {
     );
   }
 
-  /// Forgets the folds named, all or none, as the server does.
+  /// Forgets the folds named, all or none, as the server's job does first,
+  /// and answers the job.
   @override
-  Future<void> unfoldEntities({
+  Future<Job> unfoldEntities({
     required String entityType,
     required List<String> keys,
   }) async {
@@ -254,6 +255,11 @@ mixin FakeHealth on FakeRepositoryState implements HealthApi {
       for (final f in entityFolds)
         if (!named(f)) f,
     ];
+    return Job(
+      pid: 'jb-unfold-${unfoldCalls.length}',
+      kind: 'unfold',
+      state: 'running',
+    );
   }
 
   @override

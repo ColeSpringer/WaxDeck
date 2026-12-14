@@ -558,12 +558,10 @@ func TestAUnitTheLibraryCannotTakeLandsNothing(t *testing.T) {
 	}
 }
 
-// Two files of one unit that collide with each other pass the plan,
-// which sees neither in the library, so the first lands and the second
-// is refused. The staged half then holds its bytes against the expiry
-// sweep and a session delete, for a retry; discarding the entry drops
-// that half and keeps what landed, saying so.
-func TestDiscardAfterAPartialLandingKeepsWhatLanded(t *testing.T) {
+// Two files of one unit that would take one place are refused together
+// before either lands, the refusal naming both; both stay staged, and
+// discarding the entry drops both.
+func TestTwoFilesOfAUnitForOnePlaceLandNeither(t *testing.T) {
 	t.Parallel()
 	h := newHarnessWith(t, func(cfg *service.Config) {
 		for i := range cfg.Roots {
@@ -577,62 +575,35 @@ func TestDiscardAfterAPartialLandingKeepsWhatLanded(t *testing.T) {
 		t.Fatal(err)
 	}
 	batch := createBatch(t, h, h.token, "album", "music")
-	first := uploadBatchMember(t, h, h.token, member[0], "music", batch.Id, "")
-	second := uploadBatchMember(t, h, h.token, member[1], "music", batch.Id, "")
+	twins := []Upload{
+		uploadBatchMember(t, h, h.token, member[0], "music", batch.Id, ""),
+		uploadBatchMember(t, h, h.token, member[1], "music", batch.Id, ""),
+	}
 	entryID := finalizeBatch(t, h, h.token, batch.Id).ReviewEntryIds[0]
 	drainMatches(t, h)
 
 	resp := h.postJSON(t, "/api/v1/review/queue/"+entryID+"/decide", map[string]any{"action": "as-is"})
 	if resp.StatusCode != 409 {
-		t.Fatalf("partial decide status = %d, want 409", resp.StatusCode)
+		t.Fatalf("decide status = %d, want 409", resp.StatusCode)
 	}
-	if apiErr := decode[Error](t, resp); !strings.Contains(apiErr.Message, "destination already exists") {
-		t.Fatalf("conflict message = %q, want the planner's verdict", apiErr.Message)
+	if msg := decode[Error](t, resp).Message; !strings.Contains(msg, "twin-a.mp3") || !strings.Contains(msg, "twin-b.mp3") {
+		t.Fatalf("conflict message = %q, want both files named", msg)
 	}
-	if u := decode[Upload](t, get(t, h.ts, "/api/v1/uploads/"+first.Id, h.token)); u.State != "imported" {
-		t.Fatalf("first state = %q, want imported", u.State)
+	for _, up := range twins {
+		if u := decode[Upload](t, get(t, h.ts, "/api/v1/uploads/"+up.Id, h.token)); u.State != "staged" {
+			t.Fatalf("%s state = %q, want staged: nothing lands", up.FileName, u.State)
+		}
 	}
-
-	// The staged half survives a session delete and the expiry sweep.
-	req, _ := http.NewRequest("DELETE", h.ts.URL+"/api/v1/uploads/"+second.Id, nil)
-	req.Header.Set("Authorization", "Bearer "+h.token)
-	dresp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dresp.Body.Close()
-	if dresp.StatusCode != 409 {
-		t.Fatalf("delete of the staged half status = %d, want 409", dresp.StatusCode)
-	}
-	row, err := h.store.UploadByID(context.Background(), second.Id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	row.ExpiresAtNS = 1
-	if err := h.store.UpdateUpload(context.Background(), row); err != nil {
-		t.Fatal(err)
-	}
-	h.svc.Ingest.DrainExpiredUploads(context.Background())
-	row, err = h.store.UploadByID(context.Background(), second.Id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if row.State != "staged" || row.ExpiresAtNS <= time.Now().UnixNano() {
-		t.Fatalf("expired staged half = %s expiring %d, want staged and re-armed", row.State, row.ExpiresAtNS)
-	}
-
 	res := decodeStatus[ReviewDecideResult](t, h.postJSON(t, "/api/v1/review/queue/"+entryID+"/decide",
-		map[string]any{"action": "discard"}), 200, "discard after a partial landing")
-	if res.Warnings == nil || len(*res.Warnings) != 1 || !strings.Contains((*res.Warnings)[0], "1 of the files already entered the library") {
-		t.Fatalf("discard warnings = %v, want the landed file named", res.Warnings)
+		map[string]any{"action": "discard"}), 200, "discard")
+	if res.Warnings != nil && len(*res.Warnings) != 0 {
+		t.Fatalf("discard warnings = %v, want none: nothing landed", *res.Warnings)
 	}
-	if e := getReview(t, h, entryID); e.Status != "discarded" {
-		t.Fatalf("entry = %s, want discarded", e.Status)
+	for _, up := range twins {
+		if u := decode[Upload](t, get(t, h.ts, "/api/v1/uploads/"+up.Id, h.token)); u.State != "discarded" {
+			t.Fatalf("%s state = %q, want discarded", up.FileName, u.State)
+		}
 	}
-	if u := decode[Upload](t, get(t, h.ts, "/api/v1/uploads/"+second.Id, h.token)); u.State != "discarded" {
-		t.Fatalf("staged half = %s, want discarded", u.State)
-	}
-	h.itemTitled(t, h.token, "Twin Track")
 }
 
 // A discard whose upload cannot be marked discarded fails as a whole,

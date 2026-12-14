@@ -231,13 +231,24 @@ parts is titled as a unit, never after a chapter: the album title
 typed for it, else an album every part shares, else the folder it was
 picked from, else what its file names share at their start (less
 numbering and words such as "Chapter" or "Part"), else "Untitled
-audiobook". Its review entry shows that title, and before it is
-imported its staged files get that title, its author and each part's
-place wherever a tag is missing or disagrees across them; a part that
-cannot take them stops the decision before anything lands, and a
-decision stopped there leaves the files as they were uploaded. An
+audiobook". Its review entry shows that title, and the import files
+every part into that book at its place, whatever the part's own tags
+say, keeping it there through later scans. A part whose place the
+book already holds in another encoding joins that part as its other
+encoding; parts sent after the book's first, whose places it holds,
+are numbered after its last part (by their names where those number
+them). Parts that each run as long as the part at their place are the
+book sent again: where the import cannot pair them (the same codec at
+another bit rate) the batch is refused, naming the parts that hold the
+places, so the old parts go first. Once the import is planned, and before anything moves, the
+staged files are also given that title, its author and each part's
+place wherever a tag is missing or disagrees across them, so the files
+name their book on their own; a part whose file will not take them (a
+download delivered as a fragmented MP4) lands in its book all the same,
+and a decision the plan refuses leaves the files as they were uploaded. An
 audiobook acquired from a playlist or channel is one book, the list's
-title standing in for the folder. An audiobook opens on **One book**
+title standing in for the folder and the list's order giving each
+part's place. An audiobook opens on **One book**
 when its files sit in one folder (or in disc or part subfolders such
 as `CD1` and `Part 2` of one folder) and are not several `.m4b` files,
 each of which is normally a whole book; loose files and a folder of
@@ -633,7 +644,8 @@ of a wall of red.
 ## Duplicates and upgrades
 
 The audit's duplicate findings (artists, albums, release groups,
-genres) surface with suggested survivors (albums are also paired by
+genres) surface with suggested survivors, each side with the tracks it
+holds and the group with why it was paired (albums are also paired by
 name, where folders keep apart two albums of one title and album
 artist); merging re-parents
 everything onto the survivor, play history included, and survives
@@ -641,21 +653,23 @@ rescans because the survivor keeps its identity. A merge also folds
 each loser's name into the survivor, so a file still tagged the old way
 files under the survivor when it is read again, and the merge's message
 says how many names it folded. **Folded names**, under the duplicates,
-lists them by type, each as the catalog matches it (lower-cased, without
-accents or punctuation) beside the entry it files under, which a row
-opens. A genre's says whether it is a genre or a mood, and an album's
-names its folder and the library holding it, read off a file of the
-album that sits there, since copies of one release in different
-folders fold apart; one whose files have left that folder, or whose
-folder reads like another's once folded, says when it was folded
-instead. A rename that locks folds the name it leaves too,
-and so does a series merged from a book.
+lists them by type, each as it was spelled when it folded, beside the
+entry it files under, which a row opens. A genre's says whether it is a
+genre or a mood, and an album's names the folder its files sat in and
+the library holding it, since copies of one release in different
+folders fold apart; one whose files sat at the top of their library
+says when it was folded instead. A rename that locks folds the name it
+leaves too, and so does a series merged from a book.
 **Unfold** releases a name, for a merge that joined two things that
-were different after all. Nothing moves then: a file spelled that way
-is filed under its own name once it is added, moved, replaced or
-retagged, and the files already filed under the entry stay with it
-until they change or move; a rescan, even one with Re-read unchanged
-files, leaves them where they are. Quality upgrade
+were different after all. It runs as a library job, shown in Tasks,
+that reads again the files the fold kept under the entry, so each is
+filed under its own name. Its result in Tasks says how many it could
+not read (a library offline, a file missing); those, and any the job
+never reached because the server stopped during it, stay under the
+entry until they change or move, or until a rescan with **Re-read
+unchanged files** reads them again once their library is back. The job
+needs the library's files, so it is refused as busy while a scan or
+another file job runs; ask again once that ends. Quality upgrade
 groups list the same recording in different encodings: first the
 encodings one item holds, which need no analysis, then items the
 fingerprint index ties together once the library is analyzed. A group

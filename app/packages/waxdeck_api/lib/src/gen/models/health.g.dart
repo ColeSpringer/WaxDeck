@@ -37,7 +37,7 @@ class DuplicateEntity {
   const DuplicateEntity({
     required this.pid,
     required this.name,
-    this.itemCount,
+    required this.trackCount,
   });
 
   /// The entity.
@@ -46,8 +46,8 @@ class DuplicateEntity {
   /// Its display name.
   final String name;
 
-  /// Items under the entity, when cheaply known.
-  final int? itemCount;
+  /// The live tracks the entity holds.
+  final int trackCount;
 }
 
 /// One duplicate finding.
@@ -56,7 +56,7 @@ class DuplicateGroup {
     required this.entityType,
     required this.survivor,
     required this.losers,
-    this.detail,
+    required this.reason,
   });
 
   /// `artist`, `album`, `release-group`, or `genre`.
@@ -67,10 +67,11 @@ class DuplicateGroup {
   /// The suggested merge losers.
   final List<DuplicateEntity> losers;
 
-  /// Why the members were paired, in the catalog's words (for example
-  /// `same collation key`, or `same title and album artist` for albums a folder
-  /// keeps apart). Absent when the catalog gave none.
-  final String? detail;
+  /// Why the members were paired: `shared-mbid`, they carry one MusicBrainz id;
+  /// `same-collation-key`, their names fold to one spelling (`Beatles` and
+  /// `The Beatles`); `same-album-name`, albums with one title under one album
+  /// artist that their folders keep apart.
+  final DuplicateReason reason;
 }
 
 /// Duplicate entity groups from the audit.
@@ -104,28 +105,24 @@ class EntityFold {
   /// characters.
   final String key;
 
-  /// The key as a person reads it: the name lower-cased, with accents and
-  /// punctuation folded away; an album's or a release group's as its artist and
-  /// title joined by ` - `; one keyed by a MusicBrainz id as `MusicBrainz` and
-  /// the id. Two folds can spell alike, and `facet`, or `folder` and `library`,
-  /// then tell them apart, or `createdAt` for album folds no file places.
+  /// The name the key was read from, as it was written when it folded: an
+  /// artist's, genre's or series' name, an album's or a release group's title.
+  /// Two folds can spell alike, and `facet`, or `folder` and `library`, then
+  /// tell them apart, or `createdAt` for album folds with no folder.
   final String spelling;
 
   /// A genre fold's facet, `genre` or `mood`: one name folds apart in each.
   final String? facet;
 
-  /// An album fold's folder as a path within its library, read off a file of
-  /// the album that sits in it: copies of one release in different folders fold
-  /// apart. Absent for an album at the top of its library, for one known by its
-  /// own MusicBrainz id, and for a fold no present file of its album places
-  /// (its files have left the folder, or two folders fold to its key alike);
-  /// `createdAt` still tells such folds apart when they were folded at
-  /// different times.
+  /// An album fold's folder as a path within its library, the one the album's
+  /// files sat in when it folded: copies of one release in different folders
+  /// fold apart. Absent for an album whose files sat at the top of its library
+  /// or in none; `createdAt` still tells such folds apart when they were folded
+  /// at different times.
   final String? folder;
 
-  /// The name of the library holding an album fold's folder, given whenever the
-  /// fold is placed: with `folder`, or alone for an album at the top of its
-  /// library.
+  /// The name of the library holding an album fold's folder, given with
+  /// `folder`.
   final String? library;
 
   /// The entity the name files under: prefixed (`ar-`, `al-`, `rg-`, `sr-`)

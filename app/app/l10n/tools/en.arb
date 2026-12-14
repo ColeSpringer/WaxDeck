@@ -392,6 +392,16 @@
       }
     }
   },
+  "toolsCountReadAgain": "read again {count}",
+  "@toolsCountReadAgain": {
+    "description": "Counter in a finished unfold's result: items whose file it read again and filed under their own name. Lower case: it sits in a comma-separated run of counters.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "12"
+      }
+    }
+  },
   "toolsCountReclaimed": "unused rows reclaimed {count}",
   "@toolsCountReclaimed": {
     "description": "Counter in a finished catalog repair's result: images, thumbnails and tag records nothing used, which it deleted. Lower case: it sits in a comma-separated run of counters.",
@@ -601,6 +611,10 @@
         "example": "Amber Waves"
       }
     }
+  },
+  "toolsJobUnfold": "Unfold",
+  "@toolsJobUnfold": {
+    "description": "Name of a catalog job that forgets folded names and reads their files again, so each files under its own name."
   },
   "toolsJobsCleared": "{count, plural, =1{Cleared 1 library job} other{Cleared {count} library jobs}}",
   "@toolsJobsCleared": {
@@ -942,6 +956,16 @@
   "toolsTitle": "Tool tasks",
   "@toolsTitle": {
     "description": "Title of the screen following long-running library work: merges, splits, downloads, imports."
+  },
+  "toolsUnfoldNotReached": "not reached {count}: rescan with Re-read unchanged files to read those it can reach and mark gone ones missing",
+  "@toolsUnfoldNotReached": {
+    "description": "Counter in a finished unfold's result: items whose file it could not read (a library offline, a file missing), which stay under the old entry until a rescan with the re-read option (adminLibraryRescanForce) reads them, or marks missing those that are gone. Lower case: it sits in a comma-separated run of counters.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
   },
   "toolsWaitCatalogBusy": "Another job holds the catalog.",
   "@toolsWaitCatalogBusy": {

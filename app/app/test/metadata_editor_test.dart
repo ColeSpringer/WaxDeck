@@ -954,6 +954,32 @@ void main() {
     ]);
   });
 
+  testWidgets('the save bar names the tag a file would not take', (
+    tester,
+  ) async {
+    await pumpApp(
+      tester,
+      MetadataSaveBar(
+        count: 0,
+        busy: false,
+        onSave: () {},
+        writeBackFailures: const [
+          WriteBackFailure(
+            filePid: 'fl-1',
+            path: 'b.mp3',
+            key: 'TCMP',
+            reason: 'not a custom tag',
+          ),
+          WriteBackFailure(filePid: 'fl-2', path: 'c.flac', reason: 'denied'),
+        ],
+      ),
+      routed: false,
+    );
+
+    expect(find.text('b.mp3 (TCMP): not a custom tag'), findsOneWidget);
+    expect(find.text('c.flac: denied'), findsOneWidget);
+  });
+
   testWidgets('a cover the file would not take says so', (tester) async {
     final repo = _repo()
       ..setItemArtworkFailures = const [

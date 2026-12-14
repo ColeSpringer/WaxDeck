@@ -1,7 +1,7 @@
 import { test, expect } from './fixtures';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { J, T, retryCatalogBusy } from './driver';
+import { J, T, retryCatalogBusy, wheelIntoView } from './driver';
 import { SemanticsIds } from './semantics-ids';
 
 // The manual-upload journey: pick files in the web UI, group them as
@@ -724,12 +724,15 @@ test('a download canceled part way reads Canceled and keeps what it staged', asy
   await expect(app.uploads.taskRow(queued.id)).toBeVisible();
   await app.uploads.cancelTask(queued.id);
 
-  // It stops and says so, whichever way the wind-down went.
-  // The row's words are the name of the group inside it.
-  await expect(app.uploads.taskRow(queued.id).getByRole('group').first()).toHaveAccessibleName(
-    /Canceled/,
-    { timeout: T.fetch },
-  );
+  // It stops and says so, whichever way the wind-down went. The row's
+  // words are the name of the group inside it; follow the row as other
+  // jobs move it.
+  const row = app.uploads.taskRow(queued.id);
+  await wheelIntoView(app.page, row.getByRole('group').first(), {
+    by: 300,
+    settled: row.getByRole('group', { name: /Canceled/ }),
+    within: T.fetch,
+  });
   const task = await app.api.get('/tools/tasks/{taskId}', { path: { taskId: queued.id } });
   expect(task.state).toBe('canceled');
   expect(task.activity).toBeUndefined();

@@ -992,6 +992,11 @@ func (j *Job) readResult(raw string) {
 	case "set-kind":
 		// Bare pids; nameJobTargets gives each its current prefix.
 		j.SetKind = kindTally(raw)
+	case "unfold":
+		var r waxbin.UnfoldReport
+		if json.Unmarshal([]byte(raw), &r) == nil {
+			j.Unfold = &UnfoldTallyDTO{Folds: r.Folds, Reread: len(r.Reread), Skipped: len(r.Skipped)}
+		}
 	case "remove-root":
 		var r model.RemoveRootReport
 		if json.Unmarshal([]byte(raw), &r) == nil {

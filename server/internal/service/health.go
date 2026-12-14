@@ -234,18 +234,29 @@ func (d *DurationMismatchDTO) gap() int64 {
 	return max(g, -g)
 }
 
-// DuplicateEntityDTO is one member of a duplicate group.
+// DuplicateEntityDTO is one member of a duplicate group, with the live
+// tracks it holds.
 type DuplicateEntityDTO struct {
-	PID  string
-	Name string
+	PID        string
+	Name       string
+	TrackCount int
 }
 
-// DuplicateGroupDTO is one duplicate finding, survivor first.
+// DuplicateGroupDTO is one duplicate finding, survivor first. Reason is
+// why its members were paired, in the API's spelling (duplicateReasons).
 type DuplicateGroupDTO struct {
 	EntityType string
-	Detail     string
+	Reason     string
 	Survivor   DuplicateEntityDTO
 	Losers     []DuplicateEntityDTO
+}
+
+// duplicateReasons spells each reason the catalog pairs duplicates for
+// as the API does.
+var duplicateReasons = map[model.DuplicateReason]string{
+	model.ReasonSharedMBID:       "shared-mbid",
+	model.ReasonSameCollationKey: "same-collation-key",
+	model.ReasonSameAlbumName:    "same-album-name",
 }
 
 // MergeResultDTO is a duplicate merge outcome. Folds are the keys the
@@ -556,8 +567,11 @@ func (l *Health) fileDiagnosticRules(ctx context.Context) (map[string]*fileFindi
 		}
 	}
 	// What edits left owed is read with its keys, which the audit's
-	// sentence only quotes: the rule weighs each key's source per item.
-	owed, err := l.lib.FileDiagnostics(ctx, model.DiagnosticFilter{Code: model.DiagTagWriteOwed})
+	// sentence only quotes. A clean-up pass's catalog-only rewrite is the
+	// file's to keep, so its rows are left out.
+	owed, err := l.lib.FileDiagnostics(ctx, model.DiagnosticFilter{
+		Code: model.DiagTagWriteOwed, ExcludeSource: model.SourceNormalize, OmitItemPID: true,
+	})
 	if err != nil {
 		return nil, classify(err)
 	}
@@ -595,13 +609,10 @@ func (l *Health) itemFileRules(ctx context.Context, it *model.ItemView, findings
 		return nil, nil
 	}
 	rules, d, owed := l.itemFindings(ctx, it, findings)
-	// Owed values make the item out of sync only where a person or a
-	// source set them; a clean-up pass's catalog-only rewrite is the
-	// file's to keep, and a recording id the catalog's.
-	if len(owed) > 0 && !slices.Contains(rules, ruleWriteUnsynced) {
-		if keys, err := l.owedToFiles(ctx, it, owed); err != nil || len(keys) > 0 {
-			rules = append(slices.Clone(rules), ruleWriteUnsynced)
-		}
+	// Owed values make the item out of sync only where the file is to
+	// carry them: a recording id is the catalog's.
+	if len(owed) > 0 && !slices.Contains(rules, ruleWriteUnsynced) && len(owedToFiles(it, owed)) > 0 {
+		rules = append(slices.Clone(rules), ruleWriteUnsynced)
 	}
 	return rules, d
 }
@@ -656,29 +667,15 @@ func (l *Health) itemFindings(ctx context.Context, it *model.ItemView, findings 
 	return ff.rules, d, ff.owed
 }
 
-// owedToFiles drops the owed keys no file is to be written: a value a
-// clean-up pass set, which rewrites the catalog alone by design, a
-// track's recording id (recordingIDField), and an album's or release
-// group's id, which WaxDeck keeps database-only (editorEntityFields).
-func (l *Health) owedToFiles(ctx context.Context, it *model.ItemView, keys []string) ([]string, error) {
-	keys = slices.DeleteFunc(slices.Clone(keys), func(k string) bool {
+// owedToFiles drops the owed keys no file is to be written: a track's
+// recording id (recordingIDField), and an album's or release group's id,
+// which WaxDeck keeps database-only (editorEntityFields). A clean-up
+// pass's values are left out where the rows are read.
+func owedToFiles(it *model.ItemView, keys []string) []string {
+	return slices.DeleteFunc(slices.Clone(keys), func(k string) bool {
 		return k == model.OwedAlbumMBID || k == model.OwedReleaseGroupMBID ||
 			(it.Kind == model.KindTrack && k == recordingIDField)
 	})
-	if len(keys) == 0 {
-		return nil, nil
-	}
-	prov, err := l.lib.Provenance(ctx, it.PID)
-	if err != nil {
-		return keys, classify(err)
-	}
-	normalized := map[string]bool{}
-	for _, p := range prov {
-		if p.Source == model.SourceNormalize {
-			normalized[p.Field] = true
-		}
-	}
-	return slices.DeleteFunc(slices.Clone(keys), func(k string) bool { return normalized[k] }), nil
 }
 
 // plannedMoves plans the default organize profile across the library
@@ -1202,14 +1199,23 @@ func (l *Health) ListDuplicateGroups(ctx context.Context, uc *UserCtx) ([]Duplic
 		if len(out) >= duplicateGroupCap {
 			break
 		}
+		reason, ok := duplicateReasons[model.DuplicateReason(f.Reason)]
+		if !ok {
+			l.log.Warn("health: a duplicate finding with a reason the listing does not know; left out",
+				"reason", f.Reason, "type", string(f.MergeType))
+			continue
+		}
+		member := func(m model.DuplicateMember) DuplicateEntityDTO {
+			return DuplicateEntityDTO{PID: string(m.PID), Name: m.Name, TrackCount: m.TrackCount}
+		}
 		g := DuplicateGroupDTO{
 			EntityType: strings.ReplaceAll(string(f.MergeType), "_", "-"),
-			Detail:     f.Reason,
-			Survivor:   DuplicateEntityDTO{PID: string(f.Members[0].PID), Name: f.Members[0].Name},
+			Reason:     reason,
+			Survivor:   member(f.Members[0]),
 			Losers:     make([]DuplicateEntityDTO, 0, len(f.Members)-1),
 		}
 		for _, m := range f.Members[1:] {
-			g.Losers = append(g.Losers, DuplicateEntityDTO{PID: string(m.PID), Name: m.Name})
+			g.Losers = append(g.Losers, member(m))
 		}
 		out = append(out, g)
 	}

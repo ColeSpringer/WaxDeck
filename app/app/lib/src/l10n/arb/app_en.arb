@@ -844,16 +844,6 @@
       }
     }
   },
-  "adminFoldsInLibrary": "At the top of {library}",
-  "@adminFoldsInLibrary": {
-    "description": "Where an album fold's files sit when they are in the top folder of their library, named.",
-    "placeholders": {
-      "library": {
-        "type": "String",
-        "example": "Music"
-      }
-    }
-  },
   "adminFoldsKindAlbum": "Album",
   "@adminFoldsKindAlbum": {
     "description": "Kind of entry a folded name files under: an album."
@@ -934,9 +924,9 @@
   "@adminFoldsUnfoldAction": {
     "description": "Confirm button of the unfold dialog."
   },
-  "adminFoldsUnfoldBody": "New or changed files spelled {fold} are filed under their own name again; ones \"{name}\" holds stay until they change.",
+  "adminFoldsUnfoldBody": "Files spelled {fold} are read again and filed under their own name, those \"{name}\" holds included.",
   "@adminFoldsUnfoldBody": {
-    "description": "Body of the unfold dialog: which files an unfold moves (those the library reads as new or changed), and that the ones already filed stay. {fold} is the name quoted (adminFoldsQuoted).",
+    "description": "Body of the unfold dialog: the files spelled the folded way, those already filed under the entry included, are read again and filed under their own name. {fold} is the name quoted (adminFoldsQuoted); {name} the entry it folds into.",
     "placeholders": {
       "fold": {
         "type": "String",
@@ -952,9 +942,9 @@
   "@adminFoldsUnfoldTitle": {
     "description": "Title of the dialog confirming that a folded name is unfolded."
   },
-  "adminFoldsUnfolded": "{fold} is unfolded",
+  "adminFoldsUnfolded": "{fold} is unfolding",
   "@adminFoldsUnfolded": {
-    "description": "Message after a name was unfolded: the fold is gone, and no file moved. {fold} is the name quoted (adminFoldsQuoted or adminFoldsQuotedApart).",
+    "description": "Message once an unfold has started: the fold is going, and a library job is reading its files again. {fold} is the name quoted (adminFoldsQuoted or adminFoldsQuotedApart).",
     "placeholders": {
       "fold": {
         "type": "String",
@@ -1558,9 +1548,9 @@
   "@adminLibraryRescanForce": {
     "description": "Label of the force switch in the rescan confirm dialog."
   },
-  "adminLibraryRescanForceHelp": "Re-reads every file, even unchanged; much slower. Edits kept.",
+  "adminLibraryRescanForceHelp": "Rereads every file, refiled by its tags. Slow; edits kept.",
   "@adminLibraryRescanForceHelp": {
-    "description": "Line under the force switch. Names the cost and that curated fields survive."
+    "description": "Line under the force switch. Says every file is read again and filed under the artist, album and other names its tags state (what an unfold could not read included), names the cost, and that curated and locked fields survive."
   },
   "adminLibraryRescanStart": "Rescan",
   "@adminLibraryRescanStart": {
@@ -5719,6 +5709,32 @@
       }
     }
   },
+  "healthDuplicateMember": "{name} ({count, plural, =1{1 track} other{{count} tracks}})",
+  "@healthDuplicateMember": {
+    "description": "One member of a duplicate group with the tracks it holds, for an administrator choosing which survives a merge.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "The Beatles"
+      },
+      "count": {
+        "type": "int",
+        "example": "12"
+      }
+    }
+  },
+  "healthDuplicateReasonSameAlbumName": "Same title and album artist",
+  "@healthDuplicateReasonSameAlbumName": {
+    "description": "Why two albums were paired as duplicates: one title under one album artist, kept apart by their folders."
+  },
+  "healthDuplicateReasonSameCollationKey": "Names match",
+  "@healthDuplicateReasonSameCollationKey": {
+    "description": "Why entries were paired as duplicates: their names match once case, accents, punctuation and a leading article are set aside (Beatles and The Beatles)."
+  },
+  "healthDuplicateReasonSharedMbid": "Same MusicBrainz ID",
+  "@healthDuplicateReasonSharedMbid": {
+    "description": "Why entries were paired as duplicates: they carry one MusicBrainz identifier."
+  },
   "healthDuplicatesEmptyTitle": "No duplicates detected",
   "@healthDuplicatesEmptyTitle": {
     "description": "Empty state of the duplicates section."
@@ -6040,10 +6056,6 @@
   "healthMissingYear": "Missing release year",
   "@healthMissingYear": {
     "description": "Name of the health rule `missing-year`."
-  },
-  "healthNamesMatch": "Names match",
-  "@healthNamesMatch": {
-    "description": "Stands in for the audit's explanation when it gave none: the finding is a plain name collision."
   },
   "healthOriginAnalyze": "Analysis",
   "@healthOriginAnalyze": {
@@ -7849,6 +7861,24 @@
   "metadataWriteBackHelp": "Also rewrites the tags embedded in the backing files; saved lyrics also write their .lrc sidecar",
   "@metadataWriteBackHelp": {
     "description": "Info tip beside the write-tags switch."
+  },
+  "metadataWriteBackKeyFailure": "{file} ({key}): {reason}",
+  "@metadataWriteBackKeyFailure": {
+    "description": "One tag a file would not take while it took the others, and why. All three come from the server and are not translated.",
+    "placeholders": {
+      "file": {
+        "type": "String",
+        "example": "Album/01 Track.mp3"
+      },
+      "key": {
+        "type": "String",
+        "example": "TCMP"
+      },
+      "reason": {
+        "type": "String",
+        "example": "not a custom tag in this file's format"
+      }
+    }
   },
   "metadataWriteBackTitle": "Write tags to files",
   "@metadataWriteBackTitle": {
@@ -16911,6 +16941,16 @@
       }
     }
   },
+  "toolsCountReadAgain": "read again {count}",
+  "@toolsCountReadAgain": {
+    "description": "Counter in a finished unfold's result: items whose file it read again and filed under their own name. Lower case: it sits in a comma-separated run of counters.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "12"
+      }
+    }
+  },
   "toolsCountReclaimed": "unused rows reclaimed {count}",
   "@toolsCountReclaimed": {
     "description": "Counter in a finished catalog repair's result: images, thumbnails and tag records nothing used, which it deleted. Lower case: it sits in a comma-separated run of counters.",
@@ -17120,6 +17160,10 @@
         "example": "Amber Waves"
       }
     }
+  },
+  "toolsJobUnfold": "Unfold",
+  "@toolsJobUnfold": {
+    "description": "Name of a catalog job that forgets folded names and reads their files again, so each files under its own name."
   },
   "toolsJobsCleared": "{count, plural, =1{Cleared 1 library job} other{Cleared {count} library jobs}}",
   "@toolsJobsCleared": {
@@ -17461,6 +17505,16 @@
   "toolsTitle": "Tool tasks",
   "@toolsTitle": {
     "description": "Title of the screen following long-running library work: merges, splits, downloads, imports."
+  },
+  "toolsUnfoldNotReached": "not reached {count}: rescan with Re-read unchanged files to read those it can reach and mark gone ones missing",
+  "@toolsUnfoldNotReached": {
+    "description": "Counter in a finished unfold's result: items whose file it could not read (a library offline, a file missing), which stay under the old entry until a rescan with the re-read option (adminLibraryRescanForce) reads them, or marks missing those that are gone. Lower case: it sits in a comma-separated run of counters.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
   },
   "toolsWaitCatalogBusy": "Another job holds the catalog.",
   "@toolsWaitCatalogBusy": {

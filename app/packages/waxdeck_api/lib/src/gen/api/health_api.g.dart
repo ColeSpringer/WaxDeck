@@ -141,14 +141,17 @@ abstract interface class HealthApi {
 
   /// `POST /library/folds/unfold`: Unfold names.
   ///
-  /// Forgets folds of one entity type by their keys, all of them or none: a key
-  /// no fold holds is `not-found`, the message naming it, and nothing is
-  /// forgotten. Nothing moves: a file spelled an unfolded way is filed under an
-  /// entity of its own name once it is added, moved, replaced or retagged, and
-  /// the files the fold already filed under the entity stay with it until they
-  /// change or move; a rescan, `force` included, leaves an unchanged file where
-  /// it is. Audited as `entity.unfold`. Administrators only.
-  Future<void> unfoldEntities({
+  /// Forgets folds of one entity type by their keys, all of them or none, in a
+  /// background job of kind `unfold`, answered at once: a key no fold holds is
+  /// `not-found`, the message naming it, and nothing is forgotten. The job
+  /// reads again the files the folds kept under the entity, so each is filed
+  /// under the names it states. A file it could not read (offline, missing or
+  /// unreadable; the job counts them as `skipped`), or never reached because
+  /// the server stopped during the job, stays under the entity until it changes
+  /// or moves, or until a forced rescan (`POST /library/rescan` with `force`)
+  /// reads it again. A refusal as busy starts nothing; ask again once the other
+  /// job ends. Audited as `entity.unfold`. Administrators only.
+  Future<Job> unfoldEntities({
     required String entityType,
     required List<String> keys,
   });

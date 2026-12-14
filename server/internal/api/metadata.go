@@ -82,6 +82,9 @@ func narrowedWriteBackFailuresJSON(failures []service.WriteBackFailureDTO) []Wri
 		if f.Path != "" {
 			wf.Path = new(f.Path)
 		}
+		if f.Key != "" {
+			wf.Key = new(f.Key)
+		}
 		out = append(out, wf)
 	}
 	return out

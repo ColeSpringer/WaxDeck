@@ -157,8 +157,10 @@ Read by compose itself, not the server. Paths resolve beside
   a tag-parser fix (ALAC files scanned before waxlabel 1.4.2 store a
   wrong bit depth, and only a forced rescan heals them), or after a
   library is moved off Books when another job kept that move's own scan
-  from starting, so its files are classified by their tags again.
-  Curated edits survive it.
+  from starting, so its files are classified by their tags again. It
+  also files each file under the names its tags state, which a plain
+  scan of unchanged files does not redo (after an unfold that could not
+  read some files, say). Curated edits survive it.
 - `WAXDECK_LIBRARY_WATCH` (default `true`): watch the library roots
   and catalog files placed there by hand without waiting for a rescan.
   Network mounts (NFS, SMB, 9p) rarely deliver change events; the

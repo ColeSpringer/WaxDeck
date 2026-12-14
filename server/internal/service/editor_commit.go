@@ -4,10 +4,13 @@ import (
 	"context"
 	"sort"
 	"strings"
+
+	"github.com/colespringer/waxbin"
+	"github.com/colespringer/waxbin/model"
 )
 
-// The compound commit of an editor draft, and SetReleaseStatus, which the
-// commit calls for its release-status part.
+// The compound commit of an editor draft, and SetReleaseStatus, the
+// release-status part's own endpoint.
 
 // SetReleaseStatus marks or clears the item's unofficial state (a
 // locked RELEASESTATUS custom tag of unofficial).
@@ -89,15 +92,22 @@ type MetadataCommitOutcomeDTO struct {
 
 // commitStep is one staged part bound to the call that applies it.
 //
-// details is set by a step that applies several report rows at once:
-// the credits go upstream as one atomic batch, so their rows share the
-// step's outcome. The first row carries a refusal and the rest read
-// skipped, keeping the contract's one-refused-part shape.
+// rows is set by a step that applies several report rows at once: the
+// credits go upstream as one atomic batch, and so do the custom tags
+// that share their options, so their rows share the step's outcome. The
+// first row carries a refusal and the rest read skipped, keeping the
+// contract's one-refused-part shape.
 type commitStep struct {
-	part    string
-	detail  string
-	details []string
-	run     func(context.Context) (EditOutcomeDTO, error)
+	part   string
+	detail string
+	rows   []commitRow
+	run    func(context.Context) (EditOutcomeDTO, error)
+}
+
+// commitRow is one report row of a step that applies several.
+type commitRow struct {
+	part   string
+	detail string
 }
 
 // CommitItemMetadata applies every staged part of one editor draft in
@@ -105,11 +115,13 @@ type commitStep struct {
 // refusal and reporting what each part did.
 //
 // It orchestrates the existing per-part functions and holds no edit
-// logic of its own: the sequential path and this one must be
-// interchangeable, which they only stay if there is one implementation
-// of each part. What it adds is the round trip - one instead of N,
-// which on a phone reaching a home server through a proxy is the whole
-// felt cost of a Save - and one partial-failure window instead of N.
+// logic of its own, so each part has one implementation for both save
+// paths. The credits and the custom tags go as atomic batches, which a
+// refusal leaves wholly uncommitted where the sequential save would
+// commit the keys before the refused one. What it adds is the round
+// trip - one instead of N, which on a phone reaching a home server
+// through a proxy is the whole felt cost of a Save - and one
+// partial-failure window instead of N.
 //
 // Not a transaction, deliberately: write-back is best effort by design,
 // so end-to-end atomicity is unattainable, and the committed parts'
@@ -130,19 +142,19 @@ func (l *Editor) CommitItemMetadata(ctx context.Context, uc *UserCtx, apiPID str
 	seen := map[string]bool{}
 	refused := false
 	committed := 0
-	// rows is a step's report rows: the details it fans over, or the
+	// rows is a step's report rows: the ones it fans over, or the
 	// single row a plain step is.
-	rows := func(st commitStep) []string {
-		if st.details != nil {
-			return st.details
+	rows := func(st commitStep) []commitRow {
+		if st.rows != nil {
+			return st.rows
 		}
-		return []string{st.detail}
+		return []commitRow{{part: st.part, detail: st.detail}}
 	}
 	for _, st := range steps {
 		if refused {
-			for _, detail := range rows(st) {
+			for _, row := range rows(st) {
 				out.Parts = append(out.Parts, MetadataCommitPartDTO{
-					Part: st.part, Detail: detail, Status: CommitSkipped,
+					Part: row.part, Detail: row.detail, Status: CommitSkipped,
 				})
 			}
 			continue
@@ -160,12 +172,12 @@ func (l *Editor) CommitItemMetadata(ctx context.Context, uc *UserCtx, apiPID str
 				return MetadataCommitOutcomeDTO{}, err
 			}
 			refused = true
-			for i, detail := range rows(st) {
+			for i, row := range rows(st) {
 				status := CommitSkipped
 				if i == 0 {
 					status = CommitRefused
 				}
-				part := MetadataCommitPartDTO{Part: st.part, Detail: detail, Status: status}
+				part := MetadataCommitPartDTO{Part: row.part, Detail: row.detail, Status: status}
 				if i == 0 {
 					part.Refusal = err
 				}
@@ -174,15 +186,15 @@ func (l *Editor) CommitItemMetadata(ctx context.Context, uc *UserCtx, apiPID str
 			continue
 		}
 		committed++
-		for _, detail := range rows(st) {
+		for _, row := range rows(st) {
 			out.Parts = append(out.Parts, MetadataCommitPartDTO{
-				Part: st.part, Detail: detail, Status: CommitCommitted,
+				Part: row.part, Detail: row.detail, Status: CommitCommitted,
 			})
 		}
 		// Deduplicated: several parts can report the same file for the
 		// same reason, and each line is for a person to read once.
 		for _, f := range res.Failures {
-			key := f.FilePID + "\x00" + f.Path + "\x00" + f.Reason
+			key := f.FilePID + "\x00" + f.Path + "\x00" + f.Key + "\x00" + f.Reason
 			if seen[key] {
 				continue
 			}
@@ -256,9 +268,9 @@ func validateCommit(c MetadataCommitDTO) error {
 }
 
 // commitSteps lays the staged parts out in the order the client's
-// sequential save runs them, which is what makes the two paths report
-// the same thing. Tag sets sort by key: a JSON object carries no order,
-// and the parts list has to be reproducible.
+// sequential save runs them, the custom tags as tagWrites batches them.
+// Tag sets sort by key: a JSON object carries no order, and the parts
+// list has to be reproducible.
 func (l *Editor) commitSteps(pid string, uc *UserCtx, c MetadataCommitDTO) []commitStep {
 	var steps []commitStep
 	if len(c.Fields) > 0 {
@@ -267,11 +279,11 @@ func (l *Editor) commitSteps(pid string, uc *UserCtx, c MetadataCommitDTO) []com
 		}})
 	}
 	if len(c.Credits) > 0 {
-		roles := make([]string, 0, len(c.Credits))
+		roles := make([]commitRow, 0, len(c.Credits))
 		for _, cr := range c.Credits {
-			roles = append(roles, cr.Role)
+			roles = append(roles, commitRow{part: CommitPartCredit, detail: cr.Role})
 		}
-		steps = append(steps, commitStep{part: CommitPartCredit, details: roles, run: func(ctx context.Context) (EditOutcomeDTO, error) {
+		steps = append(steps, commitStep{part: CommitPartCredit, rows: roles, run: func(ctx context.Context) (EditOutcomeDTO, error) {
 			return l.SetItemCreditsBatch(ctx, uc, pid, c.Credits, c.Params)
 		}})
 	}
@@ -290,23 +302,90 @@ func (l *Editor) commitSteps(pid string, uc *UserCtx, c MetadataCommitDTO) []com
 			return l.SetBookChapters(ctx, uc, pid, *c.Chapters, c.Params.Lock, c.Params.Force)
 		}})
 	}
-	for _, key := range sortedKeys(c.TagSets) {
-		steps = append(steps, commitStep{part: CommitPartTagSet, detail: key, run: func(ctx context.Context) (EditOutcomeDTO, error) {
-			out, err := l.SetItemTag(ctx, uc, pid, key, c.TagSets[key], c.Params)
-			return EditOutcomeDTO{Failures: out.Failures}, err
-		}})
-	}
-	for _, key := range c.TagRemoves {
-		steps = append(steps, commitStep{part: CommitPartTagRemove, detail: key, run: func(ctx context.Context) (EditOutcomeDTO, error) {
-			return l.ClearItemTag(ctx, uc, pid, key, c.Params)
-		}})
-	}
-	if c.Unofficial != nil {
-		steps = append(steps, commitStep{part: CommitPartReleaseStatus, run: func(ctx context.Context) (EditOutcomeDTO, error) {
-			return l.SetReleaseStatus(ctx, uc, pid, *c.Unofficial, c.Params)
+	for _, w := range tagWrites(c) {
+		steps = append(steps, commitStep{rows: w.rows, run: func(ctx context.Context) (EditOutcomeDTO, error) {
+			_, outcome, err := l.writeItemTags(ctx, uc, pid, w.edits, w.typed, w.opts)
+			return outcome, err
 		}})
 	}
 	return steps
+}
+
+// tagWrite is one catalog write of a draft's custom tags: the edits that
+// share their options, each file rewritten once for all of them.
+type tagWrite struct {
+	rows  []commitRow
+	edits []model.TagEdit
+	typed int // the leading edits a person typed, refused by key and size
+	opts  waxbin.TagEditOptions
+}
+
+// tagWrites groups a draft's tag sets, its tag removals and its
+// release-status mark, in that order, each under the options its own
+// endpoint writes with. Neighbouring groups whose options match and
+// whose keys do not meet are one write (WaxBin refuses a key named
+// twice), so a save rewrites a file at most three times.
+func tagWrites(c MetadataCommitDTO) []tagWrite {
+	p := c.Params
+	var groups []tagWrite
+	add := func(g tagWrite) {
+		g.opts.WriteBack = p.WriteBack
+		if n := len(groups); n > 0 && groups[n-1].opts == g.opts && !sharesTagKey(groups[n-1].edits, g.edits) {
+			last := &groups[n-1]
+			last.rows = append(last.rows, g.rows...)
+			last.edits = append(last.edits, g.edits...)
+			return
+		}
+		groups = append(groups, g)
+	}
+	if len(c.TagSets) > 0 {
+		g := tagWrite{opts: waxbin.TagEditOptions{Lock: model.LockOf(p.Lock), Force: p.Force}}
+		for _, key := range sortedKeys(c.TagSets) {
+			g.rows = append(g.rows, commitRow{part: CommitPartTagSet, detail: key})
+			g.edits = append(g.edits, model.TagEdit{Key: key, Values: c.TagSets[key]})
+		}
+		g.typed = len(g.edits)
+		add(g)
+	}
+	if len(c.TagRemoves) > 0 {
+		g := tagWrite{opts: clearTagOpts(p)}
+		for _, key := range c.TagRemoves {
+			g.rows = append(g.rows, commitRow{part: CommitPartTagRemove, detail: key})
+			g.edits = append(g.edits, model.TagEdit{Key: key})
+		}
+		add(g)
+	}
+	if c.Unofficial != nil {
+		add(tagWrite{
+			rows:  []commitRow{{part: CommitPartReleaseStatus}},
+			edits: []model.TagEdit{releaseStatusEdit(*c.Unofficial)},
+			opts:  waxbinTagOpts(*c.Unofficial, p.WriteBack),
+		})
+	}
+	return groups
+}
+
+// sharesTagKey reports whether a key, canonicalized, is in both edit lists.
+func sharesTagKey(a, b []model.TagEdit) bool {
+	keys := make(map[string]bool, len(a))
+	for _, e := range a {
+		k, _ := model.CanonicalTagKey(e.Key)
+		keys[k] = true
+	}
+	for _, e := range b {
+		if k, _ := model.CanonicalTagKey(e.Key); keys[k] {
+			return true
+		}
+	}
+	return false
+}
+
+// releaseStatusEdit marks an item unofficial, or clears the mark.
+func releaseStatusEdit(unofficial bool) model.TagEdit {
+	if unofficial {
+		return model.TagEdit{Key: releaseStatusKey, Values: []string{releaseStatusUnofficial}}
+	}
+	return model.TagEdit{Key: releaseStatusKey}
 }
 
 // sortedKeys is the deterministic order a JSON object's keys are

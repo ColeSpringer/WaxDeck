@@ -113,111 +113,18 @@ note.
   caller's listing scope and ranked by name the way the artist group
   is; it misses an author whose name is the query when none of their
   books makes the top book hits.
-- **An import's report does not say which files joined an existing
-  item.** `inbox.FileOutcome` names the item a file backs and whether
-  it was attached as a copy, but not whether the item already existed:
-  a further part folded into a book the library held, or a better
-  encoding taking an item over, reads like a new item. Wanted: the
-  scan's own verdict on each file (`ItemCreated`, and joined for a fold
-  or a takeover) carried on `FileOutcome`. Shipped workaround: WaxDeck
-  reads the change feed's tail right before each file's apply and
-  counts the file's item as the import's only when its create row
-  arrived after it; an unreadable feed grants nothing, and an item
-  someone else creates during that one apply still reads as made.
-- **Custom tags are written one key per file rewrite.** `SetItemTag`
-  takes one key, so a save that sets or clears several custom tags (or
-  marks an item unofficial beside them) with write-back rewrites the
-  whole file once per key, and the write-unsynced fix pays owed tags the
-  same way. Wanted: a verb that sets and clears several keys in one
-  write per file. Shipped workaround: one call per key.
-- **A refused import action keeps no destination.** `settle` clears
-  `Dst` and `RelDst` on every action that is not an import, so a file
-  quarantined because its place is taken does not say which place, or
-  whose file holds it, and the refusal is told only by its sentence
-  ("destination already exists", "destination case-collides"). Wanted:
-  a destination collision that keeps the rendered destination and names
-  the occupying file, under a typed reason. Shipped workaround: WaxDeck
-  counts an upload "held" (the library already has it where it would
-  go) only on that refusal, matched by its words, and when the item
-  holding its audio carries the file's own details, a stand-in for "the
-  occupant is the holder's file" that refuses (and keeps the bytes) when
-  unsure; the held-file tests drive real collisions, so a reworded
-  sentence fails there. A CUE split likewise ends, rather than waits,
-  when the plan refused every piece it has left for any reason but a
-  failed catalog check ("check failed") or a target library flagged
-  read-only ("is read-only"), matched by its words.
-- **Apply-time refusals are only counted.** `ApplyImport` quarantines an
-  action whose library was flagged read-only since the plan, on a
-  private copy of the plan, so its report (`inbox.Report.Quarantined`)
-  counts them and names neither the file nor why. Wanted: the report
-  naming each such action with its reason, as `Failures` names the
-  errored ones. Shipped workaround: WaxDeck re-reads the target
-  library's read-only flag for an import that landed nothing.
-- **A unit's files are planned one at a time.** `ImportAcquired` plans
-  one file against the library as it stands, so a unit (a book's parts,
-  an album) is planned twice: once up front, to refuse it whole before
-  anything moves, and again right before each file after the first
-  moves, since the earlier ones change what the later ones meet (a
-  part joining the book the first made, two staged files claiming one
-  place). Each plan hashes the file's audio. A file planned alone also
-  misses the import's folder rule, so a book is keyed by each part's
-  album else its title: parts that name only their chapters, or disagree
-  on their album, become a book each. Wanted: one plan over the unit's
-  files that sees each other's destinations and books, applies the
-  folder rule across them, and takes the book's title. Shipped
-  workaround: a multi-file decision hashes files 2..N twice, inside a
-  request the client gives a long budget; and before a multi-part book
-  is planned WaxDeck writes one identity into its staged parts where a
-  tag is missing or disagrees across them: the album (the album title
-  typed for it, else an album every part shares, else the folder it was
-  sent from or the list it was acquired from, unless that names a format
-  or a container, else what its file names share, else "Untitled
-  audiobook" and a short code; never a chapter's title), the author
-  as artist and album artist, and each part's place. An audiobook batch
-  keeps a book's parts in one unit (by album, else by folder) and an
-  audiobook list is one unit, so the parts reach that step together. A
-  unit plan would make the stamp unnecessary.
-- **A duplicate audit finding's reason is only in its sentence.**
-  `AuditFinding` has no field for why a duplicate group was paired
-  ("shared MBID", "same collation key", `model.ReasonSameAlbumName`), so
-  WaxDeck's duplicates listing parses `Message` ("duplicate <type>
-  (<reason>): <names>; <advice>"). Wanted: a `Reason` field with exported
-  constants. Shipped workaround: WaxDeck parses the sentence, and a test
-  runs the real audit so a reworded sentence fails there.
-- **A fold keeps no spelling a person can read.** `EntityFolds` answers
-  each fold's `Key`: an artist's bare match key (lower-cased, accents and
-  punctuation folded away), and for the other types the match key behind
-  a prefix (a genre's is its facet), a release group's and an album's
-  parts joined by `\x1f`, an album's ending in the match key of its
-  folder path from the filesystem's root. The name as spelled is not on
-  the fold: a merge deletes the loser and a locked rename replaces the
-  name, though for an artist WaxBin keeps the old name as an
-  `artist_alias` row of the entity the fold names, which no call returns.
-  Wanted: the folded name as spelled on `EntityFold` (an artist's from
-  `artist_alias`), and an album's folder as a path within its library.
-  Shipped workaround: WaxDeck derives a spelling from the key's shape
-  (the prefix dropped, artist and title joined, a MusicBrainz-keyed fold
-  named by its id), lists a genre fold's facet, and places an album
-  fold's folder by a present file of the album that sits in it, leaving
-  unplaced a folder no such file sits in any longer or one two places
-  fold to alike, a test pinning each key form.
-- **An unfold leaves the files the fold kept where they are.** After
-  `UnfoldEntity` a file spelled the unfolded way resolves under its own
-  name only once it is added, moved, replaced or retagged: a rescan,
-  forced or not, resolves no names again for a file whose bytes are
-  unchanged, so the files a merge filed under the survivor stay there.
-  Wanted: an unfold that resolves the names of the files the fold kept
-  again, or a rescan option that does so for unchanged files. Shipped
-  workaround: WaxDeck's unfold copy says the files already filed stay
-  until they change or move.
-- **A tag write owed does not say who set the value.** `FileDiagnostics`
-  lists `tag_write_owed` rows with their `TagKey` alone, so telling a
-  value a person or a source set from one a clean-up pass (a normalize)
-  rewrote in the catalog only takes a `Provenance` read per item: after
-  a genre normalize, every daily health sweep reads one for each file it
-  touched, to set those keys aside. Wanted: the setter's source on the
-  diagnostic, or a filter leaving normalize-owed keys out. Shipped
-  workaround: one provenance read per item with owed keys per sweep.
+- **A unit plan records one origin for all its files.**
+  `ImportAcquiredUnit` takes the origin on `AcquiredMeta`, and
+  `ApplyImport` records that one `Plan.Acquisition` on every file it
+  lands, so a YouTube playlist downloaded as an album, each track from
+  its own video's address, cannot record each track's address with its
+  file; setting it afterwards with `SetAcquisition` notes an owed
+  acquisition tag write on every track. Wanted: an origin per
+  `AcquiredFile` (or per action) that the apply records with that file.
+  Shipped workaround: WaxDeck plans the unit once, then applies it as
+  one plan per address in plan order, each carrying that address as its
+  `Acquisition`; a failure in a later one leaves the earlier ones
+  landed, for the retry to resume.
 - **An item's file list carries no file facts.** `ItemFiles` answers each
   file's pid, path, role and library, so a reader wanting when the files
   were first found, or their bitrate, reads each file's row with `File`.
@@ -247,21 +154,6 @@ note.
   off the stable fragments of those messages, and tests run each
   failure through the real client, so a change of wording fails there
   rather than reaching a listener as the wrong sentence.
-- **A book's timeline runs a part by its chapter marks.** `bookChapters`
-  advances the book timeline by each part's effective length (its chapter
-  extent where CHAP frames or a chapter track run past the measured
-  audio), so the marks and `TotalDurationMS` sit off the timeline the
-  parts play on, and `BookDetail` does not say where each part starts on
-  the catalog's. Stored places are remapped on that timeline too, while a
-  player records positions on the audio's. Wanted: each part's catalog
-  start (and effective length) on `BookDetail.Files`, or the timeline laid
-  out by the measured durations where they are known. Shipped workaround:
-  WaxDeck projects each mark onto the parts' own timeline (held to its
-  part's audio, by its file offset) and serves the book's length as the
-  end of its last part's audio, and maps a chapter edit back onto the
-  catalog's timeline from part starts read off the marks themselves,
-  which is exact unless a user-curated book has a part with no mark of
-  its own whose embedded marks ran past its audio.
 - **An episode's chapters are read only by a download.** `Download`
   fetches the chapters document after attaching the file, and
   `PutEpisodeChapters` refuses an episode with no file, so one that is
@@ -372,27 +264,6 @@ note.
   playlist answers one. Wanted: a description on a playlist, set and
   read with it. Shipped workaround: none; the Subsonic surface takes
   the parameter and stores nothing.
-- **The catalog finds `fpcalc` only on `PATH`.** `internal/caps` looks
-  it up once per process, and the analyze and enrichment passes run
-  that one, while the `fingerprint` package's own calls take a path. So
-  a host cannot point the catalog at a binary of its choosing, and a
-  test cannot hand it a stub without putting one on the whole test
-  binary's `PATH`. Wanted: the fpcalc path as a library option,
-  defaulting to the lookup. Shipped workaround: WaxDeck's own fpcalc
-  calls (an upload's completion, matching, acquisitions) take a path;
-  an upload flagged as a fingerprint duplicate of a library file has no
-  end-to-end test, since the library file's fingerprint comes from the
-  catalog's analysis.
-- **Synced lyrics come back in the order the writer sent them.**
-  `putLyricsTx` stores `Lyrics.Synced` as given and `Lyrics` reads the
-  array back unchanged, although `model.Lyrics` documents the lines as
-  ordered by `TimeMS` and the store's own comment says they are kept in
-  time order. A custom enrichment provider or `Library.SetLyrics` need
-  not send them sorted. Wanted: the lines stored in time order (equal
-  times in the order sent), or returned that way. Shipped workaround:
-  WaxDeck sorts stably at each read site, `syncedInTimeOrder` in
-  `server/internal/service/reads.go` (the lyrics read, the editor's LRC
-  text and the enrichment proposal), and goes when the ask lands.
 - **Art has no version a URL can carry.** Item views, entity cards and
   facet buckets carry nothing that changes when an entity's picture
   does, so WaxDeck's art URLs name the entity alone and their responses
@@ -500,23 +371,6 @@ note.
   caller must not write: each such edit leaves an info-level
   `tag_write_owed` row for `mbid` on the file, which the diagnostics
   dashboard lists for good.
-- **A book part lands in its book only by its file's tags.**
-  `AcquiredMeta`'s track and book placement carries a profile, copy and
-  duplicate policy, and no album, book or part number, so
-  `ImportAcquired` files a part under whatever its own tags say. A part
-  whose file takes no tags (a fragmented MP4, or a write that fails)
-  cannot be stamped with its book's title and number, and would land as
-  a book of its own. Wanted: book and part placement on `AcquiredMeta`
-  (the book's title and author, the part's number of how many) that the
-  import keys the book by, over the file's tags. Shipped workaround:
-  WaxDeck stamps each part's tags before the import and refuses the
-  whole unit as `conflict` when a part will not take them, naming the
-  part (`<file>: the book's details could not be written to it`). One
-  part cannot be taken out of an entry, so the rest of the book does not
-  land either: the person can decide the entry as music where its
-  library takes music, which lands the parts as tracks with no book
-  stamp, or discard it and acquire the list again with a transcoded
-  format (`mp3`, `opus`, `flac`), whose files take tags.
 - **A part landing at a book's end unfinishes its listeners silently.**
   `unfinishForArrivalTx` (store/sqlite/fold.go) clears `finished` with
   no `play_state` row, unlike every place the catalog moves itself
@@ -629,6 +483,18 @@ note.
   overflow re-walking the roots and arming the folders it does not
   hold, as the tick does for a dropped watch. Shipped workaround: the
   backstop rescan finds what lands there.
+- **A book part re-encoded in its own codec does not pair with its
+  part.** The import pairs a staged part with the part at its place as
+  that part's other encoding only through `model.OtherEncoding`, which
+  needs another codec, sample rate or bit depth (so a splitter's parts,
+  alike in all three, never fold into one), so a part sent again in the
+  same codec at another bit rate reads as a new part. Real use:
+  replacing a 64 kb/s MP3 audiobook with a 128 kb/s MP3 of the same
+  edition. Wanted: a way for the host to say an import re-encodes the
+  book's parts, so a staged part at a place the host gives pairs with
+  the part there when their lengths match (`EncodingLengthsMatch`).
+  Shipped workaround: WaxDeck refuses such a batch, naming the parts
+  that hold the places, so the person removes the old parts first.
 
 ## WaxTap
 

@@ -171,14 +171,19 @@ paths:
 
 
         Staged files enter the library together or not at all where the
-        library can say in advance: every file is planned before any
-        moves, so a place already taken or an unreadable file answers
+        library can say in advance: the unit's files are planned as one
+        before any moves, so a place already taken (naming what holds
+        it, an item only to a caller who can see it), two files of the
+        unit that would take one place, or an unreadable file answers
         `conflict` with the reason, and a read-only destination
-        `read-only`, leaving the unit staged. Two files of one unit that would take the same
-        place pass that plan; the first lands and the decide answers
-        `conflict` for the second, and a retry resumes there. `discard`
-        then drops what is still staged and keeps what landed, which
-        `warnings` counts.
+        `read-only`, leaving the unit staged. Only a failure inside the
+        move, or a refusal the move meets because the library changed
+        since the plan (a library flagged read-only, a place taken
+        meanwhile), can land part of a unit; the decide then answers
+        with that failure or refusal, and a retry resumes with what is
+        still staged.
+        `discard` then drops what is still staged and keeps what landed,
+        which `warnings` counts.
       tags: [review]
       requestBody:
         required: true

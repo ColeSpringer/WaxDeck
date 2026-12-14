@@ -237,7 +237,9 @@ class MetadataController extends AsyncNotifier<MetadataEditorState> {
       // Deduplicated: several write paths can report the same file for
       // the same reason, and each line is for a person to read once.
       for (final failure in missed) {
-        if (seen.add('${failure.filePid} ${failure.path} ${failure.reason}')) {
+        if (seen.add(
+          '${failure.filePid} ${failure.path} ${failure.key} ${failure.reason}',
+        )) {
           failures.add(failure);
         }
       }
@@ -299,11 +301,10 @@ class MetadataController extends AsyncNotifier<MetadataEditorState> {
           ),
         );
       }
-      // Sorted, which is the order the compound endpoint applies them
-      // in: a JSON object carries none of its own, so the server has to
-      // choose one, and the two paths only stand in for each other if
-      // a refusal partway leaves the same parts committed. Dart's map
-      // order is insertion order, which is a different answer.
+      // Sorted, which is the order the compound endpoint reports them
+      // in: a JSON object carries none of its own. The endpoint writes
+      // them as one batch a refusal leaves wholly uncommitted; this
+      // fallback, for an older server, commits the keys before it.
       for (final key in changes.tagSets.keys.toList()..sort()) {
         final result = await repository.setItemTag(
           pid,

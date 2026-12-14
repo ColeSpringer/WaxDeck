@@ -384,7 +384,7 @@ func (l *Ingest) DecideReviewEntry(ctx context.Context, uc *UserCtx, id, action,
 		}
 	case "as-is", "unofficial":
 		if e.Kind == reviewKindImport {
-			w, ierr := l.importEntryFiles(ctx, &e, &payload)
+			w, ierr := l.importEntryFiles(ctx, uc, &e, &payload)
 			warnings = append(warnings, w...)
 			if ierr != nil {
 				return ReviewEntryDTO{}, warnings, ierr
@@ -643,11 +643,7 @@ func (l *Ingest) markUnofficial(ctx context.Context, reader *UserCtx, pid model.
 // setReleaseStatus marks an item unofficial, the release-status tag
 // locked, or clears the mark, in the files too with writeBack.
 func (l *Ingest) setReleaseStatus(ctx context.Context, pid model.PID, unofficial, writeBack bool) error {
-	var values []string
-	if unofficial {
-		values = []string{releaseStatusUnofficial}
-	}
-	_, err := l.lib.SetItemTags(ctx, pid, []model.TagEdit{{Key: releaseStatusKey, Values: values}}, waxbinTagOpts(unofficial, writeBack))
+	_, err := l.lib.SetItemTags(ctx, pid, []model.TagEdit{releaseStatusEdit(unofficial)}, waxbinTagOpts(unofficial, writeBack))
 	return err
 }
 

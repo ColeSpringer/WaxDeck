@@ -492,6 +492,9 @@ hand:
 enums:
   DeviceSession.kind: {as: SessionKind, fallback: device}
   DiscoveryList: {}
+  # A reason this build has not heard of leaves its group out, as the
+  # server leaves out a finding it cannot word.
+  DuplicateGroup.reason: {as: DuplicateReason, fallback: drop}
   EntityCard.kind: {fallback: drop}
   EntityRenameResult.outcome: {as: EntityRenameOutcome, fallback: renamed}
   FacetSort: {}

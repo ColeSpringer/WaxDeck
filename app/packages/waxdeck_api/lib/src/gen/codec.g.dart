@@ -1829,14 +1829,14 @@ DuplicateEntity decodeDuplicateEntity(
   return DuplicateEntity(
     pid: readRequired(json, 'pid', type, wireString),
     name: readRequired(json, 'name', type, wireString),
-    itemCount: readOptional(json, 'itemCount', type, wireInt),
+    trackCount: readRequired(json, 'trackCount', type, wireInt),
   );
 }
 
 Map<String, Object?> encodeDuplicateEntity(DuplicateEntity value) => {
   'pid': value.pid,
   'name': value.name,
-  'itemCount': ?value.itemCount,
+  'trackCount': value.trackCount,
 };
 
 DuplicateGroup decodeDuplicateGroup(
@@ -1862,7 +1862,12 @@ DuplicateGroup decodeDuplicateGroup(
         (e, at) => decodeDuplicateEntity(wireObject(e, at), ctx),
       ),
     ),
-    detail: readOptional(json, 'detail', type, wireString),
+    reason: readRequired(
+      json,
+      'reason',
+      type,
+      (v, at) => wireEnum(v, at, DuplicateReason.fromWire),
+    ),
   );
 }
 
@@ -1870,7 +1875,7 @@ Map<String, Object?> encodeDuplicateGroup(DuplicateGroup value) => {
   'entityType': value.entityType,
   'survivor': encodeDuplicateEntity(value.survivor),
   'losers': [for (final e in value.losers) encodeDuplicateEntity(e)],
-  'detail': ?value.detail,
+  'reason': value.reason.wireName,
 };
 
 DuplicateGroups decodeDuplicateGroups(
@@ -1887,6 +1892,7 @@ DuplicateGroups decodeDuplicateGroups(
         v,
         at,
         (e, at) => decodeDuplicateGroup(wireObject(e, at), ctx),
+        keep: _keepDuplicateGroup,
       ),
     ),
   );
@@ -10536,6 +10542,7 @@ WriteBackFailure decodeWriteBackFailure(
   return WriteBackFailure(
     filePid: readRequired(json, 'filePid', type, wireString),
     path: readOptional(json, 'path', type, wireString),
+    key: readOptional(json, 'key', type, wireString),
     reason: readRequired(json, 'reason', type, wireString),
   );
 }
@@ -10543,6 +10550,7 @@ WriteBackFailure decodeWriteBackFailure(
 Map<String, Object?> encodeWriteBackFailure(WriteBackFailure value) => {
   'filePid': value.filePid,
   'path': ?value.path,
+  'key': ?value.key,
   'reason': value.reason,
 };
 
@@ -11000,6 +11008,10 @@ Map<String, Object?> encodeYearInReview(YearInReview value) => {
   'topAuthors': [for (final e in value.topAuthors) encodeTopEntry(e)],
 };
 
+bool _keepDuplicateGroup(Object? element) =>
+    element is! Map<String, Object?> ||
+    wireKnown(element['reason'], _knownDuplicateReason);
+
 bool _keepEntityCard(Object? element) =>
     element is! Map<String, Object?> ||
     wireKnown(element['kind'], _knownEntityCardKind);
@@ -11007,6 +11019,12 @@ bool _keepEntityCard(Object? element) =>
 bool _keepSchedule(Object? element) =>
     element is! Map<String, Object?> ||
     wireKnown(element['kind'], _knownScheduleKind);
+
+const _knownDuplicateReason = {
+  'shared-mbid',
+  'same-collation-key',
+  'same-album-name',
+};
 
 const _knownEnrichmentPhase = {
   'identity',

@@ -107,15 +107,15 @@ func TestAnAudiobookDecisionRetriedWithNoMediumFinishesOneBook(t *testing.T) {
 	dir := t.TempDir()
 	id := pendingUnitIn(t, ctx, svc, uc, "music", "Ann Author/Unit Book",
 		chapterPart(t, dir, "again-1", "Chapter One"), chapterPart(t, dir, "again-2", "Chapter Two"))
-	failingPlan(svc, 3)
+	landingFirstOnly(svc)
 	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "audiobook", false); err == nil {
-		t.Fatal("the first attempt stood, want it stopped by the failing plan")
+		t.Fatal("the first attempt stood, want it stopped by the failing move")
 	}
 	if e, err := svc.db.ReviewEntryByID(ctx, id); err != nil || e.MediaType != "audiobook" || e.Title != "Unit Book" {
 		t.Fatalf("entry after the first attempt = %s %q (%v), want the audiobook %q", e.MediaType, e.Title, err, "Unit Book")
 	}
 	partLanded(t, ctx, svc, id)
-	svc.Ingest.planHook = nil
+	svc.Ingest.applyImportHook = nil
 	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
 	if err != nil {
 		t.Fatal(err)
@@ -147,15 +147,15 @@ func TestADifferentMediumAfterAFileLandedIsRefused(t *testing.T) {
 	if mediumFixed(t, ctx, svc, uc, id) {
 		t.Error("a staged entry's medium reads fixed, want it open")
 	}
-	failingPlan(svc, 3)
+	landingFirstOnly(svc)
 	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false); err == nil {
-		t.Fatal("the first attempt stood, want it stopped by the failing plan")
+		t.Fatal("the first attempt stood, want it stopped by the failing move")
 	}
 	partLanded(t, ctx, svc, id)
 	if !mediumFixed(t, ctx, svc, uc, id) {
 		t.Error("an entry with a landed file reads its medium open, want it fixed")
 	}
-	svc.Ingest.planHook = nil
+	svc.Ingest.applyImportHook = nil
 	_, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "audiobook", false)
 	if KindOf(err) != KindConflict || !strings.Contains(err.Error(), "is already in the library as music") {
 		t.Fatalf("decision as audiobook = %v (%s), want a conflict saying part is already in the library", err, KindOf(err))
@@ -200,12 +200,12 @@ func TestAnEntrySwitchedToAudiobookIsNeverApproved(t *testing.T) {
 	id := pendingUnitIn(t, ctx, svc, uc, "music", "Ann Author/Unit Book",
 		chapterPart(t, dir, "switched-1", "Chapter One"), chapterPart(t, dir, "switched-2", "Chapter Two"))
 	withCandidate(t, ctx, svc, id)
-	failingPlan(svc, 3)
+	landingFirstOnly(svc)
 	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "audiobook", false); err == nil {
-		t.Fatal("the first attempt stood, want it stopped by the failing plan")
+		t.Fatal("the first attempt stood, want it stopped by the failing move")
 	}
 	partLanded(t, ctx, svc, id)
-	svc.Ingest.planHook = nil
+	svc.Ingest.applyImportHook = nil
 	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "approve", "", "", false); KindOf(err) != KindInvalid {
 		t.Fatalf("approval of the switched entry = %v (%s), want invalid-request", err, KindOf(err))
 	}
@@ -233,12 +233,12 @@ func TestALibraryThatDoesNotAcceptTheMediumRefusesIt(t *testing.T) {
 func TestARefusedMediumIsInvalidBeforeALandedFileConflicts(t *testing.T) {
 	ctx, svc, uc := managedUploadFixture(t, Root{Name: "vinyl", Path: t.TempDir(), Managed: true, Media: "music"})
 	id := vinylUnit(t, ctx, svc, uc)
-	failingPlan(svc, 3)
+	landingFirstOnly(svc)
 	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false); err == nil {
-		t.Fatal("the first attempt stood, want it stopped by the failing plan")
+		t.Fatal("the first attempt stood, want it stopped by the failing move")
 	}
 	partLanded(t, ctx, svc, id)
-	svc.Ingest.planHook = nil
+	svc.Ingest.applyImportHook = nil
 	for _, action := range []string{"approve", "as-is"} {
 		if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, action, "", "audiobook", false); KindOf(err) != KindInvalid {
 			t.Errorf("%s as audiobook with a part landed = %v (%s), want invalid-request", action, err, KindOf(err))
@@ -456,14 +456,14 @@ func TestAFailedMediumChangeStopsAnIdentificationStillRunning(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("identification never reached the source")
 	}
-	failingPlan(svc, 1)
+	failingPlan(svc)
 	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "audiobook", false); err == nil {
 		t.Fatal("the decision stood, want it stopped by the failing plan")
 	}
 	if got := entryMedium(t, ctx, svc, id); got != "audiobook" {
 		t.Fatalf("entry medium after the failed decision = %q, want audiobook", got)
 	}
-	svc.Ingest.planHook = nil
+	svc.Ingest.planUnitHook = nil
 	close(src.release)
 	select {
 	case <-drained:

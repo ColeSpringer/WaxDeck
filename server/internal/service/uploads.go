@@ -30,6 +30,7 @@ import (
 	"github.com/colespringer/waxbin/identity"
 	"github.com/colespringer/waxbin/inbox"
 	"github.com/colespringer/waxbin/model"
+	"github.com/colespringer/waxbin/scan"
 
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
 	"github.com/colespringer/waxdeck/server/internal/match"
@@ -1003,13 +1004,13 @@ func (l *Ingest) CompleteUpload(ctx context.Context, uc *UserCtx, id string) (Up
 	// No SourceType: an upload knows the bytes arrived, not where they
 	// came from, and a standing origin is left alone rather than claimed
 	// as manual.
-	res, err := l.planImport(ctx, waxbin.AcquiredFile{Path: final}, kind, waxbin.AcquiredMeta{
+	res, err := l.planUnit(ctx, []waxbin.AcquiredFile{{Path: final}}, kind, waxbin.AcquiredMeta{
 		Copy: true, DupPolicy: model.DupAllow,
 	})
-	if err == nil {
+	if err == nil && len(res.Files) == 1 {
 		u.DuplicatePID, u.DuplicateKind = "", ""
-		if res.AlreadyPresent && res.AlreadyPresentPID != "" {
-			u.DuplicatePID = string(res.AlreadyPresentPID)
+		if pid := res.Files[0].AlreadyPresentPID; pid != "" {
+			u.DuplicatePID = string(pid)
 			u.DuplicateKind = "content"
 		}
 	}
@@ -1175,7 +1176,7 @@ func (l *Ingest) holdSession(ctx context.Context, read func(context.Context) (wd
 	return again, release, nil
 }
 
-// applyImport applies one staged file's planned import.
+// applyImport applies a unit's planned import.
 func (l *Ingest) applyImport(ctx context.Context, plan *inbox.Plan) (*inbox.Report, error) {
 	if l.applyImportHook != nil {
 		return l.applyImportHook(ctx, plan)
@@ -1183,21 +1184,32 @@ func (l *Ingest) applyImport(ctx context.Context, plan *inbox.Plan) (*inbox.Repo
 	return l.lib.ApplyImport(ctx, plan)
 }
 
-// planImport plans one staged file's import, hashing its audio.
-func (l *Ingest) planImport(ctx context.Context, f waxbin.AcquiredFile, kind model.Kind, meta waxbin.AcquiredMeta) (*waxbin.AcquiredResult, error) {
-	if l.planHook != nil {
-		return l.planHook(ctx, f, kind, meta)
+// planUnit plans staged files as one import, hashing each file's audio.
+func (l *Ingest) planUnit(ctx context.Context, files []waxbin.AcquiredFile, kind model.Kind, meta waxbin.AcquiredMeta) (*waxbin.AcquiredUnitResult, error) {
+	if l.planUnitHook != nil {
+		return l.planUnitHook(ctx, files, kind, meta)
 	}
-	return l.lib.ImportAcquired(ctx, f, kind, meta)
+	return l.lib.ImportAcquiredUnit(ctx, files, kind, meta)
+}
+
+// heldFile is a staged file whose audio the library holds, or will once
+// the unit lands, right where it would go.
+type heldFile struct {
+	doc     int
+	holder  model.PID
+	essence string
 }
 
 // importEntryFiles moves an import entry's staged files into the
-// library and fills in the resulting item pids. A file that fails to
+// library as one planned unit and fills in the resulting item pids. A
+// unit the plan refuses any file of moves nothing. A file that fails to
 // enter the library keeps its staged bytes and session, whatever did
 // import is settled and persisted on the entry, and the returned error
 // carries the import's own reason - so the caller leaves the decision
-// unmade and it can be retried once the cause is fixed.
-func (l *Ingest) importEntryFiles(ctx context.Context, entry *wdb.ReviewEntry, payload *reviewPayload) ([]string, error) {
+// unmade and it can be retried once the cause is fixed. uc is the
+// person deciding, nil for an import nobody decides; a refusal names
+// the item holding a place only to someone who may see it.
+func (l *Ingest) importEntryFiles(ctx context.Context, uc *UserCtx, entry *wdb.ReviewEntry, payload *reviewPayload) ([]string, error) {
 	var warnings, failures, unwritable []string
 	// Staging path -> what landed, for every file that entered the
 	// library (a zero value when the imported item did not resolve).
@@ -1208,11 +1220,7 @@ func (l *Ingest) importEntryFiles(ctx context.Context, entry *wdb.ReviewEntry, p
 	// is the only place that knows it, and the playlist-sync map keeps
 	// it for its self-heal.
 	imported := map[string]importedFile{}
-	var unstamp func()
 	fail := func(err error) ([]string, error) {
-		if unstamp != nil && !anyLanded(payload.Tracks) {
-			unstamp()
-		}
 		l.persistDecideProgress(ctx, entry, payload)
 		l.settleImportedUploads(ctx, entry, imported)
 		return warnings, err
@@ -1220,100 +1228,178 @@ func (l *Ingest) importEntryFiles(ctx context.Context, entry *wdb.ReviewEntry, p
 	// What an earlier attempt created is this entry's own: a retried
 	// decide lands the rest of a book onto it.
 	owned := map[string]bool{}
-	for _, doc := range payload.Tracks {
+	var rest []int
+	for i, doc := range payload.Tracks {
+		if doc.PID == "" && !doc.Imported && !doc.Held {
+			rest = append(rest, i)
+			continue
+		}
 		if doc.PID != "" && !doc.heldBefore() {
 			owned[doc.PID] = true
 		}
+		// Already in the library.
+		imported[doc.Path] = importedFile{pid: doc.PID, joined: doc.heldBefore()}
+	}
+	if len(rest) == 0 {
+		l.settleImportedUploads(ctx, entry, imported)
+		return warnings, nil
 	}
 	kind, _ := kindForMediaType(entry.MediaType)
+	files := make([]waxbin.AcquiredFile, len(rest))
+	for j, i := range rest {
+		files[j].Path = payload.Tracks[i].Path
+	}
+	meta := waxbin.AcquiredMeta{Copy: false, DupPolicy: model.DupAllow}
+	// Files downloaded from addresses of their own (a list downloaded
+	// as an album) land one address at a time, each recording its own.
+	var origins map[string]model.AcquisitionInput
+	var book *bookUnit
 	if kind == model.KindBook {
-		var err error
-		if unstamp, err = l.stampBookUnit(ctx, entry, payload); err != nil {
-			return fail(err)
+		book = l.fileBookUnit(ctx, entry, payload, rest, files, &meta)
+	} else if o, shared := sharedOrigin(payload.Tracks, rest); shared {
+		meta.SourceType, meta.SourceURL = o.SourceType, o.SourceURL
+	} else {
+		origins = make(map[string]model.AcquisitionInput, len(rest))
+		for _, i := range rest {
+			doc := &payload.Tracks[i]
+			origins[stagedSrc(doc.Path)] = model.AcquisitionInput{SourceType: doc.SourceType, SourceURL: doc.SourceURL}
 		}
 	}
-	failures, planned, err := l.preflightImport(ctx, payload, kind)
-	if err != nil {
-		return fail(err)
-	} else if len(failures) > 0 {
-		return fail(&Error{Kind: KindConflict, Msg: failuresMessage(failures)})
+	res, err := l.planUnit(ctx, files, kind, meta)
+	if err == nil && book != nil && book.given && l.newPartsAtTakenPlaces(ctx, res.Plan, payload.Tracks, rest) {
+		book.unplace(files, &meta)
+		res, err = l.planUnit(ctx, files, kind, meta)
 	}
-	feed := l.followCreated(ctx)
-	defer l.Roots.holdWatcher()()
-	for i := range payload.Tracks {
+	if err != nil {
+		// A file the planner refuses is this unit's failure; anything
+		// else (no library to place it, a read that failed) is the
+		// planner's own, answered as what it is.
+		if out := classify(err); KindOf(out) != KindConflict {
+			return fail(out)
+		}
+		return fail(&Error{Kind: KindConflict, Msg: l.failureWords(cmp.Or(waxDetail(err), err.Error()))})
+	}
+	if res.Plan == nil {
+		return fail(&Error{Kind: KindConflict, Msg: "the import planner produced nothing"})
+	}
+	bySrc := make(map[string]*inbox.Action, len(res.Plan.Actions))
+	for i := range res.Plan.Actions {
+		bySrc[res.Plan.Actions[i].Src] = &res.Plan.Actions[i]
+	}
+	// Actions come in landing order, so a file finds its own by path.
+	actionOf := func(doc *reviewTrackDoc) *inbox.Action {
+		return bySrc[stagedSrc(doc.Path)]
+	}
+	// The unit lands whole or not at all: before anything moves, any
+	// file the plan refuses stops it, but one whose audio stands where
+	// it would go, which adds nothing.
+	var held []heldFile
+	for _, i := range rest {
 		doc := &payload.Tracks[i]
 		name := filepath.Base(doc.Path)
-		if doc.PID != "" || doc.Imported || doc.Held {
-			// Already in the library.
-			imported[doc.Path] = importedFile{pid: doc.PID, joined: doc.heldBefore()}
-			continue
-		}
-		var res *waxbin.AcquiredResult
-		if planned != nil && planned.path == doc.Path {
-			res, planned = planned.res, nil
-		} else if res, err = l.planImport(ctx, waxbin.AcquiredFile{Path: doc.Path}, kind, doc.importMeta()); err != nil {
-			return fail(classifyMutation(err))
-		}
-		switch holder := l.heldWhereItGoes(ctx, res); {
-		case holder != "":
-			// The audio is already where these tags would put it, so the
-			// staged copy adds nothing: settling removes it, granting
-			// nothing.
-			doc.Held = true
-			imported[doc.Path] = importedFile{pid: string(holder),
-				essence: res.Plan.Actions[0].Essence, joined: true}
-			warnings = append(warnings, name+": already in the library; nothing was added")
-		case res.Plan != nil:
-			feed.restart(ctx)
-			report, err := l.applyImport(ctx, res.Plan)
-			if err != nil {
-				if cause := l.Roots.storageRefused(err.Error()); cause != "" {
-					return fail(errStorageUnwritableFor(name, cause))
-				}
-				// Another job holding the file-mutation scope clears on
-				// its own: catalog-busy, not a conflict to fix.
-				return fail(classifyMutation(err))
+		a := actionOf(doc)
+		switch {
+		case a == nil:
+			failures = append(failures, name+": the import produced nothing")
+		case a.Outcome == inbox.OutcomeImport:
+		default:
+			holder := l.heldWhereItGoes(ctx, a)
+			if holder == "" && !claimedBySameAudio(a, bySrc) {
+				failures = append(failures, l.refusalWords(ctx, uc, name, a.Code, a.Reason, a.Occupant))
+				continue
 			}
-			if report.Imported == 0 {
-				// The catalog stops a file whose library was flagged
-				// read-only since the plan, and only counts it; the flag
-				// says why, as the plan would have.
-				if report.Quarantined > 0 && len(res.Plan.Actions) > 0 && res.Plan.Actions[0].Library != nil {
-					if err := l.Settings.CheckWritable(ctx, string(res.Plan.Actions[0].Library.PID)); err != nil {
-						return fail(err)
+			held = append(held, heldFile{doc: i, holder: holder, essence: a.Essence})
+		}
+	}
+	if len(failures) > 0 {
+		return fail(&Error{Kind: KindConflict, Msg: failuresMessage(failures)})
+	}
+	for _, h := range held {
+		// Settling removes the staged copy, granting nothing.
+		doc := &payload.Tracks[h.doc]
+		doc.Held = true
+		imported[doc.Path] = importedFile{pid: string(h.holder), essence: h.essence, joined: true}
+		warnings = append(warnings, filepath.Base(doc.Path)+": already in the library; nothing was added")
+	}
+	if res.Plan.Importable() > 0 {
+		if book != nil {
+			l.stampBookUnit(ctx, payload, rest, book, actionOf)
+		}
+		defer l.Roots.holdWatcher()()
+		report, applyErr := l.applyByOrigin(ctx, res.Plan, origins)
+		landed := make(map[string]*inbox.FileOutcome, len(report.Files))
+		for k := range report.Files {
+			f := &report.Files[k]
+			landed[f.Path] = f
+			// What this import made is the entry's own too, so a book's
+			// later parts that join it join nothing the library held.
+			if f.Verdict == scan.VerdictCreated && f.ItemPID != "" {
+				owned[string(f.ItemPID)] = true
+			}
+		}
+		holds := make(map[string]*inbox.Held, len(report.Holds))
+		for k := range report.Holds {
+			holds[report.Holds[k].Src] = &report.Holds[k]
+		}
+		errored := make(map[string]string, len(report.Failures))
+		for _, f := range report.Failures {
+			errored[f.Src] = f.Err
+		}
+		readOnly := false
+		for _, i := range rest {
+			doc := &payload.Tracks[i]
+			a := actionOf(doc)
+			if doc.Held || a == nil || a.Outcome != inbox.OutcomeImport {
+				continue
+			}
+			name := filepath.Base(doc.Path)
+			f := landed[a.Dst]
+			if f == nil {
+				switch h, why := holds[a.Src], errored[a.Src]; {
+				case h != nil && h.Code == inbox.HoldReadOnlyLibrary:
+					readOnly = true
+				case h != nil:
+					failures = append(failures, l.refusalWords(ctx, uc, name, h.Code, h.Reason, h.Occupant))
+				case why != "":
+					if cause := l.Roots.storageRefused(why); cause != "" {
+						unwritable = append(unwritable, errStorageUnwritableFor(name, cause).Msg)
+					} else {
+						failures = append(failures, name+": "+l.failureWords(why))
 					}
+				case applyErr == nil:
+					failures = append(failures, name+": the import produced nothing")
 				}
-				reason := importFailureReason(res.Plan, report)
-				if cause := l.Roots.storageRefused(reason); cause != "" {
-					unwritable = append(unwritable, errStorageUnwritableFor(name, cause).Msg)
-					continue
-				}
-				failures = append(failures, fmt.Sprintf("%s: %s", name, l.failureWords(reason)))
 				continue
 			}
 			doc.Imported = true
 			// Until the item resolves the file grants nothing.
 			imported[doc.Path] = importedFile{joined: true}
-			landed, err := l.landedItem(ctx, res, report, doc, feed, owned)
+			out, err := l.landedItem(ctx, a, f, owned)
 			if err != nil {
 				warnings = append(warnings, fmt.Sprintf("%s: imported but not yet resolvable: %v", name, err))
 				continue
 			}
-			doc.PID, doc.Joined = landed.pid, landed.joined
-			imported[doc.Path] = landed
-			if landed.joined {
+			doc.PID, doc.Joined = out.pid, out.joined
+			imported[doc.Path] = out
+			if out.joined {
 				warnings = append(warnings, name+": already in the library; added to the item that holds it, which keeps its details")
-			} else {
-				owned[landed.pid] = true
-				l.recordAcquiredArt(ctx, model.PID(landed.pid), doc.SourceType)
+				continue
 			}
-		default:
-			failures = append(failures, fmt.Sprintf("%s: the import produced nothing", name))
+			owned[out.pid] = true
+			l.recordAcquiredArt(ctx, model.PID(out.pid), doc.SourceType)
 		}
-	}
-	if feed.broken {
-		l.log.Warn("the change feed could not be followed through an import; its files grant no edit rights",
-			"entry", entry.ID)
+		if applyErr != nil {
+			if cause := l.Roots.storageRefused(applyErr.Error()); cause != "" {
+				return fail(errStorageUnwritable(cause))
+			}
+			// Another job holding the file-mutation scope clears on its
+			// own: catalog-busy, not a conflict to fix.
+			return fail(classifyMutation(applyErr))
+		}
+		if readOnly {
+			// Flagged since the plan.
+			return fail(errReadOnly("this library"))
+		}
 	}
 	// A folder that refused a file is said first: it is the operator's
 	// to fix, and the other failures may be its echo.
@@ -1325,6 +1411,75 @@ func (l *Ingest) importEntryFiles(ctx context.Context, entry *wdb.ReviewEntry, p
 	}
 	l.settleImportedUploads(ctx, entry, imported)
 	return warnings, nil
+}
+
+// sharedOrigin is the origin every remaining file of a unit records,
+// and whether they share one, as uploads (no origin) and a single
+// download do.
+func sharedOrigin(docs []reviewTrackDoc, rest []int) (model.AcquisitionInput, bool) {
+	first := docs[rest[0]]
+	for _, i := range rest[1:] {
+		if docs[i].SourceType != first.SourceType || docs[i].SourceURL != first.SourceURL {
+			return model.AcquisitionInput{}, false
+		}
+	}
+	return model.AcquisitionInput{SourceType: first.SourceType, SourceURL: first.SourceURL}, true
+}
+
+// stagedSrc is a staged file's path as a plan's actions name it.
+func stagedSrc(path string) string {
+	if abs, err := filepath.Abs(path); err == nil {
+		return abs
+	}
+	return path
+}
+
+// applyByOrigin applies a unit's plan whole, or with origins (by staged
+// path) one origin at a time in plan order, each part recording its own
+// with its files: the import records one origin for a whole plan. A
+// failure stops before the next part, and what landed stays landed. The
+// report joins each part's files, holds and failures.
+func (l *Ingest) applyByOrigin(ctx context.Context, plan *inbox.Plan, origins map[string]model.AcquisitionInput) (*inbox.Report, error) {
+	if origins == nil {
+		report, err := l.applyImport(ctx, plan)
+		if report == nil {
+			report = &inbox.Report{}
+		}
+		return report, err
+	}
+	var order []model.AcquisitionInput
+	parts := map[model.AcquisitionInput][]inbox.Action{}
+	for _, a := range plan.Actions {
+		if a.Outcome != inbox.OutcomeImport {
+			continue
+		}
+		o := origins[a.Src]
+		if _, seen := parts[o]; !seen {
+			order = append(order, o)
+		}
+		parts[o] = append(parts[o], a)
+	}
+	joined := &inbox.Report{}
+	for _, o := range order {
+		part := *plan
+		part.Actions = parts[o]
+		acq := o
+		if plan.Acquisition != nil {
+			acq = *plan.Acquisition
+			acq.SourceType, acq.SourceURL = o.SourceType, o.SourceURL
+		}
+		part.Acquisition = &acq
+		report, err := l.applyImport(ctx, &part)
+		if report != nil {
+			joined.Files = append(joined.Files, report.Files...)
+			joined.Holds = append(joined.Holds, report.Holds...)
+			joined.Failures = append(joined.Failures, report.Failures...)
+		}
+		if err != nil {
+			return joined, err
+		}
+	}
+	return joined, nil
 }
 
 // persistDecideProgress records how far a stopped decision got: the
@@ -1360,91 +1515,173 @@ func isBookMedia(mt string) bool {
 	return kind == model.KindBook
 }
 
-// stampBookUnit gives the staged parts of a book one identity before any
-// is planned. Each part reaches the catalog alone, and the catalog keys a
-// book by its album else its title, so parts that name only their
-// chapters, or disagree on their album, would land as a book each. Parts
-// of a book acquired as a list are numbered by their place in it, and
-// stamped even alone: a later try's entry can hold one part. A tag is
-// written only where it is missing or differs from the unit's; a part
-// that cannot take it refuses the unit, undoing what was written. It
-// answers how to undo the stamp, for a unit refused before any part lands.
-func (l *Ingest) stampBookUnit(ctx context.Context, entry *wdb.ReviewEntry, payload *reviewPayload) (func(), error) {
+// bookUnit is how a book's remaining parts are filed: the identity
+// stamped into them and each part's place (by doc), with the count of
+// parts.
+type bookUnit struct {
+	title, artist, albumArtist string
+	places                     []int
+	total                      int
+	// given says the places are the unit's own order, which a book
+	// holding those places already refuses; renumbered says the final
+	// plan numbered the parts instead.
+	given, renumbered bool
+}
+
+// fileBookUnit names the book a book's remaining parts are filed into,
+// with each part's place and the count of parts, and the origin its
+// first remaining part records on it. A book in parts is named for the
+// unit, never after a part, and a part lands in it whatever its tags
+// say; one part alone is left to its own tags unless a list numbers it,
+// and is answered nil. A retry names the book an earlier attempt made,
+// so a title edited since cannot split it.
+func (l *Ingest) fileBookUnit(ctx context.Context, entry *wdb.ReviewEntry, payload *reviewPayload,
+	rest []int, files []waxbin.AcquiredFile, meta *waxbin.AcquiredMeta) *bookUnit {
 	docs := payload.Tracks
+	meta.SourceType, meta.SourceURL = docs[rest[0]].SourceType, docs[rest[0]].SourceURL
 	listed := len(docs) > 0 && !slices.ContainsFunc(docs, func(d reviewTrackDoc) bool { return d.ListPosition == 0 })
 	if len(docs) < 2 && !listed {
-		return nil, nil
+		return nil
 	}
-	title := l.importBookTitle(ctx, entry, payload)
-	// The catalog files a book under its parts' album artist, else their
-	// artist. Parts crediting different artists (a narrator beside the
-	// author on some) keep them, and only the album artist is stamped.
-	artist, albumArtist := "", ""
-	switch {
-	case !sameTag(docs, "ARTIST"):
-		albumArtist = bookKeyAuthor(payload)
-	case !partsAgree(docs, "ALBUMARTIST") || !partsAgree(docs, "ARTIST"):
-		artist = bookUnitAuthor(entry, payload)
-		albumArtist = artist
+	b := &bookUnit{title: l.importBookTitle(ctx, entry, payload)}
+	b.places, b.total = bookPlaces(docs, listed)
+	b.given = !listed && b.total > 0
+	b.artist, b.albumArtist = bookUnitCredits(entry, payload)
+	for j, i := range rest {
+		files[j].Part = b.places[i]
 	}
-	numbered := partsNumbered(docs)
-	type stamped struct {
-		i     int
-		doc   reviewTrackDoc
-		prior map[tag.Key][]string
-	}
-	var done []stamped
-	undo := func() {
-		// Undone even when the decision was stopped: the staged copies
-		// must read as uploaded for the next one.
-		bg := context.WithoutCancel(ctx)
-		for _, s := range done {
-			if err := restoreBookPart(bg, l.log, docs[s.i].Path, s.prior); err != nil {
-				l.log.Warn("restoring a book part's uploaded tags", "file", filepath.Base(docs[s.i].Path), "err", err)
-				continue
-			}
-			docs[s.i] = s.doc
-		}
-	}
-	for i := range docs {
-		doc := &docs[i]
-		if doc.PID != "" || doc.Imported || doc.Held {
+	meta.Book = &waxbin.AcquiredBook{Title: b.title, Author: b.albumArtist, Parts: b.total}
+	for _, d := range docs {
+		if d.PID == "" || d.heldBefore() {
 			continue
 		}
-		album := title
-		if doc.Tags["ALBUM"] == title {
+		if it, err := l.lib.Get(ctx, model.PID(d.PID)); err == nil && it.Kind == model.KindBook {
+			meta.Book = &waxbin.AcquiredBook{PID: it.PID, Parts: b.total}
+		}
+		break
+	}
+	return b
+}
+
+// unplace leaves a book's parts for the import to number after the
+// parts the book holds, by their names where those number them: for
+// parts sent after the book's first, whose places it holds.
+func (b *bookUnit) unplace(files []waxbin.AcquiredFile, meta *waxbin.AcquiredMeta) {
+	for j := range files {
+		files[j].Part = 0
+	}
+	meta.Book.Parts = 0
+	b.total, b.given, b.renumbered = 0, false, true
+}
+
+// newPartsAtTakenPlaces reports whether a plan refuses a part the place
+// it was given, held by a part its length does not match: a part sent
+// after the book's first. A part as long as the one at its place is
+// that part sent again, which the refusal names.
+func (l *Ingest) newPartsAtTakenPlaces(ctx context.Context, plan *inbox.Plan, docs []reviewTrackDoc, rest []int) bool {
+	if plan == nil {
+		return false
+	}
+	length := make(map[string]int64, len(rest))
+	for _, i := range rest {
+		length[stagedSrc(docs[i].Path)] = docs[i].DurationMS
+	}
+	for _, a := range plan.Actions {
+		if a.Code != inbox.HoldPlaceTaken || a.Occupant == nil {
+			continue
+		}
+		if f, err := l.lib.File(ctx, a.Occupant.FilePID); err != nil || !model.EncodingLengthsMatch(length[a.Src], f.DurationMS) {
+			return true
+		}
+	}
+	return false
+}
+
+// bookPlaces is each part's place in its book, 0 where the part's own
+// tags give it, and how many parts the book has, 0 to leave that to the
+// parts: a list's order for parts acquired as a list, the unit's order
+// for parts that do not number themselves apart.
+func bookPlaces(docs []reviewTrackDoc, listed bool) ([]int, int) {
+	places := make([]int, len(docs))
+	total := 0
+	switch {
+	case listed:
+		for i, d := range docs {
+			places[i] = d.ListPosition
+			total = max(total, d.ListTotal, d.ListPosition)
+		}
+	case !partsNumbered(docs):
+		for i := range docs {
+			places[i] = i + 1
+		}
+		total = len(docs)
+	}
+	return places, total
+}
+
+// bookUnitCredits is who a book's parts are credited to where they do
+// not already agree: parts crediting different artists (a narrator
+// beside the author on some) keep them, the author going in as album
+// artist alone, by which the catalog files a book.
+func bookUnitCredits(entry *wdb.ReviewEntry, payload *reviewPayload) (artist, albumArtist string) {
+	docs := payload.Tracks
+	switch {
+	case !sameTag(docs, "ARTIST"):
+		return "", bookKeyAuthor(payload)
+	case !partsAgree(docs, "ALBUMARTIST") || !partsAgree(docs, "ARTIST"):
+		author := bookUnitAuthor(entry, payload)
+		return author, author
+	}
+	return "", ""
+}
+
+// stampBookUnit writes a book's identity into its remaining staged
+// parts where a tag is missing or differs: its title as album, its
+// credits and each part's final place, the one the unit gave it or the
+// one the plan numbered it at. It runs after the final plan, which
+// reads the files as sent, and before the apply, which takes each
+// part's place from the plan. The import files the parts by the book it
+// is told, so this is only so the files name their book too, which a
+// catalog rebuilt from disk reads them by; a part that will not take it
+// (a fragmented MP4) lands in its book all the same.
+func (l *Ingest) stampBookUnit(ctx context.Context, payload *reviewPayload, rest []int, b *bookUnit, actionOf func(*reviewTrackDoc) *inbox.Action) {
+	for _, i := range rest {
+		doc := &payload.Tracks[i]
+		if doc.Held {
+			continue
+		}
+		album := b.title
+		if doc.Tags["ALBUM"] == b.title {
 			album = ""
 		}
-		setArtist, setAlbumArtist := artist, albumArtist
-		if doc.Tags["ARTIST"] == artist {
+		setArtist, setAlbumArtist := b.artist, b.albumArtist
+		if doc.Tags["ARTIST"] == b.artist {
 			setArtist = ""
 		}
-		if doc.Tags["ALBUMARTIST"] == albumArtist {
+		if doc.Tags["ALBUMARTIST"] == b.albumArtist {
 			setAlbumArtist = ""
 		}
-		position, total := 0, 0
-		switch {
-		case listed:
-			if doc.TrackNo != doc.ListPosition {
-				position, total = doc.ListPosition, doc.ListTotal
+		position, partTotal := b.places[i], b.total
+		if b.renumbered {
+			position = 0
+			if a := actionOf(doc); a != nil {
+				// A place on a disc past the first is left to the catalog.
+				if disc, place := model.SplitPartPosition(a.Position); disc == 0 {
+					position = place
+				}
 			}
-		case !numbered && doc.TrackNo != i+1:
-			position, total = i+1, len(docs)
+		}
+		if position == doc.TrackNo {
+			position, partTotal = 0, 0
 		}
 		if album == "" && setArtist == "" && setAlbumArtist == "" && position == 0 {
 			continue
 		}
-		before := *doc
-		prior, err := stampBookPart(ctx, l.log, doc.Path, album, setArtist, setAlbumArtist, position, total)
-		if err != nil {
-			undo()
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			return nil, &Error{Kind: KindConflict, Msg: fmt.Sprintf("%s: the book's details could not be written to it: %v",
-				filepath.Base(doc.Path), cmp.Or(errors.Unwrap(err), err))}
+		if err := stampBookPart(ctx, l.log, doc.Path, album, setArtist, setAlbumArtist, position, partTotal); err != nil {
+			l.log.Warn("a book part did not take the book's details; it is filed in the book all the same",
+				"file", filepath.Base(doc.Path), "err", err)
+			continue
 		}
-		done = append(done, stamped{i: i, doc: before, prior: prior})
 		tags := make(map[string]string, len(doc.Tags)+4)
 		maps.Copy(tags, doc.Tags)
 		if album != "" {
@@ -1458,15 +1695,14 @@ func (l *Ingest) stampBookUnit(ctx context.Context, entry *wdb.ReviewEntry, payl
 			tags["ALBUMARTIST"] = setAlbumArtist
 		}
 		if position > 0 {
-			tags["TRACKNUMBER"], tags["TRACKTOTAL"] = strconv.Itoa(position), strconv.Itoa(total)
+			tags["TRACKNUMBER"] = strconv.Itoa(position)
+			if partTotal > 0 {
+				tags["TRACKTOTAL"] = strconv.Itoa(partTotal)
+			}
 			doc.TrackNo = position
 		}
 		doc.Tags = tags
 	}
-	if len(done) == 0 {
-		return nil, nil
-	}
-	return undo, nil
 }
 
 // anyLanded reports whether any of a unit's files entered the library
@@ -1682,55 +1918,6 @@ func partsNumbered(docs []reviewTrackDoc) bool {
 	return true
 }
 
-// plannedFile is a staged file's import plan, made ahead of its move.
-type plannedFile struct {
-	path string
-	res  *waxbin.AcquiredResult
-}
-
-// preflightImport plans every file of a unit still to land before any of
-// them moves, answering why each that would not import would not, so a
-// file the library cannot take (a place already taken, a read-only
-// hold, an unreadable file) stops the unit whole. It cannot see two
-// staged files colliding with each other, since each is planned against
-// a library holding neither, and every file after the first is planned
-// again right before it moves. The first's plan is answered for the
-// import to use: nothing lands between the two, and planning hashes the
-// whole file's audio.
-func (l *Ingest) preflightImport(ctx context.Context, payload *reviewPayload, kind model.Kind) ([]string, *plannedFile, error) {
-	var failures []string
-	var first *plannedFile
-	for _, doc := range payload.Tracks {
-		if doc.PID != "" || doc.Imported || doc.Held {
-			continue
-		}
-		name := filepath.Base(doc.Path)
-		res, err := l.planImport(ctx, waxbin.AcquiredFile{Path: doc.Path}, kind, doc.importMeta())
-		if first == nil && err == nil {
-			first = &plannedFile{path: doc.Path, res: res}
-		}
-		switch {
-		case err != nil:
-			// A file the planner refuses is this unit's failure; anything
-			// else (no library to place it, a read that failed) is the
-			// planner's own, answered as what it is.
-			if out := classify(err); KindOf(out) != KindConflict {
-				return nil, nil, out
-			}
-			failures = append(failures, name+": "+l.failureWords(cmp.Or(waxDetail(err), err.Error())))
-		case l.heldWhereItGoes(ctx, res) != "":
-			// Nothing to move; the import says so.
-		case res.Plan == nil || res.Plan.Importable() != 1:
-			reason := "the import planner produced nothing"
-			if res.Plan != nil {
-				reason = importFailureReason(res.Plan, &inbox.Report{})
-			}
-			failures = append(failures, name+": "+l.failureWords(reason))
-		}
-	}
-	return failures, first, nil
-}
-
 // failuresMessage is the first file's failure, and how many more.
 func failuresMessage(failures []string) string {
 	msg := failures[0]
@@ -1908,21 +2095,6 @@ func (l *Ingest) landedTracks(ctx context.Context, payload *reviewPayload) int {
 	return n
 }
 
-// importFailureReason names why an applied plan imported nothing: the
-// executor's recorded failure when one ran, else the planner's own
-// verdict on the file.
-func importFailureReason(plan *inbox.Plan, report *inbox.Report) string {
-	if len(report.Failures) > 0 {
-		return report.Failures[0].Err
-	}
-	for _, a := range plan.Actions {
-		if a.Outcome != inbox.OutcomeImport && a.Reason != "" {
-			return a.Reason
-		}
-	}
-	return "the import planner produced no importable action"
-}
-
 // CanCurateItem reports whether the caller may run item-scoped
 // metadata mutations on the item: administrators always, anyone else
 // for the items their own uploads and acquisitions brought into the
@@ -1959,27 +2131,20 @@ func (l *Ingest) MayCurateItem(ctx context.Context, uc *UserCtx, apiItemPID stri
 	return l.db.UploadOwnsItem(ctx, uc.ID, string(pid))
 }
 
-// resolveImportedItem finds the item an applied import produced for a
-// staged file, through the plan action's essence.
-func (l *Ingest) resolveImportedItem(ctx context.Context, plan *inbox.Plan, doc *reviewTrackDoc) (string, string, error) {
-	essence := ""
-	for _, a := range plan.Actions {
-		if a.Src == doc.Path {
-			essence = a.Essence
-			break
-		}
-	}
+// resolveImportedItem finds the item an applied import produced from a
+// staged file's audio essence.
+func (l *Ingest) resolveImportedItem(ctx context.Context, essence string) (string, error) {
 	if essence == "" {
-		return "", "", errors.New("no essence recorded for the staged file")
+		return "", errors.New("no essence recorded for the staged file")
 	}
 	it, _, err := l.lib.ResolveRef(ctx, model.PortableRef{Essence: essence})
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 	if it == nil {
-		return "", "", errors.New("essence did not resolve")
+		return "", errors.New("essence did not resolve")
 	}
-	return string(it.PID), essence, nil
+	return string(it.PID), nil
 }
 
 // discardPendingEntry closes an upload's linked review entry when it is still

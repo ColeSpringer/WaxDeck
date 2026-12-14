@@ -1,92 +1,13 @@
 package service
 
 import (
-	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/colespringer/waxbin/model"
-
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
 )
-
-// scriptedFeed answers the change feed from a fixed log, a page of at
-// most two rows at a time, as the catalog pages its own.
-func scriptedFeed(log []model.Change, fail error) func(context.Context, int64) ([]model.Change, error) {
-	return func(_ context.Context, since int64) ([]model.Change, error) {
-		if fail != nil {
-			return nil, fail
-		}
-		var page []model.Change
-		for _, c := range log {
-			if c.Seq > since && len(page) < 2 {
-				page = append(page, c)
-			}
-		}
-		return page, nil
-	}
-}
-
-// The follower collects every item created past its start across pages,
-// grows as the feed does, and gives up on a feed it cannot read or a
-// catalog replaced under it.
-func TestFollowingTheFeedFindsTheItemsAnImportMade(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	log := []model.Change{
-		{Seq: 11, EntityType: "item", EntityPID: "made-1", Op: model.OpCreate},
-		{Seq: 12, EntityType: "item", EntityPID: "held", Op: model.OpUpdate},
-		{Seq: 13, EntityType: "album", EntityPID: "an-album", Op: model.OpCreate},
-		{Seq: 14, EntityType: "item", EntityPID: "made-2", Op: model.OpCreate},
-	}
-	f := &createdFeed{read: scriptedFeed(log, nil), seq: 10, created: map[model.PID]bool{}}
-	if !f.made(ctx, "made-1") || !f.made(ctx, "made-2") || f.made(ctx, "held") || f.made(ctx, "an-album") {
-		t.Fatalf("created = %v, want the two items created after the start", f.created)
-	}
-	log = append(log, model.Change{Seq: 15, EntityType: "item", EntityPID: "made-3", Op: model.OpCreate})
-	f.read = scriptedFeed(log, nil)
-	if !f.made(ctx, "made-3") {
-		t.Fatal("an item created after the first read was missed")
-	}
-
-	replaced := &createdFeed{read: scriptedFeed(append(log, model.Change{Seq: 16, EntityType: model.ChangeCatalog}), nil),
-		seq: 10, created: map[model.PID]bool{}}
-	if replaced.made(ctx, "made-1") || !replaced.broken {
-		t.Fatal("a catalog replaced under the import still answered")
-	}
-	unreadable := &createdFeed{read: scriptedFeed(nil, errors.New("closed")), seq: 10, created: map[model.PID]bool{}}
-	if unreadable.made(ctx, "made-1") || !unreadable.broken {
-		t.Fatal("an unreadable feed answered")
-	}
-}
-
-// The follower restarts at the catalog's tail before each file it
-// applies: an item someone else made while an earlier file of the entry
-// was applied is not this file's making.
-func TestTheFeedRestartsBeforeEachFile(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	log := []model.Change{
-		{Seq: 11, EntityType: "item", EntityPID: "made-by-another", Op: model.OpCreate},
-		{Seq: 12, EntityType: "item", EntityPID: "made-by-this-file", Op: model.OpCreate},
-	}
-	tail := int64(11)
-	f := &createdFeed{read: scriptedFeed(log, nil), created: map[model.PID]bool{},
-		tail: func(context.Context) (int64, error) { return tail, nil }}
-	f.restart(ctx)
-	if f.made(ctx, "made-by-another") || !f.made(ctx, "made-by-this-file") {
-		t.Fatalf("created = %v, want only what came after the restart", f.created)
-	}
-	failing := &createdFeed{read: scriptedFeed(log, nil), created: map[model.PID]bool{},
-		tail: func(context.Context) (int64, error) { return 0, errors.New("closed") }}
-	failing.restart(ctx)
-	if failing.made(ctx, "made-by-this-file") || !failing.broken {
-		t.Fatal("a feed whose tail could not be read still answered")
-	}
-}
 
 // A file that joined an item settles imported with no item recorded, so
 // its uploader holds no right over that item, while its staging goes

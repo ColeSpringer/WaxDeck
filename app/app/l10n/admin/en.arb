@@ -781,16 +781,6 @@
       }
     }
   },
-  "adminFoldsInLibrary": "At the top of {library}",
-  "@adminFoldsInLibrary": {
-    "description": "Where an album fold's files sit when they are in the top folder of their library, named.",
-    "placeholders": {
-      "library": {
-        "type": "String",
-        "example": "Music"
-      }
-    }
-  },
   "adminFoldsKindAlbum": "Album",
   "@adminFoldsKindAlbum": {
     "description": "Kind of entry a folded name files under: an album."
@@ -871,9 +861,9 @@
   "@adminFoldsUnfoldAction": {
     "description": "Confirm button of the unfold dialog."
   },
-  "adminFoldsUnfoldBody": "New or changed files spelled {fold} are filed under their own name again; ones \"{name}\" holds stay until they change.",
+  "adminFoldsUnfoldBody": "Files spelled {fold} are read again and filed under their own name, those \"{name}\" holds included.",
   "@adminFoldsUnfoldBody": {
-    "description": "Body of the unfold dialog: which files an unfold moves (those the library reads as new or changed), and that the ones already filed stay. {fold} is the name quoted (adminFoldsQuoted).",
+    "description": "Body of the unfold dialog: the files spelled the folded way, those already filed under the entry included, are read again and filed under their own name. {fold} is the name quoted (adminFoldsQuoted); {name} the entry it folds into.",
     "placeholders": {
       "fold": {
         "type": "String",
@@ -889,9 +879,9 @@
   "@adminFoldsUnfoldTitle": {
     "description": "Title of the dialog confirming that a folded name is unfolded."
   },
-  "adminFoldsUnfolded": "{fold} is unfolded",
+  "adminFoldsUnfolded": "{fold} is unfolding",
   "@adminFoldsUnfolded": {
-    "description": "Message after a name was unfolded: the fold is gone, and no file moved. {fold} is the name quoted (adminFoldsQuoted or adminFoldsQuotedApart).",
+    "description": "Message once an unfold has started: the fold is going, and a library job is reading its files again. {fold} is the name quoted (adminFoldsQuoted or adminFoldsQuotedApart).",
     "placeholders": {
       "fold": {
         "type": "String",
@@ -1495,9 +1485,9 @@
   "@adminLibraryRescanForce": {
     "description": "Label of the force switch in the rescan confirm dialog."
   },
-  "adminLibraryRescanForceHelp": "Re-reads every file, even unchanged; much slower. Edits kept.",
+  "adminLibraryRescanForceHelp": "Rereads every file, refiled by its tags. Slow; edits kept.",
   "@adminLibraryRescanForceHelp": {
-    "description": "Line under the force switch. Names the cost and that curated fields survive."
+    "description": "Line under the force switch. Says every file is read again and filed under the artist, album and other names its tags state (what an unfold could not read included), names the cost, and that curated and locked fields survive."
   },
   "adminLibraryRescanStart": "Rescan",
   "@adminLibraryRescanStart": {

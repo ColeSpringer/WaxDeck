@@ -42,6 +42,17 @@ func WriteHanging(t testing.TB) string {
 	return bin
 }
 
+// WriteFor returns a stand-in that prints stdout for a file whose path
+// holds match, and fails as fpcalc does on a file it cannot open for any
+// other.
+func WriteFor(t testing.TB, match, stdout string) string {
+	t.Helper()
+	bin, _ := writeScript(t, stdout, "", 0, func(_, _ string) string {
+		return fmt.Sprintf("case \"$*\" in *'%s'*) ;; *) echo 'ERROR: Could not open the input file' >&2; exit 2 ;; esac\n", match)
+	})
+	return bin
+}
+
 func write(t testing.TB, stdout, stderr string, code int) (string, string) {
 	t.Helper()
 	return writeScript(t, stdout, stderr, code, nil)

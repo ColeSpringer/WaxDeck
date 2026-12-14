@@ -225,23 +225,13 @@ func setBookIdentity(ed *waxlabel.Editor, album, author string, position, total 
 	}
 }
 
-// bookIdentityKeys are the tags setBookIdentity writes.
-var bookIdentityKeys = []tag.Key{tag.Album, tag.Artist, tag.AlbumArtist, tag.TrackNumber, tag.TrackTotal}
-
 // stampBookPart writes a book's identity into one of its part files, as
 // setBookIdentity reads its arguments with the artist and album artist
-// set apart (each only when given), answering what those tags held
-// before (a key absent where the file had none) for restoreBookPart.
-func stampBookPart(ctx context.Context, log *slog.Logger, path, title, artist, albumArtist string, position, total int) (map[tag.Key][]string, error) {
+// set apart (each only when given).
+func stampBookPart(ctx context.Context, log *slog.Logger, path, title, artist, albumArtist string, position, total int) error {
 	doc, err := waxlabel.ParseFile(ctx, path)
 	if err != nil {
-		return nil, fmt.Errorf("parsing %s: %w", filepath.Base(path), err)
-	}
-	prior := make(map[tag.Key][]string, len(bookIdentityKeys))
-	for _, k := range bookIdentityKeys {
-		if vals, ok := doc.Get(k); ok {
-			prior[k] = vals
-		}
+		return fmt.Errorf("parsing %s: %w", filepath.Base(path), err)
 	}
 	ed := doc.Edit()
 	setBookIdentity(ed, title, "", position, total)
@@ -250,23 +240,6 @@ func stampBookPart(ctx context.Context, log *slog.Logger, path, title, artist, a
 	}
 	if albumArtist != "" {
 		ed.Set(tag.AlbumArtist, albumArtist)
-	}
-	return prior, saveTagEdit(ctx, log, ed, path)
-}
-
-// restoreBookPart puts back what stampBookPart found in a part.
-func restoreBookPart(ctx context.Context, log *slog.Logger, path string, prior map[tag.Key][]string) error {
-	doc, err := waxlabel.ParseFile(ctx, path)
-	if err != nil {
-		return fmt.Errorf("parsing %s: %w", filepath.Base(path), err)
-	}
-	ed := doc.Edit()
-	for _, k := range bookIdentityKeys {
-		if vals, ok := prior[k]; ok {
-			ed.Set(k, vals...)
-		} else {
-			ed.Clear(k)
-		}
 	}
 	return saveTagEdit(ctx, log, ed, path)
 }

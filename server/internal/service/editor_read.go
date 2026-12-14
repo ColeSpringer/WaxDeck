@@ -487,7 +487,7 @@ func lyricsStateDTO(ly *model.Lyrics) *LyricsStateDTO {
 // syncedLRC renders timed lyric lines as an LRC document, in time order.
 func syncedLRC(synced []model.SyncedLine) string {
 	lines := make([]waxlabel.SyncedLine, 0, len(synced))
-	for _, ln := range syncedInTimeOrder(synced) {
+	for _, ln := range model.NormalizeSyncedLines(synced) {
 		lines = append(lines, waxlabel.SyncedLine{
 			Time: time.Duration(ln.TimeMS) * time.Millisecond, Text: ln.Text,
 		})

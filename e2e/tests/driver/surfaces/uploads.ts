@@ -10,6 +10,8 @@ import {
   clickUntilRequested,
   rectAtRest,
   typeInto,
+  wheelIntoReach,
+  wheelIntoView,
 } from '../gestures';
 
 export class Uploads extends Surface {
@@ -354,7 +356,11 @@ export class Uploads extends Surface {
   async cancelTask(id: string): Promise<void> {
     const cancel = this.control(SemanticsIds.taskCancel(id));
     const confirmation = this.control(SemanticsIds.taskCancelConfirm);
-    await cancel.waitFor({ timeout: T.nav });
+    // Library jobs listed above can land after the row and push it off the
+    // screen, where its controls have no node: wheel the control into view,
+    // then into reach for the click.
+    await wheelIntoView(this.ctx.page, cancel, { by: 300 });
+    await wheelIntoReach(this.ctx.page, cancel);
     // A click loop, so never inside another `toPass`. A press that
     // answered, with or without the dialog, leaves the cancel control
     // gone; the press is only repeated while it is still there and

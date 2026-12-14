@@ -1,10 +1,11 @@
 import { test, expect } from './fixtures';
+import type { Request } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { components } from './api-types';
 import { J, T, retryCatalogBusy } from './driver';
 import type { App } from './driver';
-import { clickThrough, clickToward } from './driver/gestures';
+import { clickThrough, clickToward, clickUntilRequested } from './driver/gestures';
 import { SemanticsIds } from './semantics-ids';
 
 type EntityFold = components['schemas']['EntityFold'];
@@ -297,12 +298,34 @@ test('the workbench edits a member, bulk-writes the pair, and renames the releas
   await app.admin.intoView(row);
   await expect(row).toContainText(fold!.spelling);
   await expect(row).toContainText(renamed);
+  // The unfold takes the library's files: a sibling's import or edit can
+  // hold them as Confirm lands, which refuses it as catalog-busy with the
+  // dialog gone, so it is asked for again once the holder ends.
   const confirm = app.admin.control(SemanticsIds.foldUnfoldConfirm);
-  await clickThrough(
-    app.admin.control(SemanticsIds.foldUnfold('album', fold!.key)),
-    confirm,
-  );
-  await clickToward(confirm, { gone: confirm });
+  const isUnfold = (r: Request) => r.url().endsWith('/library/folds/unfold') && r.method() === 'POST';
+  for (let attempt = 1; ; attempt++) {
+    await clickThrough(
+      app.admin.control(SemanticsIds.foldUnfold('album', fold!.key)),
+      confirm,
+    );
+    const answered = app.page.waitForResponse((r) => isUnfold(r.request()), { timeout: T.fetch });
+    await clickUntilRequested(app.page, confirm, isUnfold);
+    const response = await answered;
+    if (response.status() === 409 && (await response.json()).code === 'catalog-busy' && attempt < 5) {
+      await expect
+        .poll(
+          async () => {
+            const list = await app.api.get('/jobs', { query: { limit: 50 } });
+            return (list.jobs ?? []).filter((j) => j.state === 'running').length;
+          },
+          { timeout: T.fetch, message: 'the catalog job holding the files should end' },
+        )
+        .toBe(0);
+      continue;
+    }
+    expect(response.status(), 'the unfold should start').toBe(202);
+    break;
+  }
   await expect
     .poll(
       async () =>
@@ -319,10 +342,14 @@ test('the workbench edits a member, bulk-writes the pair, and renames the releas
   const groupFolds = folds.filter(
     (f) => f.entityType === 'release-group' && f.entityName === renamed,
   );
+  // The album's unfold job, or another worker's scan, can hold the
+  // library's files a moment.
   if (groupFolds.length > 0) {
-    await app.api.post('/library/folds/unfold', {
-      data: { entityType: 'release-group', keys: groupFolds.map((f) => f.key) },
-    });
+    await retryCatalogBusy(() =>
+      app.api.post('/library/folds/unfold', {
+        data: { entityType: 'release-group', keys: groupFolds.map((f) => f.key) },
+      }),
+    );
   }
 });
 
@@ -397,8 +424,10 @@ test('an artist renamed from their page reads under the new name on the page and
     (f) => f.entityType === 'artist' && f.entityName === artistRenamed,
   );
   if (artistFolds.length > 0) {
-    await app.api.post('/library/folds/unfold', {
-      data: { entityType: 'artist', keys: artistFolds.map((f) => f.key) },
-    });
+    await retryCatalogBusy(() =>
+      app.api.post('/library/folds/unfold', {
+        data: { entityType: 'artist', keys: artistFolds.map((f) => f.key) },
+      }),
+    );
   }
 });

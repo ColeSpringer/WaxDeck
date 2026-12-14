@@ -121,14 +121,12 @@ func (s *Server) ListDuplicates(ctx context.Context, _ ListDuplicatesRequestObje
 	for _, g := range groups {
 		dg := DuplicateGroup{
 			EntityType: g.EntityType,
-			Survivor:   DuplicateEntity{Pid: g.Survivor.PID, Name: g.Survivor.Name},
+			Reason:     DuplicateGroupReason(g.Reason),
+			Survivor:   DuplicateEntity{Pid: g.Survivor.PID, Name: g.Survivor.Name, TrackCount: g.Survivor.TrackCount},
 			Losers:     make([]DuplicateEntity, 0, len(g.Losers)),
 		}
-		if g.Detail != "" {
-			dg.Detail = new(g.Detail)
-		}
 		for _, m := range g.Losers {
-			dg.Losers = append(dg.Losers, DuplicateEntity{Pid: m.PID, Name: m.Name})
+			dg.Losers = append(dg.Losers, DuplicateEntity{Pid: m.PID, Name: m.Name, TrackCount: m.TrackCount})
 		}
 		out.Groups = append(out.Groups, dg)
 	}

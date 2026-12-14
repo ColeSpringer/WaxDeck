@@ -17,9 +17,9 @@ import (
 // fingerprinting and write-back drift.
 type Ingest struct {
 	*core
-	// planHook stands in for the catalog's import planner in a test;
+	// planUnitHook stands in for the catalog's import planner in a test;
 	// nothing in the server sets it.
-	planHook func(context.Context, waxbin.AcquiredFile, model.Kind, waxbin.AcquiredMeta) (*waxbin.AcquiredResult, error)
+	planUnitHook func(context.Context, []waxbin.AcquiredFile, model.Kind, waxbin.AcquiredMeta) (*waxbin.AcquiredUnitResult, error)
 	// discardReadHook runs between a discard's first read of its session
 	// and its guards, in a test; nothing in the server sets it.
 	discardReadHook func()

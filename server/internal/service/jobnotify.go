@@ -22,6 +22,7 @@ var jobNames = map[string][2]string{
 	"organize":    {"Organize finished", "Organize failed"},
 	"empty-trash": {"Trash emptied", "Emptying the trash failed"},
 	"set-kind":    {"Kind changed", "Changing the kind failed"},
+	"unfold":      {"Unfold finished", "Unfold failed"},
 
 	"organize-undo": {"Organize undone", "Undoing the organize failed"},
 	"remove-root":   {"Library removed", "Removing the library failed"},
@@ -58,6 +59,8 @@ func jobSubject(kind string) string {
 		return "Kind change"
 	case "remove-root":
 		return "Library removal"
+	case "unfold":
+		return "Unfold"
 	}
 	return "Library job"
 }
@@ -126,6 +129,13 @@ func jobBody(j Job) string {
 		r := j.RemoveRoot
 		return fmt.Sprintf("%s: %d detached, %d archived; the files stay on disk",
 			subject, r.FilesDetached, r.ItemsArchived)
+	case j.Unfold != nil:
+		r := j.Unfold
+		body := fmt.Sprintf("%s: %d read again", subject, r.Reread)
+		if r.Skipped > 0 {
+			body += fmt.Sprintf(", %d not reached; rescan with Re-read unchanged files to read those it can reach and mark gone ones missing", r.Skipped)
+		}
+		return body
 	}
 	return subject + " finished"
 }

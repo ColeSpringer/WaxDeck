@@ -188,7 +188,7 @@ func writeBackFailures(wbe *waxbin.WriteBackError) []WriteBackFailureDTO {
 	out := make([]WriteBackFailureDTO, 0, len(wbe.Failures))
 	for _, f := range wbe.Failures {
 		out = append(out, WriteBackFailureDTO{
-			FilePID: string(f.FilePID), Path: f.Path, Reason: f.Reason,
+			FilePID: string(f.FilePID), Path: f.Path, Key: f.Key, Reason: f.Reason,
 		})
 	}
 	return out

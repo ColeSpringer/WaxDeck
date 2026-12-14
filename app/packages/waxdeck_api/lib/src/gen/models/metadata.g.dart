@@ -949,8 +949,11 @@ class MetadataCommit {
   final List<ChapterMark>? chapters;
 
   /// Custom tag key to its replacement values; empty values clear that tag.
-  /// Applied in sorted key order, because a JSON object carries none of its own
-  /// and the parts list has to be reproducible.
+  /// Reported in sorted key order, because a JSON object carries none of its
+  /// own and the parts list has to be reproducible. They apply as one atomic
+  /// batch, so a refusal of any key (one locked without `force`) leaves them
+  /// all uncommitted: the first `tagSet` part carries the refusal and the rest
+  /// read `skipped`, and the message names the key that refused.
   final Map<String, List<String>> tagSets;
 
   /// Custom tag keys to remove, applied in the order given.
@@ -991,9 +994,10 @@ class MetadataCommitPart {
 
   /// `committed` means the catalog write landed (write-back trouble rides
   /// `writeBackFailures`, never this). `refused` is the one part that stopped
-  /// the commit, with its `refusal`. `skipped` is a part after that one, which
-  /// was never attempted, or a `credit` role that shared an atomic batch with
-  /// the refused one.
+  /// the commit, with its `refusal`; for an atomic batch it is the batch's
+  /// first part, whichever of its roles or keys refused. `skipped` is a part
+  /// after that one, which was never attempted, or a `credit` role or custom
+  /// tag part that shared an atomic batch with the refused one.
   final MetadataCommitStatus status;
 
   final WaxDeckApiException? refusal;
@@ -1213,6 +1217,7 @@ class WriteBackFailure {
     required this.filePid,
     required this.reason,
     this.path,
+    this.key,
   });
 
   /// The file; empty for a failure no one file caused.
@@ -1221,6 +1226,10 @@ class WriteBackFailure {
   /// Its display path, or its file name for a caller who is not an
   /// administrator.
   final String? path;
+
+  /// The tag the file refused, or did not keep as given, while the write's
+  /// other tags went in; absent when the failure is the whole file's.
+  final String? key;
 
   /// Why the write failed or was refused, without the server's paths for a
   /// caller who is not an administrator.

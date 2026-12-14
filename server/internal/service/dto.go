@@ -145,6 +145,7 @@ type Job struct {
 	Organize   *OrganizeTallyDTO
 	SetKind    *KindTallyDTO
 	RemoveRoot *RemoveRootTallyDTO
+	Unfold     *UnfoldTallyDTO
 	// Target is what a targeted job ran on; nil for a whole pass.
 	Target *JobTargetDTO
 	// Cancelable says a cancel would stop the running job now;
@@ -203,6 +204,13 @@ type AnalyzeTallyDTO struct {
 // dropped, their files staying in its trash folder.
 type RemoveRootTallyDTO struct {
 	FilesDetached, ItemsArchived, TrashRowsDropped int
+}
+
+// UnfoldTallyDTO is what an unfold did: the folds it forgot, the items
+// whose file it read again, and those whose file it could not read
+// (offline, missing or unreadable), which stay under the entity.
+type UnfoldTallyDTO struct {
+	Folds, Reread, Skipped int
 }
 
 // OrganizeTallyDTO is what an organize run, or an undo of one, did under

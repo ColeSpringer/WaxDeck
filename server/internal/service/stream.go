@@ -277,42 +277,21 @@ type bookTimeline struct {
 }
 
 // timelineOf lays bd out on both timelines, false where a part's audio
-// has no measured length to lay it by. The catalog's part starts are read
-// off the marks themselves (a mark's book offset less its offset into its
-// file), and where a part has none, from the part before it: its audio,
-// or its marks where they run longer, as the catalog lays it.
+// has no measured length to lay it by.
 func timelineOf(bd *model.BookDetail) (bookTimeline, bool) {
 	n := len(bd.Files)
 	if n == 0 {
 		return bookTimeline{}, false
 	}
 	tl := bookTimeline{parts: bd.Files, starts: make([]int64, n), catalog: make([]int64, n), index: make(map[model.PID]int, n)}
-	for i, f := range bd.Files {
-		tl.index[f.FilePID] = i
-	}
-	anchored := make([]bool, n)
-	extent := make([]int64, n)
-	for _, ch := range bd.Chapters {
-		i, ok := tl.index[ch.FilePID]
-		if !ok {
-			continue
-		}
-		if !anchored[i] {
-			tl.catalog[i], anchored[i] = ch.StartMS-ch.FileStartMS, true
-		}
-		extent[i] = max(extent[i], ch.FileStartMS, ch.FileEndMS)
-	}
-	var at, cat int64
+	var at int64
 	for i, f := range bd.Files {
 		if f.DurationMS <= 0 {
 			return bookTimeline{}, false
 		}
-		if anchored[i] {
-			cat = tl.catalog[i]
-		}
-		tl.starts[i], tl.catalog[i] = at, cat
+		tl.index[f.FilePID] = i
+		tl.starts[i], tl.catalog[i] = at, f.StartMS
 		at += f.DurationMS
-		cat += max(f.DurationMS, extent[i])
 	}
 	tl.end = at
 	return tl, true

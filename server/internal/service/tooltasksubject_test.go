@@ -516,7 +516,7 @@ func TestAnEntryOpenedButNeverRecordedIsTheTasks(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The declined entry's import runs between its link and its record.
-	svc.Ingest.planHook = func(context.Context, waxbin.AcquiredFile, model.Kind, waxbin.AcquiredMeta) (*waxbin.AcquiredResult, error) {
+	svc.Ingest.planUnitHook = func(context.Context, []waxbin.AcquiredFile, model.Kind, waxbin.AcquiredMeta) (*waxbin.AcquiredUnitResult, error) {
 		panic("the run died")
 	}
 	func() {
@@ -527,7 +527,7 @@ func TestAnEntryOpenedButNeverRecordedIsTheTasks(t *testing.T) {
 		}()
 		drainOnce(t, ctx, svc)
 	}()
-	svc.Ingest.planHook = nil
+	svc.Ingest.planUnitHook = nil
 	var entry string
 	if err := svc.db.Reader().QueryRowContext(ctx, `SELECT review_entry_id FROM uploads`).Scan(&entry); err != nil || entry == "" {
 		t.Fatalf("the download's entry = %q (%v), want it linked before the run died", entry, err)
@@ -719,7 +719,7 @@ func TestAnAdoptedEntryWhoseImportDiesIsAdoptedAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.Ingest.planHook = func(context.Context, waxbin.AcquiredFile, model.Kind, waxbin.AcquiredMeta) (*waxbin.AcquiredResult, error) {
+	svc.Ingest.planUnitHook = func(context.Context, []waxbin.AcquiredFile, model.Kind, waxbin.AcquiredMeta) (*waxbin.AcquiredUnitResult, error) {
 		panic("the run died")
 	}
 	die := func(run func()) {
@@ -733,7 +733,7 @@ func TestAnAdoptedEntryWhoseImportDiesIsAdoptedAgain(t *testing.T) {
 	}
 	die(func() { drainOnce(t, ctx, svc) })
 	die(func() { drainTaskAt(t, ctx, svc, time.Now().Add(time.Hour)) })
-	svc.Ingest.planHook = nil
+	svc.Ingest.planUnitHook = nil
 	drainTaskAt(t, ctx, svc, time.Now().Add(2*time.Hour))
 	row := storedTask(t, ctx, svc, task.ID)
 	var state string

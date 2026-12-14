@@ -261,10 +261,15 @@ paths:
         catalog-only atomicity would need a combined-edit facade
         upstream. Parts run until one is refused; that part reports
         `refused` with its `Error`, every later part reports `skipped`,
-        and the parts before it stay committed. That is exactly what
-        the sequential save produces, which is the point: the two
-        paths are interchangeable, and a client keeps the sequential
-        one as its fallback for an older server.
+        and the parts before it stay committed. The custom tags apply
+        as atomic batches: the tag sets, the tag removals and the
+        release status each write together, and neighbours among them
+        that write under the same `lock` and `force` share one batch.
+        A refusal in a batch leaves all of it uncommitted: its first
+        part carries the refusal and the rest read `skipped`, and the
+        message names the key that refused. Otherwise a refusal
+        leaves what the sequential save leaves, which a client keeps
+        as its fallback for an older server.
 
 
         So a refusal is a `200` carrying a refused part, not a `4xx`:
@@ -2196,6 +2201,13 @@ components:
           description: >
             Its display path, or its file name for a caller who is not an
             administrator.
+        key:
+          type: string
+          description: >
+            The tag the file refused, or did not keep as given, while the
+            write's other tags went in; absent when the failure is the
+            whole file's.
+          example: TCMP
         reason:
           type: string
           description: >
@@ -2314,9 +2326,13 @@ components:
           maxProperties: 100
           description: >
             Custom tag key to its replacement values; empty values
-            clear that tag. Applied in sorted key order, because a
+            clear that tag. Reported in sorted key order, because a
             JSON object carries none of its own and the parts list
-            has to be reproducible.
+            has to be reproducible. They apply as one atomic batch, so
+            a refusal of any key (one locked without `force`) leaves
+            them all uncommitted: the first `tagSet` part carries the
+            refusal and the rest read `skipped`, and the message names
+            the key that refused.
           additionalProperties:
             type: array
             maxItems: 100
@@ -2460,9 +2476,11 @@ components:
             `committed` means the catalog write landed (write-back
             trouble rides `writeBackFailures`, never this).
             `refused` is the one part that stopped the commit, with
-            its `refusal`. `skipped` is a part after that one, which
-            was never attempted, or a `credit` role that shared an
-            atomic batch with the refused one.
+            its `refusal`; for an atomic batch it is the batch's first
+            part, whichever of its roles or keys refused. `skipped` is
+            a part after that one, which was never attempted, or a
+            `credit` role or custom tag part that shared an atomic
+            batch with the refused one.
         refusal:
           $ref: "#/components/schemas/Error"
 

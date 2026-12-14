@@ -231,6 +231,32 @@
       }
     }
   },
+  "healthDuplicateMember": "{name} ({count, plural, =1{1 track} other{{count} tracks}})",
+  "@healthDuplicateMember": {
+    "description": "One member of a duplicate group with the tracks it holds, for an administrator choosing which survives a merge.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "The Beatles"
+      },
+      "count": {
+        "type": "int",
+        "example": "12"
+      }
+    }
+  },
+  "healthDuplicateReasonSameAlbumName": "Same title and album artist",
+  "@healthDuplicateReasonSameAlbumName": {
+    "description": "Why two albums were paired as duplicates: one title under one album artist, kept apart by their folders."
+  },
+  "healthDuplicateReasonSameCollationKey": "Names match",
+  "@healthDuplicateReasonSameCollationKey": {
+    "description": "Why entries were paired as duplicates: their names match once case, accents, punctuation and a leading article are set aside (Beatles and The Beatles)."
+  },
+  "healthDuplicateReasonSharedMbid": "Same MusicBrainz ID",
+  "@healthDuplicateReasonSharedMbid": {
+    "description": "Why entries were paired as duplicates: they carry one MusicBrainz identifier."
+  },
   "healthDuplicatesEmptyTitle": "No duplicates detected",
   "@healthDuplicatesEmptyTitle": {
     "description": "Empty state of the duplicates section."
@@ -552,10 +578,6 @@
   "healthMissingYear": "Missing release year",
   "@healthMissingYear": {
     "description": "Name of the health rule `missing-year`."
-  },
-  "healthNamesMatch": "Names match",
-  "@healthNamesMatch": {
-    "description": "Stands in for the audit's explanation when it gave none: the finding is a plain name collision."
   },
   "healthOriginAnalyze": "Analysis",
   "@healthOriginAnalyze": {

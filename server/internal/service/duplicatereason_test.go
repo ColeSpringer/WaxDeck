@@ -7,15 +7,14 @@ import (
 	"time"
 
 	"github.com/colespringer/waxbin"
-	"github.com/colespringer/waxbin/model"
 
 	"github.com/colespringer/waxdeck/fixtures"
 )
 
-// The duplicates listing's why is the audit finding's own reason, so the
-// real audit is what pins it: every reason the catalog pairs entities for
-// comes through, and a new wording shows here rather than on the screen
-// as an empty why.
+// The duplicates listing's why is the audit finding's own reason, in the
+// listing's spelling, so the real audit is what pins it: every reason the
+// catalog pairs entities for comes through, and each member says how many
+// tracks it holds, for an administrator choosing the survivor.
 func TestTheDuplicatesListingReadsEveryReasonTheAuditGives(t *testing.T) {
 	t.Parallel()
 	const mbid = "11111111-1111-4111-8111-111111111111"
@@ -54,16 +53,17 @@ func TestTheDuplicatesListingReadsEveryReasonTheAuditGives(t *testing.T) {
 	}
 	var reasons []string
 	for _, g := range groups {
-		if g.Detail == "" {
-			t.Errorf("%s group %+v has no why", g.EntityType, g)
+		if !slices.Contains(reasons, g.Reason) {
+			reasons = append(reasons, g.Reason)
 		}
-		if !slices.Contains(reasons, g.Detail) {
-			reasons = append(reasons, g.Detail)
+		for _, m := range append([]DuplicateEntityDTO{g.Survivor}, g.Losers...) {
+			if m.TrackCount != 1 {
+				t.Errorf("%s group member %+v holds %d tracks, want 1", g.EntityType, m, m.TrackCount)
+			}
 		}
 	}
 	slices.Sort(reasons)
-	want := []string{string(model.ReasonSameAlbumName), string(model.ReasonSameCollationKey), string(model.ReasonSharedMBID)}
-	slices.Sort(want)
+	want := []string{"same-album-name", "same-collation-key", "shared-mbid"}
 	if !slices.Equal(reasons, want) {
 		t.Fatalf("reasons = %q, want every reason the audit gives: %q", reasons, want)
 	}

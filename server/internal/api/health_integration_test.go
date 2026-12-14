@@ -568,6 +568,9 @@ func TestDuplicatesListAndMerge(t *testing.T) {
 	if grp.Survivor.Name == "" || grp.Losers[0].Name == "" {
 		t.Fatalf("group names not resolved: %+v", *grp)
 	}
+	if grp.Reason != "same-collation-key" || grp.Survivor.TrackCount != 1 || grp.Losers[0].TrackCount != 1 {
+		t.Fatalf("group = %+v, want two one-track artists paired by their collation key", *grp)
+	}
 
 	resp = h.postJSON(t, "/api/v1/library/duplicates/merge", map[string]any{
 		"entityType":  "artist",

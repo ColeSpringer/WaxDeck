@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
+import '../admin/admin_providers.dart';
 import '../l10n/l10n.dart';
 import '../music/music_controllers.dart';
 import '../providers.dart';
@@ -18,8 +19,8 @@ import 'health_controller.dart';
 
 /// The names merges folded into an entry, grouped by type: each the
 /// spelling files may still carry and the entry it files under, which a
-/// row opens. Unfolding one releases it for the files the library reads
-/// as new or changed from then on.
+/// row opens. Unfolding one starts a library job that reads its files
+/// again, so each files under its own name.
 class FoldsSection extends ConsumerWidget {
   const FoldsSection({super.key});
 
@@ -114,8 +115,7 @@ class _FoldGroups extends ConsumerWidget {
 
   /// What tells a fold apart from another that spells alike: a genre's
   /// facet, an album's folder within its library, or, for an album fold
-  /// no file places any longer, when it was folded. Null when it carries
-  /// none.
+  /// with no folder, when it was folded. Null when it carries none.
   static String? _apart(AppLocalizations l10n, EntityFold fold) {
     if (fold.entityType == 'genre' && fold.facet != null) {
       return _kind(l10n, fold);
@@ -125,7 +125,6 @@ class _FoldGroups extends ConsumerWidget {
         folder,
         library,
       ),
-      (null, final library?) => l10n.adminFoldsInLibrary(library),
       _ when fold.entityType == 'album' => _foldedAt(l10n, fold),
       _ => null,
     };
@@ -136,7 +135,7 @@ class _FoldGroups extends ConsumerWidget {
 
   /// [_apart] for each of a group's rows, by key, numbered in the
   /// listing's order where rows still read alike, as copies of one
-  /// release folded by the same merge do once no file places them.
+  /// release with no folder folded by the same merge do.
   static Map<String, String?> _apartAll(
     AppLocalizations l10n,
     List<EntityFold> rows,
@@ -237,6 +236,7 @@ class _FoldGroups extends ConsumerWidget {
     final container = ProviderScope.containerOf(context, listen: false);
     final messenger = container.read(shellMessengerProvider);
     final writes = container.read(catalogWritesProvider);
+    final router = GoRouter.maybeOf(context);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -282,9 +282,15 @@ class _FoldGroups extends ConsumerWidget {
       await container
           .read(repositoryProvider)
           .unfoldEntities(entityType: fold.entityType, keys: [fold.key]);
-      // The spelling is an entity of its own again, in every index.
+      // The fold goes as the job starts; its files are read again after.
       writes.landed();
-      messenger.show(l10n.adminFoldsUnfolded(which));
+      container.invalidate(adminJobsProvider);
+      messenger.show(
+        l10n.adminFoldsUnfolded(which),
+        actionLabel: router == null ? null : l10n.commonOpenTasks,
+        actionSemanticsId: SemanticsIds.openTasks,
+        onAction: router == null ? null : () => router.go(WaxRoute.tasks),
+      );
     } on WaxDeckApiException catch (e) {
       if (e.code != 'not-found') {
         messenger.show(explainError(l10n, e));

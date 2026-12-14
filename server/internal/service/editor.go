@@ -56,10 +56,12 @@ type MetadataFieldsDTO struct {
 	ReservedTagKeys []string
 }
 
-// WriteBackFailureDTO is one file a write-back could not update.
+// WriteBackFailureDTO is one file a write-back could not update. Key
+// names the tag it refused or lost when the file took the others.
 type WriteBackFailureDTO struct {
 	FilePID string
 	Path    string
+	Key     string
 	Reason  string
 }
 

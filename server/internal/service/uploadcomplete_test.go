@@ -205,12 +205,12 @@ func TestASessionIsNotIdleWhileItsSealRuns(t *testing.T) {
 	letGo := sync.OnceFunc(func() { close(release) })
 	t.Cleanup(letGo)
 	var once sync.Once
-	svc.Ingest.planHook = func(ctx context.Context, f waxbin.AcquiredFile, kind model.Kind, meta waxbin.AcquiredMeta) (*waxbin.AcquiredResult, error) {
+	svc.Ingest.planUnitHook = func(ctx context.Context, files []waxbin.AcquiredFile, kind model.Kind, meta waxbin.AcquiredMeta) (*waxbin.AcquiredUnitResult, error) {
 		once.Do(func() {
 			close(reached)
 			<-release
 		})
-		return svc.lib.ImportAcquired(ctx, f, kind, meta)
+		return svc.lib.ImportAcquiredUnit(ctx, files, kind, meta)
 	}
 	done := make(chan error, 1)
 	go func() {
@@ -416,30 +416,23 @@ func TestUntilShutdownOutlivesTheCallerButNotTheServer(t *testing.T) {
 	}
 }
 
-// A one-file entry is planned once: the check that keeps a unit from
-// landing in part hands the import the plan it made, rather than the
-// import hashing the whole file's audio a second time.
-func TestAOneFileImportPlansItsFileOnce(t *testing.T) {
+// A decided album is planned once, as one unit: every file's audio is
+// hashed once, and the plan sees the files beside each other.
+func TestADecidedUnitIsPlannedOnce(t *testing.T) {
 	ctx, svc, uc := managedUploadFixture(t)
+	dir := t.TempDir()
+	id := pendingUnit(t, ctx, svc, uc, unitTrack(t, dir, "once-1", "Once One", "1"),
+		unitTrack(t, dir, "once-2", "Once Two", "2"), unitTrack(t, dir, "once-3", "Once Three", "3"))
 	plans := 0
-	svc.Ingest.planHook = func(ctx context.Context, f waxbin.AcquiredFile, kind model.Kind, meta waxbin.AcquiredMeta) (*waxbin.AcquiredResult, error) {
-		// The import's plans move the file; the completion's duplicate
-		// check copies, and is not the import's.
-		if !meta.Copy {
-			plans++
-		}
-		return svc.lib.ImportAcquired(ctx, f, kind, meta)
+	svc.Ingest.planUnitHook = func(ctx context.Context, files []waxbin.AcquiredFile, kind model.Kind, meta waxbin.AcquiredMeta) (*waxbin.AcquiredUnitResult, error) {
+		plans++
+		return svc.lib.ImportAcquiredUnit(ctx, files, kind, meta)
 	}
-	up := receivedUpload(t, ctx, svc, uc)
-	got, err := svc.Ingest.CompleteUpload(ctx, uc, up.ID)
-	if err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false); err != nil {
 		t.Fatal(err)
 	}
-	if got.State != uploadImported {
-		t.Fatalf("upload state = %q, want it imported", got.State)
-	}
 	if plans != 1 {
-		t.Fatalf("the import planned its one file %d times, want once", plans)
+		t.Fatalf("the decision planned %d times, want its unit once", plans)
 	}
 }
 

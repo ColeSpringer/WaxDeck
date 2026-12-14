@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/colespringer/waxbin"
-	"github.com/colespringer/waxbin/identity"
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/query"
 
@@ -79,6 +78,21 @@ func allFolds(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx) []En
 	return folds
 }
 
+// unfold unfolds keys of entityType and waits its job out.
+func unfold(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, entityType string, keys []string) Job {
+	t.Helper()
+	job, err := svc.Reads.UnfoldEntities(ctx, uc, entityType, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.Kind != "unfold" {
+		t.Fatalf("unfold started %+v, want an unfold job", job)
+	}
+	_, pid, _ := parseAPIPID(job.PID)
+	waitForEnd(t, ctx, svc, model.PID(pid))
+	return job
+}
+
 // A merge reports the name it folds into the survivor, and its audit
 // names it; the listing then shows each type's folds in order, with the
 // entity each files under in the form the app opens it by.
@@ -104,9 +118,9 @@ func TestAMergeFoldsTheLosersNameIntoTheSurvivor(t *testing.T) {
 
 	folds := allFolds(t, ctx, svc, uc)
 	want := []EntityFoldDTO{
-		{EntityType: "album", Key: albumMerge.Folds[0], Spelling: "joni - blue", Folder: "Blue Again", Library: "lib",
+		{EntityType: "album", Key: albumMerge.Folds[0], Spelling: "Blue", Folder: "Blue Again", Library: "lib",
 			EntityPID: "al-" + albums.Survivor.PID, EntityName: albums.Survivor.Name},
-		{EntityType: "artist", Key: loserKey, Spelling: loserKey,
+		{EntityType: "artist", Key: loserKey, Spelling: artists.Losers[0].Name,
 			EntityPID: "ar-" + artists.Survivor.PID, EntityName: artists.Survivor.Name},
 	}
 	if len(folds) != len(want) {
@@ -130,9 +144,7 @@ func TestUnfoldingForgetsTheFold(t *testing.T) {
 	ctx, svc, uc := foldFixture(t)
 	_, artistMerge := mergeFinding(t, ctx, svc, uc, "artist")
 	_, albumMerge := mergeFinding(t, ctx, svc, uc, "album")
-	if err := svc.Reads.UnfoldEntities(ctx, uc, "artist", artistMerge.Folds); err != nil {
-		t.Fatal(err)
-	}
+	unfold(t, ctx, svc, uc, "artist", artistMerge.Folds)
 	folds := allFolds(t, ctx, svc, uc)
 	if len(folds) != 1 || folds[0].Key != albumMerge.Folds[0] {
 		t.Fatalf("folds after unfolding the artist = %+v, want the album's alone", folds)
@@ -152,7 +164,7 @@ func TestUnfoldingAMissingKeyForgetsNothing(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc := foldFixture(t)
 	_, artistMerge := mergeFinding(t, ctx, svc, uc, "artist")
-	err := svc.Reads.UnfoldEntities(ctx, uc, "artist", []string{artistMerge.Folds[0], "nobody folded"})
+	_, err := svc.Reads.UnfoldEntities(ctx, uc, "artist", []string{artistMerge.Folds[0], "nobody folded"})
 	if KindOf(err) != KindNotFound || !strings.Contains(err.Error(), "nobody folded") {
 		t.Fatalf("unfolding a missing key = %v, want not found naming it", err)
 	}
@@ -174,7 +186,7 @@ func TestFoldsAreForAdministrators(t *testing.T) {
 	if _, _, err := svc.Reads.ListEntityFolds(ctx, member, "", 0); KindOf(err) != KindForbidden {
 		t.Errorf("a member listing folds = %v, want forbidden", err)
 	}
-	if err := svc.Reads.UnfoldEntities(ctx, member, "artist", artistMerge.Folds); KindOf(err) != KindForbidden {
+	if _, err := svc.Reads.UnfoldEntities(ctx, member, "artist", artistMerge.Folds); KindOf(err) != KindForbidden {
 		t.Errorf("a member unfolding = %v, want forbidden", err)
 	}
 	many := make([]string, maxUnfoldKeys+1)
@@ -189,7 +201,7 @@ func TestFoldsAreForAdministrators(t *testing.T) {
 		{"artist", nil},
 		{"artist", many},
 	} {
-		if err := svc.Reads.UnfoldEntities(ctx, uc, bad.entityType, bad.keys); KindOf(err) != KindInvalid {
+		if _, err := svc.Reads.UnfoldEntities(ctx, uc, bad.entityType, bad.keys); KindOf(err) != KindInvalid {
 			t.Errorf("unfolding %s with %d keys = %v, want invalid", bad.entityType, len(bad.keys), err)
 		}
 	}
@@ -222,34 +234,22 @@ func TestFoldsPageByTypeThenKey(t *testing.T) {
 	}
 }
 
-// A fold reads as its key's name, and carries what tells apart two folds
-// that read alike: a genre's facet, an album's folder.
-func TestAFoldReadsItsKeyForPeople(t *testing.T) {
+// A genre fold's facet is its key's prefix: one name folds apart in
+// each facet. No other type has one.
+func TestAGenreFoldReadsItsFacet(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		et   model.MergeEntity
 		key  string
-		want foldReading
+		want string
 	}{
-		{model.MergeArtist, "the beatles", foldReading{spelling: "the beatles"}},
-		{model.MergeGenre, "genre:chill", foldReading{spelling: "chill", facet: "genre"}},
-		{model.MergeGenre, "mood:chill", foldReading{spelling: "chill", facet: "mood"}},
-		{model.MergeSeries, "series:harbor tales", foldReading{spelling: "harbor tales"}},
-		{model.MergeSeries, "mbid:0383dadf-2a4e-4d10-a46a-e9e041da8eb3",
-			foldReading{spelling: "MusicBrainz 0383dadf-2a4e-4d10-a46a-e9e041da8eb3"}},
-		{model.MergeReleaseGroup, "rg:joni\x1fblue", foldReading{spelling: "joni - blue"}},
-		{model.MergeReleaseGroup, "rg:\x1fblue", foldReading{spelling: "blue"}},
-		{model.MergeReleaseGroup, "mbid:abc", foldReading{spelling: "MusicBrainz abc"}},
-		{model.MergeAlbum, "al:rg:joni\x1fblue\x1f\x1f\x1fmusic joni blue again",
-			foldReading{spelling: "joni - blue", folder: "music joni blue again"}},
-		// A disc count segment, which the catalog leaves empty, reads past.
-		{model.MergeAlbum, "al:rg:joni\x1fblue\x1f\x1f2\x1fmusic joni blue",
-			foldReading{spelling: "joni - blue", folder: "music joni blue"}},
-		{model.MergeAlbum, "al:mbid:abc\x1f\x1f\x1fmusic blue", foldReading{spelling: "MusicBrainz abc", folder: "music blue"}},
-		{model.MergeAlbum, "mbid:def", foldReading{spelling: "MusicBrainz def"}},
+		{model.MergeGenre, "genre:chill", "genre"},
+		{model.MergeGenre, "mood:chill", "mood"},
+		{model.MergeArtist, "the beatles", ""},
+		{model.MergeSeries, "series:harbor tales", ""},
 	} {
-		if got := readFoldKey(tc.et, tc.key); got != tc.want {
-			t.Errorf("%s %q reads %+v, want %+v", tc.et, tc.key, got, tc.want)
+		if got := foldFacet(tc.et, tc.key); got != tc.want {
+			t.Errorf("%s %q has facet %q, want %q", tc.et, tc.key, got, tc.want)
 		}
 	}
 }
@@ -282,93 +282,13 @@ func TestFoldsThatSpellAlikeAreToldApart(t *testing.T) {
 	}
 	got := map[string]bool{}
 	for _, f := range folds {
-		if f.Spelling != "joni - blue" || f.Library != "lib" || f.EntityName != albums.Survivor.Name {
-			t.Errorf("fold %+v, want joni - blue in a folder of lib, under the survivor", f)
+		if f.Spelling != "Blue" || f.Library != "lib" || f.EntityName != albums.Survivor.Name {
+			t.Errorf("fold %+v, want Blue in a folder of lib, under the survivor", f)
 		}
 		got[f.Folder] = true
 	}
 	if !got["Blue Again"] || !got["Blue Once More"] {
 		t.Errorf("folders = %v, want each loser's own, within its library", got)
-	}
-}
-
-// A folder no file of the album sits in any longer is placed nowhere:
-// the listing says nothing it cannot read off a file.
-func TestAFoldWhoseFolderHoldsNoFileIsPlacedNowhere(t *testing.T) {
-	t.Parallel()
-	var root string
-	ctx, svc, uc := openEnrichFixture(t, func(c *Config) {
-		root = c.Roots[0].Path
-		for i, dir := range []string{"Blue", "Blue Again", "Blue Once More"} {
-			if _, err := fixtures.Generate(filepath.Join(root, dir), fixtures.Spec{
-				Name: fmt.Sprintf("copy%d", i), Codec: fixtures.CodecFLAC, Duration: time.Duration(2+i) * time.Second,
-				Tags: map[string]string{"TITLE": fmt.Sprintf("Song %d", i), "ARTIST": "Joni", "ALBUMARTIST": "Joni",
-					"ALBUM": "Blue", "TRACKNUMBER": "1"},
-			}); err != nil {
-				t.Fatal(err)
-			}
-		}
-	})
-	if _, err := svc.lib.Scan(ctx, waxbin.ScanRequest{}); err != nil {
-		t.Fatal(err)
-	}
-	mergeFinding(t, ctx, svc, uc, "album")
-	if err := os.RemoveAll(filepath.Join(root, "Blue Again")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.lib.Scan(ctx, waxbin.ScanRequest{}); err != nil {
-		t.Fatal(err)
-	}
-	placed := map[string]string{}
-	for _, f := range allFolds(t, ctx, svc, uc) {
-		placed[f.Folder] = f.Library
-	}
-	if lib, ok := placed["Blue Once More"]; !ok || lib != "lib" {
-		t.Errorf("placed = %v, want the folder that still holds its file", placed)
-	}
-	if lib, ok := placed[""]; !ok || lib != "" || len(placed) != 2 {
-		t.Errorf("placed = %v, want the emptied folder with no folder and no library", placed)
-	}
-}
-
-// Only a file of the album places a folder: the match key folds a path's
-// separators and punctuation alike, so a folder and its place in a
-// sibling library cannot be told apart by the key, and a key two places
-// fold to is placed nowhere.
-func TestAFolderIsPlacedOnlyByAFileInIt(t *testing.T) {
-	t.Parallel()
-	libs := []*model.Library{
-		{PID: "L1", Root: []byte(filepath.FromSlash("/x/music"))},
-		{PID: "L2", Root: []byte(filepath.FromSlash("/x/music-hd"))},
-	}
-	names := map[model.PID]string{"L1": "Music", "L2": "Music HD"}
-	item := func(album, lib model.PID, path string) *model.ItemView {
-		return &model.ItemView{AlbumPID: album, LibraryPID: lib, Path: []byte(filepath.FromSlash(path))}
-	}
-	places := folderPlaces(libs, names, []*model.ItemView{
-		item("A", "L1", "/x/music/HD/Kilo/01.flac"),
-		item("B", "L2", "/x/music-hd/Kilo/CD1/01.flac"),
-		item("C", "L1", "/x/music/HD/Blue/01.flac"),
-		item("C", "L2", "/x/music-hd/Blue/01.flac"),
-		item("D", "L1", "/x/music/01.flac"),
-		item("E", "L1", "/elsewhere/01.flac"),
-	})
-	for _, tc := range []struct {
-		album  model.PID
-		folder string
-		want   placement
-		placed bool
-	}{
-		{"A", identity.MatchKey(filepath.FromSlash("/x/music/HD/Kilo")), placement{library: "Music", folder: "HD/Kilo"}, true},
-		{"B", identity.MatchKey(filepath.FromSlash("/x/music-hd/Kilo")), placement{library: "Music HD", folder: "Kilo"}, true},
-		{"C", identity.MatchKey(filepath.FromSlash("/x/music/HD/Blue")), placement{}, false},
-		{"D", identity.MatchKey(filepath.FromSlash("/x/music")), placement{library: "Music"}, true},
-		{"E", identity.MatchKey(filepath.FromSlash("/elsewhere")), placement{}, false},
-	} {
-		got, ok := places.at(tc.album, tc.folder)
-		if ok != tc.placed || got != tc.want {
-			t.Errorf("album %s folder %q placed %+v (%v), want %+v (%v)", tc.album, tc.folder, got, ok, tc.want, tc.placed)
-		}
 	}
 }
 
@@ -425,11 +345,76 @@ func TestAFoldsPageReadsOnlyTheTypesItNeeds(t *testing.T) {
 	}
 }
 
-// An unfold moves nothing: the files the merge filed under the survivor
-// stay there through a rescan, one that re-reads unchanged files
-// included, since the catalog resolves a file's names again only when the
-// file is new or has changed. A retagged file files under its own name.
-func TestAnUnfoldedNameSplitsOutOnlyWhenItsFileChanges(t *testing.T) {
+// An unfold reads again the files the fold kept, so an unchanged file
+// spelled the unfolded way files under an artist of its own, with no
+// retag.
+func TestAnUnfoldFilesTheKeptFilesUnderTheirOwnName(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc := openEnrichFixture(t, func(c *Config) {
+		for i, artist := range []string{"Beatles", "The Beatles"} {
+			if _, err := fixtures.Generate(filepath.Join(c.Roots[0].Path, fmt.Sprint(i)), fixtures.Spec{
+				Name: "song", Codec: fixtures.CodecFLAC, Duration: time.Duration(2+i) * time.Second,
+				Tags: map[string]string{"TITLE": "Song " + artist, "ARTIST": artist, "ALBUMARTIST": artist,
+					"ALBUM": "Album " + artist, "TRACKNUMBER": "1"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	if _, err := svc.lib.Scan(ctx, waxbin.ScanRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	group, merged := mergeFinding(t, ctx, svc, uc, "artist")
+	loser := group.Losers[0].Name
+	artistOf := func(title string) model.PID {
+		t.Helper()
+		items, err := svc.lib.Query(ctx, query.New(query.EntityItems).Where("title", query.OpIs, title).Build(), "")
+		if err != nil || len(items) != 1 {
+			t.Fatalf("items titled %q = %d (%v)", title, len(items), err)
+		}
+		return items[0].ArtistPID
+	}
+	survivor := model.PID(group.Survivor.PID)
+	if got := artistOf("Song " + loser); got != survivor {
+		t.Fatalf("after the merge %q files under %s, want the survivor %s", loser, got, survivor)
+	}
+	unfold(t, ctx, svc, uc, "artist", merged.Folds)
+	if got := artistOf("Song " + loser); got == survivor || got == "" {
+		t.Fatalf("after the unfold %q files under %s, want an artist of its own", loser, got)
+	}
+}
+
+// An unfold meeting a scan that holds the library's files is refused as
+// busy, which clears on its own, and forgets nothing.
+func TestAnUnfoldDuringAScanIsCatalogBusy(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc, _ := fillerLibrary(t)
+	artistOf := func(title string) string {
+		t.Helper()
+		items, err := svc.lib.Query(ctx, query.New(query.EntityItems).Where("title", query.OpIs, title).Build(), "")
+		if err != nil || len(items) != 1 {
+			t.Fatalf("items titled %q = %d (%v)", title, len(items), err)
+		}
+		return string(items[0].ArtistPID)
+	}
+	merged, err := svc.Health.MergeDuplicates(ctx, uc, "artist", artistOf("Filler 0"), []string{artistOf("Stray")})
+	if err != nil || len(merged.Folds) != 1 {
+		t.Fatalf("merge = %+v (%v)", merged, err)
+	}
+	scan := startForcedRescan(t, ctx, svc)
+	if _, err := svc.Reads.UnfoldEntities(ctx, uc, "artist", merged.Folds); KindOf(err) != KindCatalogBusy {
+		t.Errorf("unfold during the rescan = %v (kind %q), want catalog-busy", err, KindOf(err))
+	}
+	waitForEnd(t, ctx, svc, scan)
+	if folds := allFolds(t, ctx, svc, uc); len(folds) != 1 || folds[0].Key != merged.Folds[0] {
+		t.Errorf("folds = %+v, want the merge's kept", folds)
+	}
+}
+
+// An unfold whose kept file sits in a library that cannot be reached
+// reports the file skipped and leaves it under the survivor; once the
+// library is back, a forced rescan files it under its own name.
+func TestAnUnfoldSkippedFileIsFiledByAForcedRescan(t *testing.T) {
 	t.Parallel()
 	var root string
 	ctx, svc, uc := openEnrichFixture(t, func(c *Config) {
@@ -448,10 +433,7 @@ func TestAnUnfoldedNameSplitsOutOnlyWhenItsFileChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	group, merged := mergeFinding(t, ctx, svc, uc, "artist")
-	if err := svc.Reads.UnfoldEntities(ctx, uc, "artist", merged.Folds); err != nil {
-		t.Fatal(err)
-	}
-	loser := group.Losers[0].Name
+	loser, survivor := group.Losers[0].Name, model.PID(group.Survivor.PID)
 	artistOf := func(title string) model.PID {
 		t.Helper()
 		items, err := svc.lib.Query(ctx, query.New(query.EntityItems).Where("title", query.OpIs, title).Build(), "")
@@ -460,32 +442,32 @@ func TestAnUnfoldedNameSplitsOutOnlyWhenItsFileChanges(t *testing.T) {
 		}
 		return items[0].ArtistPID
 	}
-	survivor := model.PID(group.Survivor.PID)
-	for _, req := range []waxbin.ScanRequest{{}, {Force: true}} {
-		if _, err := svc.lib.Scan(ctx, req); err != nil {
-			t.Fatal(err)
-		}
-		if got := artistOf("Song " + loser); got != survivor {
-			t.Fatalf("after a scan (force %v) %q files under %s, want the survivor %s", req.Force, loser, got, survivor)
-		}
+
+	if err := os.Rename(root, root+".away"); err != nil {
+		t.Fatal(err)
+	}
+	started := unfold(t, ctx, svc, uc, "artist", merged.Folds)
+	job, err := svc.Jobs.Status(ctx, started.PID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.Unfold == nil || job.Unfold.Folds != 1 || job.Unfold.Reread != 0 || job.Unfold.Skipped == 0 {
+		t.Fatalf("the unfold reports %+v, want one fold forgotten and every file skipped", job.Unfold)
+	}
+	if got := artistOf("Song " + loser); got != survivor {
+		t.Fatalf("with its library away %q files under %s, want the survivor %s still", loser, got, survivor)
 	}
 
-	// The same audio under one more tag: a retag.
-	i := 0
-	if loser == "The Beatles" {
-		i = 1
-	}
-	if _, err := fixtures.Generate(filepath.Join(root, fmt.Sprint(i)), fixtures.Spec{
-		Name: "song", Codec: fixtures.CodecFLAC, Duration: time.Duration(2+i) * time.Second,
-		Tags: map[string]string{"TITLE": "Song " + loser, "ARTIST": loser, "ALBUMARTIST": loser,
-			"ALBUM": "Album " + loser, "TRACKNUMBER": "1", "COMMENT": "retagged"},
-	}); err != nil {
+	if err := os.Rename(root+".away", root); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.lib.Scan(ctx, waxbin.ScanRequest{}); err != nil {
+	scan, err := svc.RescanFor(ctx, uc, true)
+	if err != nil {
 		t.Fatal(err)
 	}
+	_, pid, _ := parseAPIPID(scan.PID)
+	waitForEnd(t, ctx, svc, model.PID(pid))
 	if got := artistOf("Song " + loser); got == survivor || got == "" {
-		t.Fatalf("after its retag %q files under %s, want an artist of its own", loser, got)
+		t.Fatalf("after a forced rescan %q files under %s, want an artist of its own", loser, got)
 	}
 }

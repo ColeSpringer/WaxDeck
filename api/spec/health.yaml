@@ -378,13 +378,18 @@ paths:
       summary: Unfold names
       description: >
         Forgets folds of one entity type by their keys, all of them or
-        none: a key no fold holds is `not-found`, the message naming it,
-        and nothing is forgotten. Nothing moves: a file spelled an
-        unfolded way is filed under an entity of its own name once it is
-        added, moved, replaced or retagged, and the files the fold already
-        filed under the entity stay with it until they change or move; a
-        rescan, `force` included, leaves an unchanged file where it is.
-        Audited as `entity.unfold`. Administrators only.
+        none, in a background job of kind `unfold`, answered at once: a
+        key no fold holds is `not-found`, the message naming it, and
+        nothing is forgotten. The job reads again the files the folds
+        kept under the entity, so each is filed under the names it
+        states. A file it could not read (offline, missing or
+        unreadable; the job counts them as `skipped`), or never reached
+        because the server stopped during the job, stays under the
+        entity until it changes or moves, or until a forced rescan
+        (`POST /library/rescan` with `force`) reads it again. A refusal
+        as busy starts nothing; ask again once the other job ends.
+        Audited as `entity.unfold`.
+        Administrators only.
       tags: [health]
       requestBody:
         required: true
@@ -393,8 +398,12 @@ paths:
             schema:
               $ref: "#/components/schemas/UnfoldRequest"
       responses:
-        "204":
-          description: Unfolded.
+        "202":
+          description: The unfold, running.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
         "400":
           $ref: "#/components/responses/InvalidRequest"
         "401":
@@ -403,6 +412,14 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          description: >
+            The unfold was refused (`catalog-busy`): another job holds the
+            catalog's shared file-mutation scope, which clears on its own.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "503":
           $ref: "#/components/responses/CatalogMaintenance"
 
@@ -752,7 +769,7 @@ components:
     DuplicateGroup:
       type: object
       description: One duplicate finding.
-      required: [entityType, survivor, losers]
+      required: [entityType, reason, survivor, losers]
       properties:
         entityType:
           type: string
@@ -765,18 +782,20 @@ components:
           description: The suggested merge losers.
           items:
             $ref: "#/components/schemas/DuplicateEntity"
-        detail:
+        reason:
           type: string
+          enum: [shared-mbid, same-collation-key, same-album-name]
           description: >
-            Why the members were paired, in the catalog's words (for
-            example `same collation key`, or `same title and album
-            artist` for albums a folder keeps apart). Absent when the
-            catalog gave none.
+            Why the members were paired: `shared-mbid`, they carry one
+            MusicBrainz id; `same-collation-key`, their names fold to one
+            spelling (`Beatles` and `The Beatles`); `same-album-name`,
+            albums with one title under one album artist that their
+            folders keep apart.
 
     DuplicateEntity:
       type: object
       description: One entity in a duplicate group.
-      required: [pid, name]
+      required: [pid, name, trackCount]
       properties:
         pid:
           type: string
@@ -784,9 +803,9 @@ components:
         name:
           type: string
           description: Its display name.
-        itemCount:
+        trackCount:
           type: integer
-          description: Items under the entity, when cheaply known.
+          description: The live tracks the entity holds.
 
     MergeRequest:
       type: object
@@ -866,13 +885,12 @@ components:
         spelling:
           type: string
           description: >
-            The key as a person reads it: the name lower-cased, with
-            accents and punctuation folded away; an album's or a release
-            group's as its artist and title joined by ` - `; one keyed by
-            a MusicBrainz id as `MusicBrainz` and the id. Two folds can
-            spell alike, and `facet`, or `folder` and `library`, then tell
-            them apart, or `createdAt` for album folds no file places.
-          example: the beatles - abbey road
+            The name the key was read from, as it was written when it
+            folded: an artist's, genre's or series' name, an album's or a
+            release group's title. Two folds can spell alike, and `facet`,
+            or `folder` and `library`, then tell them apart, or
+            `createdAt` for album folds with no folder.
+          example: Abbey Road
         facet:
           type: string
           description: >
@@ -881,21 +899,18 @@ components:
         folder:
           type: string
           description: >
-            An album fold's folder as a path within its library, read off
-            a file of the album that sits in it: copies of one release in
-            different folders fold apart. Absent for an album at the top
-            of its library, for one known by its own MusicBrainz id, and
-            for a fold no present file of its album places (its files have
-            left the folder, or two folders fold to its key alike);
-            `createdAt` still tells such folds apart when they were folded
-            at different times.
+            An album fold's folder as a path within its library, the one
+            the album's files sat in when it folded: copies of one release
+            in different folders fold apart. Absent for an album whose
+            files sat at the top of its library or in none; `createdAt`
+            still tells such folds apart when they were folded at
+            different times.
           example: Joni/Blue Again
         library:
           type: string
           description: >
             The name of the library holding an album fold's folder, given
-            whenever the fold is placed: with `folder`, or alone for an
-            album at the top of its library.
+            with `folder`.
         entityPid:
           type: string
           description: >

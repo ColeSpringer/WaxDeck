@@ -24,9 +24,9 @@ func marksOf(marks []ChapterMark) [][2]int64 {
 func longMarks() *model.BookDetail {
 	return &model.BookDetail{
 		Files: []model.BookPart{
-			{FilePID: "f1", DurationMS: 4000},
-			{FilePID: "f2", DurationMS: 3000},
-			{FilePID: "f3", DurationMS: 5000},
+			{FilePID: "f1", DurationMS: 4000, StartMS: 0, EffectiveMS: 4500},
+			{FilePID: "f2", DurationMS: 3000, StartMS: 4500, EffectiveMS: 3000},
+			{FilePID: "f3", DurationMS: 5000, StartMS: 7500, EffectiveMS: 5000},
 		},
 		Chapters: []model.Chapter{
 			{Title: "One", FilePID: "f1", StartMS: 0, EndMS: 2000, FileEndMS: 2000},
@@ -72,6 +72,22 @@ func TestChapterEditsMapOntoTheCatalogsTimeline(t *testing.T) {
 		if [2]int64{ch.StartMS, ch.EndMS} != want[i] {
 			t.Errorf("mark %d written at [%d, %d], want %v", i, ch.StartMS, ch.EndMS, want[i])
 		}
+	}
+}
+
+// Marks a person set can end inside a part whose embedded marks ran past
+// its audio, which the catalog still lays the next part by; an edit
+// inside a part with no mark of its own goes where the catalog starts it.
+func TestAnEditAfterAnOverrunPartWithCuratedMarksLandsInItsPart(t *testing.T) {
+	bd := longMarks()
+	bd.Chapters = []model.Chapter{
+		{Title: "One", FilePID: "f1", StartMS: 0, EndMS: 2000, FileEndMS: 2000},
+		{Title: "Two", FilePID: "f1", StartMS: 2000, EndMS: 4000, FileStartMS: 2000, FileEndMS: 4000},
+		{Title: "Three", FilePID: "f3", StartMS: 7500, EndMS: 12500},
+	}
+	got := catalogMarks(bd, []model.Chapter{{Title: "Interlude", StartMS: 5000, EndMS: 7000}})
+	if got[0].StartMS != 5500 || got[0].EndMS != 7500 {
+		t.Fatalf("an edit in part two was written at [%d, %d], want [5500, 7500]", got[0].StartMS, got[0].EndMS)
 	}
 }
 

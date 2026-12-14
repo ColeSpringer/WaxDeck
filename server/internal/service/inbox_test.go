@@ -956,7 +956,7 @@ func TestADeclinedDownloadStrandedByARestartIsImported(t *testing.T) {
 				t.Fatal(err)
 			}
 			// The process stops after the entry opened, before its import.
-			svc.Ingest.planHook = func(context.Context, waxbin.AcquiredFile, model.Kind, waxbin.AcquiredMeta) (*waxbin.AcquiredResult, error) {
+			svc.Ingest.planUnitHook = func(context.Context, []waxbin.AcquiredFile, model.Kind, waxbin.AcquiredMeta) (*waxbin.AcquiredUnitResult, error) {
 				panic("the process stopped")
 			}
 			func() {

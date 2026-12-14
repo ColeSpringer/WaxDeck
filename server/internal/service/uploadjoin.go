@@ -3,126 +3,30 @@ package service
 import (
 	"context"
 	"os"
+	"path/filepath"
 
-	"github.com/colespringer/waxbin"
 	"github.com/colespringer/waxbin/inbox"
 	"github.com/colespringer/waxbin/model"
+	"github.com/colespringer/waxbin/scan"
 )
-
-// createdFeed follows the catalog's change feed from a point for the
-// items created past it. An imported file backing an item created after
-// the point is one the import made; one backing any other item joined
-// it: a copy of an item the library held, or a further part of its
-// book. The feed is read rather than the import's own report because
-// the report says only when a file was attached as a copy, not when a
-// part folded into a book or a better encoding took an item over.
-type createdFeed struct {
-	read    func(ctx context.Context, since int64) ([]model.Change, error)
-	tail    func(ctx context.Context) (int64, error)
-	seq     int64
-	created map[model.PID]bool
-	// broken is set once the feed cannot be followed (unreadable, or a
-	// catalog replaced under it); every file then counts as joined,
-	// since a grant wrongly withheld is an administrator's fix and one
-	// wrongly given is the defect.
-	broken bool
-}
-
-// followCreated starts following the feed from its present tail.
-func (l *Ingest) followCreated(ctx context.Context) *createdFeed {
-	f := &createdFeed{read: l.lib.Changes, tail: l.lib.LatestChangeSeq, created: map[model.PID]bool{}}
-	f.restart(ctx)
-	if f.broken {
-		l.log.Warn("the change feed's tail could not be read before an import")
-	}
-	return f
-}
-
-// restart moves the feed's start to the catalog's present tail, just
-// before a file is applied: what it then reports made is what that apply
-// made, and not something another import or a scan created while an
-// earlier file of the entry was applied. A feed that broke stays broken.
-func (f *createdFeed) restart(ctx context.Context) {
-	if f.broken {
-		return
-	}
-	seq, err := f.tail(ctx)
-	if err != nil {
-		f.broken = true
-		return
-	}
-	f.seq = seq
-	clear(f.created)
-}
-
-// made reports whether the item was created since the feed's start,
-// reading what the feed gained since it last looked.
-func (f *createdFeed) made(ctx context.Context, pid model.PID) bool {
-	for !f.broken {
-		rows, err := f.read(ctx, f.seq)
-		if err != nil {
-			f.broken = true
-			break
-		}
-		// Pages come back strictly after the seq asked for; one that
-		// does not advance would spin, so it ends the read.
-		if len(rows) == 0 || rows[len(rows)-1].Seq <= f.seq {
-			break
-		}
-		for _, c := range rows {
-			f.seq = c.Seq
-			switch {
-			case c.EntityType == model.ChangeCatalog:
-				f.broken = true
-			case c.EntityType == "item" && c.Op == model.OpCreate:
-				f.created[c.EntityPID] = true
-			}
-		}
-	}
-	return !f.broken && f.created[pid]
-}
 
 // landedItem names the item an applied import's staged file now backs,
 // with the audio essence the import recorded, and whether the file
-// joined an item the import did not create. owned holds the items this
-// entry's files created in an earlier attempt, which a retried decide
-// lands the rest of a book onto.
-func (l *Ingest) landedItem(ctx context.Context, res *waxbin.AcquiredResult, report *inbox.Report,
-	doc *reviewTrackDoc, feed *createdFeed, owned map[string]bool) (importedFile, error) {
-	var action *inbox.Action
-	for i := range res.Plan.Actions {
-		if res.Plan.Actions[i].Src == doc.Path {
-			action = &res.Plan.Actions[i]
-			break
-		}
-	}
-	// What the import did decides, and the plan only when the report is
-	// silent: a file the plan would attach can start an item of its own
-	// once its tags give it another recording.
-	var out importedFile
-	reported := false
-	if action != nil {
-		out.essence = action.Essence
-		for _, f := range report.Files {
-			if f.Path == action.Dst && f.ItemPID != "" {
-				out.pid, out.joined, reported = string(f.ItemPID), f.AttachedAsCopy, true
-			}
-		}
-	}
-	if !reported {
-		out.joined = res.AttachedTo != ""
-	}
+// joined an item the import did not make: a copy of one the library
+// held, a further part of its book, an encoding taking it over. owned
+// holds the items this entry's files made, in an earlier attempt or this
+// one, which a book's later parts land on.
+func (l *Ingest) landedItem(ctx context.Context, a *inbox.Action, f *inbox.FileOutcome, owned map[string]bool) (importedFile, error) {
+	out := importedFile{pid: string(f.ItemPID), essence: a.Essence}
 	if out.pid == "" {
 		// A cue rip's file names no one item; the essence finds it.
-		pid, essence, err := l.resolveImportedItem(ctx, res.Plan, doc)
+		pid, err := l.resolveImportedItem(ctx, a.Essence)
 		if err != nil {
 			return importedFile{joined: true}, err
 		}
-		out.pid, out.essence = pid, essence
+		out.pid = pid
 	}
-	if !out.joined {
-		out.joined = !owned[out.pid] && !feed.made(ctx, model.PID(out.pid))
-	}
+	out.joined = f.Verdict != scan.VerdictCreated && !owned[out.pid]
 	return out, nil
 }
 
@@ -133,11 +37,7 @@ func (l *Ingest) landedItem(ctx context.Context, res *waxbin.AcquiredResult, rep
 // in its place, an uncataloged one, a refusal of another kind - answers
 // "", leaving the plan's refusal standing and the staged bytes waiting
 // for another try.
-func (l *Ingest) heldWhereItGoes(ctx context.Context, res *waxbin.AcquiredResult) model.PID {
-	if res.Plan == nil || len(res.Plan.Actions) == 0 {
-		return ""
-	}
-	a := &res.Plan.Actions[0]
+func (l *Ingest) heldWhereItGoes(ctx context.Context, a *inbox.Action) model.PID {
 	occ := takenPlace(a)
 	if occ == nil || a.Library == nil || a.Essence == "" {
 		return ""
@@ -160,4 +60,70 @@ func takenPlace(a *inbox.Action) *inbox.Occupant {
 		return nil
 	}
 	return a.Occupant
+}
+
+// claimedBySameAudio reports a staged file whose place another file of
+// its unit takes with the same audio, as one file sent twice does: the
+// other lands it, so this one adds nothing.
+func claimedBySameAudio(a *inbox.Action, bySrc map[string]*inbox.Action) bool {
+	if a.Code != inbox.HoldClaimed || a.Occupant == nil || a.Essence == "" {
+		return false
+	}
+	o := bySrc[a.Occupant.StagedSrc]
+	return o != nil && o.Outcome == inbox.OutcomeImport && o.Essence == a.Essence
+}
+
+// refusalWords is why the import would not take a staged file, for the
+// person deciding, and for a place something else takes, what: another
+// staged file of the entry by its name, an item only when they may see
+// it.
+func (l *Ingest) refusalWords(ctx context.Context, uc *UserCtx, name string, code inbox.HoldCode, reason string, occ *inbox.Occupant) string {
+	msg := name + ": " + l.failureWords(reason)
+	if occ == nil {
+		return msg
+	}
+	switch code {
+	case inbox.HoldClaimed:
+		if occ.StagedSrc != "" {
+			return msg + "; " + filepath.Base(occ.StagedSrc) + " of this entry would go there"
+		}
+	case inbox.HoldExists, inbox.HoldOccupiedCase, inbox.HoldCataloged, inbox.HoldPlaceTaken:
+		if it := l.occupantItem(ctx, uc, occ); it != nil {
+			holder := `"` + it.Title + `"`
+			if it.Artist != "" {
+				holder += " by " + it.Artist
+			}
+			return msg + "; " + holder + " holds that place"
+		}
+	}
+	return msg
+}
+
+// occupantItem is the item whose file holds a refused file's place, when
+// the person deciding may see it; nil for an import nobody decides.
+func (l *Ingest) occupantItem(ctx context.Context, uc *UserCtx, occ *inbox.Occupant) *model.ItemView {
+	if uc == nil {
+		return nil
+	}
+	pid := occ.ItemPID
+	if pid == "" && occ.FilePID != "" {
+		// A book's part names its file only; its audio finds the book.
+		f, err := l.lib.File(ctx, occ.FilePID)
+		if err != nil || f.EssenceHash == "" {
+			return nil
+		}
+		it, _, err := l.lib.ResolveRef(ctx, model.PortableRef{Essence: f.EssenceHash})
+		if err != nil || it == nil {
+			return nil
+		}
+		pid = it.PID
+	}
+	if pid == "" {
+		return nil
+	}
+	it, ok := l.itemInReach(ctx, uc, pid)
+	if !ok {
+		return nil
+	}
+	return it
 }

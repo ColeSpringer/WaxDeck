@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -72,6 +73,61 @@ func TestMetadataCommitWritesBackTagSetsAndReleaseStatus(t *testing.T) {
 		map[string]any{"unofficial": false, "writeBack": true}), 200, "clear the mark")
 	if got := tagOnDisk(t, path, tag.Key("RELEASESTATUS")); got != "" {
 		t.Fatalf("release status on disk after the clear = %q, want none", got)
+	}
+}
+
+// The editor lists RELEASESTATUS as a removable row beside the
+// Unofficial switch: removing it with the switch off commits every row.
+func TestMetadataCommitRemovesTheReleaseStatusRowWithTheMarkOff(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	pid, path := h.alphaFile(t)
+	metadataCommit(t, h, pid, map[string]any{
+		"tagSets": map[string][]string{"MOOD": {"bright"}}, "unofficial": true, "writeBack": true,
+	})
+
+	res := metadataCommit(t, h, pid, map[string]any{
+		"tagRemoves": []string{"MOOD", "RELEASESTATUS"}, "unofficial": false, "writeBack": true,
+	})
+	want := []string{"tagRemove[MOOD]=committed", "tagRemove[RELEASESTATUS]=committed", "releaseStatus=committed"}
+	if got := commitStatuses(res); !slices.Equal(got, want) || res.WriteBackFailures != nil {
+		t.Fatalf("parts = %v (%+v), want %v", got, res.WriteBackFailures, want)
+	}
+	md := h.itemMeta(t, pid)
+	for _, tg := range md.CustomTags {
+		if tg.Key == "MOOD" || tg.Key == "RELEASESTATUS" {
+			t.Errorf("tag %s = %v, want it gone", tg.Key, tg.Values)
+		}
+	}
+	if md.Unofficial {
+		t.Error("the item is still unofficial")
+	}
+	for _, k := range []tag.Key{"MOOD", "RELEASESTATUS"} {
+		if got := tagOnDisk(t, path, k); got != "" {
+			t.Errorf("%s on disk = %q, want none", k, got)
+		}
+	}
+}
+
+// A draft's custom tags go into a file together, and a key the file
+// takes as a field of its own (TCMP is an MP3's compilation frame) is
+// named in its failure while the others go in.
+func TestACompoundTagSaveNamesTheKeyAFileRefused(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	pid := h.itemTitled(t, h.token, "Bravo Song").Pid
+	path := *h.itemFiles(t, h.token, pid)[0].Path
+	res := metadataCommit(t, h, pid, map[string]any{
+		"tagSets": map[string][]string{"MOOD": {"calm"}, "TCMP": {"1"}}, "writeBack": true,
+	})
+	if got := commitStatuses(res); !slices.Equal(got, []string{"tagSet[MOOD]=committed", "tagSet[TCMP]=committed"}) {
+		t.Fatalf("parts = %v, want both keys committed", got)
+	}
+	if fs := res.WriteBackFailures; fs == nil || len(*fs) != 1 || (*fs)[0].Key == nil || *(*fs)[0].Key != "TCMP" {
+		t.Fatalf("failures = %+v, want one naming TCMP", fs)
+	}
+	if got := tagOnDisk(t, path, tag.Key("MOOD")); got != "calm" {
+		t.Fatalf("MOOD on disk = %q, want calm", got)
 	}
 }
 

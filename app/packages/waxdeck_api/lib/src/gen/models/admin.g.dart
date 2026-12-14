@@ -499,7 +499,8 @@ class Job {
 
   /// What the job does: `scan`, `analyze`, `enrich`, `organize`,
   /// `organize-undo`, `import`, `delete`, `restore`, `empty-trash`,
-  /// `purge-trash`, `set-kind`, or `remove-root`. New kinds may appear.
+  /// `purge-trash`, `set-kind`, `remove-root`, or `unfold`. New kinds may
+  /// appear.
   final String kind;
 
   /// Job lifecycle state. Currently `running`, `done`, `failed`, `crashed`, or
@@ -575,8 +576,12 @@ class Job {
   /// `filesDetached` (the files the catalog let go of, which stay on disk),
   /// `itemsArchived` (items left with no file, kept until the folder is added
   /// again) and `trashRowsDropped` (the library's trash entries, whose files
-  /// stay in its trash folder). Absent while running and for kinds that record
-  /// none. Shapes may grow fields.
+  /// stay in its trash folder). An `unfold` reports `folds` (the folds it
+  /// forgot), `reread` (items whose file it read again) and `skipped` (items
+  /// whose file it could not read: offline, missing or unreadable). A skipped
+  /// item stays under the entity until its file changes or moves, or a forced
+  /// rescan (`force`) reads it again. Absent while running and for kinds that
+  /// record none. Shapes may grow fields.
   final Map<String, Object?>? result;
 
   final JobTarget? target;
@@ -909,8 +914,10 @@ class RescanOptions {
 
   /// Re-read every file even when its size and mtime are unchanged, re-hashing
   /// and re-parsing tags - the repair pass for rows written before a parser
-  /// fix, priced at a full library read. Curated fields stay preserved: a
-  /// forced scan never overrides locked edits.
+  /// fix, priced at a full library read. It also resolves each file's artists,
+  /// album, genres and a book's author and series from its tags again, so files
+  /// land under the names they state (one an unfold could not read included).
+  /// Curated fields stay preserved: a forced scan never overrides locked edits.
   final bool force;
 }
 

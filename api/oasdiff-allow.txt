@@ -14,3 +14,6 @@ POST /organize/undo added the new `root-unreachable` enum value to the `holds/it
 POST /organize/apply added the new `linked-folder` enum value to the `holds/items/code` response property for the response status `200`
 POST /organize/preview added the new `linked-folder` enum value to the `holds/items/code` response property for the response status `200`
 POST /organize/undo added the new `linked-folder` enum value to the `holds/items/code` response property for the response status `200`
+# An unfold runs as a job that reads the folds' files again, answered at
+# once with the job.
+POST /library/folds/unfold removed the success response with the status `204`

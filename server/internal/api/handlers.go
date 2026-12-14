@@ -1480,6 +1480,9 @@ func jobResultJSON(j service.Job) map[string]any {
 		return map[string]any{
 			"filesDetached": r.FilesDetached, "itemsArchived": r.ItemsArchived, "trashRowsDropped": r.TrashRowsDropped,
 		}
+	case j.Unfold != nil:
+		r := j.Unfold
+		return map[string]any{"folds": r.Folds, "reread": r.Reread, "skipped": r.Skipped}
 	}
 	return nil
 }

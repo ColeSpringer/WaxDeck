@@ -47,6 +47,30 @@ enum DiscoveryList {
   }
 }
 
+/// Why the members were paired: `shared-mbid`, they carry one MusicBrainz id;
+/// `same-collation-key`, their names fold to one spelling (`Beatles` and
+/// `The Beatles`); `same-album-name`, albums with one title under one album
+/// artist that their folders keep apart.
+enum DuplicateReason {
+  sharedMbid('shared-mbid'),
+  sameCollationKey('same-collation-key'),
+  sameAlbumName('same-album-name');
+
+  const DuplicateReason(this.wireName);
+
+  /// The value as the wire spells it.
+  final String wireName;
+
+  /// The member [wire] spells, or null for one this build does not know,
+  /// which drops the object holding it from its list.
+  static DuplicateReason? fromWire(String? wire) {
+    for (final value in values) {
+      if (value.wireName == wire) return value;
+    }
+    return null;
+  }
+}
+
 /// What the card is about, which is what a tap opens.
 enum EntityCardKind {
   album('album'),
@@ -167,9 +191,10 @@ enum MetadataCommitPartKind {
 
 /// `committed` means the catalog write landed (write-back trouble rides
 /// `writeBackFailures`, never this). `refused` is the one part that stopped the
-/// commit, with its `refusal`. `skipped` is a part after that one, which was
-/// never attempted, or a `credit` role that shared an atomic batch with the
-/// refused one.
+/// commit, with its `refusal`; for an atomic batch it is the batch's first
+/// part, whichever of its roles or keys refused. `skipped` is a part after that
+/// one, which was never attempted, or a `credit` role or custom tag part that
+/// shared an atomic batch with the refused one.
 enum MetadataCommitStatus {
   committed('committed'),
   refused('refused'),

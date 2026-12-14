@@ -49,8 +49,9 @@ func (s *Server) UnfoldEntities(ctx context.Context, req UnfoldEntitiesRequestOb
 	if !req.Body.EntityType.Valid() {
 		return nil, refuse(http.StatusBadRequest, "invalid-request", "unknown entity type")
 	}
-	if err := s.svc.Reads.UnfoldEntities(ctx, uc, string(req.Body.EntityType), req.Body.Keys); err != nil {
+	job, err := s.svc.Reads.UnfoldEntities(ctx, uc, string(req.Body.EntityType), req.Body.Keys)
+	if err != nil {
 		return nil, err
 	}
-	return UnfoldEntities204Response{}, nil
+	return UnfoldEntities202JSONResponse(jobJSON(job)), nil
 }

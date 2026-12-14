@@ -7,10 +7,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -21,6 +21,8 @@ import (
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxdeck/fixtures"
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
+	"github.com/colespringer/waxflow"
+	"github.com/colespringer/waxflow/container"
 )
 
 // decidedEntry reads an entry and its payload back.
@@ -46,12 +48,12 @@ func TestASecondDecisionOfAnEntryWaitsForTheFirst(t *testing.T) {
 	_, id := pendingUploadEntry(t, ctx, svc, uc)
 	planning, release := make(chan struct{}), make(chan struct{})
 	var plans atomic.Int32
-	svc.Ingest.planHook = func(ctx context.Context, f waxbin.AcquiredFile, kind model.Kind, meta waxbin.AcquiredMeta) (*waxbin.AcquiredResult, error) {
+	svc.Ingest.planUnitHook = func(ctx context.Context, files []waxbin.AcquiredFile, kind model.Kind, meta waxbin.AcquiredMeta) (*waxbin.AcquiredUnitResult, error) {
 		if plans.Add(1) == 1 {
 			close(planning)
 			<-release
 		}
-		return svc.lib.ImportAcquired(ctx, f, kind, meta)
+		return svc.lib.ImportAcquiredUnit(ctx, files, kind, meta)
 	}
 	first := make(chan error, 1)
 	go func() {
@@ -114,9 +116,9 @@ func TestADecisionOutlivesTheClientThatAskedForIt(t *testing.T) {
 	up, id := pendingUploadEntry(t, ctx, svc, uc)
 	request, hangUp := context.WithCancel(ctx)
 	defer hangUp()
-	svc.Ingest.planHook = func(ctx context.Context, f waxbin.AcquiredFile, kind model.Kind, meta waxbin.AcquiredMeta) (*waxbin.AcquiredResult, error) {
+	svc.Ingest.planUnitHook = func(ctx context.Context, files []waxbin.AcquiredFile, kind model.Kind, meta waxbin.AcquiredMeta) (*waxbin.AcquiredUnitResult, error) {
 		hangUp()
-		return svc.lib.ImportAcquired(ctx, f, kind, meta)
+		return svc.lib.ImportAcquiredUnit(ctx, files, kind, meta)
 	}
 	if _, _, err := svc.Ingest.DecideReviewEntry(request, uc, id, "as-is", "", "", false); err != nil {
 		t.Fatalf("decision whose client went away: %v", err)
@@ -215,14 +217,37 @@ func pendingUnitIn(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx,
 	return done.ReviewEntryIDs[0]
 }
 
-// failingPlan makes the nth plan of an import fail.
-func failingPlan(svc *Library, n int32) {
-	var plans atomic.Int32
-	svc.Ingest.planHook = func(ctx context.Context, f waxbin.AcquiredFile, kind model.Kind, meta waxbin.AcquiredMeta) (*waxbin.AcquiredResult, error) {
-		if plans.Add(1) == n {
-			return nil, errors.New("the library went away")
+// failingPlan makes an import's plan fail.
+func failingPlan(svc *Library) {
+	svc.Ingest.planUnitHook = func(context.Context, []waxbin.AcquiredFile, model.Kind, waxbin.AcquiredMeta) (*waxbin.AcquiredUnitResult, error) {
+		return nil, errors.New("the library went away")
+	}
+}
+
+// failingApply makes an import's move fail before any file lands.
+func failingApply(svc *Library) {
+	svc.Ingest.applyImportHook = func(context.Context, *inbox.Plan) (*inbox.Report, error) {
+		return &inbox.Report{}, errors.New("the library went away")
+	}
+}
+
+// landingFirstOnly makes an import's move fail once the first file it
+// lands is in.
+func landingFirstOnly(svc *Library) {
+	svc.Ingest.applyImportHook = func(ctx context.Context, plan *inbox.Plan) (*inbox.Report, error) {
+		first := *plan
+		first.Actions = nil
+		for _, a := range plan.Actions {
+			if a.Outcome == inbox.OutcomeImport {
+				first.Actions = []inbox.Action{a}
+				break
+			}
 		}
-		return svc.lib.ImportAcquired(ctx, f, kind, meta)
+		rep, err := svc.lib.ApplyImport(ctx, &first)
+		if err != nil {
+			return rep, err
+		}
+		return rep, errors.New("the library went away")
 	}
 }
 
@@ -235,9 +260,8 @@ func TestABulkOutcomeThatFailedCarriesNoWarnings(t *testing.T) {
 	held := unitTrack(t, dir, "held", "Held One", "1")
 	uploadPathAsking(t, ctx, svc, uc, held, false, "")
 	id := pendingUnit(t, ctx, svc, uc, held, unitTrack(t, dir, "other", "Other Two", "2"))
-	// Both files planned up front, the held one landing on its plan, then
-	// the second's own plan fails.
-	failingPlan(svc, 3)
+	// The held file found held, then the move fails.
+	failingApply(svc)
 	out := svc.Ingest.DecideReviewBulk(ctx, uc, []string{id}, "as-is")
 	if len(out) != 1 || out[0].OK {
 		t.Fatalf("bulk outcome = %+v, want the entry failed", out)
@@ -294,10 +318,51 @@ func TestAFileWhosePlaceAnotherItemTakesIsNotHeld(t *testing.T) {
 	if row.DuplicatePID == "" {
 		t.Fatal("the relabelled recording arrived as no duplicate")
 	}
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, row.ReviewEntryID, "as-is", "", "", false); KindOf(err) != KindConflict {
-		t.Fatalf("decision = %v, want a conflict over the taken place", err)
+	_, _, err = svc.Ingest.DecideReviewEntry(ctx, uc, row.ReviewEntryID, "as-is", "", "", false)
+	if KindOf(err) != KindConflict || !strings.Contains(err.Error(), `"Ten Taken"`) {
+		t.Fatalf("decision = %v, want a conflict naming the item that takes the place", err)
 	}
 	stagedStill(t, ctx, svc, up.ID)
+}
+
+// A refusal names the item holding a place only to an uploader who may
+// see it: one granted another library alone hears that the place is
+// taken, never by what.
+func TestATakenPlaceNamesItsItemOnlyToWhoMaySeeIt(t *testing.T) {
+	ctx, svc, admin := managedUploadFixture(t, Root{Name: "other", Path: t.TempDir()})
+	tags := map[string]string{"TITLE": "Eleven Taken", "ARTIST": "Eleven Band", "ALBUM": "Eleven Album", "TRACKNUMBER": "1"}
+	uploadPathAsking(t, ctx, svc, admin, flacTagged(t, "elevenother", tags), false, "")
+	for _, c := range []struct {
+		lib   string
+		named bool
+	}{{"lib", true}, {"other", false}} {
+		uc := grantedUploader(t, ctx, svc, "granted-"+c.lib, c.lib)
+		up := uploadPathAsking(t, ctx, svc, uc, flacTagged(t, "elevenaudio", tags), true, "")
+		row, err := svc.db.UploadByID(ctx, up.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = svc.Ingest.DecideReviewEntry(ctx, uc, row.ReviewEntryID, "as-is", "", "", false)
+		if KindOf(err) != KindConflict || strings.Contains(err.Error(), `"Eleven Taken"`) != c.named {
+			t.Errorf("granted %s: decision = %v, want a conflict naming the holder %v", c.lib, err, c.named)
+		}
+		stagedStill(t, ctx, svc, up.ID)
+	}
+}
+
+// Two files of one unit that would take one place are refused before
+// either lands, each named, and both stay staged for another try.
+func TestTwoFilesOfAUnitForOnePlaceAreRefusedBeforeEitherLands(t *testing.T) {
+	ctx, svc, uc := managedUploadFixture(t)
+	dir := t.TempDir()
+	id := pendingUnit(t, ctx, svc, uc, unitTrack(t, dir, "twin-a", "Twin", "1"), unitTrack(t, dir, "twin-b", "Twin", "1"))
+	_, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
+	if KindOf(err) != KindConflict || !strings.Contains(err.Error(), "twin-a.flac") || !strings.Contains(err.Error(), "twin-b.flac") {
+		t.Fatalf("decision = %v, want a conflict naming both files", err)
+	}
+	if status, p := decidedEntry(t, ctx, svc, id); status != reviewPending || anyLanded(p.Tracks) {
+		t.Fatalf("entry = %s with %+v, want it pending with nothing landed", status, p.Tracks)
+	}
 }
 
 // The holder counts only in the library the file would enter: one whose
@@ -554,12 +619,12 @@ func TestAnImportNoticeSaysAHeldFileAddedNothing(t *testing.T) {
 }
 
 // An entry stopped part-way says how many of its files landed, not that
-// it could not be imported: of two files with other audio for one place,
-// the first lands and the second is refused.
+// it could not be imported: the move fails once the first file is in.
 func TestAReviewNoticeCountsTheFilesThatLanded(t *testing.T) {
 	ctx, svc, uc := managedUploadFixture(t)
 	dir := t.TempDir()
-	twins := []string{unitTrack(t, dir, "twin-a", "Twin", "1"), unitTrack(t, dir, "twin-b", "Twin", "1")}
+	twins := []string{unitTrack(t, dir, "part-a", "Part A", "1"), unitTrack(t, dir, "part-b", "Part B", "2")}
+	landingFirstOnly(svc)
 	no := false
 	b, err := svc.Ingest.CreateUploadBatch(ctx, uc, UploadBatchCreateParams{Grouping: groupingAlbum, MediaType: "music", Identify: &no})
 	if err != nil {
@@ -587,6 +652,78 @@ func TestAReviewNoticeCountsTheFilesThatLanded(t *testing.T) {
 	t.Fatalf("no review notice among %+v", page.Notifications)
 }
 
+// A unit stopped once its first file landed keeps the rest staged for a
+// retry, against a session delete and the expiry sweep. Discarding it
+// drops the staged rest, keeps what landed and says so, and what landed
+// stays its uploader's to edit.
+func TestADiscardAfterAPartialLandingKeepsWhatLanded(t *testing.T) {
+	ctx, svc, _ := managedUploadFixture(t)
+	_, uc := memberAs(t, ctx, svc, AccountCreate{Username: "uploader", UploadEnabled: true})
+	dir := t.TempDir()
+	yes := true
+	b, err := svc.Ingest.CreateUploadBatch(ctx, uc, UploadBatchCreateParams{Grouping: groupingAlbum, MediaType: "music", Identify: &yes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	uploadPathIn(t, ctx, svc, uc, unitTrack(t, dir, "part-a", "Part A", "1"), "music", true, b.ID, "")
+	second := uploadPathIn(t, ctx, svc, uc, unitTrack(t, dir, "part-b", "Part B", "2"), "music", true, b.ID, "")
+	done, err := svc.Ingest.CompleteUploadBatch(ctx, uc, b.ID)
+	if err != nil || len(done.ReviewEntryIDs) != 1 {
+		t.Fatalf("the album opened %v (%v), want one entry", done.ReviewEntryIDs, err)
+	}
+	id := done.ReviewEntryIDs[0]
+	landingFirstOnly(svc)
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false); err == nil {
+		t.Fatal("the first attempt stood, want it stopped by the failing move")
+	}
+	svc.Ingest.applyImportHook = nil
+	partLanded(t, ctx, svc, id)
+	_, p := decidedEntry(t, ctx, svc, id)
+	landed := p.Tracks[0].PID
+
+	if err := svc.Ingest.DeleteUpload(ctx, uc, second.ID); KindOf(err) != KindConflict {
+		t.Fatalf("deleting the staged half = %v (%s), want a conflict", err, KindOf(err))
+	}
+	row, err := svc.db.UploadByID(ctx, second.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.ExpiresAtNS = 1
+	if err := svc.db.UpdateUpload(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	svc.Ingest.DrainExpiredUploads(ctx)
+	if row, err = svc.db.UploadByID(ctx, second.ID); err != nil {
+		t.Fatal(err)
+	}
+	if row.State != uploadStaged || row.ExpiresAtNS <= time.Now().UnixNano() {
+		t.Fatalf("expired staged half = %s expiring %d, want staged and re-armed", row.State, row.ExpiresAtNS)
+	}
+	if _, err := os.Stat(svc.Ingest.uploadFinalPath(row)); err != nil {
+		t.Fatalf("the staged half's bytes are gone: %v", err)
+	}
+
+	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "discard", "", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "1 of the files already entered the library") {
+		t.Fatalf("discard warnings = %q, want the landed file counted", warnings)
+	}
+	if status, _ := decidedEntry(t, ctx, svc, id); status != reviewDiscarded {
+		t.Errorf("entry = %s, want discarded", status)
+	}
+	if row, err := svc.db.UploadByID(ctx, second.ID); err != nil || row.State != uploadDiscarded {
+		t.Errorf("staged half = %+v (%v), want discarded", row, err)
+	}
+	if _, err := svc.lib.Get(ctx, model.PID(landed)); err != nil {
+		t.Fatalf("the landed item is gone after the discard: %v", err)
+	}
+	if owns, err := svc.db.UploadOwnsItem(ctx, uc.ID, landed); err != nil || !owns {
+		t.Errorf("uploader owns the landed item after the discard = %v (%v), want it kept", owns, err)
+	}
+}
+
 // Marking an entry unofficial says which of its files it left unmarked
 // because the library held them before, as an approval says which it
 // left alone, even when an earlier attempt is what found them held.
@@ -596,11 +733,11 @@ func TestAnUnofficialMarkNamesTheFilesItLeftAlone(t *testing.T) {
 	held := unitTrack(t, dir, "held", "Held One", "1")
 	uploadPathAsking(t, ctx, svc, uc, held, false, "")
 	id := pendingUnit(t, ctx, svc, uc, held, unitTrack(t, dir, "other", "Other Two", "2"))
-	failingPlan(svc, 3)
+	failingApply(svc)
 	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "unofficial", "", "", false); err == nil {
-		t.Fatal("the first attempt stood, want it stopped by the failing plan")
+		t.Fatal("the first attempt stood, want it stopped by the failing move")
 	}
-	svc.Ingest.planHook = nil
+	svc.Ingest.applyImportHook = nil
 	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "unofficial", "", "", false)
 	if err != nil {
 		t.Fatal(err)
@@ -639,8 +776,8 @@ func TestALibraryTurnedReadOnlyMidDecisionIsSaidSo(t *testing.T) {
 			lib = r
 		}
 	}
-	svc.Ingest.planHook = func(ctx context.Context, f waxbin.AcquiredFile, kind model.Kind, meta waxbin.AcquiredMeta) (*waxbin.AcquiredResult, error) {
-		res, err := svc.lib.ImportAcquired(ctx, f, kind, meta)
+	svc.Ingest.planUnitHook = func(ctx context.Context, files []waxbin.AcquiredFile, kind model.Kind, meta waxbin.AcquiredMeta) (*waxbin.AcquiredUnitResult, error) {
+		res, err := svc.lib.ImportAcquiredUnit(ctx, files, kind, meta)
 		if ferr := svc.Settings.LibraryReadOnlySet(ctx, uc, apiPID(PrefixLibrary, model.PID(lib.PID)), true); ferr != nil {
 			t.Error(ferr)
 		}
@@ -710,11 +847,130 @@ func TestABooksLaterPartsAreItsOwnNotJoined(t *testing.T) {
 	wantPartsOfOneBook(t, ctx, svc, id, warnings)
 }
 
+// downloadedEntry stages downloaded music files as an acquisition's
+// review entry, each file with its own address, and answers the entry
+// and its payload.
+func downloadedEntry(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, id string, files map[string]string) (wdb.ReviewEntry, reviewPayload) {
+	t.Helper()
+	entry := wdb.ReviewEntry{ID: id, Kind: reviewKindImport, Status: reviewPending, MediaType: "music",
+		Origin: reviewOriginAcquire, UploadedBy: uc.ID, CreatedAtNS: time.Now().UnixNano()}
+	var payload reviewPayload
+	for _, path := range slices.Sorted(maps.Keys(files)) {
+		name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+		staged := filepath.Join(svc.Ingest.stagingDir, "up-"+id+"-"+name, filepath.Base(path))
+		if err := os.MkdirAll(filepath.Dir(staged), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(path, staged); err != nil {
+			t.Fatal(err)
+		}
+		payload.Tracks = append(payload.Tracks, reviewTrackDoc{Path: staged, Title: name,
+			SourceType: model.SourceYouTube, SourceURL: files[path]})
+	}
+	entry.Payload = marshalJSON(payload)
+	if err := svc.db.InsertReviewEntry(ctx, entry); err != nil {
+		t.Fatal(err)
+	}
+	return entry, payload
+}
+
+// wantOrigin fails unless the item records a download from url, and its
+// files owe no tag write for it: the origin came with the file.
+func wantOrigin(t *testing.T, ctx context.Context, svc *Library, pid, url string) {
+	t.Helper()
+	acq, err := svc.lib.Acquisition(ctx, model.PID(pid))
+	if err != nil {
+		t.Fatalf("item %q: %v", pid, err)
+	}
+	if acq.SourceType != model.SourceYouTube || acq.SourceURL != url {
+		t.Errorf("item %q origin = %s %q, want %s %q", pid, acq.SourceType, acq.SourceURL, model.SourceYouTube, url)
+	}
+	owed, err := svc.lib.FileDiagnostics(ctx, model.DiagnosticFilter{Code: model.DiagTagWriteOwed, ItemPID: model.PID(pid)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range owed {
+		if d.TagKey == model.OwedAcquisition {
+			t.Errorf("item %q file %s owes its origin's tags: %s", pid, d.DisplayPath, d.Detail)
+		}
+	}
+}
+
+// Tracks downloaded together as music each keep the address they were
+// downloaded from, though their unit is planned as one import, and none
+// owes a tag write for it.
+func TestDownloadedTracksEachKeepTheirAddress(t *testing.T) {
+	ctx, svc, uc := managedUploadFixture(t)
+	dir := t.TempDir()
+	entry, payload := downloadedEntry(t, ctx, svc, uc, "re-list", map[string]string{
+		unitTrack(t, dir, "one", "Listed one", "1"): "https://tube.example/watch?v=one",
+		unitTrack(t, dir, "two", "Listed two", "2"): "https://tube.example/watch?v=two",
+	})
+	if _, err := svc.Ingest.importEntryFiles(ctx, uc, &entry, &payload); err != nil {
+		t.Fatal(err)
+	}
+	for _, doc := range payload.Tracks {
+		if doc.PID == "" || doc.Joined {
+			t.Fatalf("%s = pid %q joined %v, want a track the download made", doc.Title, doc.PID, doc.Joined)
+		}
+		wantOrigin(t, ctx, svc, doc.PID, doc.SourceURL)
+	}
+}
+
+// A song downloaded again after its library file went missing brings
+// its item back recording the address it came from, though the item had
+// no origin of its own.
+func TestARedownloadedSongRecordsItsAddressOnTheItemItBringsBack(t *testing.T) {
+	ctx, svc, uc := managedUploadFixture(t)
+	var root Root
+	for _, r := range svc.Roots.libraryRoots() {
+		if r.Managed {
+			root = r
+		}
+	}
+	scanned := unitTrack(t, filepath.Join(root.Path, "Unit Band"), "lost", "Lost Song", "1")
+	scan := func() {
+		pid, err := svc.lib.StartScan(ctx, waxbin.ScanRequest{LibraryPID: model.PID(root.PID)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitForJob(t, ctx, svc, pid)
+	}
+	scan()
+	page, err := svc.Reads.Items(ctx, uc, ItemFilter{MediaType: "music"}, "", 10)
+	if err != nil || len(page.Items) != 1 {
+		t.Fatalf("library = %+v, %v; want the one scanned song", page.Items, err)
+	}
+	_, standing, _ := parseAPIPID(page.Items[0].PID)
+	if err := os.Remove(scanned); err != nil {
+		t.Fatal(err)
+	}
+	scan()
+
+	const url = "https://tube.example/watch?v=lost"
+	entry, payload := downloadedEntry(t, ctx, svc, uc, "re-lost", map[string]string{
+		unitTrack(t, t.TempDir(), "lost", "Lost Song", "1"): url,
+	})
+	if _, err := svc.Ingest.importEntryFiles(ctx, uc, &entry, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if got := payload.Tracks[0].PID; got != string(standing) {
+		t.Fatalf("download landed on %q, want the missing song %q back", got, standing)
+	}
+	wantOrigin(t, ctx, svc, string(standing), url)
+}
+
 // chapterPart writes one part of a book that names only its chapter.
 func chapterPart(t *testing.T, dir, name, title string) string {
 	t.Helper()
+	return chapterPartOf(t, dir, name, title, 2*time.Second)
+}
+
+// chapterPartOf is chapterPart running for length.
+func chapterPartOf(t *testing.T, dir, name, title string, length time.Duration) string {
+	t.Helper()
 	paths, err := fixtures.Generate(dir, fixtures.Spec{
-		Name: name, Codec: fixtures.CodecFLAC, Duration: 2 * time.Second,
+		Name: name, Codec: fixtures.CodecFLAC, Duration: length,
 		Tags: map[string]string{"TITLE": title, "ARTIST": "Ann Author"},
 	})
 	if err != nil {
@@ -743,6 +999,160 @@ func TestABookWithNoAlbumLandsAsOneBookNamedFromItsFolder(t *testing.T) {
 	if it.Title != "Unit Book" || it.Artist != "Ann Author" {
 		t.Errorf("book = %q by %q, want %q by %q", it.Title, it.Artist, "Unit Book", "Ann Author")
 	}
+}
+
+// The rest of a book sent later, its parts numbered by name alone, lands
+// in the book the library holds after the parts it already has, also
+// when the folder's title carries a marker the catalog drops.
+func TestABooksLaterPartsLandAfterThePartsItHolds(t *testing.T) {
+	for _, folder := range []string{"Ann Author/Unit Book", "Ann Author/Unit Book (Unabridged)"} {
+		t.Run(folder, func(t *testing.T) {
+			ctx, svc, uc := managedUploadFixture(t)
+			dir := t.TempDir()
+			// Chapters run their own lengths, so none reads as a resend of the
+			// part at its place.
+			first := pendingUnitIn(t, ctx, svc, uc, "audiobook", folder,
+				chapterPartOf(t, dir, "chapter-01", "Chapter 01", 2*time.Second),
+				chapterPartOf(t, dir, "chapter-02", "Chapter 02", 3*time.Second))
+			if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, first, "as-is", "", "", false); err != nil {
+				t.Fatal(err)
+			}
+			later := pendingUnitIn(t, ctx, svc, uc, "audiobook", folder,
+				chapterPartOf(t, dir, "chapter-03", "Chapter 03", 4*time.Second),
+				chapterPartOf(t, dir, "chapter-04", "Chapter 04", 5*time.Second))
+			if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, later, "as-is", "", "", false); err != nil {
+				t.Fatalf("deciding the later parts: %v", err)
+			}
+			if book, got := landedBook(t, ctx, svc, first).PID, landedBook(t, ctx, svc, later).PID; got != book {
+				t.Fatalf("the later parts landed on %s, want the book %s", got, book)
+			}
+			wantCatalogPlaces(t, ctx, svc, first, map[string]int{"Chapter 01": 1, "Chapter 02": 2, "Chapter 03": 3, "Chapter 04": 4})
+		})
+	}
+}
+
+// A book whose parts number nothing, sent again in a better encoding,
+// keeps its parts: each new file is its part's other encoding.
+func TestABookSentAgainInAnotherEncodingPairsEachPart(t *testing.T) {
+	ctx, svc, uc := managedUploadFixture(t)
+	parts := []struct {
+		name, title string
+		length      time.Duration
+	}{{"harbour", "The Harbour", 2 * time.Second}, {"storm", "The Storm", 3 * time.Second}, {"return", "The Return", 4 * time.Second}}
+	send := func(codec fixtures.Codec) string {
+		dir := t.TempDir()
+		var paths []string
+		for _, p := range parts {
+			got, err := fixtures.Generate(dir, fixtures.Spec{
+				Name: p.name, Codec: codec, Duration: p.length,
+				Tags: map[string]string{"TITLE": p.title, "ARTIST": "Ann Author"},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			paths = append(paths, got[0])
+		}
+		id := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Ann Author/Unit Book", paths...)
+		if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false); err != nil {
+			t.Fatalf("deciding the %s parts: %v", codec, err)
+		}
+		return id
+	}
+	first := send(fixtures.CodecVorbis)
+	again := send(fixtures.CodecFLAC)
+
+	book := landedBook(t, ctx, svc, first).PID
+	if got := landedBook(t, ctx, svc, again).PID; got != book {
+		t.Fatalf("the other encoding landed on %s, want the book %s", got, book)
+	}
+	refs, err := svc.lib.ItemFiles(ctx, book)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type file struct {
+		title     string
+		alternate bool
+	}
+	byPlace := map[int][]file{}
+	for _, r := range refs {
+		tags, _, err := parseFileTags(ctx, string(r.Path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		byPlace[r.Position] = append(byPlace[r.Position], file{tags["TITLE"], r.Role == fileRoleAlternate})
+	}
+	if len(byPlace) != len(parts) {
+		t.Fatalf("the book holds parts at %v, want %d places", byPlace, len(parts))
+	}
+	for place, files := range byPlace {
+		if len(files) != 2 || files[0].title != files[1].title || files[0].alternate == files[1].alternate {
+			t.Errorf("place %d holds %v, want one part and its other encoding", place, files)
+		}
+	}
+}
+
+// A book whose parts number nothing, sent again in its own codec at
+// another bit rate, is refused: the import does not pair the two, and
+// appending them would double the book. Nothing lands.
+func TestABookSentAgainInItsCodecAtAnotherRateIsRefused(t *testing.T) {
+	ctx, svc, uc := managedUploadFixture(t)
+	lengths := []time.Duration{2 * time.Second, 3 * time.Second, 4 * time.Second}
+	titles := []string{"The Harbour", "The Storm", "The Return"}
+	send := func(bitrate int) (string, error) {
+		dir := t.TempDir()
+		var paths []string
+		for i, title := range titles {
+			paths = append(paths, bookMP3(t, dir, []string{"harbour", "storm", "return"}[i], title, lengths[i], bitrate))
+		}
+		id := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Ann Author/Unit Book", paths...)
+		_, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
+		return id, err
+	}
+	first, err := send(64000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := send(128000)
+	if KindOf(err) != KindConflict || !strings.Contains(err.Error(), "held by part") {
+		t.Fatalf("deciding the 128 kb/s parts = %v, want a conflict naming the part holding a place", err)
+	}
+	if _, p := decidedEntry(t, ctx, svc, again); anyLanded(p.Tracks) {
+		t.Errorf("tracks = %+v, want none landed", p.Tracks)
+	}
+	refs, err := svc.lib.ItemFiles(ctx, landedBook(t, ctx, svc, first).PID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var places []int
+	for _, r := range refs {
+		places = append(places, r.Position)
+	}
+	slices.Sort(places)
+	if !slices.Equal(places, []int{1, 2, 3}) {
+		t.Errorf("the book holds files at %v, want its three parts alone", places)
+	}
+}
+
+// bookMP3 is a book part as an MP3 at bitrate (bits per second), naming
+// only its chapter.
+func bookMP3(t *testing.T, dir, name, title string, length time.Duration, bitrate int) string {
+	t.Helper()
+	data, err := os.ReadFile(chapterPartOf(t, t.TempDir(), name, title, length))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, name+".mp3")
+	f, err := os.Create(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := waxflow.New().Transcode(context.Background(), container.BytesSource(data), "flac", f,
+		waxflow.TranscodeOptions{Format: "mp3", Bitrate: bitrate},
+		waxflow.WithTags([]container.Tag{{Key: "ARTIST", Value: "Ann Author"}, {Key: "TITLE", Value: title}})); err != nil {
+		t.Fatal(err)
+	}
+	return out
 }
 
 // A unit opened as music and decided as a book is titled as a book: its
@@ -795,30 +1205,6 @@ func landedBook(t *testing.T, ctx context.Context, svc *Library, id string) *mod
 		t.Fatal(err)
 	}
 	return it
-}
-
-// wantUploadedTags fails unless every staged file of the entry carries
-// what it was uploaded with: no album, album artist or track number.
-func wantUploadedTags(t *testing.T, ctx context.Context, svc *Library, id string) {
-	t.Helper()
-	_, p := decidedEntry(t, ctx, svc, id)
-	for _, doc := range p.Tracks {
-		if doc.PID != "" || doc.Imported {
-			t.Errorf("%s landed, want the unit staged", filepath.Base(doc.Path))
-		}
-		tags, _, err := parseFileTags(ctx, doc.Path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, k := range []string{"ALBUM", "ALBUMARTIST", "TRACKNUMBER"} {
-			if tags[k] != "" || doc.Tags[k] != "" {
-				t.Errorf("%s %s = %q (recorded %q), want it as uploaded, absent", filepath.Base(doc.Path), k, tags[k], doc.Tags[k])
-			}
-		}
-		if tags["ARTIST"] != "Ann Author" {
-			t.Errorf("%s ARTIST = %q, want it as uploaded", filepath.Base(doc.Path), tags["ARTIST"])
-		}
-	}
 }
 
 // A title typed for a book wins over the album its parts share.
@@ -880,13 +1266,7 @@ func TestABookAcrossDiscFoldersIsNumberedFolderByFolder(t *testing.T) {
 				t.Fatal(err)
 			}
 			wantPartsOfOneBook(t, ctx, svc, id, warnings)
-			_, p := decidedEntry(t, ctx, svc, id)
-			want := map[string]int{"first-01.flac": 1, "first-02.flac": 2, "later-01.flac": 3}
-			for _, doc := range p.Tracks {
-				if w := want[filepath.Base(doc.Path)]; doc.TrackNo != w || doc.Tags["TRACKNUMBER"] != strconv.Itoa(w) {
-					t.Errorf("%s = place %d (%s), want %d", filepath.Base(doc.Path), doc.TrackNo, doc.Tags["TRACKNUMBER"], w)
-				}
-			}
+			wantCatalogPlaces(t, ctx, svc, id, map[string]int{"Part first-01": 1, "Part first-02": 2, "Part later-01": 3})
 			if it := landedBook(t, ctx, svc, id); it.Title != "Disc Book" {
 				t.Errorf("book = %q, want %q", it.Title, "Disc Book")
 			}
@@ -926,13 +1306,8 @@ func TestABookInPartFoldersIsNumberedFolderByFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantPartsOfOneBook(t, ctx, svc, id, warnings)
-	_, p := decidedEntry(t, ctx, svc, id)
-	want := map[string]int{"p1-01.flac": 1, "p1-02.flac": 2, "p2-01.flac": 3, "p2-02.flac": 4, "p10-01.flac": 5}
-	for _, doc := range p.Tracks {
-		if w := want[filepath.Base(doc.Path)]; doc.TrackNo != w || doc.Tags["TRACKNUMBER"] != strconv.Itoa(w) {
-			t.Errorf("%s = place %d (%s), want %d", filepath.Base(doc.Path), doc.TrackNo, doc.Tags["TRACKNUMBER"], w)
-		}
-	}
+	wantCatalogPlaces(t, ctx, svc, id, map[string]int{"Section p1-01": 1, "Section p1-02": 2, "Section p2-01": 3,
+		"Section p2-02": 4, "Section p10-01": 5})
 	if it := landedBook(t, ctx, svc, id); it.Title != "Split Book" {
 		t.Errorf("book = %q, want %q", it.Title, "Split Book")
 	}
@@ -976,17 +1351,35 @@ func unitOrder(t *testing.T, ctx context.Context, svc *Library, id string) strin
 	return strings.Join(names, ",")
 }
 
-// wantPlaces fails unless a decided book's parts were numbered 1..n in
-// the given order of their names.
-func wantPlaces(t *testing.T, ctx context.Context, svc *Library, id string, order []string) {
+// wantPlaces fails unless a decided book holds its parts, titled prefix
+// and their names, at 1..n in the given order of their names.
+func wantPlaces(t *testing.T, ctx context.Context, svc *Library, id, prefix string, order []string) {
 	t.Helper()
-	_, p := decidedEntry(t, ctx, svc, id)
-	for _, doc := range p.Tracks {
-		base := filepath.Base(doc.Path)
-		name := strings.TrimSuffix(base, filepath.Ext(base))
-		if w := slices.Index(order, name) + 1; doc.TrackNo != w || doc.Tags["TRACKNUMBER"] != strconv.Itoa(w) {
-			t.Errorf("%s = place %d (%s), want %d", name, doc.TrackNo, doc.Tags["TRACKNUMBER"], w)
+	want := make(map[string]int, len(order))
+	for i, name := range order {
+		want[prefix+name] = i + 1
+	}
+	wantCatalogPlaces(t, ctx, svc, id, want)
+}
+
+// wantCatalogPlaces fails unless the book a decided entry landed on holds
+// each part, known by its title, at the given place.
+func wantCatalogPlaces(t *testing.T, ctx context.Context, svc *Library, id string, want map[string]int) {
+	t.Helper()
+	refs, err := svc.lib.ItemFiles(ctx, landedBook(t, ctx, svc, id).PID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]int{}
+	for _, r := range refs {
+		tags, _, err := parseFileTags(ctx, string(r.Path))
+		if err != nil {
+			t.Fatal(err)
 		}
+		got[tags["TITLE"]] = r.Position
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("places = %v, want %v", got, want)
 	}
 }
 
@@ -1065,7 +1458,7 @@ func TestABookInNestedPartAndDiscFoldersIsNumberedInOrder(t *testing.T) {
 				t.Fatal(err)
 			}
 			wantPartsOfOneBook(t, ctx, svc, id, warnings)
-			wantPlaces(t, ctx, svc, id, order)
+			wantPlaces(t, ctx, svc, id, "Piece ", order)
 		})
 	}
 }
@@ -1089,36 +1482,7 @@ func TestMusicDecidedAsABookKeepsItsFolderOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantPartsOfOneBook(t, ctx, svc, id, warnings)
-	wantPlaces(t, ctx, svc, id, order)
-}
-
-// A book refused before any part lands keeps the tags it was uploaded
-// with, so a later decision, under either medium, starts from them.
-func TestABookRefusedBeforeAnythingLandsKeepsItsUploadedTags(t *testing.T) {
-	ctx, svc, uc := managedUploadFixture(t)
-	dir := t.TempDir()
-	id := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Ann Author/Unit Book",
-		chapterPart(t, dir, "refused-1", "Chapter One"), chapterPart(t, dir, "refused-2", "Chapter Two"))
-	failingPlan(svc, 1)
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false); err == nil {
-		t.Fatal("the decision stood, want it stopped by the failing plan")
-	}
-	wantUploadedTags(t, ctx, svc, id)
-
-	svc.Ingest.planHook = nil
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "music", false); err != nil {
-		t.Fatal(err)
-	}
-	_, p := decidedEntry(t, ctx, svc, id)
-	for _, doc := range p.Tracks {
-		it, err := svc.lib.Get(ctx, model.PID(doc.PID))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if it.Kind != model.KindTrack || it.Album != "" {
-			t.Errorf("%s = %s on album %q, want a track carrying no book's album", filepath.Base(doc.Path), it.Kind, it.Album)
-		}
-	}
+	wantPlaces(t, ctx, svc, id, "Piece ", order)
 }
 
 // A book whose stamped parts began landing finishes as one book when
@@ -1128,14 +1492,14 @@ func TestAStampedBookRetriedAfterItsFirstPartFinishesOneBook(t *testing.T) {
 	dir := t.TempDir()
 	id := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Ann Author/Unit Book",
 		chapterPart(t, dir, "retried-1", "Chapter One"), chapterPart(t, dir, "retried-2", "Chapter Two"))
-	failingPlan(svc, 3)
+	landingFirstOnly(svc)
 	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false); err == nil {
-		t.Fatal("the first attempt stood, want it stopped by the failing plan")
+		t.Fatal("the first attempt stood, want it stopped by the failing move")
 	}
 	if _, p := decidedEntry(t, ctx, svc, id); p.Tracks[0].PID == "" || p.Tracks[1].PID != "" {
 		t.Fatalf("after the first attempt: pids %q / %q, want the first part landed alone", p.Tracks[0].PID, p.Tracks[1].PID)
 	}
-	svc.Ingest.planHook = nil
+	svc.Ingest.applyImportHook = nil
 	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
 	if err != nil {
 		t.Fatal(err)
@@ -1146,36 +1510,44 @@ func TestAStampedBookRetriedAfterItsFirstPartFinishesOneBook(t *testing.T) {
 	}
 }
 
-// A part the book's details cannot be written to refuses the decision
-// before anything lands, naming the file, and leaves the unit as it was
-// uploaded.
-func TestAPartThatCannotBeStampedRefusesTheBook(t *testing.T) {
+// fragmentedPart is a book part as a list download often arrives: AAC in
+// a fragmented MP4, whose tags cannot be rewritten.
+func fragmentedPart(t *testing.T, dir, name, title string) string {
+	t.Helper()
+	data, err := os.ReadFile(chapterPart(t, t.TempDir(), name, title))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, name+".m4a")
+	f, err := os.Create(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := waxflow.New().Transcode(context.Background(), container.BytesSource(data), "flac", f,
+		waxflow.TranscodeOptions{Format: "aac", Container: waxflow.ContainerFragmented},
+		waxflow.WithTags([]container.Tag{{Key: "ARTIST", Value: "Ann Author"}, {Key: "TITLE", Value: title}})); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// A part whose file will not take the book's details still lands in its
+// book at its place: the import files it there, whatever its tags say.
+func TestAPartWhoseFileWillNotTakeAWriteLandsInItsBook(t *testing.T) {
 	ctx, svc, uc := managedUploadFixture(t)
 	dir := t.TempDir()
 	id := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Ann Author/Unit Book",
-		chapterPart(t, dir, "locked-1", "Chapter One"), chapterPart(t, dir, "locked-2", "Chapter Two"))
-	_, p := decidedEntry(t, ctx, svc, id)
-	locked := filepath.Dir(p.Tracks[1].Path)
-	if err := os.Chmod(locked, 0o555); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
-	_, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
-	if KindOf(err) != KindConflict || !strings.Contains(err.Error(), filepath.Base(p.Tracks[1].Path)) {
-		t.Fatalf("decision = %v, want a conflict naming %s", err, filepath.Base(p.Tracks[1].Path))
-	}
-	if status, _ := decidedEntry(t, ctx, svc, id); status != reviewPending {
-		t.Errorf("entry = %s, want it still pending", status)
-	}
-	wantUploadedTags(t, ctx, svc, id)
-	if err := os.Chmod(locked, 0o755); err != nil {
-		t.Fatal(err)
-	}
+		chapterPart(t, dir, "frag-1", "Chapter One"), fragmentedPart(t, dir, "frag-2", "Chapter Two"))
 	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	wantPartsOfOneBook(t, ctx, svc, id, warnings)
+	if it := landedBook(t, ctx, svc, id); it.Title != "Unit Book" {
+		t.Errorf("book = %q, want %q", it.Title, "Unit Book")
+	}
+	wantCatalogPlaces(t, ctx, svc, id, map[string]int{"Chapter One": 1, "Chapter Two": 2})
 }
 
 // With no album and no folder, or a generic one, a book is titled by
@@ -1369,7 +1741,7 @@ func TestABooksPartsCreditingANarratorAreOneBook(t *testing.T) {
 				t.Fatal(err)
 			}
 			wantPartsOfOneBook(t, ctx, svc, ids[0], warnings)
-			wantPlaces(t, ctx, svc, ids[0], []string{"p1-01", "p1-02", "p2-01", "p2-02"})
+			wantPlaces(t, ctx, svc, ids[0], "Section ", []string{"p1-01", "p1-02", "p2-01", "p2-02"})
 			it := landedBook(t, ctx, svc, ids[0])
 			if it.Title != "The Book" || it.Artist != "Author" {
 				t.Errorf("book = %q by %q, want %q by %q", it.Title, it.Artist, "The Book", "Author")
@@ -1468,27 +1840,26 @@ func TestARetriedBookDecisionFinishesTheBookItStarted(t *testing.T) {
 	dir := t.TempDir()
 	id := pendingUnitOf(t, ctx, svc, uc, "audiobook",
 		bookPart(t, dir, "part-1", "Chapter One", "1"), bookPart(t, dir, "part-2", "Chapter Two", "2"))
-	// Both parts planned up front, the first landing on its plan, then
-	// the second's own plan fails.
-	failingPlan(svc, 3)
+	landingFirstOnly(svc)
 	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false); err == nil {
-		t.Fatal("the first attempt stood, want it stopped by the failing plan")
+		t.Fatal("the first attempt stood, want it stopped by the failing move")
 	}
+	svc.Ingest.applyImportHook = nil
 	_, p := decidedEntry(t, ctx, svc, id)
 	if p.Tracks[0].PID == "" || p.Tracks[1].PID != "" {
 		t.Fatalf("after the first attempt: pids %q / %q, want the first part landed alone", p.Tracks[0].PID, p.Tracks[1].PID)
 	}
-	var plans atomic.Int32
-	svc.Ingest.planHook = func(ctx context.Context, f waxbin.AcquiredFile, kind model.Kind, meta waxbin.AcquiredMeta) (*waxbin.AcquiredResult, error) {
-		plans.Add(1)
-		return svc.lib.ImportAcquired(ctx, f, kind, meta)
+	var planned []int
+	svc.Ingest.planUnitHook = func(ctx context.Context, files []waxbin.AcquiredFile, kind model.Kind, meta waxbin.AcquiredMeta) (*waxbin.AcquiredUnitResult, error) {
+		planned = append(planned, len(files))
+		return svc.lib.ImportAcquiredUnit(ctx, files, kind, meta)
 	}
 	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := plans.Load(); n != 1 {
-		t.Errorf("the retry planned %d files, want the one still staged alone", n)
+	if !slices.Equal(planned, []int{1}) {
+		t.Errorf("the retry planned %v files, want the one still staged alone", planned)
 	}
 	wantPartsOfOneBook(t, ctx, svc, id, warnings)
 }
@@ -1518,11 +1889,11 @@ func TestACompletionThatCouldNotCheckKeepsTheOpeningWarning(t *testing.T) {
 	if _, err := svc.Ingest.AppendUploadData(ctx, uc, up.ID, 0, bytes.NewReader(data)); err != nil {
 		t.Fatal(err)
 	}
-	svc.Ingest.planHook = func(ctx context.Context, f waxbin.AcquiredFile, kind model.Kind, meta waxbin.AcquiredMeta) (*waxbin.AcquiredResult, error) {
+	svc.Ingest.planUnitHook = func(ctx context.Context, files []waxbin.AcquiredFile, kind model.Kind, meta waxbin.AcquiredMeta) (*waxbin.AcquiredUnitResult, error) {
 		if meta.Copy {
 			return nil, errors.New("the catalog could not be read")
 		}
-		return svc.lib.ImportAcquired(ctx, f, kind, meta)
+		return svc.lib.ImportAcquiredUnit(ctx, files, kind, meta)
 	}
 	done, err := svc.Ingest.CompleteUpload(ctx, uc, up.ID)
 	if err != nil {

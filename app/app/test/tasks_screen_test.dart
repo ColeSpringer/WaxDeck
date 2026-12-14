@@ -1372,6 +1372,7 @@ void main() {
         'remove-root',
         'import',
         'set-kind',
+        'unfold',
         'something-new',
       ];
       final repo =
@@ -1676,6 +1677,38 @@ void main() {
     expect(
       tester.getTopLeft(scan).dy,
       lessThan(tester.getTopLeft(_job('jb-2')).dy),
+    );
+  });
+
+  testWidgets('an unfold says what it read again and what to rescan', (
+    tester,
+  ) async {
+    final started = DateTime.utc(2026, 9, 29, 10);
+    final repo =
+        FakeRepository(
+            sessionState: const SessionState(authenticated: true, user: _admin),
+          )
+          ..jobs = [
+            Job(
+              pid: 'jb-8',
+              kind: 'unfold',
+              state: 'done',
+              startedAt: started,
+              finishedAt: started.add(const Duration(minutes: 1)),
+              result: {'folds': 1, 'reread': 4, 'skipped': 2},
+            ),
+          ];
+    await _pump(tester, repo);
+
+    expect(
+      find.descendant(
+        of: _job('jb-8'),
+        matching: find.text(
+          'read again 4, not reached 2: rescan with Re-read unchanged '
+          'files to read those it can reach and mark gone ones missing',
+        ),
+      ),
+      findsOneWidget,
     );
   });
 

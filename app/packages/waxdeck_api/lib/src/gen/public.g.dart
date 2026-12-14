@@ -3,6 +3,7 @@
 export 'enums.g.dart'
     show
         DiscoveryList,
+        DuplicateReason,
         EntityCardKind,
         EntityRenameOutcome,
         FacetSort,

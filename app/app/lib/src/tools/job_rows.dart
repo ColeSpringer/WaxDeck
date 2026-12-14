@@ -149,6 +149,7 @@ String _jobLabel(AppLocalizations l10n, String kind) => switch (kind) {
   'restore' => l10n.toolsJobRestore,
   'remove-root' => l10n.toolsJobRemoveRoot,
   'set-kind' => l10n.toolsJobSetKind,
+  'unfold' => l10n.toolsJobUnfold,
   _ => kind,
 };
 
@@ -170,7 +171,8 @@ class JobRow extends ConsumerWidget {
     'purge-trash' ||
     'delete' ||
     'remove-root' ||
-    'import' => WaxIcons.library,
+    'import' ||
+    'unfold' => WaxIcons.library,
     'enrich' => WaxIcons.fingerprint,
     'analyze' => WaxIcons.waveform,
     'organize' || 'organize-undo' || 'restore' => WaxIcons.archive,
@@ -256,6 +258,13 @@ class JobRow extends ConsumerWidget {
           if (n('itemsArchived') case final v?) l10n.toolsCountArchived(v),
           if (n('trashRowsDropped') case final v? when v > 0)
             l10n.toolsCountTrashEntriesDropped(v),
+        ],
+        // What it could not read stays under the old entry until a forced
+        // rescan reads it.
+        'unfold' => <String>[
+          if (n('reread') case final v?) l10n.toolsCountReadAgain(v),
+          if (n('skipped') case final v? when v > 0)
+            l10n.toolsUnfoldNotReached(v),
         ],
         // Lists and a map rather than counts: the pids are what a client
         // follows to the items' new forms, and the line is their size.

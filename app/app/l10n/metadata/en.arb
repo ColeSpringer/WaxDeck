@@ -859,6 +859,24 @@
   "@metadataWriteBackHelp": {
     "description": "Info tip beside the write-tags switch."
   },
+  "metadataWriteBackKeyFailure": "{file} ({key}): {reason}",
+  "@metadataWriteBackKeyFailure": {
+    "description": "One tag a file would not take while it took the others, and why. All three come from the server and are not translated.",
+    "placeholders": {
+      "file": {
+        "type": "String",
+        "example": "Album/01 Track.mp3"
+      },
+      "key": {
+        "type": "String",
+        "example": "TCMP"
+      },
+      "reason": {
+        "type": "String",
+        "example": "not a custom tag in this file's format"
+      }
+    }
+  },
   "metadataWriteBackTitle": "Write tags to files",
   "@metadataWriteBackTitle": {
     "description": "Switch making a save rewrite the tags stored inside the audio files too."

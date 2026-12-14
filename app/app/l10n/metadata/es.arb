@@ -192,6 +192,7 @@
   "metadataWorkbenchSelectedCount": "{count, plural, =1{1 seleccionada} other{{count} seleccionadas}}",
   "metadataWriteBackFailure": "{file}: {reason}",
   "metadataWriteBackHelp": "Reescribe también las etiquetas incrustadas en los archivos; la letra guardada escribe además su archivo .lrc",
+  "metadataWriteBackKeyFailure": "{file} ({key}): {reason}",
   "metadataWriteBackTitle": "Escribir las etiquetas en los archivos",
   "metadataWriteBackWarning": "Se ha guardado, pero algunos archivos han conservado sus etiquetas antiguas."
 }

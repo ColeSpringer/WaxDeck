@@ -1609,6 +1609,35 @@ func TestMetadataCommitStopsAtTheFirstRefusal(t *testing.T) {
 	}
 }
 
+// TestMetadataCommitRefusesTheWholeTagBatch pins the tag sets' batch: a
+// key locked without force leaves every key uncommitted, the first row
+// carrying the refusal that names the locked key.
+func TestMetadataCommitRefusesTheWholeTagBatch(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	pid := h.items(t, "").Items[0].Pid
+	wantStatus(t, h.putJSON(t, "/api/v1/items/"+pid+"/locks",
+		map[string]any{"fields": []string{"tag.MOOD"}, "locked": true}), 200, "lock the tag")
+
+	result := metadataCommit(t, h, pid, map[string]any{
+		"tagSets": map[string]any{"AAA": []string{"first"}, "MOOD": []string{"calm"}},
+		"lock":    false,
+		"force":   false,
+	})
+	want := []string{"tagSet[AAA]=refused", "tagSet[MOOD]=skipped"}
+	if got := commitStatuses(result); !slices.Equal(got, want) {
+		t.Fatalf("parts = %v, want %v", got, want)
+	}
+	if r := result.Parts[0].Refusal; r == nil || r.Code != "field-locked" || !strings.Contains(r.Message, "MOOD") {
+		t.Fatalf("refusal = %+v, want field-locked naming MOOD", r)
+	}
+	for _, tg := range h.itemMeta(t, pid).CustomTags {
+		if tg.Key == "AAA" {
+			t.Fatalf("AAA = %v, want nothing of the refused batch stored", tg.Values)
+		}
+	}
+}
+
 // TestMetadataCommitRefusesAnEmptyDraft covers the body checks that
 // commit nothing at all, which are the ones that answer a status code
 // rather than a part.

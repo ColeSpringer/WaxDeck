@@ -20,8 +20,8 @@ type writeDrift struct {
 func (d writeDrift) any() bool { return d.unsynced || len(d.owed) > 0 }
 
 // itemWriteDrift reads an item's write drift from the diagnostics of the
-// files the sweep grades it by, leaving out what no file is owed
-// (owedToFiles).
+// files the sweep grades it by, leaving out what no file is owed: a
+// clean-up pass's values and owedToFiles.
 func (l *Ingest) itemWriteDrift(ctx context.Context, it *model.ItemView) (writeDrift, error) {
 	rows, err := l.lib.FileDiagnostics(ctx, model.DiagnosticFilter{ItemPID: it.PID})
 	if err != nil {
@@ -41,13 +41,13 @@ func (l *Ingest) itemWriteDrift(ctx context.Context, it *model.ItemView) (writeD
 		case model.DiagTagWriteUnsynced, model.DiagTagWriteLost:
 			d.unsynced = true
 		case model.DiagTagWriteOwed:
-			if !slices.Contains(owed, r.TagKey) {
+			if r.Source != model.SourceNormalize && !slices.Contains(owed, r.TagKey) {
 				owed = append(owed, r.TagKey)
 			}
 		}
 	}
-	d.owed, err = l.Health.owedToFiles(ctx, it, owed)
-	return d, err
+	d.owed = owedToFiles(it, owed)
+	return d, nil
 }
 
 // fixWriteDrift writes an item's lagging values into its files, counting
@@ -208,6 +208,9 @@ func (l *Ingest) payWriteDrift(ctx context.Context, it *model.ItemView, drift wr
 		if err != nil {
 			return err
 		}
+		// One write per attribution, each file rewritten once for its keys.
+		var order []model.Attribution
+		edits := map[model.Attribution][]model.TagEdit{}
 		for _, key := range tags {
 			var vals []string
 			for _, t := range held {
@@ -216,7 +219,13 @@ func (l *Ingest) payWriteDrift(ctx context.Context, it *model.ItemView, drift wr
 				}
 			}
 			a := attributionOf(model.TagLockField(key))
-			_, err := l.lib.SetItemTags(ctx, it.PID, []model.TagEdit{{Key: key, Values: vals}}, waxbin.TagEditOptions{
+			if _, ok := edits[a]; !ok {
+				order = append(order, a)
+			}
+			edits[a] = append(edits[a], model.TagEdit{Key: key, Values: vals})
+		}
+		for _, a := range order {
+			_, err := l.lib.SetItemTags(ctx, it.PID, edits[a], waxbin.TagEditOptions{
 				WriteBack: true, Force: true, Lock: model.LockUnchanged, Source: a.Source, Provider: a.Provider,
 			})
 			errs = append(errs, err)

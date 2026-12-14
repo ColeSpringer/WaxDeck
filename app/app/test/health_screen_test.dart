@@ -644,6 +644,34 @@ void main() {
     );
   });
 
+  testWidgets('a duplicate group says why it was paired and what each side '
+      'holds', (tester) async {
+    final repo = _repo();
+    repo.duplicateGroups = const [
+      DuplicateGroup(
+        entityType: 'album',
+        reason: DuplicateReason.sameAlbumName,
+        survivor: DuplicateEntity(pid: 'al-1', name: 'Blue', trackCount: 10),
+        losers: [DuplicateEntity(pid: 'al-2', name: 'Blue', trackCount: 1)],
+      ),
+    ];
+    await _pump(tester, appContainer(repo: repo));
+    final row = find.bySemanticsIdentifier(SemanticsIds.duplicateGroup('al-1'));
+    await tester.ensureVisible(row);
+    await tester.pumpAndSettle();
+    for (final text in [
+      'Blue (10 tracks)',
+      'Blue (1 track)',
+      'Same title and album artist',
+    ]) {
+      expect(
+        find.descendant(of: row, matching: find.text(text)),
+        findsOneWidget,
+        reason: text,
+      );
+    }
+  });
+
   testWidgets('merging duplicates confirms and calls the repository', (
     tester,
   ) async {
@@ -651,8 +679,15 @@ void main() {
     repo.duplicateGroups = const [
       DuplicateGroup(
         entityType: 'artist',
-        survivor: DuplicateEntity(pid: 'ar-1', name: 'The Cardinal Waves'),
-        losers: [DuplicateEntity(pid: 'ar-2', name: 'Cardinal Waves')],
+        reason: DuplicateReason.sameCollationKey,
+        survivor: DuplicateEntity(
+          pid: 'ar-1',
+          name: 'The Cardinal Waves',
+          trackCount: 12,
+        ),
+        losers: [
+          DuplicateEntity(pid: 'ar-2', name: 'Cardinal Waves', trackCount: 1),
+        ],
       ),
     ];
     await _pump(tester, appContainer(repo: repo));
@@ -813,8 +848,15 @@ void main() {
       ..duplicateGroups = const [
         DuplicateGroup(
           entityType: 'artist',
-          survivor: DuplicateEntity(pid: 'ar-1', name: 'The Cardinal Waves'),
-          losers: [DuplicateEntity(pid: 'ar-2', name: 'Cardinal Waves')],
+          reason: DuplicateReason.sameCollationKey,
+          survivor: DuplicateEntity(
+            pid: 'ar-1',
+            name: 'The Cardinal Waves',
+            trackCount: 12,
+          ),
+          losers: [
+            DuplicateEntity(pid: 'ar-2', name: 'Cardinal Waves', trackCount: 1),
+          ],
         ),
       ];
     final container = appContainer(repo: repo);

@@ -481,6 +481,18 @@ class _DuplicatesSection extends ConsumerWidget {
 
   final void Function(DuplicateGroup) onMerge;
 
+  static String _member(AppLocalizations l10n, DuplicateEntity member) =>
+      l10n.healthDuplicateMember(member.name, member.trackCount);
+
+  static String _reason(AppLocalizations l10n, DuplicateReason reason) =>
+      switch (reason) {
+        DuplicateReason.sharedMbid => l10n.healthDuplicateReasonSharedMbid,
+        DuplicateReason.sameCollationKey =>
+          l10n.healthDuplicateReasonSameCollationKey,
+        DuplicateReason.sameAlbumName =>
+          l10n.healthDuplicateReasonSameAlbumName,
+      };
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final duplicates = ref.watch(duplicatesProvider);
@@ -501,21 +513,23 @@ class _DuplicatesSection extends ConsumerWidget {
             rowSemanticsId: SemanticsIds.duplicateGroup,
             rowDetailSemanticsId: SemanticsIds.duplicateDetail,
             columns: <WaxColumn<DuplicateGroup>>[
+              // Each side with its tracks, for choosing which survives.
               WaxColumn<DuplicateGroup>(
                 label: l10n.healthColumnSurvivor,
                 priority: WaxColumnPriority.primary,
-                text: (group) => group.survivor.name,
+                text: (group) => _member(l10n, group.survivor),
                 cell: (context, group) => Text(
-                  group.survivor.name,
+                  _member(l10n, group.survivor),
                   style: WaxType.titleItem.copyWith(color: colors.textPrimary),
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
               WaxColumn<DuplicateGroup>(
                 label: l10n.healthColumnAbsorbs,
-                text: (group) => group.losers.map((l) => l.name).join(', '),
+                text: (group) =>
+                    group.losers.map((l) => _member(l10n, l)).join(', '),
                 cell: (context, group) => Text(
-                  group.losers.map((l) => l.name).join(', '),
+                  group.losers.map((l) => _member(l10n, l)).join(', '),
                   style: WaxType.bodySmall.copyWith(
                     color: colors.textSecondary,
                   ),
@@ -532,9 +546,9 @@ class _DuplicatesSection extends ConsumerWidget {
               WaxColumn<DuplicateGroup>(
                 label: l10n.healthColumnWhy,
                 priority: WaxColumnPriority.detail,
-                text: (group) => group.detail ?? l10n.healthNamesMatch,
+                text: (group) => _reason(l10n, group.reason),
                 cell: (context, group) => Text(
-                  group.detail ?? l10n.healthNamesMatch,
+                  _reason(l10n, group.reason),
                   style: WaxType.caption.copyWith(color: colors.textTertiary),
                   overflow: TextOverflow.ellipsis,
                 ),

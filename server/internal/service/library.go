@@ -207,8 +207,9 @@ type Config struct {
 	// covers for an approved match; nil when matching is off, and an
 	// approval then fetches no cover.
 	ReleaseCovers ReleaseCovers
-	// FpcalcPath locates the fingerprint binary; empty looks it up on
-	// PATH, and a missing binary just disables fingerprint evidence.
+	// FpcalcPath locates the fingerprint binary, WaxDeck's and the
+	// catalog's; empty looks it up on PATH, and a missing binary just
+	// disables fingerprint evidence.
 	FpcalcPath string
 	// WorkerLocalPaths adds library-relative source paths to similarity
 	// work items, for same-host workers that mount the library read-only
@@ -351,6 +352,7 @@ func Open(ctx context.Context, cfg Config, store *wdb.DB, group *supervise.Group
 		SourceProviders:        cfg.SourceProviders,
 		EnrichmentProviders:    sources.injected(),
 		EnrichmentProviderList: sources.providerList,
+		FpcalcPath:             cfg.FpcalcPath,
 	}
 	if cfg.SecretCipher != nil {
 		opts.SecretCipher = cfg.SecretCipher
@@ -664,7 +666,9 @@ func (l *Library) startScan(ctx context.Context, userID string, force bool) (Job
 			return Job{}, err
 		}
 	}
-	pid, err := l.Jobs.startScan(l.procCtx, wdb.JobOrigin{UserID: userID}, false, waxbin.ScanRequest{Force: force})
+	// A forced scan also resolves names again, so a file an unfold could
+	// not read files under the names it states.
+	pid, err := l.Jobs.startScan(l.procCtx, wdb.JobOrigin{UserID: userID}, false, waxbin.ScanRequest{Force: force, ReResolve: force})
 	if err != nil {
 		return Job{}, classify(err)
 	}

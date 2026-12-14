@@ -114,10 +114,14 @@ abstract interface class MetadataApi {
   /// so end-to-end atomicity is unattainable, and catalog-only atomicity would
   /// need a combined-edit facade upstream. Parts run until one is refused; that
   /// part reports `refused` with its `Error`, every later part reports
-  /// `skipped`, and the parts before it stay committed. That is exactly what
-  /// the sequential save produces, which is the point: the two paths are
-  /// interchangeable, and a client keeps the sequential one as its fallback for
-  /// an older server.
+  /// `skipped`, and the parts before it stay committed. The custom tags apply
+  /// as atomic batches: the tag sets, the tag removals and the release status
+  /// each write together, and neighbours among them that write under the same
+  /// `lock` and `force` share one batch. A refusal in a batch leaves all of it
+  /// uncommitted: its first part carries the refusal and the rest read
+  /// `skipped`, and the message names the key that refused. Otherwise a refusal
+  /// leaves what the sequential save leaves, which a client keeps as its
+  /// fallback for an older server.
   ///
   /// So a refusal is a `200` carrying a refused part, not a `4xx`: the
   /// write-back failures the committed parts accumulated are what the editor's

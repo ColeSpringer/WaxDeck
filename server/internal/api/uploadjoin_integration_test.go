@@ -270,8 +270,8 @@ func TestABookPartJoinsAForeignBookGrantsNothing(t *testing.T) {
 	}
 }
 
-// What an upload creates is still its uploader's to edit, and so is
-// what a half-landed unit landed, after the rest is discarded.
+// What an upload creates is still its uploader's to edit. Two files of
+// one unit that would take one place land neither, so they grant nothing.
 func TestAFirstUploadStillGrantsTheUploader(t *testing.T) {
 	t.Parallel()
 	h, bob := joinHarness(t)
@@ -284,8 +284,6 @@ func TestAFirstUploadStillGrantsTheUploader(t *testing.T) {
 		t.Fatal("the uploader may not edit the item their upload created")
 	}
 
-	// Two files of one unit that take the same place: the first lands,
-	// the second is refused, and discarding the rest keeps the first.
 	twins, err := fixtures.Generate(t.TempDir(),
 		batchTrackSpec("twin-a", "Twin Track", "Twin Peaks Demo", "Beacon Row", "1", 3),
 		batchTrackSpec("twin-b", "Twin Track", "Twin Peaks Demo", "Beacon Row", "1", 5))
@@ -293,20 +291,23 @@ func TestAFirstUploadStillGrantsTheUploader(t *testing.T) {
 		t.Fatal(err)
 	}
 	batch := createBatch(t, h, bob, "album", "music")
+	var ups []Upload
 	for _, p := range twins {
-		uploadBatchMember(t, h, bob, p, "music", batch.Id, "")
+		ups = append(ups, uploadBatchMember(t, h, bob, p, "music", batch.Id, ""))
 	}
 	entryID := finalizeBatch(t, h, bob, batch.Id).ReviewEntryIds[0]
 	drainMatches(t, h)
-	wantStatus(t, postJSONAs(t, h, bob, "/api/v1/review/queue/"+entryID+"/decide",
-		map[string]any{"action": "as-is"}), 409, "a decide whose second file's place the first took")
-	landed := h.itemTitled(t, h.token, "Twin Track").Pid
-	if !mayCurateAs(t, h, bob, landed) {
-		t.Fatal("the landed half is not its uploader's")
+	resp := postJSONAs(t, h, bob, "/api/v1/review/queue/"+entryID+"/decide", map[string]any{"action": "as-is"})
+	if resp.StatusCode != 409 {
+		t.Fatalf("decide of two files for one place = %d, want 409", resp.StatusCode)
 	}
-	decideAs(t, h, bob, entryID, map[string]any{"action": "discard"})
-	if !mayCurateAs(t, h, bob, landed) {
-		t.Fatal("discarding the rest took the landed half from its uploader")
+	if msg := decode[Error](t, resp).Message; !strings.Contains(msg, "twin-a.mp3") || !strings.Contains(msg, "twin-b.mp3") {
+		t.Fatalf("conflict message = %q, want both files named", msg)
+	}
+	for _, up := range ups {
+		if u := decode[Upload](t, get(t, h.ts, "/api/v1/uploads/"+up.Id, bob)); u.State != "staged" {
+			t.Fatalf("%s state = %q, want staged: nothing lands", up.FileName, u.State)
+		}
 	}
 }
 

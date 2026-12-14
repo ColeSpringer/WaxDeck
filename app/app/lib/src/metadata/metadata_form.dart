@@ -1876,11 +1876,19 @@ class MetadataSaveBar extends StatelessWidget {
                     itemCount: writeBackFailures.length,
                     itemBuilder: (context, index) {
                       final failure = writeBackFailures[index];
+                      final file = failure.path ?? failure.filePid;
                       return Text(
-                        l10n.metadataWriteBackFailure(
-                          failure.path ?? failure.filePid,
-                          failure.reason,
-                        ),
+                        switch (failure.key) {
+                          final key? => l10n.metadataWriteBackKeyFailure(
+                            file,
+                            key,
+                            failure.reason,
+                          ),
+                          null => l10n.metadataWriteBackFailure(
+                            file,
+                            failure.reason,
+                          ),
+                        },
                         style: WaxType.monoData.copyWith(
                           color: colors.textSecondary,
                         ),

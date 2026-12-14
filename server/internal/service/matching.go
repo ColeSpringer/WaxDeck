@@ -110,16 +110,6 @@ type reviewTrackDoc struct {
 // where it would have gone. No decision on the entry edits it.
 func (d reviewTrackDoc) heldBefore() bool { return d.Joined || d.Held }
 
-// importMeta is what importing the file claims about it: a download's
-// origin, which the catalog records only on an item the file makes (a
-// copy joining a held item takes none), and nothing for an upload.
-func (d reviewTrackDoc) importMeta() waxbin.AcquiredMeta {
-	return waxbin.AcquiredMeta{
-		SourceType: d.SourceType, SourceURL: d.SourceURL,
-		Copy: false, DupPolicy: model.DupAllow,
-	}
-}
-
 // reviewPairingDoc is one stored file-to-release-track pairing.
 type reviewPairingDoc struct {
 	TrackIndex    int     `json:"trackIndex"`
@@ -675,7 +665,7 @@ func (l *Ingest) importDeclinedEntry(ctx context.Context, entryID string) {
 		return
 	}
 
-	warnings, err := l.importEntryFiles(ctx, &entry, &payload)
+	warnings, err := l.importEntryFiles(ctx, nil, &entry, &payload)
 	for _, w := range warnings {
 		l.log.Info("importing a declined submission", "entry", entryID, "warning", w)
 	}
@@ -1831,7 +1821,7 @@ func (l *Ingest) applyEntry(ctx context.Context, entry *wdb.ReviewEntry, payload
 	// landed as, as a finished apply does, so a retry sees what is there.
 	stop := func(err error) ([]string, error) { return warnings, err }
 	if entry.Kind == reviewKindImport {
-		w, err := l.importEntryFiles(ctx, entry, payload)
+		w, err := l.importEntryFiles(ctx, decider, entry, payload)
 		warnings = append(warnings, w...)
 		if err != nil {
 			return warnings, err

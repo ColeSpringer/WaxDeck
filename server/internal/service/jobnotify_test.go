@@ -346,3 +346,14 @@ func TestAKindChangeNoticeSaysWhatChanged(t *testing.T) {
 		t.Fatalf("body = %q, want %q", got, want)
 	}
 }
+
+// An unfold's notice counts what it read again and, when it could not
+// read some files, points at the forced rescan that files them.
+func TestAnUnfoldNoticeSaysWhatToRescan(t *testing.T) {
+	t.Parallel()
+	j := Job{Kind: "unfold", Unfold: &UnfoldTallyDTO{Folds: 1, Reread: 4, Skipped: 2}}
+	want := "Unfold: 4 read again, 2 not reached; rescan with Re-read unchanged files to read those it can reach and mark gone ones missing"
+	if got := jobBody(j); got != want {
+		t.Fatalf("body = %q, want %q", got, want)
+	}
+}
