@@ -194,7 +194,7 @@ abstract final class SemanticsIds {
 
   // books: Audiobooks: the hub with its tiles and cover plays, the author and genre pages, the book screen, its chapters, and its per-book settings.
   static String book(Object pid) => 'book-$pid';
-  static const String bookAuthorLink = 'book-author-link';
+  static String bookAuthorLink(Object pid) => 'book-author-link-$pid';
   static String bookAuthorScreen(Object key) => 'book-author-screen-$key';
   static const String bookChapterEditor = 'book-chapter-editor';
   static const String bookChapterEditorAdd = 'book-chapter-editor-add';
@@ -216,6 +216,8 @@ abstract final class SemanticsIds {
   static const String bookMerge = 'book-merge';
   static const String bookMergeConfirm = 'book-merge-confirm';
   static const String bookMergeKeep = 'book-merge-keep';
+  static String bookNarratorLink(Object pid) => 'book-narrator-link-$pid';
+  static String bookNarratorScreen(Object key) => 'book-narrator-screen-$key';
   static const String bookOverflow = 'book-overflow';
   static const String bookPin = 'book-pin';
   static String bookPlay(Object pid) => 'book-play-$pid';
@@ -722,6 +724,8 @@ abstract final class SemanticsIds {
   static const String playlistCreateShared = 'playlist-create-shared';
   static const String playlistDelete = 'playlist-delete';
   static const String playlistDeleteConfirm = 'playlist-delete-confirm';
+  static const String playlistDescriptionField = 'playlist-description-field';
+  static const String playlistEditDetails = 'playlist-edit-details';
   static const String playlistEditRule = 'playlist-edit-rule';
   static String playlistEntry(Object index) => 'playlist-entry-$index';
   static String playlistEntryDrag(Object index) => 'playlist-entry-drag-$index';
@@ -755,7 +759,6 @@ abstract final class SemanticsIds {
   static const String playlistNameField = 'playlist-name-field';
   static const String playlistOverflow = 'playlist-overflow';
   static const String playlistPin = 'playlist-pin';
-  static const String playlistRename = 'playlist-rename';
   static const String playlistResetCover = 'playlist-reset-cover';
   static const String playlistRuleSummary = 'playlist-rule-summary';
   static const String playlistSetCover = 'playlist-set-cover';

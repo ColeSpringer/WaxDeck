@@ -149,7 +149,10 @@ func (l *Playlists) ImportPlaylistNSP(ctx context.Context, uc *UserCtx, doc []by
 	if err := checkPlaylistName(name); err != nil {
 		return Playlist{}, err
 	}
-	var q query.Query
+	var (
+		q    query.Query
+		desc string
+	)
 	if partial {
 		// Still refuses a malformed document, a broken file rather than
 		// an unmappable one, and one where nothing survives, since a rule
@@ -159,7 +162,7 @@ func (l *Playlists) ImportPlaylistNSP(ctx context.Context, uc *UserCtx, doc []by
 		if perr != nil {
 			return Playlist{}, nspRefused(perr, KindInvalid)
 		}
-		q = res.Rule
+		q, desc = res.Rule, res.Description
 	} else {
 		// Every offender named rather than the first the strict walk
 		// stops at, as invalid-request: what was sent has to change.
@@ -170,13 +173,13 @@ func (l *Playlists) ImportPlaylistNSP(ctx context.Context, uc *UserCtx, doc []by
 		if err != nil {
 			return Playlist{}, nspRefused(err, KindInvalid)
 		}
-		q = im.Rule
+		q, desc = im.Rule, im.Description
 	}
 	vis := model.VisibilityPrivate
 	if meta.Public {
 		vis = model.VisibilityShared
 	}
-	return l.createSmartFromQuery(ctx, uc, name, vis, q)
+	return l.createSmartFromQuery(ctx, uc, name, desc, vis, q)
 }
 
 // NSPGap is one part of a rule or a document with no faithful
@@ -605,9 +608,12 @@ func (l *Playlists) ExportPlaylistNSP(ctx context.Context, uc *UserCtx, apiPlayl
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return nil, &Error{Kind: KindInternal, Err: err}
 	}
-	// The playlist's own name and visibility, which the rule does not
-	// carry and WaxBin deliberately does not invent.
+	// The playlist's own name, description and visibility, which the rule
+	// does not carry and WaxBin deliberately does not invent.
 	out["name"] = pl.Name
+	if pl.Description != "" {
+		out["comment"] = pl.Description
+	}
 	if pl.Visibility == model.VisibilityShared {
 		out["public"] = true
 	}

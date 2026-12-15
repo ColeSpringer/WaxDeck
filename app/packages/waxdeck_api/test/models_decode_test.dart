@@ -320,6 +320,21 @@ void main() {
         'query': 'pony',
         'artists': <Object?>[],
         'authors': <Object?>[],
+        'narrators': [
+          {
+            'pid': 'ar-01JZX5N8QW3F4V9T2B7KDREADER',
+            'kind': 'narrator',
+            'title': 'Pony Reader',
+          },
+        ],
+        'series': [
+          {
+            'pid': 'sr-01JZX5N8QW3F4V9T2B7KDSERIES',
+            'kind': 'series',
+            'title': 'Pony Tales',
+            'subtitle': 'B. Baggins',
+          },
+        ],
         'albums': <Object?>[],
         'tracks': [
           {
@@ -330,12 +345,33 @@ void main() {
           },
         ],
         'books': <Object?>[],
+        'podcasts': [
+          {
+            'pid': 'pc-01JZX5N8QW3F4V9T2B7KDSHOW01',
+            'kind': 'podcast',
+            'title': 'The Prancing Pony Hour',
+            'exact': true,
+          },
+        ],
         'episodes': <Object?>[],
         'truncated': true,
       }, _noBase);
       expect(results.query, 'pony');
       expect(results.tracks.single.subtitle, 'The Bree Trio');
       expect(results.artists, isEmpty);
+      expect(
+        (results.narrators.single.kind, results.narrators.single.pid),
+        ('narrator', 'ar-01JZX5N8QW3F4V9T2B7KDREADER'),
+      );
+      expect(
+        (results.series.single.kind, results.series.single.pid),
+        ('series', 'sr-01JZX5N8QW3F4V9T2B7KDSERIES'),
+      );
+      expect(
+        (results.podcasts.single.kind, results.podcasts.single.pid),
+        ('podcast', 'pc-01JZX5N8QW3F4V9T2B7KDSHOW01'),
+      );
+      expect(results.podcasts.single.exact, isTrue);
       expect(results.truncated, isTrue);
     });
   });
@@ -574,9 +610,16 @@ void main() {
       final book = decodeBookDetail({
         'pid': 'bk-01JZX5N8QW3F4V9T2B7KDBOOK01',
         'title': 'There And Back Again',
-        'authors': ['B. Baggins'],
+        'authors': ['B. Baggins', 'S. Gamgee'],
         'authorPid': 'ar-01JZX5N8QW3F4V9T2B7KDAUTHOR',
+        'authorCredits': [
+          {'pid': 'ar-01JZX5N8QW3F4V9T2B7KDAUTHOR', 'name': 'B. Baggins'},
+          {'pid': 'ar-01JZX5N8QW3F4V9T2B7KDCOAUTH', 'name': 'S. Gamgee'},
+        ],
         'narrators': ['Frodo'],
+        'narratorCredits': [
+          {'pid': 'ar-01JZX5N8QW3F4V9T2B7KDNARRAT', 'name': 'Frodo'},
+        ],
         'durationMs': 120000,
         'artUrl': '/media/art?pid=bk-x',
         'chapters': [
@@ -594,6 +637,17 @@ void main() {
       expect(book.parts[1].startMs, 60000);
       expect(book.settings?.speed, 1.25);
       expect(book.authorPid, 'ar-01JZX5N8QW3F4V9T2B7KDAUTHOR');
+      expect(
+        [for (final c in book.authorCredits) (c.pid, c.name)],
+        [
+          ('ar-01JZX5N8QW3F4V9T2B7KDAUTHOR', 'B. Baggins'),
+          ('ar-01JZX5N8QW3F4V9T2B7KDCOAUTH', 'S. Gamgee'),
+        ],
+      );
+      expect(
+        [for (final c in book.narratorCredits) (c.pid, c.name)],
+        [('ar-01JZX5N8QW3F4V9T2B7KDNARRAT', 'Frodo')],
+      );
     });
 
     test('sync payloads carry shows and the new event kinds', () {

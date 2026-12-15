@@ -2,11 +2,13 @@ package service
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/colespringer/waxbin"
 	"github.com/colespringer/waxbin/model"
+	"github.com/colespringer/waxlabel/tag"
 
 	"github.com/colespringer/waxdeck/fixtures"
 )
@@ -201,5 +203,170 @@ func TestAnItemDetailCarriesItsTotals(t *testing.T) {
 		if got != want[it.Title] {
 			t.Errorf("%q = %+v, want %+v", it.Title, got, want[it.Title])
 		}
+	}
+}
+
+// A track's title and album sort spellings and a book's title sort spelling
+// are editable fields: read back from the item, written to its file, locked
+// like the others, and the item files under the spelling at once.
+func TestTheEditorEditsTitleAndAlbumSortSpellings(t *testing.T) {
+	t.Parallel()
+	ctx, svc, admin, music, books := spellingLibraryWithBooks(t)
+	if _, err := fixtures.Generate(music,
+		spellingTrack("quiet", 1*time.Second, map[string]string{
+			"TITLE": "Quiet Hours", "TITLESORT": "Abacus", "ARTIST": "Zed", "ALBUM": "Savanna", "ALBUMSORT": "Africa"}),
+		spellingTrack("zebra", 2*time.Second, map[string]string{"TITLE": "Zebra", "ARTIST": "Zed", "ALBUM": "Savanna"}),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixtures.Generate(books, spellingTrack("tome", 3*time.Second, map[string]string{
+		"TITLE": "The Long Tome", "ARTIST": "Ann Author", "ALBUMARTIST": "Ann Author",
+		"ALBUM": "The Long Tome", "TRACKNUMBER": "1"})); err != nil {
+		t.Fatal(err)
+	}
+	spellingScan(t, ctx, svc)
+	byTitle := map[string]ItemSummary{}
+	for _, it := range spellingWalk(t, ctx, svc, admin, 50) {
+		byTitle[it.Title] = it
+	}
+	md, err := svc.Editor.ItemMetadataFor(ctx, admin, byTitle["Quiet Hours"].PID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if md.Fields["title_sort"] != "Abacus" || md.Fields["album_sort"] != "Africa" {
+		t.Fatalf("track fields = %v, want the file's spellings", md.Fields)
+	}
+
+	edit := func(pid string, fields map[string]string) {
+		t.Helper()
+		out, err := svc.Editor.EditItemMetadata(ctx, admin, pid, fields, MetadataEditParams{WriteBack: true, Lock: true})
+		if err != nil || len(out.Failures) != 0 {
+			t.Fatalf("edit %v = %+v, %v", fields, out, err)
+		}
+	}
+	edit(byTitle["Zebra"].PID, map[string]string{"title_sort": "Aardvark", "album_sort": "Acacia"})
+	edit(byTitle["The Long Tome"].PID, map[string]string{"title_sort": "Zzz Tome"})
+
+	md, err = svc.Editor.ItemMetadataFor(ctx, admin, byTitle["Zebra"].PID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if md.Fields["title_sort"] != "Aardvark" || md.Fields["album_sort"] != "Acacia" {
+		t.Errorf("edited track fields = %v, want the edit's spellings", md.Fields)
+	}
+	for _, f := range []string{"title_sort", "album_sort"} {
+		if !slices.Contains(md.LockedFields, f) {
+			t.Errorf("locked fields = %v, want %s held", md.LockedFields, f)
+		}
+	}
+	d, err := svc.Reads.Item(ctx, admin, byTitle["Zebra"].PID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.SortKey != "aardvark" {
+		t.Errorf("edited track's key = %q, want its spelling's", d.SortKey)
+	}
+	book, err := svc.Editor.ItemMetadataFor(ctx, admin, byTitle["The Long Tome"].PID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if book.Fields["title_sort"] != "Zzz Tome" {
+		t.Errorf("book fields = %v, want its title spelling", book.Fields)
+	}
+	if _, bad := svc.Editor.EditItemMetadata(ctx, admin, byTitle["The Long Tome"].PID,
+		map[string]string{"album_sort": "x"}, MetadataEditParams{}); bad == nil {
+		t.Error("a book took an album spelling, want a refusal")
+	}
+
+	// A scan of the rewritten file keeps what the edit wrote.
+	spellingScan(t, ctx, svc)
+	book, err = svc.Editor.ItemMetadataFor(ctx, admin, byTitle["The Long Tome"].PID)
+	if err != nil || book.Fields["title_sort"] != "Zzz Tome" {
+		t.Errorf("book fields after a rescan = %v (%v), want its title spelling kept", book.Fields, err)
+	}
+	got, err := svc.lib.Get(ctx, bareOf(t, byTitle["Zebra"].PID))
+	if err != nil || got.TitleSort != "Aardvark" || got.AlbumSort != "Acacia" {
+		t.Errorf("catalog item after a rescan = %q/%q (%v), want the edit's", got.TitleSort, got.AlbumSort, err)
+	}
+}
+
+// An artist's sort spelling reaches the compatibility facts whichever tag
+// states it: ALBUMARTISTSORT, or the ARTISTSORT of a track whose artist is
+// its album artist (all that many files carry, and all that an artist's
+// own sort edit writes); a joint credit's spelling is not the album
+// artist's, and none is sent where no file states one.
+func TestAnArtistsSortSpellingReachesTheFacts(t *testing.T) {
+	t.Parallel()
+	ctx, svc, admin := spellingLibrary(t,
+		spellingTrack("album-artist", 1*time.Second, map[string]string{
+			"TITLE": "One", "ARTIST": "Alpha", "ALBUMARTIST": "Alpha", "ALBUMARTISTSORT": "Alpha, The", "ALBUM": "A"}),
+		spellingTrack("artist-only", 2*time.Second, map[string]string{
+			"TITLE": "Two", "ARTIST": "Beta", "ALBUMARTIST": "Beta", "ARTISTSORT": "Beta, The", "ALBUM": "B"}),
+		spellingTrack("edited", 3*time.Second, map[string]string{
+			"TITLE": "Three", "ARTIST": "Gamma", "ALBUMARTIST": "Gamma", "ALBUM": "C"}),
+		spellingTrack("featured", 4*time.Second, map[string]string{
+			"TITLE": "Four", "ARTIST": "Delta feat. Eps", "ALBUMARTIST": "Delta", "ARTISTSORT": "Delta feat. Eps, The", "ALBUM": "D"}),
+		spellingTrack("plain", 5*time.Second, map[string]string{
+			"TITLE": "Five", "ARTIST": "Zeta", "ALBUMARTIST": "Zeta", "ALBUM": "E"}),
+	)
+	sorts := func() map[string]string {
+		t.Helper()
+		rows, err := svc.Reads.TrackFacts(ctx, admin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for _, r := range rows {
+			out[r.AlbumArtist] = r.AlbumArtistSort
+		}
+		return out
+	}
+	facts, err := svc.Reads.TrackFacts(ctx, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gamma string
+	for _, r := range facts {
+		if r.AlbumArtist == "Gamma" {
+			gamma = r.AlbumArtistPID
+		}
+	}
+	if _, err := svc.Editor.EditEntity(ctx, "artist", gamma, map[string]string{"sort": "Gamma, The"}, MetadataEditParams{WriteBack: true}); err != nil {
+		t.Fatal(err)
+	}
+	spellingScan(t, ctx, svc)
+	want := map[string]string{"Alpha": "Alpha, The", "Beta": "Beta, The", "Gamma": "Gamma, The", "Delta": "", "Zeta": ""}
+	got := sorts()
+	for name, w := range want {
+		if got[name] != w {
+			t.Errorf("%s sort = %q, want %q", name, got[name], w)
+		}
+	}
+}
+
+// A title or album sort spelling edited in the catalog alone is owed to
+// the file, and the write-drift fix pays both.
+func TestAWriteDriftFixPaysOwedSortSpellings(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc, path, pid := managedTrackFixture(t)
+	if _, err := svc.Editor.EditItemMetadata(ctx, uc, pid,
+		map[string]string{"title_sort": "Aardvark", "album_sort": "Acacia"}, MetadataEditParams{Lock: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := writeUnsyncedIssues(t, ctx, svc, uc); len(got) != 1 || got[0] != pid {
+		t.Fatalf("listed = %v, want the edited track", got)
+	}
+	start, err := svc.Health.StartHealthFix(ctx, uc, ruleWriteUnsynced, []string{pid})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum := fixSummary(t, ctx, svc, uc, start.TaskID); sum.Attempted != 1 || sum.Filled != 1 {
+		t.Fatalf("summary %+v, want the track filled", sum)
+	}
+	if got, want := fileTag(t, path, tag.TitleSort)+"/"+fileTag(t, path, tag.AlbumSort), "Aardvark/Acacia"; got != want {
+		t.Errorf("file spellings = %q, want %q", got, want)
+	}
+	if got := writeUnsyncedIssues(t, ctx, svc, uc); len(got) != 0 {
+		t.Fatalf("still listed = %v, want none", got)
 	}
 }

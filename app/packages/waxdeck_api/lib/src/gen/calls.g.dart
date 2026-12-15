@@ -3821,6 +3821,7 @@ mixin _PlaylistsCalls on _WaxDeckTransport implements PlaylistsApi {
   @override
   Future<Playlist> createPlaylist({
     required String name,
+    String? description,
     required String kind,
     String? visibility,
     SmartRule? rule,
@@ -3829,6 +3830,7 @@ mixin _PlaylistsCalls on _WaxDeckTransport implements PlaylistsApi {
     final response = await _createPlaylist(
       body: PlaylistCreate(
         name: name,
+        description: description,
         kind: kind,
         visibility: visibility,
         rule: rule,
@@ -4001,12 +4003,18 @@ mixin _PlaylistsCalls on _WaxDeckTransport implements PlaylistsApi {
   Future<Playlist> updatePlaylist(
     String pid, {
     String? name,
+    String? description,
     String? visibility,
     SmartRule? rule,
   }) => _guard(() async {
     final response = await _updatePlaylist(
       pid,
-      body: PlaylistUpdate(name: name, visibility: visibility, rule: rule),
+      body: PlaylistUpdate(
+        name: name,
+        description: description,
+        visibility: visibility,
+        rule: rule,
+      ),
     );
     return _decode(
       response,
@@ -4176,6 +4184,7 @@ mixin _PlaylistsCalls on _WaxDeckTransport implements PlaylistsApi {
   Future<PlaylistImportResult> importPlaylist({
     required String source,
     String? name,
+    String? description,
     String? payload,
     List<PortableRef>? refs,
   }) => _guard(() async {
@@ -4183,6 +4192,7 @@ mixin _PlaylistsCalls on _WaxDeckTransport implements PlaylistsApi {
       body: PlaylistImportRequest(
         source: source,
         name: name,
+        description: description,
         payload: payload,
         refs: refs,
       ),

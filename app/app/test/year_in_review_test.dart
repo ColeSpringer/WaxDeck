@@ -217,10 +217,10 @@ void main() {
     await tester.tap(find.text('Night Writer'));
     await tester.pumpAndSettle();
 
-    // An author is a person credited on books: their books, not the
-    // music artist page.
+    // An author is a person credited on books: their books, drilled by
+    // the author dimension, not the music artist page.
     expect(find.byType(BookBucketScreen), findsOneWidget);
-    expect(repo.facetDrills, contains(('artist', '2')));
+    expect(repo.facetDrills, contains(('author', '2')));
   });
 
   testWidgets('renders the personal recap with totals and top lists', (

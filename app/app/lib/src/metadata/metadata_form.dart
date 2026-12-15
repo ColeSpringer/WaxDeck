@@ -30,9 +30,11 @@ const _kindTagKeys = {'NARRATOR', 'MEDIATYPE'};
 /// translating it is one line here.
 String metadataFieldLabel(AppLocalizations l10n, String name) => switch (name) {
   'title' => l10n.metadataFieldTitle,
+  'title_sort' => l10n.metadataFieldTitleSort,
   'artist' => l10n.metadataFieldArtist,
   'album_artist' => l10n.metadataFieldAlbumArtist,
   'album' => l10n.metadataFieldAlbum,
+  'album_sort' => l10n.metadataFieldAlbumSort,
   'composer' => l10n.metadataFieldComposer,
   'composer_sort' => l10n.metadataFieldComposerSort,
   'comment' => l10n.metadataFieldComment,

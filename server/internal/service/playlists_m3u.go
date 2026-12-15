@@ -10,38 +10,29 @@ import (
 	"unicode/utf8"
 
 	"github.com/colespringer/waxbin/model"
+	"github.com/colespringer/waxbin/playlist"
 )
 
 // ExportPlaylistM3U renders the members of a playlist this caller can
-// see as an M3U8 document, in the catalog's own format byte for byte so
-// its importer reads the document back. Written here rather than by
-// ExportM3U8, which writes every stored member for whoever asks.
+// see as an M3U8 document, in the catalog's format so its importer reads
+// the document back. A member with no file (an episode never fetched)
+// has no path to write and is left out.
 func (l *Playlists) ExportPlaylistM3U(ctx context.Context, uc *UserCtx, apiPlaylistPID string) (string, error) {
 	pl, err := l.resolvePlaylist(ctx, uc, apiPlaylistPID)
 	if err != nil {
 		return "", err
 	}
-	members, err := l.members(ctx, pl)
+	pids, err := l.shownMembers(ctx, uc, pl)
 	if err != nil {
 		return "", err
 	}
-	f, err := l.withTagVerdicts(ctx, l.newMemberFilter(uc, pl), members)
-	if err != nil {
-		return "", err
-	}
-	fold := strings.NewReplacer("\r", " ", "\n", " ")
 	var buf bytes.Buffer
-	buf.WriteString("#EXTM3U\n")
-	for _, it := range members {
-		if !l.memberVisible(ctx, f, it) {
-			continue
-		}
-		// A line-based format cannot carry a path with a line break.
-		if strings.ContainsAny(it.DisplayPath, "\r\n") {
-			return "", errInvalid("item path contains a newline and cannot be written to M3U8: " + itemAPIPID(it))
-		}
-		fmt.Fprintf(&buf, "#EXTINF:%d,%s - %s\n%s\n", it.DurationMS/1000,
-			fold.Replace(it.Artist), fold.Replace(it.Title), it.DisplayPath)
+	res, err := l.lib.Playlists().ExportM3U8For(ctx, pids, &buf)
+	if err != nil {
+		return "", classify(err)
+	}
+	if len(res.Skipped) > 0 {
+		l.log.Debug("M3U8 export left out members with no file or deleted since its read", "playlist", pl.PID, "count", len(res.Skipped))
 	}
 	return buf.String(), nil
 }
@@ -78,7 +69,7 @@ func (l *Playlists) ImportPlaylistM3U(ctx context.Context, uc *UserCtx, name, vi
 			keep = append(keep, ln.item.PID)
 		}
 	}
-	pid, err := l.createStaticWith(ctx, name, owner, vis, keep)
+	pid, err := l.createStaticWith(ctx, name, "", owner, vis, keep)
 	if err != nil {
 		return M3uImportOutcome{}, err
 	}
@@ -124,10 +115,10 @@ func (l *Playlists) PreviewPlaylistM3U(ctx context.Context, uc *UserCtx, content
 const maxM3UChars = 1 << 20
 
 // maxM3ULines bounds the path lines one document may name. The catalog
-// resolves a relative line by scanning every file's path, about 13 ms a
-// line on a 20,000-file catalog, so this keeps one document under half a
-// minute there.
-const maxM3ULines = 2000
+// looks each distinct line up once, about a third of a millisecond on a
+// 20,000-file catalog, so this keeps one document near three seconds;
+// the character bound alone admits some 180,000 short lines.
+const maxM3ULines = 10000
 
 // m3uPathLines counts the path lines of an M3U8 document as the
 // catalog's parser reads them: not blank, and not a directive.
@@ -151,10 +142,9 @@ type m3uLine struct {
 
 // resolveM3U reads every path line of an M3U8 document for the caller,
 // in document order. The import builds from it and the preview reports
-// it, so the two cannot disagree. A path naming an item the caller
-// cannot see reads as unmatched, never as stored and then dropped; a
-// merged line names the item of the line before it, so it shares that
-// line's verdict.
+// it, so the two cannot disagree. A path names only items the caller
+// may see, so one naming nothing else reads as unmatched, never as
+// stored and then dropped.
 func (l *Playlists) resolveM3U(ctx context.Context, uc *UserCtx, content string) ([]m3uLine, error) {
 	if utf8.RuneCountInString(content) > maxM3UChars {
 		return nil, errInvalid(fmt.Sprintf("an M3U8 document may be at most %d characters", maxM3UChars))
@@ -162,27 +152,18 @@ func (l *Playlists) resolveM3U(ctx context.Context, uc *UserCtx, content string)
 	if m3uPathLines(content) > maxM3ULines {
 		return nil, errInvalid(fmt.Sprintf("an M3U8 document may name at most %d paths; split a longer one and import it in parts", maxM3ULines))
 	}
-	matches, err := l.m3uMatches(ctx, content)
+	scope := l.acceptFor(ctx, memberFilter{uc: uc, subs: l.Podcasts.newSubscriptionFilter(uc)})
+	matches, err := l.lib.Playlists().ResolveM3U8With(ctx, strings.NewReader(content), playlist.ResolveOptions{Accept: scope.accept})
 	if errors.Is(err, bufio.ErrTooLong) {
 		return nil, errInvalid("a line of the M3U8 document is too long to be a path")
 	}
 	if err != nil {
 		return nil, classify(err)
 	}
-	var found []*model.ItemView
-	for _, m := range matches {
-		if m.Item != nil {
-			found = append(found, m.Item)
-		}
-	}
-	f, err := l.withTagVerdicts(ctx, memberFilter{uc: uc, subs: l.Podcasts.newSubscriptionFilter(uc)}, found)
-	if err != nil {
-		return nil, err
-	}
 	lines := make([]m3uLine, 0, len(matches))
 	for _, m := range matches {
 		switch {
-		case m.Item == nil || !l.memberVisible(ctx, f, m.Item):
+		case m.Item == nil:
 			lines = append(lines, m3uLine{path: m.Path, outcome: M3uUnmatched})
 		case m.Merged:
 			lines = append(lines, m3uLine{path: m.Path, outcome: M3uMerged, item: m.Item})

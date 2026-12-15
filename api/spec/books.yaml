@@ -464,7 +464,8 @@ components:
         Full audiobook detail. All positions are book-timeline
         milliseconds spanning every part. `settings` is the caller's own
         per-book playback settings, absent when none are stored.
-      required: [pid, title, durationMs, authors, narrators, chapters, parts]
+      required:
+        [pid, title, durationMs, authors, narrators, authorCredits, narratorCredits, chapters, parts]
       properties:
         pid:
           type: string
@@ -500,6 +501,22 @@ components:
           description: Narrator display names, in credit order.
           items:
             type: string
+        authorCredits:
+          type: array
+          description: >
+            Every author the book credits, in credit order, each the
+            artist the `author` browse dimension files the book under.
+            Empty when the book names no author.
+          items:
+            $ref: "#/components/schemas/BookCredit"
+        narratorCredits:
+          type: array
+          description: >
+            Every narrator the book credits, in credit order, each the
+            artist the `narrator` browse dimension files the book under.
+            Empty when the book names no narrator.
+          items:
+            $ref: "#/components/schemas/BookCredit"
         series:
           type: string
           description: Series name, when the book belongs to one.
@@ -555,6 +572,22 @@ components:
             $ref: "#/components/schemas/BookPart"
         settings:
           $ref: "#/components/schemas/BookSettings"
+
+    BookCredit:
+      type: object
+      description: One person a book credits in a role.
+      required: [pid, name]
+      properties:
+        pid:
+          type: string
+          description: >
+            The person as an artist pid (`ar-`): drill the role's browse
+            dimension with it, less the prefix, as `facetKey`.
+          example: ar-01JZX5N8QW3F4V9T2B7KD3M9R6
+        name:
+          type: string
+          description: The person's name.
+          example: Ada Author
 
     BookResume:
       type: object

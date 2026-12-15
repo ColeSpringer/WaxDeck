@@ -132,7 +132,8 @@ class EditFollow {
 
   /// The pages of [gone], each with the page of [survivor] it stands for:
   /// its editor, for an album, artist or release group its own page, and
-  /// for an artist the author page the books open under the same pid.
+  /// for an artist the author and narrator pages the books open under the
+  /// same pid.
   static List<(String, String)> _pagesOf(String gone, String survivor) => [
     (WaxRoute.metadata(gone), WaxRoute.metadata(survivor)),
     for (final dimension in MusicDimension.values)
@@ -142,11 +143,12 @@ class EditFollow {
           WaxRoute.musicBucket(dimension, gone),
           WaxRoute.musicBucket(dimension, survivor),
         ),
-        if (BookDimension.byDimension(dimension) case final books?)
-          (
-            WaxRoute.bookBucket(books, gone),
-            WaxRoute.bookBucket(books, survivor),
-          ),
+        for (final books in BookDimension.values)
+          if (books.entityPrefix == prefix)
+            (
+              WaxRoute.bookBucket(books, gone),
+              WaxRoute.bookBucket(books, survivor),
+            ),
       ],
   ];
 

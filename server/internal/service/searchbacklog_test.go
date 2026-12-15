@@ -113,6 +113,9 @@ func TestAGrantedSearchKeepsItsFetchedEpisodes(t *testing.T) {
 	if !g.found(res) {
 		t.Errorf("the fetched episode is not a hit: %+v", res.Episodes)
 	}
+	if len(res.Podcasts) != 1 || res.Podcasts[0].PID != g.show {
+		t.Errorf("podcasts = %+v, want the followed show", res.Podcasts)
+	}
 	if res.Truncated {
 		t.Error("the answer reads as cut short by matches the account cannot see")
 	}

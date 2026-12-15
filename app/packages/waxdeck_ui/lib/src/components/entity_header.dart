@@ -21,11 +21,16 @@ class EntityHeaderLink {
     required this.label,
     required this.semanticsId,
     required this.onPressed,
+    this.continuesLine = false,
   });
 
   final String label;
   final String semanticsId;
   final VoidCallback onPressed;
+
+  /// Drawn after the link before it, on its line, rather than on a line
+  /// of its own: the other names of one credit, say.
+  final bool continuesLine;
 }
 
 /// The head of a detail page: album, artist, show, book, playlist.
@@ -74,7 +79,8 @@ class EntityHeader extends StatelessWidget {
   final WaxPalette? palette;
 
   /// Links to where this belongs, drawn one per line under [subtitle] in
-  /// the order given.
+  /// the order given, a link that continues a line joining the one before
+  /// it.
   final List<EntityHeaderLink> links;
 
   /// Play, shuffle, download: the pills of the header's action bar.
@@ -89,6 +95,26 @@ class EntityHeader extends StatelessWidget {
   final String? description;
 
   final String? semanticsId;
+
+  /// [links] as the lines they are drawn on.
+  List<List<EntityHeaderLink>> _linkLines() {
+    final lines = <List<EntityHeaderLink>>[];
+    for (final link in links) {
+      if (link.continuesLine && lines.isNotEmpty) {
+        lines.last.add(link);
+      } else {
+        lines.add(<EntityHeaderLink>[link]);
+      }
+    }
+    return lines;
+  }
+
+  static Widget _linkButton(EntityHeaderLink link) => WaxButton(
+    label: link.label,
+    kind: WaxButtonKind.inline,
+    semanticsId: link.semanticsId,
+    onPressed: link.onPressed,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -149,20 +175,34 @@ class EntityHeader extends StatelessWidget {
               style: WaxType.body.copyWith(color: colors.textSecondary),
             ),
           ),
-        for (final link in links)
+        for (final line in _linkLines())
           Padding(
-            key: ValueKey<String>('link-${link.semanticsId}'),
+            key: ValueKey<String>('link-${line.first.semanticsId}'),
             padding: const EdgeInsets.only(top: WaxSpace.s4),
             // The button's label takes the ambient alignment, so a link
             // that wraps lines up with the text around it.
             child: DefaultTextStyle.merge(
               textAlign: stacked ? TextAlign.center : TextAlign.start,
-              child: WaxButton(
-                label: link.label,
-                kind: WaxButtonKind.inline,
-                semanticsId: link.semanticsId,
-                onPressed: link.onPressed,
-              ),
+              child: line.length == 1
+                  ? _linkButton(line.single)
+                  : Wrap(
+                      alignment: stacked
+                          ? WrapAlignment.center
+                          : WrapAlignment.start,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: <Widget>[
+                        for (final (i, link) in line.indexed) ...<Widget>[
+                          if (i > 0)
+                            Text(
+                              ', ',
+                              style: WaxType.body.copyWith(
+                                color: colors.textSecondary,
+                              ),
+                            ),
+                          _linkButton(link),
+                        ],
+                      ],
+                    ),
             ),
           ),
         if (metadata != null)

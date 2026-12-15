@@ -1294,6 +1294,25 @@ void main() {
       );
       expect(author.shape, ArtworkShape.circle);
       expect(author.domain, WaxDomain.audiobooks);
+      for (final (kind, shape, domain)
+          in <(SearchHitKind, ArtworkShape, WaxDomain)>[
+            (
+              SearchHitKind.narrators,
+              ArtworkShape.circle,
+              WaxDomain.audiobooks,
+            ),
+            (SearchHitKind.series, ArtworkShape.square, WaxDomain.audiobooks),
+            (SearchHitKind.podcasts, ArtworkShape.square, WaxDomain.podcasts),
+          ]) {
+        final tile = searchHitTile(
+          hit,
+          kind,
+          l10n: _l10n,
+          semanticsId: 'hit-${kind.name}',
+        );
+        expect(tile.shape, shape, reason: kind.name);
+        expect(tile.domain, domain, reason: kind.name);
+      }
       expect(episode.domain, WaxDomain.podcasts);
       expect(episode.shape, ArtworkShape.square);
       expect(book.domain, WaxDomain.audiobooks);

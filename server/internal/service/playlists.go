@@ -13,13 +13,8 @@ import (
 type Playlists struct {
 	*core
 	// refResolveHook runs as a walk of the catalog's resolve ladder over
-	// refs portable refs starts, and m3uResolveHook as the catalog's
-	// resolve of an M3U8 document does, in a test; nothing in the server
-	// sets them.
+	// refs portable refs starts, in a test; nothing in the server sets it.
 	refResolveHook func(opts waxbin.ResolveOptions, refs int)
-	m3uResolveHook func()
-	// m3us holds the catalog's latest resolutions of M3U8 documents.
-	m3us m3uResolutions
 	// coverSyncing single-flights playlist cover generation per playlist,
 	// so concurrent readers of one shared list do not each composite it.
 	coverSyncing map[model.PID]bool
@@ -51,14 +46,15 @@ func newPlaylists(c *core, cfg Config) *Playlists {
 // where computing it would evaluate every rule). Rule is nil for static
 // playlists.
 type Playlist struct {
-	PID        string
-	Name       string
-	Kind       string
-	Visibility string
-	OwnerName  string
-	IsOwner    bool
-	ItemCount  *int
-	Rule       *SmartRule
+	PID         string
+	Name        string
+	Description string
+	Kind        string
+	Visibility  string
+	OwnerName   string
+	IsOwner     bool
+	ItemCount   *int
+	Rule        *SmartRule
 	// HasArt says a cover is stored for this playlist, whether the owner
 	// uploaded one or WaxDeck built it from the members. It is what tells
 	// a grid to fetch the art endpoint instead of drawing a placeholder.
@@ -146,18 +142,20 @@ type RuleFields struct {
 
 // PlaylistCreate is the create request.
 type PlaylistCreate struct {
-	Name       string
-	Kind       string
-	Visibility string
-	Rule       *SmartRule
-	ItemPIDs   []string
+	Name        string
+	Description string
+	Kind        string
+	Visibility  string
+	Rule        *SmartRule
+	ItemPIDs    []string
 }
 
 // PlaylistUpdate is the partial update request; nil means unchanged.
 type PlaylistUpdate struct {
-	Name       *string
-	Visibility *string
-	Rule       *SmartRule
+	Name        *string
+	Description *string
+	Visibility  *string
+	Rule        *SmartRule
 }
 
 // M3uImportOutcome reports an M3U8 import.

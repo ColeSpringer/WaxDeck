@@ -304,7 +304,7 @@ void main() {
       final container = await _pumpApp(
         tester,
         seed: (repo) => repo
-          ..facetItems['artist ${_author.substring(3)}'] = <ItemSummary>[
+          ..facetItems['author ${_author.substring(3)}'] = <ItemSummary>[
             _bookSummary,
           ]
           ..facetItems['genre Fantasy'] = <ItemSummary>[_bookSummary],

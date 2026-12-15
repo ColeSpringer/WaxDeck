@@ -56,25 +56,28 @@ abstract interface class LibraryApi {
   /// resuming one from the other's boundary would skip or repeat buckets, and a
   /// scope change is a different bucket list entirely. Sending a mismatched
   /// pair is `invalid-request` rather than a silently wrong page. The `genre`,
-  /// `artist`, `credit-artist`, `album-artist`, `album`, `release-group`, and
-  /// `year` dimensions each carry a bucket for the items the dimension is
-  /// absent from (`[No Genre]`, `[Unknown Artist]`, `[Non-Album]`,
-  /// `[No Release Group]`, `[Unknown Year]`), with an empty `key` and `unknown`
-  /// true. `[No Release Group]` is not `[Non-Album]`: a track on an album whose
-  /// release group is unresolved is in the first and not the second. `genre`
-  /// and `credit-artist` are the two many-per-item dimensions: an item
-  /// contributes a count to every bucket it belongs to, so their bucket counts
-  /// sum to more than the number of items. Every other dimension buckets an
-  /// item exactly once. `kind` has none, because an item's kind is never
-  /// absent, and a custom tag dimension has none, because only items carrying
-  /// the key contribute at all; on those two, drilling an empty `facetKey` is
-  /// `invalid-request` rather than an empty page. Podcast episodes are excluded
-  /// from the music dimensions, which they have no artist, album, genre, or
-  /// year for; the `kind` dimension counts them. Counts are scoped to the
-  /// libraries the caller may see and to the caller's tag rules. They also
-  /// count the explicit items a caller without the explicit setting does not
-  /// see and, under `kind`, the episodes of shows the caller does not follow,
-  /// so a bucket can read higher than the list it opens.
+  /// `artist`, `credit-artist`, `album-artist`, `album`, `release-group`,
+  /// `year`, `author`, and `narrator` dimensions each carry a bucket for the
+  /// items the dimension is absent from (`[No Genre]`, `[Unknown Artist]`,
+  /// `[Non-Album]`, `[No Release Group]`, `[Unknown Year]`, `[Unknown Author]`,
+  /// `[No Narrator]`), with an empty `key` and `unknown` true.
+  /// `[No Release Group]` is not `[Non-Album]`: a track on an album whose
+  /// release group is unresolved is in the first and not the second. `genre`,
+  /// `credit-artist`, `author`, and `narrator` are the many-per-item
+  /// dimensions: an item contributes a count to every bucket it belongs to, so
+  /// their bucket counts sum to more than the number of items. Every other
+  /// dimension buckets an item exactly once. `kind` has none, because an item's
+  /// kind is never absent, and a custom tag dimension has none, because only
+  /// items carrying the key contribute at all; on those two, drilling an empty
+  /// `facetKey` is `invalid-request` rather than an empty page. Podcast
+  /// episodes are excluded from the music dimensions, which they have no
+  /// artist, album, genre, or year for; the `kind` dimension counts them.
+  /// `author` and `narrator` count books alone, and drilling any of their
+  /// buckets lists books alone. Counts are scoped to the libraries the caller
+  /// may see and to the caller's tag rules. They also count the explicit items
+  /// a caller without the explicit setting does not see and, under `kind`, the
+  /// episodes of shows the caller does not follow, so a bucket can read higher
+  /// than the list it opens.
   Future<FacetPage> listFacets(
     String dimension, {
     FacetSort? sort,
@@ -87,12 +90,16 @@ abstract interface class LibraryApi {
 
   /// `GET /library/search`: Search the library.
   ///
-  /// Full-text search across artists, authors, albums, tracks, books, and
-  /// episodes. Results are grouped by kind and ranked within each group; each
-  /// group is capped at `limit` hits. An artist or album is a hit only while at
-  /// least one of its tracks is one the caller can see, and an author only
-  /// while at least one of their books is, by library grant and content
-  /// settings.
+  /// Full-text search across artists, authors, narrators, series, albums,
+  /// tracks, books, podcasts and episodes. Results are grouped by kind and
+  /// ranked within each group; each group is capped at `limit` hits. A group of
+  /// people, albums, series or shows holds those whose own name matches the
+  /// query and those found through a matching item. An artist is a hit only
+  /// while they perform or head the album of a track the caller can see, an
+  /// album only while it holds one, and an author, narrator or series only
+  /// while a book the caller can see credits or holds them, by library grant
+  /// and content settings. Episodes and podcasts come only from shows the
+  /// caller follows.
   Future<SearchResults> search(String q, {int? limit});
 
   /// `POST /library/entities`: Resolve a list of entity PIDs to cards.

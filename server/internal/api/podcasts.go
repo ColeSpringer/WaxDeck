@@ -375,14 +375,16 @@ func (s *Server) GetBook(ctx context.Context, req GetBookRequestObject) (GetBook
 		return nil, err
 	}
 	out := BookDetail{
-		Pid:        bd.PID,
-		Title:      bd.Title,
-		DurationMs: bd.DurationMS,
-		Authors:    bd.Authors,
-		Narrators:  bd.Narrators,
-		Chapters:   make([]ChapterMark, 0, len(bd.Chapters)),
-		Parts:      make([]BookPart, 0, len(bd.Parts)),
-		Abridged:   bd.Abridged,
+		Pid:             bd.PID,
+		Title:           bd.Title,
+		DurationMs:      bd.DurationMS,
+		Authors:         bd.Authors,
+		Narrators:       bd.Narrators,
+		AuthorCredits:   bookCreditsJSON(bd.AuthorCredits),
+		NarratorCredits: bookCreditsJSON(bd.NarratorCredits),
+		Chapters:        make([]ChapterMark, 0, len(bd.Chapters)),
+		Parts:           make([]BookPart, 0, len(bd.Parts)),
+		Abridged:        bd.Abridged,
 	}
 	art := "/api/v1/items/" + bd.PID + "/art"
 	out.ArtUrl = &art
@@ -410,6 +412,14 @@ func (s *Server) GetBook(ctx context.Context, req GetBookRequestObject) (GetBook
 		out.Settings = &settings
 	}
 	return GetBook200JSONResponse(out), nil
+}
+
+func bookCreditsJSON(credits []service.BookCredit) []BookCredit {
+	out := make([]BookCredit, 0, len(credits))
+	for _, c := range credits {
+		out = append(out, BookCredit{Pid: c.PID, Name: c.Name})
+	}
+	return out
 }
 
 // ListBookSeries pages the series behind the visible books. A series is

@@ -51,9 +51,10 @@ func mergeEntityForPrefix(prefix string) (model.MergeEntity, bool) {
 // resolveEntity splits an API entity pid and authorizes the caller for
 // it. Restricted callers are gated exactly as entity search hits are:
 // an entity is visible when one of its members passes the caller's
-// library grants and content rules. A pid naming no entity is a plain
-// not-found, so probing cannot distinguish "no such entity" from "not
-// yours".
+// library grants and content rules, and an artist when an item naming
+// it in any role does (artistReached). A pid naming no entity is a
+// plain not-found, so probing cannot distinguish "no such entity" from
+// "not yours".
 func (l *Identity) resolveEntity(ctx context.Context, uc *UserCtx, apiEntityPID string) (model.MergeEntity, model.PID, error) {
 	prefix, pid, ok := parseAPIPID(apiEntityPID)
 	if !ok {
@@ -67,7 +68,13 @@ func (l *Identity) resolveEntity(ctx context.Context, uc *UserCtx, apiEntityPID 
 	// here would answer a not-found while the catalog is suspended for
 	// maintenance, where the caller needs the retry-shortly the
 	// maintenance kind renders.
-	visible, err := l.Reads.entityVisible(ctx, uc, prefix, pid)
+	var visible bool
+	var err error
+	if prefix == PrefixArtist {
+		visible, err = l.Reads.artistReached(ctx, uc, pid)
+	} else {
+		visible, err = l.Reads.entityVisible(ctx, uc, prefix, pid)
+	}
 	if err != nil {
 		return "", "", err
 	}
@@ -169,7 +176,6 @@ func (l *Identity) SetEntityRating(ctx context.Context, uc *UserCtx, apiEntityPI
 		return EntityPlayState{}, classify(err)
 	}
 	if changed {
-		l.Reads.trackFacts.ratings.forget(uc.ID, pid)
 		l.emitUserEvent(ctx, uc.ID, eventEntityState, apiEntityPID)
 	}
 	return l.entityStateFor(ctx, uc, apiEntityPID, kind, pid)
@@ -211,6 +217,13 @@ func (l *Identity) StarredEntities(ctx context.Context, uc *UserCtx) (StarredEnt
 		if !fullReach(uc) {
 			if visible, err = l.Reads.visibleEntities(ctx, uc, k.prefix, pids); err != nil {
 				return StarredEntities{}, err
+			}
+			if k.prefix == PrefixArtist {
+				// The facet names an artist's own items alone; one starred
+				// by another role (featured, narrating) is asked by that.
+				if err = l.Reads.admitArtistsInOtherRoles(ctx, uc, pids, visible); err != nil {
+					return StarredEntities{}, err
+				}
 			}
 		}
 		for _, st := range states {

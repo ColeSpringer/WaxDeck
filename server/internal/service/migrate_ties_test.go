@@ -228,3 +228,57 @@ func TestMigrateSpotifyMatchesASymbolBearingNameHeldOnce(t *testing.T) {
 		t.Errorf("the track's play count = %d, want the play", st.PlayCount)
 	}
 }
+
+// An import onto a member granted one of two libraries that each hold a
+// copy of a starred song stars the copy the member may hold, where the
+// other library's copy has the lower pid a tie would take; a song held
+// only in the other library is counted as one the member may not hold,
+// not as one the catalog lacks.
+func TestMigrateOntoAMemberTakesTheCopyTheyMayHold(t *testing.T) {
+	t.Parallel()
+	ctx, f, copies, libraryOf := splitRecording(t)
+	hidden, visible := copies[0], copies[1]
+	if _, err := fixtures.Generate(filepath.Dir(hidden.DisplayPath), fixtures.Spec{
+		Name: "only-there", Codec: fixtures.CodecFLAC, Duration: 3 * time.Second,
+		Tags: map[string]string{"TITLE": "Elsewhere Song", "ARTIST": "Split Artist", "ALBUM": hidden.Album},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.lib.Scan(ctx, waxbin.ScanRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	acct, err := f.svc.Identity.CreateAccount(ctx, AccountCreate{
+		Username: "housemate", Password: "correct-horse",
+		AccessMode: "granted", LibraryPIDs: []string{libraryOf[visible.Album]},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	member, err := f.svc.Grants.UserCtxFor(ctx, acct.User)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := starredSongs(t,
+		fmt.Sprintf(`{"id":"s-split","title":"Split Song","artist":"Split Artist","duration":3,`+
+			`"starred":"2025-11-05T10:20:30.000Z","musicBrainzId":%q}`, splitRecordingMBID),
+		`{"id":"s-only","title":"Elsewhere Song","artist":"Split Artist","duration":3,`+
+			`"starred":"2025-11-05T10:20:30.000Z"}`)
+
+	sum := f.runMigration(t, ctx, MigrationRequest{
+		Source: "navidrome", ServerURL: ts.URL, Username: "demo", Password: "demo-pass",
+		AccountID: acct.User.ID, Stars: true,
+	})
+	if sum.Matched != 1 || sum.Ties != 0 || sum.Stars != 1 || sum.NotHeld != 1 || sum.Unmatched != 0 || sum.Refused != 0 {
+		t.Fatalf("summary = %+v, want the visible copy starred and the other song not held", sum)
+	}
+	if want := []string{"Split Artist - Elsewhere Song"}; !slices.Equal(sum.Samples.NotHeld, want) {
+		t.Errorf("not-held samples = %q, want %q", sum.Samples.NotHeld, want)
+	}
+	st, err := f.svc.Playback.PlayState(ctx, member, apiPID(PrefixTrack, visible.PID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.Starred {
+		t.Errorf("the member's copy is not starred: %+v", st)
+	}
+}

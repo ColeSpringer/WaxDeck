@@ -75,6 +75,7 @@ class Playlist {
     required this.isOwner,
     required this.createdAt,
     required this.updatedAt,
+    this.description,
     this.itemCount,
     this.rule,
     this.artUrl,
@@ -82,6 +83,9 @@ class Playlist {
 
   final String pid;
   final String name;
+
+  /// The owner's note on the playlist; null when there is none.
+  final String? description;
 
   /// `static` or `smart`; unknown kinds render read-only.
   final String kind;
@@ -369,6 +373,7 @@ Playlist decodePlaylist(Map<String, Object?> json, WireContext ctx) {
   return Playlist(
     pid: pid,
     name: readRequired(json, 'name', type, wireString),
+    description: readOptional(json, 'description', type, wireString),
     kind: readRequired(json, 'kind', type, wireString),
     visibility: readRequired(json, 'visibility', type, wireString),
     ownerName: readRequired(json, 'ownerName', type, wireString),
@@ -391,6 +396,7 @@ Playlist decodePlaylist(Map<String, Object?> json, WireContext ctx) {
 Map<String, Object?> encodePlaylist(Playlist value) => {
   'pid': value.pid,
   'name': value.name,
+  'description': ?value.description,
   'kind': value.kind,
   'visibility': value.visibility,
   'ownerName': value.ownerName,

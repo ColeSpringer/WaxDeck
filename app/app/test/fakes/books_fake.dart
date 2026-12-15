@@ -54,6 +54,8 @@ mixin FakeBooks on FakeRepositoryState implements BooksApi {
       subtitle: book.subtitle,
       authors: book.authors,
       narrators: book.narrators,
+      authorCredits: book.authorCredits,
+      narratorCredits: book.narratorCredits,
       series: book.series,
       seriesPid: book.seriesPid,
       seriesSequence: book.seriesSequence,

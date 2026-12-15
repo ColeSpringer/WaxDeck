@@ -168,6 +168,10 @@
   "@metadataFieldAlbumArtist": {
     "description": "Name of the editable metadata field the server calls `album_artist`."
   },
+  "metadataFieldAlbumSort": "Album, for sorting",
+  "@metadataFieldAlbumSort": {
+    "description": "Name of the editable metadata field the server calls `album_sort`."
+  },
   "metadataFieldArtist": "Artist",
   "@metadataFieldArtist": {
     "description": "Name of the editable metadata field the server calls `artist`."
@@ -283,6 +287,10 @@
   "metadataFieldTitle": "Title",
   "@metadataFieldTitle": {
     "description": "Name of the editable metadata field the server calls `title`."
+  },
+  "metadataFieldTitleSort": "Title, for sorting",
+  "@metadataFieldTitleSort": {
+    "description": "Name of the editable metadata field the server calls `title_sort`."
   },
   "metadataFieldTrackNo": "Track number",
   "@metadataFieldTrackNo": {

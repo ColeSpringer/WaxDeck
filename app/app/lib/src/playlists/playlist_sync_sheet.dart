@@ -175,7 +175,10 @@ class _PlaylistSyncSheetState extends ConsumerState<_PlaylistSyncSheet>
     // Portable exports carry refs rather than text, parsed here the way
     // the import dialog parses them.
     if (_source == PlaylistImportSource.portable) {
-      final (_, refs) = parsePortablePlaylistJson(l10n, payload);
+      final (:refs, name: _, description: _) = parsePortablePlaylistJson(
+        l10n,
+        payload,
+      );
       return (url: null, source: _source.wire, payload: null, refs: refs);
     }
     return (url: null, source: _source.wire, payload: payload, refs: null);

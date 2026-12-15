@@ -113,6 +113,7 @@
   "toolsSummaryDriftLeft": "aún desajustadas {count}",
   "toolsSummaryListens": "escuchas {count}",
   "toolsSummaryMatched": "coincidencias {count}",
+  "toolsSummaryNotHeld": "ocultas a la cuenta {count}",
   "toolsSummaryRefused": "rechazadas {count}",
   "toolsSummaryTied": "empatadas {count}",
   "toolsSummaryTruncated": "historial más antiguo sin leer",

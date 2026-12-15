@@ -31,6 +31,8 @@ type stubFeed struct {
 	prefix string
 	// enclosure names episode i's enclosure; nil serves a plain mp3 URL.
 	enclosure func(i int) (url, mimeType string)
+	// explicit marks the whole feed explicit at the channel level.
+	explicit bool
 }
 
 func (f *stubFeed) SourceType() model.SourceType { return f.kind }
@@ -42,7 +44,7 @@ func (f *stubFeed) Resolve(_ context.Context, req source.Request) (*source.Resol
 func (f *stubFeed) Enumerate(_ context.Context, req source.Request) (*source.Enumeration, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	feed := &model.Feed{Title: "Stub Cast " + req.URL}
+	feed := &model.Feed{Title: "Stub Cast " + req.URL, Explicit: f.explicit}
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	for i := range f.n {
 		url, mimeType := fmt.Sprintf("https://cdn.example/stub-%03d.mp3", i), "audio/mpeg"

@@ -24,6 +24,8 @@ models:
     fields:
       authors: {default: []}
       narrators: {default: []}
+      authorCredits: {default: []}
+      narratorCredits: {default: []}
       chapters: {default: []}
       parts: {default: []}
   BookSeries:
@@ -371,9 +373,12 @@ models:
     fields:
       artists: {default: []}
       authors: {default: []}
+      narrators: {default: []}
+      series: {default: []}
       albums: {default: []}
       tracks: {default: []}
       books: {default: []}
+      podcasts: {default: []}
       episodes: {default: []}
       truncated: {default: false}
   ServerSyncEvent:
@@ -479,8 +484,8 @@ hand:
       queueVersion, entries, ended, updatedAt]
   PlaybackSessionEntry: {covers: [pid, title, artist, durationMs]}
   Playlist:
-    covers: [pid, name, kind, visibility, ownerName, isOwner, hasArt,
-      itemCount, rule, createdAt, updatedAt]
+    covers: [pid, name, description, kind, visibility, ownerName, isOwner,
+      hasArt, itemCount, rule, createdAt, updatedAt]
     # Retired: rule edits apply in place under a stable pid now.
     ignores: [previousPid]
   RuleNode: {covers: [type, nodes, node, field, op, value, values]}

@@ -177,8 +177,11 @@ func (l *Reads) entityKindCards(ctx context.Context, uc *UserCtx, prefix string,
 	var visible map[model.PID]bool
 	var media artistMedia
 	if prefix == PrefixArtist {
-		// The artist facet holds tracks and books alone, so the two
-		// kinds' members are all of an artist's: the gate is their union.
+		// An artist's tracks and the books they author are all of their
+		// members a card opens, and a narrator's page, like a featured or
+		// album artist's (search hands out both), is titled from their
+		// card: the gate is the union of those, the books they read, and
+		// the tracks that credit them or whose album they head.
 		if media, err = l.artistMedia(ctx, uc, pids); err != nil {
 			return nil, nil, err
 		}
@@ -189,6 +192,31 @@ func (l *Reads) entityKindCards(ctx context.Context, uc *UserCtx, prefix string,
 			}
 			for pid := range media.books {
 				visible[pid] = true
+			}
+			for _, g := range []struct {
+				scope string
+				kind  model.Kind
+			}{
+				{scopeNarrator, model.KindBook},
+				{scopeCreditArtist, model.KindTrack},
+				{scopeAlbumArtist, model.KindTrack},
+			} {
+				var rest []model.PID
+				for _, pid := range pids {
+					if !visible[pid] {
+						rest = append(rest, pid)
+					}
+				}
+				if len(rest) == 0 {
+					break
+				}
+				counts, err := l.entityMemberCounts(ctx, uc, g.scope, g.kind, rest)
+				if err != nil {
+					return nil, nil, err
+				}
+				for pid := range counts {
+					visible[pid] = true
+				}
 			}
 		}
 	} else if !fullReach(uc) {
@@ -239,6 +267,7 @@ func (l *Reads) entityKindCards(ctx context.Context, uc *UserCtx, prefix string,
 // artistMedia is what an artist's members are, by kind, among what the
 // caller's listings offer: one facet per kind over every requested
 // artist, so a card read costs two statements however many it names.
+// Books are the ones they are credited an author of, first or not.
 type artistMedia struct{ tracks, books map[model.PID]int }
 
 func (l *Reads) artistMedia(ctx context.Context, uc *UserCtx, pids []model.PID) (artistMedia, error) {
@@ -246,7 +275,7 @@ func (l *Reads) artistMedia(ctx context.Context, uc *UserCtx, pids []model.PID) 
 	if err != nil {
 		return artistMedia{}, err
 	}
-	books, err := l.entityMemberCounts(ctx, uc, PrefixArtist, model.KindBook, pids)
+	books, err := l.entityMemberCounts(ctx, uc, scopeAuthor, model.KindBook, pids)
 	if err != nil {
 		return artistMedia{}, err
 	}

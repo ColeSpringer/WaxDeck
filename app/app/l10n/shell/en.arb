@@ -149,6 +149,10 @@
   "@shellNavMusic": {
     "description": "Navigation entry for the music domain."
   },
+  "shellNavNarrators": "Narrators",
+  "@shellNavNarrators": {
+    "description": "Navigation entry for the narrator index, under Books."
+  },
   "shellNavNotifications": "Notifications",
   "@shellNavNotifications": {
     "description": "Navigation entry for the notifications screen: what happened, and where this account is told about it."

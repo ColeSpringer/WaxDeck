@@ -107,9 +107,10 @@ final List<Family> catalogReadFamilies = <Family>[
   albumDetailProvider,
   albumCurationProvider,
   // An artist page's own reads: the entity's name, the albums it
-  // appears on, the art its header draws.
+  // appears on or heads, the art its header draws.
   entityCardProvider,
   appearsOnProvider,
+  headedReleasesProvider,
   itemArtRolesProvider,
   // One item's facts, for the sheet and an album's release line, and
   // the files the sheet lists under them.

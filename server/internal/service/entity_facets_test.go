@@ -3,35 +3,14 @@ package service
 import (
 	"strings"
 	"testing"
-
-	"github.com/colespringer/waxbin/model"
-	"github.com/colespringer/waxbin/read"
 )
-
-// TestEntityInLibraries pins the attribution rule that restores entity
-// search for restricted callers: an entity is visible when one of the
-// libraries holding its members is granted, and hidden otherwise.
-func TestEntityInLibraries(t *testing.T) {
-	t.Parallel()
-	l := bareLibrary(&core{})
-	info := &read.EntityInfo{LibraryPIDs: []model.PID{"libA", "libB"}}
-
-	if !l.Reads.entityInLibraries(info, &UserCtx{Libraries: map[string]bool{"libB": true}}) {
-		t.Fatal("an entity with a granted member library should be visible")
-	}
-	if l.Reads.entityInLibraries(info, &UserCtx{Libraries: map[string]bool{"libC": true}}) {
-		t.Fatal("an entity with no granted member library should be hidden")
-	}
-	if l.Reads.entityInLibraries(&read.EntityInfo{}, &UserCtx{Libraries: map[string]bool{"libA": true}}) {
-		t.Fatal("an entity attributed to no library should be hidden")
-	}
-}
 
 // TestRestrictedEntitySearchAttribution drives the batched attribution
 // end to end. Entity hits carry no stored library column, so a
-// restricted caller's are kept or dropped by which libraries hold their
-// members; the lookup is batched per kind now, and a batch that keyed
-// or filtered wrongly would either leak entities or empty the results.
+// restricted caller's are kept or dropped by whether a member is placed
+// (by its primary file) in a granted library; the check is one facet per
+// kind, and one that keyed or filtered wrongly would either leak
+// entities or empty the results.
 func TestRestrictedEntitySearchAttribution(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc := newCatalogFixture(t)

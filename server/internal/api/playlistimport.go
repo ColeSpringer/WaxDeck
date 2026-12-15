@@ -15,9 +15,10 @@ func (s *Server) ImportPlaylist(ctx context.Context, req ImportPlaylistRequestOb
 	}
 	uc := userCtx(ctx)
 	in := service.PlaylistImportInput{
-		Source:  string(req.Body.Source),
-		Name:    deref(req.Body.Name),
-		Payload: deref(req.Body.Payload),
+		Source:      string(req.Body.Source),
+		Name:        deref(req.Body.Name),
+		Description: deref(req.Body.Description),
+		Payload:     deref(req.Body.Payload),
 	}
 	if len(in.Payload) > 4000000 {
 		return nil, refuse(http.StatusBadRequest, "invalid-request", "payload must be at most 4000000 characters")
@@ -58,11 +59,14 @@ func (s *Server) ImportPlaylist(ctx context.Context, req ImportPlaylistRequestOb
 
 func (s *Server) ExportPlaylistPortable(ctx context.Context, req ExportPlaylistPortableRequestObject) (ExportPlaylistPortableResponseObject, error) {
 	uc := userCtx(ctx)
-	name, refs, err := s.svc.Playlists.ExportPlaylistPortable(ctx, uc, req.Pid)
+	head, refs, err := s.svc.Playlists.ExportPlaylistPortable(ctx, uc, req.Pid)
 	if err != nil {
 		return nil, err
 	}
-	out := PortablePlaylist{Name: name, Refs: []PortableRef{}}
+	out := PortablePlaylist{Name: head.Name, Refs: []PortableRef{}}
+	if head.Description != "" {
+		out.Description = new(head.Description)
+	}
 	for _, r := range refs {
 		out.Refs = append(out.Refs, refDTOToWire(r))
 	}

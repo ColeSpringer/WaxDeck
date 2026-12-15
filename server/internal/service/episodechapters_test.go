@@ -900,20 +900,3 @@ func TestChaptersCacheHoldsOnlyWhatItWeighs(t *testing.T) {
 		t.Errorf("the first list = %d marks (kept: %v), want its clipped title", len(got), ok)
 	}
 }
-
-// An episode's added time is read from the catalog, and a read that fails
-// says so in the log rather than leaving an episode undated in silence.
-func TestEpisodeAddedNSSaysWhenItCannotRead(t *testing.T) {
-	t.Parallel()
-	logs := &syncBuffer{}
-	_, svc, _ := newCatalogFixtureWith(t, catalogFixtureOptions{logs: logs})
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	if got := svc.Reads.episodeAddedNS(ctx, "01JZX5N8QW3F4V9T2B7KD3M9R6"); got != 0 {
-		t.Errorf("added time of a read that failed = %d, want 0", got)
-	}
-	if out := logs.String(); !strings.Contains(out, "reading an episode's added time") {
-		t.Errorf("the failed read left no trace in the log:\n%s", out)
-	}
-}

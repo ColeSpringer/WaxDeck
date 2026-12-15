@@ -44,10 +44,11 @@ enum SearchScope {
   all('all'),
   music('music'),
 
-  /// Library episodes, plus shows from the public podcast directory
-  /// that this server has never seen. Both, because a listener typing a
-  /// show name means the show whether or not they are already
-  /// subscribed to it, and answering only one of those is the bug.
+  /// The library's followed shows and their episodes, plus shows from
+  /// the public podcast directory that this server has never seen. Both,
+  /// because a listener typing a show name means the show whether or not
+  /// they are already subscribed to it, and answering only one of those
+  /// is the bug.
   podcasts('podcasts', SearchSource.libraryAndDirectory),
   books('books'),
 
@@ -82,17 +83,22 @@ enum SearchScope {
 
   /// The result groups this scope shows. Artists, albums, and tracks are
   /// all music; a scope that hid two of the three would be a filter on
-  /// the shape of a hit rather than on what it is. Authors are the
-  /// people credited on books, so they travel with the books.
+  /// the shape of a hit rather than on what it is. Authors, narrators and
+  /// series are what books are filed under, so they travel with the
+  /// books, as shows travel with their episodes.
   bool covers(SearchHitKind kind) => switch (this) {
     SearchScope.all => true,
     SearchScope.music =>
       kind == SearchHitKind.artists ||
           kind == SearchHitKind.albums ||
           kind == SearchHitKind.tracks,
-    SearchScope.podcasts => kind == SearchHitKind.episodes,
+    SearchScope.podcasts =>
+      kind == SearchHitKind.podcasts || kind == SearchHitKind.episodes,
     SearchScope.books =>
-      kind == SearchHitKind.books || kind == SearchHitKind.authors,
+      kind == SearchHitKind.books ||
+          kind == SearchHitKind.authors ||
+          kind == SearchHitKind.narrators ||
+          kind == SearchHitKind.series,
     SearchScope.radio => false,
   };
 
@@ -104,9 +110,12 @@ enum SearchScope {
 enum SearchHitKind {
   artists('artists'),
   authors('authors'),
+  narrators('narrators'),
+  series('series'),
   albums('albums'),
   tracks('tracks'),
   books('books'),
+  podcasts('podcasts'),
   episodes('episodes');
 
   const SearchHitKind(this.name);
@@ -118,38 +127,63 @@ enum SearchHitKind {
   String labelOf(AppLocalizations l10n) => switch (this) {
     SearchHitKind.artists => l10n.searchKindArtists,
     SearchHitKind.authors => l10n.searchKindAuthors,
+    SearchHitKind.narrators => l10n.searchKindNarrators,
+    SearchHitKind.series => l10n.searchKindSeries,
     SearchHitKind.albums => l10n.searchKindAlbums,
     SearchHitKind.tracks => l10n.searchKindTracks,
     SearchHitKind.books => l10n.searchKindBooks,
+    SearchHitKind.podcasts => l10n.searchKindPodcasts,
     SearchHitKind.episodes => l10n.searchKindEpisodes,
   };
 
   List<SearchHit> from(SearchResults results) => switch (this) {
     SearchHitKind.artists => results.artists,
     SearchHitKind.authors => results.authors,
+    SearchHitKind.narrators => results.narrators,
+    SearchHitKind.series => results.series,
     SearchHitKind.albums => results.albums,
     SearchHitKind.tracks => results.tracks,
     SearchHitKind.books => results.books,
+    SearchHitKind.podcasts => results.podcasts,
     SearchHitKind.episodes => results.episodes,
+  };
+
+  /// Whether the group holds entities, whose own name the server can
+  /// mark as the query, rather than items.
+  bool get isEntity => switch (this) {
+    SearchHitKind.tracks ||
+    SearchHitKind.books ||
+    SearchHitKind.episodes => false,
+    _ => true,
+  };
+
+  /// The group a hit of the wire kind [kind] is listed in.
+  static SearchHitKind? ofHit(String kind) => switch (kind) {
+    'artist' => SearchHitKind.artists,
+    'author' => SearchHitKind.authors,
+    'narrator' => SearchHitKind.narrators,
+    'series' => SearchHitKind.series,
+    'album' => SearchHitKind.albums,
+    'track' => SearchHitKind.tracks,
+    'book' => SearchHitKind.books,
+    'podcast' => SearchHitKind.podcasts,
+    'episode' => SearchHitKind.episodes,
+    _ => null,
   };
 }
 
 /// How many hits a group shows before "Show all" expands it in place.
 const searchGroupPreview = 5;
 
-/// The hit a search leads with: the artist or author whose own name is the
-/// query, else the album, as the server marks them, among the kinds [scope]
+/// The hit a search leads with: the first entity, in group order, whose own
+/// name is the query as the server marks them, among the kinds [scope]
 /// shows. Null when the answer names none.
 SearchHit? topSearchHit(
   SearchResults results, [
   SearchScope scope = SearchScope.all,
 ]) {
-  for (final kind in const [
-    SearchHitKind.artists,
-    SearchHitKind.authors,
-    SearchHitKind.albums,
-  ]) {
-    if (!scope.covers(kind)) continue;
+  for (final kind in SearchHitKind.values) {
+    if (!kind.isEntity || !scope.covers(kind)) continue;
     for (final hit in kind.from(results)) {
       if (hit.exact) return hit;
     }

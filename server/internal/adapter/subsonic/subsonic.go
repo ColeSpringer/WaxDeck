@@ -1057,6 +1057,9 @@ type album struct {
 	artist   string
 	artistID string
 	name     string
+	// sortName is the spelling the album's tracks state for ordering it,
+	// empty when none does.
+	sortName string
 	year     int
 	// genre is the one most of the tracks carry; genres is every one any
 	// of them does, which is what a genre list matches on.
@@ -1065,6 +1068,9 @@ type album struct {
 	durMS    int64
 	explicit bool
 	tracks   []track
+	// created is when the album's first track entered the library, latest
+	// when its last did.
+	created, latest time.Time
 }
 
 // hasGenre reports whether any of the album's tracks carries g.
@@ -1073,10 +1079,12 @@ func (al *album) hasGenre(g string) bool {
 }
 
 type artist struct {
-	id     string
-	pid    string
-	name   string
-	albums []*album
+	id   string
+	pid  string
+	name string
+	// sortName is the spelling the artist's tracks state for ordering it.
+	sortName string
+	albums   []*album
 }
 
 type index struct {
@@ -1088,14 +1096,14 @@ type index struct {
 	folder string
 
 	// What is derived from the index once it is built: the folder cuts,
-	// the newest list folded as far as anyone has asked, the albums in
-	// artist order, and each caller's folds of their own played lists.
+	// the albums in artist and in arrival order, and each caller's folds
+	// of their own played lists.
 	cutsMu       sync.Mutex
 	cuts         map[string]*index
-	newestMu     sync.Mutex
-	newest       fold
 	byArtistOnce sync.Once
 	byArtist     []*album
+	byNewestOnce sync.Once
+	byNewest     []*album
 	playedMu     sync.Mutex
 	played       map[string]*playedFolds
 
@@ -1363,9 +1371,21 @@ func buildIndex(rows []track, facts map[string]service.EntityFacts) *index {
 			attached[a][al] = true
 			a.albums = append(a.albums, al)
 		}
+		if a.sortName == "" {
+			a.sortName = tr.AlbumArtistSort
+		}
+		if al.sortName == "" {
+			al.sortName = tr.AlbumSort
+		}
 		idx.albumByTrack[tr.PID] = al
 		al.tracks = append(al.tracks, tr)
 		al.durMS += tr.DurationMS
+		if al.created.IsZero() || tr.AddedAt.Before(al.created) {
+			al.created = tr.AddedAt
+		}
+		if tr.AddedAt.After(al.latest) {
+			al.latest = tr.AddedAt
+		}
 		if tr.Explicit {
 			al.explicit = true
 		}

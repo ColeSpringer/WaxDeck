@@ -468,11 +468,11 @@ class FacetBucket {
   final int count;
 
   /// The catalog entity behind the bucket, for the dimensions that have one
-  /// (`artist`, `credit-artist`, `album-artist`, `album`, `release-group`).
-  /// Absent for the unknown bucket and for dimensions that are not entities. It
-  /// is this bucket's `key` carried with the entity's API type prefix, so a
-  /// client holding one has the other: a screen addressed by `al-<ulid>` drills
-  /// with `facetKey=<ulid>`, and the entity endpoints
+  /// (`artist`, `credit-artist`, `album-artist`, `author`, `narrator`, `album`,
+  /// `release-group`). Absent for the unknown bucket and for dimensions that
+  /// are not entities. It is this bucket's `key` carried with the entity's API
+  /// type prefix, so a client holding one has the other: a screen addressed by
+  /// `al-<ulid>` drills with `facetKey=<ulid>`, and the entity endpoints
   /// (`/albums/{pid}/play-state` and friends) take the prefixed form.
   final String? entityPid;
 
@@ -584,10 +584,9 @@ class ItemDetail extends ItemSummary {
   /// Source bitrate in kilobits per second, when known.
   final int? bitrate;
 
-  /// When the item entered the library: when its primary file, or a copy of it
-  /// the caller can see found before that, was found. An episode's is when its
-  /// show's feed first listed it here, whether or not its audio has been
-  /// fetched.
+  /// When the item entered the library, the time the recently-added list orders
+  /// it by. An episode's is when its show's feed first listed it here, whether
+  /// or not its audio has been fetched.
   final DateTime? addedAt;
 
   /// How many copies the item holds beside its own files (getItemFiles lists
@@ -767,20 +766,23 @@ class SearchHit {
   /// Type-prefixed ULID of the hit.
   final String pid;
 
-  /// What the hit is (`artist`, `author`, `album`, `track`, `book`, `episode`).
-  /// An `author` hit is a person credited on a book; its pid is the artist's
-  /// `ar-` pid.
+  /// What the hit is (`artist`, `author`, `narrator`, `series`, `album`,
+  /// `track`, `book`, `podcast`, `episode`). An `author` or `narrator` hit is a
+  /// person credited on a book in that role; its pid is the artist's `ar-` pid,
+  /// so one person can be a hit in several groups. A `series` hit carries an
+  /// `sr-` pid and a `podcast` hit a show's `pc-` pid.
   final String kind;
 
   /// Display title.
   final String title;
 
-  /// Context line (artist for a track, author for a book).
+  /// Context line: the artist for a track or an album, the author for a book or
+  /// a series, the show for an episode and the show's author for a podcast.
   final String? subtitle;
 
-  /// True on an artist, author or album whose own name is the query, ignoring
-  /// case, accents, punctuation and spacing (`jayz` finds `Jay-Z`), so a client
-  /// can lead with it. Absent on every other hit.
+  /// True on an artist, author, narrator, series, album or podcast whose own
+  /// name is the query, ignoring case, accents, punctuation and spacing (`jayz`
+  /// finds `Jay-Z`), so a client can lead with it. Absent on every other hit.
   final bool exact;
 }
 
@@ -790,9 +792,12 @@ class SearchResults {
     required this.query,
     this.artists = const [],
     this.authors = const [],
+    this.narrators = const [],
+    this.series = const [],
     this.albums = const [],
     this.tracks = const [],
     this.books = const [],
+    this.podcasts = const [],
     this.episodes = const [],
     this.truncated = false,
   });
@@ -800,16 +805,23 @@ class SearchResults {
   /// The query these results answer.
   final String query;
 
-  /// People credited on music: an artist of a track the caller can see. Artists
-  /// whose own name matches the query rank first, then those found through a
-  /// matching track.
+  /// People credited on music: an artist credited on a track the caller can
+  /// see, or heading its album. Artists whose own name matches the query rank
+  /// first, then those found through a matching track.
   final List<SearchHit> artists;
 
-  /// People credited on books: an author of a book the caller can see. Authors
-  /// whose own name matches the query rank first, then those found through a
-  /// matching book. A person credited on both music and books is in both
-  /// groups.
+  /// People credited on books: every author of a book the caller can see.
+  /// Authors whose own name matches the query rank first, then those found
+  /// through a matching book. A person credited on both music and books is in
+  /// both groups.
   final List<SearchHit> authors;
+
+  /// People who read books: every narrator of a book the caller can see, ranked
+  /// as authors are.
+  final List<SearchHit> narrators;
+
+  /// Book series holding a book the caller can see, ranked as authors are.
+  final List<SearchHit> series;
 
   /// Music albums.
   final List<SearchHit> albums;
@@ -818,6 +830,11 @@ class SearchResults {
 
   final List<SearchHit> books;
 
+  /// Shows the caller follows, by name or through a matching episode, ranked as
+  /// authors are.
+  final List<SearchHit> podcasts;
+
+  /// Episodes of shows the caller follows.
   final List<SearchHit> episodes;
 
   /// True when any group was capped at the limit.

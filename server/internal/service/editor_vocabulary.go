@@ -8,21 +8,21 @@ import (
 // writes back but the recording id, which stays in the catalog
 // (recordingIDField).
 var editorTrackFields = []EditableFieldDTO{
-	{"title", true}, {"artist", true}, {"album_artist", true}, {"album", true},
-	{"composer", true}, {"composer_sort", true}, {"comment", true}, {"genre", true},
-	{"year", true}, {"track_no", true}, {"track_total", true}, {"disc_no", true},
-	{"disc_total", true}, {"bpm", true}, {"isrc", true}, {"mbid", false},
-	{"compilation", true},
+	{"title", true}, {"title_sort", true}, {"artist", true}, {"album_artist", true},
+	{"album", true}, {"album_sort", true}, {"composer", true}, {"composer_sort", true},
+	{"comment", true}, {"genre", true}, {"year", true}, {"track_no", true},
+	{"track_total", true}, {"disc_no", true}, {"disc_total", true}, {"bpm", true},
+	{"isrc", true}, {"mbid", false}, {"compilation", true},
 }
 
 // editorBookFields is the book scalar vocabulary; every field writes
 // back, as the catalog's writer maps each to a tag the audiobook scanner
 // reads back.
 var editorBookFields = []EditableFieldDTO{
-	{"title", true}, {"author", true}, {"author_sort", true}, {"narrator", true},
-	{"series", true}, {"subtitle", true}, {"genre", true}, {"year", true},
-	{"asin", true}, {"isbn", true}, {"publisher", true}, {"edition", true},
-	{"description", true}, {"mbid", true},
+	{"title", true}, {"title_sort", true}, {"author", true}, {"author_sort", true},
+	{"narrator", true}, {"series", true}, {"subtitle", true}, {"genre", true},
+	{"year", true}, {"asin", true}, {"isbn", true}, {"publisher", true},
+	{"edition", true}, {"description", true}, {"mbid", true},
 }
 
 // editorEpisodeFields is the episode scalar vocabulary. Episodes are

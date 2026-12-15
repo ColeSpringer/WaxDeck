@@ -426,49 +426,52 @@ func TestDeletingAnAccountFixesAListThatOnlyOrdersByTheirRatings(t *testing.T) {
 	}
 }
 
-// The detection reads the rule the way the engine does: any depth and
-// polarity, a sort as well as a condition, whichever spelling the rule
-// holds, and nothing that is only the catalog.
+// The catalog answers for the shapes the vocabulary test below does not
+// reach: a field at any depth and polarity, a sort that decides what a
+// limit keeps, and a rule that names no per-user field.
 func TestRuleReadsUserState(t *testing.T) {
 	t.Parallel()
+	_, svc, _ := newCatalogFixture(t)
 	is := func(field string) query.Cond { return query.Cond{Field: field, Op: query.OpIs, Value: int64(1)} }
+	items := func(where query.Node, sorts ...query.Sort) query.Query {
+		return query.Query{Entity: query.EntityItems, Where: where, Sorts: sorts}
+	}
 	for name, tc := range map[string]struct {
 		q    query.Query
 		want bool
 	}{
-		"nothing at all":       {query.Query{}, false},
-		"a catalog field":      {query.Query{Where: is("title")}, false},
-		"a custom tag":         {query.Query{Where: is("tag.mood")}, false},
-		"an alias of a field":  {query.Query{Where: is("created_at")}, false},
-		"a catalog sort":       {query.Query{Where: is("title"), Sorts: []query.Sort{{Field: "year"}}}, false},
-		"a playlist condition": {query.Query{Where: is("playlist_pid")}, false},
-		"starred":              {query.Query{Where: is("starred")}, true},
-		"starred at":           {query.Query{Where: is("starred_at")}, true},
-		"rating":               {query.Query{Where: is("rating")}, true},
-		"play count":           {query.Query{Where: is("play_count")}, true},
-		"played":               {query.Query{Where: is("played")}, true},
-		"finished":             {query.Query{Where: is("finished")}, true},
-		"last played":          {query.Query{Where: is("last_played")}, true},
-		"position":             {query.Query{Where: is("position_ms")}, true},
-		"last progress":        {query.Query{Where: is("last_progress")}, true},
-		"under an and, or and not": {query.Query{Where: query.And{Nodes: []query.Node{
+		"a catalog field":      {items(is("title")), false},
+		"a catalog sort":       {items(is("title"), query.Sort{Field: "year"}), false},
+		"a playlist condition": {items(is("playlist_pid")), false},
+		"under an and, or and not": {items(query.And{Nodes: []query.Node{
 			is("title"), query.Or{Nodes: []query.Node{is("year"), query.Not{Node: is("rating")}}},
-		}}}, true},
-		"only in a sort": {query.Query{Where: is("title"), Sorts: []query.Sort{{Field: "play_count", Desc: true}}}, true},
+		}}), true},
+		"only in a sort": {items(is("title"), query.Sort{Field: "play_count", Desc: true}), true},
 	} {
-		if got := ruleReadsUserState(tc.q); got != tc.want {
-			t.Errorf("%s: ruleReadsUserState = %v, want %v", name, got, tc.want)
+		got, err := svc.lib.RuleReadsUserState(tc.q)
+		if err != nil {
+			t.Errorf("%s: RuleReadsUserState: %v", name, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("%s: RuleReadsUserState = %v, want %v", name, got, tc.want)
 		}
 	}
 }
 
-// The rule vocabulary and the detection are two lists of one thing; this
-// is what keeps a field added to one from being missed by the other.
+// The rule vocabulary says which fields read per-user state, and the API
+// exposes it; this is what keeps it agreeing with the catalog's answer.
 func TestEveryUserStateFieldOfTheVocabularyIsDetected(t *testing.T) {
 	t.Parallel()
+	_, svc, _ := newCatalogFixture(t)
 	for _, spec := range ruleFieldSpecs {
-		q := query.Query{Where: query.Cond{Field: spec.engine, Op: query.OpIs, Value: int64(1)}}
-		if got := ruleReadsUserState(q); got != spec.userState {
+		q := query.Query{Entity: query.EntityItems, Where: query.Cond{Field: spec.engine, Op: query.OpIs, Value: int64(1)}}
+		got, err := svc.lib.RuleReadsUserState(q)
+		if err != nil {
+			t.Errorf("field %s: RuleReadsUserState: %v", spec.api, err)
+			continue
+		}
+		if got != spec.userState {
 			t.Errorf("field %s: detected = %v, vocabulary says user state = %v", spec.api, got, spec.userState)
 		}
 	}

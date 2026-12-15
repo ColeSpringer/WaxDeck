@@ -139,6 +139,10 @@ func (l *Playlists) CreatePlaylist(ctx context.Context, uc *UserCtx, req Playlis
 	if err := checkPlaylistName(name); err != nil {
 		return Playlist{}, err
 	}
+	desc, err := checkPlaylistDescription(req.Description)
+	if err != nil {
+		return Playlist{}, err
+	}
 	vis, err := playlistVisibility(req.Visibility)
 	if err != nil {
 		return Playlist{}, err
@@ -154,7 +158,7 @@ func (l *Playlists) CreatePlaylist(ctx context.Context, uc *UserCtx, req Playlis
 		if err != nil {
 			return Playlist{}, err
 		}
-		if pid, err = l.createStaticWith(ctx, name, owner, vis, items); err != nil {
+		if pid, err = l.createStaticWith(ctx, name, desc, owner, vis, items); err != nil {
 			return Playlist{}, err
 		}
 	case string(model.PlaylistSmart):
@@ -168,7 +172,7 @@ func (l *Playlists) CreatePlaylist(ctx context.Context, uc *UserCtx, req Playlis
 		if err != nil {
 			return Playlist{}, err
 		}
-		return l.createSmartFromQuery(ctx, uc, name, vis, q)
+		return l.createSmartFromQuery(ctx, uc, name, desc, vis, q)
 	default:
 		return Playlist{}, errInvalid("kind must be static or smart")
 	}
@@ -198,7 +202,7 @@ func (l *Playlists) CreatePlaylist(ctx context.Context, uc *UserCtx, req Playlis
 func (l *Playlists) createSmartFromQuery(
 	ctx context.Context,
 	uc *UserCtx,
-	name string,
+	name, description string,
 	vis model.PlaylistVisibility,
 	q query.Query,
 ) (Playlist, error) {
@@ -208,7 +212,7 @@ func (l *Playlists) createSmartFromQuery(
 	if _, err := l.lib.Count(ctx, q, owner); err != nil {
 		return Playlist{}, classify(err)
 	}
-	pid, err := l.lib.Playlists().CreateSmart(ctx, name, "", owner, vis, q)
+	pid, err := l.lib.Playlists().CreateSmart(ctx, name, description, owner, vis, q)
 	if err != nil {
 		return Playlist{}, classify(err)
 	}
@@ -224,8 +228,8 @@ func (l *Playlists) createSmartFromQuery(
 	return l.dto(ctx, uc, pl, true, nil), nil
 }
 
-// UpdatePlaylist applies a partial update: a rename, a visibility
-// change, or a smart playlist's rule, in any combination. Each applies
+// UpdatePlaylist applies a partial update: a rename, a description, a
+// visibility change, or a smart playlist's rule, in any combination. Each applies
 // in place under a stable pid - the rule setter lets the rule change
 // without reissuing - so one server event carries the result.
 func (l *Playlists) UpdatePlaylist(ctx context.Context, uc *UserCtx, apiPlaylistPID string, req PlaylistUpdate) (Playlist, error) {
@@ -242,6 +246,12 @@ func (l *Playlists) UpdatePlaylist(ctx context.Context, uc *UserCtx, apiPlaylist
 			return Playlist{}, errInvalid("a playlist needs a name")
 		}
 		if err := checkPlaylistName(name); err != nil {
+			return Playlist{}, err
+		}
+	}
+	desc := pl.Description
+	if req.Description != nil {
+		if desc, err = checkPlaylistDescription(*req.Description); err != nil {
 			return Playlist{}, err
 		}
 	}
@@ -282,6 +292,11 @@ func (l *Playlists) UpdatePlaylist(ctx context.Context, uc *UserCtx, apiPlaylist
 	// last, so a metadata fault never leaves a changed rule behind.
 	if req.Name != nil && name != pl.Name {
 		if err := l.lib.Playlists().Rename(ctx, pl.PID, name); err != nil {
+			return Playlist{}, classify(err)
+		}
+	}
+	if desc != pl.Description {
+		if err := l.lib.Playlists().SetDescription(ctx, pl.PID, desc); err != nil {
 			return Playlist{}, classify(err)
 		}
 	}
@@ -433,8 +448,8 @@ func (l *Playlists) Items(ctx context.Context, uc *UserCtx, apiPlaylistPID, curs
 // createStaticWith creates a static playlist holding items, taking the
 // list back when its members cannot be added: two writes behind one
 // call, so a failure leaves nothing for a retry to duplicate.
-func (l *Playlists) createStaticWith(ctx context.Context, name string, owner model.PID, vis model.PlaylistVisibility, items []model.PID) (model.PID, error) {
-	pid, err := l.lib.Playlists().CreateStatic(ctx, name, "", owner, vis)
+func (l *Playlists) createStaticWith(ctx context.Context, name, description string, owner model.PID, vis model.PlaylistVisibility, items []model.PID) (model.PID, error) {
+	pid, err := l.lib.Playlists().CreateStatic(ctx, name, description, owner, vis)
 	if err != nil {
 		return "", classify(err)
 	}

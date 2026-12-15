@@ -169,6 +169,7 @@ Map<Family, ProviderBase<Object?>> _oneOfEachFamily() {
     albumCurationProvider: albumCurationProvider(album),
     entityCardProvider: entityCardProvider(artist),
     appearsOnProvider: appearsOnProvider(artist),
+    headedReleasesProvider: headedReleasesProvider(artist),
     itemArtRolesProvider: itemArtRolesProvider(track),
     itemDetailProvider: itemDetailProvider(track),
     itemFilesProvider: itemFilesProvider(track),

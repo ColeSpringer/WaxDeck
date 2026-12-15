@@ -13,7 +13,7 @@
   "@bookBucketEmptyTitle": {
     "description": "Empty state of an author or genre page whose books have moved or been removed."
   },
-  "bookBucketFallbackTitle": "{dimension, select, authors{Author} genres{Genre} other{Books}}",
+  "bookBucketFallbackTitle": "{dimension, select, authors{Author} narrators{Narrator} genres{Genre} other{Books}}",
   "@bookBucketFallbackTitle": {
     "description": "Title of an author or genre page reached by a link with no name to go by: an author whose card could not be read, a genre whose key names nothing a reader knows.",
     "placeholders": {
@@ -23,7 +23,7 @@
       }
     }
   },
-  "bookBucketLoadError": "{dimension, select, authors{Could not load this author} genres{Could not load this genre} other{Could not load these books}}",
+  "bookBucketLoadError": "{dimension, select, authors{Could not load this author} narrators{Could not load this narrator} genres{Could not load this genre} other{Could not load these books}}",
   "@bookBucketLoadError": {
     "description": "Title of the error state when an author's or a genre's page could not be read.",
     "placeholders": {
@@ -35,7 +35,7 @@
   },
   "bookByAuthors": "By {names}",
   "@bookByAuthors": {
-    "description": "Who wrote a book, under its title on the book screen: the author link, naming the first author (whose page it opens), or, for a book whose author has no page, a plain line naming them all. {names} is that one author, or every author joined by commas.",
+    "description": "Who wrote a book, under its title on the book screen: the first author's link, naming that author (whose page it opens), or, for a book whose authors have no page, a plain line naming them all. {names} is that one author, or every author joined by commas.",
     "placeholders": {
       "names": {
         "type": "String",
@@ -188,6 +188,10 @@
   "@bookMore": {
     "description": "Accessible name of a book's overflow menu."
   },
+  "bookNarratorUnknown": "No narrator",
+  "@bookNarratorUnknown": {
+    "description": "Title of the narrator page holding the books with no narrator tagged, and the name of its row in the Narrators index."
+  },
   "bookNo": "No",
   "@bookNo": {
     "description": "The other value of a yes-or-no row in a book's edition details."
@@ -220,7 +224,7 @@
   },
   "bookReadBy": "Read by {names}",
   "@bookReadBy": {
-    "description": "Who narrated a book, under its title. {names} is the narrators joined by commas.",
+    "description": "Who narrated a book, under its title: the link that opens one narrator's page, or, for a book whose narrators have no page, a plain line naming them all. {names} is that one narrator, or every narrator joined by commas.",
     "placeholders": {
       "names": {
         "type": "String",
@@ -401,7 +405,7 @@
   },
   "bookWithAuthors": "With {names}",
   "@bookWithAuthors": {
-    "description": "A co-authored book's other authors, on the book screen's own line above the narrators, under the author link that names the first. {names} is the authors after the first, joined by commas.",
+    "description": "A co-author of a book, on the book screen under the link that names the first author: the link that opens their page. {names} is that one co-author.",
     "placeholders": {
       "names": {
         "type": "String",
@@ -425,7 +429,7 @@
   "@booksContinueTitle": {
     "description": "Shelf on the audiobook hub holding the books part way through."
   },
-  "booksDimensionTitle": "{dimension, select, authors{Authors} genres{Genres} other{Books}}",
+  "booksDimensionTitle": "{dimension, select, authors{Authors} narrators{Narrators} genres{Genres} other{Books}}",
   "@booksDimensionTitle": {
     "description": "What each way of browsing the books is called: the audiobook hub's tile label and the title of the index it opens.",
     "placeholders": {
@@ -469,7 +473,7 @@
   "@booksFinished": {
     "description": "Said under a book's cover, and in the line under its title, when it has been heard to the end."
   },
-  "booksIndexCount": "{dimension, select, authors{{count, plural, =1{1 author} other{{count} authors}}} genres{{count, plural, =1{1 genre} other{{count} genres}}} other{{count, plural, =1{1 entry} other{{count} entries}}}}",
+  "booksIndexCount": "{dimension, select, authors{{count, plural, =1{1 author} other{{count} authors}}} narrators{{count, plural, =1{1 narrator} other{{count} narrators}}} genres{{count, plural, =1{1 genre} other{{count} genres}}} other{{count, plural, =1{1 entry} other{{count} entries}}}}",
   "@booksIndexCount": {
     "description": "Caption over a books index saying how much of it is loaded, when the whole index is loaded.",
     "placeholders": {
@@ -482,7 +486,7 @@
       }
     }
   },
-  "booksIndexCountAtLeast": "{dimension, select, authors{{count, plural, =1{1+ author} other{{count}+ authors}}} genres{{count, plural, =1{1+ genre} other{{count}+ genres}}} other{{count, plural, =1{1+ entry} other{{count}+ entries}}}}",
+  "booksIndexCountAtLeast": "{dimension, select, authors{{count, plural, =1{1+ author} other{{count}+ authors}}} narrators{{count, plural, =1{1+ narrator} other{{count}+ narrators}}} genres{{count, plural, =1{1+ genre} other{{count}+ genres}}} other{{count, plural, =1{1+ entry} other{{count}+ entries}}}}",
   "@booksIndexCountAtLeast": {
     "description": "The same caption where the index runs past the page that was read, so the number is a floor rather than a total.",
     "placeholders": {
@@ -495,7 +499,7 @@
       }
     }
   },
-  "booksIndexEmptyTitle": "{dimension, select, authors{No authors yet} genres{No genres yet} other{Nothing here yet}}",
+  "booksIndexEmptyTitle": "{dimension, select, authors{No authors yet} narrators{No narrators yet} genres{No genres yet} other{Nothing here yet}}",
   "@booksIndexEmptyTitle": {
     "description": "Empty state of a books index, on a library that holds no books yet.",
     "placeholders": {
@@ -505,7 +509,7 @@
       }
     }
   },
-  "booksIndexLoadError": "{dimension, select, authors{Could not load authors} genres{Could not load genres} other{Could not load this index}}",
+  "booksIndexLoadError": "{dimension, select, authors{Could not load authors} narrators{Could not load narrators} genres{Could not load genres} other{Could not load this index}}",
   "@booksIndexLoadError": {
     "description": "Title of the error state when a books index could not be read.",
     "placeholders": {
@@ -515,7 +519,7 @@
       }
     }
   },
-  "booksIndexStartOf": "{dimension, select, authors{Start of authors} genres{Start of genres} other{Start of the list}}",
+  "booksIndexStartOf": "{dimension, select, authors{Start of authors} narrators{Start of narrators} genres{Start of genres} other{Start of the list}}",
   "@booksIndexStartOf": {
     "description": "The row at the top of a books index that was re-anchored on a letter, offering the way back to the head of the list.",
     "placeholders": {

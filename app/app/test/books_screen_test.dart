@@ -215,7 +215,7 @@ void main() {
 
   group('the ways in', () {
     FakeRepository seeded() => _repo()
-      ..facets['artist|kind|book'] = const <FacetBucket>[
+      ..facets['author|kind|book'] = const <FacetBucket>[
         FacetBucket(
           key: 'k-baggins',
           label: 'B. Baggins',
@@ -228,6 +228,16 @@ void main() {
           count: 1,
           entityPid: 'ar-2',
         ),
+      ]
+      ..facets['narrator|kind|book'] = const <FacetBucket>[
+        FacetBucket(
+          key: 'k-frodo',
+          label: 'Frodo',
+          count: 2,
+          entityPid: 'ar-3',
+        ),
+        FacetBucket(key: '', label: '[No Narrator]', count: 1, unknown: true),
+        FacetBucket(key: 'k-sam', label: 'Sam', count: 1, entityPid: 'ar-4'),
       ]
       ..facets['genre|kind|book'] = const <FacetBucket>[
         FacetBucket(key: 'g-fantasy', label: 'Fantasy', count: 3),
@@ -243,7 +253,7 @@ void main() {
       matching: find.text(text),
     );
 
-    testWidgets('Authors, Genres and Series lead the hub, counted', (
+    testWidgets('Authors, Narrators, Genres and Series lead the hub, counted', (
       tester,
     ) async {
       final repo = seeded();
@@ -252,12 +262,15 @@ void main() {
 
       expect(tileText('authors', 'Authors'), findsOneWidget);
       expect(tileText('authors', '2'), findsOneWidget);
+      expect(tileText('narrators', 'Narrators'), findsOneWidget);
+      expect(tileText('narrators', '3'), findsOneWidget);
       expect(tileText('genres', 'Genres'), findsOneWidget);
       expect(tileText('genres', '1'), findsOneWidget);
       expect(tileText('series', 'Series'), findsOneWidget);
       expect(tileText('series', '3'), findsOneWidget);
       // Counted over the books alone: an author's music is not theirs here.
-      expect(repo.facetScopes, contains(('artist', 'kind', 'book')));
+      expect(repo.facetScopes, contains(('author', 'kind', 'book')));
+      expect(repo.facetScopes, contains(('narrator', 'kind', 'book')));
       expect(repo.facetScopes, contains(('genre', 'kind', 'book')));
       expect(
         tester.getTopLeft(_byId(SemanticsIds.bookTile('authors'))).dy,
@@ -357,6 +370,12 @@ void main() {
             WaxRoute.bookIndex(BookDimension.authors),
             MusicIndexScreen,
             'B. Baggins',
+          ),
+          (
+            'narrators',
+            WaxRoute.bookIndex(BookDimension.narrators),
+            MusicIndexScreen,
+            'Frodo',
           ),
           (
             'genres',

@@ -106,7 +106,7 @@ func (l *Playlists) seedStarterPlaylists(ctx context.Context, uc *UserCtx) error
 	if err != nil {
 		return err
 	}
-	pl, err := l.createSmartFromQuery(ctx, uc, starterMostPlayedName, model.VisibilityPrivate, q)
+	pl, err := l.createSmartFromQuery(ctx, uc, starterMostPlayedName, "", model.VisibilityPrivate, q)
 	if err != nil {
 		return err
 	}

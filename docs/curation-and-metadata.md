@@ -347,7 +347,10 @@ edits (sort names, identifiers, release group types) with their own
 provenance. Changing an artist's, album's or release group's
 MusicBrainz id drops the artwork the enrichment pass fetched for the
 old identity, in every role no pin holds, so the next pass fetches the
-new one's; artwork you set or pinned stays.
+new one's; artwork you set or pinned stays. A title's sort spelling (a
+track's or a book's) and a track's album sort spelling are fields too:
+written to the file, lockable, and what lists order that title or album
+by.
 
 Each field is edited with the control its type wants rather than a
 bare text box: counts (year, track and disc numbers and totals,

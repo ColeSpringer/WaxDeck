@@ -530,3 +530,52 @@ func TestArtistCardCountLeavesTheTrash(t *testing.T) {
 		t.Fatalf("cards = %+v, want Alder Ames counting the one track left", cards)
 	}
 }
+
+// A narrator's page is titled from their card, so a reader offered a
+// book they read gets the card of a narrator who is nothing else, and a
+// reader offered none of their books does not.
+func TestANarratorsCardFollowsTheBooksTheyRead(t *testing.T) {
+	t.Parallel()
+	ctx, svc, admin, musicLib, booksLib := creditsLibrary(t)
+	nora := bucketPID(t, ctx, svc, admin, "narrator", "Nora Voice")
+	for _, c := range []struct {
+		lib  string
+		want int
+	}{{booksLib, 1}, {musicLib, 0}} {
+		reader := &UserCtx{ID: admin.ID, CatalogPID: admin.CatalogPID, Libraries: map[string]bool{c.lib: true}}
+		cards, _, err := svc.Reads.EntityCards(ctx, reader, []string{nora})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(cards) != c.want || (c.want == 1 && cards[0].Title != "Nora Voice") {
+			t.Errorf("cards for a reader of %s = %+v, want %d", c.lib, cards, c.want)
+		}
+	}
+}
+
+// A search hit opens an artist page, so a reader offered a track that
+// features an artist, or one whose album an artist heads, gets that
+// artist's card; a reader offered none of those tracks does not.
+func TestACreditedArtistsCardFollowsTheTracksThatNameThem(t *testing.T) {
+	t.Parallel()
+	ctx, svc, admin, musicLib, booksLib := creditsLibrary(t)
+	featured := bucketPID(t, ctx, svc, admin, "credit-artist", "Fea Turing")
+	heading := bucketPID(t, ctx, svc, admin, "album-artist", "Varied Hands")
+	for _, c := range []struct {
+		lib  string
+		want string
+	}{{musicLib, "Fea Turing|Varied Hands"}, {booksLib, ""}} {
+		reader := &UserCtx{ID: admin.ID, CatalogPID: admin.CatalogPID, Libraries: map[string]bool{c.lib: true}}
+		cards, _, err := svc.Reads.EntityCards(ctx, reader, []string{featured, heading})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, card := range cards {
+			got = append(got, card.Title)
+		}
+		if strings.Join(got, "|") != c.want {
+			t.Errorf("cards for a reader of %s = %v, want %q", c.lib, got, c.want)
+		}
+	}
+}

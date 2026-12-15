@@ -299,34 +299,11 @@ func matchDir(dirs []libraryDir, path string) string {
 	return ""
 }
 
-// itemVisible reports whether the item is inside the user's visible
-// libraries. Full-visibility users skip attribution entirely. An item
-// with no file (missing, stream-only) is attributed to no library and
-// so fails closed for restricted users, except an episode: it belongs to
-// the podcast library whether or not it has a file (viewVisible's rule).
-//
-// The located record carries the library handle, so this reads it
-// rather than re-deriving it from the path. That is also the more
-// durable of the two: a relocate rewrites every root's paths and leaves
-// the library pids alone.
-func (l *Grants) itemVisible(ctx context.Context, uc *UserCtx, pid model.PID) bool {
-	if uc.AllLibraries {
-		return true
-	}
-	if loc, err := l.paths.Locate(ctx, pid); err == nil && loc.LibraryPID != "" {
-		return uc.Libraries[string(loc.LibraryPID)]
-	}
-	// The record does not say what a fileless item is, so the catalog is
-	// asked, for the one kind that can still be visible.
-	it, err := l.lib.Get(ctx, pid)
-	return err == nil && it.Kind == model.KindEpisode && l.podcastsVisible(ctx, uc)
-}
-
-// viewVisible is itemVisible for callers already holding a fresh item
-// view: it reads the view's own library handle, bypassing the located
-// -path cache. The sync paths need this because the cache invalidates
-// on a poll, and a delta racing that poll would decide a tombstone from
-// a stale attribution.
+// viewVisible reports whether a fresh item view is inside the caller's
+// granted libraries, by its primary file's library, the node's rule. It
+// reads the view's own library handle, bypassing the located-path cache:
+// the sync paths need this because the cache invalidates on a poll, and a
+// delta racing that poll would decide a tombstone from a stale attribution.
 //
 // An episode is visible exactly when the podcast library is: it belongs
 // to that library whether or not it has a file, and an unfetched one has
@@ -346,9 +323,10 @@ func (l *Grants) viewVisible(ctx context.Context, uc *UserCtx, it *model.ItemVie
 }
 
 // node is viewVisible's rule as a query node, for a caller granted
-// libraries by pid: the libraries granted, and every episode for a caller
-// granted the podcast library, since an unfetched episode's library
-// column is empty. Nil for a caller who sees every library.
+// libraries by pid: what is placed in the libraries granted (by the
+// primary file, so a copy in a granted library reaches nothing), and every
+// episode for a caller granted the podcast library, since an unfetched
+// episode has no file. Nil for a caller who sees every library.
 //
 // An allow-list, so `in`: it seeks the index and an empty grant compiles
 // to `1=0`. Deliberately not `notIn` over the complement - that is an
@@ -365,7 +343,7 @@ func (l *Grants) node(ctx context.Context, uc *UserCtx) query.Node {
 		libs = append(libs, lib)
 	}
 	sort.Strings(libs)
-	granted := inSet("library", libs)
+	granted := inSet("primary_library", libs)
 	if !l.podcastsVisible(ctx, uc) {
 		return granted
 	}
@@ -450,9 +428,9 @@ func (l *Grants) getVisibleItem(ctx context.Context, uc *UserCtx, apiItemPID str
 // this reader: not in the trash, inside the reader's grants, and allowed
 // by their content rules. For views read by pid or from a catalog call
 // that takes no query node, where nothing upstream applied any of the
-// three. viewVisible, not itemVisible: the view carries its library, and
-// the located-path cache invalidates on a scan poll, which would drop an
-// item out for the length of one. allowedByContent, not advisoryAllows:
+// three. The view carries its library, so nothing reads the located-path
+// cache, which invalidates on a scan poll and would drop an item out for
+// the length of one. allowedByContent, not advisoryAllows:
 // the tag rules are what nothing upstream applied.
 func (l *Grants) offers(ctx context.Context, uc *UserCtx, it *model.ItemView) bool {
 	return l.offersWith(ctx, uc, nil, it)

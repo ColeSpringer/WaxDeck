@@ -41,7 +41,7 @@ func TestCallerScopeNodeFailsClosedWithoutSubscriptions(t *testing.T) {
 	if len(kinds) != 1 || kinds[0].Op != query.OpIsNot || kinds[0].Value != string(model.KindEpisode) {
 		t.Fatalf("other arm = %+v, want kind is not episode", kinds)
 	}
-	if libs := condsOn(t, q, "library"); len(libs) != 0 {
+	if libs := condsOn(t, q, "primary_library"); len(libs) != 0 {
 		t.Errorf("a caller who sees every library carries a grant clause: %+v", libs)
 	}
 	if n != all {
@@ -50,7 +50,7 @@ func TestCallerScopeNodeFailsClosedWithoutSubscriptions(t *testing.T) {
 
 	ungranted := &UserCtx{ID: uc.ID, CatalogPID: uc.CatalogPID, Libraries: map[string]bool{}}
 	q, n = scopedCount(t, ctx, svc, ungranted)
-	if libs := condsOn(t, q, "library"); len(libs) != 1 || libs[0].Op != query.OpIn || len(libs[0].Values) != 0 {
+	if libs := condsOn(t, q, "primary_library"); len(libs) != 1 || libs[0].Op != query.OpIn || len(libs[0].Values) != 0 {
 		t.Fatalf("grant clause = %+v, want one empty membership", libs)
 	}
 	if n != 0 {
@@ -91,7 +91,7 @@ func TestCallerScopeNodeChunksPast500Shows(t *testing.T) {
 		wide.Libraries[fmt.Sprintf("lib-%04d", i)] = true
 	}
 	q, _ = scopedCount(t, ctx, svc, wide)
-	if libs := condsOn(t, q, "library"); len(libs) != 2 {
+	if libs := condsOn(t, q, "primary_library"); len(libs) != 2 {
 		t.Errorf("501 grants chunked into %d memberships, want 2", len(libs))
 	}
 

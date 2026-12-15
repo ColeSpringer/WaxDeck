@@ -243,10 +243,10 @@ class Prefs {
 
   /// The order each browse index opens in, keyed by the dimension name
   /// `GET /library/browse` spells (`genre`, `artist`, `credit-artist`,
-  /// `album-artist`, `album`, `release-group`, `year`, `kind`, or a `tag.<KEY>`
-  /// dimension); values are that endpoint's `sort` values. Sparse: a dimension
-  /// with no entry opens in the client's own default, so a write must merge
-  /// rather than replace. Capped at 32 entries.
+  /// `album-artist`, `album`, `release-group`, `year`, `kind`, `author`,
+  /// `narrator`, or a `tag.<KEY>` dimension); values are that endpoint's `sort`
+  /// values. Sparse: a dimension with no entry opens in the client's own
+  /// default, so a write must merge rather than replace. Capped at 32 entries.
   final Map<String, String>? browseSorts;
 
   /// Whether playback may start with no gesture behind it - a queue another

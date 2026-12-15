@@ -288,11 +288,12 @@ func TestSubsonicPlaylistsOfAnotherAccountAreRefused(t *testing.T) {
 	}
 }
 
-// Playlists keep no comment, so a comment a client sends is not kept, and
-// a call carrying one answers exactly as it would without it: DSub's
-// details editor sends the name, the comment and the public flag together,
-// and some clients send a comment on create.
-func TestSubsonicPlaylistCommentChangesNothing(t *testing.T) {
+// A playlist's comment is its description: DSub's details editor sends
+// the name, the comment and the public flag together, and some clients
+// send a comment on create. An update that carries no comment keeps the
+// one there, an empty one clears it, and getPlaylists and getPlaylist
+// both answer it.
+func TestSubsonicPlaylistCommentIsTheDescription(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	secret := newSubsonicSecret(t, h)
@@ -302,57 +303,56 @@ func TestSubsonicPlaylistCommentChangesNothing(t *testing.T) {
 	for _, it := range h.items(t, "").Items[:2] {
 		songs += "&songId=" + url.QueryEscape(it.Pid)
 	}
-	// The playlist element as the client reads it, less what differs
-	// between two playlists made a moment apart.
-	shape := func(env map[string]any) map[string]any {
-		t.Helper()
-		pl := jmap(env["playlist"])
-		if pl == nil {
-			return env
-		}
-		for _, k := range []string{"id", "created", "changed"} {
-			delete(pl, k)
-		}
-		return env
+	created := mustOK(t, h, secret, c, "createPlaylist", "&name=Road+Mix&comment=for+the+drive"+songs)
+	pl := jmap(created["playlist"])
+	if pl["comment"] != "for the drive" {
+		t.Fatalf("created playlist = %v, want the comment answered", pl)
 	}
-	same := func(step string, with, without map[string]any) {
-		t.Helper()
-		a, _ := json.Marshal(with)
-		b, _ := json.Marshal(without)
-		if string(a) != string(b) {
-			t.Errorf("%s: with a comment = %s\nwithout = %s", step, a, b)
-		}
-	}
-	same("create", shape(mustOK(t, h, secret, c, "createPlaylist", "&name=Road+Mix&comment=for+the+drive"+songs)),
-		shape(mustOK(t, h, secret, c, "createPlaylist", "&name=Road+Mix"+songs)))
-
-	created := mustOK(t, h, secret, c, "createPlaylist", "&name=Edit+Me"+songs)
-	id := url.QueryEscape(fmt.Sprint(jmap(created["playlist"])["id"]))
+	id := url.QueryEscape(fmt.Sprint(pl["id"]))
 	read := func() map[string]any {
 		t.Helper()
 		return jmap(mustOK(t, h, secret, c, "getPlaylist", "&id="+id)["playlist"])
 	}
-	before := read()
-	same("comment only", clientCall(t, h, secret, c, "updatePlaylist", "&playlistId="+id+"&comment=just+a+note"),
-		clientCall(t, h, secret, c, "updatePlaylist", "&playlistId="+id))
-	if after := read(); after["name"] != before["name"] || after["public"] != before["public"] ||
-		after["songCount"] != before["songCount"] {
-		t.Errorf("a comment-only update changed the playlist: %v, was %v", after, before)
+	listed := func() any {
+		t.Helper()
+		for _, p := range jlist(jmap(mustOK(t, h, secret, c, "getPlaylists", "")["playlists"])["playlist"]) {
+			if q := jmap(p); fmt.Sprint(q["id"]) == fmt.Sprint(pl["id"]) {
+				return q["comment"]
+			}
+		}
+		t.Fatal("getPlaylists does not list the playlist")
+		return nil
 	}
-	edited := clientCall(t, h, secret, c, "updatePlaylist", "&playlistId="+id+"&name=Renamed&comment=a+note&public=true")
-	if after := read(); after["name"] != "Renamed" || after["public"] != true || after["songCount"] != before["songCount"] {
-		t.Errorf("the details edit = %v, want Renamed and public with the same songs", after)
+	if got := listed(); got != "for the drive" {
+		t.Errorf("getPlaylists comment = %v, want the description", got)
 	}
-	same("details", edited, clientCall(t, h, secret, c, "updatePlaylist", "&playlistId="+id+"&name=Renamed&public=true"))
 
-	// Somebody else's playlist answers the same refusal either way.
+	before := read()
+	mustOK(t, h, secret, c, "updatePlaylist", "&playlistId="+id+"&comment=just+a+note")
+	if after := read(); after["comment"] != "just a note" || after["name"] != before["name"] ||
+		after["public"] != before["public"] || after["songCount"] != before["songCount"] {
+		t.Errorf("a comment-only update = %v, want only the comment changed from %v", after, before)
+	}
+	mustOK(t, h, secret, c, "updatePlaylist", "&playlistId="+id+"&name=Renamed&comment=a+note&public=true")
+	if after := read(); after["name"] != "Renamed" || after["public"] != true || after["comment"] != "a note" ||
+		after["songCount"] != before["songCount"] {
+		t.Errorf("the details edit = %v, want Renamed, public and the note with the same songs", after)
+	}
+	mustOK(t, h, secret, c, "updatePlaylist", "&playlistId="+id+"&name=Renamed+Again")
+	if after := read(); after["comment"] != "a note" {
+		t.Errorf("an update without a comment = %v, want the note kept", after)
+	}
+	mustOK(t, h, secret, c, "updatePlaylist", "&playlistId="+id+"&comment=")
+	if after := read(); after["comment"] != nil || after["name"] != "Renamed Again" {
+		t.Errorf("an empty comment = %v, want the note cleared and the name kept", after)
+	}
+
+	// Somebody else's playlist refuses a comment as it refuses a rename.
 	theirs := clientCallAs(t, h, member, "createPlaylist", "&name=Not+Yours")
 	other := url.QueryEscape(fmt.Sprint(jmap(theirs["playlist"])["id"]))
-	refused := clientCall(t, h, secret, c, "updatePlaylist", "&playlistId="+other+"&name=Mine")
-	if refused["status"] != "failed" {
-		t.Fatalf("renaming another account's playlist = %v, want a refusal", refused)
+	if refused := clientCall(t, h, secret, c, "updatePlaylist", "&playlistId="+other+"&comment=x"); refused["status"] != "failed" {
+		t.Fatalf("commenting on another account's playlist = %v, want a refusal", refused)
 	}
-	same("not the caller's", clientCall(t, h, secret, c, "updatePlaylist", "&playlistId="+other+"&name=Mine&comment=x"), refused)
 }
 
 // The format is any case; jsonp wraps the document in the callback

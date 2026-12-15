@@ -384,9 +384,14 @@ class UserEditArgs {
 /// the rule editor owns creation because a smart playlist cannot exist
 /// without a rule.
 class RuleDraftArgs {
-  const RuleDraftArgs({required this.name, required this.shared});
+  const RuleDraftArgs({
+    required this.name,
+    this.description = '',
+    required this.shared,
+  });
 
   final String name;
+  final String description;
   final bool shared;
 }
 

@@ -1215,22 +1215,25 @@ void main() {
     });
 
     test('keeps every ref the export carried', () {
-      final (name, refs) = parsePortablePlaylistJson(
+      final (:name, :description, :refs) = parsePortablePlaylistJson(
         l10n,
-        '{"name":"Mix","refs":[{"kind":"track","title":"One"},'
+        '{"name":"Mix","description":"For the drive","refs":['
+        '{"kind":"track","title":"One"},'
         '{"kind":"track","title":"Two","isrc":"X"}]}',
       );
       expect(name, 'Mix');
+      expect(description, 'For the drive');
       expect(refs.map((r) => r.title), ['One', 'Two']);
       expect(refs.last.isrc, 'X');
     });
 
     test('a copied export keeps where each fingerprint was stored', () {
-      final (_, refs) = parsePortablePlaylistJson(
+      final (:refs, :description, name: _) = parsePortablePlaylistJson(
         l10n,
         portableJson(
           const PortablePlaylist(
             name: 'Mix',
+            description: 'Carried over',
             refs: [
               PortableRef(
                 kind: 'track',
@@ -1245,10 +1248,11 @@ void main() {
         ),
       );
       expect(refs.single.fingerprintBucket, 4);
+      expect(description, 'Carried over');
     });
 
     test('a number no int holds reads as absent rather than throwing', () {
-      final (_, refs) = parsePortablePlaylistJson(
+      final (:refs, name: _, description: _) = parsePortablePlaylistJson(
         l10n,
         '{"refs":[{"kind":"track","title":"One",'
         '"fingerprintBucket":1e400,"durationMs":1e300}]}',

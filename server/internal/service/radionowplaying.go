@@ -196,11 +196,11 @@ func (l *Radio) matchLibraryTrack(ctx context.Context, uc *UserCtx, rawArtist, r
 	// Both halves, because a title alone matches every cover version and
 	// the artist is what makes the answer this recording. A small limit:
 	// the top hits are the only ones a confident match could be in.
-	hits, err := l.Reads.Search(ctx, uc, artist+" "+title, 5)
+	hits, err := l.Reads.searchTracks(ctx, uc, artist+" "+title, 5)
 	if err != nil {
 		return "", err
 	}
-	for _, hit := range hits.Tracks {
+	for _, hit := range hits {
 		// The title has to actually be the title. FTS ranks by relevance
 		// and will happily return a near miss at the top, and a near
 		// miss here is the wrong album cover over somebody's music.

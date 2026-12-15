@@ -76,7 +76,7 @@ void main() {
       tester,
     ) async {
       final repository = FakeRepository()
-        ..facetItems['artist 1'] = <ItemSummary>[
+        ..facetItems['author 1'] = <ItemSummary>[
           _book(_dune, 'Dune'),
           _book(_messiah, 'Dune Messiah'),
         ]
@@ -96,7 +96,7 @@ void main() {
 
       final drill = repository.listItemsCalls.single;
       expect(drill.mediaType, MediaType.audiobook);
-      expect(drill.facet, 'artist');
+      expect(drill.facet, 'author');
       expect(drill.facetKey, '1');
       // A cold link carries no label, so the author's own card names
       // the page rather than a book's credit line.
@@ -111,11 +111,41 @@ void main() {
       expect(_covers(tester), <String>['Dune', 'Dune Messiah']);
     });
 
+    testWidgets('is a narrator\'s page too, over the narrator dimension', (
+      tester,
+    ) async {
+      final repository = FakeRepository()
+        ..facetItems['narrator 9'] = <ItemSummary>[_book(_dune, 'Dune')]
+        ..entityCards['ar-9'] = const EntityCard(
+          pid: 'ar-9',
+          kind: EntityCardKind.artist,
+          title: 'Scott Brick',
+        );
+      await _pump(
+        tester,
+        repository,
+        const BookBucketScreen(
+          dimension: BookDimension.narrators,
+          segment: 'ar-9',
+        ),
+      );
+
+      final drill = repository.listItemsCalls.single;
+      expect(drill.mediaType, MediaType.audiobook);
+      expect((drill.facet, drill.facetKey), ('narrator', '9'));
+      expect(find.text('Scott Brick'), findsWidgets);
+      expect(
+        find.bySemanticsIdentifier(SemanticsIds.bookNarratorScreen('ar-9')),
+        findsOneWidget,
+      );
+      expect(_covers(tester), <String>['Dune']);
+    });
+
     testWidgets('takes the caller\'s label and opens a book by push', (
       tester,
     ) async {
       final repository = FakeRepository()
-        ..facetItems['artist 1'] = <ItemSummary>[_book(_dune, 'Dune')];
+        ..facetItems['author 1'] = <ItemSummary>[_book(_dune, 'Dune')];
       await _pump(
         tester,
         repository,
@@ -143,7 +173,7 @@ void main() {
       tester,
     ) async {
       final repository = FakeRepository()
-        ..facetItems['artist 1'] = <ItemSummary>[_book(_dune, 'Dune')]
+        ..facetItems['author 1'] = <ItemSummary>[_book(_dune, 'Dune')]
         ..entityCards['ar-1'] = const EntityCard(
           pid: 'ar-1',
           kind: EntityCardKind.artist,
@@ -173,7 +203,7 @@ void main() {
       tester,
     ) async {
       final repository = FakeRepository()
-        ..facetItems['artist 1'] = <ItemSummary>[_book(_dune, 'Dune')];
+        ..facetItems['author 1'] = <ItemSummary>[_book(_dune, 'Dune')];
       await _pump(
         tester,
         repository,
@@ -194,7 +224,7 @@ void main() {
     testWidgets("keeps the caller's label where the card read fails, and "
         'asks once', (tester) async {
       final repository = _CardReadFails()
-        ..facetItems['artist 1'] = <ItemSummary>[_book(_dune, 'Dune')];
+        ..facetItems['author 1'] = <ItemSummary>[_book(_dune, 'Dune')];
       await _pump(
         tester,
         repository,
@@ -215,7 +245,7 @@ void main() {
       tester,
     ) async {
       final repository = FakeRepository()
-        ..facetItems['artist 1'] = <ItemSummary>[_book(_dune, 'Dune')];
+        ..facetItems['author 1'] = <ItemSummary>[_book(_dune, 'Dune')];
       await _pump(
         tester,
         repository,
@@ -325,7 +355,7 @@ void main() {
       tester,
     ) async {
       final repository = FakeRepository()
-        ..facetItems['artist '] = <ItemSummary>[_book(_dune, 'Dune')];
+        ..facetItems['author '] = <ItemSummary>[_book(_dune, 'Dune')];
       await _pump(
         tester,
         repository,
@@ -449,7 +479,7 @@ void main() {
         find.byType(MusicIndexScreen),
       );
       expect(index.domain, BrowseDomain.books);
-      expect(index.dimension, MusicDimension.genres);
+      expect(index.dimension, BookDimension.genres);
       expect(
         GoRouter.of(tester.element(find.byType(MusicIndexScreen)))
             .routerDelegate

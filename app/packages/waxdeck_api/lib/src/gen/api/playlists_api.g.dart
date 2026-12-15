@@ -36,6 +36,7 @@ abstract interface class PlaylistsApi {
   /// message naming the offending condition.
   Future<Playlist> createPlaylist({
     required String name,
+    String? description,
     required String kind,
     String? visibility,
     SmartRule? rule,
@@ -72,7 +73,7 @@ abstract interface class PlaylistsApi {
   /// item of the line before it through a different path to it (another of its
   /// files, such as a book's next part or a copy, or another spelling of the
   /// same file) adds no second entry and is counted in neither; the same path
-  /// given twice in a row is two entries. A document naming more than 2000
+  /// given twice in a row is two entries. A document naming more than 10000
   /// paths is refused. Ask `POST /playlists/m3u/preview` first to see how each
   /// line matches.
   Future<M3uImportResult> importPlaylistM3u({
@@ -86,7 +87,7 @@ abstract interface class PlaylistsApi {
   /// How each path line of an M3U8 document matches, in document order, read
   /// exactly as `POST /playlists/m3u` reads it. Nothing is created or written
   /// and no name is needed, so it answers on a read-only server too. A document
-  /// naming more than 2000 paths is refused, as the import refuses it.
+  /// naming more than 10000 paths is refused, as the import refuses it.
   ///
   /// A line is `matched` when it becomes an entry, `merged` when it names the
   /// item of the line before it through a different path to it (another of its
@@ -183,6 +184,7 @@ abstract interface class PlaylistsApi {
   Future<Playlist> updatePlaylist(
     String pid, {
     String? name,
+    String? description,
     String? visibility,
     SmartRule? rule,
   });
@@ -264,9 +266,10 @@ abstract interface class PlaylistsApi {
   /// listing shows them. Entries are the cataloged display paths (absolute
   /// server-side paths); exposing them is deliberate, since playlists reach
   /// only this server's own users and path-based interop is the point of the
-  /// format. A smart playlist exports its current evaluation. The import side
-  /// matches by exact path or unique relative-path suffix, so documents
-  /// exported from a differently-rooted server still resolve.
+  /// format. A smart playlist exports its current evaluation. A member with no
+  /// file, such as an episode not downloaded, has no path and is left out. The
+  /// import side matches by exact path or unique relative-path suffix, so
+  /// documents exported from a differently-rooted server still resolve.
   Future<String> exportPlaylistM3u(String pid);
 
   /// `GET /playlists/{pid}/nsp`: Export a smart playlist as NSP.
@@ -286,9 +289,9 @@ abstract interface class PlaylistsApi {
   /// `durationMs` in part milliseconds, or a second sort term.
   ///
   /// Nor the fields `mediaType`, `state`, `source`, `container`, `codec`,
-  /// `path`, `podcast`, `season`, `publishedAt`, `updatedAt`, `played`,
-  /// `finished`, `playlist`, `albumBarcode`, `albumLabel`, `albumMedia`,
-  /// `albumCountry` and `tag.KEY`.
+  /// `path`, `podcast`, `author`, `narrator`, `series`, `season`,
+  /// `publishedAt`, `updatedAt`, `played`, `finished`, `playlist`,
+  /// `albumBarcode`, `albumLabel`, `albumMedia`, `albumCountry` and `tag.KEY`.
   ///
   /// `rating` is written in stars and `durationMs` in seconds; `starred`
   /// travels as `loved`, `addedAt` as `dateadded`, `lastPlayedAt` as
@@ -344,6 +347,7 @@ abstract interface class PlaylistsApi {
   Future<PlaylistImportResult> importPlaylist({
     required String source,
     String? name,
+    String? description,
     String? payload,
     List<PortableRef>? refs,
   });
@@ -354,8 +358,7 @@ abstract interface class PlaylistsApi {
   /// descriptors (audio essence, external identifiers, acoustic fingerprint,
   /// descriptive fields) that resolve on any other WaxDeck through the playlist
   /// import endpoint's `portable` source. Only the members the caller can see
-  /// are exported. Smart playlists export their current evaluation. Answers
-  /// `conflict` when the playlist changed while it was being exported; retry.
+  /// are exported. Smart playlists export their current evaluation.
   Future<PortablePlaylist> exportPlaylistPortable(String pid);
 
   /// `GET /playlists/{pid}/source`: Read a playlist's source binding.

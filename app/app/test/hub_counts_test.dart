@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck/src/auth/auth_controller.dart';
+import 'package:waxdeck/src/books/book_dimension.dart';
 import 'package:waxdeck/src/books/series_merge.dart';
 import 'package:waxdeck/src/music/music_controllers.dart';
 import 'package:waxdeck/src/settings/prefs_controller.dart';
@@ -25,10 +26,7 @@ const _artists = (
   dimension: MusicDimension.artists,
   domain: BrowseDomain.music,
 );
-const _authors = (
-  dimension: MusicDimension.artists,
-  domain: BrowseDomain.books,
-);
+const _authors = (dimension: BookDimension.authors, domain: BrowseDomain.books);
 
 /// The hub tiles' counts, held as a mounted hub holds them.
 void _hold(ProviderContainer container) {
@@ -122,7 +120,7 @@ void main() {
   for (final (shown, expected) in <(bool?, int)>[(null, 4), (false, 3)]) {
     test('a tile counts what its index lists (show unknown: $shown)', () async {
       final repo = FakeRepository()
-        ..facets['artist|kind|book'] = <FacetBucket>[
+        ..facets['author|kind|book'] = <FacetBucket>[
           const FacetBucket(key: '01A', label: 'Ada', count: 1),
           const FacetBucket(key: '01B', label: 'Bea', count: 1),
           const FacetBucket(key: '01C', label: 'Cyd', count: 1),

@@ -519,12 +519,14 @@ class _TaskRow extends ConsumerWidget {
       if (summary['ties'] != null) l10n.toolsSummaryTied('${summary['ties']}'),
       if (summary['unmatched'] != null)
         l10n.toolsSummaryUnmatched('${summary['unmatched']}'),
+      // Only when there were any: an import onto a household member the
+      // administrator has restricted, of what the library holds only in
+      // that member's hidden libraries.
+      if (summary['notHeld'] != null)
+        l10n.toolsSummaryNotHeld('${summary['notHeld']}'),
       if (summary['listens'] != null)
         l10n.toolsSummaryListens('${summary['listens']}'),
-      // Only when there were any. An import onto a household member the
-      // administrator has restricted matches thousands and writes none
-      // of them, and without this the report says so with a zero and no
-      // reason.
+      // Only when there were any.
       if (summary['refused'] != null)
         l10n.toolsSummaryRefused('${summary['refused']}'),
       // Only when it is true: a history that fit says nothing, and a

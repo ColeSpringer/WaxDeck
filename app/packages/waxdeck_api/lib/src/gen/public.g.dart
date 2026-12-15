@@ -61,6 +61,7 @@ export 'models/auth.g.dart'
 export 'models/books.g.dart'
     show
         ArtSource,
+        BookCredit,
         BookDetail,
         BookPart,
         BookResume,

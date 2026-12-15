@@ -1,12 +1,14 @@
 package service
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/colespringer/waxbin"
+	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxdeck/fixtures"
 )
 
@@ -48,34 +50,35 @@ func TestPlaylistImportKeepsTheCopyTheAlbumNames(t *testing.T) {
 	}
 }
 
-// One recording held in two libraries, a copy in each with one recording
-// id as enrichment gives them, and an importer granted only one library.
-// An entry naming the hidden copy's album resolves to the visible copy
-// where the tie reaches it, the lowest pid, and never to the hidden one.
-func TestPlaylistImportLooksPastAHiddenCopy(t *testing.T) {
-	t.Parallel()
-	split := func(name, album string) fixtures.Spec {
+// splitRecording is one recording held in two libraries, a copy in each
+// under one file name and with one recording id as enrichment gives them:
+// the home library's on "Single", the other's on "Compilation". It
+// answers the copies,
+// lowest pid first, and the API pid of the library each album sits in.
+func splitRecording(t *testing.T) (context.Context, *migrateFixture, []*model.ItemView, map[string]string) {
+	t.Helper()
+	// One file name, two recordings' worth of audio.
+	song := func(title, album string) fixtures.Spec {
 		return fixtures.Spec{
-			Name: name, Codec: fixtures.CodecFLAC, Duration: 3 * time.Second,
-			Tags: map[string]string{"TITLE": "Split Song", "ARTIST": "Split Artist", "ALBUM": album},
+			Name: "split", SameAudioAs: album, Codec: fixtures.CodecFLAC, Duration: 3 * time.Second,
+			Tags: map[string]string{"TITLE": title, "ARTIST": "Split Artist", "ALBUM": album},
 		}
 	}
 	elsewhere := t.TempDir()
-	if _, err := fixtures.Generate(elsewhere, split("split-elsewhere", "Compilation")); err != nil {
+	if _, err := fixtures.Generate(elsewhere, song("Split Song", "Compilation")); err != nil {
 		t.Fatal(err)
 	}
 	ctx, f := newMigrateFixtureWith(t, func(t *testing.T, libDir string) {
-		if _, err := fixtures.Generate(filepath.Join(libDir, "single"), split("split-home", "Single")); err != nil {
+		if _, err := fixtures.Generate(filepath.Join(libDir, "single"), song("Split Song", "Single")); err != nil {
 			t.Fatal(err)
 		}
 	}, Root{Name: "elsewhere", Path: elsewhere})
-	const mbid = "00000000-0000-4000-8000-0000000000ee"
 	copies := f.itemsTitled(t, ctx, "Split Song")
 	if len(copies) != 2 {
 		t.Fatalf("copies = %d items, want one in each library", len(copies))
 	}
 	for _, it := range copies {
-		if err := f.svc.lib.EditFields(ctx, it.PID, map[string]string{"mbid": mbid}, waxbin.EditOptions{}); err != nil {
+		if err := f.svc.lib.EditFields(ctx, it.PID, map[string]string{"mbid": splitRecordingMBID}, waxbin.EditOptions{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -83,44 +86,85 @@ func TestPlaylistImportLooksPastAHiddenCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	libraryOf := map[string]string{} // album -> bare library pid
+	libraryOf := map[string]string{}
 	for _, lib := range libs {
-		album := "Single"
 		if lib.Name == "elsewhere" {
-			album = "Compilation"
+			libraryOf["Compilation"] = lib.PID
+		} else {
+			libraryOf["Single"] = lib.PID
 		}
-		libraryOf[album] = strings.TrimPrefix(lib.PID, PrefixLibrary+"-")
 	}
+	return ctx, f, copies, libraryOf
+}
 
+const splitRecordingMBID = "00000000-0000-4000-8000-0000000000ee"
+
+// grantedOnly is a reader granted the one library given by its API pid.
+func grantedOnly(uc *UserCtx, library string) *UserCtx {
+	return &UserCtx{
+		ID: uc.ID, CatalogPID: uc.CatalogPID,
+		Libraries: map[string]bool{strings.TrimPrefix(library, PrefixLibrary+"-"): true},
+	}
+}
+
+// An importer granted one of two libraries that each hold a copy of a
+// recording lands on the copy they may hold, whichever pid it has and
+// whichever album the entry names, and never on the hidden one.
+func TestPlaylistImportLooksPastAHiddenCopy(t *testing.T) {
+	t.Parallel()
+	ctx, f, copies, libraryOf := splitRecording(t)
 	for _, c := range []struct {
 		what            string
 		visible, hidden int
-		want            []string
 	}{
-		{"the visible copy has the lower pid", 0, 1, []string{apiPID(PrefixTrack, copies[0].PID)}},
-		{"the visible copy has the higher pid", 1, 0, nil},
+		{"the visible copy has the lower pid", 0, 1},
+		{"the visible copy has the higher pid", 1, 0},
 	} {
-		reader := &UserCtx{
-			ID: f.uc.ID, CatalogPID: f.uc.CatalogPID,
-			Libraries: map[string]bool{libraryOf[copies[c.visible].Album]: true},
-		}
+		reader := grantedOnly(f.uc, libraryOf[copies[c.visible].Album])
 		out, err := f.svc.Playlists.ImportStreamingPlaylist(ctx, reader, PlaylistImportInput{
 			Source: "portable", Name: c.what,
 			Refs: []PortableRefDTO{{
-				Kind: "track", MBID: mbid, Artist: "Split Artist", Title: "Split Song", Album: copies[c.hidden].Album,
+				Kind: "track", MBID: splitRecordingMBID, Artist: "Split Artist", Title: "Split Song", Album: copies[c.hidden].Album,
 			}},
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if out.Resolved != len(c.want) {
-			t.Errorf("%s: import = %+v, want %d resolved", c.what, out, len(c.want))
+		if out.Resolved != 1 {
+			t.Errorf("%s: import = %+v, want the entry resolved", c.what, out)
 			continue
 		}
-		if len(c.want) > 0 {
-			if got := memberPIDs(t, ctx, f.svc, f.uc, out.PlaylistPID); !samePIDs(got, c.want) {
-				t.Errorf("%s: members = %v, want %v", c.what, got, c.want)
-			}
+		want := []string{apiPID(PrefixTrack, copies[c.visible].PID)}
+		if got := memberPIDs(t, ctx, f.svc, f.uc, out.PlaylistPID); !samePIDs(got, want) {
+			t.Errorf("%s: members = %v, want the visible copy %v", c.what, got, want)
 		}
+	}
+}
+
+// An M3U line naming a file by a relative path that both libraries hold
+// names the one copy its importer may see, which a line with no label
+// takes; for a reader of both it names two, which such a line cannot
+// pick between.
+func TestM3UImportTakesTheOneCopyItsImporterMaySee(t *testing.T) {
+	t.Parallel()
+	ctx, f, copies, libraryOf := splitRecording(t)
+	doc := "#EXTM3U\nsplit.flac\n"
+	for _, c := range copies {
+		reader := grantedOnly(f.uc, libraryOf[c.Album])
+		out, err := f.svc.Playlists.ImportPlaylistM3U(ctx, reader, "From "+c.Album, "", doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{apiPID(PrefixTrack, c.PID)}
+		if got := memberPIDs(t, ctx, f.svc, f.uc, out.Playlist.PID); out.Matched != 1 || !samePIDs(got, want) {
+			t.Errorf("a reader of %s: matched %d, members %v, want %v", c.Album, out.Matched, got, want)
+		}
+	}
+	preview, err := f.svc.Playlists.PreviewPlaylistM3U(ctx, f.uc, doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if preview.Unmatched != 1 {
+		t.Errorf("a reader of both libraries = %+v, want the line unmatched", preview)
 	}
 }

@@ -328,8 +328,9 @@ class _CommandPaletteDialog extends ConsumerWidget {
 
   /// The hits, round-robin by kind: a flat cut over the concatenation
   /// keeps the head, so several matching artists would leave no room for
-  /// the album anybody was after. The artist, author or album named as the
-  /// query leads, as it does the search screen, and is not taken twice.
+  /// the album anybody was after. The person, album, series or show named
+  /// as the query leads, as it does the search screen, and is not taken
+  /// twice.
   List<SearchHit> _hits(SearchResults? results) {
     if (results == null) return const <SearchHit>[];
     final byKind = <List<SearchHit>>[

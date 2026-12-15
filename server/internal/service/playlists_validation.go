@@ -40,6 +40,24 @@ func checkPlaylistName(name string) error {
 	return nil
 }
 
+// maxPlaylistDescription is the contract's bound on a description, in
+// characters: four bytes a character at most, so it always fits the
+// catalog's byte bound.
+const maxPlaylistDescription = 1000
+
+// checkPlaylistDescription answers a description as the catalog stores
+// it, or refuses it past that bound or with what the catalog cannot keep.
+func checkPlaylistDescription(text string) (string, error) {
+	if utf8.RuneCountInString(strings.TrimSpace(text)) > maxPlaylistDescription {
+		return "", errInvalid(fmt.Sprintf("a playlist description may be at most %d characters", maxPlaylistDescription))
+	}
+	out, err := model.CheckPlaylistDescription(text)
+	if err != nil {
+		return "", classify(err)
+	}
+	return out, nil
+}
+
 // emitPlaylistEvent appends playlist change events: always to the
 // acting user, and to every other user when the playlist is (or was)
 // shared, since shared playlists are visible to everyone. barePID is

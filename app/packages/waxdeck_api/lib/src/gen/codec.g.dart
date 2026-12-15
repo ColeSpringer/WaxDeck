@@ -530,6 +530,19 @@ Map<String, Object?> encodeBackupList(BackupList value) => {
   'backups': [for (final e in value.backups) encodeBackup(e)],
 };
 
+BookCredit decodeBookCredit(Map<String, Object?> json, WireContext ctx) {
+  const type = 'BookCredit';
+  return BookCredit(
+    pid: readRequired(json, 'pid', type, wireString),
+    name: readRequired(json, 'name', type, wireString),
+  );
+}
+
+Map<String, Object?> encodeBookCredit(BookCredit value) => {
+  'pid': value.pid,
+  'name': value.name,
+};
+
 BookDetail decodeBookDetail(Map<String, Object?> json, WireContext ctx) {
   const type = 'BookDetail';
   return BookDetail(
@@ -554,6 +567,20 @@ BookDetail decodeBookDetail(Map<String, Object?> json, WireContext ctx) {
       'narrators',
       type,
       (v, at) => wireList(v, at, wireString),
+    ),
+    authorCredits: readRequired(
+      json,
+      'authorCredits',
+      type,
+      (v, at) =>
+          wireList(v, at, (e, at) => decodeBookCredit(wireObject(e, at), ctx)),
+    ),
+    narratorCredits: readRequired(
+      json,
+      'narratorCredits',
+      type,
+      (v, at) =>
+          wireList(v, at, (e, at) => decodeBookCredit(wireObject(e, at), ctx)),
     ),
     series: readOptional(json, 'series', type, wireString),
     seriesPid: readOptional(json, 'seriesPid', type, wireString),
@@ -602,6 +629,10 @@ Map<String, Object?> encodeBookDetail(BookDetail value) => {
   'authors': value.authors,
   'authorPid': ?value.authorPid,
   'narrators': value.narrators,
+  'authorCredits': [for (final e in value.authorCredits) encodeBookCredit(e)],
+  'narratorCredits': [
+    for (final e in value.narratorCredits) encodeBookCredit(e),
+  ],
   'series': ?value.series,
   'seriesPid': ?value.seriesPid,
   'seriesSequence': ?value.seriesSequence,
@@ -6620,6 +6651,7 @@ PlaylistCreate decodePlaylistCreate(
   const type = 'PlaylistCreate';
   return PlaylistCreate(
     name: readRequired(json, 'name', type, wireString),
+    description: readOptional(json, 'description', type, wireString),
     kind: readRequired(json, 'kind', type, wireString),
     visibility: readOptional(json, 'visibility', type, wireString),
     rule: readOptional(
@@ -6639,6 +6671,7 @@ PlaylistCreate decodePlaylistCreate(
 
 Map<String, Object?> encodePlaylistCreate(PlaylistCreate value) => {
   'name': value.name,
+  'description': ?value.description,
   'kind': value.kind,
   'visibility': ?value.visibility,
   if (value.rule case final v?) 'rule': encodeSmartRule(v),
@@ -6691,6 +6724,7 @@ PlaylistImportRequest decodePlaylistImportRequest(
   return PlaylistImportRequest(
     source: readRequired(json, 'source', type, wireString),
     name: readOptional(json, 'name', type, wireString),
+    description: readOptional(json, 'description', type, wireString),
     payload: readOptional(json, 'payload', type, wireString),
     refs: readOptional(
       json,
@@ -6706,6 +6740,7 @@ Map<String, Object?> encodePlaylistImportRequest(PlaylistImportRequest value) =>
     {
       'source': value.source,
       'name': ?value.name,
+      'description': ?value.description,
       'payload': ?value.payload,
       if (value.refs case final v?)
         'refs': [for (final e in v) encodePortableRef(e)],
@@ -6990,6 +7025,7 @@ PlaylistUpdate decodePlaylistUpdate(
   const type = 'PlaylistUpdate';
   return PlaylistUpdate(
     name: readOptional(json, 'name', type, wireString),
+    description: readOptional(json, 'description', type, wireString),
     visibility: readOptional(json, 'visibility', type, wireString),
     rule: readOptional(
       json,
@@ -7002,6 +7038,7 @@ PlaylistUpdate decodePlaylistUpdate(
 
 Map<String, Object?> encodePlaylistUpdate(PlaylistUpdate value) => {
   'name': ?value.name,
+  'description': ?value.description,
   'visibility': ?value.visibility,
   if (value.rule case final v?) 'rule': encodeSmartRule(v),
 };
@@ -7173,6 +7210,7 @@ PortablePlaylist decodePortablePlaylist(
   const type = 'PortablePlaylist';
   return PortablePlaylist(
     name: readRequired(json, 'name', type, wireString),
+    description: readOptional(json, 'description', type, wireString),
     refs: readRequired(
       json,
       'refs',
@@ -7185,6 +7223,7 @@ PortablePlaylist decodePortablePlaylist(
 
 Map<String, Object?> encodePortablePlaylist(PortablePlaylist value) => {
   'name': value.name,
+  'description': ?value.description,
   'refs': [for (final e in value.refs) encodePortableRef(e)],
 };
 
@@ -8567,6 +8606,20 @@ SearchResults decodeSearchResults(Map<String, Object?> json, WireContext ctx) {
       (v, at) =>
           wireList(v, at, (e, at) => decodeSearchHit(wireObject(e, at), ctx)),
     ),
+    narrators: readRequired(
+      json,
+      'narrators',
+      type,
+      (v, at) =>
+          wireList(v, at, (e, at) => decodeSearchHit(wireObject(e, at), ctx)),
+    ),
+    series: readRequired(
+      json,
+      'series',
+      type,
+      (v, at) =>
+          wireList(v, at, (e, at) => decodeSearchHit(wireObject(e, at), ctx)),
+    ),
     albums: readRequired(
       json,
       'albums',
@@ -8588,6 +8641,13 @@ SearchResults decodeSearchResults(Map<String, Object?> json, WireContext ctx) {
       (v, at) =>
           wireList(v, at, (e, at) => decodeSearchHit(wireObject(e, at), ctx)),
     ),
+    podcasts: readRequired(
+      json,
+      'podcasts',
+      type,
+      (v, at) =>
+          wireList(v, at, (e, at) => decodeSearchHit(wireObject(e, at), ctx)),
+    ),
     episodes: readRequired(
       json,
       'episodes',
@@ -8603,9 +8663,12 @@ Map<String, Object?> encodeSearchResults(SearchResults value) => {
   'query': value.query,
   'artists': [for (final e in value.artists) encodeSearchHit(e)],
   'authors': [for (final e in value.authors) encodeSearchHit(e)],
+  'narrators': [for (final e in value.narrators) encodeSearchHit(e)],
+  'series': [for (final e in value.series) encodeSearchHit(e)],
   'albums': [for (final e in value.albums) encodeSearchHit(e)],
   'tracks': [for (final e in value.tracks) encodeSearchHit(e)],
   'books': [for (final e in value.books) encodeSearchHit(e)],
+  'podcasts': [for (final e in value.podcasts) encodeSearchHit(e)],
   'episodes': [for (final e in value.episodes) encodeSearchHit(e)],
   'truncated': value.truncated,
 };

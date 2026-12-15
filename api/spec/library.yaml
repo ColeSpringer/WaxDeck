@@ -208,25 +208,28 @@ paths:
         wrong page.
 
         The `genre`, `artist`, `credit-artist`, `album-artist`, `album`,
-        `release-group`, and `year` dimensions each carry a bucket for
-        the items the dimension is absent from (`[No Genre]`,
-        `[Unknown Artist]`, `[Non-Album]`, `[No Release Group]`,
-        `[Unknown Year]`), with an empty `key` and `unknown` true.
+        `release-group`, `year`, `author`, and `narrator` dimensions each
+        carry a bucket for the items the dimension is absent from
+        (`[No Genre]`, `[Unknown Artist]`, `[Non-Album]`,
+        `[No Release Group]`, `[Unknown Year]`, `[Unknown Author]`,
+        `[No Narrator]`), with an empty `key` and `unknown` true.
         `[No Release Group]` is not `[Non-Album]`: a track on an album
         whose release group is unresolved is in the first and not the
         second.
 
-        `genre` and `credit-artist` are the two many-per-item
-        dimensions: an item contributes a count to every bucket it
-        belongs to, so their bucket counts sum to more than the number
-        of items. Every other dimension buckets an item exactly once.
+        `genre`, `credit-artist`, `author`, and `narrator` are the
+        many-per-item dimensions: an item contributes a count to every
+        bucket it belongs to, so their bucket counts sum to more than
+        the number of items. Every other dimension buckets an item
+        exactly once.
         `kind` has none, because an item's kind is never absent, and a
         custom tag dimension has none, because only items carrying the
         key contribute at all; on those two, drilling an empty
         `facetKey` is `invalid-request` rather than an empty page.
         Podcast episodes are excluded from the music dimensions, which
         they have no artist, album, genre, or year for; the `kind`
-        dimension counts them.
+        dimension counts them. `author` and `narrator` count books
+        alone, and drilling any of their buckets lists books alone.
 
         Counts are scoped to the libraries the caller may see and to
         the caller's tag rules. They also count the explicit items a
@@ -340,12 +343,17 @@ paths:
       operationId: search
       summary: Search the library
       description: >
-        Full-text search across artists, authors, albums, tracks, books,
-        and episodes. Results are grouped by kind and ranked within each
-        group; each group is capped at `limit` hits. An artist or album is
-        a hit only while at least one of its tracks is one the caller can
-        see, and an author only while at least one of their books is, by
-        library grant and content settings.
+        Full-text search across artists, authors, narrators, series,
+        albums, tracks, books, podcasts and episodes. Results are grouped
+        by kind and ranked within each group; each group is capped at
+        `limit` hits. A group of people, albums, series or shows holds
+        those whose own name matches the query and those found through a
+        matching item. An artist is a hit only while they perform or head
+        the album of a track the caller can see, an album only while it
+        holds one, and an author, narrator or series only while a book
+        the caller can see credits or holds them, by library grant and
+        content settings. Episodes and podcasts come only from shows the
+        caller follows.
       tags: [library]
       parameters:
         - name: q
@@ -1084,9 +1092,9 @@ components:
       type: string
       description: >
         A browse dimension: one of `genre`, `artist`, `credit-artist`,
-        `album-artist`, `album`, `release-group`, `year`, `kind`, or a
-        custom tag dimension spelled `tag.<KEY>` (for example
-        `tag.MOOD`).
+        `album-artist`, `album`, `release-group`, `year`, `kind`,
+        `author`, `narrator`, or a custom tag dimension spelled
+        `tag.<KEY>` (for example `tag.MOOD`).
         `release-group` buckets tracks by their album's release group,
         which is the work rather than the edition, so the several
         pressings of one record answer as one bucket.
@@ -1101,6 +1109,10 @@ components:
         canonical spelling.
         `kind` buckets items by what they are; its keys are `track`,
         `book`, and `episode`.
+        `author` buckets a book under every author it credits, where
+        `artist` files it under the first alone, and `narrator` under
+        every narrator it credits; both count books only, and their
+        bucket keys are artist ids, as `artist`'s are.
       example: genre
 
     FacetSort:
@@ -1141,8 +1153,8 @@ components:
           description: >
             The catalog entity behind the bucket, for the dimensions that
             have one (`artist`, `credit-artist`, `album-artist`,
-            `album`, `release-group`). Absent for the unknown bucket and
-            for dimensions that are not entities.
+            `author`, `narrator`, `album`, `release-group`). Absent for
+            the unknown bucket and for dimensions that are not entities.
 
             It is this bucket's `key` carried with the entity's API type
             prefix, so a client holding one has the other: a screen
@@ -1200,29 +1212,35 @@ components:
         kind:
           type: string
           description: >
-            What the hit is (`artist`, `author`, `album`, `track`,
-            `book`, `episode`). An `author` hit is a person credited on
-            a book; its pid is the artist's `ar-` pid.
+            What the hit is (`artist`, `author`, `narrator`, `series`,
+            `album`, `track`, `book`, `podcast`, `episode`). An `author`
+            or `narrator` hit is a person credited on a book in that
+            role; its pid is the artist's `ar-` pid, so one person can be
+            a hit in several groups. A `series` hit carries an `sr-` pid
+            and a `podcast` hit a show's `pc-` pid.
           example: track
         title:
           type: string
           description: Display title.
         subtitle:
           type: string
-          description: Context line (artist for a track, author for a book).
+          description: >
+            Context line: the artist for a track or an album, the author
+            for a book or a series, the show for an episode and the
+            show's author for a podcast.
         exact:
           type: boolean
           default: false
           description: >
-            True on an artist, author or album whose own name is the
-            query, ignoring case, accents, punctuation and spacing
-            (`jayz` finds `Jay-Z`), so a client can lead with it. Absent
-            on every other hit.
+            True on an artist, author, narrator, series, album or
+            podcast whose own name is the query, ignoring case, accents,
+            punctuation and spacing (`jayz` finds `Jay-Z`), so a client
+            can lead with it. Absent on every other hit.
 
     SearchResults:
       type: object
       description: Search results grouped by kind, ranked within each group.
-      required: [query, artists, authors, albums, tracks, books, episodes]
+      required: [query, artists, authors, narrators, series, albums, tracks, books, podcasts, episodes]
       properties:
         query:
           type: string
@@ -1230,18 +1248,33 @@ components:
         artists:
           type: array
           description: >
-            People credited on music: an artist of a track the caller
-            can see. Artists whose own name matches the query rank
-            first, then those found through a matching track.
+            People credited on music: an artist credited on a track the
+            caller can see, or heading its album. Artists whose own name
+            matches the query rank first, then those found through a
+            matching track.
           items:
             $ref: "#/components/schemas/SearchHit"
         authors:
           type: array
           description: >
-            People credited on books: an author of a book the caller can
-            see. Authors whose own name matches the query rank first,
-            then those found through a matching book. A person credited
-            on both music and books is in both groups.
+            People credited on books: every author of a book the caller
+            can see. Authors whose own name matches the query rank
+            first, then those found through a matching book. A person
+            credited on both music and books is in both groups.
+          items:
+            $ref: "#/components/schemas/SearchHit"
+        narrators:
+          type: array
+          description: >
+            People who read books: every narrator of a book the caller
+            can see, ranked as authors are.
+          items:
+            $ref: "#/components/schemas/SearchHit"
+        series:
+          type: array
+          description: >
+            Book series holding a book the caller can see, ranked as
+            authors are.
           items:
             $ref: "#/components/schemas/SearchHit"
         albums:
@@ -1257,8 +1290,16 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/SearchHit"
+        podcasts:
+          type: array
+          description: >
+            Shows the caller follows, by name or through a matching
+            episode, ranked as authors are.
+          items:
+            $ref: "#/components/schemas/SearchHit"
         episodes:
           type: array
+          description: Episodes of shows the caller follows.
           items:
             $ref: "#/components/schemas/SearchHit"
         truncated:
@@ -1554,10 +1595,10 @@ components:
               type: string
               format: date-time
               description: >
-                When the item entered the library: when its primary file,
-                or a copy of it the caller can see found before that, was
-                found. An episode's is when its show's feed first listed
-                it here, whether or not its audio has been fetched.
+                When the item entered the library, the time the
+                recently-added list orders it by. An episode's is when its
+                show's feed first listed it here, whether or not its audio
+                has been fetched.
             copies:
               type: integer
               default: 0

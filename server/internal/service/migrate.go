@@ -20,7 +20,6 @@ import (
 
 	"github.com/colespringer/waxbin"
 	"github.com/colespringer/waxbin/model"
-	"github.com/colespringer/waxbin/query"
 
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
 	"github.com/colespringer/waxdeck/server/internal/scrobble"
@@ -147,16 +146,20 @@ type migrationSummary struct {
 	// switch turned off leaves part of it unread and keeps it too.
 	ExportConsumed bool `json:"exportConsumed,omitempty"`
 	// Ties counts the matched entries that took one of several copies of
-	// one recording: the library holds it more than once and nothing in
-	// the entry tells the copies apart.
+	// one recording the target account may hold: it holds it more than
+	// once and nothing in the entry tells the copies apart.
 	Ties int `json:"ties,omitempty"`
-	// Refused counts plays the ingest would not record: the target
-	// account is not allowed the item - a library it is not on, or a
-	// content rule that hides it - or the session the source described
-	// was not one a listen can be. Kept apart from Unmatched, which is
-	// the catalog not holding the recording at all: an administrator
-	// importing onto a restricted member would otherwise read thousands
-	// matched, nothing written, and nothing saying why.
+	// NotHeld counts entries the catalog holds only where the target
+	// account may not: a library it is not on, or a content rule that
+	// hides it. Kept apart from Unmatched, which is the catalog not
+	// holding the recording at all: an administrator importing onto a
+	// restricted member would otherwise read thousands unmatched and
+	// nothing saying why.
+	NotHeld int `json:"notHeld,omitempty"`
+	// Refused counts plays the ingest would not record: the session the
+	// source described was not one a listen can be, or the account lost
+	// the item between its match and the write (its grants changed
+	// during the run).
 	Refused int `json:"refused,omitempty"`
 	// UnmatchedEntities counts starred albums and artists that reached
 	// no local entity, kept apart from the per-song Unmatched count: a
@@ -168,6 +171,8 @@ type migrationSummary struct {
 // migrationSamples carries a bounded set of examples for the report.
 type migrationSamples struct {
 	Unmatched []string `json:"unmatched"`
+	// NotHeld names entries the target account may not hold.
+	NotHeld []string `json:"notHeld,omitempty"`
 	// Ties names entries that took a tie, each with how many copies tied.
 	Ties []string `json:"ties,omitempty"`
 	// UnmatchedEntities samples starred albums and artists that missed,
@@ -194,6 +199,22 @@ func (s *migrationSummary) noteUnmatched(artist, title string) {
 	s.Samples.Unmatched = append(s.Samples.Unmatched, migrationEntryLabel(artist, title))
 }
 
+// noteResolve counts one entry's resolve: a match, an entry the account
+// may not hold, or a miss.
+func (s *migrationSummary) noteResolve(artist, title string, m migrationMatch) {
+	switch {
+	case m.item != nil:
+		s.noteMatch(artist, title, m.copies)
+	case m.notHeld:
+		s.NotHeld++
+		if len(s.Samples.NotHeld) < migrateUnmatchedSamples {
+			s.Samples.NotHeld = append(s.Samples.NotHeld, migrationEntryLabel(artist, title))
+		}
+	default:
+		s.noteUnmatched(artist, title)
+	}
+}
+
 // noteMatch counts a match, and a tie when copies, two or more items of
 // one recording, tied for it, keeping a bounded sample of the ties.
 func (s *migrationSummary) noteMatch(artist, title string, copies int) {
@@ -208,12 +229,10 @@ func (s *migrationSummary) noteMatch(artist, title string, copies int) {
 	s.Samples.Ties = append(s.Samples.Ties, fmt.Sprintf("%s (%d copies)", migrationEntryLabel(artist, title), copies))
 }
 
-// noteRefusedListens counts the sessions an ingest permanently refused.
-// Mostly the target account not being allowed the item - the importer
-// resolved it against the catalog and the ingest resolves it again
-// against that account - and sometimes a play the source described in a
-// way no listen can be recorded from, a timestamp years ahead of the
-// server being the one that actually happens.
+// noteRefusedListens counts the sessions an ingest permanently refused:
+// a play the source described in a way no listen can be recorded from,
+// a timestamp years ahead of the server being the one that happens, or
+// an item the account lost between its match and the ingest.
 func (s *migrationSummary) noteRefusedListens(rejected []RejectedListen) {
 	s.Refused += len(rejected)
 }
@@ -625,12 +644,36 @@ func (l *Migrate) openMigrationSecret(sealedB64 string) (string, error) {
 	return string(pt), nil
 }
 
+// migrationMatch is one source item's resolve for the target account:
+// the match (nil for a miss), how many of the account's copies of one
+// recording tied for it, and on a miss whether the catalog holds it only
+// where the account may not.
+type migrationMatch struct {
+	item    *model.ItemView
+	copies  int
+	notHeld bool
+}
+
 // resolveMigrationRef walks the catalog's resolve ladder for one source
-// item, answering the match (nil for a miss) and how many copies of one
-// recording tied for it.
-func (l *Migrate) resolveMigrationRef(ctx context.Context, ref model.PortableRef) (*model.ItemView, int, error) {
-	m, err := l.resolveTakingTie(ctx, ref)
-	return m.Item, m.Candidates, err
+// item as the target account may hold it.
+func (l *Migrate) resolveMigrationRef(ctx context.Context, uc *UserCtx, ref model.PortableRef) (migrationMatch, error) {
+	scope := l.acceptFor(ctx, uc)
+	m, err := l.resolveTakingTie(ctx, ref, scope.accept)
+	if err != nil {
+		return migrationMatch{}, err
+	}
+	// A declined tie among the account's own copies is a miss the
+	// account could hold; only a refusal with nothing else left is not.
+	return migrationMatch{item: m.Item, copies: m.Candidates, notHeld: m.Item == nil && len(m.Tied) == 0 && scope.refused}, nil
+}
+
+// acceptFor scopes a resolution to what the target account may hold, by
+// the test its writes apply (getVisibleItem's): its grants and its
+// content rules.
+func (l *Migrate) acceptFor(ctx context.Context, uc *UserCtx) *refScope {
+	return newRefScope(func(v *model.ItemView) bool {
+		return l.Grants.viewVisible(ctx, uc, v) && l.Grants.allowedByContent(ctx, uc, v)
+	})
 }
 
 // resolveTakingTie resolves one ref, taking a tie between copies of one
@@ -639,12 +682,12 @@ func (l *Migrate) resolveMigrationRef(ctx context.Context, ref model.PortableRef
 // walked again without ties, and a unique match there is the answer. A tie
 // the ladder cannot prove misses either way, and one taken on the last
 // rung has no rung after it.
-func (l *Migrate) resolveTakingTie(ctx context.Context, ref model.PortableRef) (waxbin.RefMatch, error) {
-	m, err := l.resolveRef(ctx, ref, waxbin.ResolveOptions{AcceptSameRecording: true})
+func (l *Migrate) resolveTakingTie(ctx context.Context, ref model.PortableRef, accept model.ItemFilter) (waxbin.RefMatch, error) {
+	m, err := l.resolveRef(ctx, ref, waxbin.ResolveOptions{AcceptSameRecording: true, Accept: accept})
 	if err != nil || !tieAboveLastRung(m.Rung, m.Candidates) {
 		return m, err
 	}
-	plain, err := l.resolveRef(ctx, ref, waxbin.ResolveOptions{})
+	plain, err := l.resolveRef(ctx, ref, waxbin.ResolveOptions{Accept: accept})
 	if err != nil {
 		return waxbin.RefMatch{}, err
 	}
@@ -669,55 +712,36 @@ func (l *Migrate) resolveRef(ctx context.Context, ref model.PortableRef, opts wa
 }
 
 // resolveGroupMember resolves one member song of a starred album or
-// artist, for the entity its match names. A unique match is sure, and so
-// is a tie whose copies all name the pick's entity, since then the copy
-// decides nothing. Any other tie is only a fallback: the copy decides the
-// group (a song on its album and on a compilation stars one or the
-// other), so the caller takes it only when no member of the group is sure.
-func (l *Migrate) resolveGroupMember(ctx context.Context, ref model.PortableRef, entity func(*model.ItemView) model.PID) (sure, fallback *model.ItemView, err error) {
-	m, err := l.resolveTakingTie(ctx, ref)
+// artist for the target account, for the entity its match names. A
+// unique match is sure, and so is a tie whose copies all name the pick's
+// entity, since then the copy decides nothing. Any other tie is only a
+// fallback: the copy decides the group (a song on its album and on a
+// compilation stars one or the other), so the caller takes it only when
+// no member of the group is sure.
+func (l *Migrate) resolveGroupMember(ctx context.Context, uc *UserCtx, ref model.PortableRef, entity func(*model.ItemView) model.PID) (sure, fallback *model.ItemView, err error) {
+	m, err := l.resolveTakingTie(ctx, ref, l.acceptFor(ctx, uc).accept)
 	if err != nil || m.Item == nil || m.Candidates < 2 {
 		return m.Item, nil, err
 	}
-	agrees, err := l.copiesAgree(ctx, m, entity)
-	if err != nil || !agrees {
-		return nil, m.Item, err
+	if !copiesAgree(m, entity) {
+		return nil, m.Item, nil
 	}
 	return m.Item, nil, nil
 }
 
 // copiesAgree reports whether every copy that tied for m names the entity
-// its pick does. Only copies that can be listed are judged: the tracks
-// carrying the pick's recording id, which a tie on that id rests on,
-// counted against the tie. The catalog keeps a recording id as tagged and
-// matches it in any case, so the copies are read the same way. A tie
-// whose copies cannot all be listed so does not agree.
-func (l *Migrate) copiesAgree(ctx context.Context, m waxbin.RefMatch, entity func(*model.ItemView) model.PID) (bool, error) {
+// its pick does.
+func copiesAgree(m waxbin.RefMatch, entity func(*model.ItemView) model.PID) bool {
 	want := entity(m.Item)
-	if want == "" || m.Item.MBID == "" {
-		return false, nil
+	if want == "" {
+		return false
 	}
-	// A prefix LIKE folds ASCII case as the catalog's match does; the
-	// comparison below drops ids that only begin with this one.
-	read, err := l.lib.Query(ctx, visibleTracks().Where("mbid", query.OpStartsWith, m.Item.MBID).Build(), "")
-	if err != nil {
-		return false, err
-	}
-	var copies []*model.ItemView
-	for _, c := range read {
-		if strings.EqualFold(c.MBID, m.Item.MBID) {
-			copies = append(copies, c)
-		}
-	}
-	if len(copies) != m.Candidates {
-		return false, nil
-	}
-	for _, c := range copies {
+	for _, c := range m.Tied {
 		if entity(c) != want {
-			return false, nil
+			return false
 		}
 	}
-	return true, nil
+	return true
 }
 
 // migrateSessionID is the deterministic idempotency key for one

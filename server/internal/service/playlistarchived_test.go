@@ -11,13 +11,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/colespringer/waxbin"
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/query"
-
-	"github.com/colespringer/waxdeck/fixtures"
 )
 
 // trashItems deletes the named items to the trash, the state of a
@@ -958,6 +954,34 @@ func TestShuffledSmartListExportsPortably(t *testing.T) {
 	}
 }
 
+// A shuffled list holding an episode never fetched exports it: the export
+// describes the draw it read, so a member with no file to be named back
+// by keeps its ref.
+func TestShuffledSmartListExportsAnUnfetchedEpisode(t *testing.T) {
+	t.Parallel()
+	f := openStubFeeds(t, &stubFeed{kind: model.SourceRSS, n: 3, prefix: "Drawn"})
+	f.subscribe(t, "https://feeds.example/drawn", "rss")
+	pl := smartPlaylist(t, f.ctx, f.svc, f.uc, "Shuffled episodes", "private", SmartRule{
+		Root:  RuleNode{Type: "condition", Field: "mediaType", Op: "is", Value: "podcast"},
+		Limit: 3, LimitMode: "random",
+	})
+	_, refs, err := f.svc.Playlists.ExportPlaylistPortable(f.ctx, f.uc, pl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var titles []string
+	for _, r := range refs {
+		if r.Kind != string(model.KindEpisode) {
+			t.Errorf("ref %+v, want an episode", r)
+		}
+		titles = append(titles, r.Title)
+	}
+	slices.Sort(titles)
+	if want := []string{"Drawn 000", "Drawn 001", "Drawn 002"}; !slices.Equal(titles, want) {
+		t.Errorf("exported %v, want every unfetched episode %v", titles, want)
+	}
+}
+
 // shareOwner creates a plain account and returns its id and context.
 func shareOwner(t *testing.T, ctx context.Context, svc *Library, name string) (string, *UserCtx) {
 	t.Helper()
@@ -1186,98 +1210,6 @@ func TestSyncedMembersBackOffAnEditMadeSinceTheRead(t *testing.T) {
 	}
 	if got := memberPIDs(t, ctx, svc, uc, created.PID); !slices.Equal(got, pids[:2]) {
 		t.Errorf("members = %v, want the edit's %v", got, pids[:2])
-	}
-}
-
-// The portable export pairs the catalog's ref export with a member read,
-// and the pairing must not slip when the list changes between the two:
-// with two members a reader cannot tell apart by kind, title and length,
-// one of them hidden from that reader, an edit racing the export may make
-// it refuse, and must never hand out the hidden one's ref.
-func TestPortableExportNeverPairsAcrossAnEdit(t *testing.T) {
-	t.Parallel()
-	f := newGenreFixture(t)
-	twin := func(name, artist string) fixtures.Spec {
-		s := genreTrack(name, "Twin", "Jazz", 3*time.Second)
-		s.Tags["ARTIST"] = artist
-		return s
-	}
-	if _, err := fixtures.Generate(f.libDir, twin("twin-seen", "Seen Twin"), twin("twin-hidden", "Hidden Twin")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.svc.lib.Scan(f.ctx, waxbin.ScanRequest{}); err != nil {
-		t.Fatal(err)
-	}
-	byArtist := map[string]string{}
-	page, err := f.svc.Reads.Items(f.ctx, f.uc, ItemFilter{}, "", 100)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, row := range page.Items {
-		if row.Title == "Twin" {
-			byArtist[row.Artist] = row.PID
-		}
-	}
-	seen, hidden := byArtist["Seen Twin"], byArtist["Hidden Twin"]
-	if seen == "" || hidden == "" {
-		t.Fatalf("twins = %v", byArtist)
-	}
-	if _, err := f.svc.Editor.SetItemTag(f.ctx, f.uc, hidden, "MOOD", []string{"calm"}, MetadataEditParams{Lock: false, Force: false}); err != nil {
-		t.Fatal(err)
-	}
-	pl, err := f.svc.Playlists.CreatePlaylist(f.ctx, f.uc, PlaylistCreate{
-		Name: "Twins", Kind: "static", Visibility: "shared", ItemPIDs: []string{hidden, seen},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	kid := f.calmDenied()
-
-	stop, flipped := make(chan struct{}), make(chan struct{})
-	quiet := func() {
-		select {
-		case <-stop:
-		default:
-			close(stop)
-		}
-		<-flipped
-	}
-	defer quiet()
-	go func() {
-		defer close(flipped)
-		orders := [][]string{{seen, hidden}, {hidden, seen}}
-		for i := 0; ; i++ {
-			select {
-			case <-stop:
-				return
-			default:
-			}
-			if err := f.svc.Playlists.ReplacePlaylistItems(f.ctx, f.uc, pl.PID, orders[i%2], nil); err != nil {
-				t.Error(err)
-				return
-			}
-			time.Sleep(time.Millisecond)
-		}
-	}()
-	export := func() ([]PortableRefDTO, error) {
-		t.Helper()
-		_, refs, err := f.svc.Playlists.ExportPlaylistPortable(f.ctx, kid, pl.PID)
-		for _, r := range refs {
-			if r.Artist == "Hidden Twin" {
-				t.Fatalf("an export handed out the hidden twin's ref: %+v", r)
-			}
-		}
-		return refs, err
-	}
-	for range 60 {
-		if _, err := export(); err != nil && KindOf(err) != KindConflict {
-			t.Fatal(err)
-		}
-	}
-	// Once the list holds still, the export goes through.
-	quiet()
-	if refs, err := export(); err != nil || len(refs) != 1 || refs[0].Artist != "Seen Twin" {
-		t.Errorf("the export of a quiet list = %+v, %v; want the seen twin alone", refs, err)
 	}
 }
 

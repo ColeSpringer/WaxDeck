@@ -2345,6 +2345,184 @@ void main() {
       expect(_byId(SemanticsIds.entityAuthorBooks), findsNothing);
     });
 
+    testWidgets('an artist only featured lists the tracks that credit them, '
+        'and the releases those are on', (tester) async {
+      // "Eli Echo feat. Fea Turing": a search hit for the guest opens
+      // here, with no track of their own to list.
+      final repository = FakeRepository()
+        ..entityCards['ar-1'] = const EntityCard(
+          pid: 'ar-1',
+          kind: EntityCardKind.artist,
+          title: 'Fea Turing',
+        )
+        ..facetItems['credit-artist 1'] = <ItemSummary>[
+          _track('Duet', artist: 'Eli Echo feat. Fea Turing', album: 'Echoes'),
+        ]
+        ..facets['album|credit-artist|1'] = const <FacetBucket>[
+          FacetBucket(
+            key: 'guest',
+            label: 'Echoes',
+            count: 1,
+            entityPid: 'al-guest',
+          ),
+        ];
+      await _pump(tester, const ArtistScreen(pid: 'ar-1'), repository);
+
+      expect(find.text('Nothing by this artist'), findsNothing);
+      expect(_rowTitles(tester), <String>['Duet']);
+      expect(find.text('Appears on'), findsOneWidget);
+      // Their releases are the ones they head, and they head none.
+      expect(find.text('Releases'), findsNothing);
+      expect(find.text('1 release'), findsNothing);
+      expect(_byId(SemanticsIds.entityAlbum('al-guest')), findsOneWidget);
+
+      await tester.tap(_byId(SemanticsIds.entityAlbum('al-guest')));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlbumScreen), findsOneWidget);
+    });
+
+    testWidgets('an artist only featured on tracks with no album lists them '
+        'and plays them', (tester) async {
+      // A loose single or a rip tagged "Artist feat. Guest" and nothing
+      // more: no album to draw a release from.
+      const loose = ItemSummary(
+        pid: 'tr-loose',
+        mediaType: MediaType.music,
+        title: 'Loose Single',
+        artist: 'Eli Echo feat. Fea Turing',
+        artistPid: 'ar-2',
+        durationMs: 200000,
+      );
+      final repository = FakeRepository()
+        ..entityCards['ar-1'] = const EntityCard(
+          pid: 'ar-1',
+          kind: EntityCardKind.artist,
+          title: 'Fea Turing',
+        )
+        ..facetItems['credit-artist 1'] = <ItemSummary>[loose]
+        ..facets['album|credit-artist|1'] = const <FacetBucket>[
+          FacetBucket(key: '', label: '[Non-Album]', count: 1, unknown: true),
+        ];
+      final container = await _pump(
+        tester,
+        const ArtistScreen(pid: 'ar-1'),
+        repository,
+      );
+
+      expect(find.text('Nothing by this artist'), findsNothing);
+      expect(_rowTitles(tester), <String>['Loose Single']);
+      expect(find.text('1 track'), findsOneWidget);
+      expect(
+        tester.getSemantics(_byId(SemanticsIds.entityPlay)),
+        isSemantics(hasEnabledState: true, isEnabled: true),
+      );
+
+      await tester.tap(_byId(SemanticsIds.entityPlay));
+      await tester.pump();
+      final queue = container.read(queueControllerProvider);
+      expect(queue.length, 1);
+      // The cursor of a credit listing is not one the artist's own
+      // listing can page on.
+      expect(queue.source.rolling, isFalse);
+      container.read(queueControllerProvider.notifier).clear();
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('a guest on loose singles has every credited track on the '
+        'page', (tester) async {
+      // No release shelf holds album-less tracks, so the page itself does.
+      final repository = FakeRepository()
+        ..entityCards['ar-1'] = const EntityCard(
+          pid: 'ar-1',
+          kind: EntityCardKind.artist,
+          title: 'Fea Turing',
+        )
+        ..facetItems['credit-artist 1'] = <ItemSummary>[
+          for (var i = 0; i < 7; i++)
+            ItemSummary(
+              pid: 'tr-single-$i',
+              mediaType: MediaType.music,
+              title: 'Single $i',
+              artist: 'Eli Echo feat. Fea Turing',
+              artistPid: 'ar-2',
+              durationMs: 200000,
+            ),
+        ];
+      await _pump(tester, const ArtistScreen(pid: 'ar-1'), repository);
+
+      expect(_rowTitles(tester), <String>[
+        for (var i = 0; i < 7; i++) 'Single $i',
+      ]);
+      expect(_byId(SemanticsIds.entityAllTracks), findsNothing);
+    });
+
+    testWidgets('an album artist who performs none of it lists the tracks '
+        'of the releases they head', (tester) async {
+      // A compilation headed "Varied Hands" whose tracks each name their
+      // own artist.
+      final repository = FakeRepository()
+        ..entityCards['ar-1'] = const EntityCard(
+          pid: 'ar-1',
+          kind: EntityCardKind.artist,
+          title: 'Varied Hands',
+        )
+        ..facetItems['album-artist 1'] = <ItemSummary>[
+          _track('Overture', artist: 'Ola Strings', album: 'Collected'),
+        ]
+        ..facets['album|album-artist|1'] = const <FacetBucket>[
+          FacetBucket(
+            key: 'col',
+            label: 'Collected',
+            count: 12,
+            entityPid: 'al-col',
+          ),
+          FacetBucket(key: '', label: '[Non-Album]', count: 2, unknown: true),
+        ];
+      await _pump(tester, const ArtistScreen(pid: 'ar-1'), repository);
+
+      expect(find.text('Nothing by this artist'), findsNothing);
+      expect(_rowTitles(tester), <String>['Overture']);
+      expect(
+        tester.getSemantics(_byId(SemanticsIds.entityPlay)),
+        isSemantics(hasEnabledState: true, isEnabled: true),
+      );
+      expect(find.text('Releases'), findsOneWidget);
+      expect(find.text('12 tracks'), findsOneWidget);
+      expect(_byId(SemanticsIds.entityAlbum('al-col')), findsOneWidget);
+      expect(find.text('[Non-Album]'), findsNothing);
+      expect(find.text('Appears on'), findsNothing);
+    });
+
+    testWidgets('an album artist heading more releases than a page has them '
+        'all on the shelf', (tester) async {
+      final repository = FakeRepository()
+        ..entityCards['ar-1'] = const EntityCard(
+          pid: 'ar-1',
+          kind: EntityCardKind.artist,
+          title: 'Various Artists',
+        )
+        ..facetItems['album-artist 1'] = <ItemSummary>[
+          _track('Opener', artist: 'Ola Strings', album: 'Comp 0'),
+        ]
+        ..facets['album|album-artist|1'] = <FacetBucket>[
+          for (var i = 0; i < 600; i++)
+            FacetBucket(
+              key: 'c$i',
+              label: 'Comp $i',
+              count: 10,
+              entityPid: 'al-c$i',
+            ),
+        ];
+      await _pump(tester, const ArtistScreen(pid: 'ar-1'), repository);
+
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ArtistScreen)),
+      );
+      final shelf = container.read(headedReleasesProvider('ar-1')).value;
+      expect(shelf?.length, 600);
+      expect(shelf?.last.entityPid, 'al-c599');
+    });
+
     testWidgets('an artist bigger than a page is a window over it', (
       tester,
     ) async {

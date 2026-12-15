@@ -10,10 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/text/unicode/norm"
-
 	waxart "github.com/colespringer/waxbin/art"
-	"github.com/colespringer/waxbin/identity"
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/query"
 	"github.com/colespringer/waxbin/read"
@@ -62,8 +59,8 @@ func newReads(c *core, _ Config) *Reads { return &Reads{core: c} }
 // drill one bucket of a browse dimension (the enumeration answers both
 // values); FacetKey is legitimately empty for a dimension's unknown
 // bucket, so the pair is applied whenever Facet is set. Library narrows
-// the listing to one library (lb-...), within the caller's grants as
-// every listing is.
+// the listing to what is placed in one library (lb-...) by its primary
+// file, within the caller's grants as every listing is.
 type ItemFilter struct {
 	MediaType string
 	Facet     string
@@ -110,7 +107,7 @@ func applyItemFilter(b *query.Builder, filter ItemFilter) (*query.Builder, []str
 			return nil, nil, errInvalid("unknown library " + filter.Library)
 		}
 		// Named only when set, so a scope minted without it keeps its hash.
-		b, scope = b.Where("library", query.OpIs, string(lib)), append(scope, filter.Library)
+		b, scope = b.Where("primary_library", query.OpIs, string(lib)), append(scope, filter.Library)
 	}
 	return b, scope, nil
 }
@@ -451,17 +448,16 @@ func (l *Reads) pageDTO(ctx context.Context, uc *UserCtx, subs *subscriptionFilt
 // the pool and SearchResults.Truncated reports when it filled.
 const searchMaxCandidates = 5000
 
-// Search runs grouped full-text search. Restricted callers get item
-// hits filtered by library visibility, and artist and album groups
-// filtered by entity library attribution: an entity survives when one
-// of the libraries holding its members is granted to the caller.
+// Search runs grouped full-text search. The catalog ranks every group
+// and gathers the entity groups (artists, authors, narrators, series,
+// albums, shows) from the items it matched and by name. A restricted
+// caller's grants select by the primary file's library inside that
+// ranking (`SearchOptions.PrimaryLibraries`), and episodes keep to the
+// shows the caller follows (`SearchOptions.Podcasts`), administrators
+// included.
 //
-// Artists and albums need a track the caller's listings offer, so an
-// author with no music is not an artist. Authors are the people a book
-// hit is filed under (searchAuthors).
-//
-// The state rule rides the query now, as `SearchOptions.States`,
-// so archived items never enter the ranking. That deleted the widening
+// The state rule rides the query too, as `SearchOptions.States`, so
+// archived items never enter the ranking. That deleted the widening
 // pass this used to carry: the archived filter was the only one that bit
 // every caller, so on a single-administrator install - which is most of
 // them - a group could not come back short before it, and a whole album
@@ -470,42 +466,26 @@ const searchMaxCandidates = 5000
 // *in those states*, which is the pairing that makes one pass enough.
 //
 // The remaining filters run after the per-group cap, so a group can
-// still come back short of `limit` for them: grants and content rules
-// for a restricted caller, and for everyone the episode group's
-// subscriptions. That was true before the widening pass existed and is
-// what it deliberately never tried to fix.
+// still come back short of `limit` for them: for every caller, an artist
+// must perform or head the album of a track the caller is offered (an
+// artist page opens on those, so a producer-only credit is no hit) and
+// an album must hold one; an item must pass the caller's content
+// settings (tag rules, and the explicit toggle for episodes); and under
+// tag rules an author, narrator or series must hold a book that passes.
 func (l *Reads) Search(ctx context.Context, uc *UserCtx, q string, limit int) (SearchResults, error) {
-	// A restricted caller with no granted libraries can see nothing: every
-	// item hit fails the visibility check below and entity groups are
-	// omitted, so skip the FTS ranking entirely rather than rank a whole
-	// corpus and then discard all of it.
+	// A restricted caller with no granted libraries can see nothing, and
+	// an empty library list is no scope at all to the catalog, so skip the
+	// FTS ranking entirely rather than rank a whole corpus unscoped.
 	if !uc.AllLibraries && len(uc.Libraries) == 0 {
 		return SearchResults{Query: q}, nil
 	}
-	opts := read.SearchOptions{
-		Limit:         limit,
-		MaxCandidates: searchMaxCandidates,
-		States:        listableStates,
+	shows, err := l.Podcasts.searchShows(ctx, uc)
+	if err != nil {
+		return SearchResults{}, err
 	}
-	if l.searchCandidates > 0 {
-		opts.MaxCandidates = l.searchCandidates
-	}
-	subs := l.Podcasts.newSubscriptionFilter(uc)
-	// A restricted caller sees an episode by the podcast library rule the
-	// listings hold, wherever its file sits, and is shown only episodes of
-	// shows it follows: one that follows none needs no episode searched.
-	episodes := uc.AllLibraries || (l.Grants.podcastsVisible(ctx, uc) && subs.followsAny(ctx, l.Podcasts))
-	// A restricted caller's item hits are filtered by library visibility
-	// below; scoping the FTS pool to the same libraries up front shrinks
-	// the worst-case ranking set and drops fileless items, which fail
-	// closed for these callers anyway. Full-visibility callers scan
-	// unscoped. An empty grant leaves the scope open and the post-filter
-	// drops everything, the same empty answer a scoped scan would give.
-	if !uc.AllLibraries && len(uc.Libraries) > 0 {
-		opts.Libraries = make([]model.PID, 0, len(uc.Libraries))
-		for lib := range uc.Libraries {
-			opts.Libraries = append(opts.Libraries, model.PID(lib))
-		}
+	opts := l.searchOptions(uc, limit, shows)
+	episodes := len(shows) > 0
+	if !uc.AllLibraries {
 		// Every podcast library, so an episode fetched under an earlier
 		// podcast directory is found as the listings find it.
 		if episodes {
@@ -515,7 +495,7 @@ func (l *Reads) Search(ctx context.Context, uc *UserCtx, q string, limit int) (S
 			}
 			for _, lib := range podcastLibs {
 				if !uc.Libraries[lib] {
-					opts.Libraries = append(opts.Libraries, model.PID(lib))
+					opts.PrimaryLibraries = append(opts.PrimaryLibraries, model.PID(lib))
 				}
 			}
 		}
@@ -527,123 +507,177 @@ func (l *Reads) Search(ctx context.Context, uc *UserCtx, q string, limit int) (S
 	// Except an unfetched episode, which has no file for a library scope
 	// to reach. A caller who sees the podcast library sees every episode
 	// of the shows it follows, so the unfetched backlog is searched too,
-	// and only it: its episode hits follow the scoped ones, and the
-	// filters below still apply. The answer reads as cut short only for
-	// what the caller is granted, the backlog included.
-	if len(opts.Libraries) > 0 && episodes {
+	// and only it: its episode and show hits follow the scoped ones, and
+	// the filters below still apply. The answer reads as cut short only
+	// for what the caller is granted, the backlog included.
+	if len(opts.PrimaryLibraries) > 0 && episodes {
 		backlog := opts
-		backlog.Libraries = nil
+		backlog.PrimaryLibraries = nil
 		backlog.States = []model.ItemState{model.StateRemote}
 		more, err := l.lib.Search(ctx, q, backlog)
 		if err != nil {
 			return SearchResults{}, classify(err)
 		}
-		seen := make(map[model.PID]bool, len(res.Episodes))
-		for _, h := range res.Episodes {
-			seen[h.PID] = true
-		}
-		for _, h := range more.Episodes {
-			if !seen[h.PID] {
-				res.Episodes = append(res.Episodes, h)
-			}
-		}
+		res.Episodes = appendUnseen(res.Episodes, more.Episodes)
+		res.Podcasts = appendUnseen(res.Podcasts, more.Podcasts)
 		res.Truncated = res.Truncated || more.Truncated
 	}
-	// truncate cuts a filtered group to the contract's cap. The catalog
-	// already capped at the same number, so this only ever bites when a
-	// filter below returned everything it was given.
-	truncate := func(hits []SearchHit) []SearchHit {
-		if len(hits) > limit {
-			return hits[:limit]
-		}
-		return hits
-	}
-	convEntity := func(hits []read.SearchHit, prefix string) ([]SearchHit, error) {
-		// Entities carry no stored library column, so every hit is kept
-		// only when one of its tracks passes the caller's listing scope,
-		// in one facet per kind. The facet is the gate, so a failure can
-		// neither hand the caller entities it may not see nor pass as an
-		// honest empty group: it fails the search.
-		pids := make([]model.PID, 0, len(hits))
+	// convEntity keeps, when gate is set, the hits one of whose members
+	// of kind the caller's listings offer, asking each scope in turn for
+	// the hits the ones before it did not keep. The facet is the gate,
+	// so a failure can neither hand the caller entities it may not see
+	// nor pass as an honest empty group: it fails the search.
+	convEntity := func(hits []read.SearchHit, prefix string, gate bool, kind model.Kind, scopes ...string) ([]SearchHit, error) {
+		keep := make(map[model.PID]bool, len(hits))
+		pending := make([]model.PID, 0, len(hits))
 		for _, h := range hits {
-			pids = append(pids, h.PID)
-		}
-		live, err := l.entityMemberCounts(ctx, uc, prefix, model.KindTrack, pids)
-		if err != nil {
-			return nil, err
-		}
-		out := make([]SearchHit, 0, len(hits))
-		for _, h := range hits {
-			if live[h.PID] == 0 {
-				continue
+			if gate {
+				pending = append(pending, h.PID)
+			} else {
+				keep[h.PID] = true
 			}
-			out = append(out, SearchHit{
-				PID:      apiPID(prefix, h.PID),
-				Kind:     h.Kind,
-				Title:    h.Title,
-				Subtitle: h.Subtitle,
-				Exact:    h.Exact,
-			})
 		}
-		return truncate(out), nil
-	}
-	convItem := func(hits []read.SearchHit, prefix string) []SearchHit {
-		out := make([]SearchHit, 0, len(hits))
-		for _, h := range hits {
-			// Every filter here runs after the catalog's per-group cap. The
-			// episode arm bites everyone; the rest only a restricted
-			// caller, since the state rule that applied to everybody rides
-			// the query now.
-			if prefix == PrefixEpisode {
-				// Title and transcript matches alike, by the podcast
-				// library and the caller's subscriptions, as every list
-				// surface decides them.
-				if !episodes || !subs.allowsEpisodePID(ctx, l.Podcasts, h.PID) {
-					continue
+		for _, scope := range scopes {
+			if len(pending) == 0 {
+				break
+			}
+			live, err := l.entityMemberCounts(ctx, uc, scope, kind, pending)
+			if err != nil {
+				return nil, err
+			}
+			rest := pending[:0]
+			for _, pid := range pending {
+				if live[pid] > 0 {
+					keep[pid] = true
+				} else {
+					rest = append(rest, pid)
 				}
-			} else if !uc.AllLibraries && !l.Grants.itemVisible(ctx, uc, h.PID) {
-				continue
 			}
-			if !l.Grants.contentAllowsPID(ctx, uc, h.PID) {
-				continue
-			}
-			title, subtitle := h.Title, h.Subtitle
-			if prefix == PrefixEpisode {
-				// The episode's and its show's titles, as its feed gives them.
-				title, subtitle = clipFeedTitle(title), clipFeedTitle(subtitle)
-			}
-			out = append(out, SearchHit{
-				PID:      apiPID(prefix, h.PID),
-				Kind:     h.Kind,
-				Title:    title,
-				Subtitle: subtitle,
-				Exact:    h.Exact,
-			})
+			pending = rest
 		}
-		return truncate(out)
+		out := make([]SearchHit, 0, len(hits))
+		for _, h := range hits {
+			if keep[h.PID] {
+				out = append(out, searchHitDTO(h, prefix))
+			}
+		}
+		return truncateHits(out, limit), nil
 	}
-	artists, err := convEntity(res.Artists, PrefixArtist)
-	if err != nil {
-		return SearchResults{}, err
-	}
-	albums, err := convEntity(res.Albums, PrefixAlbum)
-	if err != nil {
-		return SearchResults{}, err
-	}
-	authors, err := l.searchAuthors(ctx, uc, q, res.Books)
-	if err != nil {
-		return SearchResults{}, err
-	}
-	return SearchResults{
+	tagged := tagRestricted(uc)
+	out := SearchResults{
 		Query:     res.Query,
-		Artists:   artists,
-		Authors:   truncate(authors),
-		Albums:    albums,
-		Tracks:    convItem(res.Tracks, PrefixTrack),
-		Books:     convItem(res.Books, PrefixBook),
-		Episodes:  convItem(res.Episodes, PrefixEpisode),
+		Tracks:    l.searchItemHits(ctx, uc, res.Tracks, PrefixTrack, limit),
+		Books:     l.searchItemHits(ctx, uc, res.Books, PrefixBook, limit),
+		Episodes:  l.searchItemHits(ctx, uc, res.Episodes, PrefixEpisode, limit),
 		Truncated: res.Truncated,
-	}, nil
+	}
+	// An artist hit opens the artist page, which offers the tracks the
+	// artist performs or heads the album of.
+	if out.Artists, err = convEntity(res.Artists, PrefixArtist, true, model.KindTrack, scopeCreditArtist, scopeAlbumArtist); err != nil {
+		return SearchResults{}, err
+	}
+	if out.Albums, err = convEntity(res.Albums, PrefixAlbum, true, model.KindTrack, PrefixAlbum); err != nil {
+		return SearchResults{}, err
+	}
+	if out.Authors, err = convEntity(res.Authors, PrefixArtist, tagged, model.KindBook, scopeAuthor); err != nil {
+		return SearchResults{}, err
+	}
+	if out.Narrators, err = convEntity(res.Narrators, PrefixArtist, tagged, model.KindBook, scopeNarrator); err != nil {
+		return SearchResults{}, err
+	}
+	if out.Series, err = convEntity(res.Series, PrefixSeries, tagged, model.KindBook, PrefixSeries); err != nil {
+		return SearchResults{}, err
+	}
+	// Shows are narrowed to the caller's own, which searchShows already
+	// held to the show rule.
+	if out.Podcasts, err = convEntity(res.Podcasts, PrefixPodcast, false, ""); err != nil {
+		return SearchResults{}, err
+	}
+	return out, nil
+}
+
+// searchTracks is Search's Tracks group alone, for a caller that reads
+// nothing else: the same scope and hit checks, without the show read,
+// the backlog pass and the entity gates. No episode enters its pool.
+func (l *Reads) searchTracks(ctx context.Context, uc *UserCtx, q string, limit int) ([]SearchHit, error) {
+	if !uc.AllLibraries && len(uc.Libraries) == 0 {
+		return nil, nil
+	}
+	res, err := l.lib.Search(ctx, q, l.searchOptions(uc, limit, []model.PID{}))
+	if err != nil {
+		return nil, classify(err)
+	}
+	return l.searchItemHits(ctx, uc, res.Tracks, PrefixTrack, limit), nil
+}
+
+// searchOptions is the catalog search a caller runs, episodes kept to
+// shows. A restricted caller's search is scoped to what is placed in
+// the libraries granted, by the primary file as every listing is, which
+// also drops fileless items. Full-visibility callers scan unscoped.
+func (l *Reads) searchOptions(uc *UserCtx, limit int, shows []model.PID) read.SearchOptions {
+	opts := read.SearchOptions{
+		Limit:         limit,
+		MaxCandidates: searchMaxCandidates,
+		States:        listableStates,
+		Podcasts:      shows,
+	}
+	if l.searchCandidates > 0 {
+		opts.MaxCandidates = l.searchCandidates
+	}
+	if !uc.AllLibraries {
+		opts.PrimaryLibraries = make([]model.PID, 0, len(uc.Libraries))
+		for lib := range uc.Libraries {
+			opts.PrimaryLibraries = append(opts.PrimaryLibraries, model.PID(lib))
+		}
+	}
+	return opts
+}
+
+// searchItemHits keeps the item hits the caller's content settings
+// allow, cut to the contract's cap.
+func (l *Reads) searchItemHits(ctx context.Context, uc *UserCtx, hits []read.SearchHit, prefix string, limit int) []SearchHit {
+	out := make([]SearchHit, 0, len(hits))
+	for _, h := range hits {
+		if !l.Grants.contentAllowsPID(ctx, uc, h.PID) {
+			continue
+		}
+		out = append(out, searchHitDTO(h, prefix))
+	}
+	return truncateHits(out, limit)
+}
+
+// truncateHits cuts a filtered group to the contract's cap. The catalog
+// already capped at the same number, so this only ever bites when a
+// filter returned everything it was given.
+func truncateHits(hits []SearchHit, limit int) []SearchHit {
+	if len(hits) > limit {
+		return hits[:limit]
+	}
+	return hits
+}
+
+func searchHitDTO(h read.SearchHit, prefix string) SearchHit {
+	title, subtitle := h.Title, h.Subtitle
+	if prefix == PrefixEpisode || prefix == PrefixPodcast {
+		// The episode's, the show's and the show author's names, as its
+		// feed gives them.
+		title, subtitle = clipFeedTitle(title), clipFeedTitle(subtitle)
+	}
+	return SearchHit{PID: apiPID(prefix, h.PID), Kind: h.Kind, Title: title, Subtitle: subtitle, Exact: h.Exact}
+}
+
+// appendUnseen appends the hits of more that hits does not hold.
+func appendUnseen(hits, more []read.SearchHit) []read.SearchHit {
+	seen := make(map[model.PID]bool, len(hits))
+	for _, h := range hits {
+		seen[h.PID] = true
+	}
+	for _, h := range more {
+		if !seen[h.PID] {
+			hits = append(hits, h)
+		}
+	}
+	return hits
 }
 
 // entityScope is how a catalog entity kind is tested for visibility:
@@ -658,7 +692,26 @@ var entityScopes = map[string]entityScope{
 	PrefixArtist:       {"artist_pid", read.GroupArtist},
 	PrefixAlbum:        {"album_pid", read.GroupAlbum},
 	PrefixReleaseGroup: {"release_group_pid", read.GroupReleaseGroup},
+	PrefixSeries:       {"series_pid", read.GroupSeries},
+	scopeAuthor:        {"author_pid", read.GroupAuthor},
+	scopeNarrator:      {"narrator_pid", read.GroupNarrator},
+	scopeCreditArtist:  {"credit_artist_pid", read.GroupCreditArtist},
+	scopeAlbumArtist:   {"album_artist_pid", read.GroupAlbumArtist},
 }
+
+// scopeAuthor and scopeNarrator key entityScopes for an artist (an `ar-`
+// pid) taken as the author or the narrator of books: every book crediting
+// them in that role, where PrefixArtist reads the first author alone.
+//
+// scopeCreditArtist and scopeAlbumArtist key it for an artist taken as
+// one a track's artist credit names, featured artists included, or as a
+// track's album artist.
+const (
+	scopeAuthor       = "author"
+	scopeNarrator     = "narrator"
+	scopeCreditArtist = "creditArtist"
+	scopeAlbumArtist  = "albumArtist"
+)
 
 // fullReach reports whether the caller sees every track and book: every
 // library and no tag rule. Entity gates skip their member read for such
@@ -723,107 +776,6 @@ func (l *Reads) entityMemberCounts(ctx context.Context, uc *UserCtx, prefix stri
 	return out, nil
 }
 
-// searchAuthors is search's authors group: the author each book hit is
-// filed under, among the books the caller's listings offer, ranked by
-// name as the artist group is and then in the books' rank order. The
-// catalog's own search gathers artists from tracks alone, so an author
-// is found through their books.
-func (l *Reads) searchAuthors(ctx context.Context, uc *UserCtx, q string, books []read.SearchHit) ([]SearchHit, error) {
-	if len(books) == 0 {
-		return []SearchHit{}, nil
-	}
-	values := make([]string, 0, len(books))
-	for _, h := range books {
-		values = append(values, string(h.PID))
-	}
-	views, err := l.lib.Query(ctx, l.facetScopeBuilder(ctx, uc).
-		Where("kind", query.OpIs, string(model.KindBook)).
-		WhereNode(inSet("pid", values)).Limit(len(values)).Build(), "")
-	if err != nil {
-		return nil, classify(err)
-	}
-	authorOf := make(map[model.PID]model.PID, len(views))
-	for _, v := range views {
-		if v.ArtistPID != "" {
-			authorOf[v.PID] = v.ArtistPID
-		}
-	}
-	var order []model.PID
-	seen := map[model.PID]bool{}
-	for _, h := range books {
-		if a := authorOf[h.PID]; a != "" && !seen[a] {
-			seen[a] = true
-			order = append(order, a)
-		}
-	}
-	if len(order) == 0 {
-		return []SearchHit{}, nil
-	}
-	infos, err := l.lib.EntityByPIDs(ctx, read.EntityArtist, order)
-	if err != nil {
-		return nil, classify(err)
-	}
-	want := newSearchName(q)
-	type ranked struct {
-		hit  SearchHit
-		tier int
-	}
-	rs := make([]ranked, 0, len(order))
-	for _, pid := range order {
-		info := infos[pid]
-		if info == nil {
-			continue
-		}
-		tier := searchTier(newSearchName(info.Name), want)
-		rs = append(rs, ranked{SearchHit{
-			PID:   apiPID(PrefixArtist, pid),
-			Kind:  "author",
-			Title: info.Name,
-			Exact: tier == 0,
-		}, tier})
-	}
-	slices.SortStableFunc(rs, func(a, b ranked) int { return a.tier - b.tier })
-	out := make([]SearchHit, 0, len(rs))
-	for _, r := range rs {
-		out = append(out, r.hit)
-	}
-	return out, nil
-}
-
-// searchName is a name or a query as the catalog's search ranks its
-// artists: the match key with kana folded and compatibility forms read
-// plainly, that key without spaces, and the sort key a query of symbols
-// alone is all it has.
-type searchName struct{ key, joined, sort string }
-
-func newSearchName(s string) searchName {
-	k := strings.Map(model.HiraganaOf, identity.MatchKey(norm.NFKC.String(s)))
-	return searchName{key: k, joined: strings.ReplaceAll(k, " ", ""), sort: model.SortKey(s)}
-}
-
-// searchTier ranks a name against the query as the artist group does: 0
-// the name is the query ("jayz" is Jay-Z), 1 the query begins a word of
-// it, 2 every query word is in it, 3 the rest.
-func searchTier(name, q searchName) int {
-	switch {
-	case q.key == "":
-		if name.sort == q.sort {
-			return 0
-		}
-		return 3
-	case name.key == q.key || name.joined == q.joined:
-		return 0
-	case strings.Contains(" "+name.key, " "+q.key):
-		return 1
-	}
-	for w := range strings.FieldsSeq(q.key) {
-		if !strings.Contains(name.joined, w) {
-			return 3
-		}
-	}
-	return 2
-}
-
 // entityVisible is visibleEntities for one entity, skipped for a caller
 // of full reach.
 func (l *Reads) entityVisible(ctx context.Context, uc *UserCtx, prefix string, pid model.PID) (bool, error) {
@@ -837,19 +789,53 @@ func (l *Reads) entityVisible(ctx context.Context, uc *UserCtx, prefix string, p
 	return vis[pid], nil
 }
 
-// artistReached is entityVisible for an artist named by any of the three
-// ways an item names one: its artist, its album's artist, or a credit.
-// The facet gate reads the first alone, which would hide the portrait of
-// a featured artist the caller is offered a track by; it is still asked
-// first, being the indexed read and the usual answer.
+// artistReached is entityVisible for an artist named by any of the ways
+// an item names one: its artist, its album's artist, a credit, any of a
+// book's authors, or its narrator. The facet gate reads the first alone,
+// which would hide a featured artist or a narrator the caller is offered
+// an item by; it is still asked first, being the indexed read and the
+// usual answer.
 func (l *Reads) artistReached(ctx context.Context, uc *UserCtx, pid model.PID) (bool, error) {
 	if ok, err := l.entityVisible(ctx, uc, PrefixArtist, pid); err != nil || ok {
 		return ok, err
 	}
+	return l.artistOfferedInAnotherRole(ctx, uc, pid)
+}
+
+// artistOfferedInAnotherRole is artistReached past the facet: whether the
+// caller is offered an item naming the artist in a role other than its own.
+func (l *Reads) artistOfferedInAnotherRole(ctx context.Context, uc *UserCtx, pid model.PID) (bool, error) {
 	return l.offeredWhere(ctx, uc, query.Or{Nodes: []query.Node{
 		query.Cond{Field: "album_artist_pid", Op: query.OpIs, Value: string(pid)},
 		query.Cond{Field: "credit_artist_pid", Op: query.OpIs, Value: string(pid)},
+		query.Cond{Field: "author_pid", Op: query.OpIs, Value: string(pid)},
+		query.Cond{Field: "narrator_pid", Op: query.OpIs, Value: string(pid)},
 	}})
+}
+
+// admitArtistsInOtherRoles is artistOfferedInAnotherRole for many pids:
+// it marks in visible each pid not yet there that the caller is offered
+// an item naming in another role, one facet per role over the pids left.
+func (l *Reads) admitArtistsInOtherRoles(ctx context.Context, uc *UserCtx, pids []model.PID, visible map[model.PID]bool) error {
+	for _, scope := range []string{scopeAlbumArtist, scopeCreditArtist, scopeAuthor, scopeNarrator} {
+		var rest []model.PID
+		for _, pid := range pids {
+			if !visible[pid] {
+				rest = append(rest, pid)
+			}
+		}
+		if len(rest) == 0 {
+			return nil
+		}
+		counts, err := l.entityMemberCounts(ctx, uc, scope, "", rest)
+		if err != nil {
+			return err
+		}
+		for pid := range counts {
+			visible[pid] = true
+		}
+	}
+	return nil
 }
 
 // offeredWhere reports whether the caller's listings offer any item the
@@ -879,26 +865,9 @@ func (l *Reads) entityReached(ctx context.Context, uc *UserCtx, et model.MergeEn
 	case model.MergeGenre:
 		return l.offeredWhere(ctx, uc, query.Cond{Field: "genre_pid", Op: query.OpIs, Value: string(pid)})
 	case model.MergeSeries:
-		return l.seriesReached(ctx, uc, pid)
+		return l.entityVisible(ctx, uc, PrefixSeries, pid)
 	}
 	return false, nil
-}
-
-// entityInLibraries reports whether any library holding the entity's
-// members is in the caller's grant. Full-visibility callers never reach
-// this (they see every entity). A nil info (which the facade never
-// returns alongside a nil error, but the helper stays robust to)
-// attributes to no library and reads as not visible.
-func (l *Reads) entityInLibraries(info *read.EntityInfo, uc *UserCtx) bool {
-	if info == nil {
-		return false
-	}
-	for _, lib := range info.LibraryPIDs {
-		if uc.Libraries[string(lib)] {
-			return true
-		}
-	}
-	return false
 }
 
 // Item returns full detail for one item.
@@ -937,41 +906,15 @@ func (l *Reads) Item(ctx context.Context, uc *UserCtx, apiItemPID string) (ItemD
 		ISRC:        it.ISRC,
 	}
 	d.Genres = genre.Split(it.Genre)
-	// Bitrate lives on the primary's row, and the item entered the
-	// library with its primary, or with a copy found before it; a book's
-	// other parts are read for neither. A miss is fine (remote/missing
-	// items).
-	var first int64
+	d.Bitrate = it.Bitrate
+	// An episode's is when its feed first listed it, fetched or not.
+	d.AddedAt = time.Unix(0, it.CreatedAt).UTC()
 	if refs, err := l.lib.ItemFiles(ctx, it.PID); err == nil {
 		for _, ref := range refs {
-			alt := ref.Role == fileRoleAlternate
-			if !libraryGranted(uc, ref.LibraryPID) || (!alt && ref.FilePID != it.FilePID) {
-				continue
-			}
-			if alt {
+			if ref.Role == fileRoleAlternate && libraryGranted(uc, ref.LibraryPID) {
 				d.Copies++
 			}
-			f, err := l.readFile(ctx, ref.FilePID)
-			if err != nil {
-				continue
-			}
-			if !alt {
-				d.Bitrate = f.Bitrate
-			}
-			if seen := f.FirstSeen; seen > 0 && (first == 0 || seen < first) {
-				first = seen
-			}
 		}
-	}
-	if it.Kind == model.KindEpisode {
-		// The clock the lists sort by: an episode nobody has fetched has
-		// no file to date it, and a fetched one's file is younger than it.
-		if ns := l.episodeAddedNS(ctx, it.PID); ns > 0 {
-			first = ns
-		}
-	}
-	if first > 0 {
-		d.AddedAt = time.Unix(0, first).UTC()
 	}
 	entity := model.ArtTrack
 	if it.Kind == model.KindEpisode {
@@ -979,21 +922,6 @@ func (l *Reads) Item(ctx context.Context, uc *UserCtx, apiItemPID string) (ItemD
 	}
 	d.ArtSource = l.artSourceForRef(ctx, model.EntityRef{Type: entity, PID: it.PID})
 	return d, nil
-}
-
-// episodeAddedNS is when the lists first saw an episode, in unix
-// nanoseconds, and zero when the catalog does not say. A read that fails
-// is logged, and the caller carries on with the file's clock.
-func (l *Reads) episodeAddedNS(ctx context.Context, pid model.PID) int64 {
-	eps, err := l.lib.Podcasts().EpisodesByPIDs(ctx, []model.PID{pid})
-	if err != nil {
-		l.log.Debug("reading an episode's added time", "episode", pid, "err", err)
-		return 0
-	}
-	if len(eps) != 1 {
-		return 0
-	}
-	return eps[0].CreatedAt
 }
 
 // Album returns one album entity's identity: the release facts the

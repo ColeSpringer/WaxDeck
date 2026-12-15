@@ -696,13 +696,13 @@ void main() {
 
   group('a toolbar sort is the index\'s own', () {
     const authors = MusicIndexScreen(
-      dimension: MusicDimension.artists,
+      dimension: BookDimension.authors,
       domain: BrowseDomain.books,
     );
     const artists = MusicIndexScreen(dimension: MusicDimension.artists);
     FakeRepository seeded() => FakeRepository()
       ..facets['artist'] = <FacetBucket>[_artist('Zebra'), _artist('abba')]
-      ..facets['artist|kind|book'] = <FacetBucket>[_artist('Herbert')];
+      ..facets['author|kind|book'] = <FacetBucket>[_artist('Herbert')];
 
     Future<void> show(
       WidgetTester tester,
@@ -1707,7 +1707,7 @@ void main() {
 
     group('an index follows the library it lists', () {
       const screen = MusicIndexScreen(
-        dimension: MusicDimension.artists,
+        dimension: BookDimension.authors,
         domain: BrowseDomain.books,
       );
       FacetBucket author(String name, String pid) => FacetBucket(
@@ -1731,11 +1731,11 @@ void main() {
       testWidgets('an index opened empty shows a book that arrives while '
           'it is open', (tester) async {
         final repository = FakeRepository()
-          ..facets['artist|kind|book'] = <FacetBucket>[];
+          ..facets['author|kind|book'] = <FacetBucket>[];
         final container = await _pump(tester, screen, repository);
         expect(find.text('No authors yet'), findsOneWidget);
 
-        repository.facets['artist|kind|book'] = <FacetBucket>[
+        repository.facets['author|kind|book'] = <FacetBucket>[
           author('F. Herbert', 'ar-1'),
         ];
         container.read(catalogFanOutProvider).sweep(CatalogRefresh.head);
@@ -1747,11 +1747,11 @@ void main() {
       testWidgets('an index left and opened again shows a book that arrived '
           'since', (tester) async {
         final repository = FakeRepository()
-          ..facets['artist|kind|book'] = <FacetBucket>[];
+          ..facets['author|kind|book'] = <FacetBucket>[];
         final container = await _pump(tester, screen, repository);
         expect(find.text('No authors yet'), findsOneWidget);
 
-        repository.facets['artist|kind|book'] = <FacetBucket>[
+        repository.facets['author|kind|book'] = <FacetBucket>[
           author('F. Herbert', 'ar-1'),
         ];
         await revisit(tester, container);
@@ -1763,14 +1763,14 @@ void main() {
         tester,
       ) async {
         final repository = FakeRepository()
-          ..facets['artist|kind|book'] = <FacetBucket>[
+          ..facets['author|kind|book'] = <FacetBucket>[
             author('F. Herbert', 'ar-1'),
           ];
         final container = await _pump(tester, screen, repository);
         expect(find.text('F. Herbert'), findsOneWidget);
 
         // The server answers for whoever signs in next.
-        repository.facets['artist|kind|book'] = <FacetBucket>[
+        repository.facets['author|kind|book'] = <FacetBucket>[
           author('U. Le Guin', 'ar-2'),
         ];
         await revisit(tester, container);
@@ -1783,7 +1783,7 @@ void main() {
       tester,
     ) async {
       final repository = FakeRepository()
-        ..facets['artist|kind|book'] = <FacetBucket>[
+        ..facets['author|kind|book'] = <FacetBucket>[
           const FacetBucket(
             key: '1',
             label: 'F. Herbert',
@@ -1794,14 +1794,14 @@ void main() {
       await _pump(
         tester,
         const MusicIndexScreen(
-          dimension: MusicDimension.artists,
+          dimension: BookDimension.authors,
           domain: BrowseDomain.books,
         ),
         repository,
       );
 
       expect(repository.facetScopes, <(String, String, String)>[
-        ('artist', 'kind', 'book'),
+        ('author', 'kind', 'book'),
       ]);
       expect(find.text('Authors'), findsOneWidget);
       expect(find.text('2 books'), findsOneWidget);
@@ -1872,20 +1872,20 @@ void main() {
       tester,
     ) async {
       final repository = FakeRepository()
-        ..facets['artist|kind|book'] = <FacetBucket>[
+        ..facets['author|kind|book'] = <FacetBucket>[
           for (var i = 0; i <= MusicIndexController.pageSize; i++)
             _artist('Author ${i.toString().padLeft(3, '0')}'),
         ];
       final container = await _pump(
         tester,
         const MusicIndexScreen(
-          dimension: MusicDimension.artists,
+          dimension: BookDimension.authors,
           domain: BrowseDomain.books,
         ),
         repository,
       );
       const key = (
-        dimension: MusicDimension.artists,
+        dimension: BookDimension.authors,
         sort: FacetSort.label,
         domain: BrowseDomain.books,
       );
@@ -1894,7 +1894,7 @@ void main() {
       expect(await notifier.anchorAt('a'), isTrue);
 
       expect(repository.facetScopes, hasLength(3));
-      expect(repository.facetScopes, everyElement(('artist', 'kind', 'book')));
+      expect(repository.facetScopes, everyElement(('author', 'kind', 'book')));
     });
 
     testWidgets('a music row drops what its count counted', (tester) async {
@@ -1922,11 +1922,19 @@ void main() {
         in <(BookDimension, String, String, String, String, String)>[
           (
             BookDimension.authors,
-            'artist',
+            'author',
             'Authors',
             'Unknown author',
             'No authors yet',
             'Could not load authors',
+          ),
+          (
+            BookDimension.narrators,
+            'narrator',
+            'Narrators',
+            'No narrator',
+            'No narrators yet',
+            'Could not load narrators',
           ),
           (
             BookDimension.genres,
@@ -1939,7 +1947,7 @@ void main() {
         ]) {
       group('the books ${dimension.segment} index', () {
         final screen = MusicIndexScreen(
-          dimension: dimension.dimension,
+          dimension: dimension,
           domain: BrowseDomain.books,
         );
         Future<void> pumpAt(WidgetTester tester, FakeRepository repo) async {
@@ -2025,10 +2033,10 @@ void main() {
 
     testWidgets('a books index names its unknown row in words', (tester) async {
       final repository = FakeRepository()
-        ..facets['artist|kind|book'] = <FacetBucket>[
+        ..facets['author|kind|book'] = <FacetBucket>[
           const FacetBucket(
             key: '',
-            label: '[Unknown Artist]',
+            label: '[Unknown Author]',
             count: 1,
             unknown: true,
           ),
@@ -2036,13 +2044,13 @@ void main() {
       await _pump(
         tester,
         const MusicIndexScreen(
-          dimension: MusicDimension.artists,
+          dimension: BookDimension.authors,
           domain: BrowseDomain.books,
         ),
         repository,
       );
 
-      expect(find.text('[Unknown Artist]'), findsNothing);
+      expect(find.text('[Unknown Author]'), findsNothing);
       expect(find.text('Unknown author'), findsOneWidget);
     });
   });

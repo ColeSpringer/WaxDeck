@@ -490,15 +490,15 @@ func (l *Migrate) runSubsonicImport(ctx context.Context, t *wdb.ToolTask, uc *Us
 			Album:      s.Album,
 			DurationMS: s.Duration * 1000,
 		}
-		it, copies, err := l.resolveMigrationRef(ctx, ref)
+		m, err := l.resolveMigrationRef(ctx, uc, ref)
 		if err != nil {
 			return sum, classify(err)
 		}
+		sum.noteResolve(s.Artist, s.Title, m)
+		it := m.item
 		if it == nil {
-			sum.noteUnmatched(s.Artist, s.Title)
 			continue
 		}
-		sum.noteMatch(s.Artist, s.Title, copies)
 		pid := apiPID(PrefixTrack, it.PID)
 		// write runs one state write unless this is a dry run; a
 		// skippable failure (the item vanished mid-import) drops that
@@ -620,7 +620,7 @@ func (l *Migrate) importSubsonicEntityStars(ctx context.Context, t *wdb.ToolTask
 				if ctx.Err() != nil {
 					return nil, ctx.Err()
 				}
-				sure, tie, err := l.resolveGroupMember(ctx, model.PortableRef{
+				sure, tie, err := l.resolveGroupMember(ctx, uc, model.PortableRef{
 					Kind:       model.KindTrack,
 					MBID:       s.MusicBrainzID,
 					Artist:     s.Artist,

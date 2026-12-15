@@ -169,6 +169,7 @@ class PlaylistCreate {
   const PlaylistCreate({
     required this.name,
     required this.kind,
+    this.description,
     this.visibility,
     this.rule,
     this.itemPids,
@@ -176,6 +177,11 @@ class PlaylistCreate {
 
   /// Display name.
   final String name;
+
+  /// A note on the playlist. It is stored trimmed, with line breaks as line
+  /// feeds; a tab or other control character, or a bidirectional override or
+  /// isolate, is refused.
+  final String? description;
 
   /// `static` or `smart`.
   final String kind;
@@ -231,6 +237,7 @@ class PlaylistImportRequest {
   const PlaylistImportRequest({
     required this.source,
     this.name,
+    this.description,
     this.payload,
     this.refs,
   });
@@ -245,6 +252,10 @@ class PlaylistImportRequest {
   /// `Imported playlist`; a name found in the export past 200 characters is
   /// refused as one given here is.
   final String? name;
+
+  /// The created playlist's description, checked as on create: the one a
+  /// portable export carries. Only the `portable` source takes it.
+  final String? description;
 
   /// The export file's text content (text sources).
   final String? payload;
@@ -538,10 +549,18 @@ class PlaylistSyncPreview {
 /// Update a playlist. Omitted properties stay unchanged; `rule` applies only to
 /// smart playlists and updates in place under the same pid.
 class PlaylistUpdate {
-  const PlaylistUpdate({this.name, this.visibility, this.rule});
+  const PlaylistUpdate({
+    this.name,
+    this.description,
+    this.visibility,
+    this.rule,
+  });
 
   /// New display name.
   final String? name;
+
+  /// A new note on the playlist, checked as on create; empty clears it.
+  final String? description;
 
   /// `private` or `shared`.
   final String? visibility;
@@ -551,10 +570,17 @@ class PlaylistUpdate {
 
 /// A playlist exported as portable refs, in playlist order.
 class PortablePlaylist {
-  const PortablePlaylist({required this.name, this.refs = const []});
+  const PortablePlaylist({
+    required this.name,
+    this.refs = const [],
+    this.description,
+  });
 
   /// The playlist's name.
   final String name;
+
+  /// The playlist's description. Absent when there is none.
+  final String? description;
 
   final List<PortableRef> refs;
 }

@@ -210,7 +210,10 @@ class _Header extends ConsumerWidget {
       artwork: ref.watch(artworkStoreProvider).source(book.artUrl),
       artworkCaption: artSourceLabelWithBorrow(l10n, book.artSource),
       description: _people(l10n, book),
-      links: <EntityHeaderLink>[?_authorLink(context), ?_seriesLink(context)],
+      links: <EntityHeaderLink>[
+        ..._creditLinks(context),
+        ?_seriesLink(context),
+      ],
       actions: <WaxAction>[
         WaxAction(
           // The verb says where it will put you, and the chapter name is
@@ -256,21 +259,45 @@ class _Header extends ConsumerWidget {
     );
   }
 
-  /// The author line, which navigates to the books filed under them: the
-  /// first author, the one the book is filed under, and named alone so
-  /// the link says whom it opens. Pushed, as the series line's pages are:
-  /// their declared parents are their indexes, and back should return to
-  /// this book.
-  EntityHeaderLink? _authorLink(BuildContext context) {
-    final authorPid = book.authorPid;
-    if (authorPid == null || book.authors.isEmpty) return null;
-    return EntityHeaderLink(
-      label: context.l10n.bookByAuthors(book.authors.first),
-      semanticsId: SemanticsIds.bookAuthorLink,
-      onPressed: () => unawaited(
-        context.push(WaxRoute.bookBucket(BookDimension.authors, authorPid)),
-      ),
+  /// A link per author and per narrator, each to the books crediting
+  /// them, each named alone so it says whom it opens. The narrators share
+  /// one line, so a full cast does not push the page down a line a voice.
+  /// Pushed, as the series line's pages are: their declared parents are
+  /// their indexes, and back should return to this book.
+  List<EntityHeaderLink> _creditLinks(BuildContext context) {
+    final l10n = context.l10n;
+    EntityHeaderLink link(
+      BookDimension dimension,
+      BookCredit credit,
+      String label,
+      String semanticsId, {
+      bool continuesLine = false,
+    }) => EntityHeaderLink(
+      label: label,
+      semanticsId: semanticsId,
+      continuesLine: continuesLine,
+      onPressed: () =>
+          unawaited(context.push(WaxRoute.bookBucket(dimension, credit.pid))),
     );
+    return <EntityHeaderLink>[
+      for (final (i, credit) in book.authorCredits.indexed)
+        link(
+          BookDimension.authors,
+          credit,
+          i == 0
+              ? l10n.bookByAuthors(credit.name)
+              : l10n.bookWithAuthors(credit.name),
+          SemanticsIds.bookAuthorLink(credit.pid),
+        ),
+      for (final (i, credit) in book.narratorCredits.indexed)
+        link(
+          BookDimension.narrators,
+          credit,
+          i == 0 ? l10n.bookReadBy(credit.name) : credit.name,
+          SemanticsIds.bookNarratorLink(credit.pid),
+          continuesLine: i > 0,
+        ),
+    ];
   }
 
   /// The series line, which navigates to the books that share it.
@@ -332,17 +359,14 @@ class _Header extends ConsumerWidget {
     return parts.join(' · ');
   }
 
-  /// Authors and narrators, as the header's own lines: every author where
-  /// there is no author link, the co-authors where the link names the
-  /// first.
+  /// Authors and narrators the credit links do not name, as the
+  /// header's own lines.
   static String? _people(AppLocalizations l10n, BookDetail book) {
-    final linked = book.authorPid != null;
     final lines = <String>[
-      if (book.authors.isNotEmpty && !linked)
+      if (book.authors.isNotEmpty && book.authorCredits.isEmpty)
         l10n.bookByAuthors(book.authors.join(', ')),
-      if (book.authors.length > 1 && linked)
-        l10n.bookWithAuthors(book.authors.skip(1).join(', ')),
-      if (book.narrators.isNotEmpty) l10n.bookReadBy(book.narrators.join(', ')),
+      if (book.narrators.isNotEmpty && book.narratorCredits.isEmpty)
+        l10n.bookReadBy(book.narrators.join(', ')),
     ];
     return lines.isEmpty ? null : lines.join('\n');
   }

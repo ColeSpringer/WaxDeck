@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -166,52 +167,138 @@ func TestSearchArtistsFollowTagRules(t *testing.T) {
 	}
 }
 
-// Authors rank by how their names meet the query, as artists do: the
-// name that is the query first, then one the query begins a word of,
-// then the rest, whatever order their books ranked in.
-func TestSearchRanksAuthorsByName(t *testing.T) {
-	t.Parallel()
-	ctx, svc, admin, _, books := spellingLibraryWithBooks(t)
+// creditsLibrary holds a duet whose credit features a second artist and
+// names a producer, a track whose album artist performs none of it, a
+// co-authored and narrated book in a series, and a
+// second narrated book in another series. It returns the music and the
+// books libraries' bare pids.
+func creditsLibrary(t *testing.T) (context.Context, *Library, *UserCtx, string, string) {
+	t.Helper()
+	ctx, svc, admin, music, books := spellingLibraryWithBooks(t)
+	if _, err := fixtures.Generate(music, spellingTrack("duet", time.Second, map[string]string{
+		"TITLE": "Duet", "ARTIST": "Eli Echo feat. Fea Turing", "ALBUMARTIST": "Eli Echo", "ALBUM": "Echoes"}),
+		spellingTrack("overture", 2*time.Second, map[string]string{
+			"TITLE": "Overture", "ARTIST": "Ola Strings", "ALBUMARTIST": "Varied Hands", "ALBUM": "Collected"}),
+	); err != nil {
+		t.Fatal(err)
+	}
 	book := func(name, title, author string) fixtures.Spec {
 		return spellingTrack(name, time.Second, map[string]string{
 			"TITLE": title, "ARTIST": author, "ALBUMARTIST": author, "ALBUM": title, "TRACKNUMBER": "1"})
 	}
-	// Each title names the query, so the unmatched or partly matched
-	// author's book outranks the better-named author's.
-	if _, err := fixtures.Generate(books,
-		book("garden", "Herbert Herbert Garden", "Zed Zimmer"),
-		book("dune", "Dune", "Frank Herbert"),
-		book("quills", "Quill Quill Quill", "Bertha Quill"),
-		book("ink", "Ink", "Quill"),
-	); err != nil {
+	if _, err := fixtures.Generate(books, book("tome", "Long Tome", "Bertha Quill"), book("memoir", "Memoir", "Cora Both")); err != nil {
 		t.Fatal(err)
 	}
 	spellingScan(t, ctx, svc)
-	for _, c := range []struct {
-		query string
-		want  []string
-	}{
-		{"Herbert", []string{"Frank Herbert", "Zed Zimmer"}},
-		{"Quill", []string{"Quill", "Bertha Quill"}},
-	} {
-		res, err := svc.Reads.Search(ctx, admin, c.query, 10)
-		if err != nil {
-			t.Fatal(err)
+	edit := func(title string, fields map[string]string) {
+		t.Helper()
+		if _, err := svc.Editor.EditItemMetadata(ctx, admin, kindsItem(t, ctx, svc, admin, title).PID, fields, MetadataEditParams{}); err != nil {
+			t.Fatalf("editing %s: %v", title, err)
 		}
-		if got := hitTitles(res.Authors); strings.Join(got, "|") != strings.Join(c.want, "|") {
-			t.Errorf("%q: authors = %v, want %v", c.query, got, c.want)
-		}
+	}
+	edit("Long Tome", map[string]string{"author": "Bertha Quill; Dana Second", "narrator": "Nora Voice", "series": "Quill Cycle"})
+	edit("Memoir", map[string]string{"narrator": "Nils Reader", "series": "Both Ways"})
+	if _, err := svc.Editor.SetItemCredits(ctx, admin, kindsItem(t, ctx, svc, admin, "Duet").PID, "producer", []string{"Pia Producer"}, MetadataEditParams{}); err != nil {
+		t.Fatal(err)
+	}
+	settleCatalogFeed(t, svc)
+	libs, err := svc.Roots.Libraries(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pids := map[string]string{}
+	for _, lib := range libs {
+		pids[lib.Name] = strings.TrimPrefix(lib.PID, PrefixLibrary+"-")
+	}
+	return ctx, svc, admin, pids["lib"], pids["books"]
+}
+
+// searchGroups runs one search and names the hits of each group.
+func searchGroups(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, q string) map[string][]SearchHit {
+	t.Helper()
+	res, err := svc.Reads.Search(ctx, uc, q, 10)
+	if err != nil {
+		t.Fatalf("searching %q: %v", q, err)
+	}
+	return map[string][]SearchHit{
+		"artists": res.Artists, "authors": res.Authors, "narrators": res.Narrators, "series": res.Series,
+		"albums": res.Albums, "tracks": res.Tracks, "books": res.Books, "podcasts": res.Podcasts, "episodes": res.Episodes,
 	}
 }
 
-// The exact test folds kana as the artist group's does: a hiragana query
-// is the katakana name.
-func TestSearchNameKeyFoldsKana(t *testing.T) {
+// Search finds every person a book or a track credits: each author of a
+// co-authored book, its narrator, its series, an artist featured on a
+// track, and an album artist who performs none of it. A producer-only
+// credit is no artist hit: an artist page opens on the tracks a person
+// performs.
+func TestSearchFindsEveryCreditedPerson(t *testing.T) {
 	t.Parallel()
-	if newSearchName("かな").key != newSearchName("カナ").key {
-		t.Fatal("hiragana and katakana spellings key apart")
+	ctx, svc, admin, _, _ := creditsLibrary(t)
+	for _, c := range []struct {
+		query, group, title, kind, prefix string
+		exact                             bool
+	}{
+		{"Dana", "authors", "Dana Second", "author", PrefixArtist, false},
+		{"Nora Voice", "narrators", "Nora Voice", "narrator", PrefixArtist, true},
+		{"Quill Cycle", "series", "Quill Cycle", "series", PrefixSeries, true},
+		{"Fea Turing", "artists", "Fea Turing", "artist", PrefixArtist, true},
+		{"Varied Hands", "artists", "Varied Hands", "artist", PrefixArtist, true},
+	} {
+		hits := searchGroups(t, ctx, svc, admin, c.query)[c.group]
+		if got := hitTitles(hits); !slices.Contains(got, c.title) {
+			t.Errorf("%q: %s = %v, want %s among them", c.query, c.group, got, c.title)
+			continue
+		}
+		for _, h := range hits {
+			if h.Title == c.title && (h.Kind != c.kind || !strings.HasPrefix(h.PID, c.prefix+"-") || h.Exact != c.exact) {
+				t.Errorf("%q: %s hit %+v, want kind %s, a %s- pid, exact %v", c.query, c.group, h, c.kind, c.prefix, c.exact)
+			}
+		}
 	}
-	if got := searchTier(newSearchName("カナ"), newSearchName("かな")); got != 0 {
-		t.Fatalf("tier = %d, want 0", got)
+	if got := hitTitles(searchGroups(t, ctx, svc, admin, "Pia Producer")["artists"]); slices.Contains(got, "Pia Producer") {
+		t.Errorf("artists = %v, want no producer-only credit", got)
+	}
+}
+
+// The book groups hold what the caller may open: nothing of a book
+// outside the libraries granted, or of one a tag rule denies, while the
+// rest stays.
+func TestSearchBookGroupsFollowGrantsAndTagRules(t *testing.T) {
+	t.Parallel()
+	ctx, svc, admin, musicLib, booksLib := creditsLibrary(t)
+	tome := kindsItem(t, ctx, svc, admin, "Long Tome")
+	if _, err := svc.Editor.SetItemTag(ctx, admin, tome.PID, "MOOD", []string{"loud"}, MetadataEditParams{}); err != nil {
+		t.Fatal(err)
+	}
+	settleCatalogFeed(t, svc)
+	music := &UserCtx{ID: admin.ID, CatalogPID: admin.CatalogPID, Libraries: map[string]bool{musicLib: true}}
+	books := &UserCtx{ID: admin.ID, CatalogPID: admin.CatalogPID, Libraries: map[string]bool{booksLib: true}}
+	denied := &UserCtx{
+		ID: admin.ID, CatalogPID: admin.CatalogPID, AllLibraries: true, Explicit: true,
+		TagDeny: []TagRule{{Key: "MOOD", Value: "loud"}},
+	}
+	for _, c := range []struct {
+		who   string
+		uc    *UserCtx
+		query string
+		group string
+		want  []string
+	}{
+		{"granted music", music, "Nora", "narrators", nil},
+		{"granted music", music, "Quill Cycle", "series", nil},
+		{"granted music", music, "Dana", "authors", nil},
+		{"granted books", books, "Nora", "narrators", []string{"Nora Voice"}},
+		{"granted books", books, "Quill Cycle", "series", []string{"Quill Cycle"}},
+		{"granted books", books, "Dana", "authors", []string{"Dana Second", "Bertha Quill"}},
+		{"denied the tome", denied, "Nora", "narrators", nil},
+		{"denied the tome", denied, "Quill Cycle", "series", nil},
+		{"denied the tome", denied, "Dana", "authors", nil},
+		{"denied the tome", denied, "Nils", "narrators", []string{"Nils Reader"}},
+		{"denied the tome", denied, "Both Ways", "series", []string{"Both Ways"}},
+	} {
+		got := hitTitles(searchGroups(t, ctx, svc, c.uc, c.query)[c.group])
+		if strings.Join(got, "|") != strings.Join(c.want, "|") {
+			t.Errorf("%s, %q: %s = %v, want %v", c.who, c.query, c.group, got, c.want)
+		}
 	}
 }

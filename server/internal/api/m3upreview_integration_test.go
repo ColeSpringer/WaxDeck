@@ -171,7 +171,7 @@ func TestM3uDocumentsPastTheBoundAreRefused(t *testing.T) {
 		// Two lines, each short enough to read, so only the character
 		// count refuses it.
 		"past the bound":  strings.Repeat("x", 524289) + "\n" + strings.Repeat("x", 524288),
-		"past the cap":    strings.Repeat("a\n", 2001),
+		"past the cap":    strings.Repeat("a\n", 10001),
 		"a line too long": strings.Repeat("a", 1<<20),
 	} {
 		for _, path := range []string{"/api/v1/playlists/m3u/preview", "/api/v1/playlists/m3u"} {
@@ -194,7 +194,7 @@ func TestM3uDocumentsPastTheBoundAreRefused(t *testing.T) {
 	if got := previewM3u(t, h, h.token, wide); got.Unmatched != 4 || len(got.Entries) != 4 {
 		t.Fatalf("a multi-byte document under the bound = %d unmatched of %d lines, want 4 of 4", got.Unmatched, len(got.Entries))
 	}
-	if got := previewM3u(t, h, h.token, strings.Repeat("a\n", 2000)); got.Unmatched != 2000 {
-		t.Fatalf("a document at the path cap = %d unmatched, want 2000", got.Unmatched)
+	if got := previewM3u(t, h, h.token, strings.Repeat("a\n", 10000)); got.Unmatched != 10000 {
+		t.Fatalf("a document at the path cap = %d unmatched, want 10000", got.Unmatched)
 	}
 }

@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"errors"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -11,12 +10,12 @@ import (
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/waxerr"
 	"github.com/colespringer/waxdeck/fixtures"
-	"github.com/oklog/ulid/v2"
 )
 
-// The sweep carries what musicFolderId and the per-song file facts key
-// on: the library holding the primary file and that file's pid.
-func TestTrackFactsCarryLibraryAndFile(t *testing.T) {
+// The sweep carries what musicFolderId keys on, the library holding the
+// primary file, and that file's facts: its size and bitrate, and when the
+// track entered the library.
+func TestTrackFactsCarryLibraryAndFileFacts(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc := newCatalogFixture(t)
 	libs, err := svc.Roots.Libraries(ctx)
@@ -34,8 +33,12 @@ func TestTrackFactsCarryLibraryAndFile(t *testing.T) {
 		if tr.LibraryPID != libs[0].PID {
 			t.Errorf("%s library = %q, want %q", tr.Title, tr.LibraryPID, libs[0].PID)
 		}
-		if !strings.HasPrefix(tr.FilePID, PrefixFile+"-") || tr.Virtual {
-			t.Errorf("%s file = %q virtual %v, want a whole file's pid", tr.Title, tr.FilePID, tr.Virtual)
+		if tr.Virtual {
+			t.Errorf("%s is carved, want a whole file", tr.Title)
+		}
+		if tr.SizeBytes <= 0 || tr.BitrateKbps <= 0 || time.Since(tr.AddedAt) < 0 || time.Since(tr.AddedAt) > time.Hour {
+			t.Errorf("%s facts = %d bytes, %d kbps, added %v; want a size, a bitrate and an added time within the hour",
+				tr.Title, tr.SizeBytes, tr.BitrateKbps, tr.AddedAt)
 		}
 	}
 }
@@ -81,70 +84,6 @@ func TestEntityFactsCarryTheAlbumYear(t *testing.T) {
 	}
 	if got := AlbumYear([]int{2021, 1999, 1999, 0}); got != 1999 {
 		t.Errorf("AlbumYear = %d, want the shared 1999", got)
-	}
-}
-
-// File facts are read per primary file at most once per catalog position
-// and at most fileFactsReadCap per call.
-func TestFileFactsAreBoundedAndCached(t *testing.T) {
-	t.Parallel()
-	ctx, svc, uc := newCatalogFixture(t)
-	rows, err := svc.Reads.TrackFacts(ctx, uc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var reads atomic.Int64
-	svc.Reads.fileReadHook = func(ctx context.Context, pid model.PID) (*model.File, error) {
-		reads.Add(1)
-		return svc.lib.File(ctx, pid)
-	}
-	pids := make([]string, 0, len(rows))
-	for _, tr := range rows {
-		pids = append(pids, tr.FilePID)
-	}
-	facts := svc.Reads.FileFacts(ctx, pids)
-	if len(facts) != len(rows) {
-		t.Fatalf("facts for %d of %d files", len(facts), len(rows))
-	}
-	for pid, f := range facts {
-		if f.SizeBytes <= 0 || f.BitrateKbps <= 0 || time.Since(f.AddedAt) < 0 || time.Since(f.AddedAt) > time.Hour {
-			t.Errorf("%s facts = %+v, want a size, a bitrate and a first-seen time within the hour", pid, f)
-		}
-	}
-	if n := reads.Load(); n != int64(len(rows)) {
-		t.Fatalf("reads = %d, want one per file", n)
-	}
-	svc.Reads.FileFacts(ctx, pids)
-	if n := reads.Load(); n != int64(len(rows)) {
-		t.Fatalf("a second call read %d more files, want none", n-int64(len(rows)))
-	}
-	// A play anywhere moves the catalog's feed position; it changes no
-	// file, so it does not empty the cache.
-	tail := svc.CatalogTailSeq()
-	if _, err := svc.Playback.Checkpoint(ctx, uc, rows[0].PID, 1000, nil); err != nil {
-		t.Fatal(err)
-	}
-	for deadline := time.Now().Add(10 * time.Second); svc.CatalogTailSeq() == tail; {
-		if time.Now().After(deadline) {
-			t.Fatal("the feed position never moved after a checkpoint")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	svc.Reads.FileFacts(ctx, pids)
-	if n := reads.Load(); n != int64(len(rows)) {
-		t.Fatalf("a call after a play read %d more files, want none", n-int64(len(rows)))
-	}
-
-	unknown := make([]string, 0, fileFactsReadCap+50)
-	for range fileFactsReadCap + 50 {
-		unknown = append(unknown, FileAPIPID(ulid.Make().String()))
-	}
-	reads.Store(0)
-	if got := svc.Reads.FileFacts(ctx, unknown); len(got) != 0 {
-		t.Fatalf("facts for files that do not exist: %v", got)
-	}
-	if n := reads.Load(); n != fileFactsReadCap {
-		t.Fatalf("one call read %d files, want the cap of %d", n, fileFactsReadCap)
 	}
 }
 
@@ -300,20 +239,14 @@ func TestContentPositionFollowsContentOnly(t *testing.T) {
 }
 
 // A look at the log that fails answers the last position a good one gave
-// and leaves the artist and album count where it was; a pruned log and
-// one too far behind to read are taken to hold changes of every kind.
+// and says it could not tell; a pruned log and one too far behind to read
+// are taken to hold changes of every kind.
 func TestCatalogWatchFailsClosed(t *testing.T) {
 	t.Parallel()
 	ctx, svc, _ := newCatalogFixture(t)
 	svc.Reads.trackFacts.feedHook = func() int64 { return 1 << 50 }
-	settledEpoch := func() uint64 {
-		t.Helper()
-		svc.Reads.CatalogContentSeq(ctx)
-		epoch, _ := svc.Reads.entityEpoch(ctx)
-		return epoch
-	}
 
-	epoch := settledEpoch()
+	svc.Reads.CatalogContentSeq(ctx)
 	last := svc.Reads.CatalogContentSeq(ctx)
 	head, err := svc.lib.LatestChangeSeq(ctx)
 	if err != nil {
@@ -326,20 +259,18 @@ func TestCatalogWatchFailsClosed(t *testing.T) {
 	if got := svc.Reads.CatalogContentSeq(ctx); got != last {
 		t.Errorf("a failed look answered %d, want the last good %d", got, last)
 	}
-	// It says it could not tell, and leaves the count to the look that can.
-	if got, ok := svc.Reads.entityEpoch(ctx); ok || got != epoch {
-		t.Errorf("a failed look answered the entity count %d (told: %v), want %d and that it could not tell", got, ok, epoch)
+	if _, ok := svc.Reads.CatalogPlaysSeq(ctx); ok {
+		t.Error("a failed look answered a plays position, want that it could not tell")
 	}
 
 	svc.Reads.trackFacts.changesHook = func(ctx context.Context, since int64) ([]model.Change, error) {
 		return nil, waxerr.New(waxerr.CodeNotFound, "test", "pruned")
 	}
-	if got, ok := svc.Reads.entityEpoch(ctx); !ok || got <= epoch {
-		t.Errorf("a pruned log left the entity count at %d (told: %v), want it moved past %d", got, ok, epoch)
+	if got := svc.Reads.CatalogContentSeq(ctx); got&(1<<40-1) != head+1 {
+		t.Errorf("a pruned log answered content %d, want its head %d", got&(1<<40-1), head+1)
 	}
 
 	// Far behind: every page is state rows, more than one look reads.
-	epoch = settledEpoch()
 	svc.Reads.trackFacts.headHook = func(ctx context.Context) (int64, error) { return head + 10_000_000, nil }
 	svc.Reads.trackFacts.changesHook = func(ctx context.Context, since int64) ([]model.Change, error) {
 		rows := make([]model.Change, 1000)
@@ -351,9 +282,6 @@ func TestCatalogWatchFailsClosed(t *testing.T) {
 	svc.Reads.trackFacts.feedHook = func() int64 { return 1 << 62 }
 	if got := svc.Reads.CatalogContentSeq(ctx); got&(1<<40-1) != head+10_000_000 {
 		t.Errorf("a log too far behind answered content %d, want its head %d", got&(1<<40-1), head+10_000_000)
-	}
-	if got, ok := svc.Reads.entityEpoch(ctx); !ok || got <= epoch {
-		t.Errorf("a log too far behind left the entity count at %d (told: %v), want it moved past %d", got, ok, epoch)
 	}
 }
 
@@ -373,7 +301,7 @@ func TestCatalogWatchIdleLookReadsTheHead(t *testing.T) {
 		return svc.lib.Changes(ctx, since)
 	}
 	svc.Reads.CatalogContentSeq(ctx)
-	svc.Reads.entityEpoch(ctx)
+	svc.Reads.CatalogPlaysSeq(ctx)
 	if heads.Load() != 2 || pages.Load() != 0 {
 		t.Fatalf("two idle looks read the head %d times and %d pages, want 2 and 0", heads.Load(), pages.Load())
 	}

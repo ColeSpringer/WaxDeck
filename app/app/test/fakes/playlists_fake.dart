@@ -135,6 +135,7 @@ mixin FakePlaylists on FakeRepositoryState implements PlaylistsApi {
   @override
   Future<Playlist> createPlaylist({
     required String name,
+    String? description,
     required String kind,
     String? visibility,
     SmartRule? rule,
@@ -146,6 +147,7 @@ mixin FakePlaylists on FakeRepositoryState implements PlaylistsApi {
     final pl = Playlist(
       pid: pid,
       name: name,
+      description: description,
       kind: kind,
       visibility: visibility ?? 'private',
       ownerName: 'me',
@@ -193,6 +195,7 @@ mixin FakePlaylists on FakeRepositoryState implements PlaylistsApi {
   Future<Playlist> updatePlaylist(
     String pid, {
     String? name,
+    String? description,
     String? visibility,
     SmartRule? rule,
   }) async {
@@ -203,6 +206,11 @@ mixin FakePlaylists on FakeRepositoryState implements PlaylistsApi {
     final next = Playlist(
       pid: pl.pid,
       name: name ?? pl.name,
+      description: switch (description) {
+        null => pl.description,
+        '' => null,
+        final text => text,
+      },
       kind: pl.kind,
       visibility: visibility ?? pl.visibility,
       ownerName: pl.ownerName,
@@ -409,7 +417,13 @@ mixin FakePlaylists on FakeRepositoryState implements PlaylistsApi {
   PlaylistImportResult? playlistImportResult;
 
   final List<
-    ({String source, String? name, String? payload, List<PortableRef>? refs})
+    ({
+      String source,
+      String? name,
+      String? description,
+      String? payload,
+      List<PortableRef>? refs,
+    })
   >
   importPlaylistCalls = [];
 
@@ -423,6 +437,7 @@ mixin FakePlaylists on FakeRepositoryState implements PlaylistsApi {
   Future<PlaylistImportResult> importPlaylist({
     required String source,
     String? name,
+    String? description,
     String? payload,
     List<PortableRef>? refs,
   }) async {
@@ -431,6 +446,7 @@ mixin FakePlaylists on FakeRepositoryState implements PlaylistsApi {
     importPlaylistCalls.add((
       source: source,
       name: name,
+      description: description,
       payload: payload,
       refs: refs == null ? null : List.of(refs),
     ));

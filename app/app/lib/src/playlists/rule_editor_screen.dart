@@ -105,12 +105,14 @@ const _limitDigits = 18;
 /// The smart playlist rule editor: nested groups of typed conditions,
 /// sort keys, a limit, and a live preview of what the rule matches.
 ///
-/// Creating takes [createName] and [createShared]; editing takes the
-/// [editing] playlist and pops with the updated playlist on save.
+/// Creating takes [createName], [createDescription] and [createShared];
+/// editing takes the [editing] playlist and pops with the updated
+/// playlist on save.
 class RuleEditorScreen extends ConsumerStatefulWidget {
   const RuleEditorScreen({
     super.key,
     this.createName,
+    this.createDescription = '',
     this.createShared = false,
     this.editing,
   }) : assert(
@@ -119,6 +121,7 @@ class RuleEditorScreen extends ConsumerStatefulWidget {
        );
 
   final String? createName;
+  final String createDescription;
   final bool createShared;
   final Playlist? editing;
 
@@ -366,6 +369,9 @@ class _RuleEditorScreenState extends ConsumerState<RuleEditorScreen> {
             .read(playlistsProvider.notifier)
             .create(
               name: widget.createName!,
+              description: widget.createDescription.isEmpty
+                  ? null
+                  : widget.createDescription,
               kind: 'smart',
               visibility: widget.createShared ? 'shared' : null,
               rule: rule,

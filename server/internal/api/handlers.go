@@ -558,9 +558,12 @@ func (s *Server) Search(ctx context.Context, req SearchRequestObject) (SearchRes
 		Query:     res.Query,
 		Artists:   searchHitsJSON(res.Artists),
 		Authors:   searchHitsJSON(res.Authors),
+		Narrators: searchHitsJSON(res.Narrators),
+		Series:    searchHitsJSON(res.Series),
 		Albums:    searchHitsJSON(res.Albums),
 		Tracks:    searchHitsJSON(res.Tracks),
 		Books:     searchHitsJSON(res.Books),
+		Podcasts:  searchHitsJSON(res.Podcasts),
 		Episodes:  searchHitsJSON(res.Episodes),
 		Truncated: new(res.Truncated),
 	}, nil

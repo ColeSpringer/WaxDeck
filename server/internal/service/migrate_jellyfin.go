@@ -288,15 +288,15 @@ func (l *Migrate) runJellyfinImport(ctx context.Context, t *wdb.ToolTask, uc *Us
 			}
 			prefix = PrefixBook
 		}
-		found, copies, err := l.resolveMigrationRef(ctx, ref)
+		m, err := l.resolveMigrationRef(ctx, uc, ref)
 		if err != nil {
 			return sum, classify(err)
 		}
+		sum.noteResolve(it.artist(), it.Name, m)
+		found := m.item
 		if found == nil {
-			sum.noteUnmatched(it.artist(), it.Name)
 			continue
 		}
-		sum.noteMatch(it.artist(), it.Name, copies)
 		pid := apiPID(prefix, found.PID)
 		write := func(fn func() error) (bool, error) {
 			if p.DryRun {
@@ -440,7 +440,7 @@ func (l *Migrate) importJellyfinEntityStars(ctx context.Context, t *wdb.ToolTask
 			if ctx.Err() != nil {
 				return nil, nil, ctx.Err()
 			}
-			it, tie, err := l.resolveGroupMember(ctx, model.PortableRef{
+			it, tie, err := l.resolveGroupMember(ctx, uc, model.PortableRef{
 				Kind:       model.KindTrack,
 				MBID:       s.ProviderIds.MusicBrainzTrack,
 				Artist:     s.artist(),

@@ -40,6 +40,8 @@ type BookDetail struct {
 	Authors         []string
 	AuthorPID       string
 	Narrators       []string
+	AuthorCredits   []BookCredit
+	NarratorCredits []BookCredit
 	Series          string
 	SeriesPID       string
 	SeriesSequence  string
@@ -56,6 +58,25 @@ type BookDetail struct {
 	Chapters  []ChapterMark
 	Parts     []BookPart
 	Settings  *BookSettings
+}
+
+// BookCredit is one person a book credits in a role: the artist behind
+// the author and narrator browse buckets, in credit order.
+type BookCredit struct {
+	PID  string
+	Name string
+}
+
+// bookCredits is a book's credits in one role, in the credit order the
+// catalog reads them in.
+func bookCredits(contributors []model.Contributor, role model.ContributorRole) []BookCredit {
+	out := []BookCredit{}
+	for _, c := range contributors {
+		if c.Role == role && c.ArtistPID != "" {
+			out = append(out, BookCredit{PID: apiPID(PrefixArtist, c.ArtistPID), Name: c.Name})
+		}
+	}
+	return out
 }
 
 // BookResumePoint is the caller's chapter-aware resume answer.
@@ -78,6 +99,8 @@ func (l *Reads) BookDetailFor(ctx context.Context, uc *UserCtx, apiBookPID strin
 		Authors:         bd.Authors,
 		AuthorPID:       entityAPIPID(PrefixArtist, bd.Item.ArtistPID),
 		Narrators:       bd.Narrators,
+		AuthorCredits:   bookCredits(bd.Contributors, model.RoleAuthor),
+		NarratorCredits: bookCredits(bd.Contributors, model.RoleNarrator),
 		Series:          bd.Series,
 		SeriesPID:       entityAPIPID(PrefixSeries, bd.SeriesPID),
 		SeriesSequence:  bd.SeriesSeq,
@@ -386,15 +409,21 @@ func (l *Reads) ListBookSeries(ctx context.Context, uc *UserCtx, cursor string, 
 		return BookSeriesPageDTO{}, classify(err)
 	}
 	out := BookSeriesPageDTO{Series: make([]BookSeriesDTO, 0, len(page.Entities))}
-	offered, err := l.seriesOffering(ctx, uc, page.Entities)
-	if err != nil {
-		return BookSeriesPageDTO{}, err
+	// Nil for a caller of full reach, whom the listing does not filter.
+	var offered map[model.PID]bool
+	if !fullReach(uc) {
+		pids := make([]model.PID, 0, len(page.Entities))
+		for _, ent := range page.Entities {
+			if ent != nil {
+				pids = append(pids, ent.PID)
+			}
+		}
+		if offered, err = l.visibleEntities(ctx, uc, PrefixSeries, pids); err != nil {
+			return BookSeriesPageDTO{}, err
+		}
 	}
 	for _, ent := range page.Entities {
 		if ent == nil {
-			continue
-		}
-		if !uc.AllLibraries && !l.entityInLibraries(ent, uc) {
 			continue
 		}
 		if offered != nil && !offered[ent.PID] {
@@ -435,7 +464,7 @@ func (l *Reads) BookSeriesDetailFor(ctx context.Context, uc *UserCtx, apiPID str
 		}
 		return BookSeriesDetailDTO{}, classify(err)
 	}
-	if ent == nil || (!uc.AllLibraries && !l.entityInLibraries(ent, uc)) {
+	if ent == nil {
 		return BookSeriesDetailDTO{}, errNotFound("no series with pid " + apiPID)
 	}
 	books, err := l.lib.BooksInSeries(ctx, pid)
@@ -476,78 +505,17 @@ func (l *Reads) BookSeriesDetailFor(ctx context.Context, uc *UserCtx, apiPID str
 	}
 	// Answered only when this caller was shown the whole series, so a
 	// series with one visible book and nine hidden ones does not
-	// advertise ten, and counted off the books rather than taken from
-	// the catalog, whose totals include the trash.
+	// advertise ten, and counted off the books listed, so the two agree.
 	if len(out.Books) == held {
 		out.BookCount, out.TotalDurationMS = held, heldMS
 	}
 	return out, nil
 }
 
-// seriesReached is the series detail's gate for a caller not of full
-// reach: a book of the series inside its grants that its listings offer.
-func (l *Reads) seriesReached(ctx context.Context, uc *UserCtx, pid model.PID) (bool, error) {
-	ent, err := l.lib.EntityByPID(ctx, read.EntitySeries, pid)
-	if err != nil {
-		if err := classify(err); KindOf(err) != KindNotFound {
-			return false, err
-		}
-		return false, nil
-	}
-	if ent == nil || (!uc.AllLibraries && !l.entityInLibraries(ent, uc)) {
-		return false, nil
-	}
-	offered, err := l.seriesOffering(ctx, uc, []*read.EntityInfo{ent})
-	if err != nil {
-		return false, err
-	}
-	return offered[ent.PID], nil
-}
-
 // tagRestricted reports whether tag rules narrow what the caller sees,
 // the one content rule a book answers to.
 func tagRestricted(uc *UserCtx) bool {
 	return !uc.Admin && (len(uc.TagAllow) > 0 || len(uc.TagDeny) > 0)
-}
-
-// seriesOffering answers which of a page's series offer this caller at
-// least one book: not trashed, inside its grants, passing its tag rules.
-// Nil for a caller of full reach, whom the listing does not filter by
-// book. The catalog places a series in every library holding a file of
-// it, an alternate copy's included, which can be a book the caller
-// cannot open. Series have no query field to facet on, so the books are
-// read per series, but their tag verdicts come in one pass for the page.
-func (l *Reads) seriesOffering(ctx context.Context, uc *UserCtx, page []*read.EntityInfo) (map[model.PID]bool, error) {
-	if fullReach(uc) {
-		return nil, nil
-	}
-	books := map[model.PID][]*model.ItemView{}
-	var all []*model.ItemView
-	for _, ent := range page {
-		if ent == nil || (!uc.AllLibraries && !l.entityInLibraries(ent, uc)) {
-			continue
-		}
-		held, err := l.lib.BooksInSeries(ctx, ent.PID)
-		if err != nil {
-			return nil, classify(err)
-		}
-		books[ent.PID] = held
-		all = append(all, held...)
-	}
-	allowed, err := l.Grants.tagVerdicts(ctx, uc, all)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[model.PID]bool, len(books))
-	for pid, held := range books {
-		for _, it := range held {
-			if it != nil && l.Grants.offersWith(ctx, uc, allowed, it) {
-				out[pid] = true
-				break
-			}
-		}
-	}
-	return out, nil
 }
 
 func bookSettingsDTO(row wdb.BookSettings) BookSettings {

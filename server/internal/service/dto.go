@@ -120,9 +120,12 @@ type SearchResults struct {
 	Query     string
 	Artists   []SearchHit
 	Authors   []SearchHit
+	Narrators []SearchHit
+	Series    []SearchHit
 	Albums    []SearchHit
 	Tracks    []SearchHit
 	Books     []SearchHit
+	Podcasts  []SearchHit
 	Episodes  []SearchHit
 	Truncated bool
 }

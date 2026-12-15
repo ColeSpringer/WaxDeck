@@ -37,15 +37,28 @@ type TrackFacts struct {
 	Artist      string
 	AlbumArtist string
 	Album       string
-	Genre       string
-	TrackNo     int
-	DiscNo      int
-	Year        int
+	// The sort spellings a file or an edit states for the title, the
+	// album and the album artist (the artist's own where it is the album
+	// artist); empty where none is stated.
+	TitleSort       string
+	AlbumSort       string
+	AlbumArtistSort string
+	Genre           string
+	TrackNo         int
+	DiscNo          int
+	Year            int
 	// BPM is the stated tempo, whole; 0 for a track carrying none.
 	BPM        int
 	DurationMS int64
 	Codec      string
 	Container  string
+
+	// SizeBytes and BitrateKbps are the primary file's (a carved track's
+	// are the whole rip's); AddedAt is when the track entered the
+	// library, the clock the recently-added list orders by.
+	SizeBytes   int64
+	BitrateKbps int
+	AddedAt     time.Time
 
 	// Explicit reports an ITUNESADVISORY custom tag asserting explicit
 	// (advisoryExplicitValues); a declared clean and an absent tag both
@@ -62,32 +75,25 @@ type TrackFacts struct {
 	AlbumPID       string
 
 	// LibraryPID is the library holding the primary file (lb-...), which
-	// musicFolderId scopes by; FilePID is that file (fl-...), FileFacts'
-	// key. Virtual marks a track carved out of a larger file by a cue
-	// sheet, whose file is the whole rip.
+	// musicFolderId scopes by. Virtual marks a track carved out of a
+	// larger file by a cue sheet, whose file is the whole rip.
 	LibraryPID string
-	FilePID    string
 	Virtual    bool
 }
 
-// trackFactsCache holds the compatibility surface's caches: the
+// trackFactsCache holds the compatibility surface's cache: the
 // unrestricted sweep, keyed by the catalog content position so a change
-// to what it lists invalidates it, and beside it the primary-file facts
-// and the per-user entity ratings (marks.go).
+// to what it lists invalidates it.
 type trackFactsCache struct {
 	mu    sync.Mutex
 	tail  int64
 	valid bool
 	rows  []TrackFacts
 
-	watch   catalogWatch
-	files   fileFactsCache
-	ratings entityRatingMemo
-	// entityReadHook stands in for the catalog's read of one entity's
-	// state in tests, changesHook for its change-log reads.
-	entityReadHook func(context.Context, model.PID, model.MergeEntity, model.PID) (*model.EntityPlayState, error)
-	changesHook    func(ctx context.Context, since int64) ([]model.Change, error)
-	headHook       func(ctx context.Context) (int64, error)
+	watch catalogWatch
+	// changesHook stands in for the catalog's change-log reads in tests.
+	changesHook func(ctx context.Context, since int64) ([]model.Change, error)
+	headHook    func(ctx context.Context) (int64, error)
 	// feedHook stands in for the feed position in tests, fallbackHook
 	// for a store error under a read that falls back (fallbacks.go).
 	feedHook     func() int64
@@ -116,23 +122,19 @@ var stateOnlyChanges = map[string]bool{
 const catalogWatchPages = 100
 
 // catalogWatch follows the change log for what the compatibility
-// surface's caches depend on: the last row that changed content, the
-// last that changed content or a play state, and how many artist or
-// album changes it has seen, which can move a rating without any write
-// of this service's (a merge re-points every user's, an orphan sweep
-// drops them). A log pruned past where it read, or too far behind,
-// counts as a change of every kind. A look that fails, its caller's own
-// context gone included, says so and moves nothing: the rows it read are
-// counted and the rest wait for the next look, and its caller keys
-// nothing on the answer.
+// surface's caches depend on: the last row that changed content, and the
+// last that changed content or a play state. A log pruned past where it
+// read, or too far behind, counts as a change of every kind. A look that
+// fails, its caller's own context gone included, says so and moves
+// nothing: the rows it read are counted and the rest wait for the next
+// look, and its caller keys nothing on the answer.
 type catalogWatch struct {
-	mu       sync.Mutex
-	primed   bool
-	gen      int64
-	seq      int64 // read to here
-	content  int64 // the last row at or before seq that changed content
-	plays    int64 // the last that changed content or a play state
-	entities uint64
+	mu      sync.Mutex
+	primed  bool
+	gen     int64
+	seq     int64 // read to here
+	content int64 // the last row at or before seq that changed content
+	plays   int64 // the last that changed content or a play state
 	// began is when the last good look started; a caller that arrived
 	// before it takes that look's answer rather than reading again.
 	began time.Time
@@ -144,7 +146,6 @@ type catalogWatch struct {
 // watchState is what one look at the change log answers.
 type watchState struct {
 	gen, content, plays int64
-	entities            uint64
 }
 
 // watchLook catches the watch up with the change log: one statement when
@@ -155,14 +156,14 @@ func (l *Reads) watchLook(ctx context.Context) (watchState, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	state := func() watchState {
-		return watchState{gen: w.gen, content: w.content, plays: w.plays, entities: w.entities}
+		return watchState{gen: w.gen, content: w.content, plays: w.plays}
 	}
 	if w.good && w.began.After(arrived) {
 		return state(), true
 	}
 	w.began, w.good = time.Now(), false
 	fail := func() (watchState, bool) {
-		return watchState{entities: w.entities}, false
+		return watchState{}, false
 	}
 	head, err := l.latestChangeSeq(ctx)
 	if err != nil {
@@ -173,18 +174,15 @@ func (l *Reads) watchLook(ctx context.Context) (watchState, bool) {
 		// Nothing was cached before the first look; after a replaced
 		// catalog everything may differ.
 		w.primed, w.gen, w.seq, w.content, w.plays = true, gen, head, head, head
-		w.entities++
 	}
 	for pages := 0; w.seq < head; pages++ {
 		if pages == catalogWatchPages {
 			w.seq, w.content, w.plays = head, head, head
-			w.entities++
 			break
 		}
 		rows, err := l.changesSince(ctx, w.seq)
 		if waxerr.CodeOf(err) == waxerr.CodeNotFound {
 			w.seq, w.content, w.plays = head, head, head
-			w.entities++
 			break
 		}
 		if err != nil {
@@ -194,10 +192,6 @@ func (l *Reads) watchLook(ctx context.Context) (watchState, bool) {
 			break
 		}
 		for _, ch := range rows {
-			switch ch.EntityType {
-			case "artist", "album", model.ChangeCatalog:
-				w.entities++
-			}
 			if !stateOnlyChanges[ch.EntityType] {
 				w.content = ch.Seq
 			}
@@ -337,9 +331,14 @@ func (l *Reads) sweepTrackFacts(ctx context.Context, uc *UserCtx) ([]TrackFacts,
 			if !l.Grants.viewVisible(ctx, uc, it) {
 				continue
 			}
-			albumArtist := it.AlbumArtist
-			if albumArtist == "" {
-				albumArtist = it.Artist
+			albumArtist, albumArtistSort := it.AlbumArtist, it.AlbumArtistSort
+			switch {
+			case albumArtist == "":
+				albumArtist, albumArtistSort = it.Artist, it.ArtistSort
+			case albumArtistSort == "" && it.Artist == albumArtist:
+				// The artist's own spelling is the album artist's where they
+				// are the one credit, as the catalog's entity spelling has it.
+				albumArtistSort = it.ArtistSort
 			}
 			// Mirror that fallback in pid space. The catalog's own
 			// album-artist handle resolves a book's author but does not
@@ -357,6 +356,11 @@ func (l *Reads) sweepTrackFacts(ctx context.Context, uc *UserCtx) ([]TrackFacts,
 				Artist:      it.Artist,
 				AlbumArtist: albumArtist,
 				Album:       it.Album,
+
+				TitleSort:       it.TitleSort,
+				AlbumSort:       it.AlbumSort,
+				AlbumArtistSort: albumArtistSort,
+
 				Genre:       it.Genre,
 				TrackNo:     it.TrackNo,
 				DiscNo:      it.DiscNo,
@@ -365,6 +369,9 @@ func (l *Reads) sweepTrackFacts(ctx context.Context, uc *UserCtx) ([]TrackFacts,
 				DurationMS:  it.DurationMS,
 				Codec:       it.Codec,
 				Container:   it.Container,
+				SizeBytes:   it.FileSize,
+				BitrateKbps: it.Bitrate,
+				AddedAt:     time.Unix(0, it.CreatedAt).UTC(),
 				// Deliberately not it.Explicit, which is the episode
 				// advisory pair's item half and always false for tracks.
 				Explicit: explicit[it.PID],
@@ -373,7 +380,6 @@ func (l *Reads) sweepTrackFacts(ctx context.Context, uc *UserCtx) ([]TrackFacts,
 				AlbumPID:       entityAPIPID(PrefixAlbum, it.AlbumPID),
 
 				LibraryPID: entityAPIPID(PrefixLibrary, it.LibraryPID),
-				FilePID:    FileAPIPID(string(it.FilePID)),
 				Virtual:    it.Virtual,
 			})
 		}
@@ -475,124 +481,3 @@ func (l *Reads) EntityFacts(ctx context.Context, apiPIDs []string) (map[string]E
 // AlbumYear is the year an album shows given its members' years, by the
 // catalog's own rule, for a group the catalog holds no album for.
 func AlbumYear(years []int) int { return model.AlbumYear(years) }
-
-// FileFacts is what the compatibility surface shows of a track's primary
-// file.
-type FileFacts struct {
-	SizeBytes   int64
-	BitrateKbps int
-	// AddedAt is when the catalog first saw the file.
-	AddedAt time.Time
-}
-
-// fileFactsReadCap bounds the files one FileFacts call reads: the catalog
-// has no batch file read, so each is a point read.
-const fileFactsReadCap = 500
-
-// fileFactsCacheCap bounds the cache, cleared whole when passed.
-const fileFactsCacheCap = 50_000
-
-// fileFactsTTL bounds how stale a held fact can be. A file's size,
-// bitrate and first-seen time move only when it is replaced in place, so
-// the cache is not keyed on the catalog's feed position, which moves with
-// every play anywhere and would empty it on nearly every request.
-const fileFactsTTL = 10 * time.Minute
-
-// fileFactsCache holds FileFacts' answers for one catalog generation; a
-// nil fact records a file that is not there.
-type fileFactsCache struct {
-	mu    sync.Mutex
-	gen   int64
-	facts map[model.PID]heldFileFacts
-}
-
-type heldFileFacts struct {
-	facts *FileFacts
-	at    time.Time
-}
-
-// FileFacts reads the facts of the named primary files (fl-...), keyed
-// by API pid: at most fileFactsReadCap from the catalog per call, the
-// rest from a best-effort cache, emptied by a replaced catalog and
-// holding an answer for at most fileFactsTTL. A file that cannot be read
-// is absent; the facts decorate a response the caller already scoped, so
-// nothing here checks visibility and nothing fails it.
-func (l *Reads) FileFacts(ctx context.Context, apiFilePIDs []string) map[string]FileFacts {
-	type miss struct {
-		api string
-		pid model.PID
-	}
-	gen, now := l.library.catalogGeneration(), time.Now()
-	c := &l.trackFacts.files
-	out := make(map[string]FileFacts, len(apiFilePIDs))
-	var misses []miss
-	c.mu.Lock()
-	if c.facts == nil || c.gen != gen {
-		c.gen, c.facts = gen, map[model.PID]heldFileFacts{}
-	}
-	for _, api := range apiFilePIDs {
-		bare, ok := ParseFilePID(api)
-		if !ok {
-			continue
-		}
-		pid := model.PID(bare)
-		if held, ok := c.facts[pid]; ok && now.Sub(held.at) < fileFactsTTL {
-			if held.facts != nil {
-				out[api] = *held.facts
-			}
-			continue
-		}
-		misses = append(misses, miss{api, pid})
-	}
-	c.mu.Unlock()
-
-	fresh := map[model.PID]*FileFacts{}
-	reads, failed := 0, 0
-	var firstErr error
-	for _, m := range misses {
-		f, done := fresh[m.pid]
-		if !done {
-			if reads == fileFactsReadCap {
-				break
-			}
-			reads++
-			file, err := l.readFile(ctx, m.pid)
-			switch {
-			case err == nil:
-				f = &FileFacts{SizeBytes: file.Size, BitrateKbps: file.Bitrate}
-				if file.FirstSeen > 0 {
-					f.AddedAt = time.Unix(0, file.FirstSeen).UTC()
-				}
-			case KindOf(classify(err)) != KindNotFound:
-				// Not remembered: a read that failed for any other reason
-				// may answer next time.
-				failed++
-				if firstErr == nil {
-					firstErr = err
-				}
-				continue
-			}
-			fresh[m.pid] = f
-		}
-		if f != nil {
-			out[m.api] = *f
-		}
-	}
-	if failed > 0 {
-		l.log.Warn("subsonic file facts: reads failed", "failed", failed, "err", firstErr)
-	}
-	if len(fresh) == 0 {
-		return out
-	}
-	c.mu.Lock()
-	if c.gen == gen {
-		if len(c.facts)+len(fresh) > fileFactsCacheCap {
-			c.facts = make(map[model.PID]heldFileFacts, len(fresh))
-		}
-		for pid, f := range fresh {
-			c.facts[pid] = heldFileFacts{facts: f, at: now}
-		}
-	}
-	c.mu.Unlock()
-	return out
-}

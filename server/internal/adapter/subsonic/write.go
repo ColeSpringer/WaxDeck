@@ -240,9 +240,10 @@ func (h *Handler) createPlaylist(w http.ResponseWriter, r *http.Request, uc *ser
 		return
 	}
 	pl, err := h.svc.Playlists.CreatePlaylist(r.Context(), uc, service.PlaylistCreate{
-		Name:     name,
-		Kind:     "static",
-		ItemPIDs: songIDs,
+		Name:        name,
+		Description: r.Form.Get("comment"),
+		Kind:        "static",
+		ItemPIDs:    songIDs,
 	})
 	if err != nil {
 		h.failFromService(w, r, err, "creating the playlist failed")
@@ -282,7 +283,12 @@ func (h *Handler) updatePlaylist(w http.ResponseWriter, r *http.Request, uc *ser
 		}
 		upd.Visibility = &vis
 	}
-	if upd.Name != nil || upd.Visibility != nil {
+	// Only a comment that is sent changes it, and an empty one clears it.
+	if _, ok := r.Form["comment"]; ok {
+		comment := r.Form.Get("comment")
+		upd.Description = &comment
+	}
+	if upd.Name != nil || upd.Visibility != nil || upd.Description != nil {
 		if _, err := h.svc.Playlists.UpdatePlaylist(r.Context(), uc, id, upd); err != nil {
 			h.failFromService(w, r, err, "no such playlist")
 			return
@@ -847,6 +853,7 @@ func playlistHeader(pl service.Playlist) playlistShape {
 	out := playlistShape{
 		ID:      pl.PID,
 		Name:    pl.Name,
+		Comment: pl.Description,
 		Owner:   pl.OwnerName,
 		Public:  pl.Visibility == "shared",
 		Created: pl.CreatedAt.UTC().Format(time.RFC3339),

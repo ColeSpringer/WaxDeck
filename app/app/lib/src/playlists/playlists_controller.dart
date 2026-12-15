@@ -30,6 +30,7 @@ class PlaylistsController extends AsyncNotifier<List<Playlist>> {
   /// names the offending condition).
   Future<Playlist> create({
     required String name,
+    String? description,
     required String kind,
     String? visibility,
     SmartRule? rule,
@@ -39,6 +40,7 @@ class PlaylistsController extends AsyncNotifier<List<Playlist>> {
         .read(repositoryProvider)
         .createPlaylist(
           name: name,
+          description: description,
           kind: kind,
           visibility: visibility,
           rule: rule,
@@ -87,6 +89,7 @@ class PlaylistsController extends AsyncNotifier<List<Playlist>> {
   Future<PlaylistImportResult> importExport({
     required String source,
     String? name,
+    String? description,
     String? payload,
     List<PortableRef>? refs,
   }) async {
@@ -95,6 +98,7 @@ class PlaylistsController extends AsyncNotifier<List<Playlist>> {
         .importPlaylist(
           source: source,
           name: name,
+          description: description,
           payload: payload,
           refs: refs,
         );

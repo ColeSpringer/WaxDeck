@@ -35,11 +35,20 @@ void openSearchHit(BuildContext context, WidgetRef ref, SearchHit hit) {
         WaxRoute.bookBucket(BookDimension.authors, hit.pid),
         extra: hit.title,
       );
+    case 'narrator':
+      context.push(
+        WaxRoute.bookBucket(BookDimension.narrators, hit.pid),
+        extra: hit.title,
+      );
+    case 'series':
+      context.push(WaxRoute.bookSeries(hit.pid));
     case 'album':
       context.push(
         WaxRoute.musicBucket(MusicDimension.albums, hit.pid),
         extra: hit.title,
       );
+    case 'podcast':
+      context.push(WaxRoute.show(hit.pid));
     case 'book':
       context.push(WaxRoute.book(hit.pid));
     case 'episode':
@@ -60,8 +69,9 @@ void openSearchHit(BuildContext context, WidgetRef ref, SearchHit hit) {
 
 WaxGlyph searchHitGlyph(String kind) => switch (kind) {
   'artist' || 'author' => WaxIcons.artists,
+  'narrator' => WaxIcons.chat,
   'album' => WaxIcons.albums,
-  'book' => WaxIcons.audiobooks,
-  'episode' => WaxIcons.podcasts,
+  'book' || 'series' => WaxIcons.audiobooks,
+  'episode' || 'podcast' => WaxIcons.podcasts,
   _ => WaxIcons.music,
 };

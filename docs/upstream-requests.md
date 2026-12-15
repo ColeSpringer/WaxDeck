@@ -10,109 +10,6 @@ note.
 
 ## WaxBin
 
-- **Ref resolution cannot be scoped to what a caller may hold.**
-  `ResolveRefWith`, asked to take ties between copies of one recording,
-  settles one by taking the present item with the lowest pid, blind to
-  the caller, so when that pick is in a library the
-  importing account cannot see and a copy sits in one it can, the entry
-  reads as missing. `ResolveM3U8` has the same root: a relative line's
-  candidates are the whole catalog's and its label pick names nothing
-  when several remain, so a line whose suffix also names a file in a
-  library the caller cannot see reads as unmatched even when only one
-  candidate is visible to the caller. Three imports meet it: the
-  playlist import, the migration import, which writes onto the account
-  it names, and the M3U import. Wanted: a
-  `ResolveOptions.Accept func(*model.ItemView) bool` applied to each
-  rung's candidates before the tie is settled, and the same filter on
-  `ResolveM3U8` before the label pick. Shipped workarounds: the playlist
-  and M3U imports resolve catalog-wide and turn every match the caller
-  cannot see into a miss, which never leaks an item but can miss such a
-  copy; the migration import takes the pick and leaves the check to the
-  target account's own writes, so a play of a pick that account may not
-  hold is refused and counted `refused` (a star, rating or position on
-  it is skipped), even where a copy it may hold exists.
-- **A tie does not say which items tied.** `RefMatch` carries the pick
-  and how many tied, not the copies, so a host cannot tell whether every
-  copy belongs to the album or artist it would star through the pick.
-  Wanted: the tied items on `RefMatch`. Shipped workaround: the migration
-  import lists a tie's copies by the pick's recording id and counts them
-  against the tie; a tie it cannot list that way (a descriptive one with
-  no id) decides a group star only when no member of the group matches
-  for sure.
-- **Resolving an M3U document costs a catalog scan per relative line.**
-  `ResolveM3U8` looks every path line up anew, so a line given twice is
-  resolved twice, and a relative line that misses the exact-path index
-  is matched by `display_path LIKE '%/<line>'`, which no index serves:
-  about 13 ms a line on a 20,000-file catalog, growing with its files.
-  Wanted: one lookup per distinct cleaned path within a document, and a
-  suffix match an index can serve (a reversed-path or file-name column
-  to seed it). Shipped workaround: WaxDeck refuses a document naming
-  more than 2,000 paths, which keeps one under half a minute there; and
-  a preview and the import after it share one resolution, held a few
-  minutes until the catalog's content changes.
-- **Exports write every member of a playlist.** `ExportM3U8` and
-  `ExportPlaylistRefs` re-read the whole list themselves, so a host that
-  may show a reader only some members cannot use them. Wanted: both
-  over a caller-supplied pid list (`ExportM3U8For`, `ItemRefs`, a thin
-  wrapper over `store.ItemIdentities`). Shipped workaround: WaxDeck
-  writes the M3U document itself in the catalog's format, and pairs
-  `ExportPlaylistRefs` with member reads taken on both sides of it
-  (three reads of the list an attempt, the export's own included),
-  checking each pair before keeping a visible member's ref; a random
-  smart list with no pinned seed draws afresh on every read, so its one
-  draw is resolved back to its items instead. Both go when the ask
-  lands. Until then a smart list's portable export follows the
-  catalog's own evaluation, which spends a limit before dropping
-  trashed members, so a limited list holding trashed matches exports
-  fewer entries than its listing and its M3U export show; and a
-  shuffled list's draw leaves out a member its ref cannot name back, an
-  episode never fetched being the usual one (no file, so no essence or
-  fingerprint).
-- **Series have no query field.** A query can facet on an item's album,
-  artist or release group but not its series, so the series listing
-  reads each series' books to learn whether a restricted reader may
-  open any of them (the catalog places a series in every library
-  holding a file of it, an alternate copy's included). Wanted: a
-  `series_pid` item field (and a series facet group) like `album_pid`.
-  Shipped workaround: WaxDeck reads the books per series and takes
-  their tag verdicts for the whole page in one query.
-- **No item field reads the primary file's library.** The `library`
-  field places an item in every library holding a file of it, an
-  alternate copy's included, while `ItemView.LibraryPID` follows the
-  primary file, and that is the library WaxDeck's grants read
-  (`viewVisible`): a reader granted only the library holding a copy can
-  neither list nor open the item. A grant compiled from `library`
-  (`Grants.node`) still selects it, so facet buckets and scoped counts
-  count it for that reader and a listing page can come back short.
-  Wanted: an item field reading the primary file's library, as
-  `QueryItemsByPrimary` already reads `library`. Shipped workaround:
-  listings drop such an item in their per-item check; facet and scoped
-  counts still count it; the similarity status reads grants off its own
-  walk of the catalog, by primary file.
-- **Book authors past the first and narrators have no facet group.** A
-  book's co-authors and narrators are `item_contributor` rows, but the
-  `artist` group files a book under its first author only and
-  `credit-artist` reads the `artist` role alone, so neither has a bucket
-  or a query field. Wanted: author and narrator groups, many-per-item
-  over `item_contributor`, and `author_pid`/`narrator_pid` item fields
-  like `credit_artist_pid`. Shipped workaround: the Books Authors index
-  enumerates the `artist` dimension scoped to books, which files each
-  book under its first author only; search's Authors group names each
-  book hit's first author, and an artist card's `mediaTypes` counts a
-  book only for its first author, so a co-author is neither; narrators
-  are listed on the book screen and browse nowhere.
-- **Search has no author hits.** `Search` builds its artist group from
-  matched track rows and a by-name lookup (`artistByNameQ`) that keeps
-  only an artist credited on a track or an album's artist, so a person
-  credited on books alone never appears in it, and there is no other
-  lookup of an artist by name. Wanted: an authors group beside the
-  artist group, gathered from matched book rows and the same by-name
-  lookup over book authors, under the same library and state narrowing.
-  Shipped workaround: WaxDeck's Authors group is the first authors of
-  the book hits (the capped books group), read back through the
-  caller's listing scope and ranked by name the way the artist group
-  is; it misses an author whose name is the query when none of their
-  books makes the top book hits.
 - **A unit plan records one origin for all its files.**
   `ImportAcquiredUnit` takes the origin on `AcquiredMeta`, and
   `ApplyImport` records that one `Plan.Acquisition` on every file it
@@ -125,23 +22,6 @@ note.
   one plan per address in plan order, each carrying that address as its
   `Acquisition`; a failure in a later one leaves the earlier ones
   landed, for the retry to resume.
-- **An item's file list carries no file facts.** `ItemFiles` answers each
-  file's pid, path, role and library, so a reader wanting when the files
-  were first found, or their bitrate, reads each file's row with `File`.
-  Wanted: `FirstSeen` and the quality fields on `ItemFileRef`, or a batch
-  `Files`. Shipped workaround: an item's detail reads only its primary's
-  row and each copy's, so a book's `addedAt` is when its primary part, or
-  an earlier copy, was found, not its earliest part.
-- **Search cannot be scoped to the shows a caller follows.**
-  `SearchOptions` narrows by library and state only, so the episode group
-  ranks every matching episode in the catalog and the per-group cap
-  applies before WaxDeck drops the episodes of shows the caller does not
-  follow. When another account follows a show whose episodes match best,
-  the caller's episode group comes back short or empty while their own
-  shows hold matches. Wanted: an episode scope on `SearchOptions`, the
-  shows to admit or a `query.Node` applied before the cap. Shipped
-  workaround: the subscription filter runs after the cap; the listings,
-  which page, carry the scope in their query instead.
 - **A feed's failure says why only in its words.** `AddSource` and
   `Sync` mark a failed enumeration as the provider's
   (`source.ProviderError`), but within it a page that is not a feed, a
@@ -167,41 +47,6 @@ note.
   minutes when the fetch failed); chapters the catalog stored win. A
   credentialed show's document is read only for its subscribers, with the
   show's credentials sent at the feed's own origin and no other.
-- **Rated entities cannot be listed.** `StarredEntities` lists a user's
-  starred artists or albums in one read, but nothing lists the rated
-  ones: a rating comes only from `EntityPlayState`, one entity per read.
-  Wanted: `RatedEntities(ctx, userPID, kind)` beside `StarredEntities`.
-  Shipped workaround: the Subsonic surface reads every album's rating
-  with a point read for `getAlbumList2 type=highest` (a starred one's
-  rides its star read), memoized per user until that user rates the
-  entity again, an artist or album change in the catalog, or a replaced
-  catalog, within 1,000,000 answers shared by every account: past that,
-  accounts idle for ten minutes give way, least recently used first, and
-  what still does not fit is read again. Ratings go on a response only
-  when it names at most 500 artists and albums (stars alone past that).
-- **An item view carries no added time and no primary-file facts.**
-  `model.ItemView` has no `CreatedAt` (the `playable_item.created_at`
-  the recently-added list orders by) and nothing of its primary file's
-  size or bitrate, so the Subsonic sweep cannot carry what `created`,
-  `size` and `bitRate` need. Wanted: `CreatedAt`, `FileSize` and
-  `Bitrate` of the primary file on `ItemView`. Shipped workaround: those
-  are read per rendered song from the primary file's row (`File`), at
-  most 500 a response, each answer held at most ten minutes; an album's
-  `created` is its first track's file's `FirstSeen`, and `type=newest`
-  folds the recently-added track list into albums (a music folder's own,
-  for a folder).
-- **Titles collate by their text even when a sort spelling is stated.**
-  Artist, composer and author keys come from ARTISTSORT, COMPOSERSORT and
-  AUTHORSORT (`artistSortKey` and friends), but TITLESORT and ALBUMSORT
-  are read only to fill an empty title or album, so `playable_item` and
-  `album` sort keys always fold the title itself. A title whose order its
-  text cannot give, a kanji title with its reading in TITLESORT or a
-  deliberate custom order, sorts by code point. Wanted: both keys derived
-  from the stated spelling when there is one, as the artist key is, and
-  the spellings kept on `ItemView`. Shipped workaround: WaxDeck orders by
-  the catalog's own keys (`sortKey`, `artistSortKey` on every item), so
-  every list agrees with the server; a TITLESORT edit is kept as a custom
-  tag and orders nothing.
 - **The download's type gate is not the relay's.** `HTTPProvider.Fetch`
   accepts `audio/*`, `video/*`, `application/ogg`, `application/mp4`
   and octet-stream, and requires a type, so a host labelling MP3
@@ -240,30 +85,6 @@ note.
   so, far past any real one. Shipped workaround: WaxDeck cuts show and
   episode titles to their first 1,000 characters where it maps them, in
   its REST and Subsonic answers, its notifications and its OPML export.
-- **Whether a rule reads per-user state cannot be asked.** The query
-  compiler sets `Compiled.NeedsUser` when a condition or a sort names a
-  field that reads the evaluating user's own state (starred, rated,
-  played and the like), but it takes the field table the sqlite store
-  keeps unexported, and nothing the library exports answers the question
-  for a rule. WaxDeck needs it to tell a shared smart playlist that means
-  the same to every account from one that reads its owner's stars,
-  ratings or plays: when its owner is deleted, the second kind goes to
-  the account that takes it over as a fixed list of the tracks it held,
-  since the new owner's state would otherwise replace the old one's.
-  Wanted: an exported call that says whether a rule reads per-user state
-  (the compiler's own `NeedsUser`), so a consumer keeps no copy of the
-  field table. Shipped workaround: WaxDeck keeps the names by hand
-  (`userStateFields` in `server/internal/service/playlisthandover.go`),
-  and `TestUserStateFieldsMatchTheEngine` reads WaxBin's field table from
-  the module in use and fails when the two differ, so a bump that adds a
-  per-user field cannot pass unnoticed. Delete the table and the test
-  when the call lands.
-- **Playlists carry no description.** `model.Playlist` has a name and
-  no description, so the `comment` a Subsonic client sends with
-  `createPlaylist` or `updatePlaylist` has nowhere to go, and no
-  playlist answers one. Wanted: a description on a playlist, set and
-  read with it. Shipped workaround: none; the Subsonic surface takes
-  the parameter and stores nothing.
 - **Art has no version a URL can carry.** Item views, entity cards and
   facet buckets carry nothing that changes when an entity's picture
   does, so WaxDeck's art URLs name the entity alone and their responses

@@ -6,8 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/colespringer/waxbin/model"
-
 	"github.com/colespringer/waxdeck/fixtures"
 )
 
@@ -267,10 +265,9 @@ func TestFirstArtist(t *testing.T) {
 	}
 }
 
-// TestResolveReachableFallsThroughToTheRetry: a first-pass match the
-// caller cannot see is a miss inside that pass, so the trimmed-artist
-// retry still runs and finds the copy they can.
-func TestResolveReachableFallsThroughToTheRetry(t *testing.T) {
+// A first-pass candidate the caller cannot see never matches, so the
+// trimmed-artist retry still runs and finds the copy they can.
+func TestImportRetryLooksPastAMatchTheCallerCannotSee(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc := newCatalogFixtureWith(t, catalogFixtureOptions{
 		extra: func(t *testing.T, libDir string) {
@@ -326,33 +323,5 @@ func TestResolveReachableFallsThroughToTheRetry(t *testing.T) {
 	}
 	if got := memberPIDs(t, ctx, svc, kid, out.PlaylistPID); !samePIDs(got, []string{plain}) {
 		t.Errorf("restricted import holds %v, want the copy they can see %s", got, plain)
-	}
-}
-
-// TestPairRefsRefusesAListThatMoved: the portable export pairs the
-// catalog's positional refs with a member read by position, so a list
-// that changed between the two reads must refuse rather than hand a
-// reader the ref of a member they cannot see.
-func TestPairRefsRefusesAListThatMoved(t *testing.T) {
-	t.Parallel()
-	l := bareLibrary(&core{})
-	f := memberFilter{uc: &UserCtx{Admin: true, AllLibraries: true, Explicit: true}, subs: l.Podcasts.newSubscriptionFilter(nil)}
-	view := func(pid, title string, state model.ItemState) *model.ItemView {
-		return &model.ItemView{PID: model.PID(pid), Kind: model.KindTrack, Title: title, DurationMS: 1000, State: state}
-	}
-	ref := func(title string) model.PortableRef {
-		return model.PortableRef{Kind: model.KindTrack, Title: title, DurationMS: 1000}
-	}
-	live, gone := view("a", "Alpha", model.StatePresent), view("b", "Bravo", model.StateArchived)
-
-	out, ok := l.Playlists.pairRefs(t.Context(), f, []*model.ItemView{live, gone}, []model.PortableRef{ref("Alpha"), ref("Bravo")})
-	if !ok || len(out) != 1 || out[0].Title != "Alpha" {
-		t.Errorf("aligned lists = %+v (%v), want Alpha's ref alone", out, ok)
-	}
-	if _, ok := l.Playlists.pairRefs(t.Context(), f, []*model.ItemView{live, gone}, []model.PortableRef{ref("Bravo"), ref("Alpha")}); ok {
-		t.Error("a reordered list paired")
-	}
-	if _, ok := l.Playlists.pairRefs(t.Context(), f, []*model.ItemView{live}, []model.PortableRef{ref("Alpha"), ref("Bravo")}); ok {
-		t.Error("lists of different lengths paired")
 	}
 }

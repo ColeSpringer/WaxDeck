@@ -209,3 +209,17 @@ func itemPIDByTitle(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx
 	t.Fatalf("no fixture item titled %q", title)
 	return ""
 }
+
+// A saved song or a station's title matches a track only inside the
+// listener's grant.
+func TestARadioMatchFollowsTheGrant(t *testing.T) {
+	t.Parallel()
+	ctx, svc, admin, _, granted, elsewhere := entityFixture(t)
+	want := itemPIDByTitle(t, ctx, svc, admin, "Amber Waves")
+	if got, err := svc.Radio.matchLibraryTrack(ctx, granted, "Test Ensemble", "Amber Waves"); err != nil || got != want {
+		t.Errorf("granted match = %q (%v), want %q", got, err, want)
+	}
+	if got, err := svc.Radio.matchLibraryTrack(ctx, elsewhere, "Test Ensemble", "Amber Waves"); err != nil || got != "" {
+		t.Errorf("ungranted match = %q (%v), want none", got, err)
+	}
+}

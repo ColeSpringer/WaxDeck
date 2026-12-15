@@ -105,9 +105,25 @@
   "@playlistDeleteTitle": {
     "description": "Title of the dialog confirming a playlist is deleted."
   },
+  "playlistDescriptionHint": "A note about this playlist (optional)",
+  "@playlistDescriptionHint": {
+    "description": "Placeholder of the description field in the create and edit-details dialogs."
+  },
+  "playlistDescriptionLabel": "Description",
+  "@playlistDescriptionLabel": {
+    "description": "Label of the multi-line description field in the create and edit-details dialogs."
+  },
   "playlistDragToReorder": "Drag to reorder",
   "@playlistDragToReorder": {
     "description": "Accessible name of the drag handle on a playlist row."
+  },
+  "playlistEditDetails": "Edit details",
+  "@playlistEditDetails": {
+    "description": "Row in a playlist's overflow menu opening the dialog that edits its name and description, and that dialog's confirming button."
+  },
+  "playlistEditDetailsTitle": "Edit playlist",
+  "@playlistEditDetailsTitle": {
+    "description": "Title of the dialog editing a playlist's name and description."
   },
   "playlistEditRules": "Edit rules",
   "@playlistEditRules": {
@@ -994,14 +1010,6 @@
   "@playlistPlay": {
     "description": "Button on a playlist's header that plays it from the start."
   },
-  "playlistRename": "Rename",
-  "@playlistRename": {
-    "description": "Row in a playlist's overflow menu, and the confirming button of the dialog it opens."
-  },
-  "playlistRenameTitle": "Rename playlist",
-  "@playlistRenameTitle": {
-    "description": "Title of the dialog renaming a playlist."
-  },
   "playlistResetCover": "Reset cover",
   "@playlistResetCover": {
     "description": "Row in a playlist's overflow menu that drops an uploaded cover and goes back to the one made from its members."
@@ -1177,6 +1185,10 @@
   "@playlistRuleFieldArtist": {
     "description": "Smart-rule field: an item's artist, author, or show."
   },
+  "playlistRuleFieldAuthor": "Author",
+  "@playlistRuleFieldAuthor": {
+    "description": "Smart-rule field: the author of an audiobook."
+  },
   "playlistRuleFieldBpm": "BPM",
   "@playlistRuleFieldBpm": {
     "description": "Smart-playlist rule field: a track's stated tempo."
@@ -1216,6 +1228,10 @@
   "playlistRuleFieldMediaType": "Media type",
   "@playlistRuleFieldMediaType": {
     "description": "Smart-rule field: whether an item is music, a podcast, or an audiobook."
+  },
+  "playlistRuleFieldNarrator": "Narrator",
+  "@playlistRuleFieldNarrator": {
+    "description": "Smart-rule field: the narrator of an audiobook."
   },
   "playlistRuleFieldPath": "Path",
   "@playlistRuleFieldPath": {
@@ -1264,6 +1280,10 @@
   "playlistRuleFieldSeason": "Season",
   "@playlistRuleFieldSeason": {
     "description": "Smart-rule field: an episode's season number."
+  },
+  "playlistRuleFieldSeries": "Series",
+  "@playlistRuleFieldSeries": {
+    "description": "Smart-rule field: the series an audiobook belongs to."
   },
   "playlistRuleFieldSource": "Source",
   "@playlistRuleFieldSource": {

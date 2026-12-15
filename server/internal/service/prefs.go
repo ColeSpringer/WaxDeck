@@ -98,8 +98,8 @@ var pinnablePrefixes = map[string]bool{
 	PrefixBook:         true,
 }
 
-// maxBrowseSorts bounds the document, like maxRadioFavorites: seven
-// named dimensions plus room for custom-tag ones.
+// maxBrowseSorts bounds the document, like maxRadioFavorites: the named
+// dimensions plus room for custom-tag ones.
 const maxBrowseSorts = 32
 
 // canonicalPIDList validates one of the document's ordered pid lists and

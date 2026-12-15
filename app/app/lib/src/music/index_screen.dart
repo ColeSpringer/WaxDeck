@@ -36,14 +36,12 @@ String _railLetter(FacetBucket b) {
 /// What an index calls its things, which is the domain's business: the
 /// books' artists are authors, and a bucket of them holds books.
 class _IndexCopy {
-  _IndexCopy(BuildContext context, this.dimension, BrowseDomain domain)
+  _IndexCopy(BuildContext context, this.dimension)
     : l10n = context.l10n,
-      book = domain == BrowseDomain.books
-          ? BookDimension.byDimension(dimension)
-          : null;
+      book = dimension is BookDimension ? dimension : null;
 
   final AppLocalizations l10n;
-  final MusicDimension dimension;
+  final IndexDimension dimension;
 
   /// Null outside the books domain.
   final BookDimension? book;
@@ -82,6 +80,7 @@ class _IndexCopy {
   /// language rather than in the server's sentinel.
   String get unknownName => switch (book) {
     BookDimension.authors => l10n.bookAuthorUnknown,
+    BookDimension.narrators => l10n.bookNarratorUnknown,
     BookDimension.genres => l10n.bookGenreUnknown,
     null => l10n.musicBucketUnknownTitle(dimension.name),
   };
@@ -101,7 +100,7 @@ class MusicIndexScreen extends ConsumerStatefulWidget {
     super.key,
   });
 
-  final MusicDimension dimension;
+  final IndexDimension dimension;
 
   /// Whose things the index lists: the scope it is counted over, where
   /// back and a bucket lead, and what its copy calls them.
@@ -269,16 +268,16 @@ class _MusicIndexScreenState extends ConsumerState<MusicIndexScreen> {
     // queue's stored source label, which is what the destination's
     // localized fallback is there to prevent.
     final segment = musicBucketSegment(widget.dimension, bucket);
-    final book = _copy.book;
-    context.go(
-      book == null
-          ? WaxRoute.musicBucket(widget.dimension, segment)
-          : WaxRoute.bookBucket(book, segment),
-      extra: segment == musicUnknownSegment ? null : bucket.label,
-    );
+    context.go(switch (widget.dimension) {
+      final BookDimension book => WaxRoute.bookBucket(book, segment),
+      final dimension => WaxRoute.musicBucket(
+        dimension as MusicDimension,
+        segment,
+      ),
+    }, extra: segment == musicUnknownSegment ? null : bucket.label);
   }
 
-  _IndexCopy get _copy => _IndexCopy(context, widget.dimension, widget.domain);
+  _IndexCopy get _copy => _IndexCopy(context, widget.dimension);
 
   @override
   Widget build(BuildContext context) {
@@ -435,14 +434,14 @@ class _StartOfIndex extends StatelessWidget {
     required this.onTap,
   });
 
-  final MusicDimension dimension;
+  final IndexDimension dimension;
   final BrowseDomain domain;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final colors = WaxColors.of(context);
-    final label = _IndexCopy(context, dimension, domain).startOf;
+    final label = _IndexCopy(context, dimension).startOf;
     return WaxInkTappable(
       label: label,
       semanticsId: SemanticsIds.indexRailStart,
@@ -475,7 +474,7 @@ class _Toolbar extends StatelessWidget {
     required this.onSort,
   });
 
-  final MusicDimension dimension;
+  final IndexDimension dimension;
   final BrowseDomain domain;
   final FacetSort sort;
   final int? count;
@@ -497,11 +496,7 @@ class _Toolbar extends StatelessWidget {
               child: Text(
                 // "of the ones loaded" is what a keyset list can honestly
                 // say: the page after this one may hold more.
-                _IndexCopy(
-                  context,
-                  dimension,
-                  domain,
-                ).count(loaded, atLeast: hasMore),
+                _IndexCopy(context, dimension).count(loaded, atLeast: hasMore),
                 style: WaxType.caption.copyWith(color: colors.textTertiary),
               ),
             ),
@@ -551,7 +546,7 @@ class _BucketRow extends ConsumerWidget {
     required this.onTap,
   });
 
-  final MusicDimension dimension;
+  final IndexDimension dimension;
   final BrowseDomain domain;
   final FacetBucket bucket;
   final int index;
@@ -571,7 +566,7 @@ class _BucketRow extends ConsumerWidget {
     // A book queues as itself rather than as a bucket query, so a books
     // row is not dragged; nor does it carry the music rows' menu.
     final books = domain == BrowseDomain.books;
-    final copy = _IndexCopy(context, dimension, domain);
+    final copy = _IndexCopy(context, dimension);
     final tile = bucketTile(
       bucket,
       unknownTitle: copy.unknownName,

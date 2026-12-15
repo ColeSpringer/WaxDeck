@@ -174,7 +174,7 @@ paths:
         next part or a copy, or another spelling of the same file) adds
         no second entry and is counted in neither; the same path given
         twice in a row is two entries. A document naming more than
-        2000 paths is refused. Ask `POST /playlists/m3u/preview` first
+        10000 paths is refused. Ask `POST /playlists/m3u/preview` first
         to see how each line matches.
       tags: [playlists]
       requestBody:
@@ -205,7 +205,7 @@ paths:
         How each path line of an M3U8 document matches, in document
         order, read exactly as `POST /playlists/m3u` reads it. Nothing
         is created or written and no name is needed, so it answers on a
-        read-only server too. A document naming more than 2000 paths is
+        read-only server too. A document naming more than 10000 paths is
         refused, as the import refuses it.
 
 
@@ -652,7 +652,9 @@ paths:
         cataloged display paths (absolute server-side paths); exposing
         them is deliberate, since playlists reach only this server's
         own users and path-based interop is the point of the format.
-        A smart playlist exports its current evaluation. The import side matches by exact path
+        A smart playlist exports its current evaluation. A member with
+        no file, such as an episode not downloaded, has no path and is
+        left out. The import side matches by exact path
         or unique relative-path suffix, so documents exported from a
         differently-rooted server still resolve.
       tags: [playlists]
@@ -697,9 +699,10 @@ paths:
 
 
         Nor the fields `mediaType`, `state`, `source`, `container`, `codec`,
-        `path`, `podcast`, `season`, `publishedAt`, `updatedAt`, `played`,
-        `finished`, `playlist`, `albumBarcode`, `albumLabel`, `albumMedia`,
-        `albumCountry` and `tag.KEY`.
+        `path`, `podcast`, `author`, `narrator`, `series`, `season`,
+        `publishedAt`, `updatedAt`, `played`, `finished`, `playlist`,
+        `albumBarcode`, `albumLabel`, `albumMedia`, `albumCountry` and
+        `tag.KEY`.
 
 
         `rating` is written in stars and `durationMs` in seconds; `starred`
@@ -853,8 +856,6 @@ paths:
         other WaxDeck through the playlist import endpoint's
         `portable` source. Only the members the caller can see are
         exported. Smart playlists export their current evaluation.
-        Answers `conflict` when the playlist changed while it was
-        being exported; retry.
       tags: [playlists]
       parameters:
         - $ref: "#/components/parameters/Pid"
@@ -869,8 +870,6 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "404":
           $ref: "#/components/responses/NotFound"
-        "409":
-          $ref: "#/components/responses/Conflict"
         "503":
           $ref: "#/components/responses/CatalogMaintenance"
 
@@ -1150,6 +1149,13 @@ components:
             Name for the created playlist. Defaults to a name found in
             the export, or `Imported playlist`; a name found in the
             export past 200 characters is refused as one given here is.
+        description:
+          type: string
+          maxLength: 1000
+          description: >
+            The created playlist's description, checked as on create:
+            the one a portable export carries. Only the `portable`
+            source takes it.
         payload:
           type: string
           maxLength: 4000000
@@ -1299,6 +1305,9 @@ components:
         name:
           type: string
           description: The playlist's name.
+        description:
+          type: string
+          description: The playlist's description. Absent when there is none.
         refs:
           type: array
           items:
@@ -1539,6 +1548,11 @@ components:
           type: string
           description: Display name.
           example: Rainy day blues
+        description:
+          type: string
+          description: >
+            The owner's note on the playlist, as stored: trimmed, line
+            breaks as line feeds. Absent when there is none.
         kind:
           type: string
           description: >
@@ -1615,6 +1629,13 @@ components:
           description: Display name.
           minLength: 1
           maxLength: 200
+        description:
+          type: string
+          maxLength: 1000
+          description: >
+            A note on the playlist. It is stored trimmed, with line
+            breaks as line feeds; a tab or other control character, or
+            a bidirectional override or isolate, is refused.
         kind:
           type: string
           description: "`static` or `smart`."
@@ -1644,6 +1665,12 @@ components:
           description: New display name.
           minLength: 1
           maxLength: 200
+        description:
+          type: string
+          maxLength: 1000
+          description: >
+            A new note on the playlist, checked as on create; empty
+            clears it.
         visibility:
           type: string
           description: "`private` or `shared`."

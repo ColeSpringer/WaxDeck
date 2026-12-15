@@ -95,7 +95,7 @@ func TestAlbumListRefusesWhatItCannotAnswer(t *testing.T) {
 			t.Errorf("%q size = %d (%+v), want %d", query, q.size, ref, want)
 		}
 	}
-	for _, typ := range []string{"newest", "recent", "frequent", "highest", "starred"} {
+	for _, typ := range []string{"recent", "frequent", "highest", "starred"} {
 		q, ref := listQueryFor(t, "type="+typ)
 		if ref != nil {
 			t.Fatalf("%s refused: %+v", typ, ref)
@@ -167,54 +167,26 @@ func TestFoldAlbumsIsBounded(t *testing.T) {
 	}
 }
 
-// A request past the end of the index reads nothing, and the pages of one
-// newest crawl fold the list once between them.
-func TestNewestCrawlReadsTheListOnce(t *testing.T) {
+// A request past the end of the index reads nothing.
+func TestPlayedListsPastTheIndexReadNothing(t *testing.T) {
 	idx := buildIndex([]track{
 		{PID: "t1", AlbumArtist: "X", Album: "A"}, {PID: "t2", AlbumArtist: "X", Album: "B"},
-		{PID: "t3", AlbumArtist: "X", Album: "C"}, {PID: "t4", AlbumArtist: "X", Album: "D"},
 	}, nil)
-	pages := [][]string{{"t4", "t3"}, {"t2", "t1"}}
-	calls := 0
 	h := &Handler{pages: func(uc *service.UserCtx, list, folder string) pageSource {
 		return func(ctx context.Context, cursor string) ([]string, string, error) {
-			i := 0
-			if cursor != "" {
-				i = 1
-			}
-			calls++
-			next := ""
-			if i == 0 {
-				next = "p2"
-			}
-			return pages[i], next, nil
+			t.Fatalf("%s read past the index", list)
+			return nil, "", nil
 		}
 	}}
-	list := func(query string) string {
-		t.Helper()
+	for _, query := range []string{"type=recent&offset=2", "type=frequent&offset=2"} {
 		r := httptest.NewRequest("GET", "/rest/getAlbumList2?"+query, nil)
 		if err := r.ParseForm(); err != nil {
 			t.Fatal(err)
 		}
 		albums, _, ref, err := h.albumList(context.Background(), r, &service.UserCtx{}, idx)
-		if ref != nil || err != nil {
-			t.Fatalf("%s refused: %+v %v", query, ref, err)
+		if ref != nil || err != nil || len(albums) != 0 {
+			t.Fatalf("%s = [%s] (%+v %v), want nothing", query, albumNames(albums), ref, err)
 		}
-		return albumNames(albums)
-	}
-	for _, query := range []string{"type=newest&offset=999999", "type=recent&offset=4", "type=frequent&offset=4"} {
-		if got := list(query); got != "" || calls != 0 {
-			t.Fatalf("%s = [%s] after %d pages, want nothing read", query, got, calls)
-		}
-	}
-	if got := list("type=newest&size=2"); got != "D, C" || calls != 1 {
-		t.Fatalf("page one = [%s] after %d pages, want [D, C] after 1", got, calls)
-	}
-	if got := list("type=newest&size=2&offset=2"); got != "B, A" || calls != 2 {
-		t.Fatalf("page two = [%s] after %d pages, want [B, A] after 2 in all", got, calls)
-	}
-	if got := list("type=newest&size=4"); got != "D, C, B, A" || calls != 2 {
-		t.Fatalf("the whole list again = [%s] after %d pages, want no more reads", got, calls)
 	}
 }
 
@@ -237,20 +209,6 @@ func TestRankByPlaysSumsAnAlbumsTracks(t *testing.T) {
 	}
 	if got := albumNames(rankByPlays(idx.albums, marks)); got != "A, C, B" {
 		t.Fatalf("frequent = [%s], want [A, C, B]: summed plays, then the later play", got)
-	}
-}
-
-// highest keeps the rated albums, best first, ties alphabetical.
-func TestHighestKeepsRatedAlbums(t *testing.T) {
-	idx := buildIndex([]track{
-		{PID: "a1", AlbumArtist: "X", Album: "Alpha", AlbumPID: "al-A"},
-		{PID: "b1", AlbumArtist: "X", Album: "Beta", AlbumPID: "al-B"},
-		{PID: "c1", AlbumArtist: "X", Album: "Gamma", AlbumPID: "al-C"},
-		{PID: "d1", AlbumArtist: "X", Album: "Delta"},
-	}, nil)
-	got := highestAlbums(idx.albums, map[string]int{"al-C": 80, "al-A": 40, "al-B": 80})
-	if names := albumNames(got); names != "Beta, Gamma, Alpha" {
-		t.Fatalf("highest = [%s], want [Beta, Gamma, Alpha]", names)
 	}
 }
 
@@ -324,74 +282,53 @@ func TestFrequentSumsTheWholePlayedList(t *testing.T) {
 	}
 }
 
-// A folder's newest row reads the folder's own recently added tracks, so a
-// small folder whose additions sit far behind the rest of the catalog's
-// still lists its albums; and the held newest fold keeps no track list.
-func TestFolderNewestReadsTheFolder(t *testing.T) {
-	base := buildIndex([]track{
-		{PID: "v1", AlbumArtist: "X", Album: "Vinyl Days", LibraryPID: "lb-v"},
-		{PID: "o1", AlbumArtist: "Y", Album: "Elsewhere", LibraryPID: "lb-o"},
+// newest lists the albums by their latest arrival, newest first and the
+// album id on a tie, from the index alone: a crawl at rising offsets
+// reaches every album, and past the last it reads nothing.
+func TestNewestOrdersAlbumsByTheirLatestArrival(t *testing.T) {
+	at := func(h int) time.Time { return time.Date(2026, 12, 1, h, 0, 0, 0, time.UTC) }
+	idx := buildIndex([]track{
+		// A gained a track last, after B arrived whole.
+		{PID: "a1", AlbumArtist: "X", Album: "A", AlbumPID: "al-A", AddedAt: at(1)},
+		{PID: "a2", AlbumArtist: "X", Album: "A", AlbumPID: "al-A", AddedAt: at(5)},
+		{PID: "b1", AlbumArtist: "X", Album: "B", AlbumPID: "al-B", AddedAt: at(4)},
+		// C and D arrived together: the id breaks the tie.
+		{PID: "d1", AlbumArtist: "X", Album: "D", AlbumPID: "al-D", AddedAt: at(2)},
+		{PID: "c1", AlbumArtist: "X", Album: "C", AlbumPID: "al-C", AddedAt: at(2)},
 	}, nil)
-	cut := base.cut("lb-v")
-	h := &Handler{pages: func(uc *service.UserCtx, list, folder string) pageSource {
-		return func(ctx context.Context, cursor string) ([]string, string, error) {
-			if folder == "lb-v" {
-				return []string{"v1"}, "", nil
-			}
-			// The whole catalog's list: the folder's track never comes up.
-			return []string{"o1"}, "more", nil
+	var got []string
+	for _, query := range []string{"type=newest&size=2", "type=newest&size=2&offset=2", "type=newest&size=2&offset=4"} {
+		q, ref := listQueryFor(t, query)
+		if ref != nil {
+			t.Fatalf("%s refused: %+v", query, ref)
 		}
-	}}
-	r := httptest.NewRequest("GET", "/rest/getAlbumList2?type=newest", nil)
-	if err := r.ParseForm(); err != nil {
-		t.Fatal(err)
+		ordered, ok := indexOrder(idx, q)
+		if !ok {
+			t.Fatalf("%s needs more than the index", query)
+		}
+		got = append(got, albumNames(pageAlbums(ordered, q.offset, q.size)))
 	}
-	albums, _, ref, err := h.albumList(context.Background(), r, &service.UserCtx{}, cut)
-	if ref != nil || err != nil || albumNames(albums) != "Vinyl Days" {
-		t.Fatalf("the folder's newest = [%s] (%v %v), want its own album", albumNames(albums), ref, err)
+	if strings.Join(got, " | ") != "A, B | C, D | " {
+		t.Fatalf("the crawl = [%s], want [A, B | C, D | ]", strings.Join(got, " | "))
 	}
-	if len(cut.newest.pids) != 0 {
-		t.Fatalf("the held newest fold kept %d pids it never reads", len(cut.newest.pids))
+	if a := idx.albumByID["al-A"]; !a.created.Equal(at(1)) {
+		t.Errorf("A's created = %v, want its first track's %v", a.created, at(1))
 	}
 }
 
-// newest lists every album: past the recently added tracks it read, the
-// albums it has not met follow in the index's order, so a crawl reaches
-// the whole library whether the list ends early or runs past the pages a
-// fold reads.
-func TestNewestCrawlReachesEveryAlbum(t *testing.T) {
-	rows := []track{
-		{PID: "tA", AlbumArtist: "X", Album: "A"}, {PID: "tB", AlbumArtist: "X", Album: "B"},
-		{PID: "tC", AlbumArtist: "X", Album: "C"}, {PID: "tD", AlbumArtist: "X", Album: "D"},
-	}
-	for name, src := range map[string]pageSource{
-		"a list that ends": func(ctx context.Context, cursor string) ([]string, string, error) {
-			return []string{"tC"}, "", nil
-		},
-		"a list past the cap": func(ctx context.Context, cursor string) ([]string, string, error) {
-			if cursor == "" {
-				return []string{"tC"}, "more", nil
-			}
-			return []string{"foreign"}, "more", nil
-		},
-	} {
-		idx := buildIndex(append([]track(nil), rows...), nil)
-		h := &Handler{pages: func(uc *service.UserCtx, list, folder string) pageSource { return src }}
-		var got []string
-		for _, query := range []string{"type=newest&size=2", "type=newest&size=2&offset=2", "type=newest&size=2&offset=4"} {
-			r := httptest.NewRequest("GET", "/rest/getAlbumList2?"+query, nil)
-			if err := r.ParseForm(); err != nil {
-				t.Fatal(err)
-			}
-			albums, _, ref, err := h.albumList(context.Background(), r, &service.UserCtx{}, idx)
-			if ref != nil || err != nil {
-				t.Fatalf("%s: %s refused: %+v %v", name, query, ref, err)
-			}
-			got = append(got, albumNames(albums))
-		}
-		if strings.Join(got, " | ") != "C, A | B, D | " {
-			t.Errorf("%s: the crawl = [%s], want [C, A | B, D | ]", name, strings.Join(got, " | "))
-		}
+// A folder's newest row orders the folder's own albums, however far
+// behind the rest of the catalog's arrivals they sit.
+func TestFolderNewestListsTheFolder(t *testing.T) {
+	at := func(h int) time.Time { return time.Date(2026, 12, 1, h, 0, 0, 0, time.UTC) }
+	base := buildIndex([]track{
+		{PID: "v1", AlbumArtist: "X", Album: "Vinyl Days", LibraryPID: "lb-v", AddedAt: at(1)},
+		{PID: "v2", AlbumArtist: "X", Album: "Shellac", LibraryPID: "lb-v", AddedAt: at(2)},
+		{PID: "o1", AlbumArtist: "Y", Album: "Elsewhere", LibraryPID: "lb-o", AddedAt: at(9)},
+	}, nil)
+	q, _ := listQueryFor(t, "type=newest")
+	albums, ok := indexOrder(base.cut("lb-v"), q)
+	if !ok || albumNames(albums) != "Shellac, Vinyl Days" {
+		t.Fatalf("the folder's newest = [%s] (%v), want its own albums, latest first", albumNames(albums), ok)
 	}
 }
 

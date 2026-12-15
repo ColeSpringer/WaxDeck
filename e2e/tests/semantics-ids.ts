@@ -187,7 +187,7 @@ export const SemanticsIds = {
 
   // books: Audiobooks: the hub with its tiles and cover plays, the author and genre pages, the book screen, its chapters, and its per-book settings.
   book: (pid: string | number) => `book-${pid}`,
-  bookAuthorLink: 'book-author-link',
+  bookAuthorLink: (pid: string | number) => `book-author-link-${pid}`,
   bookAuthorScreen: (key: string | number) => `book-author-screen-${key}`,
   bookChapterEditor: 'book-chapter-editor',
   bookChapterEditorAdd: 'book-chapter-editor-add',
@@ -206,6 +206,8 @@ export const SemanticsIds = {
   bookMerge: 'book-merge',
   bookMergeConfirm: 'book-merge-confirm',
   bookMergeKeep: 'book-merge-keep',
+  bookNarratorLink: (pid: string | number) => `book-narrator-link-${pid}`,
+  bookNarratorScreen: (key: string | number) => `book-narrator-screen-${key}`,
   bookOverflow: 'book-overflow',
   bookPin: 'book-pin',
   bookPlay: (pid: string | number) => `book-play-${pid}`,
@@ -690,6 +692,8 @@ export const SemanticsIds = {
   playlistCreateShared: 'playlist-create-shared',
   playlistDelete: 'playlist-delete',
   playlistDeleteConfirm: 'playlist-delete-confirm',
+  playlistDescriptionField: 'playlist-description-field',
+  playlistEditDetails: 'playlist-edit-details',
   playlistEditRule: 'playlist-edit-rule',
   playlistEntry: (index: string | number) => `playlist-entry-${index}`,
   playlistEntryDrag: (index: string | number) => `playlist-entry-drag-${index}`,
@@ -718,7 +722,6 @@ export const SemanticsIds = {
   playlistNameField: 'playlist-name-field',
   playlistOverflow: 'playlist-overflow',
   playlistPin: 'playlist-pin',
-  playlistRename: 'playlist-rename',
   playlistResetCover: 'playlist-reset-cover',
   playlistRuleSummary: 'playlist-rule-summary',
   playlistSetCover: 'playlist-set-cover',
@@ -1098,6 +1101,7 @@ export const SemanticsIdPrefixes = {
 
   // books: Audiobooks: the hub with its tiles and cover plays, the author and genre pages, the book screen, its chapters, and its per-book settings.
   book: 'book-',
+  bookAuthorLink: 'book-author-link-',
   bookAuthorScreen: 'book-author-screen-',
   bookChapterEditorRemove: 'book-chapter-editor-remove-',
   bookChapterEditorStart: 'book-chapter-editor-start-',
@@ -1106,6 +1110,8 @@ export const SemanticsIdPrefixes = {
   bookContinuePlay: 'book-continue-play-',
   bookFinishedFilter: 'book-finished-',
   bookGenreScreen: 'book-genre-screen-',
+  bookNarratorLink: 'book-narrator-link-',
+  bookNarratorScreen: 'book-narrator-screen-',
   bookPlay: 'book-play-',
   bookSeriesCard: 'book-series-card-',
   bookSeriesRow: 'book-series-row-',

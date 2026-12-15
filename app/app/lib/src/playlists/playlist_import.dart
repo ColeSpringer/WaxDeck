@@ -107,12 +107,11 @@ class PlaylistImportMenu extends StatelessWidget {
 }
 
 /// Parses the JSON that "Export portable" copied on another server back
-/// into refs. Anything else throws [FormatException] for the dialog to
-/// show, which is why the table comes in as an argument.
-(String?, List<PortableRef>) parsePortablePlaylistJson(
-  AppLocalizations l10n,
-  String text,
-) {
+/// into its name, description and refs. Anything else throws
+/// [FormatException] for the dialog to show, which is why the table comes
+/// in as an argument.
+({String? name, String? description, List<PortableRef> refs})
+parsePortablePlaylistJson(AppLocalizations l10n, String text) {
   final Object? decoded;
   try {
     decoded = jsonDecode(text);
@@ -166,8 +165,12 @@ class PlaylistImportMenu extends StatelessWidget {
   if (refs.isEmpty) {
     throw FormatException(l10n.playlistImportNoEntries);
   }
-  final name = decoded['name'];
-  return (name is String && name.isNotEmpty ? name : null, refs);
+  final document = decoded;
+  String? field(String key) => switch (document[key]) {
+    final String value when value.isNotEmpty => value,
+    _ => null,
+  };
+  return (name: field('name'), description: field('description'), refs: refs);
 }
 
 /// What a portable ref may be; the wire enum accepts nothing else.
@@ -273,10 +276,14 @@ class _ImportDialogState extends ConsumerState<_ImportDialog> {
     try {
       // The portable source carries refs, not export text.
       String? exportedName;
+      String? description;
       List<PortableRef>? refs;
       if (_source == PlaylistImportSource.portable) {
         try {
-          (exportedName, refs) = parsePortablePlaylistJson(l10n, payload);
+          (name: exportedName, :description, :refs) = parsePortablePlaylistJson(
+            l10n,
+            payload,
+          );
         } on FormatException catch (e) {
           setState(() {
             _error = e.message;
@@ -293,6 +300,7 @@ class _ImportDialogState extends ConsumerState<_ImportDialog> {
           .importExport(
             source: _source.wire,
             name: name.isEmpty ? exportedName : name,
+            description: description,
             payload: exportPayload,
             refs: refs,
           );

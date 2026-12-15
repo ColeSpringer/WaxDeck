@@ -67,6 +67,18 @@
   "@searchKindEpisodes": {
     "description": "Heading over the podcast episodes a search matched."
   },
+  "searchKindNarrators": "Narrators",
+  "@searchKindNarrators": {
+    "description": "Heading over the people who read audiobooks that a search matched."
+  },
+  "searchKindPodcasts": "Shows",
+  "@searchKindPodcasts": {
+    "description": "Heading over the podcast shows a search matched, among those the account follows."
+  },
+  "searchKindSeries": "Series",
+  "@searchKindSeries": {
+    "description": "Heading over the audiobook series a search matched."
+  },
   "searchKindTracks": "Tracks",
   "@searchKindTracks": {
     "description": "Heading over the tracks a search matched."

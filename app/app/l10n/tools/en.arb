@@ -799,9 +799,19 @@
       }
     }
   },
+  "toolsSummaryNotHeld": "hidden from the account {count}",
+  "@toolsSummaryNotHeld": {
+    "description": "Headline counter from an import's report, counting entries the library holds only where the account being imported onto may not see them (a library that account is not granted, or a content rule hiding it), so nothing was written for them. Distinct from unmatched, which is the library not holding the recording at all. Lower case: it sits in a comma-separated run of counters.",
+    "placeholders": {
+      "count": {
+        "type": "String",
+        "example": "84"
+      }
+    }
+  },
   "toolsSummaryRefused": "refused {count}",
   "@toolsSummaryRefused": {
-    "description": "Headline counter from an import's report, counting plays the server would not record: the account being imported onto is not allowed the item (it is in a library that account cannot see, or a content rule hides it), or the source described the play in a way no listening record can be made from. Distinct from unmatched, which is the catalog not holding the recording at all. Lower case: it sits in a comma-separated run of counters.",
+    "description": "Headline counter from an import's report, counting plays the server would not record: the source described the play in a way no listening record can be made from, or the account being imported onto lost access to the item while the import ran. Lower case: it sits in a comma-separated run of counters.",
     "placeholders": {
       "count": {
         "type": "String",

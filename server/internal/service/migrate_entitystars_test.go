@@ -269,3 +269,71 @@ func TestMigrateJellyfinEntityStarsAskForTheGroupPastATie(t *testing.T) {
 		t.Errorf("starred artists = %q, want Main Artist", artists)
 	}
 }
+
+// A descriptive tie, with no recording id on any copy, decides the group
+// when every copy it tied sits on one album: a library holding one album
+// track twice. The other member's tie, taken on the copies' own shared
+// id, splits the album from a compilation scanned first, so had the
+// album's tie not decided, the compilation's copy would have decided
+// through the first tie.
+func TestMigrateSubsonicEntityStarsTakeADescriptiveTieOnOneAlbum(t *testing.T) {
+	t.Parallel()
+	var libDir string
+	song := func(name, title, album, albumArtist, track string) fixtures.Spec {
+		return fixtures.Spec{
+			Name: name, Codec: fixtures.CodecFLAC, Duration: 3 * time.Second,
+			Tags: map[string]string{
+				"TITLE": title, "ARTIST": "Main Artist", "ALBUM": album,
+				"ALBUMARTIST": albumArtist, "TRACKNUMBER": track,
+			},
+		}
+	}
+	ctx, f := newMigrateFixtureWith(t, func(t *testing.T, dir string) {
+		libDir = dir
+		comp := song("comp-split", "Split Song", "Compilation", "Various Artists", "7")
+		comp.Tags["COMPILATION"] = "1"
+		if _, err := fixtures.Generate(filepath.Join(dir, "compilation"), comp); err != nil {
+			t.Fatal(err)
+		}
+	})
+	time.Sleep(2 * time.Millisecond)
+	if _, err := fixtures.Generate(filepath.Join(libDir, "main"),
+		song("main-split", "Split Song", "Main Album", "Main Artist", "1"),
+		song("main-twin", "Twin Song", "Main Album", "Main Artist", "2"),
+		song("main-twin-again", "Twin Song", "Main Album", "Main Artist", "2"),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.lib.Scan(ctx, waxbin.ScanRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	split := f.itemsTitled(t, ctx, "Split Song")
+	if len(split) != 2 || split[0].Album != "Compilation" {
+		t.Fatalf("split copies = %d, want the compilation's first by pid", len(split))
+	}
+	for _, it := range split {
+		if err := f.svc.lib.EditFields(ctx, it.PID, map[string]string{"mbid": sharedRecordingMBID}, waxbin.EditOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if twins := f.itemsTitled(t, ctx, "Twin Song"); len(twins) != 2 || twins[0].AlbumPID != twins[1].AlbumPID || twins[0].MBID != "" {
+		t.Fatalf("twin copies = %d, want two on one album with no recording id", len(twins))
+	}
+	ts := starredGroups(t, "Main Album (Collector's Edition)",
+		`{"id":"s-split","title":"Split Song","artist":"Main Artist","album":"Main Album (Collector's Edition)","duration":3}`,
+		`{"id":"s-twin","title":"Twin Song","artist":"Main Artist","album":"Main Album (Collector's Edition)","duration":3}`)
+
+	sum := f.runMigration(t, ctx, MigrationRequest{
+		Source: "navidrome", ServerURL: ts.URL, Username: "demo", Password: "demo-pass", Stars: true,
+	})
+	if sum.AlbumStars != 1 || sum.ArtistStars != 1 {
+		t.Fatalf("summary = %+v, want one album and one artist starred", sum)
+	}
+	albums, artists := f.starredTitles(t, ctx)
+	if len(albums) != 1 || albums[0] != "Main Album" {
+		t.Errorf("starred albums = %q, want Main Album", albums)
+	}
+	if len(artists) != 1 || artists[0] != "Main Artist" {
+		t.Errorf("starred artists = %q, want Main Artist", artists)
+	}
+}

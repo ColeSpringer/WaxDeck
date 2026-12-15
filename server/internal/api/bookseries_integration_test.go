@@ -237,6 +237,9 @@ func TestBookSeriesDetail(t *testing.T) {
 	if whole.BookCount == nil || *whole.BookCount != 3 {
 		t.Fatalf("a reader granted the whole series reads bookCount %v, want 3", whole.BookCount)
 	}
+	if !seriesListed(t, h, reader, series) {
+		t.Error("the series is not listed for a reader granted its library")
+	}
 
 	// A pid of the wrong kind is a miss rather than a leak.
 	wantStatus(t, get(t, h.ts, "/api/v1/series/al-01JZX5N8QW3F4V9T2B7KD3M9R6", h.token),
@@ -284,11 +287,25 @@ func TestBookSeriesDetail(t *testing.T) {
 	if partial.BookCount != nil || partial.TotalDurationMs != nil {
 		t.Fatalf("counts answered over a filtered series: %+v", partial)
 	}
+	if !seriesListed(t, h, kid, series) {
+		t.Error("the series is not listed once a book in it carries the allowed tag")
+	}
 	for _, sr := range decode[BookSeriesPage](t, get(t, h.ts, "/api/v1/books/series", kid)).Series {
 		if sr.Pid == series && (sr.BookCount != nil || sr.TotalDurationMs != nil) {
 			t.Errorf("the listing answers counts over a filtered series: %+v", sr)
 		}
 	}
+}
+
+// seriesListed reports whether the series listing offers pid to token.
+func seriesListed(t *testing.T, h *harness, token, pid string) bool {
+	t.Helper()
+	for _, sr := range decode[BookSeriesPage](t, get(t, h.ts, "/api/v1/books/series", token)).Series {
+		if sr.Pid == pid {
+			return true
+		}
+	}
+	return false
 }
 
 // A book a content rule hides is hidden on the book routes as it is on

@@ -1,7 +1,6 @@
 package subsonic
 
 import (
-	"fmt"
 	"net/http/httptest"
 	"reflect"
 	"strings"
@@ -26,9 +25,12 @@ func TestUserRatingFromAStoredRating(t *testing.T) {
 // Every shape the envelope carries is found: songs, album directories,
 // albums with their tracks, artists in both browse modes.
 func TestAnnotateFindsEveryShape(t *testing.T) {
+	now := time.Date(2026, 10, 16, 12, 0, 0, 0, time.UTC)
 	idx := buildIndex([]track{
-		{PID: "tr-1", AlbumArtist: "X", Album: "A", AlbumPID: "al-A", AlbumArtistPID: "ar-X", FilePID: "fl-1"},
-		{PID: "tr-2", AlbumArtist: "X", Album: "A", AlbumPID: "al-A", AlbumArtistPID: "ar-X", FilePID: "fl-2", Virtual: true},
+		{PID: "tr-1", AlbumArtist: "X", Album: "A", AlbumPID: "al-A", AlbumArtistPID: "ar-X",
+			SizeBytes: 1000, BitrateKbps: 900, AddedAt: now},
+		{PID: "tr-2", AlbumArtist: "X", Album: "A", AlbumPID: "al-A", AlbumArtistPID: "ar-X",
+			SizeBytes: 9000, BitrateKbps: 320, AddedAt: now.Add(-time.Hour), Virtual: true},
 	}, nil)
 	al := idx.albums[0]
 	a := idx.artists[0]
@@ -47,26 +49,25 @@ func TestAnnotateFindsEveryShape(t *testing.T) {
 			len(found.songs), len(found.groups), len(found.albums), len(found.artists), len(found.folderArtists))
 	}
 
-	now := time.Date(2026, 10, 16, 12, 0, 0, 0, time.UTC)
 	r := 80
 	found.apply(
 		map[string]service.ItemMark{"tr-1": {StarredAt: now, Rating: &r, PlayCount: 2, LastPlayedAt: now}, "tr-2": {PlayCount: 3}},
 		map[string]service.EntityMark{"al-A": {StarredAt: now}, "ar-X": {Rating: &r}},
-		map[string]service.FileFacts{"fl-1": {SizeBytes: 1000, BitrateKbps: 900, AddedAt: now}, "fl-2": {SizeBytes: 9000, BitrateKbps: 320, AddedAt: now}},
 		map[string]int64{"tr-1": 4200},
 	)
 	s := env.Album.Songs[0]
 	if s.Starred != "2026-10-16T12:00:00Z" || s.UserRating != 4 || s.PlayCount != 2 || s.Played == "" ||
-		s.Size != 1000 || s.BitRate != 900 || s.Created == "" || s.BookmarkPosition != 4200 {
+		s.Size != 1000 || s.BitRate != 900 || s.Created != "2026-10-16T12:00:00Z" || s.BookmarkPosition != 4200 {
 		t.Errorf("song = %+v", s)
 	}
 	if c := env.Album.Songs[1]; c.Size != 0 || c.BitRate != 320 {
 		t.Errorf("a track carved out of a larger file = size %d bitrate %d, want no size", c.Size, c.BitRate)
 	}
-	if got := env.Album.albumID3; got.Starred == "" || got.PlayCount != 5 || got.Played == "" || got.Created == "" || got.UserRating != 0 {
-		t.Errorf("album = %+v, want its star, its tracks' 5 plays, a last play and a created time", got)
+	// An album entered the library when its first track did.
+	if got := env.Album.albumID3; got.Starred == "" || got.PlayCount != 5 || got.Played == "" || got.Created != "2026-10-16T11:00:00Z" || got.UserRating != 0 {
+		t.Errorf("album = %+v, want its star, its tracks' 5 plays, a last play and its first track's added time", got)
 	}
-	if got := env.Starred.Albums[0]; got.Starred == "" || got.PlayCount != 5 {
+	if got := env.Starred.Albums[0]; got.Starred == "" || got.PlayCount != 5 || got.Created != "2026-10-16T11:00:00Z" {
 		t.Errorf("album folder = %+v", got)
 	}
 	if got := env.Artists.Index[0].Artists[0]; got.UserRating != 4 || got.Starred != "" {
@@ -117,47 +118,6 @@ func TestRenderListsAndFormats(t *testing.T) {
 	}
 	if body, ct = render("", envelope{}); ct != "application/xml" || !strings.Contains(body, "subsonic-response") {
 		t.Errorf("default = %s (%s), want xml", body, ct)
-	}
-}
-
-// An album's created is required and a song's is not, so when a response
-// carries more files than one call reads, the albums' first files come
-// first.
-func TestAlbumFilesAreReadFirst(t *testing.T) {
-	var rows []track
-	for i := range 600 {
-		rows = append(rows, track{PID: fmt.Sprintf("tr-s%d", i), AlbumArtist: "X", Album: "Singles",
-			FilePID: fmt.Sprintf("fl-s%d", i)})
-	}
-	for i := range 20 {
-		rows = append(rows, track{PID: fmt.Sprintf("tr-a%d", i), AlbumArtist: "X", Album: fmt.Sprintf("Album %02d", i),
-			FilePID: fmt.Sprintf("fl-a%d", i)})
-	}
-	idx := buildIndex(rows, nil)
-	env := envelope{SearchResult3: &searchResult3{}}
-	var albums []*album
-	for _, tr := range idx.tracks {
-		al := idx.albumForTrack(tr)
-		if al.name == "Singles" {
-			env.SearchResult3.Songs = append(env.SearchResult3.Songs, songChild(tr, al))
-		} else {
-			albums = append(albums, al)
-		}
-	}
-	for _, al := range albums {
-		env.SearchResult3.Albums = append(env.SearchResult3.Albums, al.id3())
-	}
-	var found shapes
-	found.collect(&env)
-	pids := found.filePIDs()
-	first := map[string]bool{}
-	for _, p := range pids[:500] {
-		first[p] = true
-	}
-	for _, al := range albums {
-		if !first[al.tracks[0].FilePID] {
-			t.Fatalf("album %s's first file is not among the first 500 read", al.name)
-		}
 	}
 }
 

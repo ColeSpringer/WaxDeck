@@ -31,10 +31,10 @@ List<HubTile> _tiles(AppLocalizations l10n) => <HubTile>[
     HubTile(
       name: dimension.segment,
       label: dimension.titleOf(l10n),
-      glyph: dimension.dimension.glyph,
+      glyph: dimension.glyph,
       location: WaxRoute.bookIndex(dimension),
       count: musicIndexCountProvider((
-        dimension: dimension.dimension,
+        dimension: dimension,
         domain: BrowseDomain.books,
       )),
     ),

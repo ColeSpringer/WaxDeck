@@ -71,13 +71,8 @@ func (l *Playlists) newMemberFilter(uc *UserCtx, pl *model.Playlist) memberFilte
 // memberVisible reports whether one stored member is offered to this
 // caller.
 //
-// viewVisible, not itemVisible: the members are fresh item views, so the
-// library handle is a field already in hand. itemVisible takes a pid and
-// resolves it through the located-path cache, which on a listing page
-// meant one cache lookup per member per playlist - a page of fifty
-// three-hundred-member lists is fifteen thousand of them, for an answer
-// sitting in the row. It is also the more correct of the two for the
-// same reason the sync paths prefer it.
+// viewVisible: the members are fresh item views, so the library handle is
+// a field already in hand, with no located-path lookup per member.
 func (l *Playlists) memberVisible(ctx context.Context, f memberFilter, it *model.ItemView) bool {
 	if archived(it) && !f.keepArchived {
 		return false

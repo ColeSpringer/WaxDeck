@@ -24,6 +24,103 @@ Future<void> showCreatePlaylistDialog(BuildContext context) => showDialog<void>(
 /// The longest name the server takes for a playlist.
 const playlistNameMaxLength = 200;
 
+/// The longest description the server takes for a playlist.
+const playlistDescriptionMaxLength = 1000;
+
+/// The multi-line description field of the create and edit-details
+/// dialogs.
+class _DescriptionField extends StatelessWidget {
+  const _DescriptionField({required this.controller});
+
+  final TextEditingController controller;
+
+  @override
+  Widget build(BuildContext context) => WaxTextField(
+    label: context.l10n.playlistDescriptionLabel,
+    hint: context.l10n.playlistDescriptionHint,
+    controller: controller,
+    maxCharacters: playlistDescriptionMaxLength,
+    maxLines: 4,
+    keyboardType: TextInputType.multiline,
+    semanticsId: SemanticsIds.playlistDescriptionField,
+  );
+}
+
+/// Asks for a playlist's name and description, prefilled from
+/// [playlist]. Pops with both trimmed, or null on cancel.
+Future<({String name, String description})?> promptPlaylistDetails(
+  BuildContext context,
+  Playlist playlist,
+) => showDialog<({String name, String description})>(
+  context: context,
+  builder: (_) => _DetailsDialog(playlist: playlist),
+);
+
+class _DetailsDialog extends StatefulWidget {
+  const _DetailsDialog({required this.playlist});
+
+  final Playlist playlist;
+
+  @override
+  State<_DetailsDialog> createState() => _DetailsDialogState();
+}
+
+class _DetailsDialogState extends State<_DetailsDialog> {
+  late final _name = TextEditingController(text: widget.playlist.name);
+  late final _description = TextEditingController(
+    text: widget.playlist.description ?? '',
+  );
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _description.dispose();
+    super.dispose();
+  }
+
+  void _confirm() => Navigator.of(context)
+      .pop((name: _name.text.trim(), description: _description.text.trim()));
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return AlertDialog(
+      title: Text(l10n.playlistEditDetailsTitle),
+      content: SizedBox(
+        width: 400,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            WaxTextField(
+              label: l10n.playlistNameLabel,
+              controller: _name,
+              maxCharacters: playlistNameMaxLength,
+              autofocus: true,
+              textInputAction: TextInputAction.next,
+              semanticsId: SemanticsIds.playlistNameField,
+            ),
+            const SizedBox(height: WaxSpace.s12),
+            _DescriptionField(controller: _description),
+          ],
+        ),
+      ),
+      actions: <Widget>[
+        WaxButton(
+          label: l10n.commonCancel,
+          kind: WaxButtonKind.text,
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+        WaxButton(
+          label: l10n.playlistEditDetails,
+          semanticsId: SemanticsIds.playlistCreateConfirm,
+          onPressed: _confirm,
+        ),
+      ],
+    );
+  }
+}
+
 /// Asks for a playlist name and nothing else. Pops with the trimmed
 /// name, or null on cancel. Its own controller: one built inline in an
 /// async handler cannot be safely disposed.
@@ -109,6 +206,7 @@ class _CreatePlaylistDialog extends ConsumerStatefulWidget {
 
 class _CreatePlaylistDialogState extends ConsumerState<_CreatePlaylistDialog> {
   final _name = TextEditingController();
+  final _description = TextEditingController();
   var _kind = 'static';
   var _shared = false;
   var _busy = false;
@@ -117,12 +215,14 @@ class _CreatePlaylistDialogState extends ConsumerState<_CreatePlaylistDialog> {
   @override
   void dispose() {
     _name.dispose();
+    _description.dispose();
     super.dispose();
   }
 
   Future<void> _create() async {
     if (_busy) return;
     final name = _name.text.trim();
+    final description = _description.text.trim();
     final l10n = context.l10n;
     if (name.isEmpty) {
       setState(() => _error = l10n.playlistNameRequired);
@@ -135,7 +235,11 @@ class _CreatePlaylistDialogState extends ConsumerState<_CreatePlaylistDialog> {
       navigator.pop();
       await router.push<void>(
         WaxRoute.playlistRules,
-        extra: RuleDraftArgs(name: name, shared: _shared),
+        extra: RuleDraftArgs(
+          name: name,
+          description: description,
+          shared: _shared,
+        ),
       );
       return;
     }
@@ -148,6 +252,7 @@ class _CreatePlaylistDialogState extends ConsumerState<_CreatePlaylistDialog> {
           .read(playlistsProvider.notifier)
           .create(
             name: name,
+            description: description.isEmpty ? null : description,
             kind: 'static',
             visibility: _shared ? 'shared' : null,
           );
@@ -192,6 +297,8 @@ class _CreatePlaylistDialogState extends ConsumerState<_CreatePlaylistDialog> {
               onSubmitted: (_) => unawaited(_create()),
               semanticsId: SemanticsIds.playlistNameField,
             ),
+            const SizedBox(height: WaxSpace.s12),
+            _DescriptionField(controller: _description),
             const SizedBox(height: WaxSpace.s12),
             FilterChipRow(
               padding: EdgeInsets.zero,

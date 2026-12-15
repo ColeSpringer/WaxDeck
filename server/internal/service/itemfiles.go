@@ -43,8 +43,8 @@ type ItemFileDTO struct {
 	Reason string
 }
 
-// itemFile is one file behind an item with its catalog row, nil when the
-// row could not be read.
+// itemFile is one file behind an item, with its catalog row when the item
+// lists a copy (nil otherwise, or when the row could not be read).
 type itemFile struct {
 	ref  model.ItemFileRef
 	file *model.File
@@ -55,25 +55,47 @@ func libraryGranted(uc *UserCtx, lib model.PID) bool {
 	return uc.AllLibraries || uc.Libraries[string(lib)]
 }
 
-// visibleItemFiles reads the files behind an item that sit in libraries
-// the caller may see, with their rows: the primary or a book's parts,
-// then the copies, which can sit in another library than the item's.
-func (l *Reads) visibleItemFiles(ctx context.Context, uc *UserCtx, pid model.PID) ([]itemFile, error) {
+// visibleItemFileRefs lists the files behind an item that sit in
+// libraries the caller may see: the primary or a book's parts, then the
+// copies, which can sit in another library than the item's.
+func (l *Reads) visibleItemFileRefs(ctx context.Context, uc *UserCtx, pid model.PID) ([]model.ItemFileRef, error) {
 	refs, err := l.lib.ItemFiles(ctx, pid)
 	if err != nil {
 		return nil, classify(err)
 	}
-	out := make([]itemFile, 0, len(refs))
+	out := make([]model.ItemFileRef, 0, len(refs))
 	for _, ref := range refs {
-		if !libraryGranted(uc, ref.LibraryPID) {
+		if libraryGranted(uc, ref.LibraryPID) {
+			out = append(out, ref)
+		}
+	}
+	return out, nil
+}
+
+// visibleItemFiles reads the visible files behind an item. Their rows
+// are read only when a copy is listed, for the essence its reason
+// compares.
+func (l *Reads) visibleItemFiles(ctx context.Context, uc *UserCtx, pid model.PID) ([]itemFile, error) {
+	refs, err := l.visibleItemFileRefs(ctx, uc, pid)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]itemFile, 0, len(refs))
+	copies := false
+	for _, ref := range refs {
+		out = append(out, itemFile{ref: ref})
+		copies = copies || ref.Role == fileRoleAlternate
+	}
+	if !copies {
+		return out, nil
+	}
+	for i := range out {
+		f, err := l.readFile(ctx, out[i].ref.FilePID)
+		if err != nil {
+			l.log.Debug("reading an item's file", "item", string(pid), "file", string(out[i].ref.FilePID), "err", err)
 			continue
 		}
-		f, err := l.readFile(ctx, ref.FilePID)
-		if err != nil {
-			l.log.Debug("reading an item's file", "item", string(pid), "file", string(ref.FilePID), "err", err)
-			f = nil
-		}
-		out = append(out, itemFile{ref: ref, file: f})
+		out[i].file = f
 	}
 	return out, nil
 }
@@ -123,14 +145,13 @@ func itemFileDTOs(files []itemFile, admin bool) []ItemFileDTO {
 		if admin {
 			d.Path = f.ref.DisplayPath
 		}
-		if r := f.file; r != nil {
-			d.SizeBytes, d.Codec, d.Container = r.Size, r.Codec, r.Container
-			d.Bitrate, d.SampleRate, d.BitDepth, d.DurationMS = r.Bitrate, r.SampleRate, r.BitDepth, r.DurationMS
-			if f.ref.Role == fileRoleAlternate {
-				d.Reason = copyReasonOtherEncoding
-				if own[r.EssenceHash] {
-					d.Reason = copyReasonSameAudio
-				}
+		r := f.ref
+		d.SizeBytes, d.Codec, d.Container = r.Size, r.Codec, r.Container
+		d.Bitrate, d.SampleRate, d.BitDepth, d.DurationMS = r.Bitrate, r.SampleRate, r.BitDepth, r.DurationMS
+		if r.Role == fileRoleAlternate && f.file != nil {
+			d.Reason = copyReasonOtherEncoding
+			if own[f.file.EssenceHash] {
+				d.Reason = copyReasonSameAudio
 			}
 		}
 		out = append(out, d)

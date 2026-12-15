@@ -121,6 +121,13 @@ enum WaxNavTarget {
     parent: WaxNavTarget.books,
     bookIndex: BookDimension.authors,
   ),
+  narrators(
+    WaxIcons.chat,
+    null,
+    WaxNavSection.domainIndex,
+    parent: WaxNavTarget.books,
+    bookIndex: BookDimension.narrators,
+  ),
   bookGenres(
     WaxIcons.filter,
     null,
@@ -286,6 +293,7 @@ enum WaxNavTarget {
     WaxNavTarget.podcasts => l10n.shellNavPodcasts,
     WaxNavTarget.books => l10n.shellNavBooks,
     WaxNavTarget.authors => l10n.shellNavAuthors,
+    WaxNavTarget.narrators => l10n.shellNavNarrators,
     WaxNavTarget.bookGenres => l10n.shellNavBookGenres,
     WaxNavTarget.series => l10n.shellNavSeries,
     WaxNavTarget.radio => l10n.shellNavRadio,

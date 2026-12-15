@@ -5,10 +5,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:waxdeck/src/auth/auth_controller.dart';
 import 'package:waxdeck/src/books/book_bucket_screen.dart';
+import 'package:waxdeck/src/books/book_dimension.dart';
+import 'package:waxdeck/src/books/series_screen.dart';
 import 'package:waxdeck/src/home/pinned_controller.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/l10n/l10n.dart';
 import 'package:waxdeck/src/music/artist_screen.dart';
+import 'package:waxdeck/src/podcasts/show_screen.dart';
 import 'package:waxdeck/src/search/search_controller.dart';
 import 'package:waxdeck/src/search/search_screen.dart';
 import 'package:waxdeck/src/shell/routes.dart';
@@ -25,16 +28,22 @@ import 'wax_finders.dart';
 SearchResults _results({
   List<SearchHit> artists = const <SearchHit>[],
   List<SearchHit> authors = const <SearchHit>[],
+  List<SearchHit> narrators = const <SearchHit>[],
+  List<SearchHit> series = const <SearchHit>[],
   List<SearchHit> albums = const <SearchHit>[],
   List<SearchHit> tracks = const <SearchHit>[],
+  List<SearchHit> podcasts = const <SearchHit>[],
   List<SearchHit> episodes = const <SearchHit>[],
   bool truncated = false,
 }) => SearchResults(
   query: 'night',
   artists: artists,
   authors: authors,
+  narrators: narrators,
+  series: series,
   albums: albums,
   tracks: tracks,
+  podcasts: podcasts,
   episodes: episodes,
   truncated: truncated,
 );
@@ -447,7 +456,7 @@ void main() {
         artists: <SearchHit>[_hit('artist', 'Nightjar', pid: 'ar-1')],
         authors: <SearchHit>[_hit('author', 'Night Writer', pid: 'ar-2')],
       )
-      ..facetItems['artist 2'] = <ItemSummary>[
+      ..facetItems['author 2'] = <ItemSummary>[
         const ItemSummary(
           pid: 'bk-1',
           mediaType: MediaType.audiobook,
@@ -474,12 +483,90 @@ void main() {
 
     expect(find.byType(BookBucketScreen), findsOneWidget);
     expect(find.byType(ArtistScreen), findsNothing);
-    expect(repository.facetDrills, contains(('artist', '2')));
+    expect(repository.facetDrills, contains(('author', '2')));
 
     // Pushed over the results, like the artist arm: back is the search.
     await tester.tap(find.bySemanticsLabel('Back'));
     await tester.pumpAndSettle();
     expect(find.byType(SearchScreen), findsOneWidget);
+  });
+
+  testWidgets('a narrator, a series and a show each open their own page', (
+    tester,
+  ) async {
+    final repository = FakeRepository()
+      ..searchResults['night'] = _results(
+        narrators: <SearchHit>[_hit('narrator', 'Night Reader', pid: 'ar-3')],
+        series: <SearchHit>[_hit('series', 'Night Cycle', pid: 'sr-1')],
+        podcasts: <SearchHit>[_hit('podcast', 'Night Shift', pid: 'pc-1')],
+      );
+    await _pump(tester, repository, initialQuery: 'night');
+
+    for (final (kind, heading) in <(String, String)>[
+      ('narrators', 'Narrators'),
+      ('series', 'Series'),
+      ('podcasts', 'Shows'),
+    ]) {
+      expect(find.text(heading), findsOneWidget);
+      expect(
+        find.bySemanticsIdentifier(SemanticsIds.searchHit(kind, 0)),
+        findsOneWidget,
+      );
+    }
+
+    Future<void> back() async {
+      await tester.tap(find.bySemanticsLabel('Back'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SearchScreen), findsOneWidget);
+    }
+
+    await tester.tap(find.text('Night Reader'));
+    await tester.pumpAndSettle();
+    final bucket = tester.widget<BookBucketScreen>(
+      find.byType(BookBucketScreen),
+    );
+    expect(bucket.dimension, BookDimension.narrators);
+    expect(bucket.segment, 'ar-3');
+    await back();
+
+    await tester.tap(find.text('Night Cycle'));
+    await tester.pumpAndSettle();
+    expect(find.byType(BookSeriesScreen), findsOneWidget);
+    expect(repository.bookSeriesDetailReads, contains('sr-1'));
+    await back();
+
+    await tester.tap(find.text('Night Shift'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<ShowScreen>(find.byType(ShowScreen)).pid, 'pc-1');
+    await back();
+  });
+
+  testWidgets('narrators and series travel with Audiobooks, shows with '
+      'Podcasts', (tester) async {
+    final repository = FakeRepository()
+      ..searchResults['night'] = _results(
+        narrators: <SearchHit>[_hit('narrator', 'Night Reader')],
+        series: <SearchHit>[_hit('series', 'Night Cycle')],
+        podcasts: <SearchHit>[_hit('podcast', 'Night Shift')],
+      );
+    await _pump(tester, repository, initialQuery: 'night');
+
+    for (final (chip, shown, hidden) in <(String, List<String>, List<String>)>[
+      ('books', ['Night Reader', 'Night Cycle'], ['Night Shift']),
+      ('podcasts', ['Night Shift'], ['Night Reader', 'Night Cycle']),
+      ('music', [], ['Night Reader', 'Night Cycle', 'Night Shift']),
+    ]) {
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.searchFilter(chip)),
+      );
+      await tester.pumpAndSettle();
+      for (final title in shown) {
+        expect(find.text(title), findsOneWidget, reason: '$title on $chip');
+      }
+      for (final title in hidden) {
+        expect(find.text(title), findsNothing, reason: '$title on $chip');
+      }
+    }
   });
 
   testWidgets('the Authors group caps its hits until it is expanded', (
@@ -1139,6 +1226,26 @@ void main() {
     expect(find.text('Unpin from Home'), findsNothing);
   });
 
+  testWidgets("a show hit pins from its overflow", (tester) async {
+    final repository = FakeRepository()
+      ..searchResults['night'] = _results(
+        podcasts: <SearchHit>[_hit('podcast', 'Night Shift', pid: 'pc-1')],
+      );
+    final container = await _pump(tester, repository, initialQuery: 'night');
+
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.searchHitMore('podcasts', 0)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Pin podcast to Home'), findsOneWidget);
+
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.pinSheetTarget('pc-1')),
+    );
+    await tester.pumpAndSettle();
+    expect(container.read(pinnedEntitiesProvider), contains('pc-1'));
+  });
+
   group('the top result', () {
     Finder topResult() =>
         find.bySemanticsIdentifier(SemanticsIds.searchTopResult);
@@ -1258,7 +1365,7 @@ void main() {
           ],
           albums: <SearchHit>[_hit('album', 'Night Shift')],
         )
-        ..facetItems['artist 01JZXNIGHT'] = <ItemSummary>[
+        ..facetItems['author 01JZXNIGHT'] = <ItemSummary>[
           const ItemSummary(
             pid: 'bk-1',
             mediaType: MediaType.audiobook,
@@ -1275,6 +1382,24 @@ void main() {
       await tester.tap(topResultRow());
       await tester.pumpAndSettle();
       expect(find.byType(BookBucketScreen), findsOneWidget);
+    });
+
+    testWidgets('a show named as the query leads, and opens the show', (
+      tester,
+    ) async {
+      final repository = FakeRepository()
+        ..searchResults['night'] = _results(
+          podcasts: <SearchHit>[
+            _hit('podcast', 'Night', pid: 'pc-1', exact: true),
+          ],
+          episodes: <SearchHit>[_hit('episode', 'Night Shift Ep. 4')],
+        );
+      await _pump(tester, repository, initialQuery: 'night');
+
+      expect(find.text('Top result'), findsOneWidget);
+      await tester.tap(topResultRow());
+      await tester.pumpAndSettle();
+      expect(tester.widget<ShowScreen>(find.byType(ShowScreen)).pid, 'pc-1');
     });
 
     testWidgets('it opens what its group row opens', (tester) async {
@@ -1299,6 +1424,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(ArtistScreen), findsOneWidget);
+      expect(find.text('Gullwing'), findsWidgets);
     });
 
     testWidgets('its overflow is its kind\'s', (tester) async {

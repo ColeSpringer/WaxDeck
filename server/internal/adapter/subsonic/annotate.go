@@ -12,10 +12,10 @@ import (
 
 // The annotate pass: every success envelope is walked for the songs,
 // albums and artists it carries, which then take the caller's own marks
-// (star, rating, plays) in one batch per kind, the songs their bookmarks,
-// and the songs and albums their files' facts. The marks are decorations
-// on a response the caller is already entitled to, so a failed read
-// renders it without them rather than failing it.
+// (star, rating, plays) in one batch per kind, and the songs their
+// bookmarks. The marks are decorations on a response the caller is
+// already entitled to, so a failed read renders it without them rather
+// than failing it.
 
 // ucKey carries the authenticated caller to the annotate pass.
 type ucKey struct{}
@@ -208,29 +208,6 @@ func (s *shapes) entityPIDs() []string {
 	return out
 }
 
-// filePIDs are each album's first track's file, then the songs' files,
-// each once: an album's created is required where a song's is not, so
-// the albums' come first when a response holds more than one call reads.
-func (s *shapes) filePIDs() []string {
-	var out []string
-	seen := map[string]bool{}
-	add := func(pid string) {
-		if pid != "" && !seen[pid] {
-			seen[pid] = true
-			out = append(out, pid)
-		}
-	}
-	for _, tracks := range s.albumTracks() {
-		if len(tracks) > 0 {
-			add(tracks[0].FilePID)
-		}
-	}
-	for _, c := range s.songs {
-		add(c.fileID)
-	}
-	return out
-}
-
 func (s *shapes) albumTracks() [][]track {
 	out := make([][]track, 0, len(s.groups)+len(s.albums))
 	for _, c := range s.groups {
@@ -242,29 +219,21 @@ func (s *shapes) albumTracks() [][]track {
 	return out
 }
 
-// apply writes the marks and facts read for the shapes into them.
-func (s *shapes) apply(items map[string]service.ItemMark, entities map[string]service.EntityMark, files map[string]service.FileFacts, bookmarks map[string]int64) {
+// apply writes the marks read for the shapes into them.
+func (s *shapes) apply(items map[string]service.ItemMark, entities map[string]service.EntityMark, bookmarks map[string]int64) {
 	for _, c := range s.songs {
 		m := items[c.ID]
 		c.marks = itemMarks(m)
 		c.plays = plays{PlayCount: m.PlayCount, Played: stamp(m.LastPlayedAt)}
 		c.BookmarkPosition = bookmarks[c.ID]
-		if f, ok := files[c.fileID]; ok {
-			c.Created, c.BitRate = stamp(f.AddedAt), f.BitrateKbps
-			if !c.carved {
-				c.Size = f.SizeBytes
-			}
-		}
 	}
 	for _, c := range s.groups {
 		c.marks = entityMarks(entities[c.ID])
 		c.plays = albumPlays(c.tracks, items)
-		c.Created = albumCreated(c.tracks, files)
 	}
 	for _, al := range s.albums {
 		al.marks = entityMarks(entities[al.ID])
 		al.plays = albumPlays(al.tracks, items)
-		al.Created = albumCreated(al.tracks, files)
 	}
 	for _, a := range s.artists {
 		a.marks = entityMarks(entities[a.ID])
@@ -299,13 +268,6 @@ func albumPlays(tracks []track, items map[string]service.ItemMark) plays {
 	return plays{PlayCount: count, Played: stamp(last)}
 }
 
-func albumCreated(tracks []track, files map[string]service.FileFacts) string {
-	if len(tracks) == 0 {
-		return ""
-	}
-	return stamp(files[tracks[0].FilePID].AddedAt)
-}
-
 // userRating maps a stored 0..100 rating onto the protocol's 1..5; 0 is
 // no rating, which the attribute omits.
 func userRating(r *int) int {
@@ -322,8 +284,8 @@ func stamp(t time.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
 
-// annotate fills the caller's marks and the file facts into every shape
-// the envelope carries.
+// annotate fills the caller's marks into every shape the envelope
+// carries.
 func (h *Handler) annotate(r *http.Request, env *envelope) {
 	uc := callerOf(r)
 	if uc == nil || h.svc == nil {
@@ -358,10 +320,6 @@ func (h *Handler) annotate(r *http.Request, env *envelope) {
 		}
 		maps.Copy(entities, read)
 	}
-	var files map[string]service.FileFacts
-	if pids := s.filePIDs(); len(pids) > 0 {
-		files = h.svc.Reads.FileFacts(ctx, pids)
-	}
 	var bookmarks map[string]int64
 	if len(s.songs) > 0 {
 		pids := make([]string, len(s.songs))
@@ -374,5 +332,5 @@ func (h *Handler) annotate(r *http.Request, env *envelope) {
 			h.warn("subsonic bookmark positions", "err", err)
 		}
 	}
-	s.apply(items, entities, files, bookmarks)
+	s.apply(items, entities, bookmarks)
 }

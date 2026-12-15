@@ -27,6 +27,12 @@ libraries, one their content settings deny, or an episode of a show
 they do not follow is left out of the listing, the count, and both
 exports, on the Subsonic API as on REST.
 
+A playlist may carry a description of up to 1,000 characters, set when
+it is made or with **Edit details**. It travels with the list: an NSP
+document's `comment` and a Subsonic client's `comment` are the
+description, in both directions, and the portable export carries it to
+the import on another server.
+
 ### The starter
 
 Every account is created holding one smart playlist, **Most played**:
@@ -74,7 +80,7 @@ playlist. A line naming the item of the line before it through a
 different path to it (another of its files, such as a book's next part
 or a copy, or another spelling of the same file) joins that entry
 rather than adding one; the same path given twice in a row is two
-entries. A file naming more than 2,000 paths is refused, so a longer
+entries. A file naming more than 10,000 paths is refused, so a longer
 one is imported in parts. Every import matches only what the importing account can see:
 an entry naming a track outside its libraries or denied by its content
 settings is reported as unmatched, the same as one nothing matched. M3U8 carries no cover: the format has no directive for one, so
@@ -469,14 +475,16 @@ added up), `highest` (your album ratings), `starred`,
 direction; albums with no year only when the range reaches 0) and
 `byGenre` (any album with a track of that genre). `recent`, `frequent`,
 `highest` and `starred` are the signed-in account's own; `recent` and
-`frequent` can lag a play by up to a minute. `newest` lists
-every album: those of the 20,000 most recently added tracks in that
-order, then the rest by name, so paging through it reaches the whole
-library. Songs, albums, artists and folder-mode directories carry your
-star (`starred`, with when you starred it) and your rating
-(`userRating`, 1 to 5); songs and albums carry your play count and last
-play, and when they were added; songs also carry their file's size and
+`frequent` can lag a play by up to a minute. `newest` lists every
+album by when a track of it was last added, latest first, so paging
+through it reaches the whole library. Songs, albums, artists and
+folder-mode directories carry your star (`starred`, with when you
+starred it) and your rating (`userRating`, 1 to 5); songs and albums
+carry your play count and last play, and when they were added (an
+album's is its first track's); songs also carry their file's size and
 bitrate, and `bookmarkPosition` where you hold a bookmark on them.
+Songs, albums and artists carry `sortName` where a file or an edit
+states a sort spelling for them.
 `getTopSongs` is your most played tracks by the artist. `getNowPlaying`
 lists what the WaxDeck apps and devices are playing for you, and for
 others on a device shared with you, a paused session until ten minutes
@@ -523,17 +531,12 @@ What clients will not find: `getPlayQueue` and `savePlayQueue` are
 refused, artist biographies are empty (and not found for an id you
 cannot browse), and there are no share, jukebox, lyrics, scan or
 podcast-management verbs; `getUser` claims no share or podcast role, so
-clients hide those controls. Playlists keep no comment, so one sent
-with `createPlaylist` or `updatePlaylist` is not stored; `getPlaylists`
-lists only your own view, so naming another account in `username` is
-refused (error 50), for an administrator too; and the views answer GET,
-HEAD and POST, any other method HTTP 405. A response naming more
-than 500 artists and albums carries their stars but no ratings; only
-the first 500 files of a response carry a size, a bitrate and an added
-time; a track cut from a CD image by a cue sheet carries no size; and
-an album's added time is its first track's. `newest`, `recent` and
-`frequent` read at most the first 20,000 tracks of the list each comes
-from (a music folder's own, under `musicFolderId`).
+clients hide those controls. `getPlaylists` lists only your own view,
+so naming another account in `username` is refused (error 50), for an
+administrator too; and the views answer GET, HEAD and POST, any other
+method HTTP 405. A track cut from a CD image by a cue sheet carries no
+size. `recent` and `frequent` read at most the first 20,000 tracks of
+the list each comes from (a music folder's own, under `musicFolderId`).
 
 The test suite replays the startup, browse, and play request
 sequences of DSub, Feishin, and Symfonium against a live server on

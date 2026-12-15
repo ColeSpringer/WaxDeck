@@ -601,6 +601,24 @@ func TestPlaylistPreviewAndRuleFields(t *testing.T) {
 		})
 		wantStatus(t, resp, 200, "preview on "+name)
 	}
+
+	// A book's author, narrator and series: sortable catalog text, each
+	// usable as a condition and as a sort.
+	for _, name := range []string{"author", "narrator", "series"} {
+		f, ok := byName[name]
+		if !ok {
+			t.Errorf("%s missing from the rule vocabulary", name)
+			continue
+		}
+		if f.Kind != "text" || f.UserState || !f.Sortable {
+			t.Errorf("%s = %+v, want sortable catalog text", name, f)
+		}
+		resp := h.postJSON(t, "/api/v1/playlists/preview", map[string]any{
+			"root":  map[string]any{"type": "condition", "field": name, "op": "contains", "value": "zzz-no-match"},
+			"sorts": []any{map[string]any{"field": name}},
+		})
+		wantStatus(t, resp, 200, "preview on "+name)
+	}
 }
 
 func TestPlaylistM3uRoundTrip(t *testing.T) {

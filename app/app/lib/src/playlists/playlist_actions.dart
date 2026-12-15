@@ -33,7 +33,7 @@ enum PlaylistAction {
   play,
   shuffle,
   pin,
-  rename,
+  editDetails,
   visibility,
   shareLink,
   setCover,
@@ -63,10 +63,10 @@ enum PlaylistAction {
     glyph: WaxIcons.shuffle,
     semanticsId: null,
   ),
-  PlaylistAction.rename => (
-    label: l10n.playlistRename,
+  PlaylistAction.editDetails => (
+    label: l10n.playlistEditDetails,
     glyph: WaxIcons.edit,
-    semanticsId: SemanticsIds.playlistRename,
+    semanticsId: SemanticsIds.playlistEditDetails,
   ),
   PlaylistAction.visibility => (
     label: playlist.isShared
@@ -131,7 +131,7 @@ List<WaxMenuItem<PlaylistAction>> playlistMenuItems(
     for (final action in <PlaylistAction>[
       PlaylistAction.pin,
       if (isOwner) ...<PlaylistAction>[
-        PlaylistAction.rename,
+        PlaylistAction.editDetails,
         PlaylistAction.visibility,
       ],
       PlaylistAction.shareLink,
@@ -171,7 +171,7 @@ List<WaxMenuItem<PlaylistAction>> playlistMenuItems(
 }
 
 /// A playlist card's sheet: play, shuffle, pin and the share link, plus
-/// rename and delete for its owner. Covers, sync and exports stay on the
+/// edit details and delete for its owner. Covers, sync and exports stay on the
 /// playlist's own screen, where their dialogs live.
 Future<void> showPlaylistMenuSheet(
   BuildContext context,
@@ -199,7 +199,7 @@ Future<void> showPlaylistMenuSheet(
                 PlaylistAction.pin,
                 PlaylistAction.shareLink,
                 if (playlist.isOwner) ...<PlaylistAction>[
-                  PlaylistAction.rename,
+                  PlaylistAction.editDetails,
                   PlaylistAction.delete,
                 ],
               ])
@@ -244,8 +244,8 @@ Future<void> runPlaylistAction(
       await playPlaylistPid(ref, playlist.pid, shuffle: true);
     case PlaylistAction.pin:
       await togglePin(context, ref, playlist.pid, label: playlist.name);
-    case PlaylistAction.rename:
-      await _rename(context, playlist);
+    case PlaylistAction.editDetails:
+      await _editDetails(context, playlist);
     case PlaylistAction.visibility:
       await _setVisibility(context, playlist);
     case PlaylistAction.shareLink:
@@ -267,23 +267,24 @@ Future<void> runPlaylistAction(
   }
 }
 
-Future<void> _rename(BuildContext context, Playlist playlist) async {
+Future<void> _editDetails(BuildContext context, Playlist playlist) async {
   // Captured before the prompt: reading one off this context after it
   // is a use across the gap.
   final l10n = context.l10n;
   final container = ProviderScope.containerOf(context, listen: false);
   final messenger = container.read(shellMessengerProvider);
-  final name = await promptPlaylistName(
-    context,
-    title: l10n.playlistRenameTitle,
-    confirmLabel: l10n.playlistRename,
-    initial: playlist.name,
-  );
-  if (name == null || name.isEmpty || name == playlist.name) return;
+  final details = await promptPlaylistDetails(context, playlist);
+  if (details == null || details.name.isEmpty) return;
+  // Only what changed is sent, so an untouched field is never re-checked.
+  final name = details.name == playlist.name ? null : details.name;
+  final description = details.description == (playlist.description ?? '')
+      ? null
+      : details.description;
+  if (name == null && description == null) return;
   await _guard(
     messenger,
     l10n,
-    () => _edit(container, playlist.pid, name: name),
+    () => _edit(container, playlist.pid, name: name, description: description),
     // A name somebody just typed: the server's refusal names what was
     // wrong with it, and the table's sentence would not.
     refusal: true,
@@ -303,17 +304,23 @@ Future<void> _setVisibility(BuildContext context, Playlist playlist) {
   );
 }
 
-/// Renames or re-shares [pid] through the container rather than a
-/// widget's ref, which a card's sheet can outlive.
+/// Edits or re-shares [pid] through the container rather than a widget's
+/// ref, which a card's sheet can outlive.
 Future<void> _edit(
   ProviderContainer container,
   String pid, {
   String? name,
+  String? description,
   String? visibility,
 }) async {
   await container
       .read(repositoryProvider)
-      .updatePlaylist(pid, name: name, visibility: visibility);
+      .updatePlaylist(
+        pid,
+        name: name,
+        description: description,
+        visibility: visibility,
+      );
   container
     ..invalidate(playlistDetailProvider(pid))
     ..invalidate(playlistsProvider);
@@ -757,6 +764,7 @@ const _channel = ShellChannel.playlists;
 /// The portable export, as the JSON the importer on another server reads.
 String portableJson(PortablePlaylist portable) => jsonEncode(<String, Object?>{
   'name': portable.name,
+  'description': ?portable.description,
   'refs': <Object?>[
     for (final ref in portable.refs)
       <String, Object?>{

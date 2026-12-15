@@ -14,15 +14,16 @@ import (
 // read), a single conversion passes nil and pays for its own.
 func (l *Playlists) dto(ctx context.Context, uc *UserCtx, pl *model.Playlist, withCount bool, narrow query.Node) Playlist {
 	out := Playlist{
-		PID:        apiPID(PrefixPlaylist, pl.PID),
-		Name:       pl.Name,
-		Kind:       string(pl.Kind),
-		Visibility: string(pl.Visibility),
-		OwnerName:  pl.OwnerName,
-		IsOwner:    string(pl.OwnerPID) == uc.CatalogPID,
-		HasArt:     pl.ArtHash != "",
-		CreatedAt:  time.Unix(0, pl.CreatedAt).UTC(),
-		UpdatedAt:  time.Unix(0, pl.UpdatedAt).UTC(),
+		PID:         apiPID(PrefixPlaylist, pl.PID),
+		Name:        pl.Name,
+		Description: pl.Description,
+		Kind:        string(pl.Kind),
+		Visibility:  string(pl.Visibility),
+		OwnerName:   pl.OwnerName,
+		IsOwner:     string(pl.OwnerPID) == uc.CatalogPID,
+		HasArt:      pl.ArtHash != "",
+		CreatedAt:   time.Unix(0, pl.CreatedAt).UTC(),
+		UpdatedAt:   time.Unix(0, pl.UpdatedAt).UTC(),
 	}
 	// The catalog names users by their account id; show the human name.
 	if u, err := l.db.UserByID(ctx, pl.OwnerName); err == nil {

@@ -2,7 +2,7 @@
   "doc": "Audiobooks: the hub with its tiles and cover plays, the author and genre pages, the book screen, its chapters, and its per-book settings.",
   "ids": {
     "book": "book-{pid}",
-    "bookAuthorLink": "book-author-link",
+    "bookAuthorLink": "book-author-link-{pid}",
     "bookAuthorScreen": "book-author-screen-{key}",
     "bookChapterEditor": "book-chapter-editor",
     "bookChapterEditorAdd": "book-chapter-editor-add",
@@ -21,6 +21,8 @@
     "bookMerge": "book-merge",
     "bookMergeConfirm": "book-merge-confirm",
     "bookMergeKeep": "book-merge-keep",
+    "bookNarratorLink": "book-narrator-link-{pid}",
+    "bookNarratorScreen": "book-narrator-screen-{key}",
     "bookOverflow": "book-overflow",
     "bookPin": "book-pin",
     "bookPlay": "book-play-{pid}",

@@ -70,22 +70,6 @@ func (f *subscriptionFilter) allowsEpisode(ctx context.Context, l *Podcasts, it 
 	return f.set[string(it.PodcastPID)]
 }
 
-// allowsEpisodePID is allowsEpisode for callers holding only a pid
-// (search hits), which pay one item read for the show handle. It stays a
-// separate name rather than an overload so the cheap path is the one
-// that reads cheap at the call site.
-func (f *subscriptionFilter) allowsEpisodePID(ctx context.Context, l *Podcasts, episodePID model.PID) bool {
-	f.ensure(ctx, l)
-	if f.failed || len(f.set) == 0 {
-		return false
-	}
-	it, err := l.lib.Get(ctx, episodePID)
-	if err != nil {
-		return false
-	}
-	return f.allowsEpisode(ctx, l, it)
-}
-
 // followsAny reports whether the caller follows at least one show.
 func (f *subscriptionFilter) followsAny(ctx context.Context, l *Podcasts) bool {
 	f.ensure(ctx, l)
@@ -96,6 +80,30 @@ func (f *subscriptionFilter) followsAny(ctx context.Context, l *Podcasts) bool {
 func (f *subscriptionFilter) allowsShow(ctx context.Context, l *Podcasts, showPID string) bool {
 	f.ensure(ctx, l)
 	return !f.failed && f.set[showPID]
+}
+
+// searchShows is the show list a search keeps episodes and shows to:
+// those the caller follows that the catalog holds and the caller may
+// hear. Never nil, as a nil list is no narrowing: empty when the
+// podcast library is not the caller's or it follows nothing. A follow
+// naming a show the catalog lacks, as a catalog restore leaves, is left
+// out, since the catalog refuses a whole search over one.
+func (l *Podcasts) searchShows(ctx context.Context, uc *UserCtx) ([]model.PID, error) {
+	out := []model.PID{}
+	subs := l.newSubscriptionFilter(uc)
+	if !l.Grants.podcastsVisible(ctx, uc) || !subs.followsAny(ctx, l) {
+		return out, nil
+	}
+	pods, err := l.lib.Podcasts().List(ctx)
+	if err != nil {
+		return nil, classify(err)
+	}
+	for _, pod := range pods {
+		if subs.set[string(pod.PID)] && !showWithheld(uc, pod) {
+			out = append(out, pod.PID)
+		}
+	}
+	return out, nil
 }
 
 func (f *subscriptionFilter) ensure(ctx context.Context, l *Podcasts) {

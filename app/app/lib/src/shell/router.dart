@@ -427,10 +427,8 @@ BrowseDomain _listingDomain(GoRouterState state) =>
 /// book's `:pid` so the literal wins the match.
 GoRoute _bookIndexRoute(BookDimension dimension) => GoRoute(
   path: dimension.segment,
-  builder: (context, state) => MusicIndexScreen(
-    dimension: dimension.dimension,
-    domain: BrowseDomain.books,
-  ),
+  builder: (context, state) =>
+      MusicIndexScreen(dimension: dimension, domain: BrowseDomain.books),
   routes: <RouteBase>[
     GoRoute(
       path: ':key',
@@ -459,6 +457,7 @@ Widget _ruleDraft(BuildContext context, GoRouterState state) =>
     switch (state.extra) {
       final RuleDraftArgs args => RuleEditorScreen(
         createName: args.name,
+        createDescription: args.description,
         createShared: args.shared,
       ),
       _ => _Unpaid(at: state.matchedLocation),

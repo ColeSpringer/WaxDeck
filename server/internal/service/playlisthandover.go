@@ -28,20 +28,6 @@ import (
 // a link is served under the reach of the account that made it, so it ends
 // with that account like the rest of what it shared.
 
-// userStateFields are the engine's names for the fields that read the
-// evaluating user's own state. The engine marks them in a field table its
-// store keeps to itself and offers no way to ask which a rule reads
-// (docs/upstream-requests.md asks for one), so this is a copy of it: the
-// rule vocabulary's user-state fields, plus the two the engine has and the
-// vocabulary does not offer, which a rule from another tool can still
-// name. TestUserStateFieldsMatchTheEngine reads the engine's table from
-// the module in use and fails when the two differ.
-var userStateFields = map[string]bool{
-	"starred": true, "starred_at": true, "rating": true, "play_count": true,
-	"played": true, "finished": true, "last_played": true,
-	"position_ms": true, "last_progress": true,
-}
-
 // anyCond reports whether any condition in a rule's tree satisfies
 // pred, at any depth and polarity. Its arms must cover every node type
 // ruleNodeToEngine can emit, as ruleNamesState's do: a type missed here
@@ -59,20 +45,6 @@ func anyCond(n query.Node, pred func(query.Cond) bool) bool {
 	default:
 		return false
 	}
-}
-
-// ruleReadsUserState reports whether a rule's membership depends on whose
-// state it is evaluated against: a condition on one of the per-user
-// fields, or a sort on one, which decides what a limit keeps.
-func ruleReadsUserState(q query.Query) bool {
-	for _, s := range q.Sorts {
-		if userStateFields[model.CanonicalQueryField(s.Field)] {
-			return true
-		}
-	}
-	return anyCond(q.Where, func(c query.Cond) bool {
-		return userStateFields[model.CanonicalQueryField(c.Field)]
-	})
 }
 
 // ruleNamesPlaylistIn reports whether a rule has a condition on one of
@@ -109,9 +81,14 @@ func (l *Playlists) handOverPlaylist(ctx context.Context, victim, taker *wdb.Use
 	if err := l.handoverStep("start", pl); err != nil {
 		return "", err
 	}
-	if pl.Kind == model.PlaylistSmart && pl.Rule != nil &&
-		(ruleReadsUserState(*pl.Rule) || ruleNamesPlaylistIn(*pl.Rule, leaving)) {
-		return l.handOverAsFixedList(ctx, victim, taker, pl)
+	if pl.Kind == model.PlaylistSmart && pl.Rule != nil {
+		reads, err := l.lib.RuleReadsUserState(*pl.Rule)
+		if err != nil {
+			return "", classify(err)
+		}
+		if reads || ruleNamesPlaylistIn(*pl.Rule, leaving) {
+			return l.handOverAsFixedList(ctx, victim, taker, pl)
+		}
 	}
 	if err := l.lib.Playlists().SetOwner(ctx, pl.PID, model.PID(l.Identity.catalogPID(taker))); err != nil {
 		return "", classify(err)
@@ -202,7 +179,7 @@ func (l *Playlists) fixedCopyOf(ctx context.Context, victim, taker *wdb.User, pl
 	// The intent stays on record when this fails: the catalog may have made
 	// the list and failed to take it back, and the next run looks for it.
 	name := pl.Name + handoverMarker(pl.PID)
-	made, err := l.createStaticWith(ctx, name, takerPID, pl.Visibility, pids)
+	made, err := l.createStaticWith(ctx, name, pl.Description, takerPID, pl.Visibility, pids)
 	if err != nil {
 		return nil, err
 	}

@@ -397,12 +397,12 @@ than something anyone curates, two spellings are two series: an
 administrator folds one into the other from the book screen's
 overflow, and the books move while everything else about them stays.
 
-Books has **Authors**, **Genres** and **Series** indexes like Music's,
-as tiles over the hub's shelves and as rows under Books in the sidebar.
-An author's page lists the books filed under them, and the author line
-on a book screen and **Go to author** in a book's menu open it. A book
-is filed under its first author: co-authors and narrators have no page
-of their own.
+Books has **Authors**, **Narrators**, **Genres** and **Series** indexes
+like Music's, as tiles over the hub's shelves and as rows under Books in
+the sidebar. A book is filed under every author and every narrator it
+credits, so a co-author's page lists the book as the first author's
+does. A book screen links each author and each narrator to their page,
+and **Go to author** in a book's menu opens the first author's.
 
 A book's cover play, and a card on **Continue listening** here and on
 home, carry the book on where it was left without leaving the page.

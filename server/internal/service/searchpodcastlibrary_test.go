@@ -130,8 +130,8 @@ func TestASearchByAFollowerOfNothingSkipsTheBacklog(t *testing.T) {
 		t.Fatal(err)
 	}
 	res := g.search(t)
-	if len(res.Episodes) != 0 {
-		t.Errorf("episode hits for a follower of nothing = %+v, want none", res.Episodes)
+	if len(res.Episodes) != 0 || len(res.Podcasts) != 0 {
+		t.Errorf("hits for a follower of nothing = %+v and %+v, want none", res.Episodes, res.Podcasts)
 	}
 	if res.Truncated {
 		t.Error("a follower of nothing reads as cut short by a backlog it can never see")

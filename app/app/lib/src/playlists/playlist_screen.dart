@@ -139,6 +139,7 @@ class _Header extends ConsumerWidget {
       title: playlist.name,
       subtitle: playlistOwnerLine(l10n, playlist),
       metadata: _facts(l10n, context.waxL10n, view),
+      description: playlist.description,
       artwork: waxArtwork(ref.watch(artworkStoreProvider), playlist.artUrl),
       actions: <WaxAction>[
         WaxAction(

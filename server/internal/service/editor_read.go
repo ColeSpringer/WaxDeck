@@ -51,13 +51,13 @@ func (l *Editor) writeBackIssues(ctx context.Context, uc *UserCtx, itemPID model
 	// file list leaves it out.
 	var seen map[model.PID]bool
 	if !uc.AllLibraries {
-		files, err := l.Reads.visibleItemFiles(ctx, uc, itemPID)
+		refs, err := l.Reads.visibleItemFileRefs(ctx, uc, itemPID)
 		if err != nil {
 			return nil, err
 		}
-		seen = make(map[model.PID]bool, len(files))
-		for _, f := range files {
-			seen[f.ref.FilePID] = true
+		seen = make(map[model.PID]bool, len(refs))
+		for _, ref := range refs {
+			seen[ref.FilePID] = true
 		}
 	}
 	out := make([]WriteBackIssueDTO, 0, len(rows))
@@ -406,6 +406,7 @@ func editorScalarFields(it *model.ItemView, prov []model.FieldProvenance) map[st
 	switch it.Kind {
 	case model.KindBook:
 		set("title", it.Title)
+		set("title_sort", it.TitleSort)
 		set("author", it.Artist)
 		set("author_sort", it.AuthorSort)
 		set("narrator", it.Narrator)
@@ -420,9 +421,11 @@ func editorScalarFields(it *model.ItemView, prov []model.FieldProvenance) map[st
 		setInt("season", it.Season)
 	default:
 		set("title", it.Title)
+		set("title_sort", it.TitleSort)
 		set("artist", it.Artist)
 		set("album_artist", it.AlbumArtist)
 		set("album", it.Album)
+		set("album_sort", it.AlbumSort)
 		set("composer", it.Composer)
 		set("composer_sort", it.ComposerSort)
 		set("genre", it.Genre)

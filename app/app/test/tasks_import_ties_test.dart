@@ -56,4 +56,26 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets('entries the account may not hold are counted apart', (
+    tester,
+  ) async {
+    await _pump(tester, const {'matched': 40, 'unmatched': 2, 'notHeld': 7});
+    expect(
+      find.text('matched 40, unmatched 2, hidden from the account 7'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('the not-held counter is worded in Spanish too', (tester) async {
+    await _pump(tester, const {
+      'matched': 40,
+      'unmatched': 2,
+      'notHeld': 7,
+    }, locale: const Locale('es'));
+    expect(
+      find.text('coincidencias 40, sin coincidencia 2, ocultas a la cuenta 7'),
+      findsOneWidget,
+    );
+  });
 }

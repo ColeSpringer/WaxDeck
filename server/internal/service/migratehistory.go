@@ -109,7 +109,7 @@ func (h *migrateHistory) resolve(ctx context.Context, p migratePlay) (*model.Ite
 	if it, seen := h.resolved[key]; seen {
 		return it, nil
 	}
-	it, copies, err := h.l.resolveMigrationRef(ctx, model.PortableRef{
+	m, err := h.l.resolveMigrationRef(ctx, h.uc, model.PortableRef{
 		Kind:   model.KindTrack,
 		MBID:   p.MBID,
 		Artist: p.Artist,
@@ -119,13 +119,9 @@ func (h *migrateHistory) resolve(ctx context.Context, p migratePlay) (*model.Ite
 	if err != nil {
 		return nil, classify(err)
 	}
-	if it != nil {
-		h.sum.noteMatch(p.Artist, p.Title, copies)
-	} else {
-		h.sum.noteUnmatched(p.Artist, p.Title)
-	}
-	h.resolved[key] = it
-	return it, nil
+	h.sum.noteResolve(p.Artist, p.Title, m)
+	h.resolved[key] = m.item
+	return m.item, nil
 }
 
 // add matches one play and queues its listen. The summary's matched,

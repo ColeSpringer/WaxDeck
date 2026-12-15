@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -147,5 +148,99 @@ func TestEntityStateHidesAFullyDeniedAlbum(t *testing.T) {
 	}
 	if len(list.Albums) != 0 {
 		t.Errorf("starred albums = %+v, want the denied album dropped", list.Albums)
+	}
+}
+
+// A person opened by any role a track or a book gives them (a featured
+// artist, an album artist who performs none of it, a second author, a
+// narrator) takes a star and a rating and shows a portrait to a reader
+// offered one of those items, and to no other reader.
+func TestAPersonReachedByAnyRoleTakesAStar(t *testing.T) {
+	t.Parallel()
+	ctx, svc, admin, musicLib, booksLib := creditsLibrary(t)
+	for _, c := range []struct {
+		dimension, label, lib, other string
+	}{
+		{"credit-artist", "Fea Turing", musicLib, booksLib},
+		{"album-artist", "Varied Hands", musicLib, booksLib},
+		{"author", "Dana Second", booksLib, musicLib},
+		{"narrator", "Nora Voice", booksLib, musicLib},
+	} {
+		pid := bucketPID(t, ctx, svc, admin, c.dimension, c.label)
+		reader := &UserCtx{ID: admin.ID, CatalogPID: admin.CatalogPID, Libraries: map[string]bool{c.lib: true}}
+		outsider := &UserCtx{ID: admin.ID, CatalogPID: admin.CatalogPID, Libraries: map[string]bool{c.other: true}}
+
+		if _, err := svc.Identity.EntityPlayStateFor(ctx, reader, pid); err != nil {
+			t.Errorf("%s: read = %v", c.label, err)
+		}
+		if st, err := svc.Identity.SetEntityStar(ctx, reader, pid, true, nil); err != nil || !st.Starred {
+			t.Errorf("%s: star = %+v (%v), want starred", c.label, st, err)
+		}
+		rating := 80
+		if _, err := svc.Identity.SetEntityRating(ctx, reader, pid, &rating, nil); err != nil {
+			t.Errorf("%s: rating = %v", c.label, err)
+		}
+		if _, err := svc.Reads.artRef(ctx, reader, pid); err != nil {
+			t.Errorf("%s: artwork = %v", c.label, err)
+		}
+		if list, err := svc.Identity.StarredEntities(ctx, reader); err != nil || !slices.Contains(hitTitles(list.Artists), c.label) {
+			t.Errorf("%s: starred artists = %+v (%v), want them listed", c.label, list.Artists, err)
+		}
+
+		if _, err := svc.Identity.EntityPlayStateFor(ctx, outsider, pid); KindOf(err) != KindNotFound {
+			t.Errorf("%s: outsider read = %v, want not-found", c.label, err)
+		}
+		if _, err := svc.Identity.SetEntityStar(ctx, outsider, pid, false, nil); KindOf(err) != KindNotFound {
+			t.Errorf("%s: outsider star = %v, want not-found", c.label, err)
+		}
+		if _, err := svc.Identity.SetEntityRating(ctx, outsider, pid, &rating, nil); KindOf(err) != KindNotFound {
+			t.Errorf("%s: outsider rating = %v, want not-found", c.label, err)
+		}
+		if _, err := svc.Reads.artRef(ctx, outsider, pid); KindOf(err) != KindNotFound {
+			t.Errorf("%s: outsider artwork = %v, want not-found", c.label, err)
+		}
+		if list, err := svc.Identity.StarredEntities(ctx, outsider); err != nil || slices.Contains(hitTitles(list.Artists), c.label) {
+			t.Errorf("%s: outsider starred artists = %+v (%v), want them dropped", c.label, list.Artists, err)
+		}
+	}
+}
+
+// The starred list admits people starred in other roles together: a
+// featured artist and a narrator both show for a reader of both
+// libraries, and neither for a reader of neither.
+func TestStarredPeopleInOtherRolesListTogether(t *testing.T) {
+	t.Parallel()
+	ctx, svc, admin, musicLib, booksLib := creditsLibrary(t)
+	featured := bucketPID(t, ctx, svc, admin, "credit-artist", "Fea Turing")
+	narrator := bucketPID(t, ctx, svc, admin, "narrator", "Nora Voice")
+	for _, pid := range []string{featured, narrator} {
+		if _, err := svc.Identity.SetEntityStar(ctx, admin, pid, true, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	other, err := svc.Roots.AddLibrary(ctx, admin, AddLibraryInput{Name: "other", Path: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		libs []string
+		want string
+	}{
+		{[]string{musicLib, booksLib}, "Fea Turing|Nora Voice"},
+		{[]string{strings.TrimPrefix(other.PID, PrefixLibrary+"-")}, ""},
+	} {
+		reader := &UserCtx{ID: admin.ID, CatalogPID: admin.CatalogPID, Libraries: map[string]bool{}}
+		for _, lib := range c.libs {
+			reader.Libraries[lib] = true
+		}
+		list, err := svc.Identity.StarredEntities(ctx, reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := hitTitles(list.Artists)
+		slices.Sort(got)
+		if strings.Join(got, "|") != c.want {
+			t.Errorf("starred artists for a reader of %v = %v, want %q", c.libs, got, c.want)
+		}
 	}
 }

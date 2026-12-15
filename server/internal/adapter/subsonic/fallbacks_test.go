@@ -2,7 +2,6 @@ package subsonic
 
 import (
 	"context"
-	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -76,47 +75,6 @@ func TestAnIndexOverAFallbackIsNotKept(t *testing.T) {
 	}
 	if n := heldIndexes(h); n != 1 {
 		t.Fatalf("an index built over reads that held was not kept (%d held)", n)
-	}
-}
-
-// A newest page read over a fallback fails the request that asked and
-// leaves the fold where it was, so the next request reads the list again
-// and answers it in its own order.
-func TestANewestPageOverAFallbackIsNotKept(t *testing.T) {
-	idx := buildIndex([]track{
-		{PID: "t1", AlbumArtist: "X", Album: "A"}, {PID: "t2", AlbumArtist: "X", Album: "B"},
-	}, nil)
-	var fell atomic.Bool
-	h := &Handler{watch: fellBack(&fell), pages: func(uc *service.UserCtx, list, folder string) pageSource {
-		return func(ctx context.Context, cursor string) ([]string, string, error) {
-			if fell.Load() {
-				// What a rule compiled to match-nothing leaves of the list.
-				return nil, "", nil
-			}
-			return []string{"t2", "t1"}, "", nil
-		}
-	}}
-	newest := func() ([]*album, error) {
-		r := httptest.NewRequest("GET", "/rest/getAlbumList2?type=newest", nil)
-		if err := r.ParseForm(); err != nil {
-			t.Fatal(err)
-		}
-		albums, _, ref, err := h.albumList(context.Background(), r, &service.UserCtx{}, idx)
-		if ref != nil {
-			t.Fatalf("refused: %+v", ref)
-		}
-		return albums, err
-	}
-	fell.Store(true)
-	if albums, err := newest(); err == nil {
-		t.Fatalf("a page read over a fallback answered [%s]", albumNames(albums))
-	}
-	if idx.newest.done {
-		t.Fatal("a page read over a fallback marked the fold done")
-	}
-	fell.Store(false)
-	if albums, err := newest(); err != nil || albumNames(albums) != "B, A" {
-		t.Fatalf("the next request = [%s] (%v), want [B, A]", albumNames(albums), err)
 	}
 }
 

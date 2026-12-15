@@ -29,23 +29,38 @@ import 'music_controllers.dart';
 /// What the queue an artist screen builds is a window over. One builder
 /// for the three entry points, and [name] is the artist's own name or
 /// empty - a stored label, never the screen's localized fallback.
-QueueSource artistSource(String pid, String name, MusicItemsState? state) =>
-    QueueSource(
-      kind: QueueSourceKind.artist,
-      label: name,
-      pid: pid,
-      // An artist with more tracks than one page is a window, and the
-      // listing's own cursor is where the queue draws the rest as it drains.
-      rolling: state?.hasMore ?? false,
-      cursor: state?.nextCursor ?? '',
-      // The scope the page's read, and so its cursor, was made in.
-      mediaType: MediaType.music,
-    );
+///
+/// [own] is false for a fallback listing (tracks that credit the artist,
+/// or on releases they head): a rolling queue pages the artist's own
+/// listing, which that cursor does not name, so the queue is what loaded.
+QueueSource artistSource(
+  String pid,
+  String name,
+  MusicItemsState? state, {
+  bool own = true,
+}) => QueueSource(
+  kind: QueueSourceKind.artist,
+  label: name,
+  pid: pid,
+  // An artist with more tracks than one page is a window, and the
+  // listing's own cursor is where the queue draws the rest as it drains.
+  rolling: own && (state?.hasMore ?? false),
+  cursor: own ? state?.nextCursor ?? '' : '',
+  // The scope the page's read, and so its cursor, was made in.
+  mediaType: MediaType.music,
+);
 
 /// How many tracks an artist screen shows before it hands the rest to
 /// the full listing. Enough to recognise the artist by, short enough
 /// that the albums above it stay the point of the screen.
 const int _topTracks = 5;
+
+/// How many tracks a page listing the ones that credit the artist shows:
+/// a guest on loose singles has no release shelf to hold the rest.
+const int _creditedTracks = 50;
+
+/// The largest facet page the browse endpoint serves.
+const int _facetPageMax = 500;
 
 /// One artist: their releases and a way into everything they play on.
 /// Music only; an author's books are on their Books page.
@@ -61,15 +76,27 @@ class ArtistScreen extends ConsumerWidget {
   /// the title until the artist's card answers, and where it does not.
   final String? label;
 
-  MusicListing get _listing => (
-    dimension: MusicDimension.artists,
-    segment: pid,
-    domain: BrowseDomain.music,
-  );
+  MusicListing _listing(IndexDimension dimension) =>
+      (dimension: dimension, segment: pid, domain: BrowseDomain.music);
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final state = ref.watch(musicItemsProvider(_listing));
+    // The artist's own tracks; for one with none, which a search hit for
+    // a featured or album artist opens, the tracks that credit them, then
+    // the tracks on the releases they head.
+    var listing = _listing(MusicDimension.artists);
+    var state = ref.watch(musicItemsProvider(listing));
+    for (final credit in _ArtistCredit.values) {
+      if (!(state.hasValue &&
+          !state.hasError &&
+          (state.value?.items.isEmpty ?? true))) {
+        break;
+      }
+      listing = _listing(credit);
+      state = ref.watch(musicItemsProvider(listing));
+    }
+    final own = listing.dimension == MusicDimension.artists;
+    final credited = listing.dimension == _ArtistCredit.credited;
     final l10n = context.l10n;
     final items = state.value?.items ?? const <ItemSummary>[];
     // Never from an item. A track's artist field is its *credit* - "Dom
@@ -110,13 +137,14 @@ class ArtistScreen extends ConsumerWidget {
               sourceName: artist ?? '',
               items: items,
               state: state.value,
+              own: own,
             ),
           ),
           AsyncSliverFace<MusicItemsState>(
             state: state,
             skeletonFills: true,
             errorTitle: l10n.musicArtistLoadError,
-            onRetry: () => ref.invalidate(musicItemsProvider(_listing)),
+            onRetry: () => ref.invalidate(musicItemsProvider(listing)),
             isEmpty: (_) => items.isEmpty,
             empty: (context, _) => SliverFillRemaining(
               hasScrollBody: false,
@@ -144,6 +172,8 @@ class ArtistScreen extends ConsumerWidget {
                 sourceName: artist ?? '',
                 items: items,
                 state: state.value,
+                own: own,
+                credited: credited,
               ),
             ),
           ),
@@ -160,6 +190,7 @@ class _Header extends ConsumerWidget {
     required this.sourceName,
     required this.items,
     required this.state,
+    required this.own,
   });
 
   final String pid;
@@ -171,9 +202,13 @@ class _Header extends ConsumerWidget {
   final List<ItemSummary> items;
   final MusicItemsState? state;
 
+  /// Whether [items] are the artist's own tracks; see [artistSource].
+  final bool own;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final albums = albumsOf(items);
+    // The releases of tracks that only credit the artist are not theirs.
+    final albums = own ? albumsOf(items) : const <ArtistAlbum>[];
     final loaded = state;
     void play({bool shuffle = false}) {
       if (items.isEmpty) return;
@@ -182,7 +217,7 @@ class _Header extends ConsumerWidget {
           .play(
             items,
             shuffle: shuffle,
-            source: artistSource(pid, sourceName, loaded),
+            source: artistSource(pid, sourceName, loaded, own: own),
           );
     }
 
@@ -275,7 +310,53 @@ class _AppearsOn extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final albums = ref.watch(appearsOnProvider(pid)).value;
     if (albums == null || albums.isEmpty) return const SizedBox.shrink();
+    return _ReleaseBuckets(
+      title: context.l10n.musicArtistAppearsOn,
+      albums: albums,
+    );
+  }
+}
 
+/// The shelves of an artist with no track of their own: the releases
+/// they head as album artist, and the ones that credit them. A failed or
+/// pending read draws nothing, as the Appears on shelf's does.
+class _CreditedShelves extends ConsumerWidget {
+  const _CreditedShelves({required this.pid});
+
+  final String pid;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final own =
+        ref.watch(headedReleasesProvider(pid)).value ?? const <FacetBucket>[];
+    final ownPids = <String>{for (final album in own) ?album.entityPid};
+    final guest = <FacetBucket>[
+      for (final album
+          in ref.watch(appearsOnProvider(pid)).value ?? const <FacetBucket>[])
+        if (!ownPids.contains(album.entityPid)) album,
+    ];
+    final l10n = context.l10n;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        if (own.isNotEmpty)
+          _ReleaseBuckets(title: l10n.musicArtistReleases, albums: own),
+        if (guest.isNotEmpty)
+          _ReleaseBuckets(title: l10n.musicArtistAppearsOn, albums: guest),
+      ],
+    );
+  }
+}
+
+/// A shelf of album buckets, each opening and playing its release.
+class _ReleaseBuckets extends ConsumerWidget {
+  const _ReleaseBuckets({required this.title, required this.albums});
+
+  final String title;
+  final List<FacetBucket> albums;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
     final store = ref.watch(artworkStoreProvider);
     final repository = ref.watch(repositoryProvider);
     final l10n = context.l10n;
@@ -297,7 +378,7 @@ class _AppearsOn extends ConsumerWidget {
       children: <Widget>[
         const SizedBox(height: WaxSpace.s16),
         ShelfRow(
-          title: l10n.musicArtistAppearsOn,
+          title: title,
           items: tiles,
           onTapItem: (tile) {
             // Positional, for the reason the Releases shelf above is:
@@ -351,6 +432,8 @@ class _Body extends ConsumerWidget {
     required this.sourceName,
     required this.items,
     required this.state,
+    required this.own,
+    required this.credited,
   });
 
   final String pid;
@@ -362,9 +445,15 @@ class _Body extends ConsumerWidget {
   final List<ItemSummary> items;
   final MusicItemsState? state;
 
+  /// Whether [items] are the artist's own tracks; see [artistSource].
+  final bool own;
+
+  /// Whether [items] are the tracks that credit the artist.
+  final bool credited;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final albums = albumsOf(items);
+    final albums = own ? albumsOf(items) : const <ArtistAlbum>[];
     final store = ref.watch(artworkStoreProvider);
     final repository = ref.watch(repositoryProvider);
     final l10n = context.l10n;
@@ -443,7 +532,7 @@ class _Body extends ConsumerWidget {
             },
           ),
         ],
-        _AppearsOn(pid: pid),
+        if (own) _AppearsOn(pid: pid) else _CreditedShelves(pid: pid),
         if (items.isNotEmpty) ...<Widget>[
           const SizedBox(height: WaxSpace.s16),
           _TopTracks(
@@ -451,6 +540,8 @@ class _Body extends ConsumerWidget {
             sourceName: sourceName,
             tracks: items,
             state: state,
+            own: own,
+            shown: credited ? _creditedTracks : _topTracks,
           ),
         ],
         const SizedBox(height: WaxSpace.s32),
@@ -468,22 +559,31 @@ class _TopTracks extends ConsumerWidget {
     required this.sourceName,
     required this.tracks,
     required this.state,
+    required this.own,
+    required this.shown,
   });
 
   final String pid;
   final String sourceName;
   final List<ItemSummary> tracks;
   final MusicItemsState? state;
+  final bool own;
+
+  /// How many of [tracks] are drawn.
+  final int shown;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final sizeClass = WaxSizeClass.of(context);
     final store = ref.watch(artworkStoreProvider);
     final l10n = context.l10n;
-    final top = tracks.take(_topTracks).toList();
+    final top = tracks.take(shown).toList();
     final plays = playCountsOf(ref, top);
     // Past the page read, the rest may hold tracks too.
-    final moreTracks = tracks.length > top.length || (state?.hasMore ?? false);
+    // The full list is of the artist's own tracks: no location lists the
+    // ones that only credit them.
+    final moreTracks =
+        own && (tracks.length > top.length || (state?.hasMore ?? false));
     final gutter = EdgeInsets.symmetric(
       horizontal: sizeClass.gutter.horizontal / 2,
     );
@@ -542,7 +642,7 @@ class _TopTracks extends ConsumerWidget {
         .play(
           tracks,
           startIndex: index,
-          source: artistSource(pid, sourceName, state),
+          source: artistSource(pid, sourceName, state, own: own),
         );
   }
 }
@@ -651,6 +751,72 @@ final appearsOnProvider = FutureProvider.autoDispose
       return appearsOnBuckets(pages[0].buckets, <String>{
         for (final bucket in pages[1].buckets) ?bucket.entityPid,
       });
+    });
+
+/// The dimension that buckets a track under its album artist.
+const _albumArtistDimension = 'album-artist';
+
+/// The listings an artist page falls back on, in order, when the artist
+/// has no track of their own: the tracks that credit them, then the
+/// tracks on the releases they head. Not [MusicDimension]s: the hub
+/// offers no index over either.
+enum _ArtistCredit implements IndexDimension {
+  credited(_creditArtistDimension),
+  headed(_albumArtistDimension);
+
+  const _ArtistCredit(this.wireName);
+
+  @override
+  final String wireName;
+
+  @override
+  String get segment => wireName;
+
+  @override
+  MusicDimension get sortsLike => MusicDimension.artists;
+
+  @override
+  WaxGlyph get glyph => sortsLike.glyph;
+
+  @override
+  String? get entityPrefix => sortsLike.entityPrefix;
+
+  @override
+  ArtworkShape get shape => sortsLike.shape;
+
+  @override
+  bool get isEntity => true;
+
+  @override
+  bool get hasArtwork => true;
+
+  @override
+  String titleOf(AppLocalizations l10n) => sortsLike.titleOf(l10n);
+}
+
+/// The releases an artist heads as album artist, as album buckets: what
+/// the page draws for one with no track of their own, a compilation's
+/// "Various Artists" among them. Every page of them, since the shelf is
+/// that artist's only list of their releases.
+final headedReleasesProvider = FutureProvider.autoDispose
+    .family<List<FacetBucket>, String>((ref, pid) async {
+      final repository = ref.watch(repositoryProvider);
+      final buckets = <FacetBucket>[];
+      String? cursor;
+      do {
+        final page = await repository.listFacets(
+          MusicDimension.albums.wireName,
+          facet: _albumArtistDimension,
+          facetKey: musicFacetKey(MusicDimension.artists, pid),
+          cursor: cursor,
+          limit: _facetPageMax,
+        );
+        // Each page recomputes the facet, so a page left mid-walk stops it.
+        if (!ref.mounted) return const <FacetBucket>[];
+        buckets.addAll(page.buckets);
+        cursor = page.nextCursor;
+      } while (cursor != null);
+      return appearsOnBuckets(buckets, const <String>{});
     });
 
 /// The album buckets worth drawing: the ones that name a real release

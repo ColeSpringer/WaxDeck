@@ -73,6 +73,18 @@ class ArtSource {
   final DateTime? updatedAt;
 }
 
+/// One person a book credits in a role.
+class BookCredit {
+  const BookCredit({required this.pid, required this.name});
+
+  /// The person as an artist pid (`ar-`): drill the role's browse dimension
+  /// with it, less the prefix, as `facetKey`.
+  final String pid;
+
+  /// The person's name.
+  final String name;
+}
+
 /// Full audiobook detail. All positions are book-timeline milliseconds spanning
 /// every part. `settings` is the caller's own per-book playback settings,
 /// absent when none are stored.
@@ -82,6 +94,8 @@ class BookDetail {
     required this.title,
     this.authors = const [],
     this.narrators = const [],
+    this.authorCredits = const [],
+    this.narratorCredits = const [],
     required this.durationMs,
     this.chapters = const [],
     this.parts = const [],
@@ -125,6 +139,16 @@ class BookDetail {
 
   /// Narrator display names, in credit order.
   final List<String> narrators;
+
+  /// Every author the book credits, in credit order, each the artist the
+  /// `author` browse dimension files the book under. Empty when the book names
+  /// no author.
+  final List<BookCredit> authorCredits;
+
+  /// Every narrator the book credits, in credit order, each the artist the
+  /// `narrator` browse dimension files the book under. Empty when the book
+  /// names no narrator.
+  final List<BookCredit> narratorCredits;
 
   /// Series name, when the book belongs to one.
   final String? series;

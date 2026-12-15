@@ -55,6 +55,10 @@ import (
 // bucket counts sum to more than the item count. That is what makes it
 // the dimension an artist's "Appears on" reads, where `artist` buckets
 // the same track once under its primary and never mentions the feature.
+//
+// author and narrator are many-per-item too, over a book's credits: a
+// book lands under every author and every narrator it names, where
+// `artist` files it under its first author alone. Both count books only.
 var browseDimensions = map[string]read.GroupBy{
 	"genre":         read.GroupGenre,
 	"artist":        read.GroupArtist,
@@ -64,6 +68,8 @@ var browseDimensions = map[string]read.GroupBy{
 	"release-group": read.GroupReleaseGroup,
 	"year":          read.GroupYear,
 	"kind":          read.GroupKind,
+	"author":        read.GroupAuthor,
+	"narrator":      read.GroupNarrator,
 }
 
 // facetFilterField is the query field a dimension's bucket key filters
@@ -79,6 +85,8 @@ var facetFilterField = map[string]string{
 	"release-group": "release_group_pid",
 	"year":          "year",
 	"kind":          "kind",
+	"author":        "author_pid",
+	"narrator":      "narrator_pid",
 }
 
 // facetTagPrefix marks a custom-tag browse dimension.
@@ -131,7 +139,14 @@ func ParseFacetSort(s string) (FacetSort, error) {
 var facetNoEpisodes = map[string]bool{
 	"genre": true, "artist": true, "credit-artist": true, "album-artist": true,
 	"album": true, "release-group": true, "year": true,
+	"author": true, "narrator": true,
 }
+
+// facetBooksOnly names the dimensions the catalog counts over books
+// alone. Their drill is narrowed to books on every key, not only the
+// unknown one (whose pid field is absent from every track), so a
+// bucket's count and its list agree.
+var facetBooksOnly = map[string]bool{"author": true, "narrator": true}
 
 // facetHasUnknownBucket names the dimensions that enumerate a bucket for
 // the items they are absent from ("[No Genre]", "[Non-Album]"), which is
@@ -143,6 +158,7 @@ var facetNoEpisodes = map[string]bool{
 var facetHasUnknownBucket = map[string]bool{
 	"genre": true, "artist": true, "credit-artist": true, "album-artist": true,
 	"album": true, "release-group": true, "year": true,
+	"author": true, "narrator": true,
 }
 
 // FacetBucket is one bucket of a browse dimension.
@@ -897,7 +913,7 @@ func facetGroupFor(dimension string) (read.GroupBy, string, error) {
 // and year, kind, and tag buckets are not entities at all.
 func facetEntityPrefix(dimension string) string {
 	switch dimension {
-	case "artist", "credit-artist", "album-artist":
+	case "artist", "credit-artist", "album-artist", "author", "narrator":
 		return PrefixArtist
 	case "album":
 		return PrefixAlbum
@@ -932,7 +948,10 @@ func applyFacetFilter(b *query.Builder, dimension, key string) (*query.Builder, 
 		// instead would look like a real but empty bucket.
 		return nil, errInvalid("the " + dimension + " dimension has no unknown bucket to drill")
 	}
-	if facetNoEpisodes[dimension] {
+	switch {
+	case facetBooksOnly[dimension]:
+		b = b.Where("kind", query.OpIs, string(model.KindBook))
+	case facetNoEpisodes[dimension]:
 		// Mirror the aggregation, which leaves episodes out of the music
 		// dimensions entirely; without this the unknown bucket's list
 		// would return every episode the count never included.

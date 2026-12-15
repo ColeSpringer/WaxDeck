@@ -115,15 +115,15 @@ func (l *Migrate) runABSImport(ctx context.Context, t *wdb.ToolTask, uc *UserCtx
 			Title:      meta.Title,
 			DurationMS: int64(item.Media.Duration * 1000),
 		}
-		it, copies, err := l.resolveMigrationRef(ctx, ref)
+		m, err := l.resolveMigrationRef(ctx, uc, ref)
 		if err != nil {
 			return sum, classify(err)
 		}
+		sum.noteResolve(author, meta.Title, m)
+		it := m.item
 		if it == nil {
-			sum.noteUnmatched(author, meta.Title)
 			continue
 		}
-		sum.noteMatch(author, meta.Title, copies)
 		if !p.Progress {
 			continue
 		}

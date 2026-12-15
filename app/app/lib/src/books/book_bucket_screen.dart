@@ -16,7 +16,7 @@ import '../shell/semantics_ids.dart';
 import 'book_dimension.dart';
 import 'books_screen.dart';
 
-/// One author's books, or one genre's, as covers.
+/// One author's books, one narrator's, or one genre's, as covers.
 ///
 /// Drilled under the books' media type, the scope the index counted the
 /// bucket over, so the count on the row that opened it and the shelf
@@ -31,12 +31,12 @@ class BookBucketScreen extends ConsumerStatefulWidget {
 
   final BookDimension dimension;
 
-  /// The handle from the location: an author's `ar-` pid, a genre key,
-  /// or [musicUnknownSegment].
+  /// The handle from the location: an author's or a narrator's `ar-`
+  /// pid, a genre key, or [musicUnknownSegment].
   final String segment;
 
   /// The bucket's name, when the caller had one. A cold link has none,
-  /// and an author's card, once read, names the page over it.
+  /// and a person's card, once read, names the page over it.
   final String? label;
 
   @override
@@ -46,18 +46,17 @@ class BookBucketScreen extends ConsumerStatefulWidget {
 class _BookBucketScreenState extends ConsumerState<BookBucketScreen>
     with PagedScroll {
   MusicListing get _listing => (
-    dimension: widget.dimension.dimension,
+    dimension: widget.dimension,
     segment: widget.segment,
     domain: BrowseDomain.books,
   );
 
   bool get _unknown => widget.segment == musicUnknownSegment;
 
-  /// An author bucket's pid, which names the person and their artwork.
-  String? get _authorPid =>
-      widget.dimension == BookDimension.authors && !_unknown
-      ? widget.segment
-      : null;
+  /// An author's or a narrator's pid, which names the person and their
+  /// artwork.
+  String? get _personPid =>
+      widget.dimension.isEntity && !_unknown ? widget.segment : null;
 
   @override
   double get pageAhead => 600;
@@ -69,13 +68,14 @@ class _BookBucketScreenState extends ConsumerState<BookBucketScreen>
     if (_unknown) {
       return switch (widget.dimension) {
         BookDimension.authors => l10n.bookAuthorUnknown,
+        BookDimension.narrators => l10n.bookNarratorUnknown,
         BookDimension.genres => l10n.bookGenreUnknown,
       };
     }
-    final pid = _authorPid;
-    // Never from a book: its artist line is a credit, not the author.
+    final pid = _personPid;
+    // Never from a book: its artist line is a credit, not the person.
     // A genre key is a catalog id, which names nothing to a reader. The
-    // author's card, which a rename reaches; the caller's label until it
+    // person's card, which a rename reaches; the caller's label until it
     // answers.
     final card = pid == null
         ? null
@@ -98,10 +98,10 @@ class _BookBucketScreenState extends ConsumerState<BookBucketScreen>
     );
     final title = _title(l10n);
     final loadError = l10n.bookBucketLoadError(widget.dimension.name);
-    final pid = _authorPid;
+    final pid = _personPid;
     final store = ref.watch(artworkStoreProvider);
-    // The listing answers an empty page for any key, so an empty author
-    // page waits on the author's card to say whether they are there.
+    // The listing answers an empty page for any key, so an empty person's
+    // page waits on their card to say whether they are there.
     final unproven =
         pid != null && state.hasValue && !state.hasError && books.isEmpty
         ? unprovenEntityFace(
@@ -118,6 +118,9 @@ class _BookBucketScreenState extends ConsumerState<BookBucketScreen>
       controller: pagedScroll,
       semanticsId: switch (widget.dimension) {
         BookDimension.authors => SemanticsIds.bookAuthorScreen(widget.segment),
+        BookDimension.narrators => SemanticsIds.bookNarratorScreen(
+          widget.segment,
+        ),
         BookDimension.genres => SemanticsIds.bookGenreScreen(widget.segment),
       },
       onBack: () =>
@@ -155,7 +158,7 @@ class _BookBucketScreenState extends ConsumerState<BookBucketScreen>
                     shape: pid == null
                         ? ArtworkShape.portrait
                         : ArtworkShape.circle,
-                    // The author's own portrait; a genre borrows its first
+                    // The person's own portrait; a genre borrows its first
                     // cover, as a series does.
                     artwork: store.source(
                       pid == null

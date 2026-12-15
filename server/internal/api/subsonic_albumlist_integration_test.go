@@ -308,8 +308,8 @@ func TestSubsonicMarksOnEveryShape(t *testing.T) {
 	}
 }
 
-// AlbumID3's created is required; it is when the album's first file
-// arrived, on every shape an album renders as.
+// AlbumID3's created is required; it is when the album's first track
+// entered the library, on every shape an album renders as.
 func TestSubsonicAlbumCreated(t *testing.T) {
 	t.Parallel()
 	h, secret := albumListHarness(t)
@@ -319,15 +319,20 @@ func TestSubsonicAlbumCreated(t *testing.T) {
 			t.Errorf("getAlbumList2 %s created = %v, want an RFC 3339 time from today", name, a["created"])
 		}
 	}
-	id, _ := albums["Mid Record"]["id"].(string)
+	id, _ := albums["Old Record"]["id"].(string)
 	env := mustOK(t, h, secret, "test", "getAlbum", "&id="+url.QueryEscape(id))
-	if a := jmap(env["album"]); !recentStamp(a["created"]) {
-		t.Errorf("getAlbum = %v, want created today", a)
-	}
+	first := ""
 	for _, s := range jlist(jmap(env["album"])["song"]) {
-		if m := jmap(s); !recentStamp(m["created"]) || m["size"] == nil || m["bitRate"] == nil {
+		m := jmap(s)
+		if !recentStamp(m["created"]) || m["size"] == nil || m["bitRate"] == nil {
 			t.Errorf("song %v, want created today, size and bitRate", m)
 		}
+		if c, _ := m["created"].(string); first == "" || c < first {
+			first = c
+		}
+	}
+	if a := jmap(env["album"]); a["created"] != first {
+		t.Errorf("getAlbum = %v, want created at its first track's %s", a, first)
 	}
 	env = mustOK(t, h, secret, "test", "getArtist", "&id="+url.QueryEscape(fmt.Sprint(albums["Mid Record"]["artistId"])))
 	for _, a := range jlist(jmap(env["artist"])["album"]) {

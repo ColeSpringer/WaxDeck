@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck/src/auth/auth_controller.dart';
+import 'package:waxdeck/src/books/book_dimension.dart';
 import 'package:waxdeck/src/books/book_screen.dart';
 import 'package:waxdeck/src/books/books_screen.dart';
 import 'package:waxdeck/src/books/series_controller.dart';
@@ -187,7 +188,7 @@ void main() {
       domain: BrowseDomain.music,
     );
     const index = (
-      dimension: MusicDimension.artists,
+      dimension: BookDimension.authors,
       sort: FacetSort.label,
       domain: BrowseDomain.books,
     );
@@ -213,18 +214,19 @@ void main() {
     });
 
     // An item that changed kind left one scope's buckets for the other's,
-    // and the books hub it lands on counts its two tiles; nothing else.
+    // and the books hub it lands on counts its three tiles; nothing else.
     expect(
       repo.facetReads.sublist(before),
       unorderedEquals(<Object>[
         (dimension: 'artist', sort: null, facet: 'kind', facetKey: 'track'),
         (
-          dimension: 'artist',
+          dimension: 'author',
           sort: FacetSort.label,
           facet: 'kind',
           facetKey: 'book',
         ),
-        (dimension: 'artist', sort: null, facet: 'kind', facetKey: 'book'),
+        (dimension: 'author', sort: null, facet: 'kind', facetKey: 'book'),
+        (dimension: 'narrator', sort: null, facet: 'kind', facetKey: 'book'),
         (dimension: 'genre', sort: null, facet: 'kind', facetKey: 'book'),
       ]),
     );

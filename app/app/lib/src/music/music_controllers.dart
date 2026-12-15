@@ -11,13 +11,43 @@ import '../queue/queue_state.dart';
 import '../settings/prefs_controller.dart';
 import '../sync/refresh_in_place.dart';
 
+/// A dimension an index screen enumerates: the music hub's or the books
+/// hub's, each under its own wire name, so neither hub's loops meet the
+/// other's dimensions.
+abstract interface class IndexDimension implements Enum {
+  /// The path segment under the hub.
+  String get segment;
+
+  /// The `dimension` the server enumerates and the `facet` a listing
+  /// filters by.
+  String get wireName;
+
+  WaxGlyph get glyph;
+
+  /// The API type prefix a bucket's `entityPid` carries, for the
+  /// dimensions whose buckets are catalog entities.
+  String? get entityPrefix;
+
+  ArtworkShape get shape;
+
+  bool get isEntity;
+
+  bool get hasArtwork;
+
+  /// The music dimension whose stored order and built-in default this
+  /// index opens in.
+  MusicDimension get sortsLike;
+
+  String titleOf(AppLocalizations l10n);
+}
+
 /// A dimension the music hub offers an index of.
 ///
 /// The server enumerates more of them (`album-artist`, `kind`, custom
 /// tags) and the endpoint still serves every one; these are the four the
 /// route map names, which is what a hub can offer without becoming a
 /// list of lists.
-enum MusicDimension {
+enum MusicDimension implements IndexDimension {
   artists(
     segment: 'artists',
     wireName: 'artist',
@@ -49,31 +79,41 @@ enum MusicDimension {
   });
 
   /// The path segment under `/music`. Plural, because it names a list.
+  @override
   final String segment;
 
   /// The `dimension` the server enumerates and the `facet` a listing
   /// filters by. The two are the same string by contract.
+  @override
   final String wireName;
 
+  @override
   final WaxGlyph glyph;
 
   /// What this dimension is called, as a heading. Selected on `name`
   /// rather than `wireName`, which is not an identifier.
+  @override
   String titleOf(AppLocalizations l10n) => l10n.musicDimensionTitle(name);
+
+  @override
+  MusicDimension get sortsLike => this;
 
   /// The API type prefix a bucket's `entityPid` carries, for the
   /// dimensions whose buckets are catalog entities. The contract spells
   /// out that the pid is the bucket key with this in front, which is what
   /// lets one location carry both: the URL names the entity, the drill
   /// sends the key.
+  @override
   final String? entityPrefix;
 
   /// How this dimension's buckets are drawn. Artists are discs, which is
   /// the shape signal the design language uses for a person.
+  @override
   final ArtworkShape shape;
 
   /// Whether a bucket of this dimension is a catalog entity, and so
   /// travels in a location as its pid rather than its key.
+  @override
   bool get isEntity => entityPrefix != null;
 
   /// The dimensions whose buckets have artwork worth fetching.
@@ -87,6 +127,7 @@ enum MusicDimension {
   /// do carry one, but the item art endpoint's pid resolver has no
   /// `rg-` arm, so asking would 404 on every row; if that arm ever
   /// lands, this is where release groups join.
+  @override
   bool get hasArtwork =>
       this == MusicDimension.albums || this == MusicDimension.artists;
 }
@@ -105,7 +146,7 @@ const musicUnknownSegment = 'unknown';
 /// Entity dimensions put the prefixed pid in the URL, because that is
 /// what the entity endpoints take and what the detail screens will be
 /// addressed by; everything else carries the key as it stands.
-String musicBucketSegment(MusicDimension dimension, FacetBucket bucket) {
+String musicBucketSegment(IndexDimension dimension, FacetBucket bucket) {
   if (bucket.unknown || bucket.key.isEmpty) return musicUnknownSegment;
   final entityPid = bucket.entityPid;
   return dimension.isEntity && entityPid != null && entityPid.isNotEmpty
@@ -114,7 +155,7 @@ String musicBucketSegment(MusicDimension dimension, FacetBucket bucket) {
 }
 
 /// The reverse: the `facetKey` a location's segment drills with.
-String musicFacetKey(MusicDimension dimension, String segment) {
+String musicFacetKey(IndexDimension dimension, String segment) {
   if (segment == musicUnknownSegment) return '';
   final prefix = dimension.entityPrefix;
   return prefix != null && segment.startsWith(prefix)
@@ -148,7 +189,7 @@ enum BrowseDomain {
 
 /// Which index a caller is looking at, and in which order.
 typedef MusicIndexKey = ({
-  MusicDimension dimension,
+  IndexDimension dimension,
   FacetSort sort,
   BrowseDomain domain,
 });
@@ -333,7 +374,7 @@ String browseSortLabel(AppLocalizations l10n, FacetSort sort) => switch (sort) {
 };
 
 /// Which index: a dimension over a domain.
-typedef MusicIndexId = ({MusicDimension dimension, BrowseDomain domain});
+typedef MusicIndexId = ({IndexDimension dimension, BrowseDomain domain});
 
 /// Which order an index is showing. Per index, because the choice is
 /// about the list in front of you: sorting Books > Authors leaves Music >
@@ -343,7 +384,7 @@ class MusicIndexSort extends Notifier<FacetSort> {
 
   final MusicIndexId key;
 
-  MusicDimension get dimension => key.dimension;
+  MusicDimension get dimension => key.dimension.sortsLike;
 
   /// Outranks the stored default. Dropped when that value itself
   /// changes: the provider outlives its screen, so a toolbar tap would
@@ -383,7 +424,7 @@ final musicIndexSortProvider =
 /// One drilled listing: a dimension bucket, or the whole tracks index
 /// when [dimension] is null.
 typedef MusicListing = ({
-  MusicDimension? dimension,
+  IndexDimension? dimension,
   String segment,
   BrowseDomain domain,
 });

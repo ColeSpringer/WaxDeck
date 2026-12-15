@@ -377,6 +377,7 @@ void main() {
         WaxNavTarget.genres: (MusicDimension.genres, null),
         WaxNavTarget.years: (MusicDimension.years, null),
         WaxNavTarget.authors: (null, BookDimension.authors),
+        WaxNavTarget.narrators: (null, BookDimension.narrators),
         WaxNavTarget.bookGenres: (null, BookDimension.genres),
       },
     );
@@ -396,6 +397,7 @@ void main() {
     final container = await _pumpShell(tester, size: const Size(1000, 1400));
     expect(WaxNavTarget.books.indexes, <WaxNavTarget>[
       WaxNavTarget.authors,
+      WaxNavTarget.narrators,
       WaxNavTarget.bookGenres,
       WaxNavTarget.series,
     ]);
@@ -416,7 +418,7 @@ void main() {
     );
     final books = tester.getTopLeft(row('Books')).dy;
     final radio = tester.getTopLeft(row('Radio')).dy;
-    for (final label in <String>['Authors', 'Series']) {
+    for (final label in <String>['Authors', 'Narrators', 'Series']) {
       final at = tester.getTopLeft(row(label)).dy;
       expect(at, greaterThan(books), reason: '$label sits under Books');
       expect(at, lessThan(radio), reason: '$label sits under Books');
@@ -431,6 +433,16 @@ void main() {
           .uri
           .path,
       WaxRoute.bookIndex(BookDimension.authors),
+    );
+    await _tapNav(tester, WaxNavTarget.narrators.name);
+    expect(
+      container
+          .read(routerProvider)
+          .routerDelegate
+          .currentConfiguration
+          .uri
+          .path,
+      WaxRoute.bookIndex(BookDimension.narrators),
     );
     await _tapNav(tester, WaxNavTarget.bookGenres.name);
     expect(
@@ -1898,6 +1910,13 @@ void main() {
           targets,
         ),
         WaxNavTarget.authors,
+      );
+      expect(
+        activeNavTarget(
+          WaxRoute.bookBucket(BookDimension.narrators, 'ar-1'),
+          targets,
+        ),
+        WaxNavTarget.narrators,
       );
       expect(
         activeNavTarget(WaxRoute.bookSeries('sr-1'), targets),

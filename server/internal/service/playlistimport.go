@@ -6,16 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"math"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/colespringer/waxbin"
 	"github.com/colespringer/waxbin/model"
-	"github.com/colespringer/waxbin/query"
 )
 
 // Streaming-service playlist import and portable-ref export. Matching
@@ -45,12 +42,14 @@ type PortableRefDTO struct {
 	DurationMs        int64
 }
 
-// PlaylistImportInput is one import request.
+// PlaylistImportInput is one import request. Description is the one a
+// portable export carries, which only that source takes.
 type PlaylistImportInput struct {
-	Source  string
-	Name    string
-	Payload string
-	Refs    []PortableRefDTO
+	Source      string
+	Name        string
+	Description string
+	Payload     string
+	Refs        []PortableRefDTO
 }
 
 // ImportMiss is one unmatched entry of the report.
@@ -144,67 +143,58 @@ func parsePlaylistExport(src, payload string, portableRefs []PortableRefDTO) ([]
 }
 
 // resolvePlaylistImportRefs runs the resolve ladder plus its two
-// upgrade passes over parsed refs, one resolution per ref in order, each
-// pass keeping only matches the filter's caller may hold, and answers
-// the views the passes read beside them.
+// upgrade passes over parsed refs, one resolution per ref in order,
+// every pass matching only what the filter's caller may hold, and
+// answers the matched views beside them.
 func (l *Playlists) resolvePlaylistImportRefs(ctx context.Context, f memberFilter, refs []PortableRefDTO) ([]model.RefResolution, map[model.PID]*model.ItemView, error) {
+	scope := l.acceptFor(ctx, f)
 	modelRefs := make([]model.PortableRef, len(refs))
 	for i, r := range refs {
 		modelRefs[i] = toModelRef(r)
 	}
-	res, views, err := l.resolveReachable(ctx, f, modelRefs)
+	res, err := l.resolveTakingTies(ctx, modelRefs, scope.accept)
 	if err != nil {
 		return nil, nil, err
 	}
 	// The local trim retry runs before the network-paced ISRC upgrade
 	// so the bounded lookup budget goes to entries nothing local fixes.
-	if err := l.retryMissesWithTrimmedArtist(ctx, f, refs, modelRefs, res, views); err != nil {
+	if err := l.retryMissesWithTrimmedArtist(ctx, scope, refs, modelRefs, res); err != nil {
 		return nil, nil, err
 	}
-	l.upgradeMissesByISRC(ctx, f, refs, modelRefs, res, views)
-	return res, views, nil
-}
-
-// resolveReachable resolves refs against the whole catalog, as the
-// resolver always does, then turns every match the filter's caller may
-// not hold into a miss. A hidden match reads exactly like no match, and
-// filtering inside each pass lets the retries look past it. An import
-// takes a tie between copies of one recording: any of them serves.
-func (l *Playlists) resolveReachable(ctx context.Context, f memberFilter, refs []model.PortableRef) ([]model.RefResolution, map[model.PID]*model.ItemView, error) {
-	return l.resolveVisible(ctx, f, refs, true)
+	l.upgradeMissesByISRC(ctx, scope, refs, modelRefs, res)
+	return res, scope.matched(res), nil
 }
 
 // resolveTakingTies is resolveTakingTie over refs: one walk of them all
 // taking ties, then a plain walk of those whose tie stood above the last
-// rung, where a unique match is the answer. It answers the tie-taking walk
-// beside it, since a match the caller may not hold falls back on its tie.
-func (l *Playlists) resolveTakingTies(ctx context.Context, refs []model.PortableRef) (res, tied []model.RefResolution, err error) {
-	tied, err = l.resolveRefs(ctx, refs, waxbin.ResolveOptions{AcceptSameRecording: true})
+// rung, where a unique match is the answer. An import takes a tie
+// between copies of one recording: any of them serves.
+func (l *Playlists) resolveTakingTies(ctx context.Context, refs []model.PortableRef, accept model.ItemFilter) ([]model.RefResolution, error) {
+	res, err := l.resolveRefs(ctx, refs, waxbin.ResolveOptions{AcceptSameRecording: true, Accept: accept})
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	res = slices.Clone(tied)
 	var at []int
 	var again []model.PortableRef
-	for i, r := range tied {
+	for i, r := range res {
 		if tieAboveLastRung(r.Rung, r.Candidates) {
 			at = append(at, i)
 			again = append(again, refs[i])
 		}
 	}
 	if len(again) == 0 {
-		return res, tied, nil
+		return res, nil
 	}
-	plain, err := l.resolveRefs(ctx, again, waxbin.ResolveOptions{})
+	plain, err := l.resolveRefs(ctx, again, waxbin.ResolveOptions{Accept: accept})
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	for j, i := range at {
 		if plain[j].Rung != model.MatchNone {
 			res[i] = plain[j]
 		}
 	}
-	return res, tied, nil
+	return res, nil
 }
 
 // resolveRefs walks the catalog's resolve ladder for each of refs, in
@@ -213,74 +203,59 @@ func (l *Playlists) resolveRefs(ctx context.Context, refs []model.PortableRef, o
 	if l.refResolveHook != nil {
 		l.refResolveHook(opts, len(refs))
 	}
-	return l.lib.ResolvePlaylistRefsWith(ctx, refs, opts)
+	res, err := l.lib.ResolvePlaylistRefsWith(ctx, refs, opts)
+	if err != nil {
+		return nil, classify(err)
+	}
+	return res, nil
 }
 
-// resolveVisible is the resolve both directions share: the catalog's
-// ladder, then every match the filter's caller may not hold made a miss,
-// answering the matched views beside the resolutions.
-func (l *Playlists) resolveVisible(ctx context.Context, f memberFilter, refs []model.PortableRef, takeTies bool) ([]model.RefResolution, map[model.PID]*model.ItemView, error) {
-	var res, tied []model.RefResolution
-	var err error
-	if takeTies {
-		res, tied, err = l.resolveTakingTies(ctx, refs)
-	} else {
-		res, err = l.resolveRefs(ctx, refs, waxbin.ResolveOptions{})
-	}
-	if err != nil {
-		return nil, nil, classify(err)
-	}
-	views, hidden, err := l.dropHidden(ctx, f, res)
-	if err != nil || !takeTies || len(hidden) == 0 {
-		return res, views, err
-	}
-	// A match the caller may not hold can stand in front of a copy of the
-	// same recording they may: those take the tie instead, kept only where
-	// its pick is one the caller may hold.
-	picks := make([]model.RefResolution, len(hidden))
-	for j, i := range hidden {
-		picks[j] = tied[i]
-	}
-	pickViews, _, err := l.dropHidden(ctx, f, picks)
-	if err != nil {
-		return nil, nil, err
-	}
-	for j, i := range hidden {
-		if picks[j].Rung != model.MatchNone {
-			res[i] = picks[j]
+// refScope is one resolution's Accept: the items one caller may hold,
+// each judged once however often the ladder offers it (a retry or a
+// re-walk offers the same items again), so a tag-ruled caller pays one
+// tag read per candidate.
+type refScope struct {
+	admits func(*model.ItemView) bool
+	// seen holds each judged item, nil where it was refused.
+	seen map[model.PID]*model.ItemView
+	// refused is set once any candidate was refused.
+	refused bool
+}
+
+func newRefScope(admits func(*model.ItemView) bool) *refScope {
+	return &refScope{admits: admits, seen: map[model.PID]*model.ItemView{}}
+}
+
+// acceptFor scopes a resolution to what the filter's caller is offered,
+// as the member listing offers it.
+func (l *Playlists) acceptFor(ctx context.Context, f memberFilter) *refScope {
+	return newRefScope(func(v *model.ItemView) bool { return l.memberVisible(ctx, f, v) })
+}
+
+func (s *refScope) accept(v *model.ItemView) bool {
+	held, judged := s.seen[v.PID]
+	if !judged {
+		if s.admits(v) {
+			held = v
 		}
+		s.seen[v.PID] = held
 	}
-	maps.Copy(views, pickViews)
-	return res, views, nil
+	if held == nil {
+		s.refused = true
+	}
+	return held != nil
 }
 
-// dropHidden turns every match the filter's caller may not hold into a
-// miss, answering the matched views and where the hidden matches were.
-func (l *Playlists) dropHidden(ctx context.Context, f memberFilter, res []model.RefResolution) (map[model.PID]*model.ItemView, []int, error) {
-	var pids []model.PID
+// matched answers the views of the items res matched, each one the
+// scope admitted.
+func (s *refScope) matched(res []model.RefResolution) map[model.PID]*model.ItemView {
+	views := make(map[model.PID]*model.ItemView, len(res))
 	for _, r := range res {
-		if r.Rung != model.MatchNone {
-			pids = append(pids, r.PID)
+		if v := s.seen[r.PID]; r.Rung != model.MatchNone && v != nil {
+			views[r.PID] = v
 		}
 	}
-	views, err := l.itemViewsByPID(ctx, pids)
-	if err != nil {
-		return nil, nil, err
-	}
-	if f, err = l.withTagVerdicts(ctx, f, slices.Collect(maps.Values(views))); err != nil {
-		return nil, nil, err
-	}
-	var hidden []int
-	for i, r := range res {
-		if r.Rung == model.MatchNone {
-			continue
-		}
-		if v := views[r.PID]; v == nil || !l.memberVisible(ctx, f, v) {
-			res[i] = model.RefResolution{Ref: r.Ref, Rung: model.MatchNone}
-			hidden = append(hidden, i)
-		}
-	}
-	return views, hidden, nil
+	return views
 }
 
 // ImportStreamingPlaylist parses an export, resolves it against the
@@ -298,6 +273,13 @@ func (l *Playlists) ImportStreamingPlaylist(ctx context.Context, uc *UserCtx, in
 		name = "Imported playlist"
 	}
 	if err := checkPlaylistName(name); err != nil {
+		return PlaylistImportOutcome{}, err
+	}
+	if in.Description != "" && in.Source != "portable" {
+		return PlaylistImportOutcome{}, errInvalid("only the portable source takes a description")
+	}
+	desc, err := checkPlaylistDescription(in.Description)
+	if err != nil {
 		return PlaylistImportOutcome{}, err
 	}
 	// The new list is static, so a trashed match is a miss too.
@@ -332,7 +314,7 @@ func (l *Playlists) ImportStreamingPlaylist(ctx context.Context, uc *UserCtx, in
 	if out.Resolved == 0 {
 		return out, nil
 	}
-	pid, err := l.createStaticWith(ctx, name, model.PID(uc.CatalogPID), model.VisibilityPrivate, members)
+	pid, err := l.createStaticWith(ctx, name, desc, model.PID(uc.CatalogPID), model.VisibilityPrivate, members)
 	if err != nil {
 		return PlaylistImportOutcome{}, err
 	}
@@ -348,7 +330,7 @@ func (l *Playlists) ImportStreamingPlaylist(ctx context.Context, uc *UserCtx, in
 // primary. The trim runs only on misses so comma-carrying band names
 // ("Earth, Wind & Fire", "Tyler, the Creator") keep their exact
 // first-pass match. Purely local, so every miss gets the retry.
-func (l *Playlists) retryMissesWithTrimmedArtist(ctx context.Context, f memberFilter, refs []PortableRefDTO, modelRefs []model.PortableRef, res []model.RefResolution, views map[model.PID]*model.ItemView) error {
+func (l *Playlists) retryMissesWithTrimmedArtist(ctx context.Context, scope *refScope, refs []PortableRefDTO, modelRefs []model.PortableRef, res []model.RefResolution) error {
 	var retryIdx []int
 	var retryRefs []model.PortableRef
 	for i := range res {
@@ -367,13 +349,13 @@ func (l *Playlists) retryMissesWithTrimmedArtist(ctx context.Context, f memberFi
 	if len(retryRefs) == 0 {
 		return nil
 	}
-	again, seen, err := l.resolveReachable(ctx, f, retryRefs)
+	again, err := l.resolveTakingTies(ctx, retryRefs, scope.accept)
 	if err != nil {
 		return err
 	}
 	for j, r := range again {
 		if r.Rung != model.MatchNone {
-			res[retryIdx[j]], views[r.PID] = r, seen[r.PID]
+			res[retryIdx[j]] = r
 		}
 	}
 	return nil
@@ -383,7 +365,7 @@ func (l *Playlists) retryMissesWithTrimmedArtist(ctx context.Context, f memberFi
 // an ISRC: the identifier upgrades to a recording MBID through
 // MusicBrainz and the ladder runs again on the strong rung. Bounded
 // and best-effort; without internet the import stands as resolved.
-func (l *Playlists) upgradeMissesByISRC(ctx context.Context, f memberFilter, refs []PortableRefDTO, modelRefs []model.PortableRef, res []model.RefResolution, views map[model.PID]*model.ItemView) {
+func (l *Playlists) upgradeMissesByISRC(ctx context.Context, scope *refScope, refs []PortableRefDTO, modelRefs []model.PortableRef, res []model.RefResolution) {
 	if l.isrcResolver == nil {
 		return
 	}
@@ -405,23 +387,36 @@ func (l *Playlists) upgradeMissesByISRC(ctx context.Context, f memberFilter, ref
 		}
 		upgraded := modelRefs[i]
 		upgraded.MBID = mbid
-		again, seen, err := l.resolveReachable(ctx, f, []model.PortableRef{upgraded})
+		again, err := l.resolveTakingTies(ctx, []model.PortableRef{upgraded}, scope.accept)
 		if err == nil && len(again) == 1 && again[0].Rung != model.MatchNone {
-			res[i], views[again[0].PID] = again[0], seen[again[0].PID]
+			res[i] = again[0]
 		}
 	}
 }
 
+// PortableHead is what a portable export says of the playlist itself.
+type PortableHead struct {
+	Name        string
+	Description string
+}
+
 // ExportPlaylistPortable exports the members of a playlist this caller
 // can see as portable refs.
-func (l *Playlists) ExportPlaylistPortable(ctx context.Context, uc *UserCtx, apiPlaylistPID string) (string, []PortableRefDTO, error) {
+func (l *Playlists) ExportPlaylistPortable(ctx context.Context, uc *UserCtx, apiPlaylistPID string) (PortableHead, []PortableRefDTO, error) {
 	pl, err := l.resolvePlaylist(ctx, uc, apiPlaylistPID)
 	if err != nil {
-		return "", nil, err
+		return PortableHead{}, nil, err
 	}
-	refs, err := l.reachableRefs(ctx, uc, pl)
+	pids, err := l.shownMembers(ctx, uc, pl)
 	if err != nil {
-		return "", nil, err
+		return PortableHead{}, nil, err
+	}
+	refs, missing, err := l.lib.PortableRefs(ctx, pids)
+	if err != nil {
+		return PortableHead{}, nil, classify(err)
+	}
+	if len(missing) > 0 {
+		l.log.Debug("portable export left out members deleted since its read", "playlist", pl.PID, "count", len(missing))
 	}
 	out := make([]PortableRefDTO, len(refs))
 	for i, r := range refs {
@@ -440,117 +435,28 @@ func (l *Playlists) ExportPlaylistPortable(ctx context.Context, uc *UserCtx, api
 			DurationMs:        r.DurationMS,
 		}
 	}
-	return pl.Name, out, nil
+	return PortableHead{Name: pl.Name, Description: pl.Description}, out, nil
 }
 
-// reachableRefs is the playlist's refs narrowed to the members this
-// caller can see. The catalog exports a whole playlist, in order and
-// without pids, so the members are read beside it and paired by
-// position. Pairing is only sound over a list that held still: two
-// members alike in kind, title and length pair either way round, so a
-// reorder between the reads would hand a visible slot a hidden member's
-// ref. The members are read on both sides of the export and the list's
-// edit stamp around all three (an edit and its undo still move the
-// stamp); a list that moved is read again once, then refused.
-func (l *Playlists) reachableRefs(ctx context.Context, uc *UserCtx, pl *model.Playlist) ([]model.PortableRef, error) {
-	f := l.newMemberFilter(uc, pl)
-	if drawsAfresh(pl) {
-		return l.drawnRefs(ctx, f, pl)
-	}
-	for range 2 {
-		before, err := l.lib.Playlists().Get(ctx, pl.PID)
-		if err != nil {
-			return nil, classify(err)
-		}
-		members, err := l.lib.Playlists().Items(ctx, pl.PID, pl.OwnerPID)
-		if err != nil {
-			return nil, classify(err)
-		}
-		refs, err := l.lib.ExportPlaylistRefs(ctx, pl.PID, pl.OwnerPID)
-		if err != nil {
-			return nil, classify(err)
-		}
-		again, err := l.lib.Playlists().Items(ctx, pl.PID, pl.OwnerPID)
-		if err != nil {
-			return nil, classify(err)
-		}
-		after, err := l.lib.Playlists().Get(ctx, pl.PID)
-		if err != nil {
-			return nil, classify(err)
-		}
-		if before.UpdatedAt != after.UpdatedAt || !sameMembers(members, again) {
-			continue
-		}
-		vf, err := l.withTagVerdicts(ctx, f, members)
-		if err != nil {
-			return nil, err
-		}
-		if out, ok := l.pairRefs(ctx, vf, members, refs); ok {
-			return out, nil
-		}
-	}
-	return nil, &Error{Kind: KindConflict, Msg: "the playlist changed while it was exported; retry"}
-}
-
-// sameMembers reports whether two member reads hold the same items in
-// the same order.
-func sameMembers(a, b []*model.ItemView) bool {
-	return slices.EqualFunc(a, b, func(x, y *model.ItemView) bool { return x.PID == y.PID })
-}
-
-// pairRefs keeps the refs of the visible members, reporting false when
-// the two lists do not line up.
-func (l *Playlists) pairRefs(ctx context.Context, f memberFilter, members []*model.ItemView, refs []model.PortableRef) ([]model.PortableRef, bool) {
-	if len(members) != len(refs) {
-		return nil, false
-	}
-	out := make([]model.PortableRef, 0, len(refs))
-	for i, it := range members {
-		r := refs[i]
-		if !refNames(r, it) {
-			return nil, false
-		}
-		if l.memberVisible(ctx, f, it) {
-			out = append(out, r)
-		}
-	}
-	return out, true
-}
-
-// drawsAfresh reports a smart list that shuffles anew on every read: a
-// random limit with no pinned seed.
-func drawsAfresh(pl *model.Playlist) bool {
-	return pl.Kind != model.PlaylistStatic && pl.Rule != nil &&
-		pl.Rule.LimitMode == query.LimitRandom && pl.Rule.LimitSeed == 0
-}
-
-// drawnRefs exports a list that draws afresh on every read, which no
-// second read can pair with, so each ref is resolved back to the item it
-// names instead. A ref is kept only when it resolves to one item of its
-// own kind, title and length that the caller can see. Unlike an import
-// it declines ties: a ref here must name the member it came from, not
-// any copy of the recording, which may be one the caller cannot see.
-func (l *Playlists) drawnRefs(ctx context.Context, f memberFilter, pl *model.Playlist) ([]model.PortableRef, error) {
-	refs, err := l.lib.ExportPlaylistRefs(ctx, pl.PID, pl.OwnerPID)
-	if err != nil {
-		return nil, classify(err)
-	}
-	res, views, err := l.resolveVisible(ctx, f, refs, false)
+// shownMembers answers the pids of a playlist's members this caller is
+// shown, in order, from one read of the members as the listing
+// evaluates them: both exports describe exactly what it draws.
+func (l *Playlists) shownMembers(ctx context.Context, uc *UserCtx, pl *model.Playlist) ([]model.PID, error) {
+	members, err := l.members(ctx, pl)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]model.PortableRef, 0, len(refs))
-	for i, r := range res {
-		if r.Rung != model.MatchNone && refNames(refs[i], views[r.PID]) {
-			out = append(out, refs[i])
+	f, err := l.withTagVerdicts(ctx, l.newMemberFilter(uc, pl), members)
+	if err != nil {
+		return nil, err
+	}
+	pids := make([]model.PID, 0, len(members))
+	for _, it := range members {
+		if l.memberVisible(ctx, f, it) {
+			pids = append(pids, it.PID)
 		}
 	}
-	return out, nil
-}
-
-// refNames reports whether a ref describes this item.
-func refNames(r model.PortableRef, it *model.ItemView) bool {
-	return r.Kind == it.Kind && r.Title == it.Title && r.DurationMS == it.DurationMS
+	return pids, nil
 }
 
 func toModelRef(r PortableRefDTO) model.PortableRef {

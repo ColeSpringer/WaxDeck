@@ -15,11 +15,11 @@ import (
 )
 
 // The album lists getAlbumList and getAlbumList2 share. The orderings
-// the grouped index knows - alphabetical, by year, by genre, random -
-// come from it; the per-user ones from the caller's own history, stars
-// and ratings. newest is the recently added list, which is what clients
-// label the row; the catalog's own "newest" is by release year, which is
-// byYear here.
+// the grouped index knows - alphabetical, by year, by genre, by arrival,
+// random - come from it; the per-user ones from the caller's own history,
+// stars and ratings. newest is by arrival, which is what clients label
+// "Recently added"; the catalog's own "newest" is by release year, which
+// is byYear here.
 
 // refusal is a request the protocol refuses with one of its codes.
 type refusal struct {
@@ -82,6 +82,8 @@ func indexOrder(idx *index, q listQuery) ([]*album, bool) {
 		return idx.albums, true
 	case "alphabeticalByArtist":
 		return idx.albumsByArtist(), true
+	case "newest":
+		return idx.albumsByNewest(), true
 	case "byYear":
 		// The range runs either way; a reversed one lists newest first.
 		// Year zero is unknown, kept only by a range that reaches it.
@@ -142,6 +144,22 @@ func (idx *index) albumsByArtist() []*album {
 	return idx.byArtist
 }
 
+// albumsByNewest is the index's albums by their latest track's arrival,
+// newest first, the album id on a tie, ordered once like albumsByArtist.
+func (idx *index) albumsByNewest() []*album {
+	idx.byNewestOnce.Do(func() {
+		idx.byNewest = append([]*album(nil), idx.albums...)
+		sort.Slice(idx.byNewest, func(i, j int) bool {
+			a, b := idx.byNewest[i], idx.byNewest[j]
+			if !a.latest.Equal(b.latest) {
+				return a.latest.After(b.latest)
+			}
+			return a.id < b.id
+		})
+	})
+	return idx.byNewest
+}
+
 // pageAlbums cuts one page out of an ordered list.
 func pageAlbums(albums []*album, offset, size int) []*album {
 	if offset >= len(albums) {
@@ -176,39 +194,28 @@ func (h *Handler) albumList(ctx context.Context, r *http.Request, uc *service.Us
 }
 
 // stateOrder answers the list types read from the caller's own state, and
-// the marks the starred list's read carries.
+// the marks the starred and rated lists' reads carry.
 func (h *Handler) stateOrder(ctx context.Context, uc *service.UserCtx, idx *index, q listQuery) ([]*album, map[string]service.EntityMark, error) {
 	want := q.offset + q.size
 	switch q.typ {
-	case "newest":
-		albums, err := idx.newestAlbums(ctx, h.listSource(uc, "recently-added", idx.folder), want)
-		return albums, nil, err
 	case "recent", "frequent":
 		albums, err := h.playedAlbums(ctx, uc, idx, q.typ, want)
 		return albums, nil, err
 	case "starred":
-		return h.starredAlbums(ctx, uc, idx)
+		return markedAlbums(ctx, uc, idx, h.svc.Reads.StarredAlbumMarks)
 	case "highest":
-		var pids []string
-		for _, al := range idx.albums {
-			if al.pid != "" {
-				pids = append(pids, al.pid)
-			}
-		}
-		ratings, err := h.svc.Reads.EntityRatings(ctx, uc, pids)
-		if err != nil {
-			return nil, nil, err
-		}
-		return highestAlbums(idx.albums, ratings), nil, nil
+		return markedAlbums(ctx, uc, idx, h.svc.Reads.RatedAlbumMarks)
 	}
 	return nil, nil, nil
 }
 
-// starredAlbums lists the caller's starred albums the index holds, in the
-// order they were starred, with their marks: the list's one star read,
-// which the annotate pass takes rather than reading again.
-func (h *Handler) starredAlbums(ctx context.Context, uc *service.UserCtx, idx *index) ([]*album, map[string]service.EntityMark, error) {
-	order, marks, err := h.svc.Reads.StarredAlbumMarks(ctx, uc)
+// markedAlbums lists the albums of one of the caller's lists (starred, in
+// the order they were starred; rated, best first) that the index holds,
+// with their marks: the list's one read, which the annotate pass takes
+// rather than reading again.
+func markedAlbums(ctx context.Context, uc *service.UserCtx, idx *index,
+	read func(context.Context, *service.UserCtx) ([]string, map[string]service.EntityMark, error)) ([]*album, map[string]service.EntityMark, error) {
+	order, marks, err := read(ctx, uc)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -366,7 +373,6 @@ type fold struct {
 	cursor   string
 	pages    int
 	done     bool
-	finished bool
 }
 
 // foldPageCap bounds the pages one fold reads, across every request that
@@ -429,40 +435,6 @@ func (f *fold) page(ctx context.Context, idx *index, src pageSource) error {
 	return nil
 }
 
-// finish follows what the fold has read with the index's albums it has
-// not met, in the index's order: the albums past the end of a list, or
-// past the pages a fold reads.
-func (f *fold) finish(idx *index) {
-	if f.finished {
-		return
-	}
-	f.finished = true
-	for _, al := range idx.albums {
-		if !f.seen[al] {
-			f.albums = append(f.albums, al)
-		}
-	}
-}
-
-// newestAlbums folds the recently added list as far as want albums, once
-// per index: it is the same list for every caller the index was built
-// for, their grants and rules being what keys it, so the pages of one
-// crawl, and the next client's, carry on from where the last one
-// stopped. Once the fold is done it names every album of the index, so a
-// crawl reaches the whole library. The slice is shared; callers read it
-// and never reorder it.
-func (idx *index) newestAlbums(ctx context.Context, src pageSource, want int) ([]*album, error) {
-	idx.newestMu.Lock()
-	defer idx.newestMu.Unlock()
-	if err := idx.newest.extend(ctx, idx, src, want); err != nil {
-		return nil, err
-	}
-	if idx.newest.done {
-		idx.newest.finish(idx)
-	}
-	return idx.newest.albums, nil
-}
-
 // frequentAlbums ranks the albums of the caller's played list by their
 // tracks' plays added up, so it reads the whole list (to foldPageCap):
 // a track on a later page still adds to an album already seen. The list
@@ -512,18 +484,5 @@ func rankByPlays(albums []*album, marks map[string]service.ItemMark) []*album {
 	for i, row := range rows {
 		out[i] = row.al
 	}
-	return out
-}
-
-// highestAlbums keeps the albums the caller rated, best first, in the
-// order given on a tie.
-func highestAlbums(albums []*album, ratings map[string]int) []*album {
-	var out []*album
-	for _, al := range albums {
-		if _, ok := ratings[al.pid]; ok && al.pid != "" {
-			out = append(out, al)
-		}
-	}
-	sort.SliceStable(out, func(i, j int) bool { return ratings[out[i].pid] > ratings[out[j].pid] })
 	return out
 }

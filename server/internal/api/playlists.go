@@ -43,8 +43,9 @@ func (s *Server) CreatePlaylist(ctx context.Context, req CreatePlaylistRequestOb
 	}
 	uc := userCtx(ctx)
 	create := service.PlaylistCreate{
-		Name: req.Body.Name,
-		Kind: req.Body.Kind,
+		Name:        req.Body.Name,
+		Description: deref(req.Body.Description),
+		Kind:        req.Body.Kind,
 	}
 	if req.Body.Visibility != nil {
 		create.Visibility = *req.Body.Visibility
@@ -78,8 +79,9 @@ func (s *Server) UpdatePlaylist(ctx context.Context, req UpdatePlaylistRequestOb
 	}
 	uc := userCtx(ctx)
 	upd := service.PlaylistUpdate{
-		Name:       req.Body.Name,
-		Visibility: req.Body.Visibility,
+		Name:        req.Body.Name,
+		Description: req.Body.Description,
+		Visibility:  req.Body.Visibility,
 	}
 	if req.Body.Rule != nil {
 		r := ruleFromWire(*req.Body.Rule)
@@ -387,6 +389,9 @@ func playlistJSON(pl service.Playlist) Playlist {
 		ItemCount:  pl.ItemCount,
 		CreatedAt:  pl.CreatedAt,
 		UpdatedAt:  pl.UpdatedAt,
+	}
+	if pl.Description != "" {
+		out.Description = new(pl.Description)
 	}
 	if pl.HasArt {
 		out.HasArt = new(true)

@@ -465,6 +465,48 @@ func TestSubsonicClientFeishinHomeRows(t *testing.T) {
 	}
 }
 
+// TestSubsonicClientsHighestRated replays the "Highest rated" album
+// lists: DSub rates an album with setRating and opens its folder-mode
+// tab, Symfonium syncs the ID3 list a page of 500 at a time. Both list the
+// rated albums best first, each with its rating, and a starred one its
+// star.
+func TestSubsonicClientsHighestRated(t *testing.T) {
+	t.Parallel()
+	h, secret := albumListHarness(t)
+	st := seedAlbumListState(t, h, secret)
+
+	mustOK(t, h, secret, "DSub", "setRating.view", "&id="+url.QueryEscape(st.id("Old Record"))+"&rating=3")
+	env := mustOK(t, h, secret, "DSub", "getAlbumList.view", "&type=highest&size=20&offset=0")
+	var titles []string
+	for _, a := range jlist(jmap(env["albumList"])["album"]) {
+		m := jmap(a)
+		titles = append(titles, fmt.Sprint(m["title"]))
+		if m["title"] == "Old Record" && (m["userRating"] != float64(3) || m["starred"] == nil) {
+			t.Errorf("DSub's Old Record = %v, want rating 3 and its star", m)
+		}
+	}
+	if strings.Join(titles, ", ") != "Mid Record, Old Record" {
+		t.Errorf("DSub highest = [%s], want [Mid Record, Old Record]", strings.Join(titles, ", "))
+	}
+
+	env = mustOK(t, h, secret, "Symfonium", "getAlbumList2", "&type=highest&size=500&offset=0")
+	var names []string
+	for _, a := range jlist(jmap(env["albumList2"])["album"]) {
+		m := jmap(a)
+		names = append(names, fmt.Sprint(m["name"]))
+		if m["name"] == "Mid Record" && m["userRating"] != float64(4) {
+			t.Errorf("Symfonium's Mid Record = %v, want rating 4", m)
+		}
+	}
+	if strings.Join(names, ", ") != "Mid Record, Old Record" {
+		t.Errorf("Symfonium highest = [%s], want [Mid Record, Old Record]", strings.Join(names, ", "))
+	}
+	env = mustOK(t, h, secret, "Symfonium", "getAlbumList2", "&type=highest&size=500&offset=500")
+	if n := len(jlist(jmap(env["albumList2"])["album"])); n != 0 {
+		t.Errorf("Symfonium's next page = %d albums, want none", n)
+	}
+}
+
 func TestSubsonicClientSymfonium(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
@@ -553,6 +595,16 @@ func TestSubsonicClientSymfonium(t *testing.T) {
 	env = mustOK(t, h, secret, c, "getArtist", "&id="+url.QueryEscape(artistID))
 	albumID, _ := jmap(jlist(jmap(env["artist"])["album"])[0])["id"].(string)
 	env = mustOK(t, h, secret, c, "getAlbum", "&id="+url.QueryEscape(albumID))
+	// The sync stores each song's size, bitrate and added date, and the
+	// album's added date for its "Recently added" sort.
+	if a := jmap(env["album"]); a["created"] == nil {
+		t.Errorf("getAlbum = %v, want created", a)
+	}
+	for _, s := range jlist(jmap(env["album"])["song"]) {
+		if m := jmap(s); m["created"] == nil || m["size"] == nil || m["bitRate"] == nil {
+			t.Errorf("song %v, want created, size and bitRate", m)
+		}
+	}
 	songID, _ := jmap(jlist(jmap(env["album"])["song"])[0])["id"].(string)
 	streamAndAssertBytes(t, h, "/rest/stream?apiKey="+secret+"&id="+songID)
 	mustOK(t, h, secret, c, "scrobble",
@@ -1067,5 +1119,89 @@ func TestSubsonicRandomSongFilters(t *testing.T) {
 	env = mustOK(t, h, secret, c, "getRandomSongs", "&size=10&fromYear=1900")
 	if n := len(jlist(jmap(env["randomSongs"])["song"])); n != 0 {
 		t.Fatalf("year-filtered random songs = %d, want 0 (fixtures are untagged)", n)
+	}
+}
+
+// Symfonium and Feishin sort their local copy of a library by sortName
+// when the server sends one: a song, its album and its artist carry the
+// spelling a file states, and an item whose file states none carries no
+// sortName at all.
+func TestSubsonicClientsReadSortNames(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	h := newHarness(t, service.Root{Name: "sorted", Path: dir})
+	if _, err := fixtures.Generate(dir,
+		fixtures.Spec{Name: "kanji1", Codec: fixtures.CodecFLAC, Duration: time.Second, Tags: map[string]string{
+			"TITLE": "夜", "TITLESORT": "Yoru", "ARTIST": "歌手", "ALBUMARTIST": "歌手", "ALBUMARTISTSORT": "Kashu",
+			"ALBUM": "音楽", "ALBUMSORT": "Ongaku", "TRACKNUMBER": "1"}},
+		fixtures.Spec{Name: "plain1", Codec: fixtures.CodecFLAC, Duration: 2 * time.Second, Tags: map[string]string{
+			"TITLE": "Plain Song", "ARTIST": "Plain Band", "ALBUM": "Plain Record", "TRACKNUMBER": "1"}},
+	); err != nil {
+		t.Fatal(err)
+	}
+	h.rescanAndWait(t)
+	secret := newSubsonicSecret(t, h)
+
+	artists := map[string]map[string]any{}
+	env := mustOK(t, h, secret, "Symfonium", "getArtists", "")
+	for _, sec := range jlist(jmap(env["artists"])["index"]) {
+		for _, a := range jlist(jmap(sec)["artist"]) {
+			artists[fmt.Sprint(jmap(a)["name"])] = jmap(a)
+		}
+	}
+	if artists["歌手"]["sortName"] != "Kashu" {
+		t.Errorf("getArtists 歌手 = %v, want sortName Kashu", artists["歌手"])
+	}
+	if artists["Plain Band"] == nil {
+		t.Fatalf("getArtists = %v, want Plain Band listed", artists)
+	}
+	if v, ok := artists["Plain Band"]["sortName"]; ok {
+		t.Errorf("getArtists Plain Band sortName = %v, want none sent", v)
+	}
+
+	env = mustOK(t, h, secret, "Feishin", "getAlbumList2", "&type=alphabeticalByName&size=50")
+	albums := map[string]map[string]any{}
+	for _, a := range jlist(jmap(env["albumList2"])["album"]) {
+		albums[fmt.Sprint(jmap(a)["name"])] = jmap(a)
+	}
+	if albums["音楽"]["sortName"] != "Ongaku" {
+		t.Errorf("getAlbumList2 音楽 = %v, want sortName Ongaku", albums["音楽"])
+	}
+	if v, ok := albums["Plain Record"]["sortName"]; ok {
+		t.Errorf("getAlbumList2 Plain Record sortName = %v, want none sent", v)
+	}
+
+	for name, want := range map[string]string{"音楽": "Yoru", "Plain Record": ""} {
+		env = mustOK(t, h, secret, "Symfonium", "getAlbum", "&id="+url.QueryEscape(fmt.Sprint(albums[name]["id"])))
+		songs := jlist(jmap(env["album"])["song"])
+		if len(songs) != 1 {
+			t.Fatalf("getAlbum %s songs = %v", name, songs)
+		}
+		got, sent := jmap(songs[0])["sortName"]
+		if want == "" && sent || want != "" && got != want {
+			t.Errorf("getAlbum %s song sortName = %v (sent %v), want %q", name, got, sent, want)
+		}
+	}
+	// DSub browses by folder: an artist's directory lists its albums.
+	env = mustOK(t, h, secret, "DSub", "getMusicDirectory.view", "&id="+url.QueryEscape(fmt.Sprint(artists["歌手"]["id"])))
+	dirs := jlist(jmap(env["directory"])["child"])
+	if len(dirs) != 1 || jmap(dirs[0])["title"] != "音楽" || jmap(dirs[0])["sortName"] != "Ongaku" {
+		t.Errorf("getMusicDirectory album entries = %v, want 音楽 with sortName Ongaku", dirs)
+	}
+	env = mustOK(t, h, secret, "DSub", "getMusicDirectory.view", "&id="+url.QueryEscape(fmt.Sprint(artists["Plain Band"]["id"])))
+	for _, d := range jlist(jmap(env["directory"])["child"]) {
+		if v, ok := jmap(d)["sortName"]; ok {
+			t.Errorf("getMusicDirectory %v sortName = %v, want none sent", jmap(d)["title"], v)
+		}
+	}
+	env = mustOK(t, h, secret, "Feishin", "search3", "&query="+url.QueryEscape("夜")+"&songCount=10")
+	found := jlist(jmap(env["searchResult3"])["song"])
+	if len(found) != 1 {
+		t.Fatalf("search3 songs = %v, want the one", found)
+	}
+	for _, s := range found {
+		if jmap(s)["sortName"] != "Yoru" {
+			t.Errorf("search3 song = %v, want sortName Yoru", s)
+		}
 	}
 }

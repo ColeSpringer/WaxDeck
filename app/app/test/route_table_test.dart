@@ -149,6 +149,7 @@ final _locations = <String, Type>{
   for (final dimension in BookDimension.values)
     WaxRoute.bookIndex(dimension): MusicIndexScreen,
   WaxRoute.bookBucket(BookDimension.authors, 'ar-1'): BookBucketScreen,
+  WaxRoute.bookBucket(BookDimension.narrators, 'ar-1'): BookBucketScreen,
   WaxRoute.bookBucket(BookDimension.genres, 'plain-key'): BookBucketScreen,
   WaxRoute.bookBucket(BookDimension.authors, musicUnknownSegment):
       BookBucketScreen,
@@ -270,6 +271,7 @@ final _stackedInShell = <String>{
   WaxRoute.bookSeries('sr-1'),
   for (final dimension in BookDimension.values) WaxRoute.bookIndex(dimension),
   WaxRoute.bookBucket(BookDimension.authors, 'ar-1'),
+  WaxRoute.bookBucket(BookDimension.narrators, 'ar-1'),
   WaxRoute.bookBucket(BookDimension.genres, 'plain-key'),
   WaxRoute.bookBucket(BookDimension.authors, musicUnknownSegment),
   WaxRoute.show('pc-1'),
@@ -629,7 +631,10 @@ void main() {
       sessionState: const SessionState(authenticated: true, user: _user),
     );
     // Buckets for every index, so an index in A-to-Z order shows its rail.
-    for (final dimension in MusicDimension.values) {
+    for (final dimension in <IndexDimension>[
+      ...MusicDimension.values,
+      ...BookDimension.values,
+    ]) {
       repository.facets[dimension.wireName] = [
         for (final name in ['Abba', 'Mogwai', 'Zebra'])
           FacetBucket(
@@ -662,6 +667,7 @@ void main() {
         WaxRoute.musicIndex(MusicDimension.artists),
         WaxRoute.musicIndex(MusicDimension.albums),
         WaxRoute.bookIndex(BookDimension.authors),
+        WaxRoute.bookIndex(BookDimension.narrators),
       ]),
     );
   });
@@ -856,7 +862,7 @@ void main() {
         find.byType(MusicIndexScreen),
       );
       expect(index.domain, BrowseDomain.books, reason: location);
-      expect(index.dimension, dimension.dimension, reason: location);
+      expect(index.dimension, dimension, reason: location);
 
       final bucket = WaxRoute.bookBucket(dimension, 'plain-key');
       router.go(bucket);
@@ -925,6 +931,9 @@ void main() {
       WaxRoute.book('bk-1'): WaxRoute.books,
       WaxRoute.bookBucket(BookDimension.authors, 'ar-1'): WaxRoute.bookIndex(
         BookDimension.authors,
+      ),
+      WaxRoute.bookBucket(BookDimension.narrators, 'ar-1'): WaxRoute.bookIndex(
+        BookDimension.narrators,
       ),
       WaxRoute.musicBucket(MusicDimension.albums, 'al-1'): WaxRoute.musicIndex(
         MusicDimension.albums,

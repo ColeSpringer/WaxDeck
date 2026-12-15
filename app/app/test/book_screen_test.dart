@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:waxdeck/src/books/book_bucket_screen.dart';
+import 'package:waxdeck/src/books/book_dimension.dart';
 import 'package:waxdeck/src/books/book_screen.dart';
 import 'package:waxdeck/src/books/books_controller.dart';
 import 'package:waxdeck/src/books/books_screen.dart';
@@ -307,12 +308,13 @@ void main() {
         testBook(
           bookPid,
           authorPid: 'ar-1',
+          authorCredits: const [BookCredit(pid: 'ar-1', name: 'B. Baggins')],
           series: 'Harbour Chronicles',
           seriesPid: 'sr-01JZX5N8QW3F4V9T2B7KDSERIE1',
         ),
       );
 
-      final author = _byId(SemanticsIds.bookAuthorLink);
+      final author = _byId(SemanticsIds.bookAuthorLink('ar-1'));
       expect(
         find.descendant(of: author, matching: find.text('By B. Baggins')),
         findsOneWidget,
@@ -322,11 +324,11 @@ void main() {
         tester.getTopLeft(author).dy,
         lessThan(tester.getTopLeft(_byId(SemanticsIds.bookSeriesLink)).dy),
       );
-      // Named once: the description keeps the narrators alone.
+      // Named once: the description keeps the unlinked narrators alone.
       expect(find.textContaining('By B. Baggins'), findsOneWidget);
       expect(find.textContaining('Read by Frodo'), findsOneWidget);
 
-      await _tap(tester, SemanticsIds.bookAuthorLink);
+      await _tap(tester, SemanticsIds.bookAuthorLink('ar-1'));
       expect(
         tester.widget<BookBucketScreen>(find.byType(BookBucketScreen)).segment,
         'ar-1',
@@ -337,61 +339,120 @@ void main() {
       expect(find.byType(BookBucketScreen), findsNothing);
     });
 
-    testWidgets(
-      'a co-authored book links its first author and names the rest',
-      (tester) async {
-        await pumpBook(
-          tester,
-          testBook(
-            bookPid,
-            authors: const ['Zed Second', 'Alma First', 'Cy Third'],
-            authorPid: 'ar-1',
-          ),
-        );
+    testWidgets('a co-authored book links every author and narrator', (
+      tester,
+    ) async {
+      await pumpBook(
+        tester,
+        testBook(
+          bookPid,
+          authors: const ['Zed Second', 'Alma First'],
+          narrators: const ['Frodo'],
+          authorPid: 'ar-1',
+          authorCredits: const [
+            BookCredit(pid: 'ar-1', name: 'Zed Second'),
+            BookCredit(pid: 'ar-2', name: 'Alma First'),
+          ],
+          narratorCredits: const [BookCredit(pid: 'ar-9', name: 'Frodo')],
+        ),
+      );
 
-        // The link names whom it opens; the others are named, not linked.
+      // Each link names whom it opens, and nothing is named twice.
+      for (final (id, label) in <(String, String)>[
+        (SemanticsIds.bookAuthorLink('ar-1'), 'By Zed Second'),
+        (SemanticsIds.bookAuthorLink('ar-2'), 'With Alma First'),
+        (SemanticsIds.bookNarratorLink('ar-9'), 'Read by Frodo'),
+      ]) {
         expect(
-          find.descendant(
-            of: _byId(SemanticsIds.bookAuthorLink),
-            matching: find.text('By Zed Second'),
-          ),
+          find.descendant(of: _byId(id), matching: find.text(label)),
           findsOneWidget,
         );
+        expect(find.textContaining(label), findsOneWidget);
+      }
+
+      await _tap(tester, SemanticsIds.bookAuthorLink('ar-2'));
+      final coAuthor = tester.widget<BookBucketScreen>(
+        find.byType(BookBucketScreen),
+      );
+      expect(
+        (coAuthor.dimension, coAuthor.segment),
+        (BookDimension.authors, 'ar-2'),
+      );
+      await back(tester, from: find.byType(BookBucketScreen));
+
+      await _tap(tester, SemanticsIds.bookNarratorLink('ar-9'));
+      final narrator = tester.widget<BookBucketScreen>(
+        find.byType(BookBucketScreen),
+      );
+      expect(
+        (narrator.dimension, narrator.segment),
+        (BookDimension.narrators, 'ar-9'),
+      );
+    });
+
+    testWidgets('a full cast reads on one line of links', (tester) async {
+      await pumpBook(
+        tester,
+        testBook(
+          bookPid,
+          narrators: const ['Ann Voice', 'Ben Voice', 'Cy Voice'],
+          narratorCredits: const [
+            BookCredit(pid: 'ar-7', name: 'Ann Voice'),
+            BookCredit(pid: 'ar-8', name: 'Ben Voice'),
+            BookCredit(pid: 'ar-9', name: 'Cy Voice'),
+          ],
+        ),
+      );
+
+      final first = tester.getTopLeft(
+        _byId(SemanticsIds.bookNarratorLink('ar-7')),
+      );
+      for (final (pid, name) in <(String, String)>[
+        ('ar-8', 'Ben Voice'),
+        ('ar-9', 'Cy Voice'),
+      ]) {
+        final id = SemanticsIds.bookNarratorLink(pid);
         expect(
-          find.textContaining('With Alma First, Cy Third'),
+          find.descendant(of: _byId(id), matching: find.text(name)),
           findsOneWidget,
         );
-        expect(
-          tester.getTopLeft(find.textContaining('With Alma First')).dy,
-          lessThanOrEqualTo(
-            tester.getTopLeft(find.textContaining('Read by')).dy,
-          ),
-        );
+        final at = tester.getTopLeft(_byId(id));
+        expect(at.dy, first.dy, reason: '$name sits on the first line');
+        expect(at.dx, greaterThan(first.dx));
+      }
+      expect(find.text('Read by Ann Voice'), findsOneWidget);
 
-        await _tap(tester, SemanticsIds.bookAuthorLink);
-        expect(
-          tester
-              .widget<BookBucketScreen>(find.byType(BookBucketScreen))
-              .segment,
-          'ar-1',
-        );
-      },
-    );
+      await _tap(tester, SemanticsIds.bookNarratorLink('ar-9'));
+      final narrator = tester.widget<BookBucketScreen>(
+        find.byType(BookBucketScreen),
+      );
+      expect(
+        (narrator.dimension, narrator.segment),
+        (BookDimension.narrators, 'ar-9'),
+      );
+    });
 
     testWidgets('a sole author has no With line', (tester) async {
-      await pumpBook(tester, testBook(bookPid, authorPid: 'ar-1'));
+      await pumpBook(
+        tester,
+        testBook(
+          bookPid,
+          authorPid: 'ar-1',
+          authorCredits: const [BookCredit(pid: 'ar-1', name: 'B. Baggins')],
+        ),
+      );
       expect(find.textContaining('With '), findsNothing);
     });
 
-    testWidgets('without an author pid the By line stays in the description', (
+    testWidgets('without credits the names stay in the description', (
       tester,
     ) async {
       await pumpBook(
         tester,
         testBook(bookPid, authors: const ['B. Baggins', 'A. Other']),
       );
-      expect(_byId(SemanticsIds.bookAuthorLink), findsNothing);
       expect(find.textContaining('By B. Baggins, A. Other'), findsOneWidget);
+      expect(find.textContaining('Read by Frodo'), findsOneWidget);
       expect(find.textContaining('With '), findsNothing);
     });
 

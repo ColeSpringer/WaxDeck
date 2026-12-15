@@ -90,10 +90,11 @@ func TestAMigrationResolveWalksTwiceOnlyForATieAboveTheLastRung(t *testing.T) {
 	ctx, f, shapes := tieShapes(t)
 	walks := countWalks(f.svc)
 	for _, s := range shapes {
-		it, copies, err := f.svc.Migrate.resolveMigrationRef(ctx, s.ref)
+		m, err := f.svc.Migrate.resolveMigrationRef(ctx, f.uc, s.ref)
 		if err != nil {
 			t.Fatal(err)
 		}
+		it, copies := m.item, m.copies
 		if plain, ties := walks.take(); plain != s.plain || ties != s.ties {
 			t.Errorf("%s: %d plain and %d tie-taking walks, want %d and %d", s.what, plain, ties, s.plain, s.ties)
 		}
@@ -111,7 +112,7 @@ func TestAGroupMemberResolveWalksTwiceOnlyForATieAboveTheLastRung(t *testing.T) 
 	walks := countWalks(f.svc)
 	album := func(it *model.ItemView) model.PID { return it.AlbumPID }
 	for _, s := range shapes {
-		sure, fallback, err := f.svc.Migrate.resolveGroupMember(ctx, s.ref, album)
+		sure, fallback, err := f.svc.Migrate.resolveGroupMember(ctx, f.uc, s.ref, album)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -133,10 +134,9 @@ func TestAGroupMemberResolveWalksTwiceOnlyForATieAboveTheLastRung(t *testing.T) 
 	}
 }
 
-// A playlist import walks every entry once, taking ties, walks again only
-// the entries whose tie stood above the last rung, and walks nothing more
-// for a match its caller may not hold: the tie it falls back on is the one
-// the first walk took.
+// A playlist import walks every entry once, taking ties, and walks again
+// only the entries whose tie, among the copies its caller may hold, stood
+// above the last rung.
 func TestAPlaylistImportWalksTwiceOnlyForATieAboveTheLastRung(t *testing.T) {
 	t.Parallel()
 	ctx, f, shapes := tieShapes(t)
@@ -165,14 +165,15 @@ func TestAPlaylistImportWalksTwiceOnlyForATieAboveTheLastRung(t *testing.T) {
 		}
 	}
 
-	// A reader granted no library holds none of the matches.
+	// A reader granted no library holds none of the matches, so nothing
+	// ties for them and no entry is walked again.
 	blind := &UserCtx{ID: f.uc.ID, CatalogPID: f.uc.CatalogPID, Libraries: map[string]bool{"none": true}}
 	res, _, err = f.svc.Playlists.resolvePlaylistImportRefs(ctx, memberFilter{uc: blind, subs: f.svc.Podcasts.newSubscriptionFilter(blind)}, refs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if plain, ties := walks.take(); plain != wantPlain || ties != wantTies {
-		t.Errorf("the blind import made %d plain and %d tie-taking walks, want %d and %d", plain, ties, wantPlain, wantTies)
+	if plain, ties := walks.take(); plain != 0 || ties != len(shapes) {
+		t.Errorf("the blind import made %d plain and %d tie-taking walks, want 0 and %d", plain, ties, len(shapes))
 	}
 	for i, s := range shapes {
 		if res[i].Rung != model.MatchNone {

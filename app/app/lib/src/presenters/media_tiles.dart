@@ -864,8 +864,8 @@ MediaTileData stationTile(
 MediaTileData recentSearchTile(String query, {required String semanticsId}) =>
     MediaTileData(title: query, semanticsId: semanticsId);
 
-/// A hit in the group [kind]; an artist or author reads as a disc, and a track
-/// carries its [playCount].
+/// A hit in the group [kind]; a person reads as a disc, and a track carries
+/// its [playCount].
 MediaTileData searchHitTile(
   SearchHit hit,
   SearchHitKind kind, {
@@ -879,12 +879,18 @@ MediaTileData searchHitTile(
   return MediaTileData(
     title: hit.title,
     subtitle: hit.subtitle,
-    shape: kind == SearchHitKind.artists || kind == SearchHitKind.authors
-        ? ArtworkShape.circle
-        : ArtworkShape.square,
+    shape: switch (kind) {
+      SearchHitKind.artists ||
+      SearchHitKind.authors ||
+      SearchHitKind.narrators => ArtworkShape.circle,
+      _ => ArtworkShape.square,
+    },
     domain: switch (kind) {
-      SearchHitKind.episodes => WaxDomain.podcasts,
-      SearchHitKind.books || SearchHitKind.authors => WaxDomain.audiobooks,
+      SearchHitKind.episodes || SearchHitKind.podcasts => WaxDomain.podcasts,
+      SearchHitKind.books ||
+      SearchHitKind.authors ||
+      SearchHitKind.narrators ||
+      SearchHitKind.series => WaxDomain.audiobooks,
       _ => WaxDomain.music,
     },
     playCount: plays?.count,

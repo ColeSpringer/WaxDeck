@@ -601,7 +601,7 @@ void main() {
       'Shuffle',
       'Pin playlist to Home',
       'Share link',
-      'Rename',
+      'Edit details',
       'Delete',
     ]) {
       expect(find.text(row), findsOneWidget, reason: row);
@@ -614,7 +614,7 @@ void main() {
       find.bySemanticsIdentifier(SemanticsIds.playlist('pl-THEIRS')),
     );
     expect(find.text('Pin playlist to Home'), findsOneWidget);
-    expect(find.text('Rename'), findsNothing);
+    expect(find.text('Edit details'), findsNothing);
     expect(find.text('Delete'), findsNothing);
   });
 
@@ -761,6 +761,7 @@ void main() {
     final repo = FakeRepository(items: const [_track]);
     final mine = await repo.createPlaylist(
       name: 'Road Trip',
+      description: 'For the drive',
       kind: 'static',
       itemPids: [_track.pid],
     );
@@ -770,7 +771,9 @@ void main() {
       tester,
       find.bySemanticsIdentifier(SemanticsIds.playlist(mine.pid)),
     );
-    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.playlistRename));
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.playlistEditDetails),
+    );
     await tester.pumpAndSettle();
     await tester.enterText(
       find.bySemanticsIdentifier(SemanticsIds.playlistNameField),
@@ -782,7 +785,80 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(repo.playlistsByPid[mine.pid]!.name, 'Long Drive');
+    expect(repo.playlistsByPid[mine.pid]!.description, 'For the drive');
     expect(find.text('Long Drive'), findsOneWidget);
+  });
+
+  testWidgets('edit details sets the description the header shows, and an '
+      'empty one clears it', (tester) async {
+    final repo = FakeRepository(items: const [_track]);
+    final mine = await repo.createPlaylist(
+      name: 'Road Trip',
+      kind: 'static',
+      itemPids: [_track.pid],
+    );
+    await _pump(tester, repo, PlaylistScreen(pid: mine.pid));
+
+    Future<void> edit(String text) async {
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.playlistOverflow),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.playlistEditDetails),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.bySemanticsIdentifier(SemanticsIds.playlistDescriptionField),
+        text,
+      );
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.playlistCreateConfirm),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await edit('  Windows down.  ');
+    expect(repo.playlistsByPid[mine.pid]!.description, 'Windows down.');
+    expect(repo.playlistsByPid[mine.pid]!.name, 'Road Trip');
+    expect(find.text('Windows down.'), findsOneWidget);
+
+    await edit('');
+    expect(repo.playlistsByPid[mine.pid]!.description, isNull);
+    expect(find.text('Windows down.'), findsNothing);
+  });
+
+  testWidgets('the create dialog sends the description', (tester) async {
+    final repo = FakeRepository(items: const [_track]);
+    await _pump(
+      tester,
+      repo,
+      Builder(
+        builder: (context) => Center(
+          child: WaxButton(
+            label: 'Open',
+            onPressed: () => unawaited(showCreatePlaylistDialog(context)),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.bySemanticsIdentifier(SemanticsIds.playlistNameField),
+      'Road Trip',
+    );
+    await tester.enterText(
+      find.bySemanticsIdentifier(SemanticsIds.playlistDescriptionField),
+      'For the drive',
+    );
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.playlistCreateConfirm),
+    );
+    await tester.pumpAndSettle();
+
+    final made = repo.playlistsByPid.values.single;
+    expect((made.name, made.description), ('Road Trip', 'For the drive'));
   });
 
   testWidgets('a delete the server refuses says so and keeps the card', (
@@ -1385,7 +1461,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      find.bySemanticsIdentifier(SemanticsIds.playlistRename),
+      find.bySemanticsIdentifier(SemanticsIds.playlistEditDetails),
       findsNothing,
     );
     expect(
@@ -1453,6 +1529,28 @@ void main() {
       [condition.field, condition.op, condition.value],
       ['mediaType', 'is', 'music'],
     );
+  });
+
+  testWidgets('a new smart list is saved with the description it was given', (
+    tester,
+  ) async {
+    final repo = FakeRepository(items: const [_track]);
+    repo.previewResult = const PlaylistPreview(items: [_track], total: 1);
+    await _pump(
+      tester,
+      repo,
+      const RuleEditorScreen(
+        createName: 'Described',
+        createDescription: 'Everything, newest first',
+      ),
+    );
+
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.ruleSave));
+    await tester.pumpAndSettle();
+    final saved = repo.playlistsByPid.values.singleWhere(
+      (p) => p.name == 'Described',
+    );
+    expect(saved.description, 'Everything, newest first');
   });
 
   testWidgets('a new rule set\'s music condition is removable', (tester) async {
@@ -3197,6 +3295,19 @@ void main() {
           'MBID del álbum',
           'MBID del grupo de lanzamiento',
         ],
+      );
+    });
+
+    test('the audiobook fields have names in both languages', () async {
+      final es = await AppLocalizations.delegate.load(const Locale('es'));
+      const fields = <String>['author', 'narrator', 'series'];
+      expect(
+        [for (final f in fields) ruleFieldLabel(l10n, f)],
+        <String>['Author', 'Narrator', 'Series'],
+      );
+      expect(
+        [for (final f in fields) ruleFieldLabel(es, f)],
+        <String>['Autor', 'Narrador', 'Serie'],
       );
     });
 

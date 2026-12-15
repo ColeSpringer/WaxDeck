@@ -230,6 +230,7 @@ type indexID3 struct {
 type artistID3 struct {
 	ID         string `xml:"id,attr" json:"id"`
 	Name       string `xml:"name,attr" json:"name"`
+	SortName   string `xml:"sortName,attr,omitempty" json:"sortName,omitempty"`
 	CoverArt   string `xml:"coverArt,attr,omitempty" json:"coverArt,omitempty"`
 	AlbumCount int    `xml:"albumCount,attr" json:"albumCount"`
 
@@ -244,6 +245,7 @@ type artistWithAlbums struct {
 type albumID3 struct {
 	ID        string `xml:"id,attr" json:"id"`
 	Name      string `xml:"name,attr" json:"name"`
+	SortName  string `xml:"sortName,attr,omitempty" json:"sortName,omitempty"`
 	Artist    string `xml:"artist,attr" json:"artist"`
 	ArtistID  string `xml:"artistId,attr" json:"artistId"`
 	CoverArt  string `xml:"coverArt,attr,omitempty" json:"coverArt,omitempty"`
@@ -257,7 +259,7 @@ type albumID3 struct {
 	// on song rows has one on the album card those rows sit under.
 	ExplicitStatus string `xml:"explicitStatus,attr,omitempty" json:"explicitStatus,omitempty"`
 
-	// Created is when the album's first track's file arrived.
+	// Created is when the album's first track entered the library.
 	Created string `xml:"created,attr,omitempty" json:"created,omitempty"`
 	marks
 	plays
@@ -292,6 +294,7 @@ type child struct {
 	Parent      string `xml:"parent,attr,omitempty" json:"parent,omitempty"`
 	IsDir       bool   `xml:"isDir,attr" json:"isDir"`
 	Title       string `xml:"title,attr" json:"title"`
+	SortName    string `xml:"sortName,attr,omitempty" json:"sortName,omitempty"`
 	Album       string `xml:"album,attr,omitempty" json:"album,omitempty"`
 	Artist      string `xml:"artist,attr,omitempty" json:"artist,omitempty"`
 	Track       int    `xml:"track,attr,omitempty" json:"track,omitempty"`
@@ -309,8 +312,9 @@ type child struct {
 
 	ExplicitStatus string `xml:"explicitStatus,attr,omitempty" json:"explicitStatus,omitempty"`
 
-	// The primary file's size, bitrate and arrival; a track carved out
-	// of a larger file carries no size, since its file is the whole rip.
+	// The primary file's size and bitrate, and when the song entered the
+	// library; a track carved out of a larger file carries no size, since
+	// its file is the whole rip.
 	Size    int64  `xml:"size,attr,omitempty" json:"size,omitempty"`
 	BitRate int    `xml:"bitRate,attr,omitempty" json:"bitRate,omitempty"`
 	Created string `xml:"created,attr,omitempty" json:"created,omitempty"`
@@ -320,10 +324,7 @@ type child struct {
 	// in ms, as getBookmarks lists it.
 	BookmarkPosition int64 `xml:"bookmarkPosition,attr,omitempty" json:"bookmarkPosition,omitempty"`
 
-	// fileID and carved feed the facts above; tracks are an album
-	// folder's, for its plays.
-	fileID string
-	carved bool
+	// tracks are an album folder's, for its plays.
 	tracks []track
 }
 
@@ -355,6 +356,7 @@ type playlists struct {
 type playlistShape struct {
 	ID        string `xml:"id,attr" json:"id"`
 	Name      string `xml:"name,attr" json:"name"`
+	Comment   string `xml:"comment,attr,omitempty" json:"comment,omitempty"`
 	Owner     string `xml:"owner,attr,omitempty" json:"owner,omitempty"`
 	Public    bool   `xml:"public,attr" json:"public"`
 	SongCount int    `xml:"songCount,attr" json:"songCount"`
@@ -416,7 +418,7 @@ type nowPlayingEntry struct {
 // --- shape builders ----------------------------------------------------------
 
 func (a *artist) id3() artistID3 {
-	out := artistID3{ID: a.id, Name: a.name, AlbumCount: len(a.albums)}
+	out := artistID3{ID: a.id, Name: a.name, SortName: a.sortName, AlbumCount: len(a.albums)}
 	out.CoverArt = out.ID
 	return out
 }
@@ -430,6 +432,7 @@ func (al *album) id3() albumID3 {
 	out := albumID3{
 		ID:        al.id,
 		Name:      al.name,
+		SortName:  al.sortName,
 		Artist:    al.artist,
 		ArtistID:  al.artistID,
 		CoverArt:  al.id,
@@ -437,6 +440,7 @@ func (al *album) id3() albumID3 {
 		Duration:  int(al.durMS / 1000),
 		Year:      al.year,
 		Genre:     al.genre,
+		Created:   stamp(al.created),
 		tracks:    al.tracks,
 	}
 	if al.explicit {
@@ -478,6 +482,7 @@ func albumDirChild(al *album) child {
 		Parent:   al.artistID,
 		IsDir:    true,
 		Title:    al.name,
+		SortName: al.sortName,
 		Artist:   al.artist,
 		Year:     al.year,
 		Genre:    al.genre,
@@ -486,6 +491,7 @@ func albumDirChild(al *album) child {
 		AlbumID:  al.id,
 		ArtistID: al.artistID,
 		Type:     "music",
+		Created:  stamp(al.created),
 		tracks:   al.tracks,
 	}
 	if al.explicit {
@@ -500,6 +506,7 @@ func songChild(tr track, al *album) child {
 		ID:          tr.PID,
 		IsDir:       false,
 		Title:       tr.Title,
+		SortName:    tr.TitleSort,
 		Album:       tr.Album,
 		Artist:      tr.Artist,
 		Track:       tr.TrackNo,
@@ -512,8 +519,11 @@ func songChild(tr track, al *album) child {
 		Suffix:      suffix,
 		ContentType: mime,
 		Type:        "music",
-		fileID:      tr.FilePID,
-		carved:      tr.Virtual,
+		BitRate:     tr.BitrateKbps,
+		Created:     stamp(tr.AddedAt),
+	}
+	if !tr.Virtual {
+		c.Size = tr.SizeBytes
 	}
 	if tr.Explicit {
 		// The facts sweep matches the tag values that assert explicit,
