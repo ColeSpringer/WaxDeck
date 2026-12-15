@@ -32,6 +32,9 @@ type Tools struct {
 	// toolRunBound stands in for the bound of every attempt that has one,
 	// in a test; zero keeps each type's. Nothing in the server sets it.
 	toolRunBound time.Duration
+	// toolHoldHandover stands in for engineHoldHandover in a test; zero
+	// keeps it.
+	toolHoldHandover time.Duration
 	// toolRuns are the runs this process holds on each task, which the
 	// retire pass leaves whatever their leases say, and what each is doing.
 	toolRunsMu sync.Mutex
@@ -226,6 +229,10 @@ type toolTaskParams struct {
 	// came back; the difference is runs that ended with the process.
 	RunsStarted int `json:"runsStarted,omitempty"`
 	RunsEnded   int `json:"runsEnded,omitempty"`
+	// DamagedSeconds is how much of the sources' audio the engine found
+	// damaged or missing as it made the staged outputs, whole seconds
+	// rounded up.
+	DamagedSeconds int `json:"damagedSeconds,omitempty"`
 	// The files a book tool's run made in the library, by exact path:
 	// its staged outputs and their temporaries, the folder it made for
 	// them, and the outputs that took their names. Nothing else is ever

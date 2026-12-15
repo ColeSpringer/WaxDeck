@@ -53,6 +53,12 @@ class _PlaylistSyncSheetState extends ConsumerState<_PlaylistSyncSheet>
   /// A refused action: the shell's toast would sit under this sheet.
   String? _refusal;
 
+  /// What the last save's answer warned of, for the same reason.
+  String? _warning;
+
+  /// How many entries one sync reads, the server's cap.
+  static const _syncCap = 1000;
+
   static const _intervals = [1, 3, 6, 12, 24];
 
   /// The exports a binding can name, which leaves out M3U and NSP (see
@@ -141,7 +147,7 @@ class _PlaylistSyncSheetState extends ConsumerState<_PlaylistSyncSheet>
     );
 
     return runAs(by, () async {
-      setState(() => _refusal = null);
+      setState(() => _refusal = _warning = null);
       try {
         await action();
       } on FormatException catch (e) {
@@ -189,7 +195,7 @@ class _PlaylistSyncSheetState extends ConsumerState<_PlaylistSyncSheet>
         final messenger = ref.read(shellMessengerProvider);
         final l10n = context.l10n;
         final body = _body(bound, l10n);
-        await ref
+        final stored = await ref
             .read(playlistSyncProvider(widget.pid).notifier)
             .bind(
               mode: _mode,
@@ -203,6 +209,18 @@ class _PlaylistSyncSheetState extends ConsumerState<_PlaylistSyncSheet>
         // a settings-only one: the seed never ran for a binding made here.
         _seededUrl = _url.text;
         messenger.show(l10n.playlistSyncSaved);
+        // The count the source states comes with a bind that read it.
+        if (stored.videoCount case final count? when count > _syncCap) {
+          if (mounted) {
+            setState(
+              () => _warning = l10n.playlistSyncPastCap(
+                stored.mode,
+                count,
+                _syncCap,
+              ),
+            );
+          }
+        }
       });
 
   Future<void> _syncNow() =>
@@ -278,6 +296,10 @@ class _PlaylistSyncSheetState extends ConsumerState<_PlaylistSyncSheet>
               const SizedBox(height: WaxSpace.s12),
               if (_refusal case final refusal?) ...<Widget>[
                 WaxBanner(message: refusal, tone: WaxBannerTone.caution),
+                const SizedBox(height: WaxSpace.s12),
+              ],
+              if (_warning case final warning?) ...<Widget>[
+                WaxBanner(message: warning, tone: WaxBannerTone.caution),
                 const SizedBox(height: WaxSpace.s12),
               ],
               // Nothing to save until the read has answered. An unbound

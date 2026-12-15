@@ -253,11 +253,10 @@ class PlayInfo {
   /// Milliseconds into the resolved item (into the resolved part, for a
   /// multi-file audiobook) at which the served audio begins. Present only when
   /// the server cut a non-seekable stream at the requested `positionMs`: the
-  /// whole second at or before that position within the item or part, or its
-  /// last whole second when the position lies past its end. The served audio's
-  /// own timeline starts at zero, so a client adds this to the player's
-  /// position and seeks the rest of the way itself; `durationMs` stays the
-  /// length of the whole item or part.
+  /// requested position within the item or part, or its last millisecond when
+  /// the position lies past its end. The served audio's own timeline starts at
+  /// zero, so a client adds this to the player's position and seeks the rest of
+  /// the way itself; `durationMs` stays the length of the whole item or part.
   final int startOffsetMs;
 
   /// When the embedded media token stops being accepted.

@@ -42,8 +42,8 @@ type Podcasts struct {
 	// transcriptCacheBytes overrides transcriptCacheMaxBytes when set
 	// (tests).
 	transcriptCacheBytes int64
-	// chapterDocs keeps what episodes' chapters documents read for display.
-	chapterDocs chaptersCache
+	// chapterDocs guards the detail read's chapters fetch.
+	chapterDocs chaptersGuard
 	// enclosureHTTP is the guarded client the podcast enclosure
 	// passthrough relays through, built on first use and sharing
 	// allowPrivateFeedHosts with transcript fetches. It carries no
@@ -69,6 +69,9 @@ type Podcasts struct {
 	// pinHook stands in for the catalog write that pins or unpins an
 	// episode in a test; nothing in the server sets it.
 	pinHook func(context.Context, model.PID, *model.Episode, bool) error
+	// chaptersFetchHook stands in for the catalog's chapters fetch in a
+	// test; nothing in the server sets it.
+	chaptersFetchHook func(context.Context, model.PID) error
 	// secretReadHook stands in for the catalog's read of a show's stored
 	// feed password in a test; nothing in the server sets it.
 	secretReadHook func(context.Context, string) (string, error)

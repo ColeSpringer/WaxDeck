@@ -771,7 +771,7 @@ func topMemberOf(kind, pid string, v *model.ItemView) (topMember, bool) {
 		if v.Artist == "" {
 			return topMember{}, false
 		}
-		return entityMember(prefix, v.PodcastPID, clipFeedTitle(v.Artist), v.Artist, v)
+		return entityMember(prefix, v.PodcastPID, v.Artist, v.Artist, v)
 	}
 	return topMember{}, false
 }
@@ -942,7 +942,7 @@ func (l *Reads) ListenLog(ctx context.Context, uc *UserCtx, client, cursor strin
 			}
 		}
 		if v := byPID[r.ItemPID]; v != nil {
-			e.Title, e.Artist, _ = itemNames(v)
+			e.Title, e.Artist = v.Title, v.Artist
 			e.PID = itemAPIPID(v)
 		}
 		out.Sessions = append(out.Sessions, e)

@@ -309,6 +309,9 @@ acquisition; subscribing the channel as a show is the archive-scale
 path). The downloader is on by default; it needs a managed library
 root for the files to land in (`WAXDECK_MANAGED_ROOTS`), and
 `WAXDECK_YOUTUBE=false` turns it off. See the getting-started guide.
+Once a playlist or channel is queued, the confirmation says about how
+many videos YouTube lists for it, and past the cap that only the first
+two hundred download.
 The download runs as a background task through the acquisition
 bridge, with SponsorBlock cuts and embedded source metadata (title,
 channel, thumbnail) plus provenance tags recording where the audio

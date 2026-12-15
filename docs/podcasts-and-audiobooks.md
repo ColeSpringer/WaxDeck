@@ -170,8 +170,9 @@ address or login pays for is its subscribers' alone: an episode the
 server has not fetched streams from the show's host, and every episode's
 transcript and chapters are read from the feed, for them and no one
 else, with the login sent to the feed's own host and nowhere else.
-Chapters the server stored when it fetched an episode are shown to
-anyone who can see that episode. Fetching an episode to the server sends
+An episode's chapters are stored the first time a reader who may spend
+the feed opens it, and are then shown to anyone who can see that
+episode. Fetching an episode to the server sends
 the login to the feed's own host too and nowhere else, so audio on
 another host that wants the login neither plays nor fetches.
 

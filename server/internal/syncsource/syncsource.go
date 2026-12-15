@@ -8,7 +8,10 @@
 // checks it before it is queued (Probe, AcquireTarget).
 package syncsource
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // FetchOptions are what an acquisition asks of one fetch beyond WaxBin's
 // source.FetchRequest. Format is the preferred output format ("" or
@@ -93,6 +96,10 @@ type PlaylistSnapshot struct {
 	// Truncated says the listing hit the provider's item cap and the
 	// source holds more entries than Entries carries.
 	Truncated bool
+	// VideoCount is the count the source states for the list, 0 when it
+	// states none. It counts entries the listing hides, so it is not
+	// len(Entries).
+	VideoCount int
 }
 
 // SnapshotOptions bounds one snapshot. Zero values take the provider's
@@ -118,11 +125,13 @@ const (
 )
 
 // AcquireTarget is what a probe found a link to name: its shape, decided
-// from the link alone, and the title the source gave it, when the check
-// read one.
+// from the link alone, the title the source gave it, when the check read
+// one, and for a list the count of videos the source states, 0 when it
+// states none.
 type AcquireTarget struct {
 	Shape string
 	Title string
+	Count int
 }
 
 // ReasonUnsupportedURL is the refusal of a link that is not a video,
@@ -140,3 +149,17 @@ type Refusal struct {
 func (r *Refusal) Error() string { return "the source refused the link: " + r.Reason }
 
 func (r *Refusal) Unwrap() error { return r.Err }
+
+// SidecarHealth is what the attestation sidecar said of itself when asked.
+// ProbeFailed says it answered that its own check found its browser lost;
+// BrowserIdle that it is asleep, its browser closed for want of use;
+// LaunchFailures counts the session launches in a row that failed, Error
+// is its account of the last (or of the failed check), and RetryAfter is
+// what is left of the cool-down before it launches again.
+type SidecarHealth struct {
+	ProbeFailed    bool
+	BrowserIdle    bool
+	LaunchFailures int
+	Error          string
+	RetryAfter     time.Duration
+}

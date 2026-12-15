@@ -301,6 +301,10 @@ mixin FakeUploads on FakeRepositoryState implements UploadsApi {
   String? acquireItemTitle;
   String? acquireSource;
 
+  /// The count of videos the queued task's summary says the source
+  /// states, when set.
+  int? acquireVideoCount;
+
   /// Thrown by createAcquisition ahead of everything else, when set: a
   /// failure that is not the server's answer.
   Object? acquireFailure;
@@ -333,7 +337,11 @@ mixin FakeUploads on FakeRepositoryState implements UploadsApi {
       state: 'queued',
       itemTitle: acquireItemTitle,
       summary: switch (acquireSource) {
-        final source? => {'url': url, 'source': source},
+        final source? => {
+          'url': url,
+          'source': source,
+          'videoCount': ?acquireVideoCount,
+        },
         null => null,
       },
       createdAt: DateTime.utc(2026, 7, 1),

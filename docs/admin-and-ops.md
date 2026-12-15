@@ -11,13 +11,28 @@ Everything here lives in the **admin console** at `/admin`, reached from
 the Admin console row in the sidebar or from Settings > Server. The
 console has a dashboard (health, the review queue's depth, jobs in
 flight, the last backup, whether the streaming engine is connected,
-unreachable or not configured, and the two long operations you start by
-hand) and a section per area, each with a location of its own so "it is
-under Backups" is a link rather than a set of directions. On a phone the
-console is a list of those sections. An account without the
-administrator role that opens a console location gets a page saying so
-rather than the console: the link keeps its meaning, and nobody is left
-pressing controls that all refuse.
+unreachable or not configured, how the YouTube sidecar answered, and
+the two long operations you start by hand) and a section per area, each
+with a location of its own so "it is under Backups" is a link rather
+than a set of directions. On a phone the console is a list of those
+sections. An account without the administrator role that opens a
+console location gets a page saying so rather than the console: the
+link keeps its meaning, and nobody is left pressing controls that all
+refuse.
+
+The **YouTube sidecar** tile shows only on a server that downloads
+through WaxSeal (`WAXDECK_SEAL_URL`). The server asks the sidecar how
+it is soon after it starts and every five minutes after, a question
+that never wakes it, and the tile says what it last heard: ready;
+asleep, its browser closed after going unused, which the next download
+reopens; refused by YouTube, with when it tries again, which is what a
+datacenter or flagged address meets, and while it lasts downloads fall
+back to lower quality or fail; recovering, when its own check found
+a dead session or a wedged browser and replaced it, which needs nothing
+from you unless the next check fails too and the tile asks you to look
+at its container and log; or unreachable (check the URL and key). The sidecar's
+container stays healthy while YouTube refuses it, so this tile and the
+sidecar's log are where that shows.
 
 The **review queue** is not in the console. It has its own row and its
 own location at `/review`: it is the surface an administrator opens
@@ -614,7 +629,10 @@ shows up as soon as the catalog reports it, named after its directory,
 and the streaming engine is taught it the same way as one added here.
 The library name doubles as the streaming engine's root name, so it also
 has to be free there - including the podcast root name, which the engine
-mounts but the library list never shows.
+mounts but the library list never shows. The engine takes no root name
+holding `:`, so a library named that way browses, downloads and plays
+its originals directly but never streams through the engine, and its
+create says so.
 
 What a library holds can be changed later from its row's **Holds**
 choice, which asks first and then scans the library to apply it. Onto
@@ -641,10 +659,10 @@ rewrites the file's `roots` array and asks the engine to reconcile. A
 server that finds no file at startup writes one with its configured
 roots, and a configured root an existing file does not list is added the
 same way when the server starts. While the engine
-is not answering (still starting, or stopped), a removed library still
-leaves the file at once, and the reload follows once it answers. A new
-one waits for that answer instead, and goes into the file once the
-reload takes it. A reload the engine answers
+is not answering (still starting, or stopped), a library created or
+removed changes the file at once, and the reload follows once it
+answers: nothing the server writes there can keep the engine from
+starting. A reload the engine answers
 without the root just written means it reads another file; the create
 then fails naming the path. Under
 compose the file lives in the `waxflow` volume both containers mount,

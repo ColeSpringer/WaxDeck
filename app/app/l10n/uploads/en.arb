@@ -25,6 +25,41 @@
   "@uploadsAcquireQueued": {
     "description": "Snackbar after asking the server to download from a URL."
   },
+  "uploadsAcquireQueuedCount": "{count, plural, =1{{queued}. YouTube lists 1 video.} other{{queued}. YouTube lists about {count} videos.}}",
+  "@uploadsAcquireQueuedCount": {
+    "description": "Snackbar after a playlist or channel download was queued and the source stated how many videos it holds. {queued} is the queued message without its full stop; {count} is the stated count, which can differ from what downloads.",
+    "placeholders": {
+      "queued": {
+        "type": "String",
+        "example": "Downloading playlist Night Drive Mix; appears in review when ready"
+      },
+      "count": {
+        "type": "int",
+        "format": "decimalPattern",
+        "example": "40"
+      }
+    }
+  },
+  "uploadsAcquireQueuedPastCap": "{queued}. YouTube lists about {count} videos; only the first {cap} download.",
+  "@uploadsAcquireQueuedPastCap": {
+    "description": "Snackbar after a playlist or channel download was queued whose source states more videos than one download takes. {queued} is the queued message without its full stop; {count} is the stated count; {cap} is how many download.",
+    "placeholders": {
+      "queued": {
+        "type": "String",
+        "example": "Downloading playlist Night Drive Mix; appears in review when ready"
+      },
+      "count": {
+        "type": "int",
+        "format": "decimalPattern",
+        "example": "500"
+      },
+      "cap": {
+        "type": "int",
+        "format": "decimalPattern",
+        "example": "200"
+      }
+    }
+  },
   "uploadsAcquireQueuedTitled": "{source, select, playlist{Downloading playlist {title}; appears in review when ready} channel{Downloading channel {title}; appears in review when ready} other{Downloading {title}; appears in review when ready}}",
   "@uploadsAcquireQueuedTitled": {
     "description": "Snackbar after a download from a URL was queued and the server named what it is. {source} is playlist, channel or video; {title} is its name.",

@@ -472,6 +472,16 @@
       }
     }
   },
+  "toolsDamaged": "About {duration} of the source audio was damaged or missing: damaged stretches play as silence, a cut-short end is left out.",
+  "@toolsDamaged": {
+    "description": "Warning on a finished book merge or split, or CUE split: the source audio had damaged stretches, which the new files hold as silence, or ended short of its declared length, which the new files leave out.",
+    "placeholders": {
+      "duration": {
+        "type": "String",
+        "example": "3 seconds"
+      }
+    }
+  },
   "toolsDismiss": "Dismiss",
   "@toolsDismiss": {
     "description": "Accessible name of the control that removes one finished task from the list."
@@ -989,6 +999,10 @@
   "@toolsWaitEngineUnavailable": {
     "description": "Why a waiting task waits: the engine that cuts or joins audio is not available."
   },
+  "toolsWaitLibraryUnavailable": "Waiting for the library folder, which the audio engine cannot open.",
+  "@toolsWaitLibraryUnavailable": {
+    "description": "Why a waiting task waits: the engine that cuts or joins audio cannot open the library folder it reads, such as an unmounted drive or network share."
+  },
   "toolsWaitNextTry": "Next try at {time}",
   "@toolsWaitNextTry": {
     "description": "When a waiting task tries again, as a time of day: a countdown would be wrong as soon as the screen stood still. {time} is the local time, such as 3:04 PM.",
@@ -1018,10 +1032,6 @@
   "toolsWaitSourceRetry": "The source had a problem. It will try again.",
   "@toolsWaitSourceRetry": {
     "description": "Why a waiting download waits: the source failed in a way that may pass."
-  },
-  "toolsWaitStalled": "The download stalled. It will start again.",
-  "@toolsWaitStalled": {
-    "description": "Why a waiting download waits: it showed no activity for a while and was stopped to start over."
   },
   "toolsWaitStopped": "Cut short by a server stop or a time limit.",
   "@toolsWaitStopped": {

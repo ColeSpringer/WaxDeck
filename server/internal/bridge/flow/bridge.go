@@ -48,6 +48,10 @@ const (
 // is not answering.
 var ErrEngineDown = errors.New("the streaming engine is not reachable right now")
 
+// NameRefused says why an item in a library the engine refused for its
+// name never gets what only the engine makes (Maps).
+const NameRefused = "this library's name keeps it off the streaming engine"
+
 // FeatureStreamingEngine is the feature-unavailable param that names the
 // engine, and EngineRetrySeconds is when its refusal says to ask again:
 // the probe interval, as a hint. An engine away for a while is asked
@@ -109,9 +113,12 @@ type Bridge struct {
 	// when a library is created at runtime; rootsMu guards the swap.
 	roots   []Root
 	rootsMu sync.RWMutex
+	// nameRefused holds the roots refused for their name, by name, with
+	// their paths: no wait maps those. Guarded by rootsMu.
+	nameRefused map[string]string
 	// configPath is the sidecar's config file; reloadMu serializes the
-	// rewrite-then-reconcile against it, and guards pending, a change made
-	// while the engine was away that its next answer reloads.
+	// rewrite-then-reconcile against it, and guards pending, a change
+	// written while the engine was away that its next answer reloads.
 	configPath string
 	reloadMu   sync.Mutex
 	pending    *rootsPending
@@ -144,9 +151,6 @@ type Bridge struct {
 	hookMu sync.Mutex
 	onUp   []func(context.Context, Status)
 	onDown []func()
-	// onHeld runs on an answer that crosses nothing while root adds are
-	// held for one (OnHeld).
-	onHeld []func(held []string)
 	kick   chan struct{}
 
 	retryMin, retryMax, probeEvery, probeTimeout time.Duration
@@ -162,8 +166,10 @@ type Bridge struct {
 	tlOnce  sync.Once
 	tl      *timelineState
 	tlStore TimelineStore
-	// inlineWait is Config.TimelineInlineWait, or timelineInlineWait.
+	// inlineWait is Config.TimelineInlineWait, or timelineInlineWait;
+	// joinedWait is joinedInlineWait.
 	inlineWait time.Duration
+	joinedWait time.Duration
 }
 
 // CheckBaseURL refuses an engine address New cannot use, for a start that
@@ -197,13 +203,24 @@ func New(ctx context.Context, cfg Config) (*Bridge, error) {
 	if err != nil {
 		return nil, fmt.Errorf("flow: %w", err)
 	}
-	roots := append([]Root(nil), cfg.Roots...)
+	// A name the engine cannot take is never mapped, whatever the start
+	// seeded.
+	var roots []Root
+	nameRefused := map[string]string{}
+	for _, r := range cfg.Roots {
+		if engineNames([]Root{r}) != nil {
+			nameRefused[r.Name] = r.Path
+			continue
+		}
+		roots = append(roots, r)
+	}
 	sortRoots(roots)
 
 	b := &Bridge{
 		base:         base,
 		apiKey:       cfg.APIKey,
 		roots:        roots,
+		nameRefused:  nameRefused,
 		configPath:   cfg.ConfigPath,
 		tokens:       cfg.Tokens,
 		resolver:     cfg.Resolver,
@@ -211,6 +228,7 @@ func New(ctx context.Context, cfg Config) (*Bridge, error) {
 		log:          log,
 		tlStore:      cfg.Timelines,
 		inlineWait:   cmp.Or(cfg.TimelineInlineWait, timelineInlineWait),
+		joinedWait:   joinedInlineWait,
 		kick:         make(chan struct{}, 1),
 		retryMin:     defaultRetryMin,
 		retryMax:     defaultRetryMax,
@@ -307,17 +325,6 @@ func (b *Bridge) OnDown(fn func()) {
 	b.onDown = append(b.onDown, fn)
 }
 
-// OnHeld registers fn to run on an answer that crosses nothing while root
-// adds are held for the engine (an add whose reload got no answer while it
-// stayed up), with their names, so they are offered again now rather than
-// at the next crossing, whose OnUp offers them anyway. Register before
-// Run.
-func (b *Bridge) OnHeld(fn func(held []string)) {
-	b.linkMu.Lock()
-	defer b.linkMu.Unlock()
-	b.onHeld = append(b.onHeld, fn)
-}
-
 // Run keeps the bridge connected for the life of ctx: it asks the
 // engine for its capabilities until it answers, backing off from
 // retryMin to retryMax, then asks again every probeEvery, and at once
@@ -368,33 +375,28 @@ func (b *Bridge) Connect(ctx context.Context) error {
 			err = &cannotServeError{lacks: lacks}
 		}
 	}
-	// The removals made while the engine was away are reloaded before the
-	// answer is taken, so the crossing's hooks see the table settled; a
+	// The changes written while the engine was away are reloaded before
+	// the answer is taken, so the crossing's hooks see the table settled; a
 	// reload that gets no answer makes this no answer either.
 	if err == nil {
 		err = b.reloadPending(ctx, caps)
 	}
-	crossed := b.settle(ctx, caps, err)
+	b.settle(ctx, caps, err)
 	b.runHooks()
 	if err == nil {
-		// A removal made while the answer was being taken found the engine
+		// A change made while the answer was being taken found the engine
 		// away; it waits on this answer too, not on the next probe.
 		if rerr := b.reloadPending(ctx, caps); rerr != nil {
 			b.reloadUnanswered(rerr)
 			b.runHooks()
-		} else if !crossed {
-			// Adds held for an answer (a reload that got none while the
-			// engine stayed up) are offered again now; a crossing's OnUp
-			// offers them already.
-			b.offerHeld()
 		}
 	}
 	return err
 }
 
 // settle records one answer of the engine's, queueing the hooks of a
-// crossing, and reports whether it crossed up.
-func (b *Bridge) settle(ctx context.Context, caps *client.Caps, err error) (crossedUp bool) {
+// crossing.
+func (b *Bridge) settle(ctx context.Context, caps *client.Caps, err error) {
 	b.linkMu.Lock()
 	defer b.linkMu.Unlock()
 	if err != nil {
@@ -424,7 +426,7 @@ func (b *Bridge) settle(ctx context.Context, caps *client.Caps, err error) (cros
 		b.why = why
 		if b.link == linkDown {
 			// Only the reason changed; the hooks were told at the crossing.
-			return false
+			return
 		}
 		b.link = linkDown
 		hooks := slices.Clone(b.onDown)
@@ -433,12 +435,12 @@ func (b *Bridge) settle(ctx context.Context, caps *client.Caps, err error) (cros
 				fn()
 			}
 		})
-		return false
+		return
 	}
 	b.caps.Store(caps)
 	b.why = downWhy{}
 	if b.link == linkUp {
-		return false
+		return
 	}
 	b.link = linkUp
 	b.log.Info("waxflow bridge up",
@@ -454,7 +456,6 @@ func (b *Bridge) settle(ctx context.Context, caps *client.Caps, err error) (cros
 			fn(ctx, st)
 		}
 	})
-	return true
 }
 
 // runHooks tells the hooks of the crossings queued so far, in the order
@@ -648,9 +649,9 @@ type PlayOptions struct {
 	// nothing to explain it, which is what this exists to prevent.
 	CapFormat string
 	// StartMS asks for the stream to begin this far into the item (the
-	// part). Only a stream that cannot be range-seeked is cut, at the
-	// whole second at or before it; a seekable one is the client's to
-	// seek.
+	// part). Only a stream that cannot be range-seeked is cut, at that
+	// millisecond (nothing under a second in); a seekable one is the
+	// client's to seek.
 	StartMS int64
 	// CutOriginal lets StartMS cut an original that would otherwise play
 	// directly, for a client that can only ask for an offset (Subsonic's
@@ -709,10 +710,14 @@ func (b *Bridge) PlayInfoFor(ctx context.Context, user, apiItemPID string, opts 
 // own resolution just answered asks for one.
 //
 // While the engine is away it mints nothing and answers ErrEngineDown,
-// for the caller to serve the original directly.
+// for the caller to serve the original directly; so too for a source
+// under no root the bridge maps (a library the engine refused).
 func (b *Bridge) PlayInfoForSource(ctx context.Context, user, apiItemPID string, src Source, opts PlayOptions) (PlayInfo, error) {
 	caps := b.Caps()
 	if caps == nil {
+		return PlayInfo{}, ErrEngineDown
+	}
+	if _, err := b.srcRef(src.Path); err != nil {
 		return PlayInfo{}, ErrEngineDown
 	}
 	gainDB, boost := VoiceBoostParams(src, caps, opts.VoiceBoost)
@@ -757,18 +762,18 @@ func (b *Bridge) PlayInfoForSource(ctx context.Context, user, apiItemPID string,
 		shape.MimeType = advertise
 	}
 	// The cut is clamped into the item, since the engine reads one past
-	// the end as an empty stream, and floored to whole seconds: each
-	// distinct cut is a separate encode of the whole remainder in the
-	// engine, so repeats near one spot share one.
-	cutSecs := int64(0)
+	// the end as an empty stream. Under a second in, nothing is cut.
+	cutMS := int64(0)
 	if opts.StartMS > 0 {
-		start := opts.StartMS
+		cutMS = opts.StartMS
 		if src.DurationMS > 0 {
-			start = min(start, src.DurationMS-1)
+			cutMS = min(cutMS, src.DurationMS-1)
 		}
-		cutSecs = start / 1000
+		if cutMS < 1000 {
+			cutMS = 0
+		}
 	}
-	wantsCut := opts.CutOriginal && cutSecs > 0
+	wantsCut := opts.CutOriginal && cutMS > 0
 	// A bitrate cap resolves at mint time like voice boost: clamped to
 	// the caller's own transcode ceiling, then applied only when the
 	// source does not already satisfy it. A capped account's engine
@@ -872,11 +877,11 @@ func (b *Bridge) PlayInfoForSource(ctx context.Context, user, apiItemPID string,
 		streamURL += "&" + shapeKey
 	}
 	var offset int64
-	if cutSecs > 0 && !shape.Seekable {
+	if cutMS > 0 && !shape.Seekable {
 		// Outside the token on purpose: moving the cut costs the client
 		// what minting again would.
-		streamURL += "&t=" + strconv.FormatInt(cutSecs, 10)
-		offset = cutSecs * 1000
+		streamURL += "&t=" + strconv.FormatFloat(float64(cutMS)/1000, 'f', -1, 64)
+		offset = cutMS
 	}
 	return PlayInfo{
 		URL:                streamURL,
@@ -944,6 +949,52 @@ func (b *Bridge) srcRef(path string) (string, error) {
 	return "", fmt.Errorf("flow: %s is under no configured root", path)
 }
 
+// Maps reports whether path lies under a root the bridge maps onto the
+// engine. One under a library the engine refused for its name does not.
+func (b *Bridge) Maps(path string) bool {
+	if b == nil {
+		return false
+	}
+	_, err := b.srcRef(path)
+	return err == nil
+}
+
+// NameRefusedFor reports whether path lies, unmapped, under a library the
+// engine refused for its name: what only the engine makes is refused
+// there for good, where a library unmapped for another cause (a reload
+// the engine refused) is a wait.
+func (b *Bridge) NameRefusedFor(path string) bool {
+	if b == nil || b.Maps(path) {
+		return false
+	}
+	b.rootsMu.RLock()
+	defer b.rootsMu.RUnlock()
+	for _, root := range b.nameRefused {
+		if rel, err := filepath.Rel(root, path); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
+// noteNameRefused records the adds whose names the engine cannot take,
+// and forgets the dropped names.
+func (b *Bridge) noteNameRefused(add []Root, drop []string) {
+	b.rootsMu.Lock()
+	defer b.rootsMu.Unlock()
+	for _, name := range drop {
+		delete(b.nameRefused, name)
+	}
+	for _, r := range add {
+		if engineNames([]Root{r}) != nil {
+			if b.nameRefused == nil {
+				b.nameRefused = map[string]string{}
+			}
+			b.nameRefused[r.Name] = r.Path
+		}
+	}
+}
+
 // AddRoot teaches the bridge a library root created at runtime. Without
 // it a reload the sidecar accepted still leaves streaming broken: srcRef
 // walks the startup snapshot, so a path under a root the bridge has
@@ -960,9 +1011,9 @@ func (b *Bridge) AddRoot(name, path string) {
 // SyncRoot teaches the bridge a library root created at runtime and
 // brings the sidecar to the same set (ChangeRoots). A nil error means
 // streaming from the new root works now, or, while the engine is away or
-// a reload could not reach it, that the root is held until the engine
-// answers and the root is offered again; any error names what an
-// administrator still has to do (an *UnmountedError: the root is kept).
+// a reload could not reach it, that the root is written and reloaded when
+// the engine answers; any error names what an administrator still has to
+// do (an *UnmountedError: the root is kept).
 //
 // Either both sides end up knowing the root or neither does. A refused
 // reload restores the config file and drops the root back out of the
@@ -1150,10 +1201,6 @@ func (b *Bridge) ServeStream(w http.ResponseWriter, r *http.Request) {
 	}
 	if q.Get("join") != "" {
 		// A joined book is an encode of its parts, whatever they hold.
-		if !b.Up() {
-			RefuseEngineDown(w)
-			return
-		}
 		b.serveJoined(w, r, claims.User, pid, q)
 		return
 	}
@@ -1352,36 +1399,37 @@ func streamCut(raw string, shape Shape, durationMS int64) (string, int64, error)
 // concurrency; this shapes exactly like ServeStream (direct play for
 // whole files, a named format for virtual windows) and bills any
 // engine session against the share owner, so a public link never
-// becomes someone else's CPU.
-func (b *Bridge) ServeShareStream(w http.ResponseWriter, r *http.Request, apiItemPID, ownerUserID string) {
+// becomes someone else's CPU. It answers ErrEngineDown, having written
+// nothing, for an item under no root the bridge maps, for the caller to
+// serve as it does with the engine away.
+func (b *Bridge) ServeShareStream(w http.ResponseWriter, r *http.Request, apiItemPID, ownerUserID string) error {
 	src, err := b.resolver.StreamSource(r.Context(), apiItemPID, r.URL.Query().Get("f"))
 	if errors.Is(err, ErrCatalogMaintenance) {
 		// Briefly away, which a player retries; not found, it does not.
 		writeJSONError(w, http.StatusServiceUnavailable, "catalog-maintenance", "the catalog is in maintenance; retry shortly")
-		return
+		return nil
 	}
 	if err != nil {
 		writeJSONError(w, http.StatusNotFound, "not-found", "no streamable item with pid "+apiItemPID)
-		return
+		return nil
 	}
 	ref, err := b.srcRef(src.Path)
 	if err != nil {
-		b.log.Error("share stream resolution", "pid", apiItemPID, "err", err)
-		writeJSONError(w, http.StatusInternalServerError, "internal", "item is not under a streamable root")
-		return
+		// A library the engine refused: served as with the engine away.
+		return ErrEngineDown
 	}
 	// The API serves the original itself while the engine is away; this
 	// is one that went away after that was asked.
 	caps := b.Caps()
 	if caps == nil {
 		RefuseEngineDown(w)
-		return
+		return nil
 	}
 	shape := ShapeFor(src, caps, false)
 	if !shape.Seekable {
 		release, admitted := b.admit(r.Context(), w, ownerUserID)
 		if !admitted {
-			return
+			return nil
 		}
 		defer release()
 	}
@@ -1397,6 +1445,7 @@ func (b *Bridge) ServeShareStream(w http.ResponseWriter, r *http.Request, apiIte
 	}
 	r = r.WithContext(context.WithValue(r.Context(), upstreamQueryKey{}, params.Encode()))
 	b.proxy.ServeHTTP(w, r)
+	return nil
 }
 
 // setWindow bounds a virtual source to its window. An end at the end of
@@ -1497,6 +1546,10 @@ func (b *Bridge) modifyResponse(resp *http.Response) error {
 	return nil
 }
 
+// rootUnavailable answers what the engine cannot reach for an unmounted
+// library folder.
+const rootUnavailable = "this library's folder is not available to the streaming engine right now"
+
 // engineRefusal is what the API answers for a refusal of the engine's, in
 // place of the engine's own body, which names the file it could not open
 // and speaks the engine's codes. The status a player acts on stays, save
@@ -1516,6 +1569,9 @@ func engineRefusal(resp *http.Response, item bool) (status int, code, message st
 		return http.StatusTooManyRequests, "transcode-limited", "the streaming engine is busy; retry shortly"
 	case busy:
 		message = "the streaming engine is busy; retry shortly"
+	case status == http.StatusServiceUnavailable && sidecarCode(resp) == string(waxerr.CodeRootUnavailable):
+		// The engine retries the folder itself and mounts it once it opens.
+		message = rootUnavailable
 	case status == http.StatusGone:
 		code, message = "stream-stale", "the stream no longer matches the file on disk; re-request it"
 	case keyRefused(resp):

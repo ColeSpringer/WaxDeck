@@ -40,13 +40,11 @@ func (l *Roots) EngineState() EngineState {
 }
 
 // EngineBridge is the streaming bridge as the service follows it: its
-// crossings, the roots it holds for an answer, and its runtime-root
-// surface.
+// crossings and its runtime-root surface.
 type EngineBridge interface {
 	FlowRootSync
 	OnUp(fn func(ctx context.Context, st flow.Status))
 	OnDown(fn func())
-	OnHeld(fn func(held []string))
 }
 
 // FollowEngine has the service track the streaming engine through the
@@ -54,10 +52,9 @@ type EngineBridge interface {
 // every answer that ends an outage the roots the engine should map, the
 // ones it refused before the outage included. The bridge is wired for
 // roots at once, so every root operation works before the engine first
-// answers, as during any outage: the bridge holds the change for the
-// engine and it is offered again when the engine answers, and so is one
-// held for an answer that crossed nothing (a reload that ran out of time
-// while the engine stayed up). Called once, before the bridge runs.
+// answers, as during any outage: the bridge writes the change for the
+// engine and reloads it when the engine answers. Called once, before the
+// bridge runs.
 func (l *Roots) FollowEngine(ctx context.Context, b EngineBridge) {
 	l.SetEngineState(ctx, EngineState{Configured: true})
 	l.SetFlowRoots(b)
@@ -72,7 +69,6 @@ func (l *Roots) FollowEngine(ctx context.Context, b EngineBridge) {
 		l.flowOutages.Add(1)
 		l.SetEngineState(ctx, EngineState{Configured: true})
 	})
-	b.OnHeld(l.OfferHeldRoots)
 }
 
 // engineKeepsRoot reports a root offer the engine took but could not open
@@ -82,19 +78,11 @@ func engineKeepsRoot(err error) bool {
 	return errors.As(err, &unmounted)
 }
 
-// OfferHeldRoots offers the engine again the roots it held for an answer,
-// which were told they wait as a refused root is: their refusal is let go
-// and the root sync offers them, off the caller.
-func (l *Roots) OfferHeldRoots(held []string) {
-	l.workers.GoOnce(l.procCtx, "flow-roots", func(ctx context.Context) error {
-		l.flowSyncMu.Lock()
-		for _, name := range held {
-			delete(l.flowRefused, name)
-		}
-		l.flowSyncMu.Unlock()
-		l.syncFlowRoots(ctx)
-		return nil
-	})
+// engineRefusesName reports a root offer refused for its name, which no
+// wait cures.
+func engineRefusesName(err error) bool {
+	_, ok := errors.AsType[*flow.RootNameError](err)
+	return ok
 }
 
 // engineAway reports a configured engine that is not answering.

@@ -1,65 +1,27 @@
 package flow
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/colespringer/waxflow/codec/mp3"
-
-	"github.com/colespringer/waxdeck/fixtures"
-
 	"github.com/colespringer/waxdeck/server/internal/auth"
-	"github.com/colespringer/waxdeck/server/internal/mp3join"
 )
-
-// mp3Part renders a tagged MP3 the way the engine streams one: an ID3v2
-// tag, an Info frame stating the part's own length, then the audio.
-func mp3Part(t *testing.T, dir, name string, d time.Duration, rate, channels int) []byte {
-	t.Helper()
-	paths, err := fixtures.Generate(dir, fixtures.Spec{
-		Name: name, Codec: fixtures.CodecMP3, Duration: d,
-		SampleRate: rate, Channels: channels,
-		Tags: map[string]string{"TITLE": name},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := os.ReadFile(paths[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	return b
-}
-
-// mp3Frames splits a bare MP3 stream into its frames, failing on any byte
-// that is not part of one.
-func mp3Frames(t *testing.T, b []byte) [][]byte {
-	t.Helper()
-	var frames [][]byte
-	for off := 0; off < len(b); {
-		h, err := mp3.ParseHeader(b[off:])
-		if err != nil || h.Size() == 0 || off+h.Size() > len(b) {
-			t.Fatalf("byte %d of %d is not the start of a whole frame (%v)", off, len(b), err)
-		}
-		frames = append(frames, b[off:off+h.Size()])
-		off += h.Size()
-	}
-	return frames
-}
 
 // partSpec is one part of a test book: what the catalog says of it.
 type partSpec struct {
@@ -68,35 +30,39 @@ type partSpec struct {
 	codec       string
 	bitrateKbps int
 	rate, ch    int
+	lufs        *float64
 }
 
-// book is a multi-file book on disk and its catalog layout. The engine
-// stand-in serves each part as the rendered MP3 under its root reference,
-// whatever it is asked for: what the real engine would encode.
+// book is a multi-file book on disk, its catalog layout and its parts'
+// stored loudness (read as the service reads it, apart from the layout),
+// and the engine's side of minting it: every mint's members in order, and
+// how the next mint answers ("" mints, "pending" leaves it measuring,
+// "measured" measures it within a poll, "drop" loses the engine
+// mid-request, anything else is the engine refusing it under that code).
 type book struct {
-	dir   string
-	parts []Part
-	mp3   map[string][]byte // root reference to the part's rendering
+	dir      string
+	parts    []Part
+	loudness map[string]*float64
+	mu       sync.Mutex
+	mints    [][]string
+	mint     string
+	// measure is how long a "measured" mint's job runs before it is done.
+	measure  time.Duration
+	mintedAt time.Time
 }
 
 func newBook(t *testing.T, specs ...partSpec) *book {
 	t.Helper()
-	bk := &book{dir: t.TempDir(), mp3: map[string][]byte{}}
+	bk := &book{dir: t.TempDir(), loudness: map[string]*float64{}}
 	for _, s := range specs {
-		rate, ch := s.rate, s.ch
-		if rate == 0 {
-			rate = 44100
-		}
-		if ch == 0 {
-			ch = 2
-		}
-		rendered := mp3Part(t, bk.dir, s.name, s.d, rate, ch)
 		path := filepath.Join(bk.dir, s.name+".mp3")
+		if err := os.WriteFile(path, []byte(s.name), 0o644); err != nil {
+			t.Fatal(err)
+		}
 		fi, err := os.Stat(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		bk.mp3["lib/"+s.name+".mp3"] = rendered
 		bk.parts = append(bk.parts, Part{
 			FilePID: "fi-" + s.name,
 			Src: Source{
@@ -106,8 +72,15 @@ func newBook(t *testing.T, specs ...partSpec) *book {
 			},
 			Rate: s.rate, Channels: s.ch,
 		})
+		bk.loudness[path] = s.lufs
 	}
 	return bk
+}
+
+// FillLoudness reads a part's stored loudness, which StreamParts leaves
+// out.
+func (bk *book) FillLoudness(_ context.Context, src *Source) {
+	src.IntegratedLUFS = bk.loudness[src.Path]
 }
 
 func (bk *book) StreamSource(_ context.Context, _, filePID string) (Source, error) {
@@ -121,28 +94,124 @@ func (bk *book) StreamSource(_ context.Context, _, filePID string) (Source, erro
 
 func (bk *book) StreamParts(context.Context, string) ([]Part, error) { return bk.parts, nil }
 
-// newJoinedBridge is newTestBridge over a book, with the engine stand-in
-// answering every request but /caps.
+func (bk *book) minted() [][]string {
+	bk.mu.Lock()
+	defer bk.mu.Unlock()
+	return slices.Clone(bk.mints)
+}
+
+// mintTimeline answers POST /hls/timeline as the engine does: the same
+// digest for the same members.
+func (bk *book) mintTimeline(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Srcs []struct {
+			Src string `json:"src"`
+		} `json:"srcs"`
+		CrossfadeSeconds float64 `json:"crossfadeSeconds"`
+	}
+	json.NewDecoder(r.Body).Decode(&req)
+	var srcs []string
+	for _, s := range req.Srcs {
+		srcs = append(srcs, s.Src)
+	}
+	bk.mu.Lock()
+	bk.mints = append(bk.mints, srcs)
+	bk.mintedAt = time.Now()
+	mint := bk.mint
+	bk.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	switch {
+	case req.CrossfadeSeconds != 0:
+		w.WriteHeader(http.StatusBadRequest)
+		io.WriteString(w, `{"code":"invalid-request","error":"a book has no crossfade"}`)
+	case mint == "pending" || mint == "measured":
+		w.WriteHeader(http.StatusAccepted)
+		io.WriteString(w, `{"schemaVersion":2,"id":"measure1","state":"queued"}`)
+	case mint == "drop":
+		conn, _, _ := http.NewResponseController(w).Hijack()
+		conn.Close()
+	case mint == "root-unavailable":
+		w.WriteHeader(http.StatusServiceUnavailable)
+		fmt.Fprintf(w, `{"code":%q,"error":"root lib is not mounted"}`, mint)
+	case mint != "":
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		fmt.Fprintf(w, `{"code":%q,"error":"will not render lib/one.mp3"}`, mint)
+	default:
+		w.WriteHeader(http.StatusCreated)
+		json.NewEncoder(w).Encode(timelineOf(srcs))
+	}
+}
+
+// timelineOf is the engine's timeline of srcs.
+func timelineOf(srcs []string) map[string]any {
+	return map[string]any{
+		"schemaVersion": 1, "tl": "tl-" + strings.Join(srcs, "+"), "members": len(srcs),
+		"durationSeconds": 15.0, "envelopeRate": 44100,
+	}
+}
+
+// job answers the measuring job's state: done with the last mint's
+// timeline once it has measured for bk.measure, else running on.
+func (bk *book) job(w http.ResponseWriter) {
+	bk.mu.Lock()
+	mint := bk.mint
+	measuring := time.Since(bk.mintedAt) < bk.measure
+	var srcs []string
+	if len(bk.mints) > 0 {
+		srcs = bk.mints[len(bk.mints)-1]
+	}
+	bk.mu.Unlock()
+	if mint != "measured" || measuring {
+		fmt.Fprint(w, `{"schemaVersion":2,"id":"measure1","state":"running"}`)
+		return
+	}
+	json.NewEncoder(w).Encode(map[string]any{
+		"schemaVersion": 2, "id": "measure1", "type": "timeline", "state": "done", "timeline": timelineOf(srcs),
+	})
+}
+
+// joinedCapsJSON is capsJSON from an engine that streams a timeline
+// progressively.
+func joinedCapsJSON() string {
+	return strings.Replace(capsJSON(), `"progressive":true`, `"progressive":true,"timelines":true,"timelineStream":true`, 1)
+}
+
+// newJoinedBridge is newTestBridge over a book, the engine stand-in
+// minting its timelines and engine answering every other request.
 func newJoinedBridge(t *testing.T, engine http.HandlerFunc, bk *book) (*Bridge, *fakeGate) {
 	t.Helper()
+	return newJoinedBridgeWith(t, joinedCapsJSON(), engine, bk)
+}
+
+func newJoinedBridgeWith(t *testing.T, caps string, engine http.HandlerFunc, bk *book) (*Bridge, *fakeGate) {
+	t.Helper()
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/caps" {
-			fmt.Fprint(w, capsJSON())
-			return
+		switch r.URL.Path {
+		case "/caps":
+			fmt.Fprint(w, caps)
+		case "/hls/timeline":
+			bk.mintTimeline(w, r)
+		case "/jobs/measure1":
+			bk.job(w)
+		default:
+			engine(w, r)
 		}
-		engine(w, r)
 	}))
 	t.Cleanup(fake.Close)
 	b, err := New(context.Background(), Config{
-		BaseURL:  fake.URL,
-		APIKey:   "key",
-		Roots:    []Root{{Name: "lib", Path: bk.dir}},
-		Tokens:   auth.NewMediaTokens([]byte("test-secret-test-secret-test-sec"), 0),
-		Resolver: bk,
+		BaseURL:            fake.URL,
+		APIKey:             "key",
+		Roots:              []Root{{Name: "lib", Path: bk.dir}},
+		Tokens:             auth.NewMediaTokens([]byte("test-secret-test-secret-test-sec"), 0),
+		Resolver:           bk,
+		TimelineInlineWait: 50 * time.Millisecond,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Past the inline wait, as a book's is past a queue's; no test waits a
+	// real one out.
+	b.joinedWait = 500 * time.Millisecond
 	connect(t, b)
 	gate := &fakeGate{}
 	b.SetTranscodeGate(gate)
@@ -172,30 +241,31 @@ func threeParts(t *testing.T) *book {
 		partSpec{name: "three", d: 6 * time.Second, codec: "aac", bitrateKbps: 64})
 }
 
-// A book in parts mints as one stream from the part the position falls
-// in: that part cut there, the rest whole after it, all of it MP3.
-func TestJoinedPlayInfoMintsTheRestOfTheBookAsOneStream(t *testing.T) {
+// threeRefs is threeParts' members as the engine knows them, in order.
+var threeRefs = []string{"lib/one.mp3", "lib/two.mp3", "lib/three.mp3"}
+
+// A book in parts mints as one stream over the whole book, started on
+// the book's own clock to the millisecond, all of it MP3.
+func TestJoinedPlayInfoMintsTheWholeBookAsOneStream(t *testing.T) {
 	b, _ := newJoinedBridge(t, http.NotFound, threeParts(t))
-	info, q := mintJoined(t, b, PlayOptions{FilePID: "fi-two", StartMS: 2500})
-	if q.Get("f") != "fi-two" || q.Get("join") != "1" || q.Get("fmt") != "mp3" || q.Get("t") != "2.5" {
-		t.Fatalf("minted %s, want part two joined to the end as mp3, cut at 2.5", info.URL)
+	info, q := mintJoined(t, b, PlayOptions{StartMS: 6500})
+	if q.Has("f") || q.Get("join") != "1" || q.Get("fmt") != "mp3" || q.Get("t") != "6.5" {
+		t.Fatalf("minted %s, want the book joined as mp3 from 6.5 s", info.URL)
 	}
-	if info.MimeType != "audio/mpeg" || info.Seekable || info.StartOffsetMS != 2500 || info.DurationMS != 11_000 {
-		t.Fatalf("info = %+v, want unseekable audio/mpeg of parts two and three, from 2.5 s in", info)
+	if info.MimeType != "audio/mpeg" || info.Seekable || info.StartOffsetMS != 6500 || info.DurationMS != 15_000 {
+		t.Fatalf("info = %+v, want unseekable audio/mpeg of the 15 s book, from 6.5 s in", info)
 	}
-	// The caller aligns the cut on the book, where whole seconds share an
-	// encode; in the part it lands to the millisecond, inside the part.
-	for start, want := range map[int64]string{630: "0.63", 999_999: "4.999"} {
-		info, q := mintJoined(t, b, PlayOptions{FilePID: "fi-two", StartMS: start})
+	// Past the end, the book's last millisecond.
+	for start, want := range map[int64]string{630: "0.63", 999_999: "14.999"} {
+		info, q := mintJoined(t, b, PlayOptions{StartMS: start})
 		if wantMS, _ := strconv.ParseFloat(want, 64); q.Get("t") != want || info.StartOffsetMS != int64(wantMS*1000+0.5) {
 			t.Errorf("a start %d ms in = t %q, offset %d; want %s", start, q.Get("t"), info.StartOffsetMS, want)
 		}
 	}
 
-	// From the top it opens on the first part, uncut.
 	info, q = mintJoined(t, b, PlayOptions{})
-	if q.Get("f") != "fi-one" || q.Get("join") != "1" || q.Has("t") || info.DurationMS != 15_000 || info.StartOffsetMS != 0 {
-		t.Fatalf("from the top: %s (%+v), want the whole book from part one", info.URL, info)
+	if q.Get("join") != "1" || q.Has("t") || info.DurationMS != 15_000 || info.StartOffsetMS != 0 {
+		t.Fatalf("from the top: %s (%+v), want the whole book uncut", info.URL, info)
 	}
 }
 
@@ -237,27 +307,31 @@ func TestJoinedPlayInfoTakesTheBooksOwnRate(t *testing.T) {
 	}
 }
 
-// engine stands in for the sidecar under joined fetches: it serves each
-// part's rendering by root reference and records every request in order.
+// An engine that streams no timeline cannot join a book: the mint says
+// so as an engine away does, and so does a fetch.
+func TestJoinedStreamNeedsAnEngineThatStreamsTimelines(t *testing.T) {
+	bk := threeParts(t)
+	var asked atomic.Int32
+	b, _ := newJoinedBridgeWith(t, capsJSON(), func(http.ResponseWriter, *http.Request) { asked.Add(1) }, bk)
+	if _, err := b.JoinedPlayInfo(context.Background(), "us-1", "bk-X", PlayOptions{}); !errors.Is(err, ErrEngineDown) {
+		t.Fatalf("JoinedPlayInfo = %v, want ErrEngineDown", err)
+	}
+	rec := httptest.NewRecorder()
+	b.ServeStream(rec, httptest.NewRequest("GET", shapedURL(t, b, "bk-X", url.Values{"join": {"1"}, "fmt": {"mp3"}, "br": {"64"}}), nil))
+	decodeEngineDown(t, rec)
+	if asked.Load() != 0 || len(bk.minted()) != 0 {
+		t.Fatalf("the engine was asked %d times and minted %d timelines", asked.Load(), len(bk.minted()))
+	}
+}
+
+// engine stands in for the sidecar's /stream under joined fetches: it
+// serves a timeline's rendering and records every request in order.
 type engine struct {
-	bk *book
-	mu sync.Mutex
-	// got is every request, in arrival order.
+	mu  sync.Mutex
 	got []engineReq
-	// fail answers a part with this status in the engine's envelope,
-	// under the engine's own code for it unless code names another.
-	fail map[string]int
-	code map[string]string
-	// busy refuses a part this many times as the engine's pool being
-	// full before it serves it; a negative count refuses it every time.
-	busy map[string]int
-	// endsEarly sends this many bytes of a part and ends the response
-	// well-formed, as the engine ends a live encode that failed part-way.
-	endsEarly map[string]int
-	// cutShort sends half a part and drops the connection; hold sends half
-	// and waits for the request to end, closing left when it does.
-	cutShort, hold string
-	left           chan struct{}
+	// fail refuses every stream with this status in the engine's
+	// envelope, under its own code for it.
+	fail int
 }
 
 type engineReq struct {
@@ -265,18 +339,8 @@ type engineReq struct {
 	q              url.Values
 }
 
-func newEngine(bk *book) *engine {
-	return &engine{bk: bk, fail: map[string]int{}, code: map[string]string{}, busy: map[string]int{},
-		endsEarly: map[string]int{}, left: make(chan struct{})}
-}
-
-// set changes the stand-in's behaviour under its lock: the server's
-// goroutines read it.
-func (e *engine) set(f func(*engine)) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	f(e)
-}
+// rendering is what the stand-in sends for a timeline.
+func rendering(tl string) string { return "mp3 of " + tl }
 
 func (e *engine) requests() []engineReq {
 	e.mu.Lock()
@@ -286,192 +350,133 @@ func (e *engine) requests() []engineReq {
 
 func (e *engine) serve(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	src := q.Get("src")
 	e.mu.Lock()
 	e.got = append(e.got, engineReq{r.Method, r.Header.Get("X-API-Key"), q})
-	status, code, cutShort, hold := e.fail[src], e.code[src], e.cutShort == src, e.hold == src
-	busy, early := e.busy[src] != 0, e.endsEarly[src]
-	if e.busy[src] > 0 {
-		e.busy[src]--
-	}
+	status := e.fail
 	e.mu.Unlock()
-	retryAfter := "3"
-	if busy {
-		status, code, retryAfter = http.StatusServiceUnavailable, "overloaded", "1"
+	if rng := r.Header.Get("Range"); status == 0 && rng != "" && rng != "bytes=0-" {
+		// A live encode's own rule: only the whole stream from its start.
+		w.Header().Set("Content-Range", "bytes */*")
+		status = http.StatusRequestedRangeNotSatisfiable
 	}
 	if status != 0 {
-		if code == "" {
-			code = map[int]string{404: "not-found", 410: "source-changed", 500: "internal", 503: "overloaded"}[status]
-		}
+		code := map[int]string{404: "not-found", 410: "source-changed", 416: "invalid-request", 503: "overloaded"}[status]
 		w.Header().Set("Content-Type", "application/json")
 		if status == http.StatusServiceUnavailable {
-			w.Header().Set("Retry-After", retryAfter)
+			w.Header().Set("Retry-After", "3")
 		}
 		w.WriteHeader(status)
-		fmt.Fprintf(w, `{"schemaVersion":1,"code":%q,"error":"refused"}`, code)
-		return
-	}
-	body, ok := e.bk.mp3[src]
-	if !ok {
-		http.NotFound(w, r)
+		fmt.Fprintf(w, `{"schemaVersion":1,"code":%q,"error":"refused lib/one.mp3"}`, code)
 		return
 	}
 	w.Header().Set("Content-Type", "audio/mpeg")
-	switch {
-	case r.Method == http.MethodHead:
-		w.WriteHeader(http.StatusOK)
-	case early > 0:
-		w.Write(body[:early])
-		w.(http.Flusher).Flush()
-	case cutShort:
-		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-		w.Write(body[:len(body)/2])
-	case hold:
-		w.Write(body[:len(body)/2])
-		w.(http.Flusher).Flush()
-		<-r.Context().Done()
-		close(e.left)
-	default:
-		w.Write(body)
+	w.Header().Set("Accept-Ranges", "none")
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		io.WriteString(w, rendering(q.Get("tl")))
 	}
 }
 
-// fetchJoined serves req through ServeStream and says whether the handler
-// broke the response off, as net/http does for ErrAbortHandler.
-func fetchJoined(t *testing.T, b *Bridge, req *http.Request) (rec *httptest.ResponseRecorder, aborted bool) {
+// fetchJoined serves req through ServeStream.
+func fetchJoined(t *testing.T, b *Bridge, req *http.Request) *httptest.ResponseRecorder {
 	t.Helper()
-	rec = httptest.NewRecorder()
-	func() {
-		defer func() {
-			if v := recover(); v != nil {
-				if v != http.ErrAbortHandler {
-					panic(v)
-				}
-				aborted = true
-			}
-		}()
-		b.ServeStream(rec, req)
-	}()
-	return rec, aborted
+	rec := httptest.NewRecorder()
+	b.ServeStream(rec, req)
+	return rec
 }
 
-// audioOf is the named parts end to end as the frame copier passes each
-// whole one (mp3join's own tests pin what that is).
-func audioOf(t *testing.T, bk *book, names ...string) []byte {
-	t.Helper()
-	var out bytes.Buffer
-	for _, n := range names {
-		if _, readErr, writeErr := mp3join.Copy(&out, bytes.NewReader(bk.mp3["lib/"+n+".mp3"]), mp3join.Shape{}, func() {}); readErr != nil || writeErr != nil {
-			t.Fatal(readErr, writeErr)
-		}
-	}
-	return out.Bytes()
-}
-
-// The book plays as one stream from the part the URL opens on: that part
-// from its cut, then each part after it whole and in order, all encoded
-// to one format, copied out as bare frames under a live encode's headers.
-func TestServeStreamJoinsTheBookFromItsStartPart(t *testing.T) {
+// The book plays as the engine's one encode of its parts as a timeline:
+// minted from every part in reading order, then asked for once as MP3 at
+// the book's envelope and rate, gain stated, from the start the URL
+// carries, and proxied as any stream.
+func TestServeStreamPlaysTheBookAsOneTimelineEncode(t *testing.T) {
 	bk := threeParts(t)
-	e := newEngine(bk)
+	e := &engine{}
 	b, gate := newJoinedBridge(t, e.serve, bk)
-	info, _ := mintJoined(t, b, PlayOptions{FilePID: "fi-two", StartMS: 2500})
+	info, _ := mintJoined(t, b, PlayOptions{StartMS: 6500})
 
-	rec, aborted := fetchJoined(t, b, httptest.NewRequest("GET", info.URL, nil))
-	if aborted || rec.Code != 200 {
-		t.Fatalf("joined fetch = %d (aborted %v): %.200s", rec.Code, aborted, rec.Body.String())
+	rec := fetchJoined(t, b, httptest.NewRequest("GET", info.URL, nil))
+	tl := "tl-" + strings.Join(threeRefs, "+")
+	if rec.Code != 200 || rec.Header().Get("Content-Type") != "audio/mpeg" || rec.Body.String() != rendering(tl) {
+		t.Fatalf("joined fetch = %d %v: %q, want the engine's rendering of the timeline", rec.Code, rec.Header(), rec.Body.String())
 	}
-	h := rec.Header()
-	if h.Get("Content-Type") != "audio/mpeg" || h.Get("Content-Length") != "" ||
-		h.Get("Accept-Ranges") != "none" || h.Get("Cache-Control") != "no-store" {
-		t.Fatalf("headers = %v, want a live mp3 encode's: no length, no ranges, no store", h)
-	}
-	if want := audioOf(t, bk, "two", "three"); !bytes.Equal(rec.Body.Bytes(), want) {
-		t.Fatalf("body = %d bytes, want the %d bytes of parts two and three's frames", rec.Body.Len(), len(want))
+	if mints := bk.minted(); len(mints) != 1 || !slices.Equal(mints[0], threeRefs) {
+		t.Fatalf("minted %v, want one timeline of every part in order", mints)
 	}
 	got := e.requests()
-	if len(got) != 2 {
-		t.Fatalf("the engine saw %d requests, want parts two and three", len(got))
+	if len(got) != 1 {
+		t.Fatalf("the engine streamed %d times, want once for the whole book", len(got))
 	}
-	for i, want := range []struct{ src, cut string }{{"lib/two.mp3", "2.5"}, {"lib/three.mp3", ""}} {
-		q := got[i].q
-		if got[i].method != "GET" || got[i].apiKey != "key" || q.Get("src") != want.src || q.Get("t") != want.cut ||
-			q.Get("format") != "mp3" || q.Get("bitrate") != "64" || q.Get("rate") != "44100" || q.Get("ch") != "2" ||
-			q.Get("id") == "" {
-			t.Errorf("request %d = %s %v, want %s cut at %q as mp3 at 64 kbps, 44100 Hz stereo", i, got[i].method, q, want.src, want.cut)
-		}
+	q := got[0].q
+	want := url.Values{
+		"tl": {tl}, "format": {"mp3"}, "bitrate": {"64"}, "rate": {"44100"}, "ch": {"2"}, "gain": {"off"}, "t": {"6.5"},
 	}
-	if gate.acquired != 1 || gate.held != 0 {
-		t.Fatalf("slots taken %d, still held %d; want one for the whole book, given back", gate.acquired, gate.held)
+	if got[0].method != "GET" || got[0].apiKey != "key" || q.Encode() != want.Encode() {
+		t.Fatalf("the engine was asked %s %v, want GET %v", got[0].method, q, want)
+	}
+	if gate.acquired != 1 || gate.held != 0 || gate.kinds[0] != TranscodeStream {
+		t.Fatalf("slots taken %d (%v), still held %d; want one stream slot for the whole book, given back", gate.acquired, gate.kinds, gate.held)
+	}
+
+	// Fetched again, the same parts mint the same timeline.
+	if rec := fetchJoined(t, b, httptest.NewRequest("GET", info.URL, nil)); rec.Code != 200 {
+		t.Fatalf("a second fetch = %d", rec.Code)
+	}
+	if got := e.requests(); len(got) != 2 || got[1].q.Get("tl") != tl {
+		t.Fatalf("a second fetch asked for %v, want the same timeline", got[1:])
 	}
 }
 
-// One session slot covers the whole book, and a refused one opens no part.
+// A timeline has one gain, never a tag's: the parts' stored loudness
+// levels the book as it levels a queue, and a book nothing measured
+// plays as it is.
+func TestJoinedStreamLevelsTheBookByItsStoredLoudness(t *testing.T) {
+	lufs := -24.0
+	bk := newBook(t,
+		partSpec{name: "one", d: 4 * time.Second, codec: "aac", bitrateKbps: 64, lufs: &lufs},
+		partSpec{name: "two", d: 5 * time.Second, codec: "aac", bitrateKbps: 64})
+	e := &engine{}
+	b, _ := newJoinedBridge(t, e.serve, bk)
+	info, _ := mintJoined(t, b, PlayOptions{})
+	if rec := fetchJoined(t, b, httptest.NewRequest("GET", info.URL, nil)); rec.Code != 200 {
+		t.Fatalf("fetch = %d", rec.Code)
+	}
+	if got := e.requests(); len(got) != 1 || got[0].q.Get("gain") != "6" {
+		t.Fatalf("the engine was asked %v, want the book lifted 6 dB to the target", got)
+	}
+}
+
+// One session slot covers the whole book, and a refused one neither
+// mints nor streams.
 func TestJoinedStreamIsOneTranscodeSession(t *testing.T) {
 	bk := threeParts(t)
-	e := newEngine(bk)
+	e := &engine{}
 	b, gate := newJoinedBridge(t, e.serve, bk)
 	info, _ := mintJoined(t, b, PlayOptions{})
 
 	gate.refuse = true
-	rec, _ := fetchJoined(t, b, httptest.NewRequest("GET", info.URL, nil))
+	rec := fetchJoined(t, b, httptest.NewRequest("GET", info.URL, nil))
 	if rec.Code != http.StatusTooManyRequests || !strings.Contains(rec.Body.String(), "transcode-limited") {
 		t.Fatalf("a full server = %d %s, want 429 transcode-limited", rec.Code, rec.Body.String())
 	}
-	if n := len(e.requests()); n != 0 {
-		t.Fatalf("a refused stream asked the engine %d times", n)
+	if n, m := len(e.requests()), len(bk.minted()); n != 0 || m != 0 {
+		t.Fatalf("a refused stream minted %d timelines and asked the engine %d times", m, n)
 	}
 
 	gate.refuse = false
-	rec, _ = fetchJoined(t, b, httptest.NewRequest("GET", info.URL, nil))
-	if rec.Code != 200 || len(e.requests()) != 3 {
-		t.Fatalf("the whole book = %d over %d engine requests, want 200 over 3", rec.Code, len(e.requests()))
+	rec = fetchJoined(t, b, httptest.NewRequest("GET", info.URL, nil))
+	if rec.Code != 200 || len(e.requests()) != 1 {
+		t.Fatalf("the whole book = %d over %d engine requests, want 200 over one", rec.Code, len(e.requests()))
 	}
 	if gate.acquired != 1 || gate.held != 0 || len(gate.kinds) != 1 || gate.kinds[0] != TranscodeStream {
-		t.Fatalf("slots: %d taken (%v), %d held; want one stream slot for three parts, given back", gate.acquired, gate.kinds, gate.held)
+		t.Fatalf("slots: %d taken (%v), %d held; want one stream slot, given back", gate.acquired, gate.kinds, gate.held)
 	}
 }
 
-// A part that fails once audio has gone out breaks the response off after
-// the last whole frame, so the listener's player sees a failed transfer
-// rather than the book's end. The failure is logged and the slot goes back.
-func TestJoinedStreamBreaksOffWhenALaterPartFails(t *testing.T) {
-	for name, set := range map[string]func(*engine){
-		"a part the engine refuses": func(e *engine) { e.fail["lib/three.mp3"] = 500 },
-		"a part cut off mid-stream": func(e *engine) { e.cutShort = "lib/three.mp3" },
-	} {
-		t.Run(name, func(t *testing.T) {
-			bk := threeParts(t)
-			e := newEngine(bk)
-			e.set(set)
-			b, gate := newJoinedBridge(t, e.serve, bk)
-			var logged bytes.Buffer
-			b.log = slog.New(slog.NewTextHandler(&logged, nil))
-			info, _ := mintJoined(t, b, PlayOptions{FilePID: "fi-two"})
-
-			rec, aborted := fetchJoined(t, b, httptest.NewRequest("GET", info.URL, nil))
-			if !aborted || rec.Code != 200 {
-				t.Fatalf("status %d, aborted %v; want a 200 broken off", rec.Code, aborted)
-			}
-			body := rec.Body.Bytes()
-			mp3Frames(t, body) // whole frames only
-			if two := audioOf(t, bk, "two"); !bytes.HasPrefix(body, two) {
-				t.Fatalf("body = %d bytes, want part two's %d whole first", len(body), len(two))
-			}
-			if !strings.Contains(logged.String(), "fi-three") {
-				t.Fatalf("the failed part was not logged: %q", logged.String())
-			}
-			if gate.held != 0 {
-				t.Fatalf("%d slots still held after the break", gate.held)
-			}
-		})
-	}
-}
-
-// Before the first byte the first part's refusal is the response, in the
-// API's own words, as for any stream: a busy engine is transcode-limited,
-// a changed file stale; anything else keeps the engine's status.
-func TestJoinedStreamAnswersTheFirstPartsRefusal(t *testing.T) {
+// The engine's refusal of the stream is the response, in the API's own
+// words, as for any stream: a busy engine is transcode-limited, a changed
+// file stale; anything else keeps the engine's status.
+func TestJoinedStreamAnswersTheEnginesRefusal(t *testing.T) {
 	for _, c := range []struct {
 		status     int
 		want       int
@@ -483,227 +488,205 @@ func TestJoinedStreamAnswersTheFirstPartsRefusal(t *testing.T) {
 		{http.StatusNotFound, http.StatusNotFound, "not-found", ""},
 	} {
 		bk := threeParts(t)
-		e := newEngine(bk)
-		e.set(func(e *engine) { e.fail["lib/one.mp3"] = c.status })
+		e := &engine{fail: c.status}
 		b, gate := newJoinedBridge(t, e.serve, bk)
 		info, _ := mintJoined(t, b, PlayOptions{})
-		rec, aborted := fetchJoined(t, b, httptest.NewRequest("GET", info.URL, nil))
+		rec := fetchJoined(t, b, httptest.NewRequest("GET", info.URL, nil))
 		var env struct{ Code string }
 		json.Unmarshal(rec.Body.Bytes(), &env)
-		if aborted || rec.Code != c.want || env.Code != c.code || rec.Header().Get("Retry-After") != c.retryAfter {
-			t.Errorf("engine %d = %d %q (Retry-After %q, aborted %v), want %d %q", c.status, rec.Code, env.Code,
-				rec.Header().Get("Retry-After"), aborted, c.want, c.code)
+		if rec.Code != c.want || env.Code != c.code || rec.Header().Get("Retry-After") != c.retryAfter ||
+			strings.Contains(rec.Body.String(), "lib/") {
+			t.Errorf("engine %d = %d %s (Retry-After %q), want %d %q", c.status, rec.Code, rec.Body.String(),
+				rec.Header().Get("Retry-After"), c.want, c.code)
 		}
-		if n := len(e.requests()); n != 1 || gate.held != 0 {
-			t.Errorf("engine %d: %d requests, %d slots held; want the first part asked alone, slot back", c.status, n, gate.held)
+		if gate.held != 0 {
+			t.Errorf("engine %d: %d slots held", c.status, gate.held)
 		}
 	}
 }
 
-// serveAborts serves req through ServeStream into w and says whether the
-// handler broke the response off, as net/http does for ErrAbortHandler.
-func serveAborts(b *Bridge, w http.ResponseWriter, req *http.Request) (aborted bool) {
-	defer func() {
-		if v := recover(); v != nil {
-			if v != http.ErrAbortHandler {
-				panic(v)
-			}
-			aborted = true
-		}
-	}()
-	b.ServeStream(w, req)
-	return false
-}
-
-// A listener who leaves ends the response there: the part being read is
-// let go, and no part after it is asked for.
-func TestJoinedStreamStopsWhenTheListenerLeaves(t *testing.T) {
-	bk := threeParts(t)
-	e := newEngine(bk)
-	e.set(func(e *engine) { e.hold = "lib/two.mp3" })
-	b, gate := newJoinedBridge(t, e.serve, bk)
-	info, _ := mintJoined(t, b, PlayOptions{FilePID: "fi-two"})
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	w := &leavingWriter{ResponseRecorder: httptest.NewRecorder(), leave: cancel}
-	serveAborts(b, w, httptest.NewRequest("GET", info.URL, nil).WithContext(ctx))
-	select {
-	case <-e.left:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the engine's request for part two was never let go")
-	}
-	if n := len(e.requests()); n != 1 {
-		t.Fatalf("the engine saw %d requests, want part two's alone", n)
-	}
-	if gate.held != 0 {
-		t.Fatalf("%d slots still held after the listener left", gate.held)
-	}
-}
-
-// leavingWriter is a client that hangs up as its first audio arrives.
-type leavingWriter struct {
-	*httptest.ResponseRecorder
-	leave context.CancelFunc
-}
-
-func (w *leavingWriter) Write([]byte) (int, error) {
-	w.leave()
-	return 0, errors.New("the listener hung up")
-}
-
-// cancellingWriter is a listener still reading while the server cancels
-// the request under it, as a shutdown does, once its first audio arrives.
-type cancellingWriter struct {
-	*httptest.ResponseRecorder
-	cancel context.CancelFunc
-}
-
-func (w *cancellingWriter) Write(p []byte) (int, error) {
-	w.cancel()
-	return w.ResponseRecorder.Write(p)
-}
-
-// A request the server cancels (a shutdown cancels every one) breaks the
-// response off as a lost part does: no length rides it, so a clean end
-// would read as the book's end. Before the first byte it is the proxy's
-// answer to an engine it could not reach, never an empty 200.
-func TestJoinedStreamBreaksOffWhenTheServerCancels(t *testing.T) {
-	bk := threeParts(t)
-	e := newEngine(bk)
-	e.set(func(e *engine) { e.hold = "lib/one.mp3" })
-	b, gate := newJoinedBridge(t, e.serve, bk)
-	info, _ := mintJoined(t, b, PlayOptions{})
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	w := &cancellingWriter{ResponseRecorder: httptest.NewRecorder(), cancel: cancel}
-	if !serveAborts(b, w, httptest.NewRequest("GET", info.URL, nil).WithContext(ctx)) {
-		t.Fatalf("a request cancelled mid-part ended well-formed after %d bytes, want it broken off", w.Body.Len())
-	}
-	if gate.held != 0 {
-		t.Fatalf("%d slots still held after the cancel", gate.held)
-	}
-
-	cancelled, cancelNow := context.WithCancel(context.Background())
-	cancelNow()
-	rec, aborted := fetchJoined(t, b, httptest.NewRequest("GET", info.URL, nil).WithContext(cancelled))
-	if !aborted && rec.Code == http.StatusOK {
-		t.Fatalf("a request cancelled before the first part = %d with %d bytes, want no 200", rec.Code, rec.Body.Len())
-	}
-	if gate.held != 0 {
-		t.Fatalf("%d slots still held after the cancel", gate.held)
-	}
-}
-
-// A part that holds no frame at all is lost whatever its length says: a
-// part of a second or less, or of no known length, would otherwise pass
-// within what a length rounds. Only the opening part of a cut stream may
-// hold none, its cut landing past its last frame.
-func TestJoinedStreamBreaksOffAtAPartHoldingNoFrame(t *testing.T) {
+// A mint the engine is still measuring past the inline wait answers busy
+// with when to come back, as its job runs on; one it refuses answers that
+// the book will not play as one. Neither streams anything, nor keeps the
+// slot.
+func TestJoinedStreamAnswersAMintItCannotStream(t *testing.T) {
 	for _, c := range []struct {
-		name   string
-		book   func(t *testing.T) *book
-		empty  string
-		opts   PlayOptions
-		broken bool
+		mint       string
+		want       int
+		code       string
+		retryAfter bool
 	}{
-		{"a part of a second", func(t *testing.T) *book {
-			return newBook(t,
-				partSpec{name: "one", d: 4 * time.Second, codec: "aac", bitrateKbps: 64},
-				partSpec{name: "two", d: time.Second, codec: "aac", bitrateKbps: 64},
-				partSpec{name: "three", d: 6 * time.Second, codec: "aac", bitrateKbps: 64})
-		}, "lib/two.mp3", PlayOptions{}, true},
-		{"a part of no known length", func(t *testing.T) *book {
-			bk := threeParts(t)
-			bk.parts[1].Src.DurationMS = 0
-			return bk
-		}, "lib/two.mp3", PlayOptions{}, true},
-		{"the opening part cut past its last frame", threeParts, "lib/one.mp3",
-			PlayOptions{FilePID: "fi-one", StartMS: 3999}, false},
+		{"pending", http.StatusServiceUnavailable, "internal", true},
+		{"unsupported-source", http.StatusUnprocessableEntity, "invalid-request", false},
+		{"drop", http.StatusServiceUnavailable, "feature-unavailable", true},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			bk := c.book(t)
-			e := newEngine(bk)
-			e.set(func(e *engine) { e.endsEarly[c.empty] = 1 })
-			b, gate := newJoinedBridge(t, e.serve, bk)
-			var logged bytes.Buffer
-			b.log = slog.New(slog.NewTextHandler(&logged, nil))
-			info, _ := mintJoined(t, b, c.opts)
-			_, aborted := fetchJoined(t, b, httptest.NewRequest("GET", info.URL, nil))
-			if aborted != c.broken {
-				t.Fatalf("aborted %v after %d engine requests (log %q), want %v", aborted, len(e.requests()), logged.String(), c.broken)
-			}
-			if !c.broken && len(e.requests()) != 3 {
-				t.Fatalf("the engine saw %d requests, want the book played on through part three", len(e.requests()))
-			}
-			if gate.held != 0 {
-				t.Fatalf("%d slots still held", gate.held)
-			}
-		})
+		bk := threeParts(t)
+		bk.mint = c.mint
+		e := &engine{}
+		b, gate := newJoinedBridge(t, e.serve, bk)
+		info, _ := mintJoined(t, b, PlayOptions{})
+		rec := fetchJoined(t, b, httptest.NewRequest("GET", info.URL, nil))
+		var env struct{ Code string }
+		json.Unmarshal(rec.Body.Bytes(), &env)
+		if rec.Code != c.want || env.Code != c.code || (rec.Header().Get("Retry-After") != "") != c.retryAfter ||
+			strings.Contains(rec.Body.String(), "lib/") {
+			t.Errorf("a %s mint = %d %s (Retry-After %q), want %d %q", c.mint, rec.Code, rec.Body.String(),
+				rec.Header().Get("Retry-After"), c.want, c.code)
+		}
+		if len(e.requests()) != 0 || gate.held != 0 {
+			t.Errorf("a %s mint: %d streams asked, %d slots held; want none", c.mint, len(e.requests()), gate.held)
+		}
 	}
 }
 
-// Ranges and HEAD as for any live encode: from the start is the whole
-// stream, any other range is refused before a part opens or a slot is
-// taken, and HEAD asks the engine about the first part without a body.
+// A book whose library folder is unmounted (a drive or share that is
+// off) answers what a single item there does: the folder is away, ask
+// again shortly. It is not a server fault, so it is not logged as one.
+func TestJoinedStreamOfABookOnAnUnmountedFolderSaysSo(t *testing.T) {
+	bk := threeParts(t)
+	bk.mint = "root-unavailable"
+	b, gate := newJoinedBridge(t, (&engine{}).serve, bk)
+	var logged strings.Builder
+	b.log = slog.New(slog.NewTextHandler(&logged, nil))
+	info, _ := mintJoined(t, b, PlayOptions{})
+	rec := fetchJoined(t, b, httptest.NewRequest("GET", info.URL, nil))
+	var env struct{ Code, Message string }
+	json.Unmarshal(rec.Body.Bytes(), &env)
+	if rec.Code != http.StatusServiceUnavailable || env.Code != "internal" || rec.Header().Get("Retry-After") == "" ||
+		env.Message != "this library's folder is not available to the streaming engine right now" {
+		t.Fatalf("an unmounted book = %d %s (Retry-After %q), want 503 saying its folder is away",
+			rec.Code, rec.Body.String(), rec.Header().Get("Retry-After"))
+	}
+	if strings.Contains(logged.String(), "level=ERROR") {
+		t.Errorf("an unmounted folder logged as a fault: %s", logged.String())
+	}
+	if gate.held != 0 {
+		t.Errorf("%d slots held", gate.held)
+	}
+}
+
+// A first mint the engine measures briefly (every MP3 part's length,
+// once per engine run) plays as soon as the measurement ends, not a
+// second later.
+func TestJoinedStreamPlaysOnceTheMeasurementEnds(t *testing.T) {
+	bk := threeParts(t)
+	bk.mint = "measured"
+	e := &engine{}
+	b, _ := newJoinedBridge(t, e.serve, bk)
+	b.joinedWait = joinedInlineWait
+	info, _ := mintJoined(t, b, PlayOptions{})
+	start := time.Now()
+	rec := fetchJoined(t, b, httptest.NewRequest("GET", info.URL, nil))
+	if took := time.Since(start); rec.Code != 200 || took >= 500*time.Millisecond {
+		t.Fatalf("a book measured within a poll = %d after %v, want 200 well under a second", rec.Code, took)
+	}
+}
+
+// A first measurement longer than a queue's inline wait still plays the
+// book (a long book of advisory-length parts on a slow share), since a
+// client that does not retry a busy answer never plays it otherwise.
+func TestJoinedStreamWaitsOutALongerMeasurement(t *testing.T) {
+	bk := threeParts(t)
+	bk.mint = "measured"
+	bk.measure = 200 * time.Millisecond
+	e := &engine{}
+	b, _ := newJoinedBridge(t, e.serve, bk)
+	info, _ := mintJoined(t, b, PlayOptions{})
+	if rec := fetchJoined(t, b, httptest.NewRequest("GET", info.URL, nil)); rec.Code != 200 || len(e.requests()) != 1 {
+		t.Fatalf("a book measured past the queue's wait = %d (%s) over %d streams, want 200 over one",
+			rec.Code, rec.Body.String(), len(e.requests()))
+	}
+}
+
+// A fetch whose request ends while the book is measured (a server
+// restarting cancels every request) answers the engine away, never an
+// empty 200 a client could read as the book's end, and logs nothing.
+func TestJoinedStreamCanceledDuringTheMintAnswersTheEngineAway(t *testing.T) {
+	bk := threeParts(t)
+	bk.mint = "pending"
+	b, gate := newJoinedBridge(t, (&engine{}).serve, bk)
+	var logged strings.Builder
+	b.log = slog.New(slog.NewTextHandler(&logged, nil))
+	info, _ := mintJoined(t, b, PlayOptions{})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	time.AfterFunc(20*time.Millisecond, cancel)
+	rec := fetchJoined(t, b, httptest.NewRequestWithContext(ctx, "GET", info.URL, nil))
+	decodeEngineDown(t, rec)
+	if logged.Len() != 0 || gate.held != 0 {
+		t.Fatalf("logged %q, %d slots held; want nothing", logged.String(), gate.held)
+	}
+}
+
+// A book in a library the engine does not map plays as it does while the
+// engine is away: its originals, directly.
+func TestJoinedPlayInfoOfABookUnderNoEngineRootIsTheEngineAway(t *testing.T) {
+	bk := threeParts(t)
+	b, _ := newJoinedBridge(t, http.NotFound, bk)
+	elsewhere := t.TempDir()
+	for i := range bk.parts {
+		bk.parts[i].Src.Path = filepath.Join(elsewhere, filepath.Base(bk.parts[i].Src.Path))
+	}
+	if _, err := b.JoinedPlayInfo(context.Background(), "us-1", "bk-X", PlayOptions{}); !errors.Is(err, ErrEngineDown) {
+		t.Fatalf("JoinedPlayInfo = %v, want ErrEngineDown", err)
+	}
+	if len(bk.minted()) != 0 {
+		t.Fatalf("minted %v, want nothing", bk.minted())
+	}
+}
+
+// Ranges and HEAD pass to the engine as for any stream: a range from the
+// start is the whole stream, its refusal of any other is the answer, and
+// HEAD asks it for the timeline's headers alone.
 func TestJoinedStreamRangesAndHead(t *testing.T) {
 	bk := threeParts(t)
-	e := newEngine(bk)
-	b, gate := newJoinedBridge(t, e.serve, bk)
+	e := &engine{}
+	b, _ := newJoinedBridge(t, e.serve, bk)
 	info, _ := mintJoined(t, b, PlayOptions{})
+	tl := "tl-" + strings.Join(threeRefs, "+")
 
 	req := httptest.NewRequest("GET", info.URL, nil)
 	req.Header.Set("Range", "bytes=100-")
-	rec, _ := fetchJoined(t, b, req)
-	if rec.Code != http.StatusRequestedRangeNotSatisfiable || rec.Header().Get("Accept-Ranges") != "none" {
-		t.Fatalf("a mid-stream range = %d (Accept-Ranges %q), want 416 none", rec.Code, rec.Header().Get("Accept-Ranges"))
-	}
-	if len(e.requests()) != 0 || gate.acquired != 0 {
-		t.Fatalf("a refused range asked the engine %d times and took %d slots", len(e.requests()), gate.acquired)
+	rec := fetchJoined(t, b, req)
+	if rec.Code != http.StatusRequestedRangeNotSatisfiable || rec.Header().Get("Content-Range") != "bytes */*" {
+		t.Fatalf("a mid-stream range = %d (Content-Range %q), want the engine's 416", rec.Code, rec.Header().Get("Content-Range"))
 	}
 
 	req = httptest.NewRequest("GET", info.URL, nil)
 	req.Header.Set("Range", "bytes=0-")
-	rec, _ = fetchJoined(t, b, req)
-	if rec.Code != 200 || !bytes.Equal(rec.Body.Bytes(), audioOf(t, bk, "one", "two", "three")) {
-		t.Fatalf("a range from the start = %d with %d bytes, want 200 and the whole book", rec.Code, rec.Body.Len())
+	if rec := fetchJoined(t, b, req); rec.Code != 200 || rec.Body.String() != rendering(tl) {
+		t.Fatalf("a range from the start = %d %q, want 200 and the whole book", rec.Code, rec.Body.String())
 	}
 
 	before := len(e.requests())
-	rec, _ = fetchJoined(t, b, httptest.NewRequest("HEAD", info.URL, nil))
+	rec = fetchJoined(t, b, httptest.NewRequest("HEAD", info.URL, nil))
 	if rec.Code != 200 || rec.Header().Get("Content-Type") != "audio/mpeg" || rec.Header().Get("Accept-Ranges") != "none" || rec.Body.Len() != 0 {
 		t.Fatalf("HEAD = %d %v with %d bytes, want 200 audio/mpeg, no ranges, no body", rec.Code, rec.Header(), rec.Body.Len())
 	}
-	if got := e.requests()[before:]; len(got) != 1 || got[0].method != "HEAD" || got[0].q.Get("src") != "lib/one.mp3" {
-		t.Fatalf("HEAD asked the engine %v, want one HEAD of the first part", got)
+	if got := e.requests()[before:]; len(got) != 1 || got[0].method != "HEAD" || got[0].q.Get("tl") != tl {
+		t.Fatalf("HEAD asked the engine %v, want one HEAD of the timeline", got)
 	}
 }
 
-// The cut is the client's to move, as on any cut stream, and lands on
-// the first part only; a bad one is refused before anything opens.
-func TestJoinedStreamCutIsTheFirstPartsAlone(t *testing.T) {
+// The start is the client's to move, as on any cut stream, on the book's
+// clock; past the end it is the book's last millisecond, and a bad one is
+// refused before anything is minted or a slot taken.
+func TestJoinedStreamStartsOnTheBooksClock(t *testing.T) {
 	bk := threeParts(t)
-	e := newEngine(bk)
+	e := &engine{}
 	b, gate := newJoinedBridge(t, e.serve, bk)
-	info, _ := mintJoined(t, b, PlayOptions{FilePID: "fi-two", StartMS: 2500})
+	info, _ := mintJoined(t, b, PlayOptions{StartMS: 6500})
 
-	rec, _ := fetchJoined(t, b, httptest.NewRequest("GET", withT(t, info.URL, "3.5"), nil))
-	got := e.requests()
-	if rec.Code != 200 || len(got) != 2 || got[0].q.Get("t") != "3.5" || got[1].q.Has("t") {
-		t.Fatalf("a moved cut = %d over %v, want part two from 3.5 and part three whole", rec.Code, got)
+	for i, c := range []struct{ raw, want string }{{"7.25", "7.25"}, {"99", "14.999"}} {
+		rec := fetchJoined(t, b, httptest.NewRequest("GET", withT(t, info.URL, c.raw), nil))
+		if got := e.requests(); rec.Code != 200 || len(got) != i+1 || got[i].q.Get("t") != c.want {
+			t.Fatalf("t=%s = %d, asking %v; want the book from %s", c.raw, rec.Code, got, c.want)
+		}
 	}
-	// Past the first part's end, its last millisecond: the end itself is
-	// an empty stream to the engine.
-	rec, _ = fetchJoined(t, b, httptest.NewRequest("GET", withT(t, info.URL, "9"), nil))
-	got = e.requests()
-	if rec.Code != 200 || len(got) != 4 || got[2].q.Get("t") != "4.999" || got[3].q.Has("t") {
-		t.Fatalf("a cut past the part = %d over %v, want part two from its last millisecond and part three whole", rec.Code, got[2:])
-	}
-	rec, _ = fetchJoined(t, b, httptest.NewRequest("GET", withT(t, info.URL, "abc"), nil))
-	if rec.Code != http.StatusBadRequest || len(e.requests()) != 4 || gate.acquired != 2 {
-		t.Fatalf("a bad cut = %d, asking the engine %d times and taking %d slots; want 400 with nothing opened",
-			rec.Code, len(e.requests())-4, gate.acquired-2)
+	rec := fetchJoined(t, b, httptest.NewRequest("GET", withT(t, info.URL, "abc"), nil))
+	if rec.Code != http.StatusBadRequest || len(e.requests()) != 2 || len(bk.minted()) != 2 || gate.acquired != 2 {
+		t.Fatalf("a bad start = %d, with %d streams, %d mints and %d slots; want 400 with nothing more",
+			rec.Code, len(e.requests()), len(bk.minted()), gate.acquired)
 	}
 }
 
@@ -711,32 +694,31 @@ func TestJoinedStreamCutIsTheFirstPartsAlone(t *testing.T) {
 // and the token binds the join: without it the URL is not the one minted.
 func TestJoinedStreamFetchChecks(t *testing.T) {
 	bk := threeParts(t)
-	e := newEngine(bk)
+	e := &engine{}
 	b, gate := newJoinedBridge(t, e.serve, bk)
 	info, _ := mintJoined(t, b, PlayOptions{})
 
 	gate.ceiling = 48
-	if rec, _ := fetchJoined(t, b, httptest.NewRequest("GET", info.URL, nil)); rec.Code != 200 {
+	if rec := fetchJoined(t, b, httptest.NewRequest("GET", info.URL, nil)); rec.Code != 200 {
 		t.Fatalf("fetch = %d", rec.Code)
 	}
-	for _, r := range e.requests() {
-		if r.q.Get("bitrate") != "48" {
-			t.Fatalf("the engine was asked for %q kbps under a 48 kbps ceiling", r.q.Get("bitrate"))
-		}
+	if got := e.requests(); len(got) != 1 || got[0].q.Get("bitrate") != "48" {
+		t.Fatalf("the engine was asked %v under a 48 kbps ceiling", got)
 	}
 
 	u, _ := url.Parse(info.URL)
 	q := u.Query()
 	q.Del("join")
 	u.RawQuery = q.Encode()
-	if rec, _ := fetchJoined(t, b, httptest.NewRequest("GET", u.String(), nil)); rec.Code != http.StatusUnauthorized {
+	if rec := fetchJoined(t, b, httptest.NewRequest("GET", u.String(), nil)); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("the URL without its join = %d, want 401", rec.Code)
 	}
 }
 
-// Every part is encoded to one envelope, since a player sets its decoder
-// up once per stream: the highest part rate a frame can carry, rounded up,
-// and the most channels, two at most; CD stereo where nothing is known.
+// The book is encoded to one envelope a frame can carry, where the engine
+// would take the members' own highest rate: the highest part rate, rounded
+// up, and the most channels, two at most; CD stereo where nothing is
+// known.
 func TestJoinedEnvelope(t *testing.T) {
 	for _, c := range []struct {
 		name           string
@@ -752,141 +734,5 @@ func TestJoinedEnvelope(t *testing.T) {
 		if rate, channels := joinedEnvelope(c.parts); rate != c.rate || channels != c.channels {
 			t.Errorf("%s: %d Hz x %d, want %d Hz x %d", c.name, rate, channels, c.rate, c.channels)
 		}
-	}
-}
-
-// infoCountUnstated is a rendering whose Info frame states no frame count,
-// as the engine writes one for a source of unknown length.
-func infoCountUnstated(t *testing.T, rendering []byte) []byte {
-	t.Helper()
-	out := append([]byte(nil), rendering...)
-	size := int(out[6])<<21 | int(out[7])<<14 | int(out[8])<<7 | int(out[9])
-	h, err := mp3.ParseHeader(out[10+size:])
-	if err != nil {
-		t.Fatal(err)
-	}
-	at := 10 + size + mp3.HeaderLen + h.SideInfoLen()
-	if string(out[at:at+4]) != "Info" {
-		t.Fatal("no Info frame to unstate")
-	}
-	copy(out[at+8:at+12], []byte{0, 0, 0, 0})
-	return out
-}
-
-// The engine ends a live encode that fails part-way as cleanly as one
-// that finishes, and no length rides it, so a part that ends well short
-// of its length breaks the book off as a lost part does. Its length is
-// the lesser of what its own Info frame states and the catalog's; a part
-// a few frames short, within what a stated length rounds, plays on.
-func TestJoinedStreamBreaksOffWhenAPartEndsShort(t *testing.T) {
-	for _, c := range []struct {
-		name     string
-		unstated bool
-		send     func(two []byte) int
-		broken   bool
-	}{
-		{"half of a part", false, func(two []byte) int { return len(two) / 2 }, true},
-		{"half of a part stating no length", true, func(two []byte) int { return len(two) / 2 }, true},
-		{"a part but its last frames", false, func(two []byte) int { return len(two) - 5*418 }, false},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			bk := threeParts(t)
-			if c.unstated {
-				bk.mp3["lib/two.mp3"] = infoCountUnstated(t, bk.mp3["lib/two.mp3"])
-			}
-			e := newEngine(bk)
-			e.set(func(e *engine) { e.endsEarly["lib/two.mp3"] = c.send(bk.mp3["lib/two.mp3"]) })
-			b, gate := newJoinedBridge(t, e.serve, bk)
-			var logged bytes.Buffer
-			b.log = slog.New(slog.NewTextHandler(&logged, nil))
-			info, _ := mintJoined(t, b, PlayOptions{})
-
-			rec, aborted := fetchJoined(t, b, httptest.NewRequest("GET", info.URL, nil))
-			body := rec.Body.Bytes()
-			mp3Frames(t, body) // whole frames only
-			asked := len(e.requests())
-			if c.broken {
-				if !aborted || asked != 2 || !strings.Contains(logged.String(), "fi-two") {
-					t.Fatalf("aborted %v after %d engine requests, log %q; want a break at part two, logged, part three never asked",
-						aborted, asked, logged.String())
-				}
-				if one := audioOf(t, bk, "one"); !bytes.HasPrefix(body, one) {
-					t.Fatalf("body = %d bytes, want part one's %d whole first", len(body), len(one))
-				}
-			} else if aborted || asked != 3 || !bytes.HasSuffix(body, audioOf(t, bk, "three")) {
-				t.Fatalf("aborted %v after %d engine requests; want the book played on through part three", aborted, asked)
-			}
-			if gate.held != 0 {
-				t.Fatalf("%d slots still held", gate.held)
-			}
-		})
-	}
-}
-
-// At a seam the part needs a slot of the engine's own, and the engine
-// refuses one only while its pool is full: that refusal is waited out as
-// its Retry-After asks, a few times within a bound, before the book is
-// broken off. Any other refusal there breaks it off at once.
-func TestJoinedStreamWaitsOutABusyEngineAtASeam(t *testing.T) {
-	defer func(u time.Duration) { seamWaitUnit = u }(seamWaitUnit)
-	seamWaitUnit = time.Millisecond
-	for _, c := range []struct {
-		name     string
-		set      func(e *engine)
-		askedTwo int
-		broken   bool
-	}{
-		{"busy once", func(e *engine) { e.busy["lib/two.mp3"] = 1 }, 2, false},
-		{"busy throughout", func(e *engine) { e.busy["lib/two.mp3"] = -1 }, 4, true},
-		{"unavailable otherwise", func(e *engine) {
-			e.fail["lib/two.mp3"] = http.StatusServiceUnavailable
-			e.code["lib/two.mp3"] = "internal"
-		}, 1, true},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			bk := threeParts(t)
-			e := newEngine(bk)
-			e.set(c.set)
-			b, gate := newJoinedBridge(t, e.serve, bk)
-			info, _ := mintJoined(t, b, PlayOptions{})
-			rec, aborted := fetchJoined(t, b, httptest.NewRequest("GET", info.URL, nil))
-			two := 0
-			for _, r := range e.requests() {
-				if r.q.Get("src") == "lib/two.mp3" {
-					two++
-				}
-			}
-			if aborted != c.broken || two != c.askedTwo {
-				t.Fatalf("aborted %v, part two asked %d times; want aborted %v after %d", aborted, two, c.broken, c.askedTwo)
-			}
-			if !c.broken && !bytes.Equal(rec.Body.Bytes(), audioOf(t, bk, "one", "two", "three")) {
-				t.Fatalf("body = %d bytes, want the whole book", rec.Body.Len())
-			}
-			if gate.acquired != 1 || gate.held != 0 {
-				t.Fatalf("slots taken %d, held %d; want the one slot throughout, given back", gate.acquired, gate.held)
-			}
-		})
-	}
-}
-
-// Every part is asked for at the book's one shape; a part the engine
-// answers at another breaks the book off before a byte of it is sent, as
-// a player set up for one rate would meet it mid-stream.
-func TestJoinedStreamBreaksOffAtAPartOfAnotherShape(t *testing.T) {
-	bk := threeParts(t)
-	bk.mp3["lib/three.mp3"] = mp3Part(t, t.TempDir(), "three", 6*time.Second, 22050, 1)
-	e := newEngine(bk)
-	b, gate := newJoinedBridge(t, e.serve, bk)
-	var logged bytes.Buffer
-	b.log = slog.New(slog.NewTextHandler(&logged, nil))
-	info, _ := mintJoined(t, b, PlayOptions{FilePID: "fi-two"})
-
-	rec, aborted := fetchJoined(t, b, httptest.NewRequest("GET", info.URL, nil))
-	if !aborted || !bytes.Equal(rec.Body.Bytes(), audioOf(t, bk, "two")) || !strings.Contains(logged.String(), "fi-three") {
-		t.Fatalf("aborted %v with %d bytes, log %q; want part two alone, then a logged break at part three",
-			aborted, rec.Body.Len(), logged.String())
-	}
-	if gate.held != 0 {
-		t.Fatalf("%d slots still held", gate.held)
 	}
 }

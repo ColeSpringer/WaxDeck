@@ -2,8 +2,8 @@ package service
 
 import (
 	"context"
-	"errors"
 	"io"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/colespringer/waxbin/source"
+	catalogerr "github.com/colespringer/waxbin/waxerr"
 
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
 	"github.com/colespringer/waxdeck/server/internal/syncsource"
@@ -162,74 +163,6 @@ func TestManyEventsMarkTheTaskABoundedNumberOfTimes(t *testing.T) {
 	}
 }
 
-// A download that reports once and then shows nothing for the stall
-// window is stopped, and the task waits as stalled to try again, no
-// attempt spent and no activity shown.
-func TestAStalledDownloadWaitsToTryAgain(t *testing.T) {
-	t.Parallel()
-	src := &eventfulSource{
-		events: map[string][]syncsource.FetchEvent{"two": {{Phase: syncsource.PhaseDownloading, Bytes: 1000, Total: 9000}}},
-		hold:   "two", release: make(chan struct{}),
-	}
-	ctx, svc, uc := acquireFixture(t, src)
-	svc.Ingest.acquireStallWindow = 200 * time.Millisecond
-	task, err := svc.Ingest.StartAcquisition(ctx, uc, "https://tube.example/playlist?list=PLthree", false, "music", "", "", nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		svc.Tools.DrainSourceToolTasks(ctx)
-	}()
-	select {
-	case <-done:
-	case <-time.After(30 * time.Second):
-		close(src.release)
-		<-done
-		t.Fatal("a stalled download was not stopped")
-	}
-	row := storedTask(t, ctx, svc, task.ID)
-	if row.State != taskStateRunning || row.WaitReason != "stalled" || row.Attempts != 0 || !strings.Contains(row.Error, "stopped moving") {
-		t.Fatalf("task = %s waiting on %q after %d attempts (error %q), want it waiting as stalled, no attempt spent",
-			row.State, row.WaitReason, row.Attempts, row.Error)
-	}
-	dto := queuedTasks(t, ctx, svc, uc)[0]
-	if dto.WaitReason != "stalled" || dto.Activity != nil {
-		t.Errorf("the task reads waiting on %q with activity %+v, want stalled and none", dto.WaitReason, dto.Activity)
-	}
-}
-
-// A playlist sync skips an item that fails on its own, but a stalled one
-// stops the batch: the link, not the video, stopped moving.
-func TestAStallStopsASyncsBatch(t *testing.T) {
-	t.Parallel()
-	src := &eventfulSource{
-		events: map[string][]syncsource.FetchEvent{"one": {{Phase: syncsource.PhaseDownloading}}},
-		hold:   "one", release: make(chan struct{}),
-	}
-	ctx, svc, uc := acquireFixture(t, src)
-	svc.Ingest.acquireStallWindow = 200 * time.Millisecond
-	task, err := svc.Ingest.StartAcquisition(ctx, uc, "https://tube.example/playlist?list=PLthree", false, "music", "", "", nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	row := storedTask(t, ctx, svc, task.ID)
-	items := []acquireItem{
-		{Title: "one", URL: "https://tube.example/watch?v=one", GUID: "one"},
-		{Title: "two", URL: "https://tube.example/watch?v=two", GUID: "two"},
-	}
-	release := svc.Tools.holdToolTask(row.ID, nil)
-	_, staged, skipped, ferr, _ := svc.Ingest.fetchAcquireBatch(ctx, &row, toolTaskParams{MediaType: "music"}, src, items, "", uc, 95, true)
-	release()
-	if !errors.Is(ferr, errFetchStalled) || staged != 0 || skipped != 0 {
-		t.Errorf("batch staged %d, skipped %d, err %v; want it stopped at the stall", staged, skipped, ferr)
-	}
-	if got := src.fetchCounts()["https://tube.example/watch?v=two"]; got != 0 {
-		t.Errorf("the item after the stall was fetched %d times, want none", got)
-	}
-}
-
 // activityLog is every activity runs here record, in order.
 type activityLog struct {
 	mu   sync.Mutex
@@ -363,34 +296,6 @@ func TestADownloadsReportNeverWaitsOnTheStore(t *testing.T) {
 	}
 }
 
-// A fetch that hangs before its download reports anything (the source's
-// look-up of the video, say) is stopped as stalled too.
-func TestADownloadThatNeverStartsIsStopped(t *testing.T) {
-	t.Parallel()
-	src := &eventfulSource{hold: "two", release: make(chan struct{})}
-	ctx, svc, uc := acquireFixture(t, src)
-	svc.Ingest.acquireStallWindow = 200 * time.Millisecond
-	task, err := svc.Ingest.StartAcquisition(ctx, uc, "https://tube.example/playlist?list=PLthree", false, "music", "", "", nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		svc.Tools.DrainSourceToolTasks(ctx)
-	}()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		close(src.release)
-		<-done
-		t.Fatal("a fetch that never reported was not stopped")
-	}
-	if row := storedTask(t, ctx, svc, task.ID); row.WaitReason != "stalled" {
-		t.Errorf("task = %s waiting on %q (error %q), want it waiting as stalled", row.State, row.WaitReason, row.Error)
-	}
-}
-
 // stallingLister is a playlist listing three videos whose fetches report
 // as eventfulSource's do.
 type stallingLister struct{ eventfulSource }
@@ -420,28 +325,18 @@ func boundPlaylist(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx)
 	return pid
 }
 
-// A playlist sync whose download stalls waits as stalled to try again,
-// and between listing its source and downloading it says it is working
-// out what changed, not still listing.
-func TestASyncRunWaitsOutAStalledDownload(t *testing.T) {
+// Between listing its source and downloading, a playlist sync says it is
+// working out what changed, not still listing.
+func TestASyncRunSaysItIsWorkingOutWhatChanged(t *testing.T) {
 	t.Parallel()
-	src := &stallingLister{eventfulSource{
-		events: map[string][]syncsource.FetchEvent{"one": {{Phase: syncsource.PhaseDownloading}}},
-		hold:   "one", release: make(chan struct{}),
-	}}
+	src := &stallingLister{}
 	ctx, svc, uc := acquireFixture(t, src)
-	svc.Ingest.acquireStallWindow = 200 * time.Millisecond
 	log := recordActivity(svc)
 	pid := boundPlaylist(t, ctx, svc, uc)
-	task, err := svc.Playlists.SyncPlaylistSourceNow(ctx, uc, pid)
-	if err != nil {
+	if _, err := svc.Playlists.SyncPlaylistSourceNow(ctx, uc, pid); err != nil {
 		t.Fatal(err)
 	}
 	drainOnce(t, ctx, svc)
-	if row := storedTask(t, ctx, svc, task.ID); row.State != taskStateRunning || row.WaitReason != "stalled" || row.Attempts != 0 {
-		t.Fatalf("sync = %s waiting on %q after %d attempts (error %q), want it waiting as stalled, no attempt spent",
-			row.State, row.WaitReason, row.Attempts, row.Error)
-	}
 	if got, want := log.phases(), []string{activityListing, activityProcessing, activityDownloading}; !slices.Equal(got[:min(len(got), 3)], want) {
 		t.Errorf("phases %v, want them to start %v", got, want)
 	}
@@ -621,11 +516,56 @@ func TestAnImportCountsItsItems(t *testing.T) {
 	}
 }
 
-// One item's bound is a backstop behind the stall watch: a long video over
+// One item's bound is a backstop behind the source's idle clock: a long video over
 // a slow link that keeps moving has an hour to download and transcode.
-func TestTheItemBoundIsABackstopBehindTheStallWatch(t *testing.T) {
+func TestTheItemBoundIsABackstopBehindTheSourcesIdleClock(t *testing.T) {
 	t.Parallel()
 	if acquireItemTimeout < time.Hour {
 		t.Errorf("one item is bounded at %v, want at least an hour", acquireItemTimeout)
 	}
+}
+
+// An item that runs out its own bound in a sync is the video's, not the
+// link's: the batch skips it and goes on, where the source's idle clock
+// ending inside the bound on two items in a row stops the batch.
+func TestASyncSkipsAnItemThatRunsOutItsBound(t *testing.T) {
+	t.Parallel()
+	items := []acquireItem{
+		{Title: "one", URL: "https://tube.example/watch?v=one", GUID: "one"},
+		{Title: "two", URL: "https://tube.example/watch?v=two", GUID: "two"},
+	}
+	t.Run("its own bound", func(t *testing.T) {
+		t.Parallel()
+		src := &eventfulSource{hold: "one"}
+		ctx, svc, uc := acquireFixture(t, src)
+		svc.Ingest.acquireItemBound = 200 * time.Millisecond
+		task, err := svc.Ingest.StartAcquisition(ctx, uc, "https://tube.example/playlist?list=PLthree", false, "music", "", "", nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := storedTask(t, ctx, svc, task.ID)
+		release := svc.Tools.holdToolTask(row.ID, nil)
+		defer release()
+		_, staged, skipped, ferr, _ := svc.Ingest.fetchAcquireBatch(ctx, &row, toolTaskParams{MediaType: "music"}, src, items, "", uc, 95, true)
+		if ferr != nil || staged != 1 || skipped != 1 {
+			t.Errorf("batch staged %d, skipped %d, err %v; want the bounded item skipped and the next staged", staged, skipped, ferr)
+		}
+	})
+	t.Run("the source's idle clock", func(t *testing.T) {
+		t.Parallel()
+		stall := catalogerr.Wrap(catalogerr.CodeIO, "fetch", &url.Error{Op: "Get", URL: "https://rr1.example/videoplayback", Err: tapStall{}})
+		src := &failingLister{fail: "one,two", err: stall}
+		ctx, svc, uc := acquireFixture(t, src)
+		task, err := svc.Ingest.StartAcquisition(ctx, uc, "https://tube.example/playlist?list=PLthree", false, "music", "", "", nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := storedTask(t, ctx, svc, task.ID)
+		release := svc.Tools.holdToolTask(row.ID, nil)
+		defer release()
+		_, staged, skipped, ferr, _ := svc.Ingest.fetchAcquireBatch(ctx, &row, toolTaskParams{MediaType: "music"}, src, items, "", uc, 95, true)
+		if ferr == nil || staged != 0 || skipped != 1 {
+			t.Errorf("batch staged %d, skipped %d, err %v; want the first stall skipped and the batch stopped at the second", staged, skipped, ferr)
+		}
+	})
 }

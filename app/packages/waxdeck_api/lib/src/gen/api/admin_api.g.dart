@@ -293,6 +293,14 @@ abstract interface class AdminApi {
   /// `PUT` echoes the limits schema. Administrators only.
   Future<TranscodingActivity> getTranscodingActivity();
 
+  /// `GET /admin/sidecar`: Read the attestation sidecar's last health check.
+  ///
+  /// What the WaxSeal sidecar the YouTube bridge attests through said when last
+  /// asked. The server asks it on a timer (soon after start, then every five
+  /// minutes), never per request, and the check never wakes a sidecar whose
+  /// browser is asleep, so this answers from memory. Administrators only.
+  Future<SidecarStatus> getSidecarStatus();
+
   /// `GET /admin/scrobbling`: Read the server's scrobbling credentials state.
   ///
   /// Whether the server holds Last.fm API application credentials (the pair

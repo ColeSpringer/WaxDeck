@@ -1,10 +1,12 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -21,6 +23,7 @@ import (
 	"github.com/colespringer/waxbin/query"
 	"github.com/colespringer/waxbin/trash"
 
+	"github.com/colespringer/waxdeck/server/internal/bridge/flow"
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
 )
 
@@ -54,9 +57,11 @@ func (l *Tools) runBookMerge(ctx context.Context, t *wdb.ToolTask, p toolTaskPar
 			return nil, err
 		}
 		defer l.dropCanceledJob(ctx, jobID)
-		if _, err := l.pollToolJob(ctx, t, jobID, 1); err != nil {
+		job, err := l.pollToolJob(ctx, t, jobID, 1, b.p.WaitFromNS)
+		if err != nil {
 			return nil, err
 		}
+		b.p.DamagedSeconds = damagedSeconds(job)
 		merged := filepath.Join(ws, b.names[0])
 		l.noteJobOutput(ctx, t.ID, 0, 1)
 		if err := l.flowJobs.DownloadJobResult(ctx, jobID, 0, merged, b.mode); err != nil {
@@ -97,10 +102,12 @@ func (l *Tools) runBookSplit(ctx context.Context, t *wdb.ToolTask, p toolTaskPar
 			return nil, err
 		}
 		defer l.dropCanceledJob(ctx, jobID)
-		outs, err := l.pollToolJob(ctx, t, jobID, len(b.names))
+		job, err := l.pollToolJob(ctx, t, jobID, len(b.names), b.p.WaitFromNS)
 		if err != nil {
 			return nil, err
 		}
+		outs := job.Outputs
+		b.p.DamagedSeconds = damagedSeconds(job)
 		pieces := make([]string, 0, outs)
 		for i := range outs {
 			dst := filepath.Join(ws, b.names[i])
@@ -133,15 +140,51 @@ func (l *Tools) dropCanceledJob(ctx context.Context, jobID string) {
 // task's progress and renewing the lease as it goes, and marks the
 // task's activity whenever the job's status moved; fetching the outputs
 // is its caller's to say. wantOutputs > 0 asserts the finished output
-// count.
-func (l *Tools) pollToolJob(ctx context.Context, t *wdb.ToolTask, jobID string, wantOutputs int) (int, error) {
+// count. While the engine holds the job back to run again, the task
+// says what it waits on and the time held leaves the run's bound alone.
+// A hold that outlasts engineHoldHandover, or the task's waits, counted
+// from waitFromNS (its waits in a row so far) or else from the hold,
+// reaching toolWaitCap, ends the run: the engine drops the job and the
+// task waits for what held it, leaving the worker to other tasks. Any
+// other end of the run but a cancel has the engine drop the job too.
+func (l *Tools) pollToolJob(ctx context.Context, t *wdb.ToolTask, jobID string, wantOutputs int, waitFromNS int64) (flow.JobState, error) {
 	lastPct := -1.0
 	lastState, lastJobPct := "", -1.0
+	// heldFrom is when the job's current hold began, at heldPct. Only
+	// progress past heldPct ends a hold: the engine clears Waiting for a
+	// moment each time it tries the job again, moving nothing.
+	var (
+		heldFrom time.Time
+		heldPct  float64
+	)
+	handover := cmp.Or(l.toolHoldHandover, engineHoldHandover)
+	defer l.noteEngineWait(ctx, t.ID, nil)
 	for {
-		state, pct, outs, errMsg, err := l.flowJobs.JobStatus(ctx, jobID)
+		st, err := l.flowJobs.JobStatus(ctx, jobID)
 		if err != nil {
-			return 0, err
+			if ctx.Err() != nil {
+				l.dropLeftJob(ctx, jobID)
+			}
+			return flow.JobState{}, err
 		}
+		state, pct, held := st.State, st.Progress, st.Wait
+		switch {
+		case held != nil:
+			if heldFrom.IsZero() {
+				heldFrom = time.Now()
+			}
+			heldPct = pct
+		case pct > heldPct:
+			heldFrom = time.Time{}
+		}
+		since := heldFrom
+		if waitFromNS != 0 {
+			since = time.Unix(0, waitFromNS)
+		}
+		if held != nil && (time.Since(heldFrom) >= handover || time.Since(since) >= toolWaitCap) {
+			return flow.JobState{}, l.leaveHeldJob(ctx, jobID, held, since)
+		}
+		l.noteEngineWait(ctx, t.ID, held)
 		if state != lastState || pct != lastJobPct {
 			lastState, lastJobPct = state, pct
 			if state != "done" {
@@ -150,17 +193,18 @@ func (l *Tools) pollToolJob(ctx context.Context, t *wdb.ToolTask, jobID string, 
 		}
 		switch state {
 		case "done":
-			if wantOutputs > 0 && outs != wantOutputs {
-				return 0, fmt.Errorf("%w: engine job %s produced %d outputs, want %d",
-					errToolPermanent, jobID, outs, wantOutputs)
+			if wantOutputs > 0 && st.Outputs != wantOutputs {
+				return flow.JobState{}, fmt.Errorf("%w: engine job %s produced %d outputs, want %d",
+					errToolPermanent, jobID, st.Outputs, wantOutputs)
 			}
-			return outs, nil
+			return st, nil
 		case "queued", "running":
 		default:
+			errMsg := st.Err
 			if errMsg == "" {
 				errMsg = state
 			}
-			return 0, fmt.Errorf("%w: engine job %s: %s", errToolPermanent, jobID, errMsg)
+			return flow.JobState{}, fmt.Errorf("%w: engine job %s: %s", errToolPermanent, jobID, errMsg)
 		}
 		// The engine's percent maps onto 0..90; the import and remap
 		// tail owns the rest.
@@ -172,12 +216,72 @@ func (l *Tools) pollToolJob(ctx context.Context, t *wdb.ToolTask, jobID string, 
 			}
 			l.notifyToolTaskProgress(ctx, t.ID)
 		}
+		slept := time.Now()
 		select {
 		case <-ctx.Done():
-			return 0, ctx.Err()
+			if held != nil {
+				return flow.JobState{}, l.leaveHeldJob(ctx, jobID, held, since)
+			}
+			l.dropLeftJob(ctx, jobID)
+			return flow.JobState{}, ctx.Err()
 		case <-time.After(toolPollInterval):
 		}
+		if held != nil {
+			extendRunBound(ctx, time.Since(slept))
+		}
 	}
+}
+
+// engineHoldHandover is how long a run waits on an engine job held back
+// before it hands the worker back and waits as a task. The engine tries a
+// held job again after 10 s, doubling, so this sees four of its tries,
+// which take a remount or a dropped share that recovers; a folder away
+// longer frees the worker, and the job the next run makes starts from
+// zero as a held one would.
+const engineHoldHandover = 3 * time.Minute
+
+// dropLeftJob has the engine drop a job the run leaves unfinished for
+// anything but a cancel, whose drop is dropCanceledJob's: the next run
+// makes the job again.
+func (l *Tools) dropLeftJob(ctx context.Context, jobID string) {
+	if errors.Is(context.Cause(ctx), errToolCanceled) {
+		return
+	}
+	if err := l.flowJobs.DeleteJob(context.WithoutCancel(ctx), jobID); err != nil {
+		l.log.Warn("dropping an unfinished engine job", "job", jobID, "err", err)
+	}
+}
+
+// leaveHeldJob ends a run whose engine job the engine still holds back,
+// the task's waits counted from since: the job goes, as the next run
+// makes it again, and the run waits for what held it. A canceled run's
+// job is its cancel's to drop.
+func (l *Tools) leaveHeldJob(ctx context.Context, jobID string, held *flow.JobWait, since time.Time) error {
+	if errors.Is(context.Cause(ctx), errToolCanceled) {
+		return ctx.Err()
+	}
+	l.dropLeftJob(ctx, jobID)
+	if held.RootAway() {
+		return &engineHeldErr{since: since, err: &Error{Kind: KindInternal, Err: errLibraryAway,
+			Msg: "the library's folder is not available to the streaming engine"}}
+	}
+	return &engineHeldErr{since: since, err: &Error{Kind: KindInternal, Err: errEngineAway, Msg: "the streaming engine is busy"}}
+}
+
+// engineHeldErr is a run's end with its engine job held back since
+// since, from when the task's waits count.
+type engineHeldErr struct {
+	since time.Time
+	err   error
+}
+
+func (e *engineHeldErr) Error() string { return e.err.Error() }
+func (e *engineHeldErr) Unwrap() error { return e.err }
+
+// damagedSeconds is the whole seconds, rounded up, of the sources' audio
+// a finished job found damaged or missing.
+func damagedSeconds(job flow.JobState) int {
+	return int(math.Ceil(job.DamagedSeconds))
 }
 
 // tagToolBookFile stamps a merge output or split piece with the book's

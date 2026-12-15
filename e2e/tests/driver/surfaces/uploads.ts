@@ -6,9 +6,9 @@ import { Surface } from '../context';
 import { T } from '../budgets';
 import {
   clickThrough,
-  clickToward,
   clickUntilRequested,
   rectAtRest,
+  requestSeen,
   typeInto,
   wheelIntoReach,
   wheelIntoView,
@@ -361,24 +361,53 @@ export class Uploads extends Surface {
     // then into reach for the click.
     await wheelIntoView(this.ctx.page, cancel, { by: 300 });
     await wheelIntoReach(this.ctx.page, cancel);
-    // A click loop, so never inside another `toPass`. A press that
-    // answered, with or without the dialog, leaves the cancel control
-    // gone; the press is only repeated while it is still there and
-    // nothing has asked.
+    // Only the server's answer ends this. The confirmation's modal drops the
+    // covered route's nodes before its own button is visible, so the row's
+    // control being gone says nothing about whether anything was asked.
+    const page = this.ctx.page;
+    const isCancel = (r: Request) =>
+      r.method() === 'POST' && r.url().endsWith(`/tools/tasks/${id}/cancel`);
+    const answered = page.waitForResponse((r) => isCancel(r.request()), { timeout: 0 }).catch(() => null);
+    const sent = requestSeen(page, isCancel);
+    let finished: string | undefined;
+    // A click loop, so never inside another `toPass`. The press is repeated
+    // while nothing has asked and no dialog is up; one with nothing staged
+    // sends the request itself.
     await expect(async () => {
-      if ((await cancel.count()) > 0 && !(await confirmation.isVisible())) {
+      if (sent() || (await confirmation.isVisible())) return;
+      if ((await cancel.count()) > 0) {
         await cancel.click({ timeout: 2_000, force: true }).catch(() => {});
       }
       await expect
-        .poll(async () => (await confirmation.isVisible()) || (await cancel.count()) === 0, {
+        .poll(async () => sent() || (await confirmation.isVisible()) || (await cancel.count()) === 0, {
           timeout: T.step,
-          message: 'the press should ask to confirm or stop the task',
+          message: 'the press should ask to confirm or send the cancel',
         })
         .toBe(true);
-      if (await confirmation.isVisible()) {
-        await clickToward(confirmation, { gone: confirmation });
+      if (sent() || (await confirmation.isVisible())) return;
+      // The control is gone with no dialog yet: either the modal is still
+      // coming up, or the task ended before the press landed.
+      const task = await this.ctx.api.get('/tools/tasks/{taskId}', { path: { taskId: id } });
+      if (['done', 'failed', 'canceled', 'parked'].includes(task.state)) {
+        finished = task.state;
+        return;
       }
-      await expect(cancel).toHaveCount(0, { timeout: T.step });
+      throw new Error('the cancel control is gone and no dialog is up yet');
     }).toPass({ timeout: T.nav });
+    if (finished !== undefined) {
+      throw new Error(
+        `task ${id} was already ${finished} when the cancel press landed: it did not stop part way`,
+      );
+    }
+    if (!sent()) {
+      await clickUntilRequested(page, confirmation, isCancel);
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const silent = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), T.fetch);
+    });
+    const response = await Promise.race([answered, silent]).finally(() => clearTimeout(timer));
+    expect(response, `the cancel of task ${id} should be answered`).not.toBeNull();
+    expect(response!.status(), `the cancel of task ${id} is accepted`).toBe(200);
   }
 }

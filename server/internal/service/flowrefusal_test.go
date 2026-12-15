@@ -77,7 +77,7 @@ func TestAnAnswersResyncLeavesARefusalItsOwnEngineGave(t *testing.T) {
 // Through the real bridge, a library on a folder the engine cannot open is
 // warned of and kept, not remembered as refused, and nothing is refused or
 // warned of while the engine is away: a library created during an outage
-// is held for the engine, and its answer offers it once and takes it.
+// is written for the engine, and its answer reloads it once.
 func TestNothingIsRefusedWhileTheEngineIsAway(t *testing.T) {
 	t.Parallel()
 	dataDir := t.TempDir()
@@ -143,8 +143,8 @@ func TestNothingIsRefusedWhileTheEngineIsAway(t *testing.T) {
 	if n := strings.Count(logged.String(), warned); n != warns {
 		t.Errorf("%d refusals warned of while the engine was away, want none", n-warns)
 	}
-	if got := sidecarConfigNames(t, configPath); !slices.Equal(got, []string{"configured", "later"}) {
-		t.Errorf("the config lists %v while the engine is away, want no unchecked root beside the one the engine kept", got)
+	if got := sidecarConfigNames(t, configPath); !slices.Equal(got, []string{"configured", "later", "talks"}) {
+		t.Errorf("the config lists %v while the engine is away, want the library created during the outage in it", got)
 	}
 
 	reloads := func() int {
@@ -159,12 +159,12 @@ func TestNothingIsRefusedWhileTheEngineIsAway(t *testing.T) {
 	}
 	waitFor(t, func() bool {
 		return slices.Contains(bridge.RootNames(), "talks")
-	}, "the created library offered and taken at the engine's answer")
+	}, "the created library mapped at the engine's answer")
 	svc.Roots.flowSyncMu.Lock()
 	reloaded := reloads() - before
 	svc.Roots.flowSyncMu.Unlock()
 	if reloaded != 1 {
-		t.Errorf("the answer reloaded %d times, want the one offer", reloaded)
+		t.Errorf("the answer reloaded %d times, want once", reloaded)
 	}
 }
 

@@ -354,73 +354,14 @@ func (l *Podcasts) PassthroughEpisode(ctx context.Context, userID, apiItemPID st
 // episode, a walk of its chain or a remembered chain end, with the show's
 // login on each request of the chain at the feed's origin and on no other.
 func (l *Podcasts) FetchEnclosure(req *http.Request, src EnclosureSource) (*http.Response, error) {
-	resp, err := sendWithLogin(l.enclosureClient(), req, feedLogin{feedURL: src.FeedURL, user: src.AuthUser, pass: src.AuthPass})
-	if err == nil && src.EpisodePID != "" && (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusPartialContent) {
-		l.noteEnclosureAnswer(req, src, resp.Header.Get("Content-Type"))
-	}
-	return resp, err
+	return sendWithLogin(l.enclosureClient(), req, feedLogin{feedURL: src.FeedURL, user: src.AuthUser, pass: src.AuthPass})
 }
 
-// noteEnclosureAnswer remembers the feed's own address answering a
-// playlist, so a fetch never stores one as the episode, and forgets it
-// once an answer passes the relay's audio gate. A remembered chain end's
-// playlist is not the episode's: the relay itself does not trust it.
-func (l *Podcasts) noteEnclosureAnswer(req *http.Request, src EnclosureSource, contentType string) {
-	ctx := context.WithoutCancel(req.Context())
-	key := syncKeyPlaylistEnclosure + string(src.EpisodePID)
-	switch {
-	case playlistMediaType(contentType):
-		if feed, err := url.Parse(src.URL); err != nil || feed.String() != req.URL.String() {
-			return
-		}
-		if err := l.db.SyncStateSet(ctx, key, src.URL); err != nil {
-			l.log.Warn("remembering a playlist enclosure", "episode", string(src.EpisodePID), "err", err)
-		}
-	case relayedAudio(contentType):
-		seen, err := l.db.SyncStateGet(ctx, key)
-		if err != nil || seen == "" {
-			return
-		}
-		if err := l.db.SyncStateSet(ctx, key, ""); err != nil {
-			l.log.Warn("forgetting a playlist enclosure", "episode", string(src.EpisodePID), "err", err)
-		}
-	}
-}
-
-// relayedAudio reports whether the relay's type gate passes an answer so
-// typed: audio it can name, or no type, for which it takes the feed's
-// word.
-func relayedAudio(contentType string) bool {
-	if _, ok := RelayableMediaType(contentType); ok {
-		return true
-	}
-	base, _, _ := strings.Cut(strings.ToLower(contentType), ";")
-	switch strings.TrimSpace(base) {
-	case "", "application/octet-stream", "binary/octet-stream":
-		return true
-	}
-	return false
-}
-
-// syncKeyPlaylistEnclosure, plus a bare episode pid, holds the enclosure
-// address a host answered with a playlist.
-const syncKeyPlaylistEnclosure = "enclosure_playlist:"
-
-// playlistEnclosure reports whether an episode's enclosure is a playlist
-// or a stream manifest rather than audio: its feed says so, or its host
-// answered one for the address the feed names now. Such an episode has
-// nothing to fetch. A failed read answers false, leaving the download to
-// judge.
-func (l *Podcasts) playlistEnclosure(ctx context.Context, ep *model.Episode) bool {
-	if playlistMediaType(ep.EnclosureType) {
-		return true
-	}
-	seen, err := l.db.SyncStateGet(ctx, syncKeyPlaylistEnclosure+string(ep.PID))
-	if err != nil {
-		l.log.Warn("reading what an enclosure's host answered", "episode", string(ep.PID), "err", err)
-		return false
-	}
-	return seen != "" && seen == strings.TrimSpace(ep.EnclosureURL)
+// playlistEnclosure reports whether an episode's feed names a playlist or
+// a stream manifest rather than audio as its enclosure. Such an episode
+// has nothing to fetch.
+func playlistEnclosure(ep *model.Episode) bool {
+	return playlistMediaType(ep.EnclosureType)
 }
 
 // enclosureClient is the guarded client the passthrough relay uses:

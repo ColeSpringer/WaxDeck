@@ -5,7 +5,6 @@ import (
 	"errors"
 
 	waxtap "github.com/colespringer/waxtap/v3"
-	"github.com/colespringer/waxtap/v3/youtube"
 
 	"github.com/colespringer/waxdeck/server/internal/syncsource"
 )
@@ -35,7 +34,7 @@ func (p *Provider) Probe(ctx context.Context, url string, wantPlaylist bool) (sy
 	if err != nil {
 		return target, sourceErr(ctx, "waxtapsource.Probe", err)
 	}
-	target.Title = pl.Title
+	target.Title, target.Count = pl.Title, pl.VideoCount
 	return target, nil
 }
 
@@ -47,22 +46,22 @@ func (p *Provider) LinkShape(url string, wantPlaylist bool) (string, error) {
 
 // linkShape classifies a link without the network.
 func linkShape(url string, wantPlaylist bool) (string, error) {
-	_, videoErr := youtube.ExtractVideoID(url)
-	_, listErr := youtube.ExtractPlaylistID(url)
-	switch {
-	case videoErr == nil && wantPlaylist && listErr == nil:
-		return syncsource.ShapePlaylist, nil
-	case videoErr == nil:
-		return syncsource.ShapeVideo, nil
-	case errors.Is(videoErr, waxtap.ErrIsPlaylist):
-		// Only a YouTube link without a video answers this, so the
-		// playlist id read off a foreign host's list= never gets here.
-		return syncsource.ShapePlaylist, nil
+	l, err := waxtap.Classify(url)
+	if err != nil {
+		return "", &syncsource.Refusal{Reason: syncsource.ReasonUnsupportedURL, Err: err}
 	}
-	if _, chErr := youtube.ExtractChannelRef(url); chErr == nil {
+	switch l.Kind {
+	case waxtap.LinkVideo:
+		if wantPlaylist && l.PlaylistID != "" {
+			return syncsource.ShapePlaylist, nil
+		}
+		return syncsource.ShapeVideo, nil
+	case waxtap.LinkPlaylist:
+		return syncsource.ShapePlaylist, nil
+	case waxtap.LinkChannel:
 		return syncsource.ShapeChannel, nil
 	}
-	return "", &syncsource.Refusal{Reason: syncsource.ReasonUnsupportedURL, Err: videoErr}
+	return "", &syncsource.Refusal{Reason: syncsource.ReasonUnsupportedURL}
 }
 
 // notAVideo reports a fetch's refusal of a link that names no single

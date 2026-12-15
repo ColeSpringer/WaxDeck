@@ -2,9 +2,9 @@ package service
 
 import (
 	"context"
-	"sync"
 	"time"
 
+	"github.com/colespringer/waxdeck/server/internal/bridge/flow"
 	"github.com/colespringer/waxdeck/server/internal/syncsource"
 )
 
@@ -33,6 +33,32 @@ type taskRun struct {
 	markedAt time.Time
 	// markPending is a marker scheduled off a source's report, not yet sent.
 	markPending bool
+	// waitReason and waitUntilNS say what the run's engine job waits on,
+	// and until when; empty while it does not.
+	waitReason  string
+	waitUntilNS int64
+}
+
+// noteEngineWait records what a run's engine job waits on, nil once it
+// does not, and tells the task's watchers when that changed.
+func (l *Tools) noteEngineWait(ctx context.Context, taskID string, w *flow.JobWait) {
+	reason, until := "", int64(0)
+	if w != nil {
+		reason, until = "engine-unavailable", w.Until.UnixNano()
+		if w.RootAway() {
+			reason = "library-unavailable"
+		}
+	}
+	l.toolRunsMu.Lock()
+	run := l.toolRuns[taskID]
+	changed := run != nil && (run.waitReason != reason || run.waitUntilNS != until)
+	if changed {
+		run.waitReason, run.waitUntilNS = reason, until
+	}
+	l.toolRunsMu.Unlock()
+	if changed {
+		l.notifyToolTaskProgress(context.WithoutCancel(ctx), taskID)
+	}
 }
 
 // noteActivity records what a task's run is doing now, through edit (nil
@@ -201,9 +227,19 @@ func (l *Tools) noteToolImport(ctx context.Context, taskID string) {
 }
 
 // withActivity is a task's DTO with what its run here is doing, and the
-// progress that implies when it is past the progress recorded.
+// progress that implies when it is past the progress recorded, or what
+// its engine job waits on.
 func (l *Tools) withActivity(dto ToolTaskDTO) ToolTaskDTO {
 	if dto.State != taskStateRunning || dto.WaitReason != "" {
+		return dto
+	}
+	l.toolRunsMu.Lock()
+	run := l.toolRuns[dto.ID]
+	if run != nil && run.waitReason != "" {
+		dto.WaitReason, dto.RetryAtNS = run.waitReason, run.waitUntilNS
+	}
+	l.toolRunsMu.Unlock()
+	if dto.WaitReason != "" {
 		return dto
 	}
 	if a, ok := l.activityOf(dto.ID); ok {
@@ -211,51 +247,4 @@ func (l *Tools) withActivity(dto ToolTaskDTO) ToolTaskDTO {
 		dto.ProgressPct = max(dto.ProgressPct, a.progress())
 	}
 	return dto
-}
-
-// stallWatch stops a download that shows no activity for its window:
-// armed by the first downloading event and reset by every one after it,
-// it lies still while the fetch is in any other phase, whose stages
-// report only as they begin.
-type stallWatch struct {
-	window time.Duration
-	stop   func()
-
-	mu     sync.Mutex
-	timer  *time.Timer
-	phase  string
-	closed bool
-}
-
-// event takes one fetch event, in the phase it names or, with none, the
-// phase at hand.
-func (w *stallWatch) event(phase string) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.closed {
-		return
-	}
-	if phase != "" {
-		w.phase = phase
-	}
-	switch {
-	case w.phase != activityDownloading:
-		if w.timer != nil {
-			w.timer.Stop()
-		}
-	case w.timer == nil:
-		w.timer = time.AfterFunc(w.window, w.stop)
-	default:
-		w.timer.Reset(w.window)
-	}
-}
-
-// done disarms the watch for good.
-func (w *stallWatch) done() {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.closed = true
-	if w.timer != nil {
-		w.timer.Stop()
-	}
 }

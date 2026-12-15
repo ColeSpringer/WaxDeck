@@ -107,14 +107,14 @@ func manifestServer(t *testing.T, doc string) *httptest.Server {
 // queuing, the listing and the snapshot all refuse it with that reason.
 func TestARefusingManifestRefusesEverywhere(t *testing.T) {
 	t.Parallel()
-	srv := manifestServer(t, `{"id":"PLprivate","title":"Stub Private","refuse":"playlist-unavailable","entries":[{"id":"vid-private","title":"Hidden"}]}`)
+	srv := manifestServer(t, `{"id":"PLprivate","title":"Stub Private","refuse":"playlist-private","entries":[{"id":"vid-private","title":"Hidden"}]}`)
 	p := New(srv.URL)
 	ctx := context.Background()
 	link := srv.URL + "/playlist-private"
 	refused := func(what string, err error) {
 		t.Helper()
 		var r *syncsource.Refusal
-		if !errors.As(err, &r) || r.Reason != "playlist-unavailable" {
+		if !errors.As(err, &r) || r.Reason != "playlist-private" {
 			t.Errorf("%s = %v, want the manifest's refusal", what, err)
 		}
 	}

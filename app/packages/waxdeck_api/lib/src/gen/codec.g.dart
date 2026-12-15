@@ -6981,6 +6981,7 @@ PlaylistSource decodePlaylistSource(
       type,
       (v, at) => decodePlaylistSyncCounts(wireObject(v, at), ctx),
     ),
+    videoCount: readOptional(json, 'videoCount', type, wireInt),
   );
 }
 
@@ -7000,6 +7001,7 @@ Map<String, Object?> encodePlaylistSource(PlaylistSource value) => {
   if (value.lastSyncedAt case final v?)
     'lastSyncedAt': v.toUtc().toIso8601String(),
   if (value.lastRun case final v?) 'lastRun': encodePlaylistSyncCounts(v),
+  'videoCount': ?value.videoCount,
 };
 
 PlaylistSourceUpdate decodePlaylistSourceUpdate(
@@ -9151,6 +9153,31 @@ SharePage decodeSharePage(Map<String, Object?> json, WireContext ctx) {
 Map<String, Object?> encodeSharePage(SharePage value) => {
   'shares': [for (final e in value.shares) encodeShare(e)],
   'nextCursor': ?value.nextCursor,
+};
+
+SidecarStatus decodeSidecarStatus(Map<String, Object?> json, WireContext ctx) {
+  const type = 'SidecarStatus';
+  return SidecarStatus(
+    configured: readRequired(json, 'configured', type, wireBool),
+    reachable: readRequired(json, 'reachable', type, wireBool),
+    state: readRequired(json, 'state', type, wireString),
+    launchFailures: readRequired(json, 'launchFailures', type, wireInt),
+    launchError: readOptional(json, 'launchError', type, wireString),
+    failedChecks: readOptional(json, 'failedChecks', type, wireInt),
+    retryAt: readOptional(json, 'retryAt', type, wireDateTime),
+    checkedAt: readOptional(json, 'checkedAt', type, wireDateTime),
+  );
+}
+
+Map<String, Object?> encodeSidecarStatus(SidecarStatus value) => {
+  'configured': value.configured,
+  'reachable': value.reachable,
+  'state': value.state,
+  'launchFailures': value.launchFailures,
+  'launchError': ?value.launchError,
+  'failedChecks': ?value.failedChecks,
+  if (value.retryAt case final v?) 'retryAt': v.toUtc().toIso8601String(),
+  if (value.checkedAt case final v?) 'checkedAt': v.toUtc().toIso8601String(),
 };
 
 SignupApproval decodeSignupApproval(

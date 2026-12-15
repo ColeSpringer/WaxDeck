@@ -24,17 +24,16 @@ Every entry carries a gate tag saying what actually blocks it:
 ## Playback and apps
 
 - `[decision]` **The engine is addressed by root-relative paths, not
-  pids** (2026-11-05). WaxFlow resolves `pid:` sources only in a build that injects a
-  catalog resolver; WaxDeck shipped one (`waxflow-catalog`) and never
-  sent a `pid:` reference, since the bridge spells every source as
-  `root/relative/path`, which the stock engine image serves. The build
-  went with the stack overhaul. Pids would buy location-free references,
-  the prerequisite for clients fetching from the engine directly rather
-  than through the server, and a transcode cache that survives a move;
-  neither is wanted while every stream is proxied through the one
-  origin. Taking them up needs an engine that resolves them without
-  reading the catalog database (the WaxFlow ask in upstream-requests.md)
-  or a WaxDeck engine image again.
+  pids** (2026-11-05). The bridge spells every source as
+  `root/relative/path` and proxies every stream through the server. The
+  engine can resolve `pid:` over HTTP without reading the catalog
+  (`pidLookupURL`, answered by a lookup route built on WaxBin's `pidpath`,
+  whose package example shows one), but taking that up adds an
+  authenticated route the engine calls back into, and every uncached
+  resolution then depends on the server. Pids
+  would buy location-free references and a transcode cache that survives
+  a move; neither is wanted while every stream is proxied through the one
+  origin. Lifts when clients fetch from the engine directly.
 - `[third-party]` **The Linux tray icon does not come back when the
   panel restarts.** cnativeapi (under tray_manager 0.6+) registers the
   StatusNotifierItem with the watcher once, at creation, and never

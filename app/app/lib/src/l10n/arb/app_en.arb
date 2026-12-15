@@ -2070,6 +2070,74 @@
   "@adminSharesLoadError": {
     "description": "Title of the error state when the server-wide share list could not be read."
   },
+  "adminSidecarAsleep": "Asleep",
+  "@adminSidecarAsleep": {
+    "description": "YouTube sidecar tile value: its browser closed after going unused; nothing is wrong."
+  },
+  "adminSidecarAsleepCaption": "Wakes on the next download",
+  "@adminSidecarAsleepCaption": {
+    "description": "Caption under the YouTube sidecar tile while it is asleep: the next YouTube download starts its browser again."
+  },
+  "adminSidecarChecked": "Checked {when}",
+  "@adminSidecarChecked": {
+    "description": "Caption under the YouTube sidecar tile when it is ready, saying when the server last asked it. {when} is an already-worded relative phrase like \"5 min ago\".",
+    "placeholders": {
+      "when": {
+        "type": "String",
+        "example": "5 min ago"
+      }
+    }
+  },
+  "adminSidecarChecking": "Checking",
+  "@adminSidecarChecking": {
+    "description": "YouTube sidecar tile value before the server's first check of it has answered."
+  },
+  "adminSidecarFailing": "Recovering",
+  "@adminSidecarFailing": {
+    "description": "YouTube sidecar tile value after one failed check: the sidecar found a dead session or a wedged browser and replaced it itself; nothing to do yet."
+  },
+  "adminSidecarFailingCaption": "It replaced what failed",
+  "@adminSidecarFailingCaption": {
+    "description": "Caption under the YouTube sidecar tile after one failed check: it already replaced the session or browser that failed."
+  },
+  "adminSidecarFailingStuck": "Check failed",
+  "@adminSidecarFailingStuck": {
+    "description": "YouTube sidecar tile value when its own check has failed on more than one check in a row."
+  },
+  "adminSidecarFailingStuckCaption": "Still failing; check its container",
+  "@adminSidecarFailingStuckCaption": {
+    "description": "Caption under the YouTube sidecar tile when its check keeps failing: what it replaced does not hold, so the administrator looks at the sidecar's container and its log."
+  },
+  "adminSidecarReady": "Ready",
+  "@adminSidecarReady": {
+    "description": "YouTube sidecar tile value: it answers and can serve the next download."
+  },
+  "adminSidecarRefused": "Refused by YouTube",
+  "@adminSidecarRefused": {
+    "description": "YouTube sidecar tile value: YouTube keeps refusing the sidecar's sessions, so downloads fall back to lower quality or fail."
+  },
+  "adminSidecarRefusedRetry": "Tries again {when}",
+  "@adminSidecarRefusedRetry": {
+    "description": "Caption under the YouTube sidecar tile when YouTube refuses it, saying when it tries again. {when} is an already-worded relative phrase like \"in 12 min\", not a date.",
+    "placeholders": {
+      "when": {
+        "type": "String",
+        "example": "in 12 min"
+      }
+    }
+  },
+  "adminSidecarRefusedRetrying": "Trying again",
+  "@adminSidecarRefusedRetrying": {
+    "description": "Caption under the YouTube sidecar tile when YouTube refuses it and its wait before the next try is over."
+  },
+  "adminSidecarUnreachable": "Unreachable",
+  "@adminSidecarUnreachable": {
+    "description": "YouTube sidecar tile value: the server could not get an answer from it."
+  },
+  "adminSidecarUnreachableCaption": "Check its address and key",
+  "@adminSidecarUnreachableCaption": {
+    "description": "Caption under the YouTube sidecar tile when it does not answer: the sidecar URL and API key settings are what to check."
+  },
   "adminStreamingConnected": "Connected",
   "@adminStreamingConnected": {
     "description": "Streaming engine tile value: the engine answers."
@@ -2291,6 +2359,10 @@
   "adminTileSessions": "active playback sessions",
   "@adminTileSessions": {
     "description": "Caption of the playing-now tile, naming what its number counts. Lower case: it reads as a continuation of the number above it."
+  },
+  "adminTileSidecar": "YouTube sidecar",
+  "@adminTileSidecar": {
+    "description": "Label of the admin dashboard tile for the WaxSeal sidecar that YouTube downloads go through."
   },
   "adminTileSimilarity": "Similarity coverage",
   "@adminTileSimilarity": {
@@ -5265,6 +5337,10 @@
   "@errorJobRunsToEnd": {
     "description": "Error sentence for a cancel refused with `conflict` and the params' reason job-runs-to-end: a library job that always finishes once started (a kind change, a library removal, an organize run, or the rescan that applies a library's new media type)."
   },
+  "errorListTooLong": "That playlist lists more videos than a mirror can follow. Use Append, or a shorter playlist.",
+  "@errorListTooLong": {
+    "description": "Error sentence for `invalid-request` when the params' reason is list-too-long: a mirror sync, or its preview, of a source playlist longer than one sync reads. Append is the sync mode's label in the sync sheet."
+  },
   "errorLocalChannelOffline": "WaxDeck lost its live connection to the server. It reconnects on its own; try again in a moment.",
   "@errorLocalChannelOffline": {
     "description": "Error sentence for the client's own `local-channel-offline` code: the event socket this device controls playback over is down. Nothing outside WaxDeck failed."
@@ -5345,6 +5421,14 @@
   "@errorSourcePlaylistEmpty": {
     "description": "Error sentence for the spec code `source-refused` when the params' reason is playlist-empty: the playlist exists and holds nothing to download."
   },
+  "errorSourcePlaylistNotFound": "That playlist does not exist, or it was deleted.",
+  "@errorSourcePlaylistNotFound": {
+    "description": "Error sentence for the spec code `source-refused` when the params' reason is playlist-not-found: the source reports no such playlist. Not proof of deletion, so it names both."
+  },
+  "errorSourcePlaylistPrivate": "That playlist is private. Make it public or unlisted, then try again.",
+  "@errorSourcePlaylistPrivate": {
+    "description": "Error sentence for the spec code `source-refused` when the params' reason is playlist-private: the playlist exists but only its owner can see it."
+  },
   "errorSourcePlaylistUnavailable": "That playlist is private or has been removed.",
   "@errorSourcePlaylistUnavailable": {
     "description": "Error sentence for the spec code `source-refused` when the params' reason is playlist-unavailable: the playlist is private or deleted, so nothing can be read from it."
@@ -5360,10 +5444,6 @@
   "errorSourceRegionBlocked": "That video is not available where this server is.",
   "@errorSourceRegionBlocked": {
     "description": "Error sentence for the spec code `source-refused` when the params' reason is region-blocked: the video is blocked in the server's region."
-  },
-  "errorSourceStalled": "The download stalled and was stopped. Try again.",
-  "@errorSourceStalled": {
-    "description": "Error sentence for the spec code `source-refused` when the params' reason is stalled: the download made no progress and was stopped."
   },
   "errorSourceTimedOut": "The source took too long to answer. Try again.",
   "@errorSourceTimedOut": {
@@ -11681,6 +11761,26 @@
   "@playlistSyncNow": {
     "description": "Button that queues a sync run immediately."
   },
+  "playlistSyncPastCap": "{mode, select, append{YouTube lists about {count} videos; a sync adds from the first {cap} alone.} other{YouTube lists about {count} videos, more than the {cap} a mirror can follow: its syncs may fail until the list is shorter or the mode is Append.}}",
+  "@playlistSyncPastCap": {
+    "description": "Warning in the sync sheet after binding a link whose source states more videos than one sync lists. {mode} is the saved mode (append, mirror or mirror-trash); {count} is the stated count; {cap} is how many entries a sync reads.",
+    "placeholders": {
+      "mode": {
+        "type": "String",
+        "example": "mirror"
+      },
+      "count": {
+        "type": "int",
+        "format": "decimalPattern",
+        "example": "3000"
+      },
+      "cap": {
+        "type": "int",
+        "format": "decimalPattern",
+        "example": "1000"
+      }
+    }
+  },
   "playlistSyncPayloadHint": "Paste the export here",
   "@playlistSyncPayloadHint": {
     "description": "Placeholder in that box."
@@ -17069,6 +17169,16 @@
       }
     }
   },
+  "toolsDamaged": "About {duration} of the source audio was damaged or missing: damaged stretches play as silence, a cut-short end is left out.",
+  "@toolsDamaged": {
+    "description": "Warning on a finished book merge or split, or CUE split: the source audio had damaged stretches, which the new files hold as silence, or ended short of its declared length, which the new files leave out.",
+    "placeholders": {
+      "duration": {
+        "type": "String",
+        "example": "3 seconds"
+      }
+    }
+  },
   "toolsDismiss": "Dismiss",
   "@toolsDismiss": {
     "description": "Accessible name of the control that removes one finished task from the list."
@@ -17586,6 +17696,10 @@
   "@toolsWaitEngineUnavailable": {
     "description": "Why a waiting task waits: the engine that cuts or joins audio is not available."
   },
+  "toolsWaitLibraryUnavailable": "Waiting for the library folder, which the audio engine cannot open.",
+  "@toolsWaitLibraryUnavailable": {
+    "description": "Why a waiting task waits: the engine that cuts or joins audio cannot open the library folder it reads, such as an unmounted drive or network share."
+  },
   "toolsWaitNextTry": "Next try at {time}",
   "@toolsWaitNextTry": {
     "description": "When a waiting task tries again, as a time of day: a countdown would be wrong as soon as the screen stood still. {time} is the local time, such as 3:04 PM.",
@@ -17615,10 +17729,6 @@
   "toolsWaitSourceRetry": "The source had a problem. It will try again.",
   "@toolsWaitSourceRetry": {
     "description": "Why a waiting download waits: the source failed in a way that may pass."
-  },
-  "toolsWaitStalled": "The download stalled. It will start again.",
-  "@toolsWaitStalled": {
-    "description": "Why a waiting download waits: it showed no activity for a while and was stopped to start over."
   },
   "toolsWaitStopped": "Cut short by a server stop or a time limit.",
   "@toolsWaitStopped": {
@@ -17685,6 +17795,41 @@
   "uploadsAcquireQueued": "Downloading; appears in review when ready",
   "@uploadsAcquireQueued": {
     "description": "Snackbar after asking the server to download from a URL."
+  },
+  "uploadsAcquireQueuedCount": "{count, plural, =1{{queued}. YouTube lists 1 video.} other{{queued}. YouTube lists about {count} videos.}}",
+  "@uploadsAcquireQueuedCount": {
+    "description": "Snackbar after a playlist or channel download was queued and the source stated how many videos it holds. {queued} is the queued message without its full stop; {count} is the stated count, which can differ from what downloads.",
+    "placeholders": {
+      "queued": {
+        "type": "String",
+        "example": "Downloading playlist Night Drive Mix; appears in review when ready"
+      },
+      "count": {
+        "type": "int",
+        "format": "decimalPattern",
+        "example": "40"
+      }
+    }
+  },
+  "uploadsAcquireQueuedPastCap": "{queued}. YouTube lists about {count} videos; only the first {cap} download.",
+  "@uploadsAcquireQueuedPastCap": {
+    "description": "Snackbar after a playlist or channel download was queued whose source states more videos than one download takes. {queued} is the queued message without its full stop; {count} is the stated count; {cap} is how many download.",
+    "placeholders": {
+      "queued": {
+        "type": "String",
+        "example": "Downloading playlist Night Drive Mix; appears in review when ready"
+      },
+      "count": {
+        "type": "int",
+        "format": "decimalPattern",
+        "example": "500"
+      },
+      "cap": {
+        "type": "int",
+        "format": "decimalPattern",
+        "example": "200"
+      }
+    }
   },
   "uploadsAcquireQueuedTitled": "{source, select, playlist{Downloading playlist {title}; appears in review when ready} channel{Downloading channel {title}; appears in review when ready} other{Downloading {title}; appears in review when ready}}",
   "@uploadsAcquireQueuedTitled": {

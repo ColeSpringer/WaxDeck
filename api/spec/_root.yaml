@@ -221,22 +221,28 @@ info:
       media changed) or `reason: job-not-held` (a scan or enrichment
       run inside a request or another task). Under `source-refused`,
       `reason` says why, one of
-      `playlist-unavailable` (private or deleted), `playlist-empty`,
+      `playlist-private`, `playlist-not-found` (the source reports no
+      such playlist: it does not exist or was deleted),
+      `playlist-unavailable` (not readable, private or deleted and the
+      source does not say which), `playlist-empty`,
       `video-private` (sign-in required), `video-unavailable` (removed),
       `age-restricted`, `region-blocked`, `members-only`, `live`,
       `not-started` (a premiere or a scheduled stream), `no-audio`,
       `unsupported-url` (not a video, playlist or channel the source can
-      read, a Shorts shelf included), `rate-limited`, `source-broken`
-      (the bridge to the source needs maintenance), `timed-out`,
-      `unreachable` (the source could not be reached, or the
-      connection broke off) or `stalled`; a client treats a reason it
+      read, a Shorts shelf or a mix included), `rate-limited`,
+      `source-broken` (the bridge to the source needs maintenance),
+      `timed-out` (the source did not answer in time, or a download
+      sent nothing for too long) or `unreachable` (the source could
+      not be reached, or the connection broke off); a client treats a reason it
       does not know as the code's general case. Under
       `unsupported-format`,
       `reason: unreadable` marks a completed upload whose bytes do not
       read as audio at all, a damaged file rather than a format the
       server refuses. Under `invalid-request`, `reason` names
-      two refusals a client words itself: `incompatible-schema` (a backup
-      whose schema this server cannot open) and `cue-rip` (a delete
+      three refusals a client words itself: `incompatible-schema` (a backup
+      whose schema this server cannot open), `list-too-long` (a mirror
+      or mirror-trash sync, or its preview, of a playlist source that
+      lists more than the 1000 entries one sync reads) and `cue-rip` (a delete
       naming some tracks of a cue rip but not all, which also carries
       `tracks`: every track of the rips it named some of, comma-separated
       in the order they play, for the client to offer them together); a URL download, a playlist source's link

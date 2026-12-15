@@ -12,12 +12,12 @@ import (
 	"testing"
 )
 
-// The guard refuses what the catalog's own feed client refuses, in every
-// form an address can reach it in: loopback, private and unique-local,
-// link-local, unspecified, interface-local multicast, carrier-grade NAT
-// and the IETF protocol block, as themselves, IPv4-mapped, or behind
-// NAT64's well-known prefix.
-func TestTheDialGuardRefusesWhatTheCatalogRefuses(t *testing.T) {
+// WaxDeck's own dial guard refuses a private address in every form one
+// can reach it in: loopback, private and unique-local, link-local,
+// unspecified, interface-local multicast, carrier-grade NAT and the IETF
+// protocol block, as themselves, IPv4-mapped, or behind NAT64's
+// well-known prefix.
+func TestTheDialGuardRefusesPrivateAddressesInEveryForm(t *testing.T) {
 	t.Parallel()
 	refused := []string{
 		"127.0.0.1", "127.255.255.254", "::1",
@@ -86,10 +86,8 @@ func TestEveryGuardedClientRefusesAPrivateHost(t *testing.T) {
 	}
 }
 
-// A feed whose host is a NAT64 literal of a refused address is refused
-// at the subscribe door, which the catalog's own guard would dial; a NAT64
-// form of a public address, or a name, is not the door's to refuse. Only
-// the refused literals go through a subscribe, which then dials nothing.
+// A feed whose host is a NAT64 literal of a private address is refused
+// as blocked-address by the catalog's own dial, which asks nothing.
 func TestASubscribeRefusesANAT64PrivateLiteral(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -101,11 +99,6 @@ func TestASubscribeRefusesANAT64PrivateLiteral(t *testing.T) {
 		_, _, err := svc.Podcasts.Subscribe(ctx, uc, SubscribeRequest{URL: "http://" + host + "/latest/meta-data/"})
 		if KindOf(err) != KindInvalid || FeedFailureReason(err) != reasonBlockedAddress {
 			t.Errorf("subscribing to %s: %v (%s), want blocked-address", host, err, FeedFailureReason(err))
-		}
-	}
-	for _, rawURL := range []string{"http://[64:ff9b::808:808]/feed.xml", "http://8.8.8.8/feed.xml", "http://feeds.example/feed.xml", "http://[::1]/feed.xml"} {
-		if refusedNAT64Host(rawURL) {
-			t.Errorf("%s is refused at the door", rawURL)
 		}
 	}
 }

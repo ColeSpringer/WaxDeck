@@ -77,6 +77,8 @@ services:
     # From the environment rather than argv, which ps shows every local user.
     environment:
       WAXSEAL_TENANT_KEYS: ${WAXDECK_SEAL_KEY:-${WAXDECK_INTERNAL_KEY:-}}
+      # Closes Chromium after 45 idle minutes; the next download relaunches it.
+      WAXSEAL_IDLE_TIMEOUT: 45m
     shm_size: "1gb"
     stop_grace_period: 70s
     cap_drop: [ALL]

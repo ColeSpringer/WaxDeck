@@ -432,6 +432,19 @@ mixin _AdminCalls on _WaxDeckTransport implements AdminApi {
     );
   });
 
+  Future<Response<Object?>> _getSidecarStatus() =>
+      _send('GET', '/admin/sidecar');
+
+  @override
+  Future<SidecarStatus> getSidecarStatus() => _guard(() async {
+    final response = await _getSidecarStatus();
+    return _decode(
+      response,
+      'getSidecarStatus',
+      (v, at) => decodeSidecarStatus(wireObject(v, at), _wire),
+    );
+  });
+
   Future<Response<Object?>> _getScrobblingConfig() =>
       _send('GET', '/admin/scrobbling');
 

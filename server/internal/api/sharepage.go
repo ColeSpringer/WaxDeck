@@ -261,8 +261,7 @@ func (s *Server) ServeShareStream(w http.ResponseWriter, r *http.Request) {
 		s.relayShareEpisode(counter, r, pub.OwnerUserID, it.PID)
 		return
 	}
-	if s.bridge.Up() {
-		s.bridge.ServeShareStream(counter, r, it.PID, pub.OwnerUserID)
+	if s.bridge.Up() && !errors.Is(s.bridge.ServeShareStream(counter, r, it.PID, pub.OwnerUserID), flow.ErrEngineDown) {
 		return
 	}
 	// Without the streaming engine the only bytes on offer are the
@@ -272,6 +271,13 @@ func (s *Server) ServeShareStream(w http.ResponseWriter, r *http.Request) {
 	// span-carved tracks it cannot cut). An engine that is configured
 	// and away is a wait, said with when to come back.
 	if it.Virtual {
+		if s.bridge.Up() && s.shareCarvedNameRefused(r, it.PID) {
+			// The engine is up and never takes this track's library, so no
+			// wait helps.
+			writeError(w, http.StatusNotImplemented, "feature-unavailable",
+				"this track plays a window of a shared source file, which needs the streaming engine, and "+flow.NameRefused)
+			return
+		}
 		if s.bridge != nil {
 			flow.RefuseEngineDown(w)
 			return
@@ -281,6 +287,14 @@ func (s *Server) ServeShareStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.serveShareFile(counter, r, it.PID, false)
+}
+
+// shareCarvedNameRefused reports whether the file behind a shared carved
+// track lies in a library the engine refused for its name. A file that
+// cannot be resolved does not, leaving the outage's answer.
+func (s *Server) shareCarvedNameRefused(r *http.Request, pid string) bool {
+	f, err := s.svc.Playback.DownloadSource(r.Context(), pid, "")
+	return err == nil && s.bridge.NameRefusedFor(f.Path)
 }
 
 // beginShareTransfer starts one share stream or download, whichever path

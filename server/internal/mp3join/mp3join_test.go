@@ -363,7 +363,7 @@ func TestCopyCarriesOnThroughFilesEndToEnd(t *testing.T) {
 		t.Fatalf("both files decode to %.3f s, want their 5", secs)
 	}
 	got, _ := copyOf(t, append(append([]byte(nil), a...), b[:len(b)/2]...))
-	if short := got.Shortfall(5000, 0); short < 1 {
+	if short := got.Shortfall(5000); short < 1 {
 		t.Fatalf("the second file cut in half reads %+v, short by %.2f s; want about 1.5 s short", got, short)
 	}
 }

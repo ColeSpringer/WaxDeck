@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/colespringer/waxflow/waxerr"
 )
@@ -112,5 +113,41 @@ func TestPermanentJobErrClassifiesEveryCode(t *testing.T) {
 		if got := PermanentJobErr(waxerr.New(code, "x")); got != want {
 			t.Errorf("PermanentJobErr(%s) = %v, want %v", code, got, want)
 		}
+	}
+}
+
+// A job's status carries how many seconds of its sources' audio were
+// damaged or missing, over every output, and why a queued job waits to
+// run again.
+func TestAJobStatusSaysHowMuchAudioWasDamagedAndWhyItWaits(t *testing.T) {
+	t.Parallel()
+	b := newTestBridge(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/jobs/jb-split":
+			fmt.Fprint(w, `{"schemaVersion":1,"id":"jb-split","type":"split","state":"done","outputs":[
+				{"file":"0.m4a","rate":44100,"samples":441000,"lostSamples":44100},
+				{"file":"1.m4a","rate":48000,"samples":480000,"truncatedSamples":24000},
+				{"file":"silence.json"}]}`)
+		case "/jobs/jb-wait":
+			fmt.Fprint(w, `{"schemaVersion":1,"id":"jb-wait","type":"merge","state":"queued",
+				"waiting":{"code":"root-unavailable","message":"root unavailable","until":"2026-12-15T10:00:30Z"}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}, Source{Path: t.TempDir()})
+	st, err := b.JobStatus(context.Background(), "jb-split")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.State != "done" || st.Outputs != 3 || st.DamagedSeconds != 1.5 || st.Wait != nil {
+		t.Errorf("split status = %+v, want done, three outputs and 1.5 s damaged", st)
+	}
+	st, err = b.JobStatus(context.Background(), "jb-wait")
+	if err != nil {
+		t.Fatal(err)
+	}
+	until := time.Date(2026, 12, 15, 10, 0, 30, 0, time.UTC)
+	if st.State != "queued" || st.Wait == nil || st.Wait.Code != "root-unavailable" || !st.Wait.Until.Equal(until) {
+		t.Errorf("waiting status = %+v (wait %+v), want the root-unavailable wait until %v", st, st.Wait, until)
 	}
 }

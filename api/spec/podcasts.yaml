@@ -645,9 +645,11 @@ paths:
         file for the caller, fetched now or already on the server, until
         they finish the episode after asking for it or stop following
         the show, while they can see the podcast library. An episode
-        whose enclosure is a playlist or a stream manifest, by its
-        feed's word or by what its host answered the relay, has no audio
-        to fetch and answers `not-found`.
+        whose enclosure is a playlist or a stream manifest by its feed's
+        word has no audio to fetch and answers `not-found`. One whose
+        host answers a playlist or a page instead of audio surfaces as
+        `fetchState: failed` with a `fetchError` saying the address did
+        not return audio, at once and without retrying.
       tags: [podcasts]
       parameters:
         - $ref: "#/components/parameters/Pid"
@@ -758,8 +760,8 @@ components:
         for the show's subscribers only: an episode the server has not
         fetched is relayed for them alone, and every episode's
         transcript and chapters documents are read from the feed for
-        them alone. Chapters the server stored when it fetched an
-        episode are served to anyone who sees that episode.
+        them alone. Chapters the server stored are served to anyone who
+        sees that episode.
       required: [pid, title, sourceType]
       properties:
         pid:
@@ -1232,7 +1234,12 @@ components:
             chapters:
               type: array
               default: []
-              description: Chapter marks, ordered by `startMs`.
+              description: >
+                Chapter marks, ordered by `startMs`. When the episode's
+                feed names a chapters document, the server fetches and
+                stores it the first time a reader who may spend the feed
+                opens the episode; it is then served to anyone who sees
+                the episode.
               items:
                 $ref: "#/components/schemas/ChapterMark"
             persons:

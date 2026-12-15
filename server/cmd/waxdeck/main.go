@@ -155,6 +155,9 @@ func run(fs *flag.FlagSet, args []string, lookupEnv func(string) (string, bool))
 		startPodcastWorkers(ctx, group, svc, cfg.podcasts, agent, log)
 	}
 	startDrains(ctx, group, svc, bridge)
+	if svcCfg.SidecarProbe != nil {
+		group.Go(ctx, "sidecar-probe", svc.Ingest.RunSidecarProbe)
+	}
 
 	sessions := auth.NewSessions(store)
 	sessions.LimitPerAccount(cfg.core.sessionCap)

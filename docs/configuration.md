@@ -127,7 +127,9 @@ Read by compose itself, not the server. Paths resolve beside
 - `WAXDECK_LIBRARY_ROOTS`: library roots as `name=path` pairs, comma
   separated. Root names must match the WaxFlow roots serving the same
   directories; under compose this is pinned to
-  `music=/music,books=/audiobooks`. A root
+  `music=/music,books=/audiobooks`. A name holding `/` or `:` is never
+  given to the streaming engine: that library browses, downloads and
+  plays its originals directly. A root
   overlapping a library added in the console is left out, with a
   warning in the log. A root set here is registered as Mixed - each
   file classified by its own tags - unless `WAXDECK_AUDIOBOOK_ROOTS`
@@ -220,8 +222,9 @@ below are wired; `WAXDECK_ENGINE=0` with an empty `WAXDECK_FLOW_URL` in
   the file and rewrites its roots when a library
   is created at runtime, then asks the sidecar to reload, so the new
   root streams without a restart. While the sidecar is not answering, a
-  removed root still leaves the file, and a new one waits for its
-  answer and goes into the file once the reload takes it.
+  new or removed root still changes the file at once and the reload
+  follows its answer; a folder the sidecar cannot open never keeps it
+  from starting.
 
 ## Single sign-on
 
@@ -417,13 +420,20 @@ root).
   A daemon YouTube refuses at start, which a datacenter address can
   meet, serves anyway and retries the session in the background (its
   log says `startup warm-up failed; serving`), and stays healthy while
-  it has none. An image from before WaxSeal 1.6.0 restarts without end
-  instead (`ytcfg visitor_data not available`), which `make up` or
-  `docker compose up -d --wait` reports as unhealthy with the rest of
-  the stack running: `docker compose pull waxseal`, or turn it off as
-  above.
+  it has none, so the container's health does not show it: the admin
+  dashboard's YouTube sidecar tile does (see
+  [Admin and ops](admin-and-ops.md)). An image from before WaxSeal 1.6.0
+  restarts without end instead (`ytcfg visitor_data not available`),
+  which `make up` or `docker compose up -d --wait` reports as unhealthy
+  with the rest of the stack running: `docker compose pull waxseal`, or
+  turn it off as above.
+  Compose sets `WAXSEAL_IDLE_TIMEOUT: 45m`: Chromium, which holds about
+  300 MB between requests, closes after 45 idle minutes, and the next
+  acquisition pays its launch (under a second, since a session older
+  than 45 minutes is replaced anyway), well inside the 60 seconds
+  WaxDeck waits for a context.
   Compose runs `waxseal:latest`; this release was run against WaxSeal
-  1.6.0.
+  1.6.1.
 
 
   The daemon keeps 12 seconds between an in-page mint and establishing

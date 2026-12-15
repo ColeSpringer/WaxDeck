@@ -280,7 +280,7 @@ func (l *Podcasts) syncShow(ctx context.Context, showPID model.PID, origin syncO
 				// Titles only: feed URLs are scrubbed from every
 				// notification surface, private shows especially.
 				apiShow := apiPID(PrefixPodcast, showPID)
-				title := clipFeedTitle(pod.Title)
+				title := pod.Title
 				l.Integrations.EmitNotificationFor(ctx, "feed-disabled",
 					"Podcast feed disabled: "+title,
 					// The show's own name, even though the title carries
@@ -303,6 +303,11 @@ func (l *Podcasts) syncShow(ctx context.Context, showPID model.PID, origin syncO
 		if ok, herr := l.db.SetFeedHolder(ctx, string(showPID), heir); herr != nil || !ok {
 			l.log.Warn("recording a show's feed holder", "show", string(showPID), "user", heir, "err", herr)
 		}
+	}
+	// A feed whose host moved it for good is stored at its new address,
+	// which the podping index is keyed on.
+	if after, gerr := l.lib.Podcasts().Get(ctx, showPID); gerr == nil && after.FeedURL != pod.FeedURL {
+		l.InvalidatePodpingFeeds()
 	}
 	l.recordSyncSuccess(ctx, pod, started, res.EpisodesAdded)
 	return res.EpisodesAdded, nil
@@ -362,7 +367,7 @@ func (l *Podcasts) notifyArrivals(ctx context.Context, pod *model.Podcast, subs 
 		return
 	}
 	// Newest first, as the listing is: the body leads with the latest.
-	body := clipFeedTitle(arrived[0].Title)
+	body := arrived[0].Title
 	if len(arrived) > 1 {
 		body = fmt.Sprintf("%s and %d more", body, len(arrived)-1)
 	}
@@ -371,7 +376,7 @@ func (l *Podcasts) notifyArrivals(ctx context.Context, pod *model.Podcast, subs 
 		userIDs = append(userIDs, s.UserID)
 	}
 	show := apiPID(PrefixPodcast, pod.PID)
-	l.Integrations.EmitNotificationFor(ctx, "episode-arrived", "New episode: "+cmp.Or(clipFeedTitle(pod.Title), "podcast"), body,
+	l.Integrations.EmitNotificationFor(ctx, "episode-arrived", "New episode: "+cmp.Or(pod.Title, "podcast"), body,
 		show, userIDs, NotifyKey("episode-arrived:"+show))
 }
 
@@ -440,7 +445,7 @@ func (l *Podcasts) autoDownloadArrivals(ctx context.Context, subs []wdb.Subscrip
 			kept++
 			continue
 		}
-		if ep.CreatedAt < since || !anyFilterAdmits(filters, ep.Title) || l.playlistEnclosure(ctx, ep) {
+		if ep.CreatedAt < since || !anyFilterAdmits(filters, ep.Title) || playlistEnclosure(ep) {
 			continue
 		}
 		if err := l.db.EnqueueFetch(ctx, string(ep.PID), "", now, fetchMaxAttempts); err != nil {
@@ -497,7 +502,7 @@ func (l *Podcasts) DrainFetchQueue(ctx context.Context) bool {
 		l.failFetch(ctx, row, err)
 		return true
 	}
-	if l.playlistEnclosure(ctx, det.Episode) {
+	if playlistEnclosure(det.Episode) {
 		if err := l.db.AbandonFetch(ctx, row.Key, downloadSentences[reasonNotAFeed], fetchMaxAttempts); err != nil {
 			l.log.Warn("dropping the fetch of a playlist", "episode", row.Key, "err", err)
 		}
@@ -585,6 +590,14 @@ func (l *Podcasts) failFetch(ctx context.Context, row wdb.QueueRow, err error) {
 		l.log.Warn("episode fetch failed on this server's side", "episode", row.Key, "attempt", row.Attempts+1,
 			"err", hostOnly(err.Error()))
 	}
+	// A host answering a page or a playlist for the enclosure answers the
+	// same next time.
+	if waxerr.ReasonOf(err) == source.ReasonMediaType {
+		if dbErr := l.db.AbandonFetch(ctx, row.Key, downloadSentences[reasonNotAFeed], fetchMaxAttempts); dbErr != nil {
+			l.log.Warn("recording fetch failure", "episode", row.Key, "err", dbErr)
+		}
+		return
+	}
 	retryAt := time.Now().Add(queueRetryDelay(row.Attempts)).UnixNano()
 	if dbErr := l.db.FailFetch(ctx, row.Key, why, retryAt); dbErr != nil {
 		l.log.Warn("recording fetch failure", "episode", row.Key, "err", dbErr)
@@ -635,8 +648,8 @@ func (l *Podcasts) notifyEpisodeDownloaded(ctx context.Context, episodePID model
 		}
 	}
 	if len(heard) > 0 {
-		l.Integrations.EmitNotificationFor(ctx, "episode-downloaded", "Episode fetched: "+clipFeedTitle(det.Episode.Title),
-			cmp.Or(clipFeedTitle(det.Episode.PodcastTitle), "podcast"), apiEpisode, heard)
+		l.Integrations.EmitNotificationFor(ctx, "episode-downloaded", "Episode fetched: "+det.Episode.Title,
+			cmp.Or(det.Episode.PodcastTitle, "podcast"), apiEpisode, heard)
 	}
 	subs, err := l.db.SubscribersByShow(ctx, string(det.Episode.PodcastPID))
 	if err != nil {

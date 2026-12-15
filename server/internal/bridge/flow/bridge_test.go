@@ -277,9 +277,65 @@ func TestStreamRefusalsNameNothingOfTheFile(t *testing.T) {
 			bk := threeParts(t)
 			jb, _ := newJoinedBridge(t, refuse, bk)
 			info, _ := mintJoined(t, jb, PlayOptions{})
-			rec, _ = fetchJoined(t, jb, httptest.NewRequest("GET", info.URL, nil))
-			check("a joined stream's first part", rec)
+			check("a joined stream", fetchJoined(t, jb, httptest.NewRequest("GET", info.URL, nil)))
 		})
+	}
+}
+
+// A stream from a library whose folder the engine cannot open (an
+// unplugged drive, a dropped NAS mount) says so, keeping the 503 and when
+// to come back, so a player retries and an administrator reads why.
+func TestAStreamFromAFolderTheEngineCannotOpenSaysSo(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "song.flac")
+	if err := os.WriteFile(path, []byte("flacbytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	src := Source{Path: path, Size: 9, MTimeNS: 1, Codec: "flac", Container: "flac"}
+	b := newTestBridge(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "2")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		io.WriteString(w, `{"error":"root \"lib\" is unavailable: open /music: no such file or directory","code":"root-unavailable","schemaVersion":1}`)
+	}, src)
+	for how, serve := range map[string]func(*httptest.ResponseRecorder){
+		"a stream": func(rec *httptest.ResponseRecorder) {
+			b.ServeStream(rec, httptest.NewRequest("GET", tokenURL(t, b, "tr-X"), nil))
+		},
+		"a share": func(rec *httptest.ResponseRecorder) {
+			b.ServeShareStream(rec, httptest.NewRequest("GET", "/s/x/stream", nil), "tr-X", "us-1")
+		},
+	} {
+		rec := httptest.NewRecorder()
+		serve(rec)
+		wantEnvelope(t, rec, http.StatusServiceUnavailable, "internal")
+		if got := rec.Header().Get("Retry-After"); got != "2" {
+			t.Errorf("%s: Retry-After = %q, want the engine's 2", how, got)
+		}
+		if body := rec.Body.String(); !strings.Contains(body, "folder is not available to the streaming engine") || strings.Contains(body, "/music") {
+			t.Errorf("%s: answer %q, want it to say the folder is not available, naming no path", how, body)
+		}
+	}
+}
+
+// An item under a root the bridge does not map (a library the engine
+// refused) mints no engine URL, whose fetch could only fail: play-info
+// answers as it does with the engine away, so the original plays directly.
+func TestAnItemUnderARootTheEngineDoesNotMapPlaysDirectly(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "song.flac")
+	if err := os.WriteFile(path, []byte("flacbytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	src := Source{Path: path, Size: 9, MTimeNS: 1, Codec: "flac", Container: "flac", BitrateKbps: 900}
+	b := newTestBridge(t, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "audio") }, src)
+	b.applyRoots(nil, []string{"lib"})
+	for how, opts := range map[string]PlayOptions{
+		"a stream":         {},
+		"a capped stream":  {MaxBitrateKbps: 128},
+		"an HLS rendering": {MaxBitrateKbps: 128, HLS: true},
+	} {
+		if _, err := b.PlayInfoFor(context.Background(), "us-1", "tr-X", opts); !errors.Is(err, ErrEngineDown) {
+			t.Errorf("%s: play-info = %v, want ErrEngineDown so the original plays directly", how, err)
+		}
 	}
 }
 
@@ -327,8 +383,7 @@ func TestAnEngineRefusingThisServersKeyIsTheServersTrouble(t *testing.T) {
 			jb, _ := newJoinedBridge(t, refuse, threeParts(t))
 			jb.log = slog.New(slog.NewTextHandler(&logged, nil))
 			info, _ := mintJoined(t, jb, PlayOptions{})
-			rec, _ = fetchJoined(t, jb, httptest.NewRequest("GET", info.URL, nil))
-			check("a joined stream's first part", rec)
+			check("a joined stream", fetchJoined(t, jb, httptest.NewRequest("GET", info.URL, nil)))
 		})
 	}
 }

@@ -22,6 +22,8 @@ import (
 // later try changes; the rest are the source's trouble, which can pass.
 const (
 	reasonPlaylistUnavailable = "playlist-unavailable"
+	reasonPlaylistPrivate     = "playlist-private"
+	reasonPlaylistNotFound    = "playlist-not-found"
 	reasonPlaylistEmpty       = "playlist-empty"
 	reasonVideoPrivate        = "video-private"
 	reasonVideoUnavailable    = "video-unavailable"
@@ -36,11 +38,7 @@ const (
 	reasonRateLimited  = "rate-limited"
 	reasonSourceBroken = "source-broken"
 	reasonTimedOut     = "timed-out"
-	reasonStalled      = "stalled"
 )
-
-// errFetchStalled is a download stopped for showing no activity.
-var errFetchStalled = errors.New("the download stopped moving")
 
 // sourceReasons is what the API says for each reason, and whether the
 // reason is a verdict.
@@ -49,6 +47,8 @@ var sourceReasons = map[string]struct {
 	permanent bool
 }{
 	reasonPlaylistUnavailable: {"The playlist is private or was deleted.", true},
+	reasonPlaylistPrivate:     {"The playlist is private.", true},
+	reasonPlaylistNotFound:    {"The playlist does not exist or was deleted.", true},
 	reasonPlaylistEmpty:       {"The playlist has no videos.", true},
 	reasonVideoPrivate:        {"The video is private or needs a sign-in.", true},
 	reasonVideoUnavailable:    {"The video is no longer available.", true},
@@ -62,7 +62,6 @@ var sourceReasons = map[string]struct {
 	reasonRateLimited:         {"The source is limiting requests; try again later.", false},
 	reasonSourceBroken:        {"The bridge to the source needs maintenance.", false},
 	reasonTimedOut:            {"The source did not answer in time.", false},
-	reasonStalled:             {"The download stopped moving.", false},
 	reasonUnreachable:         {"The source could not be reached, or the connection broke off.", false},
 }
 
@@ -89,8 +88,6 @@ func acquireReason(err error) (reason string, permanent bool) {
 		return false
 	}
 	switch {
-	case is(errFetchStalled):
-		return reasonStalled, false
 	case is(waxtap.ErrRateLimited, waxtap.ErrTemporarilyUnavailable):
 		// First: WaxTap relabels a throttled read this way over the
 		// availability sentinel the throttle answered with.
@@ -101,7 +98,7 @@ func acquireReason(err error) (reason string, permanent bool) {
 		// the restricted one below.
 		return reasonVideoPrivate, false
 	}
-	reason = acquireVerdictOf(is)
+	reason = acquireVerdictOf(err, is)
 	var (
 		netErr  net.Error
 		sidecar *waxtap.SidecarError
@@ -121,6 +118,22 @@ func acquireReason(err error) (reason string, permanent bool) {
 		return reasonUnreachable, false
 	}
 	return reason, sourceReasons[reason].permanent
+}
+
+// sourceTrouble reports a failure that is the link's or the source's
+// passing trouble rather than the item's: what a run waits out.
+func sourceTrouble(err error) bool {
+	switch reason, _ := acquireReason(err); reason {
+	case reasonTimedOut, reasonUnreachable, reasonRateLimited:
+		return true
+	}
+	return false
+}
+
+// sourceThrottled reports a source asking to be left alone for a while.
+func sourceThrottled(err error) bool {
+	reason, _ := acquireReason(err)
+	return reason == reasonRateLimited
 }
 
 // sourceUnreachable reports a source that could not be reached or broke
@@ -152,9 +165,22 @@ func sourceUnreachable(err error) bool {
 		errors.Is(err, waxtap.ErrIncompleteStream) || errors.Is(err, waxtap.ErrURLExpired)
 }
 
-func acquireVerdictOf(is func(...error) bool) string {
+func acquireVerdictOf(err error, is func(...error) bool) string {
 	switch {
 	case is(waxtap.ErrPlaylistUnavailable):
+		// An unknown kind, a channel with no uploads included, keeps the
+		// sentence that says private or deleted.
+		unavailable, _ := errors.AsType[*waxtap.PlaylistUnavailableError](err)
+		switch {
+		case unavailable == nil:
+		case unavailable.Kind == waxtap.PlaylistUnavailablePrivate:
+			return reasonPlaylistPrivate
+		case unavailable.Kind == waxtap.PlaylistUnavailableNotFound:
+			return reasonPlaylistNotFound
+		case unavailable.Kind == waxtap.PlaylistUnavailableUnviewable:
+			// A mix or radio, or no playlist id at all.
+			return reasonUnsupportedURL
+		}
 		return reasonPlaylistUnavailable
 	case is(waxtap.ErrPlaylistEmpty):
 		return reasonPlaylistEmpty
@@ -182,6 +208,8 @@ func acquireVerdictOf(is func(...error) bool) string {
 	case is(waxtap.ErrExtractionFailed, waxtap.ErrCipherSolve, waxtap.ErrNeedsPOToken, waxtap.ErrPlaylistParse):
 		return reasonSourceBroken
 	case is(context.DeadlineExceeded):
+		// WaxTap's idle window over a transfer that went silent ends it
+		// this way too.
 		return reasonTimedOut
 	}
 	return ""
@@ -253,10 +281,7 @@ func (l *Tools) sourceWait(ctx context.Context, t *wdb.ToolTask, err error) erro
 		// runs again.
 		wait.err = &Error{Kind: KindRefused, Err: err, Params: map[string]string{"reason": reason}}
 	}
-	switch reason {
-	case reasonStalled:
-		wait.reason = reasonStalled
-	case reasonRateLimited:
+	if reason == reasonRateLimited {
 		wait.reason = "rate-limited"
 		var limited *waxtap.RateLimitError
 		if errors.As(err, &limited) && limited.RetryAfter > 0 {

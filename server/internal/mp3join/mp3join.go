@@ -44,20 +44,19 @@ type Stream struct {
 }
 
 // Shortfall is how far a stream that ended cleanly fell short of its
-// length, zero when it did not. A live encode that fails part-way ends as
-// cleanly as one that finishes, and a file cut short on disk reads to a
-// clean end, so the length is the only sign. That length is the lesser
-// of what the stream's own metadata frame states and lengthMS, its length
-// as known elsewhere (zero when unknown) less cutMS of its head cut away
-// before it began; so a hint either one overstates breaks nothing, and the
-// slack, a second or 2% of the length, covers what each one rounds.
-func (s Stream) Shortfall(lengthMS, cutMS int64) float64 {
+// length, zero when it did not. A file cut short on disk reads to a clean
+// end, so the length is the only sign. That length is the lesser of what
+// the stream's own metadata frame states and lengthMS, its length as known
+// elsewhere (zero when unknown); so a hint either one overstates breaks
+// nothing, and the slack, a second or 2% of the length, covers what each
+// one rounds.
+func (s Stream) Shortfall(lengthMS int64) float64 {
 	want := math.Inf(1)
 	if s.Stated > 0 && s.Rate > 0 {
 		want = float64(s.Stated*s.SamplesPerFrame) / float64(s.Rate)
 	}
 	if lengthMS > 0 {
-		want = min(want, float64(lengthMS-cutMS)/1000)
+		want = min(want, float64(lengthMS)/1000)
 	}
 	if math.IsInf(want, 1) {
 		return 0

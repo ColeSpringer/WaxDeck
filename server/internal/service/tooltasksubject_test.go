@@ -62,10 +62,12 @@ func TestAnAcquisitionSaysWhatItIsFromTheStart(t *testing.T) {
 		playlist    bool
 		src         source.Provider
 		title, kind string
+		count       float64
 	}{
-		{"a video the check named", "https://tube.example/watch?v=one", false, &probeSource{}, "One Video", "video"},
-		{"a list the check named", "https://tube.example/watch?v=one&list=PLtwo", true, &probeSource{}, "The List", "playlist"},
-		{"a channel the check did not name", "https://tube.example/@someone", false, onceSource{}, "", "channel"},
+		{"a video the check named", "https://tube.example/watch?v=one", false, &probeSource{}, "One Video", "video", 0},
+		{"a list the check named", "https://tube.example/watch?v=one&list=PLtwo", true, &probeSource{}, "The List", "playlist", 0},
+		{"a list the check counted", "https://tube.example/playlist?list=PLtwo", true, &probeSource{count: 500}, "The List", "playlist", 500},
+		{"a channel the check did not name", "https://tube.example/@someone", false, onceSource{}, "", "channel", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -78,6 +80,9 @@ func TestAnAcquisitionSaysWhatItIsFromTheStart(t *testing.T) {
 				if dto.ItemTitle != tc.title || dto.Summary["url"] != tc.link || dto.Summary["source"] != tc.kind {
 					t.Errorf("the %s task is titled %q with summary %v, want %q, url %s and source %s",
 						from, dto.ItemTitle, dto.Summary, tc.title, tc.link, tc.kind)
+				}
+				if count, said := dto.Summary["videoCount"]; tc.count == 0 && said || tc.count > 0 && count != tc.count {
+					t.Errorf("the %s task's summary counts %v videos, want %v", from, count, tc.count)
 				}
 			}
 		})
@@ -296,7 +301,7 @@ func TestADownloadOrSyncThatFailsTellsItsStarter(t *testing.T) {
 // privateLister is a source whose every playlist is private.
 func privateLister() refusingLister {
 	return refusingLister{err: catalogerr.Wrap(catalogerr.CodeIO, "snapshot",
-		&waxtap.PlaylistUnavailableError{Reason: "This playlist is private."})}
+		&waxtap.PlaylistUnavailableError{Kind: waxtap.PlaylistUnavailablePrivate})}
 }
 
 // Only a sync the person started tells them it failed: a scheduled run's

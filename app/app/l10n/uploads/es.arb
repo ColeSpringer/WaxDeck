@@ -8,6 +8,8 @@
   "uploadsAcquirePlaylist": "Descargar la lista completa",
   "uploadsAcquirePlaylistHelp": "Desactivado descarga solo el vídeo enlazado",
   "uploadsAcquireQueued": "Descargando; aparecerá en revisión cuando esté listo",
+  "uploadsAcquireQueuedCount": "{count, plural, =1{{queued}. YouTube muestra 1 vídeo.} other{{queued}. YouTube muestra unos {count} vídeos.}}",
+  "uploadsAcquireQueuedPastCap": "{queued}. YouTube muestra unos {count} vídeos; solo se descargan los primeros {cap}.",
   "uploadsAcquireQueuedTitled": "{source, select, playlist{Descargando la lista {title}; aparecerá en revisión cuando esté lista} channel{Descargando el canal {title}; aparecerá en revisión cuando esté listo} other{Descargando {title}; aparecerá en revisión cuando esté listo}}",
   "uploadsAcquireTasks": "Tareas",
   "uploadsAddTitle": "Añadir a la biblioteca",

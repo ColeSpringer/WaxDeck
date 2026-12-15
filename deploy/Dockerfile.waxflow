@@ -3,7 +3,7 @@
 # Users run ghcr.io/colespringer/waxflow (the WaxFlow repo publishes it);
 # compose.yaml never references this file. Build context: REPO ROOT.
 
-FROM --platform=$BUILDPLATFORM golang:1.26-bookworm AS build
+FROM --platform=$BUILDPLATFORM golang:1.26-trixie AS build
 WORKDIR /src
 # Both go.mods: the server module replaces the sibling fixtures module.
 COPY server/go.mod server/go.sum server/
@@ -18,7 +18,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
       -o /out/waxflow github.com/colespringer/waxflow/cli/cmd/waxflow
 RUN mkdir -p /out/state/data /out/state/cache && chown -R 10001:10001 /out/state
 
-FROM gcr.io/distroless/static-debian12
+FROM gcr.io/distroless/static-debian13
 LABEL org.opencontainers.image.source="https://github.com/ColeSpringer/WaxDeck" \
       org.opencontainers.image.description="WaxFlow at the version WaxDeck's dev stack pins" \
       org.opencontainers.image.licenses="MIT"

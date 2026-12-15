@@ -27,8 +27,8 @@ func (stubFlowJobs) CreateMergeJob(context.Context, []string, []string, string) 
 func (stubFlowJobs) CreateSplitJob(context.Context, string, []int64, string, string) (string, error) {
 	return "", nil
 }
-func (stubFlowJobs) JobStatus(context.Context, string) (string, float64, int, string, error) {
-	return "", 0, 0, "", nil
+func (stubFlowJobs) JobStatus(context.Context, string) (flow.JobState, error) {
+	return flow.JobState{}, nil
 }
 func (stubFlowJobs) DownloadJobResult(context.Context, string, int, string, os.FileMode) error {
 	return nil

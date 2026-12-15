@@ -3,7 +3,6 @@ package flow
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -30,6 +29,9 @@ type rootEngine struct {
 	// cannotOpen is a root name the engine keeps but answers unmounted.
 	cannotOpen atomic.Pointer[string]
 	dropReload atomic.Bool
+	// refuseReload answers a reload with a refusal that is not about a
+	// name.
+	refuseReload atomic.Bool
 	// hold, when set, keeps a reload waiting until it is closed, after
 	// saying so on entered.
 	hold    chan struct{}
@@ -61,6 +63,11 @@ func newRootEngine(t *testing.T, configPath string) *rootEngine {
 				if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
 					conn.Close()
 				}
+				return
+			}
+			if e.refuseReload.Load() {
+				w.WriteHeader(http.StatusBadRequest)
+				fmt.Fprint(w, `{"schemaVersion":1,"code":"invalid-request","error":"two roots share a path"}`)
 				return
 			}
 			if hold != nil {
@@ -186,59 +193,115 @@ func TestARemovalWhileAwayIsWrittenAndReloadedOnceItAnswers(t *testing.T) {
 	}
 }
 
-// An add while the engine is away stays out of its config file until the
-// engine answers and a reload takes it: it is held, then offered again
-// through the usual write and reload. A root whose folder the engine could
-// not open is kept all the same (the engine retries it itself) and its
-// caller told.
-func TestAnAddWhileAwayWaitsForAReloadAndAnUnopenableRootIsKept(t *testing.T) {
+// An add while the engine is away is written to its config at once, as a
+// removal is: a root whose folder does not open, or opens empty, never
+// stops the engine starting, which keeps it unmounted and retries it. Its
+// next answer reloads it, once, and a folder the engine could not open is
+// warned of by name.
+func TestAnAddWhileAwayIsWrittenAndReloadedOnceItAnswers(t *testing.T) {
 	path := writeConfig(t, t.TempDir())
 	e := newRootEngine(t, path)
 	bad := "books"
 	e.cannotOpen.Store(&bad)
-	b := awayRootBridge(t, e, path, libRoots, nil)
-	ctx := context.Background()
+	logs := &lockedBuffer{}
+	b := awayRootBridge(t, e, path, libRoots, slog.New(slog.NewTextHandler(logs, nil)))
 
 	books := t.TempDir()
-	if err := os.WriteFile(filepath.Join(books, "a.flac"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
+	if err := b.SyncRoot(context.Background(), "books", books); err != nil {
+		t.Fatalf("an add while away = %v, want it taken", err)
 	}
-	if err := b.SyncRoot(ctx, "books", books); err != nil {
-		t.Fatalf("an add while away = %v, want it held", err)
+	if got := configRootNames(t, path); !slices.Equal(got, []string{"lib", "books"}) {
+		t.Fatalf("config after an add while away = %v, want lib and books", got)
 	}
-	if got := configRootNames(t, path); !slices.Equal(got, []string{"lib"}) {
-		t.Fatalf("config after an add while away = %v, want it untouched", got)
+	if got := b.RootNames(); !slices.Equal(got, []string{"books", "lib"}) {
+		t.Fatalf("bridge roots = %v, want books mapped", got)
 	}
-	if got := b.RootNames(); !slices.Equal(got, []string{"lib"}) {
-		t.Fatalf("bridge roots = %v, want the held add unmapped", got)
+	if n := len(e.reloadsSoFar()); n != 0 {
+		t.Fatalf("%d reloads asked of an engine that is away", n)
 	}
 
 	e.away.Store(false)
 	connect(t, b)
-	if got := configRootNames(t, path); !slices.Equal(got, []string{"lib"}) {
-		t.Fatalf("config once the engine answered = %v, want it untouched", got)
-	}
-	// The offer the answer's re-sync makes: the engine cannot open the
-	// folder, which is no refusal.
-	err := b.SyncRoot(ctx, "books", books)
-	var unmounted *UnmountedError
-	if !errors.As(err, &unmounted) || !slices.Equal(unmounted.Roots, []string{"books"}) {
-		t.Fatalf("an add the engine answered unmounted = %v, want an UnmountedError naming books", err)
+	connect(t, b)
+	reloads := e.reloadsSoFar()
+	if len(reloads) != 1 || !slices.Equal(reloads[0], []string{"lib", "books"}) {
+		t.Fatalf("reloads after two answers = %v, want one carrying lib and books", reloads)
 	}
 	if got := configRootNames(t, path); !slices.Equal(got, []string{"lib", "books"}) {
-		t.Fatalf("config after the unmounted answer = %v, want the root kept", got)
+		t.Fatalf("config after the answer = %v, want the unmounted root kept", got)
 	}
-	if got := b.RootNames(); !slices.Equal(got, []string{"books", "lib"}) {
-		t.Fatalf("bridge roots after the unmounted answer = %v, want the root kept", got)
+	if logs.count(`level=WARN msg="the streaming engine cannot open the folder of these roots yet" roots=[books]`) != 1 {
+		t.Fatal("no warning naming books, whose folder the engine could not open")
 	}
-	if n := len(e.reloadsSoFar()); n != 1 {
-		t.Fatalf("reloads = %d, want the one offer's", n)
+}
+
+// A name the engine's configuration refuses (one holding ':' or '/') would
+// stop it starting, so the bridge refuses it itself, while the engine is
+// away too, and nothing reaches the file.
+func TestAnAddTheEngineCannotNameIsRefused(t *testing.T) {
+	path := writeConfig(t, t.TempDir())
+	e := newRootEngine(t, path)
+	b := awayRootBridge(t, e, path, libRoots, nil)
+	dir := t.TempDir()
+	if err := b.SyncRoot(context.Background(), "Jazz: Live", dir); err == nil {
+		t.Fatal("a root name with ':' was taken")
+	}
+	if got := configRootNames(t, path); !slices.Equal(got, []string{"lib"}) {
+		t.Fatalf("config = %v, want it untouched", got)
+	}
+	if got := b.RootNames(); !slices.Equal(got, []string{"lib"}) {
+		t.Fatalf("bridge roots = %v, want the refused name unmapped", got)
+	}
+	if !b.NameRefusedFor(filepath.Join(dir, "a.mp3")) || b.NameRefusedFor("/library/a.mp3") {
+		t.Fatal("NameRefusedFor does not tell the refused library from a mapped one")
+	}
+	e.away.Store(false)
+	connect(t, b)
+	if n := len(e.reloadsSoFar()); n != 0 {
+		t.Fatalf("reloads = %d, want none: nothing was left pending", n)
+	}
+}
+
+// A library the engine refused a reload of for another cause is unmapped
+// but not refused for its name: a later reload may take it.
+func TestAnAddWhoseReloadIsRefusedIsNotRefusedForItsName(t *testing.T) {
+	path := writeConfig(t, t.TempDir())
+	e := newRootEngine(t, path)
+	b := awayRootBridge(t, e, path, libRoots, nil)
+	e.away.Store(false)
+	connect(t, b)
+	e.refuseReload.Store(true)
+	dir := t.TempDir()
+	if err := b.SyncRoot(context.Background(), "books", dir); err == nil {
+		t.Fatal("a refused reload answered nil")
+	}
+	if file := filepath.Join(dir, "a.mp3"); b.Maps(file) || b.NameRefusedFor(file) {
+		t.Fatalf("Maps %v, NameRefusedFor %v; want unmapped and not refused for its name", b.Maps(file), b.NameRefusedFor(file))
+	}
+}
+
+// A starting root whose name the engine cannot take is never mapped, and
+// counts as refused for its name; removing it forgets it.
+func TestAStartingRootTheEngineCannotNameIsRefusedForItsName(t *testing.T) {
+	path := writeConfig(t, t.TempDir())
+	e := newRootEngine(t, path)
+	dir := t.TempDir()
+	b := awayRootBridge(t, e, path, append([]Root{{Name: "Jazz: Live", Path: dir}}, libRoots...), nil)
+	file := filepath.Join(dir, "a.mp3")
+	if got := b.RootNames(); !slices.Equal(got, []string{"lib"}) || !b.NameRefusedFor(file) {
+		t.Fatalf("roots %v, NameRefusedFor %v; want the name unmapped and refused", got, b.NameRefusedFor(file))
+	}
+	if err := b.RemoveRoot(context.Background(), "Jazz: Live"); err != nil {
+		t.Fatal(err)
+	}
+	if b.NameRefusedFor(file) {
+		t.Fatal("a removed library is still refused for its name")
 	}
 }
 
 // A reload that gets no answer is not a refusal: the change it carried
-// waits for the engine's next answer. A removal waits written; an add
-// waits held, out of the table and the file, and its caller is told so.
+// stays in the table and the file and waits for the engine's next answer
+// to reload it.
 func TestAReloadThatGetsNoAnswerKeepsTheChangeForTheNextAnswer(t *testing.T) {
 	t.Run("a removal at the reconnect", func(t *testing.T) {
 		path := writeConfig(t, t.TempDir())
@@ -268,26 +331,24 @@ func TestAReloadThatGetsNoAnswerKeepsTheChangeForTheNextAnswer(t *testing.T) {
 		e.away.Store(false)
 		connect(t, b)
 		e.dropReload.Store(true)
-		books := t.TempDir()
-		if err := b.SyncRoot(ctx, "books", books); !errors.Is(err, ErrRootHeld) {
-			t.Fatalf("an add whose reload went unanswered = %v, want it held for the next answer and said so", err)
+		if err := b.SyncRoot(ctx, "books", t.TempDir()); err != nil {
+			t.Fatalf("an add whose reload went unanswered = %v, want it kept for the next answer", err)
 		}
-		if got := configRootNames(t, path); !slices.Equal(got, []string{"lib"}) {
-			t.Fatalf("config = %v, want the unchecked add out of it", got)
+		if got := configRootNames(t, path); !slices.Equal(got, []string{"lib", "books"}) {
+			t.Fatalf("config = %v, want the add in it", got)
 		}
-		if got := b.RootNames(); !slices.Equal(got, []string{"lib"}) {
-			t.Fatalf("bridge roots = %v, want the unchecked add unmapped", got)
+		if got := b.RootNames(); !slices.Equal(got, []string{"books", "lib"}) {
+			t.Fatalf("bridge roots = %v, want the add mapped", got)
 		}
 		if b.Up() {
 			t.Fatal("a reload that found the engine gone left it up")
 		}
 		e.dropReload.Store(false)
 		connect(t, b)
-		if err := b.SyncRoot(ctx, "books", books); err != nil {
-			t.Fatal(err)
-		}
-		if got := configRootNames(t, path); !slices.Equal(got, []string{"lib", "books"}) {
-			t.Fatalf("config after the next answer's offer = %v, want lib and books", got)
+		connect(t, b)
+		reloads := e.reloadsSoFar()
+		if len(reloads) != 2 || !slices.Equal(reloads[1], []string{"lib", "books"}) {
+			t.Fatalf("reloads = %v, want the unanswered one and one at the next answer carrying books", reloads)
 		}
 	})
 }
@@ -370,54 +431,40 @@ func TestARemovalWhileUpReloadsAtOnce(t *testing.T) {
 	}
 }
 
-// An add whose reload runs out of time while the engine stays up is held,
-// and the caller is told it waits, as a refused add is told; nothing has
-// crossed, so the next answer that crosses nothing hands the held names
-// to the OnHeld hooks to be offered again (the service's re-sync), rather
-// than leaving the root unmapped until the next crossing.
-func TestAnAddWhoseReloadTimesOutWhileUpIsOfferedAtTheNextAnswer(t *testing.T) {
+// An add whose reload runs out of time while the engine stays up is kept
+// in the table and the file, and the probe the timeout asks for reloads
+// it, though nothing crosses.
+func TestAnAddWhoseReloadTimesOutWhileUpIsReloadedAtTheNextAnswer(t *testing.T) {
 	path := writeConfig(t, t.TempDir())
 	e := newRootEngine(t, path)
 	b := awayRootBridge(t, e, path, libRoots, nil)
 	b.reloadTimeout = 50 * time.Millisecond
 	ups, downs := countCrossings(b)
-	var offered [][]string
-	b.OnHeld(func(held []string) { offered = append(offered, held) })
 	e.away.Store(false)
 	connect(t, b)
 	ctx := context.Background()
 
 	_, release := e.holdReloads()
-	books := t.TempDir()
-	err := b.SyncRoot(ctx, "books", books)
+	err := b.SyncRoot(ctx, "books", t.TempDir())
 	release()
-	if !errors.Is(err, ErrRootHeld) {
-		t.Fatalf("an add whose reload ran out of time = %v, want it held and said so", err)
+	if err != nil {
+		t.Fatalf("an add whose reload ran out of time = %v, want it kept for the next answer", err)
 	}
 	if !b.Up() {
 		t.Fatal("a reload that ran out of time took the engine down")
 	}
-	if got := configRootNames(t, path); !slices.Equal(got, []string{"lib"}) {
-		t.Fatalf("config = %v, want the unchecked add out of it", got)
+	if got := configRootNames(t, path); !slices.Equal(got, []string{"lib", "books"}) {
+		t.Fatalf("config = %v, want the add in it", got)
 	}
 	wantProbeAsked(t, b, "a reload that ran out of time")
 
 	connect(t, b) // the probe it asked for: answers, and crosses nothing
+	connect(t, b)
 	if ups.Load() != 1 || downs.Load() != 0 {
 		t.Fatalf("crossings: OnUp %d, OnDown %d; want the first answer's alone", ups.Load(), downs.Load())
 	}
-	if len(offered) != 1 || !slices.Equal(offered[0], []string{"books"}) {
-		t.Fatalf("held roots handed on = %v, want books once", offered)
-	}
-	// Offered again, as the service's re-sync does.
-	if err := b.SyncRoot(ctx, "books", books); err != nil {
-		t.Fatal(err)
-	}
-	if got := configRootNames(t, path); !slices.Equal(got, []string{"lib", "books"}) {
-		t.Fatalf("config after the offer = %v, want lib and books", got)
-	}
-	connect(t, b)
-	if len(offered) != 1 {
-		t.Fatalf("held roots handed on %d times, want nothing once nothing is held", len(offered))
+	reloads := e.reloadsSoFar()
+	if len(reloads) != 2 || !slices.Equal(reloads[1], []string{"lib", "books"}) {
+		t.Fatalf("reloads = %v, want the timed-out one and one at the next answer carrying books", reloads)
 	}
 }

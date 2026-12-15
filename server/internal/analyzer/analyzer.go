@@ -57,15 +57,27 @@ func (a *Analyzer) AnalyzeFileWindow(ctx context.Context, path string, from, to 
 	if err != nil {
 		return nil, fmt.Errorf("decoding: %w", err)
 	}
-	// The outermost wrapper, which closes what it wraps.
-	defer func() { med.Close() }()
+	// The outermost wrapper, which closes what it wraps; nil once a
+	// failed SliceMeasured has closed it.
+	defer func() {
+		if med != nil {
+			med.Close()
+		}
+	}()
 	if from > 0 || to > 0 {
 		end := to
 		if end <= 0 {
 			end = waxflow.ToEnd
 		}
-		sliced, err := waxflow.Slice(med, from, end)
+		// A container that rounds or estimates its length can declare less
+		// audio than it holds, so the window is bounded by the measured one.
+		measured, err := waxflow.MeasureLength(ctx, med)
 		if err != nil {
+			return nil, fmt.Errorf("decoding: %w", err)
+		}
+		sliced, err := waxflow.SliceMeasured(ctx, med, measured, from, end)
+		if err != nil {
+			med = nil
 			return nil, fmt.Errorf("decoding: %w", err)
 		}
 		med = sliced

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/colespringer/waxdeck/server/internal/bridge/flow"
@@ -91,7 +92,7 @@ func (l *Tools) drainToolTasksAt(ctx context.Context, types wdb.TaskTypes, now i
 	runCtx, cancelRun := context.WithCancelCause(ctx)
 	bounded, stop := runCtx, context.CancelFunc(func() {})
 	if bound := toolRunTimeoutFor(row.Type); bound > 0 {
-		bounded, stop = context.WithTimeout(runCtx, cmp.Or(l.toolRunBound, bound))
+		bounded, stop = withRunBound(runCtx, cmp.Or(l.toolRunBound, bound))
 	}
 	err = l.runCanceling(bounded, cancelRun, &row)
 	stop()
@@ -375,8 +376,13 @@ var errEngineAway = errors.New("streaming engine unavailable")
 // engineAwayErr reports a failure that is the streaming engine being
 // away, which passes once it answers again.
 func engineAwayErr(err error) bool {
-	return errors.Is(err, errEngineAway) || errors.Is(err, flow.ErrEngineDown)
+	return errors.Is(err, errEngineAway) || errors.Is(err, errLibraryAway) || errors.Is(err, flow.ErrEngineDown)
 }
+
+// errLibraryAway is a library folder the streaming engine cannot open
+// for now, an unmounted drive or share, which it waits out as the engine
+// being away is.
+var errLibraryAway = errors.New("library folder unavailable to the streaming engine")
 
 // errNoEngine is a tool's engine work on a server that now runs without
 // one: no engine is coming back to wait on.
@@ -469,4 +475,89 @@ func (l *Tools) sweepToolWorkspaces(ctx context.Context) error {
 		l.log.Info("removed an orphaned tool workspace", "task", e.Name())
 	}
 	return nil
+}
+
+// runBound is a run's time bound, which the time an engine holds the
+// run's job back does not use up (extendRunBound).
+type runBound struct {
+	context.Context
+	done chan struct{}
+
+	mu       sync.Mutex
+	err      error
+	deadline time.Time
+	timer    *time.Timer
+}
+
+type runBoundKey struct{}
+
+// withRunBound bounds parent to d from now, as context.WithTimeout does.
+func withRunBound(parent context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	b := &runBound{Context: parent, done: make(chan struct{}), deadline: time.Now().Add(d)}
+	b.timer = time.AfterFunc(d, func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if !time.Now().Before(b.deadline) {
+			b.endLocked(context.DeadlineExceeded)
+		}
+	})
+	stopParent := context.AfterFunc(parent, func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.endLocked(parent.Err())
+	})
+	return b, func() {
+		b.timer.Stop()
+		stopParent()
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.endLocked(context.Canceled)
+	}
+}
+
+func (b *runBound) endLocked(err error) {
+	if b.err == nil {
+		b.err = err
+		close(b.done)
+	}
+}
+
+func (b *runBound) Deadline() (time.Time, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if d, ok := b.Context.Deadline(); ok && d.Before(b.deadline) {
+		return d, true
+	}
+	return b.deadline, true
+}
+
+func (b *runBound) Done() <-chan struct{} { return b.done }
+
+func (b *runBound) Err() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.err
+}
+
+func (b *runBound) Value(key any) any {
+	if key == (runBoundKey{}) {
+		return b
+	}
+	return b.Context.Value(key)
+}
+
+// extendRunBound gives the run under ctx d more time, unless its bound
+// has run out already.
+func extendRunBound(ctx context.Context, d time.Duration) {
+	b, ok := ctx.Value(runBoundKey{}).(*runBound)
+	if !ok {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.err != nil {
+		return
+	}
+	b.deadline = b.deadline.Add(d)
+	b.timer.Reset(time.Until(b.deadline))
 }

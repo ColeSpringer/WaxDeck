@@ -85,6 +85,7 @@ func newServiceConfig(ctx context.Context, cfg *config, secret []byte, store *db
 		AllowPrivateFeedHosts:     cfg.podcasts.allowPrivateHosts,
 		DefaultRetentionKeep:      cfg.podcasts.retentionKeep,
 		SourceProviders:           providers,
+		SidecarProbe:              sidecarProbe(cfg.acquisition),
 		AllowPrivateRadioHosts:    cfg.radio.allowPrivateHosts,
 		AllowPrivateScrobbleHosts: cfg.scrobble.allowPrivateScrobbleHosts,
 		AllowPrivateNotifyHosts:   cfg.scrobble.allowPrivateNotifyHosts,

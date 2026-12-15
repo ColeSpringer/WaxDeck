@@ -128,6 +128,9 @@ type Config struct {
 	// SourceProviders are injected acquisition providers (the YouTube
 	// bridge); the catalog dispatches shows to them by source type.
 	SourceProviders []source.Provider
+	// SidecarProbe asks the attestation sidecar the YouTube bridge uses
+	// how it is; nil when none is configured.
+	SidecarProbe SidecarProbe
 	// AllowPrivateRadioHosts disables the private-address guard on
 	// radio stream URLs, for households running their own LAN icecast.
 	AllowPrivateRadioHosts bool
@@ -517,6 +520,7 @@ func Open(ctx context.Context, cfg Config, store *wdb.DB, group *supervise.Group
 	}
 	l.Enrichment.musicbrainzConfigured = cfg.EnrichmentContact != ""
 	l.Ingest.sourceProviders = cfg.SourceProviders
+	l.Ingest.sidecar.probe = cfg.SidecarProbe
 	l.Ingest.releaseCovers = cfg.ReleaseCovers
 	l.Ingest.reviewCoverDir = filepath.Join(cfg.DataDir, reviewCoverDirName)
 	l.Ingest.sweepReviewCovers(ctx)
@@ -711,13 +715,12 @@ func (l *Library) startAnalyze(ctx context.Context, userID string) (Job, error) 
 // summary converts an item view to the list-row DTO, its cover version
 // read from the page's art.
 func summary(it *model.ItemView, art artVersions) ItemSummary {
-	title, artist, album := itemNames(it)
 	return ItemSummary{
 		PID:             itemAPIPID(it),
 		MediaType:       mediaTypeForKind(it.Kind),
-		Title:           title,
-		Artist:          artist,
-		Album:           album,
+		Title:           it.Title,
+		Artist:          it.Artist,
+		Album:           it.Album,
 		ArtistPID:       entityAPIPID(PrefixArtist, it.ArtistPID),
 		AlbumPID:        entityAPIPID(PrefixAlbum, it.AlbumPID),
 		TrackNo:         it.TrackNo,
@@ -754,14 +757,4 @@ func artistSortKey(it *model.ItemView) string {
 		return model.SortKey(cmp.Or(it.AuthorSort, it.Artist))
 	}
 	return ""
-}
-
-// itemNames are an item view's title, artist and album as WaxDeck names
-// them: an episode's come from its feed, its own title and its show's, and
-// are clipped as every feed title is.
-func itemNames(it *model.ItemView) (title, artist, album string) {
-	if it.Kind != model.KindEpisode {
-		return it.Title, it.Artist, it.Album
-	}
-	return clipFeedTitle(it.Title), clipFeedTitle(it.Artist), clipFeedTitle(it.Album)
 }

@@ -145,6 +145,8 @@ class _StatusTiles extends ConsumerWidget {
     final similarity = similarityStatus.value;
     final server = ref.watch(serverHealthProvider);
     final streaming = server.value?.streaming;
+    final sidecarStatus = ref.watch(sidecarStatusProvider);
+    final sidecar = sidecarStatus.value;
 
     return WaxStatGrid(
       tiles: <StatTile>[
@@ -328,9 +330,79 @@ class _StatusTiles extends ConsumerWidget {
               ),
             },
           ),
+        // Only once an answer says a sidecar is there, so a server without
+        // one never shifts the tiles after it.
+        if (sidecar?.configured ?? false)
+          _readTile(
+            l10n,
+            colors,
+            sidecarStatus,
+            label: l10n.adminTileSidecar,
+            glyph: WaxIcons.downloads,
+            semanticsId: SemanticsIds.adminTile('sidecar'),
+            ready: (status) => _sidecarFace(l10n, colors, status),
+          ),
       ],
     );
   }
+
+  /// The sidecar tile's face for each state the server reports.
+  static _Face _sidecarFace(
+    AppLocalizations l10n,
+    WaxColors colors,
+    SidecarStatus status,
+  ) {
+    final checked = status.checkedAt;
+    return switch (status.state) {
+      _sidecarAsleep => (
+        value: l10n.adminSidecarAsleep,
+        caption: l10n.adminSidecarAsleepCaption,
+        tone: null,
+      ),
+      _sidecarRefused => (
+        value: l10n.adminSidecarRefused,
+        caption: switch (status.retryAt) {
+          final at? when at.isAfter(DateTime.now()) =>
+            l10n.adminSidecarRefusedRetry(l10n.relativeUntil(at)),
+          _ => l10n.adminSidecarRefusedRetrying,
+        },
+        tone: colors.error,
+      ),
+      // One failed check is a loss the sidecar already replaced; a run of
+      // them is what the administrator looks into.
+      _sidecarFailing when (status.failedChecks ?? 1) > 1 => (
+        value: l10n.adminSidecarFailingStuck,
+        caption: l10n.adminSidecarFailingStuckCaption,
+        tone: colors.error,
+      ),
+      _sidecarFailing => (
+        value: l10n.adminSidecarFailing,
+        caption: l10n.adminSidecarFailingCaption,
+        tone: null,
+      ),
+      _sidecarUnreachable => (
+        value: l10n.adminSidecarUnreachable,
+        caption: l10n.adminSidecarUnreachableCaption,
+        tone: colors.error,
+      ),
+      _sidecarReady => (
+        value: l10n.adminSidecarReady,
+        caption: checked == null
+            ? null
+            : l10n.adminSidecarChecked(l10n.relativeSpaced(checked)),
+        tone: null,
+      ),
+      _ => (value: l10n.adminSidecarChecking, caption: null, tone: null),
+    };
+  }
+
+  // The sidecar states, wire tokens named for the same reason as
+  // [_backupSchedule].
+  static const _sidecarAsleep = 'asleep';
+  static const _sidecarRefused = 'refused';
+  static const _sidecarFailing = 'failing';
+  static const _sidecarUnreachable = 'unreachable';
+  static const _sidecarReady = 'ready';
 
   /// The schedule kind whose next run captions the backup tile. Named
   /// rather than typed inline: it is a wire token, and the sweep's copy

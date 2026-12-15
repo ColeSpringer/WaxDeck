@@ -2007,6 +2007,74 @@
   "@adminSharesLoadError": {
     "description": "Title of the error state when the server-wide share list could not be read."
   },
+  "adminSidecarAsleep": "Asleep",
+  "@adminSidecarAsleep": {
+    "description": "YouTube sidecar tile value: its browser closed after going unused; nothing is wrong."
+  },
+  "adminSidecarAsleepCaption": "Wakes on the next download",
+  "@adminSidecarAsleepCaption": {
+    "description": "Caption under the YouTube sidecar tile while it is asleep: the next YouTube download starts its browser again."
+  },
+  "adminSidecarChecked": "Checked {when}",
+  "@adminSidecarChecked": {
+    "description": "Caption under the YouTube sidecar tile when it is ready, saying when the server last asked it. {when} is an already-worded relative phrase like \"5 min ago\".",
+    "placeholders": {
+      "when": {
+        "type": "String",
+        "example": "5 min ago"
+      }
+    }
+  },
+  "adminSidecarChecking": "Checking",
+  "@adminSidecarChecking": {
+    "description": "YouTube sidecar tile value before the server's first check of it has answered."
+  },
+  "adminSidecarFailing": "Recovering",
+  "@adminSidecarFailing": {
+    "description": "YouTube sidecar tile value after one failed check: the sidecar found a dead session or a wedged browser and replaced it itself; nothing to do yet."
+  },
+  "adminSidecarFailingCaption": "It replaced what failed",
+  "@adminSidecarFailingCaption": {
+    "description": "Caption under the YouTube sidecar tile after one failed check: it already replaced the session or browser that failed."
+  },
+  "adminSidecarFailingStuck": "Check failed",
+  "@adminSidecarFailingStuck": {
+    "description": "YouTube sidecar tile value when its own check has failed on more than one check in a row."
+  },
+  "adminSidecarFailingStuckCaption": "Still failing; check its container",
+  "@adminSidecarFailingStuckCaption": {
+    "description": "Caption under the YouTube sidecar tile when its check keeps failing: what it replaced does not hold, so the administrator looks at the sidecar's container and its log."
+  },
+  "adminSidecarReady": "Ready",
+  "@adminSidecarReady": {
+    "description": "YouTube sidecar tile value: it answers and can serve the next download."
+  },
+  "adminSidecarRefused": "Refused by YouTube",
+  "@adminSidecarRefused": {
+    "description": "YouTube sidecar tile value: YouTube keeps refusing the sidecar's sessions, so downloads fall back to lower quality or fail."
+  },
+  "adminSidecarRefusedRetry": "Tries again {when}",
+  "@adminSidecarRefusedRetry": {
+    "description": "Caption under the YouTube sidecar tile when YouTube refuses it, saying when it tries again. {when} is an already-worded relative phrase like \"in 12 min\", not a date.",
+    "placeholders": {
+      "when": {
+        "type": "String",
+        "example": "in 12 min"
+      }
+    }
+  },
+  "adminSidecarRefusedRetrying": "Trying again",
+  "@adminSidecarRefusedRetrying": {
+    "description": "Caption under the YouTube sidecar tile when YouTube refuses it and its wait before the next try is over."
+  },
+  "adminSidecarUnreachable": "Unreachable",
+  "@adminSidecarUnreachable": {
+    "description": "YouTube sidecar tile value: the server could not get an answer from it."
+  },
+  "adminSidecarUnreachableCaption": "Check its address and key",
+  "@adminSidecarUnreachableCaption": {
+    "description": "Caption under the YouTube sidecar tile when it does not answer: the sidecar URL and API key settings are what to check."
+  },
   "adminStreamingConnected": "Connected",
   "@adminStreamingConnected": {
     "description": "Streaming engine tile value: the engine answers."
@@ -2228,6 +2296,10 @@
   "adminTileSessions": "active playback sessions",
   "@adminTileSessions": {
     "description": "Caption of the playing-now tile, naming what its number counts. Lower case: it reads as a continuation of the number above it."
+  },
+  "adminTileSidecar": "YouTube sidecar",
+  "@adminTileSidecar": {
+    "description": "Label of the admin dashboard tile for the WaxSeal sidecar that YouTube downloads go through."
   },
   "adminTileSimilarity": "Similarity coverage",
   "@adminTileSimilarity": {

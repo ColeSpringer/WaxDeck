@@ -8,6 +8,9 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
+
+	"github.com/colespringer/waxdeck/fixtures"
 )
 
 // toneF32 synthesizes a float32 sine at the analysis rate.
@@ -140,6 +143,54 @@ func TestAnalyzeFileWindowReadsOnlyItsWindow(t *testing.T) {
 	}
 	if slices.Equal(closed, tail) {
 		t.Error("the two halves embed the same")
+	}
+}
+
+// Two MP3s joined end to end are one audiobook file: a chapter window in
+// its second part analyzes.
+func TestAnalyzeFileWindowInTheSecondPartOfAJoinedMP3(t *testing.T) {
+	dir := t.TempDir()
+	var joined []byte
+	for i, d := range []time.Duration{3 * time.Second, 4 * time.Second} {
+		paths, err := fixtures.Generate(dir, fixtures.Spec{Codec: fixtures.CodecMP3, Name: string(rune('a' + i)), Duration: d})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(paths[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		joined = append(joined, b...)
+	}
+	path := filepath.Join(dir, "joined.mp3")
+	if err := os.WriteFile(path, joined, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const rate = 44100
+	vec, err := New().AnalyzeFileWindow(context.Background(), path, 3*rate+rate/2, 6*rate+rate/2)
+	if err != nil {
+		t.Fatalf("a window past the first part's declared length: %v", err)
+	}
+	if len(vec) != Dims {
+		t.Fatalf("vector has %d dims, want %d", len(vec), Dims)
+	}
+}
+
+// A WMA file declares its length to the frame count it states, which can
+// fall short of the audio it holds (the vendored sample states 16000 samples
+// and holds 16384). A cue-carved window ending in that gap is measured and
+// embedded, not refused.
+func TestAnalyzeFileWindowMeasuresAWMAPastItsDeclaredLength(t *testing.T) {
+	paths, err := fixtures.WriteVendored(t.TempDir(), fixtures.ExoticWMA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vec, err := New().AnalyzeFileWindow(context.Background(), paths[0], 384, 16384)
+	if err != nil {
+		t.Fatalf("a window ending past the declared length: %v", err)
+	}
+	if len(vec) != Dims {
+		t.Fatalf("vector has %d dims, want %d", len(vec), Dims)
 	}
 }
 

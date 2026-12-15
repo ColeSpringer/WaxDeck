@@ -44,7 +44,10 @@ class EpisodeDetail extends EpisodeSummary {
   /// The episode's web page, when the feed declares one.
   final String? link;
 
-  /// Chapter marks, ordered by `startMs`.
+  /// Chapter marks, ordered by `startMs`. When the episode's feed names a
+  /// chapters document, the server fetches and stores it the first time a
+  /// reader who may spend the feed opens the episode; it is then served to
+  /// anyone who sees the episode.
   final List<ChapterMark> chapters;
 
   /// Episode-level `<podcast:person>` credits, layered on top of the show's
@@ -348,8 +351,7 @@ class PodcastFunding {
 /// feed's address or credentials is for the show's subscribers only: an episode
 /// the server has not fetched is relayed for them alone, and every episode's
 /// transcript and chapters documents are read from the feed for them alone.
-/// Chapters the server stored when it fetched an episode are served to anyone
-/// who sees that episode.
+/// Chapters the server stored are served to anyone who sees that episode.
 class PodcastShow {
   const PodcastShow({
     required this.pid,

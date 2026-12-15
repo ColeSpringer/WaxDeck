@@ -123,7 +123,7 @@ void main() {
         tester,
       ) async {
         final repo = _repo()
-          ..uploadError = _refused('playlist-unavailable')
+          ..uploadError = _refused('playlist-private')
           ..acquireItemTitle = 'Night Drive'
           ..acquireSource = 'playlist';
         final container = appContainer(repo: repo);
@@ -131,7 +131,7 @@ void main() {
         await _type(tester, _video);
         await _send(tester);
 
-        expect(find.text(l10n.errorSourcePlaylistUnavailable), findsOne);
+        expect(find.text(l10n.errorSourcePlaylistPrivate), findsOne);
         expect(find.text('the server says no, in English'), findsNothing);
         expect(message(container), isNull);
         expect(_url(), findsOne);
@@ -140,7 +140,7 @@ void main() {
 
         // Correcting the link clears it, and the next send goes through.
         await _type(tester, 'https://tube.example/playlist?list=PL2');
-        expect(find.text(l10n.errorSourcePlaylistUnavailable), findsNothing);
+        expect(find.text(l10n.errorSourcePlaylistPrivate), findsNothing);
         repo.uploadError = null;
         await _send(tester);
         expect(_url(), findsNothing);
@@ -359,6 +359,8 @@ void main() {
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
         final reasons = <String, String>{
+          'playlist-private': l10n.errorSourcePlaylistPrivate,
+          'playlist-not-found': l10n.errorSourcePlaylistNotFound,
           'playlist-unavailable': l10n.errorSourcePlaylistUnavailable,
           'playlist-empty': l10n.errorSourcePlaylistEmpty,
           'video-private': l10n.errorSourceVideoPrivate,
@@ -373,7 +375,6 @@ void main() {
           'rate-limited': l10n.errorSourceRateLimited,
           'source-broken': l10n.errorSourceBroken,
           'timed-out': l10n.errorSourceTimedOut,
-          'stalled': l10n.errorSourceStalled,
         };
         final longest = reasons.entries.reduce(
           (a, b) => b.value.length > a.value.length ? b : a,
@@ -421,6 +422,30 @@ void main() {
           l10n.uploadsAcquireQueuedTitled('video', 'Long Division'),
         );
         expect(message(container), contains('Long Division'));
+      });
+
+      testWidgets('names the count the source states, and the cap past it', (
+        tester,
+      ) async {
+        final queued = l10n.uploadsAcquireQueuedTitled(
+          'playlist',
+          'Night Drive',
+        );
+        for (final (count, said) in [
+          (40, l10n.uploadsAcquireQueuedCount(queued, 40)),
+          (200, l10n.uploadsAcquireQueuedCount(queued, 200)),
+          (500, l10n.uploadsAcquireQueuedPastCap(queued, 500, 200)),
+        ]) {
+          final repo = _repo()
+            ..acquireItemTitle = 'Night Drive'
+            ..acquireSource = 'playlist'
+            ..acquireVideoCount = count;
+          final container = appContainer(repo: repo);
+          await _open(tester, container, locale);
+          await _type(tester, 'https://tube.example/playlist?list=PL$count');
+          await _send(tester);
+          expect(message(container), said, reason: '$count videos');
+        }
       });
 
       testWidgets('says the plain sentence when the answer has no title', (

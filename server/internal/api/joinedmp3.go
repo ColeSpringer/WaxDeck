@@ -10,26 +10,25 @@ import (
 )
 
 // serveJoinedMP3 streams a book whose parts are all MP3 at one rate and
-// one channel count as one stream, on a server without the engine: each
+// one channel count as one stream where the engine does not join it: each
 // part's frames as they are, its tags and length frame left out, nothing
-// encoded. It answers through the shell the engine's joined stream does
-// (mp3join.Response): no length, no range but the whole, and a part lost
-// once audio has gone out (gone, short of its length, holding no frame,
-// or not the book's shape) breaks the transfer off rather than ending it
-// as the book's end.
+// encoded. It answers as a live encode does (mp3join.Response): no length,
+// no range but the whole, and a part lost once audio has gone out (gone,
+// short of its length, holding no frame, or not the book's shape) breaks
+// the transfer off rather than ending it as the book's end.
 func (s *Server) serveJoinedMP3(w http.ResponseWriter, r *http.Request, pid, mt string) {
-	// The engine joins books itself; a stream token opens this route only
-	// while it is away.
-	purposes := []string{}
-	if !s.bridge.Up() {
-		purposes = append(purposes, auth.PurposeStream)
-	}
-	if _, _, ok := s.verifiedMedia(w, r, mt, auth.MediaWant{Purposes: purposes, PID: pid, Shape: service.JoinShape}); !ok {
+	if _, _, ok := s.verifiedMedia(w, r, mt, auth.MediaWant{Purposes: []string{auth.PurposeStream}, PID: pid, Shape: service.JoinShape}); !ok {
 		return
 	}
 	parts, err := s.svc.Playback.StreamParts(r.Context(), pid)
 	if err != nil {
 		refuseJoin(w, s.kindOf(err))
+		return
+	}
+	// A book the engine joins itself opens nothing here: the route is for
+	// an engine away, or a library it does not map.
+	if s.bridge.Up() && s.bridge.JoinsParts(parts) {
+		writeError(w, http.StatusUnauthorized, "unauthenticated", "missing, expired, or wrong media token")
 		return
 	}
 	if !service.JoinableMP3(parts) {
@@ -64,10 +63,10 @@ func (s *Server) serveJoinedMP3(w http.ResponseWriter, r *http.Request, pid, mt 
 			}
 		}
 		// A file cut short on disk reads to a clean end: its length is the
-		// only sign, as for the engine's encodes.
+		// only sign.
 		func() {
 			defer f.Close()
-			out.CopyPart(p.FilePID, f, p.Src.DurationMS, 0)
+			out.CopyPart(p.FilePID, f, p.Src.DurationMS)
 		}()
 	}
 }

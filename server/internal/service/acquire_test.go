@@ -200,6 +200,8 @@ type probeSource struct {
 	host string
 	// fetchErr, when set, is what every fetch answers.
 	fetchErr error
+	// count is the number of videos a list's check says it holds.
+	count int
 
 	mu      sync.Mutex
 	probes  []bool
@@ -215,7 +217,7 @@ func (s *probeSource) Probe(ctx context.Context, url string, wantPlaylist bool) 
 	s.mu.Unlock()
 	target := syncsource.AcquireTarget{Shape: syncsource.ShapeVideo, Title: "One Video"}
 	if wantPlaylist {
-		target = syncsource.AcquireTarget{Shape: syncsource.ShapePlaylist, Title: "The List"}
+		target = syncsource.AcquireTarget{Shape: syncsource.ShapePlaylist, Title: "The List", Count: s.count}
 	}
 	if s.block {
 		if s.probing != nil {
@@ -296,7 +298,10 @@ func TestEachSourceVerdictRefusesTheAcquisition(t *testing.T) {
 		err    error
 		reason string
 	}{
-		{&waxtap.PlaylistUnavailableError{Reason: "This playlist is private."}, "playlist-unavailable"},
+		{&waxtap.PlaylistUnavailableError{Kind: waxtap.PlaylistUnavailablePrivate}, "playlist-private"},
+		{&waxtap.PlaylistUnavailableError{Kind: waxtap.PlaylistUnavailableNotFound}, "playlist-not-found"},
+		{&waxtap.PlaylistUnavailableError{Kind: waxtap.PlaylistUnavailableUnviewable}, "unsupported-url"},
+		{&waxtap.PlaylistUnavailableError{Reason: "This playlist does not exist."}, "playlist-unavailable"},
 		{fmt.Errorf("%w: HTTP 404", waxtap.ErrPlaylistUnavailable), "playlist-unavailable"},
 		{waxtap.ErrPlaylistEmpty, "playlist-empty"},
 		{&waxtap.PlayabilityError{Status: "LOGIN_REQUIRED", Reason: "This video is private", Sentinel: waxtap.ErrVideoRestricted}, "video-private"},
@@ -311,6 +316,7 @@ func TestEachSourceVerdictRefusesTheAcquisition(t *testing.T) {
 		{waxtap.ErrInvalidPlaylistID, "unsupported-url"},
 		{&syncsource.Refusal{Reason: syncsource.ReasonUnsupportedURL}, "unsupported-url"},
 		{&syncsource.Refusal{Reason: "playlist-unavailable"}, "playlist-unavailable"},
+		{&syncsource.Refusal{Reason: "playlist-private"}, "playlist-private"},
 	} {
 		t.Run(tc.reason+"/"+tc.err.Error(), func(t *testing.T) {
 			t.Parallel()
@@ -451,7 +457,7 @@ func TestALinkNamingAVideoAndAListTakesThePathAskedFor(t *testing.T) {
 // the link as a single item instead.
 func TestAFailedListReadIsTheAnswer(t *testing.T) {
 	t.Parallel()
-	src := &probeSource{listErr: catalogerr.Wrap(catalogerr.CodeIO, "list", &waxtap.PlaylistUnavailableError{Reason: "This playlist is private."})}
+	src := &probeSource{listErr: catalogerr.Wrap(catalogerr.CodeIO, "list", &waxtap.PlaylistUnavailableError{Kind: waxtap.PlaylistUnavailablePrivate})}
 	ctx, svc, uc := acquireFixture(t, src)
 	// The check gave no verdict, so the task queued and the run meets it.
 	src.err = waxtap.ErrRateLimited
@@ -600,6 +606,37 @@ func TestASourceThatCannotBeReachedIsUnreachable(t *testing.T) {
 	timeout := &net.OpError{Op: "dial", Net: "tcp", Err: os.ErrDeadlineExceeded}
 	if reason, permanent := acquireReason(timeout); reason != reasonTimedOut || permanent {
 		t.Errorf("a dial out of time = %q (permanent %v), want %q", reason, permanent, reasonTimedOut)
+	}
+}
+
+// tapStall stands in for WaxTap's unexported httpx.StallError, which ends a
+// transfer that sent nothing for its idle window: a timeout, by
+// context.DeadlineExceeded.
+type tapStall struct{}
+
+func (tapStall) Error() string        { return "rr1.example sent nothing for 30s after 1048576 bytes" }
+func (tapStall) Is(target error) bool { return target == context.DeadlineExceeded }
+
+// A download WaxTap gave up on for silence is the source not answering in
+// time: no verdict, so the task waits to try again, no attempt spent.
+func TestADownloadTheSourceLetStallWaitsToTryAgain(t *testing.T) {
+	t.Parallel()
+	stall := catalogerr.Wrap(catalogerr.CodeIO, "fetch", &url.Error{Op: "Get", URL: "https://rr1.example/videoplayback", Err: tapStall{}})
+	if reason, permanent := acquireReason(stall); reason != reasonTimedOut || permanent {
+		t.Fatalf("a stalled transfer = %q (permanent %v), want %q and no verdict", reason, permanent, reasonTimedOut)
+	}
+	ctx, svc, uc := acquireFixture(t, &probeSource{fetchErr: stall})
+	task, err := svc.Ingest.StartAcquisition(ctx, uc, "https://tube.example/watch?v=one", false, "music", "", "", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drainOnce(t, ctx, svc)
+	row := storedTask(t, ctx, svc, task.ID)
+	var params map[string]string
+	_ = json.Unmarshal([]byte(row.ErrorParams), &params)
+	if row.State != taskStateRunning || row.WaitReason != "source-retry" || row.Attempts != 0 || params["reason"] != reasonTimedOut {
+		t.Errorf("task = %s waiting on %q after %d attempts (params %v, error %q), want it waiting to retry as timed-out, no attempt spent",
+			row.State, row.WaitReason, row.Attempts, params, row.Error)
 	}
 }
 

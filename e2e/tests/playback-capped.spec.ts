@@ -40,8 +40,7 @@ test('a capped stream seeked past what it has buffered plays on from the target'
 
   // Scrubbed most of the way along, well past what has arrived: the
   // player seeks inside a stream like this up to two seconds past what it
-  // holds, and reopens it for anything further. Half a second past a whole
-  // one, where the server cuts, so a cut played from its head shows.
+  // holds, and reopens it for anything further.
   const fraction = 0.85;
   const lengthSeconds = 10;
   const held = (await traffic.buffered(pid)) ?? 0;
@@ -55,7 +54,7 @@ test('a capped stream seeked past what it has buffered plays on from the target'
   const cut = traffic.mints(pid).find((m) => m.seq > before && m.positionMs !== undefined)!;
 
   // The player asked for the stream cut at the target, and the server cut
-  // it there: the served audio begins on the whole second at or before it.
+  // it there: the served audio begins at the millisecond it was asked for.
   const target = cut.positionMs! / 1000;
   expect(target, 'the cut should be asked for where the bar was pressed').toBeGreaterThan(
     fraction * lengthSeconds - 0.5,
@@ -66,9 +65,7 @@ test('a capped stream seeked past what it has buffered plays on from the target'
   await expect
     .poll(() => cut.url ?? '', { message: 'the cut should be minted' })
     .not.toBe('');
-  expect(cut.startOffsetMs, 'the server should say where the cut begins').toBe(
-    Math.floor(target) * 1000,
-  );
+  expect(cut.startOffsetMs, 'the server should say where the cut begins').toBe(cut.positionMs);
   const offset = cut.startOffsetMs! / 1000;
 
   // And the element plays the cut on from the target: on the item's own

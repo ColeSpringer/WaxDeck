@@ -755,14 +755,16 @@ class LibraryInfo {
   /// or the whole server's), which are not checked.
   final bool? writable;
 
-  /// Present when the library exists but streaming from it does not work yet,
-  /// saying what an administrator still has to do. Creating a root reconciles
+  /// Present when the library exists but streaming from it does not work,
+  /// saying why and what an administrator can do. Creating a root reconciles
   /// the WaxFlow sidecar so it serves the same directory. A sidecar that cannot
   /// open the folder yet keeps the root and mounts it by itself once the folder
   /// opens (a container needs the folder mounted into it), and one too old to
-  /// reload needs a restart; browsing, downloading, and direct playback work
-  /// meanwhile. A folder with nothing in it yet gives no warning. Absent means
-  /// streaming works now or will start by itself.
+  /// reload needs a restart. A name the sidecar cannot take (one holding ':')
+  /// keeps the library off it for good: that library never streams through the
+  /// sidecar. Browsing, downloading, and direct playback work in every case. A
+  /// folder with nothing in it yet gives no warning. Absent means streaming
+  /// works now or will start by itself.
   final String? streamingWarning;
 
   /// Whether creating the library started a scan of every root. False when
@@ -1061,6 +1063,57 @@ class SealedCasualty {
   final String name;
 }
 
+/// The attestation sidecar's last health check.
+class SidecarStatus {
+  const SidecarStatus({
+    required this.configured,
+    required this.reachable,
+    required this.state,
+    required this.launchFailures,
+    this.launchError,
+    this.failedChecks,
+    this.retryAt,
+    this.checkedAt,
+  });
+
+  /// Whether the server attests through a sidecar. False sets `state` to
+  /// `not-configured` and leaves every other field at its empty value.
+  final bool configured;
+
+  /// Whether the sidecar answered the last check.
+  final bool reachable;
+
+  /// `checking` until the first check answers. `ready`: it holds a session or
+  /// gets one on the next request. `asleep`: its browser closed after going
+  /// unused, and the next acquisition launches it again. `refused`: its session
+  /// launches keep failing, YouTube refusing them most often; acquisitions fall
+  /// back to lower quality or fail until a launch succeeds. `failing`: its own
+  /// check confirmed a loss (a dead session it retired, a wedged browser it
+  /// replaced, or no browser it could launch) and it replaced what it could;
+  /// `failedChecks` says whether that keeps happening. `unreachable`: no health
+  /// answer came back (not running, the wrong address or key).
+  final String state;
+
+  /// Session launches in a row that failed; 0 once one succeeds.
+  final int launchFailures;
+
+  /// The sidecar's account of the last failed launch, when `state` is
+  /// `refused`.
+  final String? launchError;
+
+  /// Checks in a row the sidecar answered as `failing`: 1 after a loss it
+  /// recovers from on its own, more while what it replaced keeps failing.
+  /// Present while `state` is `failing`.
+  final int? failedChecks;
+
+  /// When the sidecar launches again after a failed launch. Absent when no wait
+  /// is open.
+  final DateTime? retryAt;
+
+  /// When the last check answered. Absent while `checking`.
+  final DateTime? checkedAt;
+}
+
 /// What the generated thumbnail cache holds, and what the source images behind
 /// it cost.
 class ThumbnailCacheReport {
@@ -1254,17 +1307,20 @@ class ToolTask {
   /// `catalog-busy` (another job holds the catalog), `catalog-maintenance`,
   /// `read-only` (a library it works in is flagged read-only),
   /// `storage-unwritable` (a folder refuses the server), `engine-unavailable`,
-  /// `put-back-blocked` (a file going back from the trash cannot) or `stopped`
-  /// (the server stopped or the run ran out of time). A `catalog-repair` that a
-  /// catalog hand-off cut short waits too, with `catalog-maintenance`, and
-  /// starts over once the catalog is back. A book merge or split, or CUE split,
-  /// waits at most six hours in a row, then ends safely for how far it went. An
-  /// acquisition or playlist sync waits with `source-retry` (the source failed
-  /// in a way worth retrying), `rate-limited` (the source asked to slow down;
-  /// `retryAt` follows its retry-after, thirty minutes away at most) or
-  /// `stalled` (a download showed no activity for three minutes and was stopped
-  /// to try again), at most three waits in all, after which it fails. A string,
-  /// not a closed enum.
+  /// `library-unavailable` (the streaming engine cannot open a library folder
+  /// it reads, such as an unmounted drive or share), `put-back-blocked` (a file
+  /// going back from the trash cannot) or `stopped` (the server stopped or the
+  /// run ran out of time). A book merge or split, or CUE split, shows
+  /// `library-unavailable` or `engine-unavailable` while the engine holds its
+  /// work back, `retryAt` saying when the engine tries again. A
+  /// `catalog-repair` that a catalog hand-off cut short waits too, with
+  /// `catalog-maintenance`, and starts over once the catalog is back. A book
+  /// merge or split, or CUE split, waits at most six hours in a row, then ends
+  /// safely for how far it went. An acquisition or playlist sync waits with
+  /// `source-retry` (the source failed in a way worth retrying) or
+  /// `rate-limited` (the source asked to slow down; `retryAt` follows its
+  /// retry-after, thirty minutes away at most), at most three waits in all,
+  /// after which it fails. A string, not a closed enum.
   final String? waitReason;
 
   /// When a waiting task tries again.
@@ -1292,7 +1348,9 @@ class ToolTask {
   /// migration import's match-and-write report. Shapes may grow fields. An
   /// `acquire` task carries `url` (the link it was given) and `source`
   /// (`video`, `playlist` or `channel`: how the link was taken) from the moment
-  /// it is queued, and once it has run, `canceled` included, `entries` (the
+  /// it is queued, with `videoCount` for a playlist or channel whose source
+  /// states one (the count the source states, which can differ from what
+  /// downloads), and once it has run, `canceled` included, `entries` (the
   /// titles of the review entries it opened, in order) and `truncated` (true
   /// when the listing stopped at the two-hundred-item cap). A `genre-normalize`
   /// task carries `dryRun` from the moment it is queued, and an `import-` task
@@ -1314,7 +1372,11 @@ class ToolTask {
   /// the task did: the steps it finished, in order, with `error` saying why a
   /// run stopped short and `handedOff` marking one a catalog hand-off cut
   /// short; and once it has run, `after`, the `CatalogConsistency` its closing
-  /// check read. A canceled task's counts say what it did before it stopped.
+  /// check read. A canceled task's counts say what it did before it stopped. A
+  /// finished `book-merge`, `book-split` or `cue-split` task carries
+  /// `damagedSeconds` when its sources had damaged or missing audio: damaged
+  /// stretches the new files hold as silence, plus what a cut-short source
+  /// lacked at its end, which they leave out; in whole seconds rounded up.
   final Map<String, Object?>? summary;
 }
 

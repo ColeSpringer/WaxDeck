@@ -534,6 +534,10 @@ mixin FakePlaylists on FakeRepositoryState implements PlaylistsApi {
   /// Raised by [setPlaylistSource] when set, for the refusal path.
   WaxDeckApiException? playlistSourceError;
 
+  /// The count of videos a live bind's answer says the source states,
+  /// when set; a read never carries it.
+  int? statedVideoCount;
+
   /// Raised by [getPlaylistSource] when set, for the read-failed path.
   /// Distinct from an absent binding, which is the ordinary 404.
   WaxDeckApiException? playlistSourceReadError;
@@ -655,7 +659,18 @@ mixin FakePlaylists on FakeRepositoryState implements PlaylistsApi {
       consecutiveFailures: 0,
     );
     playlistSources[pid] = stored;
-    return stored;
+    if (!live || statedVideoCount == null) return stored;
+    return PlaylistSource(
+      source: stored.source,
+      url: stored.url,
+      title: stored.title,
+      live: stored.live,
+      mode: stored.mode,
+      intervalHours: stored.intervalHours,
+      disabled: stored.disabled,
+      consecutiveFailures: stored.consecutiveFailures,
+      videoCount: statedVideoCount,
+    );
   }
 
   /// Holds an [unbindPlaylistSource] until completed.

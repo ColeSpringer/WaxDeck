@@ -54,6 +54,10 @@ const (
 	// window (see the truncation guard in reconcilePlaylistSource).
 	playlistSyncMaxEntries = 1000
 
+	// reasonListTooLong is a mirror refused for a list past
+	// playlistSyncMaxEntries, an invalid-request the client words.
+	reasonListTooLong = "list-too-long"
+
 	// playlistCoverMaxBytes caps a fetched source thumbnail.
 	playlistCoverMaxBytes = 8 << 20
 )
@@ -83,6 +87,9 @@ type PlaylistSourceDTO struct {
 	LastSyncedNS        int64
 	HasRun              bool
 	LastCounts          PlaylistSyncCounts
+	// VideoCount is the count a live source states for the list, read by
+	// the bind's probe and answered by the bind alone; 0 otherwise.
+	VideoCount int
 }
 
 // PlaylistSyncCounts is one completed sync run's accounting.
@@ -264,7 +271,7 @@ func (l *Playlists) SetPlaylistSource(ctx context.Context, uc *UserCtx, apiPlayl
 	if in.Mode == playlistSyncModeMirrorTrash && !uc.Admin && !uc.Delete {
 		return PlaylistSourceDTO{}, &Error{Kind: KindForbidden, Msg: "selecting mirror-trash needs the delete right"}
 	}
-	row, err := l.buildPlaylistSourceRow(ctx, pl, in, true)
+	row, videoCount, err := l.buildPlaylistSourceRow(ctx, pl, in, true)
 	if err != nil {
 		return PlaylistSourceDTO{}, err
 	}
@@ -298,7 +305,9 @@ func (l *Playlists) SetPlaylistSource(ctx context.Context, uc *UserCtx, apiPlayl
 	l.Audit.Record(ctx, uc, "playlist.source.bind",
 		AuditTarget{Kind: "playlist", PID: apiPlaylistPID, Name: pl.Name},
 		map[string]any{"source": row.Source, "mode": row.Mode, "live": row.Live})
-	return playlistSourceDTO(row), nil
+	dto := playlistSourceDTO(row)
+	dto.VideoCount = videoCount
+	return dto, nil
 }
 
 // settingsOnlyPlaylistSource reports whether an update names no source
@@ -443,7 +452,7 @@ func (l *Playlists) PreviewPlaylistSync(ctx context.Context, uc *UserCtx, apiPla
 		}
 		// No delete-right gate here: previewing what mirror-trash would
 		// remove is how someone decides whether to ask for the right.
-		row, err = l.buildPlaylistSourceRow(ctx, pl, *in, false)
+		row, _, err = l.buildPlaylistSourceRow(ctx, pl, *in, false)
 		if err != nil {
 			return PlaylistSyncPreviewDTO{}, err
 		}
@@ -755,9 +764,10 @@ func validatePlaylistSourceSettings(in PlaylistSourceUpdateDTO) error {
 
 // buildPlaylistSourceRow turns a validated update into the stored row.
 // resolveLive probes a live source over the network for its identity,
-// title, and cover; a preview skips it, since the reconcile that
-// follows enumerates anyway.
-func (l *Playlists) buildPlaylistSourceRow(ctx context.Context, pl *model.Playlist, in PlaylistSourceUpdateDTO, resolveLive bool) (wdb.PlaylistSourceRow, error) {
+// title, cover and the count of videos it states, which comes back beside
+// the row; a preview skips it, since the reconcile that follows
+// enumerates anyway.
+func (l *Playlists) buildPlaylistSourceRow(ctx context.Context, pl *model.Playlist, in PlaylistSourceUpdateDTO, resolveLive bool) (wdb.PlaylistSourceRow, int, error) {
 	now := time.Now().UnixNano()
 	row := wdb.PlaylistSourceRow{
 		PlaylistPID: string(pl.PID),
@@ -767,25 +777,25 @@ func (l *Playlists) buildPlaylistSourceRow(ctx context.Context, pl *model.Playli
 	}
 	if strings.TrimSpace(in.URL) != "" {
 		if !l.hasPlaylistSnapshotter() {
-			return row, &Error{Kind: KindUnsupported, Msg: "no acquisition source is running; start the server with WAXDECK_YOUTUBE=true to sync from URLs"}
+			return row, 0, &Error{Kind: KindUnsupported, Msg: "no acquisition source is running; start the server with WAXDECK_YOUTUBE=true to sync from URLs"}
 		}
 		parsed, err := url.Parse(strings.TrimSpace(in.URL))
 		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-			return row, addressRefusal(reasonInvalidAddress, "url must be an http or https URL")
+			return row, 0, addressRefusal(reasonInvalidAddress, "url must be an http or https URL")
 		}
 		if err := l.Ingest.guardAcquireHost(ctx, parsed.Hostname()); err != nil {
-			return row, err
+			return row, 0, err
 		}
 		// Decided from the link alone, before the source is asked: a link
 		// no source reads is refused, and a single video is no playlist.
 		switch _, _, shape, err := l.Ingest.acquireOwner(parsed.String(), true); {
 		case err != nil:
 			if refusal := bindRefusal(err); refusal != nil {
-				return row, refusal
+				return row, 0, refusal
 			}
-			return row, unnamedBindFailure(err)
+			return row, 0, unnamedBindFailure(err)
 		case shape == syncsource.ShapeVideo:
-			return row, errInvalid("the link names a single video; a synced playlist needs a playlist or channel link")
+			return row, 0, errInvalid("the link names a single video; a synced playlist needs a playlist or channel link")
 		}
 		row.Live = true
 		// The label a prospective (unprobed) binding assumes, so a
@@ -803,25 +813,26 @@ func (l *Playlists) buildPlaylistSourceRow(ctx context.Context, pl *model.Playli
 			provider, snap, err := l.snapshotFor(ctx, row.URL, syncsource.SnapshotOptions{MaxEntries: 8, EnrichLimit: 4})
 			if err != nil {
 				if refusal := bindRefusal(err); refusal != nil {
-					return row, refusal
+					return row, 0, refusal
 				}
-				return row, unnamedBindFailure(err)
+				return row, 0, unnamedBindFailure(err)
 			}
 			row.Source = string(provider.SourceType())
 			row.IdentityKey = snap.IdentityKey
 			row.SourceID = snap.ID
 			row.Title = snap.Title
 			row.CoverURL = snap.CoverURL
+			return row, snap.VideoCount, nil
 		}
-		return row, nil
+		return row, 0, nil
 	}
 	refs, _, err := parsePlaylistExport(in.Source, in.Payload, in.Refs)
 	if err != nil {
-		return row, err
+		return row, 0, err
 	}
 	row.Source = in.Source
 	row.RefsJSON = marshalJSON(refs)
-	return row, nil
+	return row, 0, nil
 }
 
 // playlistSourceDTO maps a stored row onto the API shape.
@@ -914,7 +925,8 @@ func (l *Playlists) reconcilePlaylistSource(ctx context.Context, t *wdb.ToolTask
 		// worse, adding a video at the top slides the window and trashes
 		// another track every run. Refuse instead.
 		if snap.Truncated && b.Mode != playlistSyncModeAppend {
-			return out, fmt.Errorf("the source lists more than %d entries; a truncated listing cannot be mirrored safely", playlistSyncMaxEntries)
+			return out, &Error{Kind: KindInvalid, Params: map[string]string{"reason": reasonListTooLong},
+				Msg: fmt.Sprintf("the source lists more than %d entries, too many to mirror; use append mode or a shorter list", playlistSyncMaxEntries)}
 		}
 		// The degenerate cousin: an enumeration that answered cleanly
 		// with nothing, on a binding that has synced before (a playlist
@@ -1395,7 +1407,9 @@ func (l *Playlists) reconcilePlaylistSource(ctx context.Context, t *wdb.ToolTask
 		// Per-item fetch failures skip rather than fail the run: one
 		// age-gated video past the enrichment budget must not starve
 		// the entries behind it forever. A skipped entry has no map
-		// row, so the next run simply tries it again.
+		// row, so the next run simply tries it again. A throttle, or a
+		// dropped link failing two in a row, stops the batch instead, and
+		// the run waits it out.
 		entryIDs, staged, skipped, fetchErr, entriesErr := l.Ingest.fetchAcquireBatch(ctx, t, dp, provider, downloads, "", owner, 95, true)
 		out.entryIDs = entryIDs
 		out.counts.Queued = staged

@@ -24,6 +24,7 @@ import (
 	waxtap "github.com/colespringer/waxtap/v3"
 
 	"github.com/colespringer/waxdeck/fixtures"
+	"github.com/colespringer/waxdeck/server/internal/bridge/flow"
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
 	"github.com/colespringer/waxdeck/server/internal/syncsource"
 )
@@ -537,8 +538,8 @@ func TestABookMergePastItsTrashCannotBeCanceled(t *testing.T) {
 // them.
 type failingEngine struct{ *fakeBookEngine }
 
-func (failingEngine) JobStatus(context.Context, string) (string, float64, int, string, error) {
-	return "failed", 0, 0, "invalid-request: the engine refused the job", nil
+func (failingEngine) JobStatus(context.Context, string) (flow.JobState, error) {
+	return flow.JobState{State: "failed", Err: "invalid-request: the engine refused the job"}, nil
 }
 
 // A book merge canceled as its run fails ends canceled and files nothing:

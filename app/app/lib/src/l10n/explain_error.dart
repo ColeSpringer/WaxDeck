@@ -181,6 +181,7 @@ String? _invalidRequest(AppLocalizations l, WaxDeckApiException e) =>
     : switch (e.params?['reason']) {
         'cue-rip' => l.errorCueRipDelete,
         'incompatible-schema' => l.errorIncompatibleBackup,
+        'list-too-long' => l.errorListTooLong,
         _ => null,
       };
 
@@ -287,6 +288,8 @@ String? _refusedAddress(AppLocalizations l, WaxDeckApiException e) =>
 /// source's answer, not a typo in the field the link was typed into.
 String _sourceRefused(AppLocalizations l, WaxDeckApiException e) =>
     switch (e.params?['reason']) {
+      'playlist-private' => l.errorSourcePlaylistPrivate,
+      'playlist-not-found' => l.errorSourcePlaylistNotFound,
       'playlist-unavailable' => l.errorSourcePlaylistUnavailable,
       'playlist-empty' => l.errorSourcePlaylistEmpty,
       'video-private' => l.errorSourceVideoPrivate,
@@ -302,7 +305,6 @@ String _sourceRefused(AppLocalizations l, WaxDeckApiException e) =>
       'source-broken' => l.errorSourceBroken,
       'timed-out' => l.errorSourceTimedOut,
       'unreachable' => l.errorSourceUnreachable,
-      'stalled' => l.errorSourceStalled,
       _ => l.errorSourceRefused,
     };
 

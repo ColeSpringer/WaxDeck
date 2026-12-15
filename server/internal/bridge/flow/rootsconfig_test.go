@@ -229,6 +229,25 @@ func TestSeedRootsConfigKeepsOneEntryPerName(t *testing.T) {
 	}
 }
 
+// The engine refuses a whole config holding a root name with ':' or '/', so
+// the seed leaves such a root out and the file always loads. A configured
+// root left out is not in the file, so the start leaves it to be taught,
+// where the bridge refuses it for its name.
+func TestSeedRootsConfigLeavesOutARootTheEngineCannotName(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "waxflow.json")
+	roots := []Root{{Name: "music", Path: "/music"}, {Name: "Jazz: Live", Path: "/jazz"}, {Name: "a/b", Path: "/ab"}, {Name: "books", Path: "/books"}}
+	if _, err := SeedRootsConfig(path, roots); err != nil {
+		t.Fatal(err)
+	}
+	if got := configRootNames(t, path); !slices.Equal(got, []string{"music", "books"}) {
+		t.Fatalf("seeded roots = %v, want only the names the engine can take", got)
+	}
+	got := SeedRoots(roots, roots, path)
+	if len(got) != 2 || got[0].Name != "music" || got[1].Name != "books" {
+		t.Errorf("start roots = %v, want the refused names left to be taught", got)
+	}
+}
+
 // A reload the engine answers without a root the bridge just wrote means
 // it reads another file: the root would never stream, so the sync fails
 // naming the path and the file goes back.

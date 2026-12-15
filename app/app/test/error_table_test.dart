@@ -180,6 +180,15 @@ void main() {
       expect(explainError(en, schema), en.errorIncompatibleBackup);
       expect(explainError(es, schema), es.errorIncompatibleBackup);
 
+      const tooLong = WaxDeckApiException(
+        code: 'invalid-request',
+        message: _serverMessage,
+        params: <String, String>{'reason': 'list-too-long'},
+      );
+      expect(explainError(en, tooLong), en.errorListTooLong);
+      expect(explainError(es, tooLong), es.errorListTooLong);
+      expect(explainRefusal(en, tooLong), en.errorListTooLong);
+
       const later = WaxDeckApiException(
         code: 'invalid-request',
         message: _serverMessage,
@@ -197,6 +206,14 @@ void main() {
         params: reason == null ? null : <String, String>{'reason': reason},
       );
       final words = <String, (String, String)>{
+        'playlist-private': (
+          en.errorSourcePlaylistPrivate,
+          es.errorSourcePlaylistPrivate,
+        ),
+        'playlist-not-found': (
+          en.errorSourcePlaylistNotFound,
+          es.errorSourcePlaylistNotFound,
+        ),
         'playlist-unavailable': (
           en.errorSourcePlaylistUnavailable,
           es.errorSourcePlaylistUnavailable,
@@ -233,7 +250,6 @@ void main() {
         'source-broken': (en.errorSourceBroken, es.errorSourceBroken),
         'timed-out': (en.errorSourceTimedOut, es.errorSourceTimedOut),
         'unreachable': (en.errorSourceUnreachable, es.errorSourceUnreachable),
-        'stalled': (en.errorSourceStalled, es.errorSourceStalled),
       };
       // The closed set the contract lists: a reason added there asks for
       // a sentence here.

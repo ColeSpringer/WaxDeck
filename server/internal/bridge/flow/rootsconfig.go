@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 // The sidecar's roots come from a JSON config file WaxDeck owns and the
@@ -45,13 +46,16 @@ func readRootsConfig(path string) ([]byte, os.FileMode, error) {
 
 // SeedRootsConfig writes a roots-only config when none exists at path and
 // reports whether it did: at startup a missing file means the engine has
-// not run yet, while readRootsConfig keeps refusing one at reload time.
+// not run yet, while readRootsConfig keeps refusing one at reload time. A
+// root whose name the engine cannot take is left out, since the engine
+// refuses a whole config holding one; it is never given to the engine.
 func SeedRootsConfig(path string, roots []Root) (bool, error) {
 	if _, err := os.Stat(path); err == nil {
 		return false, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return false, fmt.Errorf("flow: looking for sidecar config: %w", err)
 	}
+	roots = slices.DeleteFunc(slices.Clone(roots), func(r Root) bool { return engineNames([]Root{r}) != nil })
 	// The reload path's merge, so the two agree and a name appears once:
 	// the engine refuses duplicate root names at start.
 	out, err := mergeRootsConfig(nil, path, roots)

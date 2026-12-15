@@ -252,12 +252,12 @@ func chapterTitles(e Episode) []string {
 const chaptersDocV1 = `{"version":"1.2.0","chapters":[` +
 	`{"startTime":2,"title":" After "},{"startTime":-1,"title":"Bad"},{"startTime":0,"title":"Before"}]}`
 
-// The catalog reads an episode's chapters document when it downloads the
-// episode, so one that is only streamed has none stored. Its detail still
-// carries them, read from the feed's document, laid out the way stored
-// chapters are: in start order, each ending where the next begins and the
-// last at the episode's end.
-func TestUnfetchedEpisodeDetailCarriesItsChapters(t *testing.T) {
+// A streamed episode's chapters document is fetched the first time a
+// reader opens it and stored in the catalog, laid out as a download's are:
+// in start order, each ending where the next begins and the last at the
+// episode's end. Later opens read the catalog and ask the host nothing, even
+// once it stops answering.
+func TestStreamedEpisodeChaptersAreStoredOnFirstOpen(t *testing.T) {
 	t.Parallel()
 	doc := &docHost{}
 	doc.set(http.StatusOK, chaptersDocV1)
@@ -273,10 +273,11 @@ func TestUnfetchedEpisodeDetailCarriesItsChapters(t *testing.T) {
 		t.Errorf("marks = %+v, want 0-2000 then 2000-3000 (the episode's declared length)", marks)
 	}
 
-	// A player reading the detail again, and again, does not ask the host
-	// again.
+	doc.set(http.StatusInternalServerError, "")
 	for range 2 {
-		f.detail(t)
+		if got := chapterTitles(f.detail(t)); !slices.Equal(got, []string{"Before", "After"}) {
+			t.Fatalf("chapters on a later open = %v, want the stored ones", got)
+		}
 	}
 	if n := doc.asked(); n != 1 {
 		t.Errorf("the chapters host was asked %d times, want once", n)
@@ -317,9 +318,9 @@ func TestUnreadableChaptersDocumentsLeaveTheDetailWithoutChapters(t *testing.T) 
 	}
 }
 
-// What the catalog stored from a download is the episode's chapters, and
-// what was read for display before it does not outlive it.
-func TestStoredChaptersWinOverTheDocumentReadForDisplay(t *testing.T) {
+// A download reads the chapters document again and stores what it says
+// now, over what an earlier open stored.
+func TestADownloadStoresTheChaptersDocumentsRevision(t *testing.T) {
 	t.Parallel()
 	doc := &docHost{}
 	doc.set(http.StatusOK, chaptersDocV1)
@@ -354,9 +355,9 @@ func TestChaptersDocumentIsReadWithTheShowsCredentials(t *testing.T) {
 
 // The credentials are the show's, spent only for a subscriber: an episode
 // read stays open to anyone who can see the podcast library, and the audio
-// relay refuses the rest, so the chapters do too. Nothing is asked of the
-// host for them, and the answer a subscriber's read kept is not theirs.
-func TestChaptersOfACredentialedShowAreForItsSubscribersOnly(t *testing.T) {
+// relay refuses the rest, so a non-subscriber's open fetches nothing. What a
+// subscriber's open stored is the episode's, served to anyone who sees it.
+func TestChaptersOfACredentialedShowAreFetchedForItsSubscribersOnly(t *testing.T) {
 	t.Parallel()
 	doc := &docHost{}
 	doc.set(http.StatusOK, chaptersDocV1)
@@ -364,7 +365,7 @@ func TestChaptersOfACredentialedShowAreForItsSubscribersOnly(t *testing.T) {
 	_, sam := listenerAccount(t, f.h, "sam", true)
 
 	if got := chapterTitles(f.detailAs(t, sam)); len(got) != 0 {
-		t.Fatalf("a non-subscriber read chapters %v", got)
+		t.Fatalf("a non-subscriber read chapters %v before any were stored", got)
 	}
 	if n := doc.asked(); n != 0 {
 		t.Fatalf("the host was asked %d times on a non-subscriber's behalf", n)
@@ -377,8 +378,8 @@ func TestChaptersOfACredentialedShowAreForItsSubscribersOnly(t *testing.T) {
 		t.Fatalf("the host was asked %d times for the subscriber, want once", n)
 	}
 
-	if got := chapterTitles(f.detailAs(t, sam)); len(got) != 0 {
-		t.Errorf("a non-subscriber was handed the subscriber's kept chapters %v", got)
+	if got := chapterTitles(f.detailAs(t, sam)); !slices.Equal(got, []string{"Before", "After"}) {
+		t.Errorf("a non-subscriber read %v after the subscriber's open, want the stored chapters", got)
 	}
 	if n := doc.asked(); n != 1 {
 		t.Errorf("the host was asked %d times in all, want the subscriber's one", n)

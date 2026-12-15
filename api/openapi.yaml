@@ -220,22 +220,28 @@ info:
       media changed) or `reason: job-not-held` (a scan or enrichment
       run inside a request or another task). Under `source-refused`,
       `reason` says why, one of
-      `playlist-unavailable` (private or deleted), `playlist-empty`,
+      `playlist-private`, `playlist-not-found` (the source reports no
+      such playlist: it does not exist or was deleted),
+      `playlist-unavailable` (not readable, private or deleted and the
+      source does not say which), `playlist-empty`,
       `video-private` (sign-in required), `video-unavailable` (removed),
       `age-restricted`, `region-blocked`, `members-only`, `live`,
       `not-started` (a premiere or a scheduled stream), `no-audio`,
       `unsupported-url` (not a video, playlist or channel the source can
-      read, a Shorts shelf included), `rate-limited`, `source-broken`
-      (the bridge to the source needs maintenance), `timed-out`,
-      `unreachable` (the source could not be reached, or the
-      connection broke off) or `stalled`; a client treats a reason it
+      read, a Shorts shelf or a mix included), `rate-limited`,
+      `source-broken` (the bridge to the source needs maintenance),
+      `timed-out` (the source did not answer in time, or a download
+      sent nothing for too long) or `unreachable` (the source could
+      not be reached, or the connection broke off); a client treats a reason it
       does not know as the code's general case. Under
       `unsupported-format`,
       `reason: unreadable` marks a completed upload whose bytes do not
       read as audio at all, a damaged file rather than a format the
       server refuses. Under `invalid-request`, `reason` names
-      two refusals a client words itself: `incompatible-schema` (a backup
-      whose schema this server cannot open) and `cue-rip` (a delete
+      three refusals a client words itself: `incompatible-schema` (a backup
+      whose schema this server cannot open), `list-too-long` (a mirror
+      or mirror-trash sync, or its preview, of a playlist source that
+      lists more than the 1000 entries one sync reads) and `cue-rip` (a delete
       naming some tracks of a cue rip but not all, which also carries
       `tracks`: every track of the rips it named some of, comma-separated
       in the order they play, for the client to offer them together); a URL download, a playlist source's link
@@ -1439,6 +1445,29 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/TranscodingActivity"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /admin/sidecar:
+    get:
+      operationId: getSidecarStatus
+      summary: Read the attestation sidecar's last health check
+      description: >
+        What the WaxSeal sidecar the YouTube bridge attests through said
+        when last asked. The server asks it on a timer (soon after start,
+        then every five minutes), never per request, and the check never
+        wakes a sidecar whose browser is asleep, so this answers from
+        memory. Administrators only.
+      tags: [admin]
+      responses:
+        "200":
+          description: The last answer.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SidecarStatus"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -9550,7 +9579,9 @@ paths:
         preview does not avoid it. A live link the source refuses
         answers 422 `source-refused`, for any of the reasons the save
         names, and a link to a single video 400 `invalid-request`, as
-        the save does.
+        the save does. A `mirror` or `mirror-trash` preview of a source
+        listing more than 1000 entries answers 400 `invalid-request`
+        with `reason: list-too-long`, as its sync run fails.
       tags: [playlists]
       parameters:
         - $ref: "#/components/parameters/Pid"
@@ -10271,9 +10302,11 @@ paths:
         file for the caller, fetched now or already on the server, until
         they finish the episode after asking for it or stop following
         the show, while they can see the podcast library. An episode
-        whose enclosure is a playlist or a stream manifest, by its
-        feed's word or by what its host answered the relay, has no audio
-        to fetch and answers `not-found`.
+        whose enclosure is a playlist or a stream manifest by its feed's
+        word has no audio to fetch and answers `not-found`. One whose
+        host answers a playlist or a page instead of audio surfaces as
+        `fetchState: failed` with a `fetchError` saying the address did
+        not return audio, at once and without retrying.
       tags: [podcasts]
       parameters:
         - $ref: "#/components/parameters/Pid"
@@ -14849,15 +14882,17 @@ components:
               type: string
               description: >
                 Present when the library exists but streaming from it does
-                not work yet, saying what an administrator still has to do.
+                not work, saying why and what an administrator can do.
                 Creating a root reconciles the WaxFlow sidecar so it serves
                 the same directory. A sidecar that cannot open the folder
                 yet keeps the root and mounts it by itself once the folder
                 opens (a container needs the folder mounted into it), and
-                one too old to reload needs a restart; browsing,
-                downloading, and direct playback work meanwhile. A folder
-                with nothing in it yet gives no warning. Absent means
-                streaming works now or will start by itself.
+                one too old to reload needs a restart. A name the sidecar
+                cannot take (one holding ':') keeps the library off it for
+                good: that library never streams through the sidecar.
+                Browsing, downloading, and direct playback work in every
+                case. A folder with nothing in it yet gives no warning.
+                Absent means streaming works now or will start by itself.
               example: >-
                 streaming from this library is not available yet: the
                 sidecar could not open /srv/media/audiobooks
@@ -15346,6 +15381,64 @@ components:
             timelines they hold live at once, released when every one
             of them has gone unfetched for a minute. Absent from a
             server that does not separate them.
+
+    SidecarStatus:
+      type: object
+      description: >
+        The attestation sidecar's last health check.
+      required: [configured, reachable, state, launchFailures]
+      properties:
+        configured:
+          type: boolean
+          description: >
+            Whether the server attests through a sidecar. False sets
+            `state` to `not-configured` and leaves every other field at
+            its empty value.
+        reachable:
+          type: boolean
+          description: Whether the sidecar answered the last check.
+        state:
+          type: string
+          enum:
+            [not-configured, checking, ready, asleep, refused, failing, unreachable]
+          description: >
+            `checking` until the first check answers. `ready`: it holds a
+            session or gets one on the next request. `asleep`: its
+            browser closed after going unused, and the next acquisition
+            launches it again. `refused`: its session launches keep
+            failing, YouTube refusing them most often; acquisitions fall
+            back to lower quality or fail until a launch succeeds.
+            `failing`: its own check confirmed a loss (a dead session it
+            retired, a wedged browser it replaced, or no browser it could
+            launch) and it replaced what it could; `failedChecks` says
+            whether that keeps happening.
+            `unreachable`: no health answer came back (not running, the
+            wrong address or key).
+        launchFailures:
+          type: integer
+          description: >
+            Session launches in a row that failed; 0 once one succeeds.
+        launchError:
+          type: string
+          description: >
+            The sidecar's account of the last failed launch, when
+            `state` is `refused`.
+        failedChecks:
+          type: integer
+          description: >
+            Checks in a row the sidecar answered as `failing`: 1 after a
+            loss it recovers from on its own, more while what it replaced
+            keeps failing. Present while `state` is `failing`.
+        retryAt:
+          type: string
+          format: date-time
+          description: >
+            When the sidecar launches again after a failed launch. Absent
+            when no wait is open.
+        checkedAt:
+          type: string
+          format: date-time
+          description: When the last check answered. Absent while `checking`.
 
     ScheduleKind:
       type: string
@@ -22555,9 +22648,9 @@ components:
             Milliseconds into the resolved item (into the resolved part,
             for a multi-file audiobook) at which the served audio begins.
             Present only when the server cut a non-seekable stream at the
-            requested `positionMs`: the whole second at or before that
-            position within the item or part, or its last whole second
-            when the position lies past its end. The served audio's own
+            requested `positionMs`: the requested position within the
+            item or part, or its last millisecond when the position lies
+            past its end. The served audio's own
             timeline starts at zero, so a client adds this to the
             player's position and seeks the rest of the way itself;
             `durationMs` stays the length of the whole item or part.
@@ -23651,6 +23744,16 @@ components:
           description: When a run last completed successfully.
         lastRun:
           $ref: "#/components/schemas/PlaylistSyncCounts"
+        videoCount:
+          type: integer
+          description: >
+            How many videos the source states the list holds, on the
+            answer to a bind that read a live source and when the source
+            states a count; absent from a read. It counts entries the
+            source hides, so it can differ from what a sync lists. A
+            sync reads at most the first 1000 entries: a `mirror` or
+            `mirror-trash` run of a source listing more fails, and an
+            `append` run adds from those 1000 alone.
 
     PlaylistSourceUpdate:
       type: object
@@ -24498,8 +24601,8 @@ components:
         for the show's subscribers only: an episode the server has not
         fetched is relayed for them alone, and every episode's
         transcript and chapters documents are read from the feed for
-        them alone. Chapters the server stored when it fetched an
-        episode are served to anyone who sees that episode.
+        them alone. Chapters the server stored are served to anyone who
+        sees that episode.
       required: [pid, title, sourceType]
       properties:
         pid:
@@ -24972,7 +25075,12 @@ components:
             chapters:
               type: array
               default: []
-              description: Chapter marks, ordered by `startMs`.
+              description: >
+                Chapter marks, ordered by `startMs`. When the episode's
+                feed names a chapters document, the server fetches and
+                stores it the first time a reader who may spend the feed
+                opens the episode; it is then served to anyone who sees
+                the episode.
               items:
                 $ref: "#/components/schemas/ChapterMark"
             persons:
@@ -27449,18 +27557,22 @@ components:
             `catalog-busy` (another job holds the catalog),
             `catalog-maintenance`, `read-only` (a library it works in is
             flagged read-only), `storage-unwritable` (a folder refuses
-            the server), `engine-unavailable`, `put-back-blocked` (a file
+            the server), `engine-unavailable`, `library-unavailable` (the
+            streaming engine cannot open a library folder it reads, such
+            as an unmounted drive or share), `put-back-blocked` (a file
             going back from the trash cannot) or `stopped` (the server
-            stopped or the run ran out of time). A `catalog-repair` that
+            stopped or the run ran out of time). A book merge or split, or
+            CUE split, shows `library-unavailable` or
+            `engine-unavailable` while the engine holds its work back,
+            `retryAt` saying when the engine tries again. A `catalog-repair` that
             a catalog hand-off cut short waits too, with
             `catalog-maintenance`, and starts over once the catalog is
             back. A book merge or split, or CUE split, waits at most six
             hours in a row, then ends safely for how far it went. An
             acquisition or playlist sync waits with `source-retry` (the
-            source failed in a way worth retrying), `rate-limited` (the
+            source failed in a way worth retrying) or `rate-limited` (the
             source asked to slow down; `retryAt` follows its retry-after,
-            thirty minutes away at most) or `stalled` (a download showed no activity for three minutes
-            and was stopped to try again), at most three waits in all,
+            thirty minutes away at most), at most three waits in all,
             after which it fails. A string, not a closed enum.
         retryAt:
           type: string
@@ -27502,7 +27614,10 @@ components:
             report. Shapes may grow fields. An `acquire` task carries
             `url` (the link it was given) and `source` (`video`,
             `playlist` or `channel`: how the link was taken) from the
-            moment it is queued, and once it has run, `canceled`
+            moment it is queued, with `videoCount` for a playlist or
+            channel whose source states one (the count the source
+            states, which can differ from what downloads), and once it
+            has run, `canceled`
             included, `entries` (the titles of the review entries it
             opened, in order) and `truncated` (true when the listing
             stopped at the two-hundred-item cap). A `genre-normalize`
@@ -27532,7 +27647,11 @@ components:
             `handedOff` marking one a catalog hand-off cut short; and
             once it has run, `after`, the `CatalogConsistency` its
             closing check read. A canceled task's counts say what it did
-            before it stopped.
+            before it stopped. A finished `book-merge`, `book-split` or
+            `cue-split` task carries `damagedSeconds` when its sources had
+            damaged or missing audio: damaged stretches the new files hold
+            as silence, plus what a cut-short source lacked at its end,
+            which they leave out; in whole seconds rounded up.
 
     ToolTaskActivity:
       type: object

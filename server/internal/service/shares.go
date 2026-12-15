@@ -193,7 +193,7 @@ func (l *Reads) shareTargetTitle(ctx context.Context, uc *UserCtx, kind, targetA
 			return "", &Error{Kind: KindConflict,
 				Msg: "this episode has no audio on the server and its feed names none to relay; fetch it first"}
 		}
-		return clipFeedTitle(it.Title), nil
+		return it.Title, nil
 	case "album":
 		_, pid, _ := parseAPIPID(targetAPIPID)
 		info, err := l.lib.EntityByPID(ctx, read.EntityAlbum, pid)
@@ -299,8 +299,7 @@ func (l *Reads) shareTitleLoose(ctx context.Context, r wdb.Share) (string, error
 	if err != nil || (r.TargetKind == "track" && it.Kind != model.KindTrack) {
 		return "", nil
 	}
-	title, _, _ := itemNames(it)
-	return title, nil
+	return it.Title, nil
 }
 
 // RevokeShare revokes one link; the owner or an administrator may.
@@ -437,7 +436,7 @@ func (l *Reads) ResolveShare(ctx context.Context, shareID string) (*SharePublic,
 		if row.TargetKind == "track" && it.Kind != model.KindTrack {
 			return nil, errNotFound("no such share")
 		}
-		pub.Title, pub.Subtitle, _ = itemNames(it)
+		pub.Title, pub.Subtitle = it.Title, it.Artist
 		views = []*model.ItemView{it}
 	}
 	// A share's page draws its covers through its own art route, never

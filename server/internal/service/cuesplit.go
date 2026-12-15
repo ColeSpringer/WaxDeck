@@ -112,7 +112,7 @@ func (c *cueSplit) piecePath(i int) string {
 // wait waits out a failure that should pass, unless the run has waited
 // toolWaitCap already, when it ends the task with the rip kept.
 func (c *cueSplit) wait(ctx context.Context, err error) error {
-	if c.waitedOut() {
+	if c.waitedOut(err) {
 		e := &Error{Kind: KindInternal, Err: errToolPermanent,
 			Msg: fmt.Sprintf("gave up waiting after %s (%s)", toolWaitCap, toolFailure(err).Msg)}
 		if where := c.whereLeft(ctx); where != "" {
@@ -216,10 +216,11 @@ func (c *cueSplit) cutPieces(ctx context.Context) error {
 		return err
 	}
 	defer c.l.dropCanceledJob(ctx, jobID)
-	outs, err := c.l.pollToolJob(ctx, c.t, jobID, 0)
+	job, err := c.l.pollToolJob(ctx, c.t, jobID, 0, c.p.WaitFromNS)
 	if err != nil {
 		return err
 	}
+	outs := job.Outputs
 	if outs != len(sibs) {
 		// Tag what aligns and log the mismatch rather than failing a
 		// finished cut; the extra pieces get generated names.
@@ -260,7 +261,7 @@ func (c *cueSplit) cutPieces(ctx context.Context) error {
 		names = append(names, name)
 	}
 	c.l.noteToolImport(ctx, c.t.ID)
-	c.p.PieceNames = names
+	c.p.PieceNames, c.p.DamagedSeconds = names, damagedSeconds(job)
 	if err := c.l.db.MarkToolTaskResumable(context.WithoutCancel(ctx), c.t.ID); err != nil {
 		if errors.Is(err, wdb.ErrCancelRequested) {
 			// Canceled before the import: the cancel takes the workspace.
@@ -613,6 +614,7 @@ func (c *cueSplit) complete(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	os.RemoveAll(c.workspace())
+	c.summarizeDamage()
 	return results, nil
 }
 

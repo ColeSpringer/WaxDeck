@@ -255,7 +255,7 @@ type FlowJobs interface {
 	AnalyzeSilence(ctx context.Context, path string) (flow.SilenceAnalysis, error)
 	CreateMergeJob(ctx context.Context, srcs []string, titles []string, format string) (string, error)
 	CreateSplitJob(ctx context.Context, src string, cuts []int64, cue string, format string) (string, error)
-	JobStatus(ctx context.Context, jobID string) (state string, progress float64, outputs int, errMsg string, err error)
+	JobStatus(ctx context.Context, jobID string) (flow.JobState, error)
 	DownloadJobResult(ctx context.Context, jobID string, index int, dst string, mode os.FileMode) error
 	// DeleteJob stops a job that is running and drops it.
 	DeleteJob(ctx context.Context, jobID string) error

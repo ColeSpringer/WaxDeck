@@ -493,7 +493,7 @@ func (b *bookTool) waitIfStaged(ctx context.Context, err error) error {
 // wait waits out a failure that should pass, unless the run has waited
 // toolWaitCap already, when it ends the task safely for its step.
 func (b *bookTool) wait(ctx context.Context, err error) error {
-	if b.waitedOut() {
+	if b.waitedOut(err) {
 		return b.endWaits(ctx, err)
 	}
 	return b.toolRun.wait(ctx, err)
@@ -1236,6 +1236,7 @@ func (b *bookTool) complete(ctx context.Context) ([]string, error) {
 	if err := b.settleTrash(ctx); err != nil {
 		return nil, b.wait(ctx, err)
 	}
+	b.summarizeDamage()
 	pid := model.PID(b.p.ResultPID)
 	// A book's position is a book-timeline millisecond whatever its files,
 	// so each account's carries onto the new book unchanged, and its other
@@ -1357,7 +1358,7 @@ func (r *toolRun) end(ctx context.Context) {
 func (r *toolRun) wait(ctx context.Context, err error) error {
 	r.p.Waits++
 	if r.p.WaitFromNS == 0 {
-		r.p.WaitFromNS = time.Now().UnixNano()
+		r.p.WaitFromNS = waitFrom(err).UnixNano()
 	}
 	if serr := r.save(ctx); serr != nil {
 		r.l.log.Warn("recording a tool's wait", "task", r.t.ID, "err", serr)
@@ -1367,9 +1368,23 @@ func (r *toolRun) wait(ctx context.Context, err error) error {
 	return &toolRetry{after: toolBackoff(r.p.Waits), err: err, reason: waitReasonOf(err)}
 }
 
-// waitedOut reports whether the run has waited as long as it may.
-func (r *toolRun) waitedOut() bool {
-	return r.p.WaitFromNS != 0 && time.Since(time.Unix(0, r.p.WaitFromNS)) >= toolWaitCap
+// waitedOut reports whether the run, which now meets err, has waited as
+// long as it may.
+func (r *toolRun) waitedOut(err error) bool {
+	from := waitFrom(err)
+	if r.p.WaitFromNS != 0 {
+		from = time.Unix(0, r.p.WaitFromNS)
+	}
+	return time.Since(from) >= toolWaitCap
+}
+
+// waitFrom is when a wait for err began: now, or when the engine began
+// holding the run's job back.
+func waitFrom(err error) time.Time {
+	if h, ok := errors.AsType[*engineHeldErr](err); ok && !h.since.IsZero() {
+		return h.since
+	}
+	return time.Now()
 }
 
 // waitReasonOf names what a run waits on, for a client to word.
@@ -1378,6 +1393,8 @@ func waitReasonOf(err error) string {
 	switch {
 	case errors.As(err, &putBack):
 		return "put-back-blocked"
+	case errors.Is(err, errLibraryAway):
+		return "library-unavailable"
 	case engineAwayErr(err):
 		return "engine-unavailable"
 	case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
@@ -1413,11 +1430,20 @@ func (r *toolRun) mark(ctx context.Context, step string) error {
 		r.p.Discarded = false
 	}
 	if step == "" {
-		r.p.TrashFromNS, r.p.Names, r.p.ResultPID, r.p.Failure = 0, nil, "", ""
+		r.p.TrashFromNS, r.p.Names, r.p.ResultPID, r.p.Failure, r.p.DamagedSeconds = 0, nil, "", "", 0
 		r.p.TrashedFrom, r.p.Placed, r.p.Forward = nil, nil, false
 		r.p.PieceNames, r.p.PieceDests, r.p.PieceEssences, r.p.PiecePIDs = nil, nil, nil, nil
 	}
 	return r.save(ctx)
+}
+
+// summarizeDamage puts in the finished task's summary the seconds of the
+// sources' audio that were damaged or missing, when there were any: lost
+// stretches play as silence, and a cut-short end is left out.
+func (r *toolRun) summarizeDamage() {
+	if r.p.DamagedSeconds > 0 {
+		r.t.Summary = marshalJSON(map[string]int{"damagedSeconds": r.p.DamagedSeconds})
+	}
 }
 
 // save records the run's params as they stand.

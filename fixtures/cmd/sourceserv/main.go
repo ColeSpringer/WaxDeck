@@ -144,7 +144,7 @@ func generatePrivate(dir string) error {
 		return err
 	}
 	raw, err := json.MarshalIndent(manifest{
-		ID: "PLstubprivate", Title: "Stub Private", Refuse: "playlist-unavailable",
+		ID: "PLstubprivate", Title: "Stub Private", Refuse: "playlist-private",
 		Entries: []entry{{ID: "vid-private", Title: "Stub Hidden"}},
 	}, "", "  ")
 	if err != nil {

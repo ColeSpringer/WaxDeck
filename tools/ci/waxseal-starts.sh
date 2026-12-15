@@ -1,22 +1,19 @@
 #!/usr/bin/env bash
 # Judges WaxSeal in a compose stack that is already up. YouTube does not
 # serve every runner's address: a daemon it refuses at start serves anyway
-# and turns healthy (WaxSeal 1.6.0 and later), and an older one exits.
-# That refusal is a warning; everything else about the daemon not coming
-# up fails:
+# and turns healthy. That refusal is a warning; everything else about the
+# daemon not coming up fails:
 #
-#   - no "startup checks failed" in its log: it never got past its flags,
-#     its port or its browser's launch
-#   - a startup failure that is not the refusal, or one that could not
-#     reach YouTube while this runner can (for a daemon that serves
-#     anyway, its first background retry decides: a hiccup at boot that
-#     the retry clears is no failure)
-#   - a browser that cannot render a page with no network at all under
-#     the service's own limits (`doctor --stop-after-load`)
+#   - neither healthy nor "startup checks failed" in its log: it never got
+#     past its flags, its port or its browser's launch
+#   - "startup checks failed": its browser failed twice running, or the
+#     session it attested could not mint
+#   - a refused warm-up that could not reach YouTube while this runner can
+#     (its first background retry decides: a hiccup at boot that the retry
+#     clears is no failure)
 #
-# The daemon restarts itself, so two failures are waited for: one slow
-# page load is not a refusal. A refused daemon is stopped, or it would
-# relaunch and ask again every half minute.
+# The daemon restarts itself after a failed start, so two failures are
+# waited for.
 #
 #   waxseal-starts.sh <compose-file>
 set -euo pipefail
@@ -69,8 +66,8 @@ while (( SECONDS < deadline )); do
     cause=${verdict##*err=}
     case $cause in
       *'net::ERR_'*)
-        # Host networking, as below: what the daemon cannot reach, the
-        # runner cannot.
+        # The daemon runs on the host's network: what it cannot reach,
+        # this runner cannot either, unless the fault is the daemon's.
         if curl -sS -o /dev/null --max-time 15 https://www.youtube.com/; then
           echo "::error::WaxSeal cannot reach YouTube and this runner can: $cause"
           exit 1
@@ -90,24 +87,5 @@ if (( ${#failed[@]} == 0 )); then
 fi
 
 printf '%s\n' "${failed[@]}"
-for line in "${failed[@]}"; do
-  cause=${line##*err=}
-  case $cause in
-    *'ytcfg visitor_data not available'*) ;;
-    *'navigate landing page'*'net::ERR_'*)
-      # Host networking: what the daemon cannot reach, the runner cannot.
-      if curl -sS -o /dev/null --max-time 15 https://www.youtube.com/; then
-        echo "::error::WaxSeal cannot reach YouTube and this runner can: $cause"
-        exit 1
-      fi
-      ;;
-    *)
-      echo "::error::WaxSeal's startup checks failed, and not on a refusal by YouTube: $cause"
-      exit 1
-      ;;
-  esac
-done
-
-compose stop waxseal
-compose run --rm --no-deps -T waxseal doctor --stop-after-load
-echo "::warning::WaxSeal's browser runs, but YouTube did not serve it on this runner: $cause"
+echo "::error::WaxSeal's startup checks failed: ${failed[-1]##*err=}"
+exit 1

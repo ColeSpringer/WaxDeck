@@ -230,7 +230,12 @@ that collides with a concurrent change backs off whole and retries at
 the next interval. The mirror modes also refuse a listing they cannot
 trust - one cut short by the enumeration cap, or a clean empty answer
 from a source that has synced before - rather than removing what a
-partial page merely failed to show. **Stop syncing** removes the
+partial page merely failed to show. The cap is a thousand entries, and
+saving a link whose source states more says so at once: a mirror of it
+may fail (the stated count includes videos the listing hides), and
+append adds from the first thousand alone. A mirror's preview of a list
+past the cap says so too.
+**Stop syncing** removes the
 binding and touches nothing else; the playlist keeps everything it
 holds, and the source's thumbnail hands the cover back to the mosaic.
 
@@ -579,13 +584,16 @@ asked to start part way in is refused rather than played from its start
 under a clock that says otherwise; from its start it plays as ever.
 
 A book in parts is one song to these clients, so its stream is the whole
-book whatever is asked: one MP3 encode from the part the offset falls in,
-cut there (at the whole second of the book), through the book's last
-part, at the book's own bitrate (held to 32 to 320 kbps, and lowered by a
-cap or the account's transcode ceiling), and counted as one transcode.
-MP3 is the one output whose parts join end to end, so a `format` does not
-change it, and `format=raw` gets the same stream, offset included, at the
-book's own bitrate. A server without the streaming engine joins a book
-whose parts are all MP3 at one sample rate and one channel count the same
-way, frame by frame with nothing encoded, from its start; any other book
-in parts streams its first part as its file there.
+book whatever is asked: one MP3 encode over every part, gapless at every
+seam, from the offset on the book's own clock, at the book's own bitrate
+(held to 32 to 320 kbps, and lowered by a cap or the account's transcode
+ceiling), levelled by the parts' stored loudness where it was measured,
+and counted as one transcode. It is MP3 because every Subsonic client
+decodes it, so a `format` does not change it, and `format=raw` gets the
+same stream, offset included, at the book's own bitrate. The first play
+of a long book can answer busy while the engine measures its parts; the
+engine keeps each part's length as it measures, so the client's retry
+plays it. Without the streaming engine, or for a book in a library the
+engine does not map, a book whose parts are all MP3 at one sample rate
+and one channel count is joined frame by frame with nothing encoded, from
+its start; any other book in parts streams its first part as its file.

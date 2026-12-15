@@ -248,20 +248,56 @@ func (b *Bridge) CreateSplitJob(ctx context.Context, src string, cuts []int64, c
 	return job.ID, nil
 }
 
-// JobStatus reads one job's state, progress percent, output count, and
-// terminal error message (empty unless failed or canceled).
-func (b *Bridge) JobStatus(ctx context.Context, jobID string) (state string, progress float64, outputs int, errMsg string, err error) {
+// JobState is one job as a tool's run polls it.
+type JobState struct {
+	State    string
+	Progress float64
+	Outputs  int
+	// Err is the terminal error, empty unless failed or canceled.
+	Err string
+	// Wait says why a queued job waits to run again; nil once it runs.
+	Wait *JobWait
+	// DamagedSeconds is how much of the sources' audio was damaged or
+	// missing, summed over the outputs: lost stretches they hold as
+	// silence, and what a cut-short source lacked at its end, left out.
+	DamagedSeconds float64
+}
+
+// JobWait is the engine's code for what a job waits on, and when it
+// runs again.
+type JobWait struct {
+	Code  string
+	Until time.Time
+}
+
+// RootAway reports a wait on a root folder the engine cannot open for
+// now, an unmounted drive or share.
+func (w *JobWait) RootAway() bool {
+	return w.Code == string(waxerr.CodeRootUnavailable)
+}
+
+// JobStatus reads one job as a tool's run polls it.
+func (b *Bridge) JobStatus(ctx context.Context, jobID string) (JobState, error) {
 	job, err := b.client.Job(ctx, jobID)
 	if err != nil {
-		return "", 0, 0, "", fmt.Errorf("flow: reading job %s: %w", jobID, err)
+		return JobState{}, fmt.Errorf("flow: reading job %s: %w", jobID, err)
 	}
+	st := JobState{State: job.State, Outputs: len(job.Outputs)}
 	if job.Progress != nil {
-		progress = job.Progress.Percent
+		st.Progress = job.Progress.Percent
 	}
 	if job.Error != nil {
-		errMsg = job.Error.Code + ": " + job.Error.Message
+		st.Err = job.Error.Code + ": " + job.Error.Message
 	}
-	return job.State, progress, len(job.Outputs), errMsg, nil
+	if job.Waiting != nil {
+		st.Wait = &JobWait{Code: job.Waiting.Code, Until: job.Waiting.Until}
+	}
+	for _, o := range job.Outputs {
+		if o.Rate > 0 {
+			st.DamagedSeconds += float64(o.LostSamples+o.TruncatedSamples) / float64(o.Rate)
+		}
+	}
+	return st, nil
 }
 
 // DeleteJob stops a job that is still running and drops it with its

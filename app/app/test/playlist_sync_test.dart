@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/playlists/playlist_screen.dart';
 import 'package:waxdeck/src/playlists/playlist_sync_controller.dart';
 import 'package:waxdeck/src/playlists/playlist_sync_sheet.dart';
@@ -199,6 +200,51 @@ void main() {
       find.bySemanticsIdentifier(SemanticsIds.playlistSyncNow),
       findsOneWidget,
     );
+  });
+
+  testWidgets('a bind past the sync cap warns in the sheet, below it not', (
+    tester,
+  ) async {
+    for (final (count, mode, warned) in [
+      (3000, 'mirror', true),
+      (3000, 'append', true),
+      (1000, 'mirror', false),
+    ]) {
+      final repo = FakeRepository(
+        sessionState: const SessionState(authenticated: true, user: _admin),
+      )..statedVideoCount = count;
+      final pl = await _manualPlaylist(repo);
+      await _pump(tester, pl.pid, _container(repo));
+      await _openSheet(tester);
+      await tester.enterText(
+        find.bySemanticsIdentifier(SemanticsIds.playlistSyncUrl),
+        'https://tube.example/playlist?list=PLlong',
+      );
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.playlistSyncMode),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.playlistSyncModeOption(mode)),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.playlistSyncSave),
+      );
+      await tester.pumpAndSettle();
+
+      final warning = AppLocalizationsEn().playlistSyncPastCap(
+        mode,
+        count,
+        1000,
+      );
+      expect(
+        find.text(warning),
+        warned ? findsOneWidget : findsNothing,
+        reason: '$count videos, $mode',
+      );
+      expect(shellMessageText(raisedMessage(tester)), 'Sync settings saved');
+    }
   });
 
   testWidgets('mirror-trash is offered only with the delete right', (

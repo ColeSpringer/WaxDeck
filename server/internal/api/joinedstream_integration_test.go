@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -21,6 +22,7 @@ import (
 	"github.com/colespringer/waxflow"
 	"github.com/colespringer/waxflow/codec/mp3"
 	"github.com/colespringer/waxflow/container"
+	"github.com/colespringer/waxflow/format"
 	"github.com/colespringer/waxlabel"
 
 	"github.com/colespringer/waxdeck/fixtures"
@@ -76,6 +78,94 @@ func encodeMP3(w http.ResponseWriter, r *http.Request, path string) {
 		}, waxflow.WithTags([]container.Tag{{Key: "TITLE", Value: filepath.Base(path)}}))
 }
 
+// streamTimeline answers the fake sidecar's /stream?tl= as the engine
+// does: what it refuses beside tl first, then the minted members as one
+// stream, a real MP3 encode when engineMP3 is set. The members it played
+// are logged with the request, under member.
+func (h *harness) streamTimeline(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	for _, k := range []string{"src", "from", "to", "id", "track"} {
+		if q.Has(k) {
+			http.Error(w, `{"code":"invalid-request","error":"`+k+` beside tl"}`, http.StatusBadRequest)
+			return
+		}
+	}
+	if g := q.Get("gain"); g == "" || g == "track" || g == "album" {
+		// The daemon's default gain is a tag mode, which a timeline refuses.
+		http.Error(w, `{"code":"invalid-request","error":"tag gain on timeline"}`, http.StatusBadRequest)
+		return
+	}
+	mints := h.mints.all()
+	if len(mints) == 0 {
+		http.Error(w, `{"code":"not-found","error":"no such timeline"}`, http.StatusNotFound)
+		return
+	}
+	srcs := mints[len(mints)-1].q["src"]
+	logged := r.URL.Query()
+	logged["member"] = srcs
+	h.flowLog.add(r.Method, logged)
+	var paths []string
+	for _, src := range srcs {
+		paths = append(paths, filepath.Join(h.library, filepath.FromSlash(strings.TrimPrefix(src, "lib/"))))
+	}
+	w.Header().Set("Content-Type", "audio/mpeg")
+	if r.Method == http.MethodHead {
+		return
+	}
+	if !h.engineMP3.Load() {
+		io.WriteString(w, "mp3")
+		return
+	}
+	encodeTimelineMP3(w, r, paths)
+}
+
+// encodeTimelineMP3 encodes the members end to end as one MP3, as the
+// engine's timeline stream does: gapless at every seam, from t on the
+// timeline's clock, at the asked rate and shape.
+func encodeTimelineMP3(w http.ResponseWriter, r *http.Request, paths []string) {
+	q := r.URL.Query()
+	eng := waxflow.New()
+	members := make([]waxflow.ConcatSource, len(paths))
+	for i, path := range paths {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+		hint := strings.TrimPrefix(filepath.Ext(path), ".")
+		open := func() (format.Media, error) { return eng.OpenStream(container.BytesSource(data), hint) }
+		med, err := open()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+			return
+		}
+		track, err := waxflow.MeasureLength(r.Context(), med)
+		med.Close()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+			return
+		}
+		members[i] = waxflow.ConcatSource{Track: track, Open: open}
+	}
+	med, err := waxflow.Concat(members, waxflow.ConcatOptions{})
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+		return
+	}
+	if secs, _ := strconv.ParseFloat(q.Get("t"), 64); secs > 0 {
+		from := int64(math.Round(secs * float64(med.Info().Default().Fmt.Rate)))
+		if med, err = waxflow.Slice(med, from, waxflow.ToEnd); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+	defer med.Close()
+	atoi := func(k string) int { n, _ := strconv.Atoi(q.Get(k)); return n }
+	eng.TranscodeMedia(r.Context(), med, w, waxflow.TranscodeOptions{
+		Format: "mp3", Bitrate: atoi("bitrate") * 1000, Rate: atoi("rate"), Channels: atoi("ch"),
+	})
+}
+
 // mp3Seconds is how long the engine's own decoder reads an MP3 stream to be.
 func mp3Seconds(t *testing.T, b []byte) float64 {
 	t.Helper()
@@ -110,15 +200,19 @@ func subsonicBook(t *testing.T, h *harness) (string, []string) {
 	return books[0].Pid, files
 }
 
-// partsAsked is what the fake engine was asked to encode to mp3: each
-// part's file name, and its cut after an @, in order.
-func partsAsked(h *harness) []string {
+// booksAsked is what the fake engine was asked to stream as a timeline,
+// in order: its members' file names, and its start after an @.
+func booksAsked(h *harness) []string {
 	var out []string
 	for _, r := range h.flowLog.all() {
-		if r.q.Get("format") != "mp3" || r.method != http.MethodGet {
+		if !r.q.Has("tl") || r.method != http.MethodGet {
 			continue
 		}
-		name := path.Base(r.q.Get("src"))
+		var names []string
+		for _, m := range r.q["member"] {
+			names = append(names, path.Base(m))
+		}
+		name := strings.Join(names, " + ")
 		if cut := r.q.Get("t"); cut != "" {
 			name += "@" + cut
 		}
@@ -127,19 +221,23 @@ func partsAsked(h *harness) []string {
 	return out
 }
 
+// wholeFixtureBook is the fixture book's timeline as booksAsked names it.
+const wholeFixtureBook = "01 - Part One.m4b + 02 - Part Two.m4b + 03 - Part Three.m4b"
+
 // A book in parts is one song to a Subsonic client, so its stream is the
-// whole book: every part asked of the engine in reading order, arriving as
-// one stream a player reads to the book's full length.
+// whole book: every part minted in reading order as one timeline, one
+// encode of it arriving as one stream a player reads to the book's full
+// length, with no seam's priming or padding in it.
 func TestSubsonicStreamOfABookInPartsPlaysTheWholeBook(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	h.engineMP3.Store(true)
 	secret := newSubsonicSecret(t, h)
-	book, parts := subsonicBook(t, h)
+	book, _ := subsonicBook(t, h)
 
 	loc := streamRedirect(t, h, "/rest/stream.view?apiKey="+secret+"&id="+book)
-	if q := redirectQuery(t, loc); q.Get("f") != parts[0] || q.Get("join") != "1" || q.Get("fmt") != "mp3" || q.Has("t") {
-		t.Fatalf("redirect = %s, want the whole book from part one as one mp3 stream", loc)
+	if q := redirectQuery(t, loc); q.Has("f") || q.Get("join") != "1" || q.Get("fmt") != "mp3" || q.Has("t") {
+		t.Fatalf("redirect = %s, want the whole book as one mp3 stream", loc)
 	}
 	resp, err := http.Get(h.ts.URL + loc)
 	if err != nil {
@@ -151,44 +249,43 @@ func TestSubsonicStreamOfABookInPartsPlaysTheWholeBook(t *testing.T) {
 		t.Fatalf("the joined stream = %d %q, length %d (%v); want a 200 audio/mpeg of no stated length",
 			resp.StatusCode, resp.Header.Get("Content-Type"), resp.ContentLength, err)
 	}
-	want := []string{"01 - Part One.m4b", "02 - Part Two.m4b", "03 - Part Three.m4b"}
-	if got := partsAsked(h); !slices.Equal(got, want) {
-		t.Fatalf("the engine encoded %v, want %v", got, want)
+	if got := booksAsked(h); !slices.Equal(got, []string{wholeFixtureBook}) {
+		t.Fatalf("the engine streamed %v, want the whole book once", got)
 	}
-	if secs := mp3Seconds(t, body); secs < 15 || secs > 15.3 {
+	if secs := mp3Seconds(t, body); math.Abs(secs-15) > 0.05 {
 		t.Fatalf("the stream plays %.3f s, want the book's 15", secs)
 	}
 }
 
 // format=raw asks for the file as it is, which a book in parts does not
 // have: it still gets the book, joined, from the offset when one is sent.
-// A format is a preference the one joinable output overrides, and a cap
+// A format is a preference the one joined output overrides, and a cap
 // lowers the rate as anywhere.
 func TestSubsonicRawOnABookInPartsStillPlaysTheBook(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	secret := newSubsonicSecret(t, h)
-	book, parts := subsonicBook(t, h)
+	book, _ := subsonicBook(t, h)
 	stream := "/rest/stream.view?apiKey=" + secret + "&id=" + book
 
 	for _, c := range []struct {
-		hint, part, cut, br string
+		hint, cut, br string
 	}{
-		{hint: "&format=raw", part: parts[0]},
-		{hint: "&format=raw&timeOffset=6.5", part: parts[1], cut: "2"},
-		{hint: "&format=opus&maxBitRate=48", part: parts[0], br: "48"},
+		{hint: "&format=raw"},
+		{hint: "&format=raw&timeOffset=6.5", cut: "6.5"},
+		{hint: "&format=opus&maxBitRate=48", br: "48"},
 	} {
 		q := redirectQuery(t, streamRedirect(t, h, stream+c.hint))
-		if q.Get("join") != "1" || q.Get("fmt") != "mp3" || q.Get("f") != c.part || q.Get("t") != c.cut ||
+		if q.Get("join") != "1" || q.Get("fmt") != "mp3" || q.Has("f") || q.Get("t") != c.cut ||
 			(c.br != "" && q.Get("br") != c.br) {
-			t.Errorf("%s: redirect carries %v, want part %s joined as mp3, cut %q, br %q", c.hint, q, c.part, c.cut, c.br)
+			t.Errorf("%s: redirect carries %v, want the book joined as mp3, from %q, br %q", c.hint, q, c.cut, c.br)
 		}
 	}
 }
 
 // One transcode slot covers the whole book: with the server allowed one,
-// a joined stream is refused while someone else holds it, and plays every
-// part once it is free.
+// a joined stream is refused while someone else holds it, and plays the
+// book once it is free.
 func TestSubsonicBookInPartsTakesOneTranscodeSlot(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
@@ -206,12 +303,12 @@ func TestSubsonicBookInPartsTakesOneTranscodeSlot(t *testing.T) {
 	if code := fetchStatus(t, h, loc); code != http.StatusTooManyRequests {
 		t.Fatalf("the book while the server is full = %d, want 429", code)
 	}
-	if got := partsAsked(h); len(got) != 0 {
+	if got := booksAsked(h); len(got) != 0 {
 		t.Fatalf("a refused stream asked the engine for %v", got)
 	}
 	release()
-	if code := fetchStatus(t, h, loc); code != 200 || len(partsAsked(h)) != 3 {
-		t.Fatalf("the book once the slot is free = %d over %v, want 200 over its three parts", code, partsAsked(h))
+	if code := fetchStatus(t, h, loc); code != 200 || !slices.Equal(booksAsked(h), []string{wholeFixtureBook}) {
+		t.Fatalf("the book once the slot is free = %d over %v, want 200 over one stream of it", code, booksAsked(h))
 	}
 }
 
@@ -272,39 +369,16 @@ func TestStreamPartsLayOutABookInParts(t *testing.T) {
 	}
 }
 
-// A timeOffset lands on the book's own timeline: floored there to the
-// whole second, where repeats share an encode, and cut inside its part to
-// the millisecond. A part start is any millisecond on the book, so a cut
-// floored inside the part would start up to a second early.
-func TestSubsonicBookOffsetLandsOnTheBooksSecond(t *testing.T) {
+// A timeOffset is on the book's own clock, to the millisecond: the stream
+// starts there, wherever the parts meet.
+func TestSubsonicBookOffsetIsOnTheBooksClockToTheMillisecond(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	secret := newSubsonicSecret(t, h)
-	dir := filepath.Join(h.library, "Ada Author", "The Uneven Book")
-	for i, d := range []time.Duration{4370 * time.Millisecond, 5 * time.Second, 6 * time.Second} {
-		if _, err := fixtures.GenerateM4B(dir, fixtures.Spec{
-			Name: fmt.Sprintf("%02d - Part", i+1), Duration: d,
-			Tags: map[string]string{
-				"TITLE": fmt.Sprintf("Part %d", i+1), "ALBUM": "The Uneven Book", "ARTIST": "Ada Author",
-				"ALBUMARTIST": "Ada Author", "TRACKNUMBER": fmt.Sprint(i + 1),
-			},
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	h.rescanAndWait(t)
-	books := h.items(t, "?mediaType=audiobook").Items
-	if len(books) != 1 {
-		t.Fatalf("audiobooks = %d, want the uneven book", len(books))
-	}
-	parts, err := h.svc.Playback.BookParts(context.Background(), books[0].Pid)
-	if err != nil || len(parts) != 3 || parts[1].StartMS%1000 == 0 {
-		t.Fatalf("parts %+v (%v), want three with part two starting off a whole second", parts, err)
-	}
-	q := redirectQuery(t, streamRedirect(t, h, "/rest/stream.view?apiKey="+secret+"&id="+books[0].Pid+"&timeOffset=7.5"))
-	want := strconv.FormatFloat(float64(7000-parts[1].StartMS)/1000, 'f', -1, 64)
-	if q.Get("f") != parts[1].FilePID || q.Get("t") != want {
-		t.Fatalf("redirect carries part %s cut at %q, want part two cut at %s (book second 7)", q.Get("f"), q.Get("t"), want)
+	book, _ := subsonicBook(t, h)
+	q := redirectQuery(t, streamRedirect(t, h, "/rest/stream.view?apiKey="+secret+"&id="+book+"&timeOffset=7.25"))
+	if q.Has("f") || q.Get("t") != "7.25" {
+		t.Fatalf("redirect carries part %q from %q, want the book from 7.25", q.Get("f"), q.Get("t"))
 	}
 }
 
@@ -509,23 +583,32 @@ func TestTheEditorReadsChaptersOnTheTimelineItWritesThem(t *testing.T) {
 // answers the book's pid.
 func directBook(t *testing.T, h *harness, title string, make func(dir string) error) string {
 	t.Helper()
-	dir := t.TempDir()
+	pid, _, _ := directBookLibrary(t, h, title, make)
+	return pid
+}
+
+// directBookLibrary is directBook answering the library's name and root
+// too. The harness teaches the streaming bridge no library made at
+// runtime, so the engine maps neither until a test says so.
+func directBookLibrary(t *testing.T, h *harness, title string, make func(dir string) error) (pid, name, dir string) {
+	t.Helper()
+	dir = t.TempDir()
 	if err := make(dir); err != nil {
 		t.Fatal(err)
 	}
-	decodeStatus[Library](t, h.postJSON(t, "/api/v1/libraries", map[string]any{
+	lib := decodeStatus[Library](t, h.postJSON(t, "/api/v1/libraries", map[string]any{
 		"name": title, "path": dir, "media": "audiobook",
 	}), 201, "an audiobook library")
 	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 		for _, it := range h.items(t, "?mediaType=audiobook&limit=500").Items {
 			if it.Title == title {
 				waitForScans(t, h)
-				return it.Pid
+				return it.Pid, lib.Name, dir
 			}
 		}
 	}
 	t.Fatalf("no book titled %q", title)
-	return ""
+	return "", "", ""
 }
 
 // Without the engine nothing is encoded, but a book whose parts are all
@@ -848,10 +931,11 @@ func TestEngineLessJoinTokensOpenNothingWhileTheEngineRuns(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	h.engineMP3.Store(true)
-	book := directBook(t, h, "The Loose Chapters", func(dir string) error {
+	book, name, root := directBookLibrary(t, h, "The Loose Chapters", func(dir string) error {
 		_, err := fixtures.GenerateLooseMP3Book(dir)
 		return err
 	})
+	h.bridge.AddRoot(name, root)
 	token, _ := h.media.MintFor(auth.MediaClaims{
 		User: adminUserID(t, h), Purpose: auth.PurposeStream, PID: book, Shape: service.JoinShape,
 	}, 0)
@@ -865,7 +949,35 @@ func TestEngineLessJoinTokensOpenNothingWhileTheEngineRuns(t *testing.T) {
 			t.Errorf("%s = %d, want 401", name, code)
 		}
 	}
-	if got := partsAsked(h); len(got) != 0 {
+	if got := h.flowLog.all(); len(got) != 0 {
+		t.Fatalf("the engine was asked for %v", got)
+	}
+}
+
+// A book in a library the engine does not map (one it refused for its
+// name) plays as it does while the engine is away: its MP3 parts joined
+// as they are, the whole book, the engine asked for nothing.
+func TestSubsonicMP3BookUnderNoEngineRootJoinsWithoutTheEngine(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.engineMP3.Store(true)
+	secret := newSubsonicSecret(t, h)
+	book := directBook(t, h, "The Loose Chapters", func(dir string) error {
+		_, err := fixtures.GenerateLooseMP3Book(dir) // parts of 3 and 4 s
+		return err
+	})
+	loc := streamRedirect(t, h, "/rest/stream.view?apiKey="+secret+"&id="+book)
+	if !strings.HasPrefix(loc, "/media/download?") || redirectQuery(t, loc).Get(service.JoinKey) != "1" {
+		t.Fatalf("redirect = %s, want the book's parts joined as they are", loc)
+	}
+	body, broke := joinedFetch(t, h, loc)
+	if broke {
+		t.Fatalf("the joined book broke off")
+	}
+	if secs := mp3Seconds(t, body); secs < 7 || secs > 7.2 {
+		t.Fatalf("the joined book plays %.3f s, want its 7", secs)
+	}
+	if got := h.flowLog.all(); len(got) != 0 {
 		t.Fatalf("the engine was asked for %v", got)
 	}
 }

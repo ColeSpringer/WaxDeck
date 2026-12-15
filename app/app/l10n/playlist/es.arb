@@ -328,6 +328,7 @@
   "playlistSyncModeMirrorTrash": "Espejo y papelera",
   "playlistSyncModeMirrorTrashHelp": "Sigue a la fuente; los archivos retirados van a la papelera recuperable.",
   "playlistSyncNow": "Sincronizar ahora",
+  "playlistSyncPastCap": "{mode, select, append{YouTube muestra unos {count} vídeos; la sincronización solo añade los primeros {cap}.} other{YouTube muestra unos {count} vídeos, más de los {cap} que puede seguir un espejo: sus sincronizaciones pueden fallar hasta que la lista sea más corta o el modo sea Añadir.}}",
   "playlistSyncPayloadHint": "Pega aquí la exportación",
   "playlistSyncPayloadLabel": "Exportación",
   "playlistSyncPreviewAdd": "{count, plural, =1{1 pista se uniría a la lista} other{{count} pistas se unirían a la lista}}",

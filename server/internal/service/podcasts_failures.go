@@ -11,12 +11,12 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 
 	waxtap "github.com/colespringer/waxtap/v3"
 
+	"github.com/colespringer/waxbin/source"
 	"github.com/colespringer/waxbin/waxerr"
 )
 
@@ -59,7 +59,6 @@ func feedCause(err error) string {
 	if err == nil {
 		return ""
 	}
-	msg := err.Error()
 	var (
 		status      *hostStatusError
 		netErr      net.Error
@@ -72,18 +71,22 @@ func feedCause(err error) string {
 		badCert     x509.CertificateInvalidError
 		badRecord   tls.RecordHeaderError
 	)
+	if se, ok := errors.AsType[*source.StatusError](err); ok && se.LoginOrigin != "" {
+		return "login withheld (other origin)"
+	}
+	if code := feedStatus(err); code != 0 {
+		return "status " + strconv.Itoa(code)
+	}
 	if errors.As(err, &status) {
 		return "status " + strconv.Itoa(status.status)
 	}
-	if m := httpStatusFragment.FindStringSubmatch(msg); m != nil {
-		return "status " + m[1]
-	}
+	reason := waxerr.ReasonOf(err)
 	switch {
-	case errors.Is(err, errPrivateAddress), strings.Contains(msg, "non-public address"):
+	case errors.Is(err, errPrivateAddress), reason == source.ReasonBlockedAddress:
 		return "non-public address"
-	case errors.Is(err, errTranscriptTooLarge), byteLimitFragment.MatchString(msg):
+	case errors.Is(err, errTranscriptTooLarge), reason == source.ReasonTooLarge:
 		return "size limit"
-	case redirectFragment.MatchString(msg):
+	case errors.Is(err, errTooManyRedirects), reason == source.ReasonRedirect:
 		return "redirects"
 	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &netErr) && netErr.Timeout():
 		return "timeout"
@@ -194,15 +197,6 @@ func feedReasonPermanent(reason string) bool {
 	return reason != reasonHostError && reason != reasonUnreachable
 }
 
-// WaxBin's feed client words these failures without a type to test (its
-// netsafe package is internal), so they are read off its messages, which
-// feedfailure_test.go pins against the real client.
-var (
-	httpStatusFragment = regexp.MustCompile(`returned HTTP (\d{3})`)
-	byteLimitFragment  = regexp.MustCompile(`exceeds \d+-byte limit`)
-	redirectFragment   = regexp.MustCompile(`stopped after \d+ redirects|too many redirects`)
-)
-
 // feedFailureReason says why a feed-side fetch failed, and in what words,
 // for an error feedAtFault holds to be the feed's.
 func feedFailureReason(err error) (reason, sentence string) {
@@ -211,19 +205,19 @@ func feedFailureReason(err error) (reason, sentence string) {
 }
 
 func feedReason(err error) string {
-	msg := err.Error()
+	if reason, ok := sourceReason(err); ok {
+		return reason
+	}
 	var status *hostStatusError
 	switch {
-	case errors.Is(err, errPrivateAddress), strings.Contains(msg, "non-public address"):
+	case errors.Is(err, errPrivateAddress):
 		return reasonBlockedAddress
-	case errors.Is(err, errTranscriptTooLarge), byteLimitFragment.MatchString(msg):
+	case errors.Is(err, errTranscriptTooLarge):
 		return reasonTooLarge
+	case errors.Is(err, errTooManyRedirects):
+		return reasonHostError
 	case errors.As(err, &status):
 		return statusReason(status.status)
-	}
-	if m := httpStatusFragment.FindStringSubmatch(msg); m != nil {
-		code, _ := strconv.Atoi(m[1])
-		return statusReason(code)
 	}
 	if reason, ok := tapReason(err); ok {
 		return reason
@@ -240,8 +234,6 @@ func feedReason(err error) string {
 	case waxerr.CodeOf(err) == waxerr.CodeInvalid, waxerr.CodeOf(err) == waxerr.CodeUnsupported,
 		errors.As(err, &syntax), errors.As(err, &mistype):
 		return reasonNotAFeed
-	case redirectFragment.MatchString(msg):
-		return reasonHostError
 	case errors.As(err, &urlErr) && (urlErr.Op == "parse" || strings.Contains(urlErr.Err.Error(), "unsupported protocol scheme")):
 		// An address the client cannot even ask is wrong as written, and
 		// no try later can reach it.
@@ -250,6 +242,29 @@ func feedReason(err error) string {
 		return reasonUnreachable
 	}
 	return reasonHostError
+}
+
+// sourceReason reads the reason WaxBin's feed client types a failure with.
+func sourceReason(err error) (string, bool) {
+	reason := waxerr.ReasonOf(err)
+	if pe, ok := errors.AsType[*source.ProviderError](err); ok && reason == "" {
+		reason = pe.Reason
+	}
+	switch reason {
+	case source.ReasonBlockedAddress:
+		return reasonBlockedAddress, true
+	case source.ReasonTooLarge:
+		return reasonTooLarge, true
+	case source.ReasonHTTPStatus:
+		return statusReason(feedStatus(err)), true
+	case source.ReasonNotAFeed, source.ReasonMediaType:
+		return reasonNotAFeed, true
+	case source.ReasonRedirect:
+		return reasonHostError, true
+	case source.ReasonTransport:
+		return reasonUnreachable, true
+	}
+	return "", false
 }
 
 // tapReason reads a YouTube source's failure by the cause WaxTap names,

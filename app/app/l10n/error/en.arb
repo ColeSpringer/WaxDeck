@@ -193,6 +193,10 @@
   "@errorJobRunsToEnd": {
     "description": "Error sentence for a cancel refused with `conflict` and the params' reason job-runs-to-end: a library job that always finishes once started (a kind change, a library removal, an organize run, or the rescan that applies a library's new media type)."
   },
+  "errorListTooLong": "That playlist lists more videos than a mirror can follow. Use Append, or a shorter playlist.",
+  "@errorListTooLong": {
+    "description": "Error sentence for `invalid-request` when the params' reason is list-too-long: a mirror sync, or its preview, of a source playlist longer than one sync reads. Append is the sync mode's label in the sync sheet."
+  },
   "errorLocalChannelOffline": "WaxDeck lost its live connection to the server. It reconnects on its own; try again in a moment.",
   "@errorLocalChannelOffline": {
     "description": "Error sentence for the client's own `local-channel-offline` code: the event socket this device controls playback over is down. Nothing outside WaxDeck failed."
@@ -273,6 +277,14 @@
   "@errorSourcePlaylistEmpty": {
     "description": "Error sentence for the spec code `source-refused` when the params' reason is playlist-empty: the playlist exists and holds nothing to download."
   },
+  "errorSourcePlaylistNotFound": "That playlist does not exist, or it was deleted.",
+  "@errorSourcePlaylistNotFound": {
+    "description": "Error sentence for the spec code `source-refused` when the params' reason is playlist-not-found: the source reports no such playlist. Not proof of deletion, so it names both."
+  },
+  "errorSourcePlaylistPrivate": "That playlist is private. Make it public or unlisted, then try again.",
+  "@errorSourcePlaylistPrivate": {
+    "description": "Error sentence for the spec code `source-refused` when the params' reason is playlist-private: the playlist exists but only its owner can see it."
+  },
   "errorSourcePlaylistUnavailable": "That playlist is private or has been removed.",
   "@errorSourcePlaylistUnavailable": {
     "description": "Error sentence for the spec code `source-refused` when the params' reason is playlist-unavailable: the playlist is private or deleted, so nothing can be read from it."
@@ -288,10 +300,6 @@
   "errorSourceRegionBlocked": "That video is not available where this server is.",
   "@errorSourceRegionBlocked": {
     "description": "Error sentence for the spec code `source-refused` when the params' reason is region-blocked: the video is blocked in the server's region."
-  },
-  "errorSourceStalled": "The download stalled and was stopped. Try again.",
-  "@errorSourceStalled": {
-    "description": "Error sentence for the spec code `source-refused` when the params' reason is stalled: the download made no progress and was stopped."
   },
   "errorSourceTimedOut": "The source took too long to answer. Try again.",
   "@errorSourceTimedOut": {

@@ -80,15 +80,15 @@ var plainTextBreaks = map[string]bool{
 // feedPlainText is feed-given markup as the text a reader sees, for a
 // surface that carries text only: tags, comments and the content of
 // non-text elements dropped, entities decoded, every run of whitespace one
-// space, control and invisible format characters gone, cut as a feed
-// title is.
+// space, control and invisible format characters gone, cut to its first
+// plainTextMaxChars characters.
 func feedPlainText(s string) string {
 	z := html.NewTokenizer(strings.NewReader(s))
 	var b strings.Builder
 	n, gap, skip := 0, false, 0
-	// Read to one character past the cut, so the cut is clipFeedTitle's own.
+	// Read to one character past the cut, so the cut is firstChars' own.
 read:
-	for n <= feedTitleMaxChars {
+	for n <= plainTextMaxChars {
 		switch tt := z.Next(); tt {
 		case html.ErrorToken:
 			break read
@@ -98,7 +98,7 @@ read:
 			}
 			for _, r := range string(z.Text()) {
 				switch {
-				case n > feedTitleMaxChars:
+				case n > plainTextMaxChars:
 					break read
 				case unicode.IsSpace(r):
 					gap = true
@@ -128,5 +128,20 @@ read:
 			}
 		}
 	}
-	return strings.TrimRight(clipFeedTitle(b.String()), " ")
+	return strings.TrimRight(firstChars(b.String(), plainTextMaxChars), " ")
+}
+
+// plainTextMaxChars bounds feed-given text shown as plain text: a feed can
+// carry a description as long as the feed itself.
+const plainTextMaxChars = 1000
+
+// firstChars is s cut to its first n characters.
+func firstChars(s string, n int) string {
+	for i := range s {
+		if n == 0 {
+			return s[:i]
+		}
+		n--
+	}
+	return s
 }

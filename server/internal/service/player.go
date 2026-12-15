@@ -34,11 +34,10 @@ func (l *Playback) QueueEntries(ctx context.Context, userID string, pids []strin
 		if err != nil {
 			return nil, err
 		}
-		title, artist, _ := itemNames(it)
 		out = append(out, connect.QueueEntry{
 			PID:        pid,
-			Title:      title,
-			Artist:     artist,
+			Title:      it.Title,
+			Artist:     it.Artist,
 			DurationMS: it.DurationMS,
 		})
 	}

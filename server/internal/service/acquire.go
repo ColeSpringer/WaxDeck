@@ -103,13 +103,9 @@ func (l *Ingest) canAcquire() bool {
 const acquireProbeTimeout = 8 * time.Second
 
 // acquireItemTimeout bounds one item's fetch and transcode. Only a
-// backstop: the stall watch ends a download that stops moving, so this
+// backstop: the source bounds a transfer that goes silent itself, so this
 // leaves a long file over a slow link the time it needs.
 const acquireItemTimeout = time.Hour
-
-// acquireStallTimeout is how long a download may show no activity before
-// it is stopped, well inside WaxTap's own ten-minute chunk retry.
-const acquireStallTimeout = 3 * time.Minute
 
 // acquireMaxItems bounds one acquisition; a channel's full archive is
 // a subscription's job, not one task's.
@@ -184,6 +180,9 @@ func (l *Ingest) StartAcquisition(ctx context.Context, uc *UserCtx, rawURL strin
 	summary := map[string]any{"url": link}
 	if target.Shape != "" {
 		summary["source"] = target.Shape
+	}
+	if target.Count > 0 {
+		summary["videoCount"] = target.Count
 	}
 	t := newToolTask(uc, taskTypeAcquire, "", toolTaskParams{
 		URL:        link,
@@ -363,31 +362,32 @@ func (l *Ingest) acquireFailure(ctx context.Context, t *wdb.ToolTask, err error)
 }
 
 // fetchAcquireBatch stages each item with the per-item quota and room
-// checks, each fetch within its own bound and stopped when its download
-// stalls, reporting task progress up to progressCap percent and what it
-// is doing as it goes, and opens review entries for whatever arrived -
-// even when a fetch failed or the run was stopped. Each item staged is
-// recorded in the task's params as it stages, and skipped by a later run;
-// the entries opened are recorded too. skipItemErrors is the playlist-sync
+// checks, each fetch within its own bound, reporting task progress up to
+// progressCap percent and what it is doing as it goes, and opens review
+// entries for whatever arrived - even when a fetch failed or the run was
+// stopped. Each item staged is recorded in the task's params as it
+// stages, and skipped by a later run; the entries opened are recorded
+// too. skipItemErrors is the playlist-sync
 // posture: one entry's failed fetch is skipped and counted rather than
 // cutting the batch, so an undeliverable video never starves the entries
-// behind it; the systemic checks (context, quota, staging room) and a
-// stalled download, which is the link's trouble and not the video's,
-// still stop the batch either way. Returns the opened entry ids, how many files
-// staged, how many items were skipped over their own errors, the
-// batch-stopping fetch error, and the entry-opening error - separately,
-// because the two mean different things to the caller's retry policy.
+// behind it. The systemic checks (context, quota, staging room) and a
+// throttle still stop the batch, and so does a passing failure right
+// after another: two in a row read as the link's trouble. Returns the
+// opened entry ids, how many files staged, how many items were skipped
+// over their own errors, the batch-stopping fetch error, and the
+// entry-opening error - separately, because the two mean different things to the caller's retry policy.
 func (l *Ingest) fetchAcquireBatch(ctx context.Context, t *wdb.ToolTask, p toolTaskParams, provider source.Provider, items []acquireItem, listTitle string, uc *UserCtx, progressCap float64, skipItemErrors bool) (entryIDs []string, staged, skipped int, fetchErr, entriesErr error) {
 	var (
 		docs      []reviewTrackDoc
 		rowByPath = map[string]string{}
 		fetched   = map[string]bool{}
 		bound     = cmp.Or(l.acquireItemBound, acquireItemTimeout)
-		window    = cmp.Or(l.acquireStallWindow, acquireStallTimeout)
 		// A book listed as several items is one book, whichever of its
 		// parts a try stages.
 		listedBook = isBookMedia(p.MediaType) && len(items) > 1
 		listTotal  int
+		// The item tried before this one failed in passing.
+		lastPassing bool
 	)
 	if listedBook {
 		listTotal = len(items)
@@ -428,31 +428,26 @@ func (l *Ingest) fetchAcquireBatch(ctx context.Context, t *wdb.ToolTask, p toolT
 		l.Tools.noteActivity(ctx, t.ID, func(a *ToolTaskActivity) {
 			*a = ToolTaskActivity{Phase: activityDownloading, ItemsDone: i, ItemsTotal: len(items), ItemTitle: title, pctShare: progressCap}
 		})
-		stallCtx, stall := context.WithCancelCause(ctx)
-		itemCtx, cancel := context.WithTimeout(stallCtx, bound)
-		watch := &stallWatch{window: window, stop: func() { stall(errFetchStalled) }}
+		itemCtx, cancel := context.WithTimeout(ctx, bound)
 		doc, uploadID, err := l.fetchAcquireItem(itemCtx, provider, t, p, item, i, listTotal, func(ev syncsource.FetchEvent) {
-			watch.event(ev.Phase)
 			l.Tools.noteSourceActivity(ctx, t.ID, func(a *ToolTaskActivity) { a.fetchEvent(ev) })
 		})
-		watch.done()
-		stalled := errors.Is(context.Cause(stallCtx), errFetchStalled)
+		// Out of its own bound, the item is the video's trouble, not the
+		// link's: a sync skips it rather than retrying the same hour.
+		outOfBound := errors.Is(itemCtx.Err(), context.DeadlineExceeded)
 		cancel()
-		stall(nil)
 		if err != nil {
-			if stalled {
-				// The fetch's own error is the stop the watch caused.
-				l.log.Info("acquisition download stalled", "task", t.ID, "item", item.URL, "after", window, "err", err)
-				err = &sourceFault{errFetchStalled}
-			}
-			if skipItemErrors && ctx.Err() == nil && !stalled {
+			passing := !outOfBound && sourceTrouble(err)
+			if skipItemErrors && ctx.Err() == nil && !(passing && (lastPassing || sourceThrottled(err))) {
 				skipped++
+				lastPassing = passing
 				l.log.Warn("skipping undeliverable acquisition item", "item", item.URL, "err", err)
 				continue
 			}
 			fetchErr = err
 			break
 		}
+		lastPassing = false
 		docs = append(docs, doc)
 		rowByPath[doc.Path] = uploadID
 		if t.Type == taskTypeAcquire && len(items) == 1 {
@@ -757,8 +752,7 @@ func (l *Ingest) fetchAcquireItem(ctx context.Context, provider source.Provider,
 	freq := source.FetchRequest{URL: item.URL}
 	var res *source.FetchResult
 	if af, ok := provider.(acquireFetcher); ok {
-		// Downloading from the call, which a hang before the transfer's
-		// first report stalls too.
+		// Downloading from the call.
 		onEvent(syncsource.FetchEvent{Phase: activityDownloading})
 		res, err = af.FetchWith(ctx, freq, f, syncsource.FetchOptions{Format: p.Format, Music: p.MediaType == "music", OnEvent: onEvent})
 	} else {

@@ -1,6 +1,11 @@
 package service
 
 import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/colespringer/waxbin/model"
@@ -126,5 +131,47 @@ func TestPodpingIndexInvalidationSurvivesARebuild(t *testing.T) {
 	l.Podcasts.podping.mu.Unlock()
 	if cached == nil || built.IsZero() {
 		t.Fatal("an uncontested rebuild did not cache")
+	}
+}
+
+// A feed its host moves for good is stored at its new address by the
+// next sync, and a ping naming that address finds the show at once.
+func TestASyncThatMovesAFeedRebuildsThePodpingIndex(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	ctx, svc, uc, _ := openServiceAt(t, dir, func(cfg *Config) {
+		cfg.PodcastDir = filepath.Join(dir, "podcasts")
+		cfg.PodcastRootName = "podcasts"
+		cfg.AllowPrivateFeedHosts = true
+	})
+	var moved atomic.Bool
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/old.xml" && moved.Load() {
+			http.Redirect(w, r, "/new.xml", http.StatusMovedPermanently)
+			return
+		}
+		w.Header().Set("Content-Type", "application/rss+xml")
+		fmt.Fprint(w, `<?xml version="1.0"?><rss version="2.0"><channel><title>Moving</title>`+
+			`<item><title>One</title><guid>mv-1</guid></item></channel></rss>`)
+	}))
+	t.Cleanup(ts.Close)
+	sub, _, err := svc.Podcasts.Subscribe(ctx, uc, SubscribeRequest{URL: ts.URL + "/old.xml"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, show, _ := parseAPIPID(sub.Show.PID)
+	if index, err := svc.Podcasts.podpingFeeds(ctx); err != nil || index[normalizeFeedURL(ts.URL+"/old.xml")] != show {
+		t.Fatalf("index = %v (%v), want the show at its first address", index, err)
+	}
+	moved.Store(true)
+	if _, err := svc.Podcasts.syncShow(ctx, show, syncOwn); err != nil {
+		t.Fatal(err)
+	}
+	if pod, err := svc.lib.Podcasts().Get(ctx, show); err != nil || pod.FeedURL != ts.URL+"/new.xml" {
+		t.Fatalf("stored address = %+v (%v), want the moved one", pod, err)
+	}
+	index, err := svc.Podcasts.podpingFeeds(ctx)
+	if err != nil || index[normalizeFeedURL(ts.URL+"/new.xml")] != show {
+		t.Errorf("index = %v (%v), want the show at its moved address", index, err)
 	}
 }

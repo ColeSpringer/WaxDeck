@@ -37,6 +37,12 @@ import (
 // measurement before answering with a job instead, unless Config says.
 const timelineInlineWait = 15 * time.Second
 
+// joinedInlineWait is the same bound for a book joined as one stream,
+// whose fetch has no job to hand back: inside the minute a Subsonic
+// client waits, since one that plays through AVPlayer never retries a
+// busy answer.
+const joinedInlineWait = 45 * time.Second
+
 // TimelinePIDPrefix opens a gapless rendering's pid on the API and in its
 // media token; one item's rendering is named by its item instead.
 const TimelinePIDPrefix = "tl-"
@@ -647,7 +653,7 @@ func (b *Bridge) TimelineFor(ctx context.Context, user string, members []Timelin
 		totalMS += m.Src.DurationMS
 	}
 
-	tl, jobID, err := b.mintTimeline(ctx, req)
+	tl, jobID, err := b.mintTimeline(ctx, req, b.inlineWait)
 	if b.engineGone(ctx, err) {
 		return nil, ErrEngineDown
 	}
@@ -794,9 +800,11 @@ func (b *Bridge) stashRendering(ctx context.Context, user, key, signedMaster str
 	return id
 }
 
-// mintTimeline creates the timeline, absorbing short measurement jobs
-// inline. A nil timeline with a job id means the wait ran out.
-func (b *Bridge) mintTimeline(ctx context.Context, req client.TimelineRequest) (*client.TimelineResponse, string, error) {
+// mintTimeline creates the timeline, absorbing measurement jobs for up to
+// wait. A nil timeline with a job id means the wait ran out. Polls start
+// quick, since a first measurement often ends in a tenth of a second, and
+// back off to one a second.
+func (b *Bridge) mintTimeline(ctx context.Context, req client.TimelineRequest, wait time.Duration) (*client.TimelineResponse, string, error) {
 	tl, jobID, err := b.client.CreateTimeline(ctx, req)
 	if err != nil {
 		// The engine's own taxonomy decides which of the two answers
@@ -814,13 +822,15 @@ func (b *Bridge) mintTimeline(ctx context.Context, req client.TimelineRequest) (
 	if tl != nil {
 		return tl, "", nil
 	}
-	deadline := time.Now().Add(b.inlineWait)
+	deadline := time.Now().Add(wait)
+	poll := 100 * time.Millisecond
 	for time.Now().Before(deadline) {
 		select {
 		case <-ctx.Done():
 			return nil, "", ctx.Err()
-		case <-time.After(min(time.Second, b.inlineWait)):
+		case <-time.After(min(poll, wait)):
 		}
+		poll = min(2*poll, time.Second)
 		job, err := b.client.Job(ctx, jobID)
 		if err != nil {
 			return nil, "", fmt.Errorf("flow: polling timeline job: %w", err)

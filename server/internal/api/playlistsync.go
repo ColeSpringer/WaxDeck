@@ -100,6 +100,9 @@ func playlistSourceJSON(src service.PlaylistSourceDTO) PlaylistSource {
 	if src.LastError != "" {
 		out.LastError = new(src.LastError)
 	}
+	if src.VideoCount > 0 {
+		out.VideoCount = new(src.VideoCount)
+	}
 	if src.LastAttemptNS > 0 {
 		out.LastAttemptAt = new(time.Unix(0, src.LastAttemptNS).UTC())
 	}

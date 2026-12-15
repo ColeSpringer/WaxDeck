@@ -215,7 +215,7 @@ func TestPlaylistSnapshotHardErrorFailsTheRun(t *testing.T) {
 func TestPlaylistSnapshotHonorsProbeOptions(t *testing.T) {
 	f := &fakeTap{
 		playlist: waxtap.Playlist{
-			ID: "PL1", Title: "Road Tapes",
+			ID: "PL1", Title: "Road Tapes", VideoCount: 3000,
 			Entries: []waxtap.PlaylistEntry{
 				{VideoID: "vid-a", Index: 0},
 				{VideoID: "vid-b", Index: 1},
@@ -227,14 +227,15 @@ func TestPlaylistSnapshotHonorsProbeOptions(t *testing.T) {
 		},
 	}
 	// The bind-time probe: a couple of entries, one lookup, and the
-	// identity plus cover are in hand without paging the source.
+	// identity, cover and stated count are in hand without paging the
+	// source.
 	snap, err := snapshotProvider(f, 0).PlaylistSnapshot(context.Background(), "u",
 		syncsource.SnapshotOptions{MaxEntries: 2, EnrichLimit: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snap.IdentityKey != "youtube:PL1" || snap.CoverURL != "https://img/a" {
-		t.Fatalf("probe identity/cover: %+v", snap)
+	if snap.IdentityKey != "youtube:PL1" || snap.CoverURL != "https://img/a" || snap.VideoCount != 3000 {
+		t.Fatalf("probe identity/cover/count: %+v", snap)
 	}
 	if len(snap.Entries) != 2 || len(f.infoCalls) != 1 {
 		t.Fatalf("probe bounds: %d entries, %d lookups", len(snap.Entries), len(f.infoCalls))

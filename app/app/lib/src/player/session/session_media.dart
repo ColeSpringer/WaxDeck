@@ -72,8 +72,8 @@ extension _SessionMedia on PlaybackSession {
   /// the engine clips to the window and every position stays
   /// track-relative.
   ///
-  /// A cut stream begins at [PlayInfo.startOffsetMs], at most a second
-  /// before [atMs]; the rest is a seek inside media already arriving.
+  /// A cut stream begins at [PlayInfo.startOffsetMs], at or before
+  /// [atMs]; the rest is a seek inside media already arriving.
   Future<void> _loadInfo(PlayInfo info, int atMs) async {
     final cut = info.startOffsetMs;
     final lengthMs = info.durationMs - cut;

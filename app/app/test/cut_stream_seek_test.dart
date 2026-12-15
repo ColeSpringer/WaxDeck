@@ -49,10 +49,10 @@ void main() {
     expect(await session.seek(const Duration(milliseconds: 90500)), isTrue);
 
     expect(repo.playInfoCalls.last.positionMs, 90500);
-    expect(engine.loadedUrl, contains('&t=90'));
-    // The cut lands on the whole second before the target, and the rest
-    // is a seek inside media that is already arriving.
-    expect(engine.position, const Duration(milliseconds: 500));
+    expect(engine.loadedUrl, contains('&t=90.5'));
+    // The cut begins at the target itself: nothing is left to seek inside
+    // the media.
+    expect(engine.position, Duration.zero);
     expect(session.displayPosition, const Duration(milliseconds: 90500));
     expect(engine.playing, isTrue, reason: 'it was playing before the seek');
   });

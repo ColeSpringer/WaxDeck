@@ -686,7 +686,7 @@ test('a refused link is told under the field, and queues nothing', async ({ app 
   await expect(app.uploads.acquireUrlInput()).toHaveValue(link);
   await expect(app.uploads.acquireUrlInput()).toHaveAttribute('aria-invalid', 'true');
   await expect(app.uploads.acquireUrlInput()).toHaveAccessibleDescription(
-    'That playlist is private or has been removed.',
+    'That playlist is private. Make it public or unlisted, then try again.',
   );
 
   // An administrator lists every account's tasks, so the list is read for

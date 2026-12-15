@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,6 +13,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/colespringer/waxbin/model"
+	"github.com/colespringer/waxbin/source"
 )
 
 // A tokenized feed's enclosure and cover addresses carry its token, so an
@@ -71,40 +73,33 @@ func TestDownloadAndCatalogFailuresNameNoAddress(t *testing.T) {
 }
 
 // A chapters document's address can carry its feed's token too, so a
-// failed read of one logs its host and what went wrong, never the address,
-// at every level: a dead host, a redirect to a scheme the fetch refuses,
-// and a host's error status.
+// failed fetch of one logs its host and what went wrong, never the address,
+// at every level.
 func TestAChaptersFailureLogsNoAddress(t *testing.T) {
 	var logged lockedBuffer
 	_, svc, _, _ := openServiceAt(t, t.TempDir(), func(cfg *Config) {
-		cfg.AllowPrivateFeedHosts = true
 		cfg.Logger = slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	})
 	withOpenShows(svc)
-	closed, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	dead := "http://" + closed.Addr().String()
-	closed.Close()
-	refusing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "ftp://"+r.Host+"/s3cr3t-path/x.json?auth=s3cr3t-token", http.StatusFound)
-	}))
-	t.Cleanup(refusing.Close)
-	missing := httptest.NewServer(http.NotFoundHandler())
-	t.Cleanup(missing.Close)
-	for i, c := range []struct{ base, cause string }{
-		{dead, "cause=dial"},
-		{refusing.URL, `cause="redirect refused"`},
-		{missing.URL, `cause="status 404"`},
+	const doc = "https://cdn.example/s3cr3t-path/chapters.json?auth=s3cr3t-token"
+	for i, c := range []struct {
+		err   error
+		cause string
+	}{
+		{providerFailure(source.ReasonTransport), "cause=transport"},
+		{providerFailure(source.ReasonHTTPStatus), "cause=http_status"},
 	} {
-		before := len(logged.String())
-		ep := chaptersEpisode(fmt.Sprintf("ep-%d", i), c.base+"/s3cr3t-path/chapters.json?auth=s3cr3t-token")
-		if got := svc.Podcasts.fetchedChapters(context.Background(), "", ep); len(got) != 0 {
-			t.Errorf("%s gave chapters %+v", c.base, got)
+		svc.Podcasts.chaptersFetchHook = func(context.Context, model.PID) error {
+			return fmt.Errorf("fetching %s: %w", doc, c.err)
 		}
-		if line := logged.String()[before:]; !strings.Contains(line, "chapters") || !strings.Contains(line, c.cause) {
-			t.Errorf("log for %s = %q, want a chapters line with %s", c.base, line, c.cause)
+		svc.Podcasts.chapterDocs = chaptersGuard{}
+		before := len(logged.String())
+		if got := svc.Podcasts.fetchedChapters(context.Background(), "", chaptersEpisode(fmt.Sprintf("ep-%d", i), doc)); len(got) != 0 {
+			t.Errorf("a failed fetch gave chapters %+v", got)
+		}
+		if line := logged.String()[before:]; !strings.Contains(line, "chapters") || !strings.Contains(line, "host=cdn.example") ||
+			!strings.Contains(line, c.cause) {
+			t.Errorf("log = %q, want a chapters line with the host and %s", line, c.cause)
 		}
 	}
 	for line := range strings.SplitSeq(logged.String(), "\n") {

@@ -368,11 +368,11 @@ class _TaskRow extends ConsumerWidget {
         'read-only' => l10n.toolsWaitReadOnly,
         'storage-unwritable' => l10n.toolsWaitStorageUnwritable,
         'engine-unavailable' => l10n.toolsWaitEngineUnavailable,
+        'library-unavailable' => l10n.toolsWaitLibraryUnavailable,
         'put-back-blocked' => l10n.toolsWaitPutBackBlocked,
         'stopped' => l10n.toolsWaitStopped,
         'source-retry' => l10n.toolsWaitSourceRetry,
         'rate-limited' => l10n.toolsWaitRateLimited,
-        'stalled' => l10n.toolsWaitStalled,
         _ => l10n.toolsWaitOther,
       };
 
@@ -817,6 +817,7 @@ class _TaskRow extends ConsumerWidget {
     final summary = task.summary;
     final summaryCounters = summary == null ? null : summaryLine(l10n, summary);
     final result = _resultLabel(l10n);
+    final damaged = summaryCount(summary?['damagedSeconds']);
     // The pids, plainly: three queued CUE splits are three rows reading
     // "CUE split", and which failed - and what a dismiss is about to
     // remove - needs the source named. The produced list is the same
@@ -977,6 +978,19 @@ class _TaskRow extends ConsumerWidget {
                       const SizedBox(height: WaxSpace.s4),
                       Text(
                         result,
+                        style: WaxType.caption.copyWith(
+                          color: colors.textSecondary,
+                        ),
+                      ),
+                    ],
+                    if (damaged != null && damaged > 0) ...<Widget>[
+                      const SizedBox(height: WaxSpace.s4),
+                      Text(
+                        l10n.toolsDamaged(
+                          context.waxL10n.spellDuration(
+                            Duration(seconds: damaged),
+                          ),
+                        ),
                         style: WaxType.caption.copyWith(
                           color: colors.textSecondary,
                         ),

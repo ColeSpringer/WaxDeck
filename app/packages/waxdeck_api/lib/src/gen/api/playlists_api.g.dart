@@ -457,7 +457,9 @@ abstract interface class PlaylistsApi {
   /// run *is*, so unlike the save, a settings-only preview does not avoid it. A
   /// live link the source refuses answers 422 `source-refused`, for any of the
   /// reasons the save names, and a link to a single video 400
-  /// `invalid-request`, as the save does.
+  /// `invalid-request`, as the save does. A `mirror` or `mirror-trash` preview
+  /// of a source listing more than 1000 entries answers 400 `invalid-request`
+  /// with `reason: list-too-long`, as its sync run fails.
   Future<PlaylistSyncPreview> previewPlaylistSync(
     String pid, {
     String? mode,

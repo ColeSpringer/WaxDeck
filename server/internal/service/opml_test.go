@@ -398,23 +398,3 @@ func TestAThousandDeepFoldersExportSmall(t *testing.T) {
 		})
 	}
 }
-
-// The export writes at most the first 1,000 characters of a show's title,
-// in both attributes that carry it.
-func TestTheExportClipsLongTitles(t *testing.T) {
-	t.Parallel()
-	long := strings.Repeat("\u00e9", 5000)
-	doc, err := renderOPML(map[string][]opmlFeed{
-		"": {{URL: "https://feeds.example/long.xml", Title: long}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	clipped := strings.Repeat("\u00e9", 1000)
-	if !strings.Contains(string(doc), `text="`+clipped+`" title="`+clipped+`" type="rss"`) {
-		t.Errorf("export = %.200q..., want both attributes cut to 1000 characters", doc)
-	}
-	if len(doc) > 8<<10 {
-		t.Errorf("export = %d bytes", len(doc))
-	}
-}

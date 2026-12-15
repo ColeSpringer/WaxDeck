@@ -184,11 +184,11 @@ func (r *ConnectResolver) wholeItem(ctx context.Context, uc *service.UserCtx, us
 		return connect.MediaItem{}, err
 	}
 	if d.engineOnly {
-		return connect.MediaItem{}, engineAwayRefusal(e.PID, "this endpoint plays only what the streaming engine renders")
+		return connect.MediaItem{}, r.engineRefusal(e.PID, res.File.Path, "", "this endpoint plays only what the streaming engine renders")
 	}
 	if res.HasSpan {
 		if r.Bridge != nil {
-			return connect.MediaItem{}, engineAwayRefusal(e.PID, "this track is a window into a larger file, which only the streaming engine cuts")
+			return connect.MediaItem{}, r.engineRefusal(e.PID, res.File.Path, "windowed-track", "this track is a window into a larger file, which only the streaming engine cuts")
 		}
 		return connect.MediaItem{}, connect.InvalidError{
 			Msg:    "this track is a window into a larger file and needs the streaming engine to cast: " + e.PID,
@@ -229,11 +229,26 @@ func (r *ConnectResolver) partItem(ctx context.Context, userID string, e connect
 		}
 	}
 	if d.engineOnly {
-		return connect.MediaItem{}, engineAwayRefusal(e.PID, "this endpoint plays only what the streaming engine renders")
+		return connect.MediaItem{}, r.engineRefusal(e.PID, piece.Src.Path, "", "this endpoint plays only what the streaming engine renders")
 	}
 	item.URL = r.downloadURL(userID, e.PID, piece.File.ETag, piece.Part.FilePID, d)
 	item.MimeType = piece.File.MimeType
 	return item, nil
+}
+
+// engineRefusal refuses an item at path only the engine can render for
+// the endpoint: for good in a library the engine is up and refused for
+// its name (feature, when set, names what the device cannot play), else
+// in the outage's words.
+func (r *ConnectResolver) engineRefusal(pid, path, feature, why string) connect.InvalidError {
+	if !r.Bridge.Up() || !r.Bridge.NameRefusedFor(path) {
+		return engineAwayRefusal(pid, why)
+	}
+	params := map[string]string{"pid": pid}
+	if feature != "" {
+		params["feature"] = feature
+	}
+	return connect.InvalidError{Msg: why + ", and " + flow.NameRefused + ": " + pid, Code: "feature-unavailable", Params: params}
 }
 
 // engineAwayRefusal refuses an item only the engine can render for the

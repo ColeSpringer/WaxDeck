@@ -64,25 +64,25 @@ func (s *sidecar) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 // A stream that cannot be range-seeked is cut where the client asked, to
-// the whole second at or before it, and the info says where it begins.
+// the millisecond, and the info says where it begins.
 func TestPlayInfoCutsANonSeekableStreamAtTheRequestedPosition(t *testing.T) {
 	b := newTestBridge(t, func(http.ResponseWriter, *http.Request) {}, cutSource(t, "song.flac", longFLAC))
 	info, q := mintQuery(t, b, PlayOptions{MaxBitrateKbps: 128, StartMS: 90_500})
 	if info.Seekable {
 		t.Fatal("a capped stream advertised seekable")
 	}
-	if q.Get("t") != "90" {
-		t.Fatalf("cut = %q, want whole seconds floored to 90 (%s)", q.Get("t"), info.URL)
+	if q.Get("t") != "90.5" {
+		t.Fatalf("cut = %q, want the listener's millisecond, 90.5 (%s)", q.Get("t"), info.URL)
 	}
-	if info.StartOffsetMS != 90_000 {
-		t.Fatalf("start offset = %d, want 90000", info.StartOffsetMS)
+	if info.StartOffsetMS != 90_500 {
+		t.Fatalf("start offset = %d, want 90500", info.StartOffsetMS)
 	}
 
 	// Past the end is clamped into the item rather than handed on as an
 	// empty stream, and under a second there is nothing to cut.
 	info, q = mintQuery(t, b, PlayOptions{MaxBitrateKbps: 128, StartMS: 900_000})
-	if q.Get("t") != "199" || info.StartOffsetMS != 199_000 {
-		t.Errorf("a cut past the end = t %q, offset %d; want the last whole second, 199", q.Get("t"), info.StartOffsetMS)
+	if q.Get("t") != "199.999" || info.StartOffsetMS != 199_999 {
+		t.Errorf("a cut past the end = t %q, offset %d; want the last millisecond, 199.999", q.Get("t"), info.StartOffsetMS)
 	}
 	info, q = mintQuery(t, b, PlayOptions{MaxBitrateKbps: 128, StartMS: 999})
 	if q.Has("t") || info.StartOffsetMS != 0 {
@@ -122,7 +122,7 @@ func TestServeStreamForwardsTForACutStream(t *testing.T) {
 	if len(engine.got) != 2 {
 		t.Fatalf("the engine saw %d requests, want 2", len(engine.got))
 	}
-	for i, want := range []string{"90", "120"} {
+	for i, want := range []string{"90.5", "120"} {
 		if q := engine.got[i]; q.Get("t") != want || q.Get("bitrate") != "128" || q.Get("format") != "opus" {
 			t.Errorf("request %d reached the engine as %v, want t=%s at opus 128", i, q, want)
 		}
@@ -235,8 +235,8 @@ func TestServeStreamAdmitsACutLikeAnyTranscode(t *testing.T) {
 	gate := &fakeGate{refuse: true}
 	b.SetTranscodeGate(gate)
 	info, q := mintQuery(t, b, PlayOptions{MaxBitrateKbps: 128, StartMS: 90_500})
-	if q.Get("t") != "90" {
-		t.Fatalf("minted %s, want a cut at 90", info.URL)
+	if q.Get("t") != "90.5" {
+		t.Fatalf("minted %s, want a cut at 90.5", info.URL)
 	}
 	rec := httptest.NewRecorder()
 	b.ServeStream(rec, httptest.NewRequest("GET", info.URL, nil))
@@ -252,7 +252,7 @@ func TestServeStreamAdmitsACutLikeAnyTranscode(t *testing.T) {
 		t.Fatalf("an admitted cut = %d, %d slots taken, %d still held; want one taken and released",
 			rec.Code, gate.acquired, gate.held)
 	}
-	if engine.got[0].Get("t") != "90" {
+	if engine.got[0].Get("t") != "90.5" {
 		t.Fatalf("the admitted cut reached the engine as %v", engine.got[0])
 	}
 }
@@ -301,8 +301,8 @@ func TestVirtualTrackCutIsRelativeToItsWindow(t *testing.T) {
 	})
 	b := newTestBridge(t, engine.serve, src)
 	info, q := mintQuery(t, b, PlayOptions{StartMS: 30_400})
-	if info.Seekable || q.Get("t") != "30" || info.StartOffsetMS != 30_000 {
-		t.Fatalf("carved track cut = seekable %v, t %q, offset %d; want t=30 from its own start",
+	if info.Seekable || q.Get("t") != "30.4" || info.StartOffsetMS != 30_400 {
+		t.Fatalf("carved track cut = seekable %v, t %q, offset %d; want t=30.4 from its own start",
 			info.Seekable, q.Get("t"), info.StartOffsetMS)
 	}
 	rec := httptest.NewRecorder()
@@ -310,8 +310,8 @@ func TestVirtualTrackCutIsRelativeToItsWindow(t *testing.T) {
 	if rec.Code != 200 || len(engine.got) != 1 {
 		t.Fatalf("carved cut = %d: %s", rec.Code, rec.Body.String())
 	}
-	if got := engine.got[0]; got.Get("t") != "30" || got.Get("from") != fmt.Sprint(44100*300) || got.Has("to") {
-		t.Fatalf("carved cut reached the engine as %v, want t=30 inside the open window", got)
+	if got := engine.got[0]; got.Get("t") != "30.4" || got.Get("from") != fmt.Sprint(44100*300) || got.Has("to") {
+		t.Fatalf("carved cut reached the engine as %v, want t=30.4 inside the open window", got)
 	}
 }
 
@@ -354,11 +354,11 @@ func TestCutOriginalTakesTheRungACapAtTheSourceRateWould(t *testing.T) {
 			gate := &fakeGate{ceiling: c.ceiling}
 			b.SetTranscodeGate(gate)
 			info, q := mintQuery(t, b, PlayOptions{StartMS: 61_500, CutOriginal: true, MaxBitrateKbps: c.maxKbps})
-			if info.Seekable || info.StartOffsetMS != 61_000 {
-				t.Fatalf("info = %+v, want an unseekable cut at 61 s", info)
+			if info.Seekable || info.StartOffsetMS != 61_500 {
+				t.Fatalf("info = %+v, want an unseekable cut at 61.5 s", info)
 			}
-			if q.Get("fmt") != c.fmt || q.Get("br") != c.br || q.Get("enc") != "1" || q.Get("t") != "61" {
-				t.Fatalf("url %s, want fmt=%s br=%s marked an encode, t=61", info.URL, c.fmt, c.br)
+			if q.Get("fmt") != c.fmt || q.Get("br") != c.br || q.Get("enc") != "1" || q.Get("t") != "61.5" {
+				t.Fatalf("url %s, want fmt=%s br=%s marked an encode, t=61.5", info.URL, c.fmt, c.br)
 			}
 			rec := httptest.NewRecorder()
 			b.ServeStream(rec, httptest.NewRequest("GET", info.URL, nil))
@@ -366,14 +366,14 @@ func TestCutOriginalTakesTheRungACapAtTheSourceRateWould(t *testing.T) {
 				t.Fatalf("fetch = %d with %d slots taken, want 200 and one: %s", rec.Code, gate.acquired, rec.Body.String())
 			}
 			got := engine.got[0]
-			if got.Get("format") != c.fmt || got.Get("bitrate") != c.engineBR || got.Get("t") != "61" {
-				t.Fatalf("the engine saw %v, want %s at %q from 61 s", got, c.fmt, c.engineBR)
+			if got.Get("format") != c.fmt || got.Get("bitrate") != c.engineBR || got.Get("t") != "61.5" {
+				t.Fatalf("the engine saw %v, want %s at %q from 61.5 s", got, c.fmt, c.engineBR)
 			}
 		})
 	}
 
-	// Without a whole second to cut at, an original stays the file, and
-	// without the flag an offset never touches one.
+	// Under a second in, an original stays the file, and without the flag
+	// an offset never touches one.
 	b := newTestBridge(t, func(http.ResponseWriter, *http.Request) {}, cutSource(t, "song.flac", longFLAC))
 	for name, opts := range map[string]PlayOptions{
 		"a sub-second offset": {StartMS: 999, CutOriginal: true},

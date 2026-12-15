@@ -58,6 +58,7 @@ type streamer interface {
 	PlayInfoFor(ctx context.Context, user, apiItemPID string, opts flow.PlayOptions) (flow.PlayInfo, error)
 	JoinedPlayInfo(ctx context.Context, user, apiItemPID string, opts flow.PlayOptions) (flow.PlayInfo, error)
 	Up() bool
+	NameRefusedFor(path string) bool
 }
 
 // Handler serves /rest/*.
@@ -809,7 +810,7 @@ func (h *Handler) stream(w http.ResponseWriter, r *http.Request, uc *service.Use
 			return
 		}
 		if len(parts) > 1 {
-			h.streamBook(w, r, uc, id, format, parts)
+			h.streamBook(w, r, uc, id, format)
 			return
 		}
 	}
@@ -874,9 +875,10 @@ func (h *Handler) stream(w http.ResponseWriter, r *http.Request, uc *service.Use
 // route: what a server without the streaming engine always does, and one
 // whose engine is away does until it answers. Subsonic clients cannot
 // clip, so a track carved out of a larger file is the one thing this
-// must refuse; and an offset is refused while the engine is away, since
-// a client positioning by timeOffset alone would read its clock as the
-// place it asked for while the file plays from its top.
+// must refuse; and an offset is refused where a configured engine does
+// not cut (away, unmapped, or for good in a library it refused for its
+// name), since a client positioning by timeOffset alone would read its
+// clock as the place it asked for while the file plays from its top.
 func (h *Handler) streamDirect(w http.ResponseWriter, r *http.Request, uc *service.UserCtx, id string, book bool) {
 	if h.media == nil {
 		h.fail(w, r, 0, "streaming is not configured on this server")
@@ -884,7 +886,11 @@ func (h *Handler) streamDirect(w http.ResponseWriter, r *http.Request, uc *servi
 	}
 	raw := strings.ToLower(strings.TrimSpace(r.Form.Get("format"))) == "raw"
 	if _, offset := timeOffsetMS(r); offset && h.engine && !raw {
-		h.fail(w, r, 0, "the streaming engine is not reachable right now, so this cannot start part way in")
+		why := flow.ErrEngineDown.Error()
+		if h.nameRefused(r.Context(), uc, id, book) {
+			why = flow.NameRefused
+		}
+		h.fail(w, r, 0, why+", so this cannot start part way in")
 		return
 	}
 	// A book in parts streams as one where no encode is needed: parts
@@ -934,25 +940,34 @@ func (h *Handler) streamDirect(w http.ResponseWriter, r *http.Request, uc *servi
 	http.Redirect(w, r, loc, http.StatusFound)
 }
 
-// streamBook redirects to a book in parts, laid out as parts, as the one
-// stream the client plays it as: from the part its offset falls in,
-// resolved as play-info resolves it and cut from inside, through the last
-// part. The stream is an encode whatever is asked, since only an encode
-// joins the parts, so a format is a preference it overrides, and raw, the
-// file as it is, which such a book has none of, still gets the book from
-// its offset, at the book's own rate rather than a cap.
-func (h *Handler) streamBook(w http.ResponseWriter, r *http.Request, uc *service.UserCtx, id, format string, parts []service.PlayPart) {
+// nameRefused reports whether the item lies in a library the engine,
+// answering, refused for its name: a book by its first part.
+func (h *Handler) nameRefused(ctx context.Context, uc *service.UserCtx, id string, book bool) bool {
+	if !h.bridge.Up() {
+		return false
+	}
+	if book {
+		if parts, err := h.svc.Playback.StreamParts(ctx, id); err == nil && len(parts) > 0 {
+			return h.bridge.NameRefusedFor(parts[0].Src.Path)
+		}
+	}
+	res, err := h.svc.Playback.DirectPlayInfo(ctx, uc, id, "")
+	return err == nil && h.bridge.NameRefusedFor(res.File.Path)
+}
+
+// streamBook redirects to a book in parts as the one stream the client
+// plays it as: one encode of every part, from its offset on the book's
+// own clock. The stream is an encode whatever is asked, so a format is a
+// preference it overrides, and raw, the file as it is, which such a book
+// has none of, still gets the book from its offset, at the book's own
+// rate rather than a cap.
+func (h *Handler) streamBook(w http.ResponseWriter, r *http.Request, uc *service.UserCtx, id, format string) {
 	opts := flow.PlayOptions{Cred: credOf(r)}
 	if br := formInt(r, "maxBitRate", 0); br > 0 && format != "raw" {
 		opts.MaxBitrateKbps = br
 	}
-	// Floored on the book, where whole seconds share an encode; a part
-	// starts at any millisecond, so the cut inside it is exact.
 	if ms, ok := timeOffsetMS(r); ok && ms >= 1000 {
-		ms -= ms % 1000
-		part := service.PlayPartAt(parts, ms)
-		opts.FilePID = part.FilePID
-		opts.StartMS = max(ms-part.StartMS, 0)
+		opts.StartMS = ms
 	}
 	info, err := h.bridge.JoinedPlayInfo(r.Context(), uc.ID, id, opts)
 	if errors.Is(err, flow.ErrEngineDown) {

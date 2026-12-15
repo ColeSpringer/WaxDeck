@@ -446,7 +446,7 @@ func (l *Reads) showCards(ctx context.Context, uc *UserCtx, pids []model.PID) (m
 		out[api] = EntityCard{
 			PID:     api,
 			Kind:    entityCardKind[PrefixPodcast],
-			Title:   clipFeedTitle(pod.Title),
+			Title:   pod.Title,
 			Artist:  pod.Author,
 			ArtHash: pod.ArtHash,
 		}

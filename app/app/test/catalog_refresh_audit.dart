@@ -211,6 +211,9 @@ final catalogRule = CatalogRule(
           'the genre vocabulary, a setting only its editor writes: no '
           'item or entity row is in it',
       'getTranscodingActivity': 'what the transcoder is doing this moment',
+      'getSidecarStatus':
+          'what the attestation sidecar said when the server last asked '
+          'it, on its own timer',
       ..._each('backup archives and the restore staged from one', {
         'listBackups',
         'getBackup',

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -758,8 +759,8 @@ func TestSubsonicClientSymfonium(t *testing.T) {
 // Symfonium keeps an audiobook's resume point as a Subsonic bookmark and,
 // on a server advertising transcodeOffset, starts the stream there with
 // timeOffset. A book in parts reaches it only as one bookmark entry, so
-// the stream it starts is the rest of the book: the part the bookmark
-// falls in, from the bookmark, then every part after it.
+// the stream it starts is the rest of the book: one encode of every part,
+// from the bookmark on the book's own clock.
 func TestSubsonicClientSymfoniumResumesABookInParts(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
@@ -799,12 +800,11 @@ func TestSubsonicClientSymfoniumResumesABookInParts(t *testing.T) {
 	if err != nil || resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "audio/mpeg" {
 		t.Fatalf("the resumed stream = %d %q (%v), want 200 audio/mpeg", resp.StatusCode, resp.Header.Get("Content-Type"), err)
 	}
-	if got, want := partsAsked(h), []string{"02 - Part Two.m4b@2", "03 - Part Three.m4b"}; !slices.Equal(got, want) {
-		t.Fatalf("the engine encoded %v, want %v", got, want)
+	if got, want := booksAsked(h), []string{wholeFixtureBook + "@6.5"}; !slices.Equal(got, want) {
+		t.Fatalf("the engine streamed %v, want %v", got, want)
 	}
-	// The stand-in encodes each part whole, cut or not: parts two and three.
-	if secs := mp3Seconds(t, body); secs < 11 || secs > 11.2 {
-		t.Fatalf("the resumed stream plays %.3f s, want parts two and three's 11", secs)
+	if secs := mp3Seconds(t, body); math.Abs(secs-8.5) > 0.05 {
+		t.Fatalf("the resumed stream plays %.3f s, want the book's last 8.5", secs)
 	}
 }
 
@@ -1022,7 +1022,7 @@ func redirectQuery(t *testing.T, loc string) url.Values {
 }
 
 // A client's start offset is the stream's cut: the redirect carries the
-// adapter's own t in whole seconds, never the token-auth t of the same
+// adapter's own t in seconds, never the token-auth t of the same
 // name, and the engine starts there. Anything but a positive number is no
 // offset at all.
 func TestSubsonicTimeOffsetCutsTheStream(t *testing.T) {
@@ -1035,14 +1035,14 @@ func TestSubsonicTimeOffsetCutsTheStream(t *testing.T) {
 	sum := md5.Sum([]byte(secret + salt))
 	tokenAuth := "u=admin&t=" + hex.EncodeToString(sum[:]) + "&s=" + salt + "&v=1.16.1&c=test"
 	loc := streamRedirect(t, h, "/rest/stream.view?"+tokenAuth+"&id="+songID+"&maxBitRate=128&timeOffset=1.5")
-	if q := redirectQuery(t, loc); q.Get("t") != "1" || q.Get("br") != "128" {
-		t.Fatalf("redirect = %s, want a 128 kbps stream cut at 1", loc)
+	if q := redirectQuery(t, loc); q.Get("t") != "1.5" || q.Get("br") != "128" {
+		t.Fatalf("redirect = %s, want a 128 kbps stream cut at 1.5", loc)
 	}
 	if code := fetchStatus(t, h, loc); code != 200 {
 		t.Fatalf("cut stream = %d", code)
 	}
-	if h.flowReq.cut != "1" || h.flowReq.bitrate != "128" {
-		t.Fatalf("the engine saw cut %q at %q, want 1 at 128", h.flowReq.cut, h.flowReq.bitrate)
+	if h.flowReq.cut != "1.5" || h.flowReq.bitrate != "128" {
+		t.Fatalf("the engine saw cut %q at %q, want 1.5 at 128", h.flowReq.cut, h.flowReq.bitrate)
 	}
 
 	for _, offset := range []string{"", "0", "-3", "NaN", "Inf", "abc"} {
@@ -1092,43 +1092,6 @@ func TestSubsonicTimeOffsetOnAnOriginalGoesThroughTheGate(t *testing.T) {
 	if code := fetchStatus(t, h, cut); code != 200 || h.flowReq.format != "flac" || h.flowReq.cut != "1" {
 		t.Fatalf("the cut once a slot is free = %d, engine saw %s from %q; want flac from 1",
 			code, h.flowReq.format, h.flowReq.cut)
-	}
-}
-
-// A book in parts is one song to a Subsonic client, so a bookmark's offset
-// is on the whole book: the stream resolves the part it falls in, as
-// play-info does, cuts that part from inside rather than the first part at
-// its last second, and plays on through the parts after it.
-func TestSubsonicTimeOffsetIntoABookLandsInItsPart(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t)
-	h.engineMP3.Store(true)
-	if _, err := fixtures.GenerateBook(h.library); err != nil {
-		t.Fatal(err)
-	}
-	h.rescanAndWait(t)
-	secret := newSubsonicSecret(t, h)
-	books := h.items(t, "?mediaType=audiobook").Items
-	if len(books) != 1 {
-		t.Fatalf("audiobooks = %d, want the fixture book", len(books))
-	}
-	book := books[0].Pid
-
-	// Parts of 4, 5 and 6 s: 6.5 s into the book is 2.5 s into part two.
-	pi := decode[PlayInfo](t, get(t, h.ts, "/api/v1/items/"+book+"/play-info?positionMs=6500", h.token))
-	partTwo := redirectQuery(t, pi.Url).Get("f")
-	if partTwo == "" {
-		t.Fatalf("play-info named no part: %s", pi.Url)
-	}
-	loc := streamRedirect(t, h, "/rest/stream.view?apiKey="+secret+"&id="+book+"&timeOffset=6.5")
-	if q := redirectQuery(t, loc); q.Get("f") != partTwo || q.Get("t") != "2" || q.Get("join") != "1" {
-		t.Fatalf("redirect = %s, want the book from part two (%s), cut at 2", loc, partTwo)
-	}
-	if code := fetchStatus(t, h, loc); code != 200 {
-		t.Fatalf("the stream from part two = %d, want 200", code)
-	}
-	if got, want := partsAsked(h), []string{"02 - Part Two.m4b@2", "03 - Part Three.m4b"}; !slices.Equal(got, want) {
-		t.Fatalf("the engine encoded %v, want %v", got, want)
 	}
 }
 

@@ -112,9 +112,11 @@ type downloadSources interface {
 // is back. One for what only the engine makes never does, nor one for a
 // window of a larger file while the engine answers, since that token may
 // be the engine's cut and this route would hand over the whole file.
-// Without the engine a window plays directly, whole with its span.
+// Without the engine a window plays directly, whole with its span, and
+// so does one in a library the bridge does not map, for which no engine
+// token is ever minted.
 func (s *Server) streamOpensDownload(src flow.Source, bound url.Values) bool {
-	return flow.OriginalBytes(bound, src) && (!src.Virtual || !s.bridge.Up())
+	return flow.OriginalBytes(bound, src) && (!src.Virtual || !s.bridge.Up() || !s.bridge.Maps(src.Path))
 }
 
 // writeDownloadSourceError answers a download whose file could not be

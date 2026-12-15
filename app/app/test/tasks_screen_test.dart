@@ -330,12 +330,16 @@ void main() {
           'A folder it writes to refuses the server. Fix its ownership and '
           'permissions.',
       'engine-unavailable': 'The audio engine is not available.',
+      'library-unavailable':
+          'Waiting for the library folder, which the audio engine cannot '
+          'open.',
       'put-back-blocked':
           'A file cannot leave the trash: free its place or fix its folder.',
       'stopped': 'Cut short by a server stop or a time limit.',
       'source-retry': 'The source had a problem. It will try again.',
       'rate-limited': 'The source asked it to slow down.',
-      'stalled': 'The download stalled. It will start again.',
+      // A wait an older server stored reads as the general one.
+      'stalled': 'Something passing got in the way.',
       'other': 'Something passing got in the way.',
       'a-reason-from-later': 'Something passing got in the way.',
     };
@@ -381,7 +385,6 @@ void main() {
     final reasons = {
       'source-retry': es.toolsWaitSourceRetry,
       'rate-limited': es.toolsWaitRateLimited,
-      'stalled': es.toolsWaitStalled,
       'other': es.toolsWaitOther,
     };
     final repo = FakeRepository();
@@ -413,7 +416,10 @@ void main() {
       i++;
     }
     // The words are Spanish, not the English fallthrough.
-    expect(es.toolsWaitStalled, isNot(AppLocalizationsEn().toolsWaitStalled));
+    expect(
+      es.toolsWaitSourceRetry,
+      isNot(AppLocalizationsEn().toolsWaitSourceRetry),
+    );
   });
 
   testWidgets('a waiting task reads in Spanish too', (tester) async {
@@ -633,6 +639,49 @@ void main() {
     expect(find.text('Book merge: The Fixture Book'), findsOneWidget);
     // A task queued with no title keeps its plain label.
     expect(find.text('Book split'), findsOneWidget);
+  });
+
+  testWidgets('a merge over damaged or cut-short audio says how much', (
+    tester,
+  ) async {
+    final repo = FakeRepository();
+    repo.toolTasksById['tt-damaged'] = ToolTask(
+      id: 'tt-damaged',
+      type: 'book-merge',
+      state: 'done',
+      resultPids: const ['bk-merged'],
+      summary: const {'damagedSeconds': 75},
+      createdAt: DateTime.utc(2026, 7, 1, 0, 1),
+      finishedAt: DateTime.utc(2026, 7, 1, 1),
+    );
+    repo.toolTasksById['tt-whole'] = ToolTask(
+      id: 'tt-whole',
+      type: 'book-merge',
+      state: 'done',
+      resultPids: const ['bk-whole'],
+      createdAt: DateTime.utc(2026, 7, 1),
+      finishedAt: DateTime.utc(2026, 7, 1, 1),
+    );
+    await _pump(tester, repo);
+
+    expect(
+      find.descendant(
+        of: _row('tt-damaged'),
+        matching: find.text(
+          'About 1 minute 15 seconds of the source audio was damaged or '
+          'missing: damaged stretches play as silence, a cut-short end is '
+          'left out.',
+        ),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: _row('tt-whole'),
+        matching: find.textContaining('damaged or missing'),
+      ),
+      findsNothing,
+    );
   });
 
   testWidgets('an acquire task opens the review queue', (tester) async {

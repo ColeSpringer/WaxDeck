@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -86,6 +87,9 @@ type harness struct {
 	// source, where it otherwise serves the file as it is.
 	flowLog   requestLog
 	engineMP3 atomic.Bool
+	// mints is every timeline the fake sidecar minted, its members in
+	// order; they all share one digest, so the last is what it streams.
+	mints requestLog
 }
 
 // skipWithoutUnwritablePaths skips a test that makes a path unwritable to
@@ -333,6 +337,14 @@ func newFakeFlowBridge(t *testing.T, ctx context.Context, h *harness, cfg servic
 	// synthesized audio; analyze jobs fall through to the static
 	// handling below. Defined in tools_integration_test.go.
 	toolJobs := newFakeToolJobStore(t, h.library)
+	// Every catalog root is mounted, as the service teaches the real one.
+	flowRoots := make([]flow.Root, 0, len(cfg.Roots)+1)
+	for _, r := range cfg.Roots {
+		flowRoots = append(flowRoots, flow.Root{Name: r.Name, Path: r.Path})
+	}
+	if cfg.PodcastDir != "" {
+		flowRoots = append(flowRoots, flow.Root{Name: "podcasts", Path: cfg.PodcastDir})
+	}
 	fakeFlow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if h.engineAway.Load() {
 			if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
@@ -353,7 +365,7 @@ func newFakeFlowBridge(t *testing.T, ctx context.Context, h *harness, cfg servic
 					{"name":"aac","live":true},{"name":"alac","live":true}
 				],
 				"delivery": {"progressive":true,"hls":true,"hlsFormats":["opus","flac","aac","alac"],
-					"cutFormats":["opus","aac"],"pid":true,"timelines":true,"jobs":true},
+					"cutFormats":["opus","aac"],"pid":true,"timelines":true,"timelineStream":true,"jobs":true},
 				"dsp": {"gainModes":["off","track","album"],"gainMaxDb":12,"gainMaxVoiceDb":24,
 					"dynamics":["off","voice"]}
 			}`)
@@ -391,6 +403,11 @@ func newFakeFlowBridge(t *testing.T, ctx context.Context, h *harness, cfg servic
 				io.WriteString(w, `{"code":"unsupported-source","error":"this queue will not render"}`)
 				return
 			}
+			var srcs []string
+			for _, m := range req.Srcs {
+				srcs = append(srcs, m.Src)
+			}
+			h.mints.add(r.Method, url.Values{"src": srcs})
 			w.WriteHeader(http.StatusCreated)
 			boundaries := make([]map[string]int64, 0, len(req.Srcs))
 			var off int64
@@ -466,6 +483,10 @@ func newFakeFlowBridge(t *testing.T, ctx context.Context, h *harness, cfg servic
 				"spans":[{"fromSample":0,"toSample":66150,"fromSeconds":0,"toSeconds":1.5},
 					{"fromSample":176400,"toSample":220500,"fromSeconds":4,"toSeconds":5}]}`)
 		case "/stream":
+			if r.URL.Query().Has("tl") {
+				h.streamTimeline(w, r)
+				return
+			}
 			h.flowLog.add(r.Method, r.URL.Query())
 			h.flowReq.apiKey = r.Header.Get("X-API-Key")
 			h.flowReq.format = r.URL.Query().Get("format")
@@ -478,30 +499,24 @@ func newFakeFlowBridge(t *testing.T, ctx context.Context, h *harness, cfg servic
 				http.Error(w, "missing id", http.StatusBadRequest)
 				return
 			}
-			if rel, ok := strings.CutPrefix(src, "lib/"); ok {
-				path := filepath.Join(h.library, filepath.FromSlash(rel))
-				if h.engineMP3.Load() && r.URL.Query().Get("format") == "mp3" {
-					encodeMP3(w, r, path)
-					return
-				}
-				http.ServeFile(w, r, path)
+			name, rel, _ := strings.Cut(src, "/")
+			i := slices.IndexFunc(flowRoots, func(r flow.Root) bool { return r.Name == name })
+			if i < 0 {
+				http.Error(w, "bad src", http.StatusBadRequest)
 				return
 			}
-			if rel, ok := strings.CutPrefix(src, "podcasts/"); ok && cfg.PodcastDir != "" {
-				http.ServeFile(w, r, filepath.Join(cfg.PodcastDir, filepath.FromSlash(rel)))
+			path := filepath.Join(flowRoots[i].Path, filepath.FromSlash(rel))
+			if name != "podcasts" && h.engineMP3.Load() && r.URL.Query().Get("format") == "mp3" {
+				encodeMP3(w, r, path)
 				return
 			}
-			http.Error(w, "bad src", http.StatusBadRequest)
+			http.ServeFile(w, r, path)
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	t.Cleanup(fakeFlow.Close)
 
-	flowRoots := []flow.Root{{Name: "lib", Path: h.library}}
-	if cfg.PodcastDir != "" {
-		flowRoots = append(flowRoots, flow.Root{Name: "podcasts", Path: cfg.PodcastDir})
-	}
 	bridge, err := flow.New(ctx, flow.Config{
 		BaseURL:  fakeFlow.URL,
 		APIKey:   "test-flow-key",

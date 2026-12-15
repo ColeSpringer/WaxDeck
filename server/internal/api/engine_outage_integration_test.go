@@ -256,7 +256,8 @@ func wantEngineAwayRefusal(t *testing.T, what string, err error, pid string) {
 	t.Helper()
 	var inv connect.InvalidError
 	if !errors.As(err, &inv) || inv.Code != "feature-unavailable" ||
-		inv.Params["feature"] != flow.FeatureStreamingEngine || inv.Params["pid"] != pid {
+		inv.Params["feature"] != flow.FeatureStreamingEngine || inv.Params["pid"] != pid ||
+		!strings.Contains(inv.Msg, "not reachable right now") {
 		t.Fatalf("%s: err = %#v, want feature-unavailable naming the streaming engine and %s", what, err, pid)
 	}
 }
@@ -478,7 +479,8 @@ func TestAnEngineOutageServesOriginalsAndRefusesTheRest(t *testing.T) {
 	}
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"status":"failed"`) {
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"status":"failed"`) ||
+		!strings.Contains(string(body), "not reachable right now") {
 		t.Fatalf("an offset while away = %d to %q (%s), want a refusal", resp.StatusCode, resp.Header.Get("Location"), body)
 	}
 

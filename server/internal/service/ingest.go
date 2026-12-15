@@ -109,10 +109,6 @@ type Ingest struct {
 	// acquireItemBound bounds one item's fetch in an acquisition or a
 	// sync; zero is acquireItemTimeout. A test shortens it.
 	acquireItemBound time.Duration
-	// acquireStallWindow is how long a download may show no activity
-	// before it is stopped; zero is acquireStallTimeout. A test shortens
-	// it.
-	acquireStallWindow time.Duration
 	// acquireItemCap is how many items one acquisition takes at most; zero
 	// is acquireMaxItems. A test lowers it.
 	acquireItemCap int
@@ -121,6 +117,8 @@ type Ingest struct {
 	// entry, for its revert.
 	releaseCovers  ReleaseCovers
 	reviewCoverDir string
+	// sidecar is the attestation sidecar's probe and its last answer.
+	sidecar sidecarWatch
 }
 
 func newIngest(c *core, cfg Config) *Ingest {

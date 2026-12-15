@@ -5,9 +5,10 @@ import (
 	"testing"
 )
 
-// The origin the show's credentials may be sent to: scheme, host and port,
-// a default port counting as the one it stands for, and anything in doubt
-// counting as another origin.
+// The origin the show's credentials may be sent to, the request's address
+// first and the feed's second: scheme, host and port, a default port
+// counting as the one it stands for, an http feed's https form at the
+// default ports admitted, and anything in doubt counting as another origin.
 func TestSameOrigin(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -23,7 +24,12 @@ func TestSameOrigin(t *testing.T) {
 		{"the other scheme's default is not the default", "https://feeds.example:80/a.json", "https://feeds.example/b.xml", false},
 		{"the other scheme's default is not the default, http", "http://feeds.example:443/a.json", "http://feeds.example/b.xml", false},
 		{"another port", "https://feeds.example:8443/a.json", "https://feeds.example/b.xml", false},
-		{"a scheme change on the default ports", "http://feeds.example/a.json", "https://feeds.example/b.xml", false},
+		{"an https feed's login never goes to its http form", "http://feeds.example/a.json", "https://feeds.example/b.xml", false},
+		{"an http feed's login goes to its https form", "https://feeds.example/a.json", "http://feeds.example/b.xml", true},
+		{"an http feed's https form with the default ports spelled out", "https://feeds.example:443/a.json", "http://feeds.example:80/b.xml", true},
+		{"an http feed's https form on another host", "https://cdn.feeds.example/a.json", "http://feeds.example/b.xml", false},
+		{"an http feed on another port has no https form", "https://feeds.example/a.json", "http://feeds.example:8080/b.xml", false},
+		{"an http feed's https form on another port", "https://feeds.example:8443/a.json", "http://feeds.example/b.xml", false},
 		{"a scheme change on equal ports", "http://feeds.example:8443/a.json", "https://feeds.example:8443/b.xml", false},
 		{"a subdomain is another party", "https://cdn.feeds.example/a.json", "https://feeds.example/b.xml", false},
 		{"another host", "https://cdn.other/a.json", "https://feeds.example/b.xml", false},

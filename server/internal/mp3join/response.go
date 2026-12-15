@@ -9,13 +9,13 @@ import (
 	"strings"
 )
 
-// A book's parts joined into one response: the shell the streaming
-// engine's join and the engine-less one share. It answers as a live
-// encode does, with no length and no range but the whole stream, so the
-// transfer's end is the only end a client learns of. A part lost once
-// audio has gone out therefore breaks the transfer off rather than ending
-// it: a well-formed end would read as the book's end, and a client that
-// keeps what it fetched would keep it as the whole book.
+// A book's parts joined into one response, as a server without the
+// streaming engine joins MP3 parts. It answers as a live encode does,
+// with no length and no range but the whole stream, so the transfer's end
+// is the only end a client learns of. A part lost once audio has gone out
+// therefore breaks the transfer off rather than ending it: a well-formed
+// end would read as the book's end, and a client that keeps what it
+// fetched would keep it as the whole book.
 
 // RangeRefused reports whether r asks for a range a joined stream cannot
 // serve: any but the whole stream from its start. HEAD asks for none.
@@ -58,22 +58,20 @@ func (j *Response) Open() bool {
 }
 
 // CopyPart copies one part, src read to its end, lengthMS its length as
-// known elsewhere (zero when unknown) and cutMS what a cut took off its
-// head. The stream is broken off at a part that broke, held no frame, or
-// ended short of its length (Stream.Shortfall); only the opening part of a
-// cut stream may hold none, its cut landing past its last frame. A
-// listener gone, or a request cancelled under it (a server shutting
-// down), tears the transfer down as well.
-func (j *Response) CopyPart(part string, src io.Reader, lengthMS, cutMS int64) {
+// known elsewhere (zero when unknown). The stream is broken off at a part
+// that broke, held no frame, or ended short of its length
+// (Stream.Shortfall). A listener gone, or a request cancelled under it (a
+// server shutting down), tears the transfer down as well.
+func (j *Response) CopyPart(part string, src io.Reader, lengthMS int64) {
 	got, readErr, writeErr := Copy(j.w, src, j.shape, j.flush)
 	if writeErr != nil || j.ctx.Err() != nil {
 		panic(http.ErrAbortHandler)
 	}
-	if readErr == nil && got.Frames == 0 && cutMS == 0 {
+	if readErr == nil && got.Frames == 0 {
 		readErr = errors.New("the part holds no frame")
 	}
 	if readErr == nil {
-		if short := got.Shortfall(lengthMS, cutMS); short > 0 {
+		if short := got.Shortfall(lengthMS); short > 0 {
 			readErr = fmt.Errorf("the part ended %.1f s short", short)
 		}
 	}

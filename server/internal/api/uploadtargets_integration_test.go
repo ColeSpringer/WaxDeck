@@ -174,7 +174,7 @@ func TestAcquisitionRefusesAReadOnlyLibrary(t *testing.T) {
 type probingAcquireSource struct{ *fakeAcquireSource }
 
 func (probingAcquireSource) Probe(context.Context, string, bool) (syncsource.AcquireTarget, error) {
-	return syncsource.AcquireTarget{Shape: syncsource.ShapePlaylist}, &waxtap.PlaylistUnavailableError{Reason: "This playlist is private."}
+	return syncsource.AcquireTarget{Shape: syncsource.ShapePlaylist}, &waxtap.PlaylistUnavailableError{Kind: waxtap.PlaylistUnavailablePrivate}
 }
 
 // A link the source refuses answers 422 with the reason a client words,
@@ -191,10 +191,10 @@ func TestARefusedLinkAnswersWithItsReason(t *testing.T) {
 	})
 	resp := h.postJSON(t, "/api/v1/acquisitions", map[string]any{"url": src.playlistURL, "mediaType": "music", "playlist": true})
 	body := decodeStatus[Error](t, resp, 422, "a refused link")
-	if body.Code != "source-refused" || body.Params == nil || (*body.Params)["reason"] != "playlist-unavailable" {
-		t.Errorf("refusal = %+v, want source-refused for playlist-unavailable", body)
+	if body.Code != "source-refused" || body.Params == nil || (*body.Params)["reason"] != "playlist-private" {
+		t.Errorf("refusal = %+v, want source-refused for playlist-private", body)
 	}
-	if strings.Contains(body.Message, "waxtap") || strings.Contains(body.Message, "This playlist is private.") {
+	if strings.Contains(body.Message, "waxtap") {
 		t.Errorf("refusal says %q, the source's words", body.Message)
 	}
 	tasks := decode[ToolTaskPage](t, get(t, h.ts, "/api/v1/tools/tasks", h.token))

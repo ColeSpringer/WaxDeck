@@ -1871,6 +1871,26 @@
   "@playlistSyncNow": {
     "description": "Button that queues a sync run immediately."
   },
+  "playlistSyncPastCap": "{mode, select, append{YouTube lists about {count} videos; a sync adds from the first {cap} alone.} other{YouTube lists about {count} videos, more than the {cap} a mirror can follow: its syncs may fail until the list is shorter or the mode is Append.}}",
+  "@playlistSyncPastCap": {
+    "description": "Warning in the sync sheet after binding a link whose source states more videos than one sync lists. {mode} is the saved mode (append, mirror or mirror-trash); {count} is the stated count; {cap} is how many entries a sync reads.",
+    "placeholders": {
+      "mode": {
+        "type": "String",
+        "example": "mirror"
+      },
+      "count": {
+        "type": "int",
+        "format": "decimalPattern",
+        "example": "3000"
+      },
+      "cap": {
+        "type": "int",
+        "format": "decimalPattern",
+        "example": "1000"
+      }
+    }
+  },
   "playlistSyncPayloadHint": "Paste the export here",
   "@playlistSyncPayloadHint": {
     "description": "Placeholder in that box."

@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -192,9 +191,8 @@ func feedStatus(err error) int {
 	if pe, ok := errors.AsType[*source.ProviderError](err); ok && pe.Status != 0 {
 		return pe.Status
 	}
-	if m := httpStatusFragment.FindStringSubmatch(err.Error()); m != nil {
-		code, _ := strconv.Atoi(m[1])
-		return code
+	if se, ok := errors.AsType[*source.StatusError](err); ok {
+		return se.Status
 	}
 	return 0
 }

@@ -21,9 +21,8 @@ const Duration probeDeadline = Duration(seconds: 3);
 /// The one request that reaches every answer the streaming engine gives.
 /// It answers a HEAD from the plan and any other range with a 416, both
 /// before it admits a live encode, so neither can meet its overload, the
-/// refusal a busy engine gives a failed load. The price is that an
-/// uncached encode the probe reaches runs on after the probe hangs up,
-/// as every read-behind encode does (asked of the engine upstream).
+/// refusal a busy engine gives a failed load. The encode the probe
+/// starts ends when the engine's idle grace runs out after it hangs up.
 const String probeRange = 'bytes=0-';
 
 /// What the engine asks about media that failed: [url] itself, or, given

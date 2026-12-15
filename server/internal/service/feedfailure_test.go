@@ -81,9 +81,7 @@ func openFeedClients(t *testing.T, allowPrivate bool) (context.Context, *Library
 }
 
 // The reason comes off what the clients actually raise: WaxBin's feed
-// client through AddSource, and WaxDeck's own transcript fetch. Its
-// netsafe package is internal and words these failures without a type to
-// test, so a change of wording there fails here.
+// client through AddSource, and WaxDeck's own transcript fetch.
 func TestFeedFailureReasonOfTheRealClients(t *testing.T) {
 	t.Parallel()
 	host := feedHost(t)
@@ -156,12 +154,15 @@ func TestFeedFailureReasonOfTheRealClients(t *testing.T) {
 	}
 }
 
-// What the real clients cannot be made to raise in a test, worded the way
-// they word it.
+// What the real clients cannot be made to raise in a test, typed the way
+// they type it.
 func TestFeedFailureReasonOfTheRarerFailures(t *testing.T) {
 	t.Parallel()
 	pe := func(err error) error {
-		return &source.ProviderError{SourceType: model.SourceRSS, Op: "enumerate", Err: err}
+		return source.NewProviderError(model.SourceRSS, "enumerate", err)
+	}
+	status := func(code int) error {
+		return pe(&source.StatusError{Status: code, Host: "https://feed.example"})
 	}
 	fetching := func(err error) error {
 		return pe(waxerr.Wrapf(waxerr.CodeIO, "netsafe.Do", &url.Error{Op: "Get", URL: "https://feed.example/rss", Err: err},
@@ -180,8 +181,8 @@ func TestFeedFailureReasonOfTheRarerFailures(t *testing.T) {
 			Err: &net.DNSError{Err: "no such host", Name: "feed.example", IsNotFound: true}}), reasonUnreachable},
 		{"a host that never answers", fetching(timeoutError{}), reasonUnreachable},
 		{"a connection cut mid-body", pe(waxerr.Wrap(waxerr.CodeIO, "netsafe.read", io.ErrUnexpectedEOF)), reasonUnreachable},
-		{"a status the client stopped at", pe(waxerr.New(waxerr.CodeIO, "netsafe.Do", "https://feed.example/rss returned HTTP 304")), reasonHostError},
-		{"a 451", pe(waxerr.New(waxerr.CodeIO, "netsafe.Do", "https://feed.example/rss returned HTTP 451")), reasonHostRefused},
+		{"a status the client stopped at", status(304), reasonHostError},
+		{"a 451", status(451), reasonHostRefused},
 		{"a not-modified nobody asked for", pe(waxerr.New(waxerr.CodeIO, "podcast.AddSource", "feed returned not-modified to an unconditional request")), reasonHostError},
 		{"neither a feed nor not-modified", pe(waxerr.New(waxerr.CodeIO, "podcast.AddSource", "provider returned neither a feed nor not-modified")), reasonHostError},
 		{"a provider's own failure", pe(errors.New("bridge went away")), reasonHostError},
@@ -359,4 +360,36 @@ func TestSubscribeFailureSaysOnlyTheServicesWords(t *testing.T) {
 func pe404() error {
 	return &source.ProviderError{SourceType: model.SourceRSS, Op: "enumerate",
 		Err: waxerr.New(waxerr.CodeNotFound, "netsafe.Do", "https://feed.example/rss returned HTTP 404")}
+}
+
+// A credentialed feed that moves to another host which asks for a login
+// is refused there with the login kept back, and the log says so.
+func TestAWithheldLoginLogsItsOwnCause(t *testing.T) {
+	t.Parallel()
+	var logged lockedBuffer
+	dir := t.TempDir()
+	ctx, svc, uc, _ := openServiceAt(t, dir, func(cfg *Config) {
+		cfg.PodcastDir = filepath.Join(dir, "podcasts")
+		cfg.PodcastRootName = "podcasts"
+		cfg.AllowPrivateFeedHosts = true
+		cfg.Logger = slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	})
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, _, ok := r.BasicAuth(); ok {
+			t.Errorf("the login reached another origin")
+		}
+		http.Error(w, "login", http.StatusUnauthorized)
+	}))
+	t.Cleanup(other.Close)
+	feed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+"/feed.xml", http.StatusFound)
+	}))
+	t.Cleanup(feed.Close)
+	_, _, err := svc.Podcasts.Subscribe(ctx, uc, SubscribeRequest{URL: feed.URL + "/feed.xml", Username: "u", Password: "p"})
+	if FeedFailureReason(err) != reasonHostRefused {
+		t.Fatalf("subscribe = %v, want host-refused", err)
+	}
+	if out := logged.String(); !strings.Contains(out, `cause="login withheld (other origin)"`) {
+		t.Errorf("log = %q, want the withheld login as its cause", out)
+	}
 }

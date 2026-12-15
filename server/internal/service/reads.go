@@ -662,13 +662,7 @@ func truncateHits(hits []SearchHit, limit int) []SearchHit {
 }
 
 func searchHitDTO(h read.SearchHit, prefix string) SearchHit {
-	title, subtitle := h.Title, h.Subtitle
-	if prefix == PrefixEpisode || prefix == PrefixPodcast {
-		// The episode's, the show's and the show author's names, as its
-		// feed gives them.
-		title, subtitle = clipFeedTitle(title), clipFeedTitle(subtitle)
-	}
-	return SearchHit{PID: apiPID(prefix, h.PID), Kind: h.Kind, Title: title, Subtitle: subtitle, Exact: h.Exact, ArtHash: h.ArtHash}
+	return SearchHit{PID: apiPID(prefix, h.PID), Kind: h.Kind, Title: h.Title, Subtitle: h.Subtitle, Exact: h.Exact, ArtHash: h.ArtHash}
 }
 
 // appendUnseen appends the hits of more that hits does not hold.

@@ -771,6 +771,10 @@ func (l *Roots) teachFlowRoot(ctx context.Context, flow FlowRootSync, name, path
 	}
 	l.flowRefused[name] = flowRefusal{path: path, outages: outages}
 	l.log.Warn("the streaming sidecar did not take a library's root", "library", name, "err", err)
+	if engineRefusesName(err) {
+		// For good: no wait ends it, and the originals still play.
+		return "this library browses, downloads and plays its originals directly, but never streams through the engine: " + err.Error()
+	}
 	return "streaming from this library is not available yet: " + err.Error()
 }
 

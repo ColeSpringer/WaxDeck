@@ -381,7 +381,7 @@ func (w *opmlWriter) outlines(f *opmlFolder, depth int) {
 		return cmp.Or(strings.Compare(a.Title, b.Title), strings.Compare(a.URL, b.URL))
 	})
 	for _, feed := range f.feeds {
-		title := clipFeedTitle(feed.Title)
+		title := feed.Title
 		attrs := []string{"text", title}
 		if title != "" {
 			attrs = append(attrs, "title", title)

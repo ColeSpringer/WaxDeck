@@ -1045,7 +1045,9 @@ paths:
         preview does not avoid it. A live link the source refuses
         answers 422 `source-refused`, for any of the reasons the save
         names, and a link to a single video 400 `invalid-request`, as
-        the save does.
+        the save does. A `mirror` or `mirror-trash` preview of a source
+        listing more than 1000 entries answers 400 `invalid-request`
+        with `reason: list-too-long`, as its sync run fails.
       tags: [playlists]
       parameters:
         - $ref: "#/components/parameters/Pid"
@@ -1383,6 +1385,16 @@ components:
           description: When a run last completed successfully.
         lastRun:
           $ref: "#/components/schemas/PlaylistSyncCounts"
+        videoCount:
+          type: integer
+          description: >
+            How many videos the source states the list holds, on the
+            answer to a bind that read a live source and when the source
+            states a count; absent from a read. It counts entries the
+            source hides, so it can differ from what a sync lists. A
+            sync reads at most the first 1000 entries: a `mirror` or
+            `mirror-trash` run of a source listing more fails, and an
+            `append` run adds from those 1000 alone.
 
     PlaylistSourceUpdate:
       type: object

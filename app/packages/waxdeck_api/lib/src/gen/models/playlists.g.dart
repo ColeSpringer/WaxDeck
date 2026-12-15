@@ -450,6 +450,7 @@ class PlaylistSource {
     this.lastAttemptAt,
     this.lastSyncedAt,
     this.lastRun,
+    this.videoCount,
   });
 
   /// Where the members come from: `youtube` for a live URL binding, else the
@@ -498,6 +499,14 @@ class PlaylistSource {
   final DateTime? lastSyncedAt;
 
   final PlaylistSyncCounts? lastRun;
+
+  /// How many videos the source states the list holds, on the answer to a bind
+  /// that read a live source and when the source states a count; absent from a
+  /// read. It counts entries the source hides, so it can differ from what a
+  /// sync lists. A sync reads at most the first 1000 entries: a `mirror` or
+  /// `mirror-trash` run of a source listing more fails, and an `append` run
+  /// adds from those 1000 alone.
+  final int? videoCount;
 }
 
 /// A source binding to store, or the settings to re-save on the one already

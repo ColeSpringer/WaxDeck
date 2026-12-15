@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -60,6 +61,8 @@ type fakeSyncSource struct {
 	// whileListing, when set, runs once inside the next snapshot read:
 	// what changes while a run is listing its source.
 	whileListing func()
+	// videoCount is the count the source states for the list.
+	videoCount int
 }
 
 func syncWatchURL(id string) string { return "https://tube.example/watch?v=" + id }
@@ -165,7 +168,7 @@ func (f *fakeSyncSource) PlaylistSnapshot(_ context.Context, url string, opts sy
 	}
 	snap := &syncsource.PlaylistSnapshot{
 		ID: "PLsync", IdentityKey: "youtube:PLsync", Title: f.title,
-		Truncated: f.truncate,
+		Truncated: f.truncate, VideoCount: f.videoCount,
 	}
 	for i, e := range f.entries {
 		if opts.MaxEntries > 0 && i >= opts.MaxEntries {
@@ -261,7 +264,7 @@ func syncNow(t *testing.T, h *harness, pid string) ToolTask {
 func TestPlaylistSourceBindingLifecycle(t *testing.T) {
 	t.Parallel()
 	media := t.TempDir()
-	src := &fakeSyncSource{playlistURL: "https://tube.example/playlist?list=PLsync", title: "Sync Tapes"}
+	src := &fakeSyncSource{playlistURL: "https://tube.example/playlist?list=PLsync", title: "Sync Tapes", videoCount: 1500}
 	src.setEntries(syncFixtureEntries(t, media, 1)...)
 	h := syncHarness(t, src)
 
@@ -294,7 +297,11 @@ func TestPlaylistSourceBindingLifecycle(t *testing.T) {
 	if bound.Title == nil || *bound.Title != "Sync Tapes" {
 		t.Fatalf("bound title = %v", bound.Title)
 	}
-	if got := getSource(t, h, pl.Pid); got.Mode != "append" || got.Disabled {
+	// The count the source states comes with the bind's answer alone.
+	if bound.VideoCount == nil || *bound.VideoCount != 1500 {
+		t.Fatalf("bound video count = %v, want the 1500 the source states", bound.VideoCount)
+	}
+	if got := getSource(t, h, pl.Pid); got.Mode != "append" || got.Disabled || got.VideoCount != nil {
 		t.Fatalf("read-back = %+v", got)
 	}
 
@@ -1444,6 +1451,29 @@ func TestPlaylistSyncPreviewOfASourceThatDropsTheConnection(t *testing.T) {
 	if body.Code != "source-refused" || body.Params == nil || (*body.Params)["reason"] != "unreachable" {
 		t.Errorf("refusal = %+v, want source-refused for unreachable", body)
 	}
+}
+
+// TestPlaylistSyncPreviewOfAListPastTheCap: a mirror of a list longer
+// than one sync reads is refused as the run refuses it, naming why; an
+// append of it previews.
+func TestPlaylistSyncPreviewOfAListPastTheCap(t *testing.T) {
+	t.Parallel()
+	media := t.TempDir()
+	src := &fakeSyncSource{playlistURL: "https://tube.example/playlist?list=PLsync", title: "Sync Tapes", truncate: true}
+	src.setEntries(syncFixtureEntries(t, media, 1)...)
+	h := syncHarness(t, src)
+
+	pl := createStaticPlaylist(t, h, "Long")
+	resp := h.postJSON(t, "/api/v1/playlists/"+pl.Pid+"/source/preview", map[string]any{
+		"url": src.playlistURL, "mode": "mirror", "intervalHours": 6,
+	})
+	body := decodeStatus[Error](t, resp, 400, "preview of a mirror past the cap")
+	if body.Code != "invalid-request" || body.Params == nil || (*body.Params)["reason"] != "list-too-long" || !strings.Contains(body.Message, "append") {
+		t.Errorf("refusal = %+v, want invalid-request for list-too-long naming append", body)
+	}
+	decodeStatus[PlaylistSyncPreview](t, h.postJSON(t, "/api/v1/playlists/"+pl.Pid+"/source/preview", map[string]any{
+		"url": src.playlistURL, "mode": "append", "intervalHours": 6,
+	}), 200, "preview of an append past the cap")
 }
 
 // TestUnbindHandsTheSourceCoverBack pins that removing the binding

@@ -131,7 +131,8 @@ func TestBindingALinkTheSourceRefusesSaysWhy(t *testing.T) {
 		kind   ErrorKind
 		reason string
 	}{
-		{"private", catalogerr.Wrap(catalogerr.CodeIO, "snapshot", &waxtap.PlaylistUnavailableError{Reason: "This playlist is private."}), KindRefused, "playlist-unavailable"},
+		{"private", catalogerr.Wrap(catalogerr.CodeIO, "snapshot", &waxtap.PlaylistUnavailableError{Kind: waxtap.PlaylistUnavailablePrivate}), KindRefused, "playlist-private"},
+		{"not found", catalogerr.Wrap(catalogerr.CodeIO, "snapshot", &waxtap.PlaylistUnavailableError{Kind: waxtap.PlaylistUnavailableNotFound}), KindRefused, "playlist-not-found"},
 		{"empty", waxtap.ErrPlaylistEmpty, KindRefused, "playlist-empty"},
 		{"throttled", &waxtap.RateLimitError{StatusCode: 429}, KindRefused, "rate-limited"},
 		{"connection dropped", &net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("read", syscall.ECONNRESET)}, KindRefused, "unreachable"},
@@ -224,5 +225,46 @@ func TestBindingALinkNoSourceCouldCheckBindsNothing(t *testing.T) {
 	_, bare, _ := parseAPIPID(pid)
 	if _, err := svc.db.PlaylistSourceFor(ctx, string(bare)); !errors.Is(err, wdb.ErrNotFound) {
 		t.Errorf("an unchecked link bound: %v", err)
+	}
+}
+
+// longLister lists a playlist past one sync's listing cap.
+type longLister struct{ stallingLister }
+
+func (s *longLister) PlaylistSnapshot(ctx context.Context, id string, opts syncsource.SnapshotOptions) (*syncsource.PlaylistSnapshot, error) {
+	snap, err := s.stallingLister.PlaylistSnapshot(ctx, id, opts)
+	if err == nil {
+		snap.Truncated = true
+	}
+	return snap, err
+}
+
+// A mirror of a list longer than one sync reads is refused alike by its
+// dry run and its run: the caller's to fix, naming the way out.
+func TestAMirrorOfAListPastTheCapIsRefusedAlike(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc := acquireFixture(t, &longLister{})
+	pid := boundPlaylist(t, ctx, svc, uc)
+	_, bare, _ := parseAPIPID(pid)
+	row, err := svc.db.PlaylistSourceFor(ctx, string(bare))
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.Mode = playlistSyncModeMirror
+	if err := svc.db.PutPlaylistSource(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	_, previewErr := svc.Playlists.PreviewPlaylistSync(ctx, uc, pid, nil)
+	if KindOf(previewErr) != KindInvalid || RefusalParams(previewErr)["reason"] != reasonListTooLong || !strings.Contains(previewErr.Error(), "append") {
+		t.Fatalf("preview = %v (%s, %v), want invalid-request for %s naming append", previewErr, KindOf(previewErr), RefusalParams(previewErr), reasonListTooLong)
+	}
+	task, err := svc.Playlists.SyncPlaylistSourceNow(ctx, uc, pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drainOnce(t, ctx, svc)
+	got := storedTask(t, ctx, svc, task.ID)
+	if got.State != taskStateFailed || got.ErrorCode != string(KindInvalid) || got.ErrorParams != `{"reason":"`+reasonListTooLong+`"}` || got.Error != previewErr.Error() {
+		t.Errorf("sync = %s, code %q %s, error %q; want it failed as the preview was refused: %q", got.State, got.ErrorCode, got.ErrorParams, got.Error, previewErr.Error())
 	}
 }

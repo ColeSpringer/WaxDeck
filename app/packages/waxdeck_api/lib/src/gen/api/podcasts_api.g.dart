@@ -257,8 +257,10 @@ abstract interface class PodcastsApi {
   /// keeps the file for the caller, fetched now or already on the server, until
   /// they finish the episode after asking for it or stop following the show,
   /// while they can see the podcast library. An episode whose enclosure is a
-  /// playlist or a stream manifest, by its feed's word or by what its host
-  /// answered the relay, has no audio to fetch and answers `not-found`.
+  /// playlist or a stream manifest by its feed's word has no audio to fetch and
+  /// answers `not-found`. One whose host answers a playlist or a page instead
+  /// of audio surfaces as `fetchState: failed` with a `fetchError` saying the
+  /// address did not return audio, at once and without retrying.
   Future<void> fetchEpisode(String pid);
 
   /// `DELETE /episodes/{pid}/fetch`: Remove an episode's fetched audio from the

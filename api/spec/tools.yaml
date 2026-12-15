@@ -578,18 +578,22 @@ components:
             `catalog-busy` (another job holds the catalog),
             `catalog-maintenance`, `read-only` (a library it works in is
             flagged read-only), `storage-unwritable` (a folder refuses
-            the server), `engine-unavailable`, `put-back-blocked` (a file
+            the server), `engine-unavailable`, `library-unavailable` (the
+            streaming engine cannot open a library folder it reads, such
+            as an unmounted drive or share), `put-back-blocked` (a file
             going back from the trash cannot) or `stopped` (the server
-            stopped or the run ran out of time). A `catalog-repair` that
+            stopped or the run ran out of time). A book merge or split, or
+            CUE split, shows `library-unavailable` or
+            `engine-unavailable` while the engine holds its work back,
+            `retryAt` saying when the engine tries again. A `catalog-repair` that
             a catalog hand-off cut short waits too, with
             `catalog-maintenance`, and starts over once the catalog is
             back. A book merge or split, or CUE split, waits at most six
             hours in a row, then ends safely for how far it went. An
             acquisition or playlist sync waits with `source-retry` (the
-            source failed in a way worth retrying), `rate-limited` (the
+            source failed in a way worth retrying) or `rate-limited` (the
             source asked to slow down; `retryAt` follows its retry-after,
-            thirty minutes away at most) or `stalled` (a download showed no activity for three minutes
-            and was stopped to try again), at most three waits in all,
+            thirty minutes away at most), at most three waits in all,
             after which it fails. A string, not a closed enum.
         retryAt:
           type: string
@@ -631,7 +635,10 @@ components:
             report. Shapes may grow fields. An `acquire` task carries
             `url` (the link it was given) and `source` (`video`,
             `playlist` or `channel`: how the link was taken) from the
-            moment it is queued, and once it has run, `canceled`
+            moment it is queued, with `videoCount` for a playlist or
+            channel whose source states one (the count the source
+            states, which can differ from what downloads), and once it
+            has run, `canceled`
             included, `entries` (the titles of the review entries it
             opened, in order) and `truncated` (true when the listing
             stopped at the two-hundred-item cap). A `genre-normalize`
@@ -661,7 +668,11 @@ components:
             `handedOff` marking one a catalog hand-off cut short; and
             once it has run, `after`, the `CatalogConsistency` its
             closing check read. A canceled task's counts say what it did
-            before it stopped.
+            before it stopped. A finished `book-merge`, `book-split` or
+            `cue-split` task carries `damagedSeconds` when its sources had
+            damaged or missing audio: damaged stretches the new files hold
+            as silence, plus what a cut-short source lacked at its end,
+            which they leave out; in whole seconds rounded up.
 
     ToolTaskActivity:
       type: object

@@ -406,8 +406,8 @@ func TestPlayInfoKeepsTheCutWhereHLSCannotServe(t *testing.T) {
 			if !strings.HasPrefix(info.URL, "/media/stream?") || info.Seekable != c.seekable {
 				t.Fatalf("info %+v, want the progressive stream", info)
 			}
-			if !c.seekable && (!strings.Contains(info.URL, "&t=90") || info.StartOffsetMS != 90_000) {
-				t.Fatalf("url %s offset %d, want the cut at 90 s", info.URL, info.StartOffsetMS)
+			if !c.seekable && (!strings.Contains(info.URL, "&t=90.5") || info.StartOffsetMS != 90_500) {
+				t.Fatalf("url %s offset %d, want the cut at 90.5 s", info.URL, info.StartOffsetMS)
 			}
 			ts := b.timelines()
 			ts.mu.Lock()

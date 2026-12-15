@@ -80,6 +80,21 @@ final transcodingActivityProvider = FutureProvider<TranscodingActivity>(
   (ref) => ref.watch(repositoryProvider).getTranscodingActivity(),
 );
 
+/// How often the dashboard asks again what the sidecar last said: a read
+/// of the server's memory, while the server pings it every five minutes
+/// on its own phase, so the tile trails the sidecar by about a minute.
+const sidecarStatusPoll = Duration(minutes: 1);
+
+/// What the attestation sidecar said when the server last asked it, read
+/// again on [sidecarStatusPoll] while the dashboard shows it and afresh
+/// on each visit. No retry: a failed read loses the tile rather than
+/// holding it on a skeleton through the backoff.
+final sidecarStatusProvider = FutureProvider.autoDispose<SidecarStatus>((ref) {
+  final again = Timer(sidecarStatusPoll, ref.invalidateSelf);
+  ref.onDispose(again.cancel);
+  return ref.watch(repositoryProvider).getSidecarStatus();
+}, retry: (_, _) => null);
+
 /// The three maintenance schedules, refetched after every save so last
 /// and next run times stay honest.
 class SchedulesController extends AsyncNotifier<List<Schedule>> {

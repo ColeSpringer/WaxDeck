@@ -6,16 +6,22 @@ import (
 	"strings"
 )
 
-// SameOrigin reports whether two addresses share scheme, host and port, a
-// default port counting as the one it stands for. It is the rule a show's
-// stored credentials are sent under. An address with no host is no origin
-// and matches nothing, and a respelling of a host (a trailing dot, another
-// form of an IPv6 literal) counts as another host.
-func SameOrigin(a, b *url.URL) bool {
-	return a.Hostname() != "" &&
-		strings.EqualFold(a.Scheme, b.Scheme) &&
-		strings.EqualFold(a.Hostname(), b.Hostname()) &&
-		originPort(a) == originPort(b)
+// SameOrigin reports whether a request to hop is at feed's origin: the
+// same scheme, host and port, a default port counting as the one it stands
+// for, or the https form of an http feed at the default ports, as WaxBin's
+// download judges it. It is the rule a show's stored credentials are sent
+// under. An address with no host is no origin and matches nothing, and a
+// respelling of a host (a trailing dot, another form of an IPv6 literal)
+// counts as another host.
+func SameOrigin(hop, feed *url.URL) bool {
+	if hop.Hostname() == "" || !strings.EqualFold(hop.Hostname(), feed.Hostname()) {
+		return false
+	}
+	if strings.EqualFold(hop.Scheme, feed.Scheme) && originPort(hop) == originPort(feed) {
+		return true
+	}
+	return strings.EqualFold(feed.Scheme, "http") && originPort(feed) == "80" &&
+		strings.EqualFold(hop.Scheme, "https") && originPort(hop) == "443"
 }
 
 func originPort(u *url.URL) string {

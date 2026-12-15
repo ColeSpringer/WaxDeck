@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"net/url"
 	"strconv"
 	"strings"
 	"syscall"
@@ -228,6 +227,7 @@ func (l *Podcasts) fetchTranscript(ctx context.Context, rawURL, declaredType str
 var (
 	errTranscriptTooLarge = errors.New("transcript document exceeds the size cap")
 	errPrivateAddress     = errors.New("host resolves to a private address")
+	errTooManyRedirects   = errors.New("too many redirects")
 )
 
 // hostStatusError is a transcript host answering other than 200.
@@ -263,7 +263,7 @@ func (l *Podcasts) transcriptClient() *http.Client {
 			Timeout:   25 * time.Second,
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
 				if len(via) >= 5 {
-					return errors.New("too many redirects")
+					return errTooManyRedirects
 				}
 				return nil
 			},
@@ -343,24 +343,6 @@ func privateIP(ip net.IP) bool {
 		}
 	}
 	return false
-}
-
-// refusedNAT64Host reports whether rawURL's host is a NAT64 literal of an
-// address privateIP refuses, which the catalog's own guard dials.
-func refusedNAT64Host(rawURL string) bool {
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return false
-	}
-	addr, err := netip.ParseAddr(u.Hostname())
-	return err == nil && nat64Prefix.Contains(addr) && privateIP(addr.AsSlice())
-}
-
-// blockedFeedAddress is a subscribe's refusal of a feed on a private
-// address, in the words the catalog's own refusal has.
-func blockedFeedAddress() error {
-	return &Error{Kind: KindInvalid, Msg: feedSentences[reasonBlockedAddress],
-		Err: &feedFault{reason: reasonBlockedAddress, err: errPrivateAddress}}
 }
 
 // parseTranscript classifies and parses the document. Classification

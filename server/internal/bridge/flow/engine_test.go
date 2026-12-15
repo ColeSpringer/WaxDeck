@@ -514,7 +514,7 @@ func TestServeStreamRefusesAnEngineShapeWhileDown(t *testing.T) {
 		{"a format", b, shapedURL(t, b, "tr-X", url.Values{"fmt": {"mp3"}})},
 		{"a bitrate", b, shapedURL(t, b, "tr-X", url.Values{"fmt": {"opus"}, "enc": {"1"}, "br": {"128"}})},
 		{"a window", vb, tokenURL(t, vb, "tr-V")},
-		{"a joined book", b, shapedURL(t, b, "bk-X", url.Values{"f": {"fi-1"}, "join": {"1"}, "fmt": {"mp3"}, "br": {"64"}})},
+		{"a joined book", b, shapedURL(t, b, "bk-X", url.Values{"join": {"1"}, "fmt": {"mp3"}, "br": {"64"}})},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.b.lost(errors.New("gone"))

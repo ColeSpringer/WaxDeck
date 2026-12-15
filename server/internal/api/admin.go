@@ -143,6 +143,35 @@ func (s *Server) GetTranscodingActivity(ctx context.Context, _ GetTranscodingAct
 	}), nil
 }
 
+func (s *Server) GetSidecarStatus(ctx context.Context, _ GetSidecarStatusRequestObject) (GetSidecarStatusResponseObject, error) {
+	if err := requireAdmin(ctx); err != nil {
+		return nil, err
+	}
+	st, err := s.svc.Ingest.SidecarStatus(userCtx(ctx))
+	if err != nil {
+		return nil, err
+	}
+	out := SidecarStatus{
+		Configured:     st.Configured,
+		Reachable:      st.Reachable,
+		State:          SidecarStatusState(st.State),
+		LaunchFailures: st.LaunchFailures,
+	}
+	if st.LaunchError != "" {
+		out.LaunchError = new(st.LaunchError)
+	}
+	if st.FailedChecks > 0 {
+		out.FailedChecks = new(st.FailedChecks)
+	}
+	if !st.RetryAt.IsZero() {
+		out.RetryAt = new(st.RetryAt.UTC())
+	}
+	if !st.CheckedAt.IsZero() {
+		out.CheckedAt = new(st.CheckedAt.UTC())
+	}
+	return GetSidecarStatus200JSONResponse(out), nil
+}
+
 func (s *Server) PutTranscodingLimits(ctx context.Context, req PutTranscodingLimitsRequestObject) (PutTranscodingLimitsResponseObject, error) {
 	uc := userCtx(ctx)
 	if err := requireAdmin(ctx); err != nil {

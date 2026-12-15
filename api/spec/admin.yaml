@@ -877,6 +877,29 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
 
+  /admin/sidecar:
+    get:
+      operationId: getSidecarStatus
+      summary: Read the attestation sidecar's last health check
+      description: >
+        What the WaxSeal sidecar the YouTube bridge attests through said
+        when last asked. The server asks it on a timer (soon after start,
+        then every five minutes), never per request, and the check never
+        wakes a sidecar whose browser is asleep, so this answers from
+        memory. Administrators only.
+      tags: [admin]
+      responses:
+        "200":
+          description: The last answer.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SidecarStatus"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
   /admin/scrobbling:
     get:
       operationId: getScrobblingConfig
@@ -1829,15 +1852,17 @@ components:
               type: string
               description: >
                 Present when the library exists but streaming from it does
-                not work yet, saying what an administrator still has to do.
+                not work, saying why and what an administrator can do.
                 Creating a root reconciles the WaxFlow sidecar so it serves
                 the same directory. A sidecar that cannot open the folder
                 yet keeps the root and mounts it by itself once the folder
                 opens (a container needs the folder mounted into it), and
-                one too old to reload needs a restart; browsing,
-                downloading, and direct playback work meanwhile. A folder
-                with nothing in it yet gives no warning. Absent means
-                streaming works now or will start by itself.
+                one too old to reload needs a restart. A name the sidecar
+                cannot take (one holding ':') keeps the library off it for
+                good: that library never streams through the sidecar.
+                Browsing, downloading, and direct playback work in every
+                case. A folder with nothing in it yet gives no warning.
+                Absent means streaming works now or will start by itself.
               example: >-
                 streaming from this library is not available yet: the
                 sidecar could not open /srv/media/audiobooks
@@ -2326,6 +2351,64 @@ components:
             timelines they hold live at once, released when every one
             of them has gone unfetched for a minute. Absent from a
             server that does not separate them.
+
+    SidecarStatus:
+      type: object
+      description: >
+        The attestation sidecar's last health check.
+      required: [configured, reachable, state, launchFailures]
+      properties:
+        configured:
+          type: boolean
+          description: >
+            Whether the server attests through a sidecar. False sets
+            `state` to `not-configured` and leaves every other field at
+            its empty value.
+        reachable:
+          type: boolean
+          description: Whether the sidecar answered the last check.
+        state:
+          type: string
+          enum:
+            [not-configured, checking, ready, asleep, refused, failing, unreachable]
+          description: >
+            `checking` until the first check answers. `ready`: it holds a
+            session or gets one on the next request. `asleep`: its
+            browser closed after going unused, and the next acquisition
+            launches it again. `refused`: its session launches keep
+            failing, YouTube refusing them most often; acquisitions fall
+            back to lower quality or fail until a launch succeeds.
+            `failing`: its own check confirmed a loss (a dead session it
+            retired, a wedged browser it replaced, or no browser it could
+            launch) and it replaced what it could; `failedChecks` says
+            whether that keeps happening.
+            `unreachable`: no health answer came back (not running, the
+            wrong address or key).
+        launchFailures:
+          type: integer
+          description: >
+            Session launches in a row that failed; 0 once one succeeds.
+        launchError:
+          type: string
+          description: >
+            The sidecar's account of the last failed launch, when
+            `state` is `refused`.
+        failedChecks:
+          type: integer
+          description: >
+            Checks in a row the sidecar answered as `failing`: 1 after a
+            loss it recovers from on its own, more while what it replaced
+            keeps failing. Present while `state` is `failing`.
+        retryAt:
+          type: string
+          format: date-time
+          description: >
+            When the sidecar launches again after a failed launch. Absent
+            when no wait is open.
+        checkedAt:
+          type: string
+          format: date-time
+          description: When the last check answered. Absent while `checking`.
 
     ScheduleKind:
       type: string

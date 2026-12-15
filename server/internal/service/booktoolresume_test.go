@@ -27,9 +27,19 @@ type fakeBookEngine struct {
 	dir  string
 	mu   sync.Mutex
 	jobs map[string][]fixtures.Spec
-	// running is how many polls of a job answer it still running first.
-	running int
+	// running is how many polls of a job answer it still running first,
+	// after the waiting polls that answer it queued waiting on waitCode
+	// until waitUntil.
+	running, waiting int
+	waitCode         string
+	waitUntil        time.Time
+	// damaged is the seconds of damaged or missing audio a done job says
+	// its sources had.
+	damaged float64
+	// onPoll, when set, runs at the nth poll of a job, before it answers.
+	onPoll  func(n int)
 	polls   map[string]int
+	deletes int
 }
 
 func newFakeBookEngine(t *testing.T) *fakeBookEngine {
@@ -95,16 +105,26 @@ func (e *fakeBookEngine) CreateSplitJob(_ context.Context, _ string, cuts []int6
 	return e.job("split", format, pieces, nil), nil
 }
 
-func (e *fakeBookEngine) JobStatus(_ context.Context, id string) (string, float64, int, string, error) {
+func (e *fakeBookEngine) JobStatus(_ context.Context, id string) (flow.JobState, error) {
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	if e.polls == nil {
 		e.polls = map[string]int{}
 	}
-	if e.polls[id]++; e.polls[id] <= e.running {
-		return "running", 50, 0, "", nil
+	e.polls[id]++
+	n, onPoll := e.polls[id], e.onPoll
+	e.mu.Unlock()
+	if onPoll != nil {
+		onPoll(n)
 	}
-	return "done", 100, len(e.jobs[id]), "", nil
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	switch {
+	case n <= e.waiting:
+		return flow.JobState{State: "queued", Wait: &flow.JobWait{Code: e.waitCode, Until: e.waitUntil}}, nil
+	case n <= e.waiting+e.running:
+		return flow.JobState{State: "running", Progress: 50}, nil
+	}
+	return flow.JobState{State: "done", Progress: 100, Outputs: len(e.jobs[id]), DamagedSeconds: e.damaged}, nil
 }
 
 func (e *fakeBookEngine) DownloadJobResult(_ context.Context, id string, index int, dst string, mode os.FileMode) error {
@@ -122,7 +142,19 @@ func (e *fakeBookEngine) DownloadJobResult(_ context.Context, id string, index i
 	return os.WriteFile(dst, data, mode)
 }
 
-func (e *fakeBookEngine) DeleteJob(context.Context, string) error { return nil }
+func (e *fakeBookEngine) DeleteJob(context.Context, string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.deletes++
+	return nil
+}
+
+// dropped is how many jobs the engine was asked to drop.
+func (e *fakeBookEngine) dropped() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.deletes
+}
 
 // errStopped is how a test ends a book tool's run where a crash or a
 // restart would.

@@ -47,6 +47,7 @@ func (p *Provider) PlaylistSnapshot(ctx context.Context, url string, opts syncso
 		Title:       pl.Title,
 		Author:      pl.Author,
 		Truncated:   cut,
+		VideoCount:  pl.VideoCount,
 	}
 	failures, wholesale := p.enrichFailures(pl)
 	for i := range pl.Entries {

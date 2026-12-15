@@ -477,15 +477,18 @@ func (l *Playback) BookPieces(ctx context.Context, uc *UserCtx, apiItemPID strin
 	return out, nil
 }
 
-// The bridge plays a book in parts as one stream through this.
-var _ flow.PartsResolver = (*Playback)(nil)
+// The bridge plays a book in parts as one stream through these.
+var (
+	_ flow.PartsResolver  = (*Playback)(nil)
+	_ flow.LoudnessReader = (*Playback)(nil)
+)
 
 // StreamParts lays out a multi-file book for the engine's joined stream:
 // every part in reading order, its source, and the rate and channel count
 // the stream's one envelope is chosen from. The item is read once and each
-// file once, as BookPieces reads them, and no loudness is read: a joined
-// stream is not voice-boosted. Nil for anything that is not a book in
-// parts.
+// file once, as BookPieces reads them, and no loudness is read: the joined
+// stream reads that (FillLoudness) only as it plays. Nil for anything that
+// is not a book in parts.
 func (l *Playback) StreamParts(ctx context.Context, apiItemPID string) ([]flow.Part, error) {
 	parts, err := l.BookParts(ctx, apiItemPID)
 	if err != nil || len(parts) == 0 {

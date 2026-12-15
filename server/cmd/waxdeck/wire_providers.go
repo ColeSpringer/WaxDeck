@@ -58,6 +58,15 @@ func acquisitionProviders(cfg acquisitionConfig, dataDir, podcastDir string, sto
 	return providers
 }
 
+// sidecarProbe asks the WaxSeal sidecar the YouTube bridge attests
+// through how it is; nil when the bridge is off or attests through none.
+func sidecarProbe(cfg acquisitionConfig) service.SidecarProbe {
+	if !cfg.youtube || cfg.sealURL == "" {
+		return nil
+	}
+	return waxtapsource.NewSealProbe(cfg.sealURL, cfg.sealKey)
+}
+
 // newMatchSource is the matching engine's candidate source; nil when
 // matching is off.
 func newMatchSource(cfg matchingConfig, agent string) *waxproviders.Source {

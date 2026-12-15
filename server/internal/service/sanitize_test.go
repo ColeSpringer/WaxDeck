@@ -96,15 +96,15 @@ func TestFeedPlainText(t *testing.T) {
 	}
 }
 
-// The text is cut as a feed title is, to its first thousand characters,
-// never partway through one and never on a trailing space.
-func TestFeedPlainTextIsCutLikeATitle(t *testing.T) {
+// The text is cut to its first thousand characters, never partway through
+// one and never on a trailing space.
+func TestFeedPlainTextIsCutToAThousandCharacters(t *testing.T) {
 	t.Parallel()
 	got := feedPlainText(strings.Repeat("<p>\u00e9\u00e9n</p>", 5000))
-	if n := utf8.RuneCountInString(got); n > feedTitleMaxChars || n < feedTitleMaxChars-1 || !utf8.ValidString(got) {
-		t.Fatalf("a long description reads %d characters (valid %v), want the first %d", n, utf8.ValidString(got), feedTitleMaxChars)
+	if n := utf8.RuneCountInString(got); n > plainTextMaxChars || n < plainTextMaxChars-1 || !utf8.ValidString(got) {
+		t.Fatalf("a long description reads %d characters (valid %v), want the first %d", n, utf8.ValidString(got), plainTextMaxChars)
 	}
-	if want := strings.TrimRight(clipFeedTitle(strings.Repeat("\u00e9\u00e9n ", 1000)), " "); got != want {
+	if want := strings.TrimRight(firstChars(strings.Repeat("\u00e9\u00e9n ", 1000), plainTextMaxChars), " "); got != want {
 		t.Errorf("the cut = %q..., want %q...", got[:40], want[:40])
 	}
 	if strings.HasSuffix(got, " ") || strings.HasPrefix(got, " ") {

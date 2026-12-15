@@ -266,12 +266,27 @@ Future<void> acquireFromUrl(
   if (task != null) queued(task);
 }
 
-/// What was queued, by name when the answer carries one.
+/// How many items one acquisition downloads at most, the server's cap.
+const _acquireCap = 200;
+
+/// What was queued, by name when the answer carries one, with the count of
+/// videos the source states for a list and, past the cap, that only the
+/// first of them download.
 String _queuedMessage(AppLocalizations l10n, ToolTask task) {
   final title = task.itemTitle?.trim() ?? '';
-  if (title.isEmpty) return l10n.uploadsAcquireQueued;
   final source = task.summary?['source'];
-  return l10n.uploadsAcquireQueuedTitled(source is String ? source : '', title);
+  final queued = title.isEmpty
+      ? l10n.uploadsAcquireQueued
+      : l10n.uploadsAcquireQueuedTitled(source is String ? source : '', title);
+  return switch (task.summary?['videoCount']) {
+    final int count when count > _acquireCap =>
+      l10n.uploadsAcquireQueuedPastCap(queued, count, _acquireCap),
+    final int count when count > 0 => l10n.uploadsAcquireQueuedCount(
+      queued,
+      count,
+    ),
+    _ => queued,
+  };
 }
 
 /// Picks files and hands them to the shared upload flow.

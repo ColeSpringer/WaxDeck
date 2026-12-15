@@ -306,9 +306,9 @@ func TestARemovalWhileAwayThatCannotWriteTheFileStillUnmapsTheRoot(t *testing.T)
 // An unmount and a re-add of one name, made in that order while the
 // engine is away (a library that took a removed one's name, in another
 // folder, the way a start finds them), land in that order: the old folder
-// leaves the file at once, the answer reloads that, and the new folder
-// goes in at the answer's offer. The file then names the new folder only,
-// which the bridge maps: the sidecar and the bridge agree on the name.
+// leaves the file and the new one goes in, at once, and the answer
+// reloads both. The file then names the new folder only, which the bridge
+// maps: the sidecar and the bridge agree on the name.
 func TestAnUnmountThenAReAddOfOneNameWhileAwayLandInOrder(t *testing.T) {
 	t.Parallel()
 	path := writeTwoRootConfig(t)
@@ -320,21 +320,16 @@ func TestAnUnmountThenAReAddOfOneNameWhileAwayLandInOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := b.SyncRoot(ctx, "books", newBooks); err != nil {
-		t.Fatalf("the re-add while away = %v, want it held", err)
+		t.Fatalf("the re-add while away = %v, want it taken", err)
 	}
-	if names := configRootNames(t, path); !slices.Equal(names, []string{"lib", "tail"}) {
-		t.Fatalf("the file lists %v while away, want the old books gone and the new one held", names)
+	if names := configRootNames(t, path); !slices.Equal(names, []string{"lib", "tail", "books"}) {
+		t.Fatalf("the file lists %v while away, want the new books in it", names)
 	}
 	e.away.Store(false)
 	connect(t, b)
-	// The offer the answer's re-sync makes of every root the bridge does
-	// not map, the held add among them.
-	if err := b.SyncRoot(ctx, "books", newBooks); err != nil {
-		t.Fatal(err)
-	}
 	reloads := e.reloadsSoFar()
-	if len(reloads) != 2 || !slices.Equal(reloads[0], []string{"lib", "tail"}) || !slices.Contains(reloads[1], "books") {
-		t.Fatalf("reloads = %v, want the removal's, then the add's", reloads)
+	if len(reloads) != 1 || !slices.Equal(reloads[0], []string{"lib", "tail", "books"}) {
+		t.Fatalf("reloads = %v, want one at the answer carrying both changes", reloads)
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {

@@ -239,7 +239,7 @@ func settingsDTO(row wdb.Subscription) SubscriptionSettings {
 func (l *Podcasts) showDTO(ctx context.Context, uc *UserCtx, pod *model.Podcast, withCounts bool, own string) (PodcastShow, error) {
 	out := PodcastShow{
 		PID:             apiPID(PrefixPodcast, pod.PID),
-		Title:           clipFeedTitle(pod.Title),
+		Title:           pod.Title,
 		Author:          pod.Author,
 		DescriptionHTML: sanitizeShowNotes(pod.Description),
 		notes:           pod.Description,
@@ -278,24 +278,6 @@ func (l *Podcasts) showDTO(ctx context.Context, uc *UserCtx, pod *model.Podcast,
 		out.ArtSource = l.Reads.artSourceForRef(ctx, model.EntityRef{Type: model.ArtPodcast, PID: pod.PID}, "")
 	}
 	return out, nil
-}
-
-// feedTitleMaxChars bounds a show's or an episode's title wherever WaxDeck
-// names one: its feed gives it, and a feed can carry one as long as the
-// feed itself.
-const feedTitleMaxChars = 1000
-
-// clipFeedTitle is a feed-given title cut to its first feedTitleMaxChars
-// characters.
-func clipFeedTitle(s string) string {
-	n := feedTitleMaxChars
-	for i := range s {
-		if n == 0 {
-			return s[:i]
-		}
-		n--
-	}
-	return s
 }
 
 // privateShow is the sticky privacy rule, written once: credentialed
@@ -682,9 +664,9 @@ func (l *Podcasts) episodeSummary(ctx context.Context, ep *model.Episode, facts 
 		ItemSummary: ItemSummary{
 			PID:        apiPID(PrefixEpisode, ep.PID),
 			MediaType:  "podcast",
-			Title:      clipFeedTitle(ep.Title),
-			Artist:     clipFeedTitle(ep.PodcastTitle),
-			Album:      clipFeedTitle(ep.PodcastTitle),
+			Title:      ep.Title,
+			Artist:     ep.PodcastTitle,
+			Album:      ep.PodcastTitle,
 			SortKey:    model.SortKey(ep.Title),
 			DurationMS: ep.DurationMS,
 			ArtHash:    facts.art[ep.PID],

@@ -343,6 +343,22 @@ mixin FakeAdmin on FakeRepositoryState implements AdminApi {
     );
   }
 
+  /// What the attestation sidecar said when last asked; none configured
+  /// unless a test sets one.
+  SidecarStatus sidecarStatus = const SidecarStatus(
+    configured: false,
+    reachable: false,
+    state: 'not-configured',
+    launchFailures: 0,
+  );
+
+  @override
+  Future<SidecarStatus> getSidecarStatus() async {
+    final error = adminError;
+    if (error != null) throw error;
+    return sidecarStatus;
+  }
+
   /// Maintenance schedules by kind.
   final Map<String, Schedule> schedules = {
     for (final kind in const ['scan', 'backup', 'prune', 'analyze', 'enrich'])

@@ -121,6 +121,24 @@ func TestALibraryTheBridgeRefusesWhileTheEngineIsAwaySaysWhy(t *testing.T) {
 	}
 }
 
+// A library whose name the engine cannot take is told so for good, with
+// what still works, never to wait.
+func TestALibraryNameTheEngineCannotTakeIsWarnedOfForGood(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc := newCatalogFixture(t)
+	bridge := &fakeFlowRoots{names: []string{"lib"}, syncErr: &flow.RootNameError{Name: "Audiobooks: Kids"}}
+	svc.Roots.SetEngineState(ctx, EngineState{Configured: true, Connected: true})
+	svc.Roots.SetFlowRoots(bridge)
+
+	info, err := svc.Roots.AddLibrary(ctx, uc, AddLibraryInput{Name: "Audiobooks: Kids", Path: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := info.StreamingWarning; strings.Contains(w, "yet") || !strings.Contains(w, "plays its originals directly") || !strings.Contains(w, "cannot take a library named") {
+		t.Fatalf("streaming warning = %q, want a refusal for good saying the originals play", w)
+	}
+}
+
 // Book merging names an engine that is away rather than one that is
 // missing, which the administrator reads to wait rather than to set one
 // up.
@@ -180,19 +198,10 @@ type hookedFlowRoots struct {
 	fakeFlowRoots
 	ups   []func(context.Context, flow.Status)
 	downs []func()
-	helds []func([]string)
 }
 
 func (f *hookedFlowRoots) OnUp(fn func(context.Context, flow.Status)) { f.ups = append(f.ups, fn) }
 func (f *hookedFlowRoots) OnDown(fn func())                           { f.downs = append(f.downs, fn) }
-func (f *hookedFlowRoots) OnHeld(fn func([]string))                   { f.helds = append(f.helds, fn) }
-
-// held is an answer that crosses nothing finding the named roots held.
-func (f *hookedFlowRoots) held(names ...string) {
-	for _, fn := range f.helds {
-		fn(names)
-	}
-}
 
 func (f *hookedFlowRoots) up(ctx context.Context) {
 	for _, fn := range f.ups {
@@ -358,8 +367,8 @@ func bridgeOverFakeSidecar(t *testing.T, ctx context.Context, svc *Library, cann
 		t.Fatal("an engine that is away answered")
 	}
 	// The boot's sync offers the catalog's root while the engine is away;
-	// the bridge holds it.
-	waitFor(t, func() bool { return strings.Contains(logs.String(), "held=[lib]") }, "the boot's offer held")
+	// the bridge writes it for the engine's answer.
+	waitFor(t, func() bool { return strings.Contains(logs.String(), "added=[lib]") }, "the boot's offer written")
 	return bridge, e, configPath
 }
 
@@ -439,17 +448,17 @@ func newFakeSidecar(t *testing.T, configPath, cannotOpen string) (*fakeSidecar, 
 }
 
 // A root the sidecar cannot open, offered at a start while the engine is
-// not answering yet (every compose start), is held until the engine
-// answers and a reload takes it. The engine keeps it, unmounted, and
-// retries it itself: the root goes into the config file and the bridge's
-// table, and it is not remembered as refused, so it is not offered again.
+// not answering yet (every compose start), goes into the config file the
+// engine starts from at once, since it starts all the same and keeps the
+// root unmounted, retrying it itself. Its answer reloads it once, and it
+// is not remembered as refused, so it is not offered again.
 func TestARootTheSidecarCannotOpenIsKeptAtItsAnswer(t *testing.T) {
 	t.Parallel()
 	ctx, svc, _ := newCatalogFixture(t)
 	logs := &lockedBuffer{}
 	bridge, e, configPath := bridgeOverFakeSidecar(t, ctx, svc, "lib", logs)
-	if got := sidecarConfigNames(t, configPath); len(got) != 0 {
-		t.Fatalf("config before the engine answered = %v, want no roots", got)
+	if got := sidecarConfigNames(t, configPath); !slices.Equal(got, []string{"lib"}) {
+		t.Fatalf("config before the engine answered = %v, want lib", got)
 	}
 
 	e.away.Store(false)
@@ -475,56 +484,26 @@ func TestARootTheSidecarCannotOpenIsKeptAtItsAnswer(t *testing.T) {
 	}
 }
 
-// One the sidecar can open goes in at its answer: checked by the reload,
-// then in the config file and the bridge's table.
-func TestARootHeldWhileTheEngineIsAwayGoesInAtItsAnswer(t *testing.T) {
+// One the sidecar can open is reloaded at its answer, once.
+func TestARootWrittenWhileTheEngineIsAwayIsReloadedAtItsAnswer(t *testing.T) {
 	t.Parallel()
 	ctx, svc, _ := newCatalogFixture(t)
 	logs := &lockedBuffer{}
 	bridge, e, configPath := bridgeOverFakeSidecar(t, ctx, svc, "", logs)
-	if got := sidecarConfigNames(t, configPath); len(got) != 0 {
-		t.Fatalf("config before the engine answered = %v, want no roots", got)
+	if got := sidecarConfigNames(t, configPath); !slices.Equal(got, []string{"lib"}) {
+		t.Fatalf("config before the engine answered = %v, want lib", got)
 	}
 	e.away.Store(false)
 	if err := bridge.Connect(ctx); err != nil {
 		t.Fatal(err)
 	}
-	// The bridge maps a root before its reload writes the file, and the
-	// offer holds this lock to its end.
-	waitFor(t, func() bool {
-		svc.Roots.flowSyncMu.Lock()
-		defer svc.Roots.flowSyncMu.Unlock()
-		return slices.Contains(bridge.RootNames(), "lib")
-	}, "the held root taken at the answer")
+	if !slices.Contains(bridge.RootNames(), "lib") {
+		t.Fatal("the root written while the engine was away is not mapped")
+	}
 	if got := sidecarConfigNames(t, configPath); !slices.Equal(got, []string{"lib"}) {
 		t.Fatalf("config after the answer = %v, want lib", got)
 	}
 	if n := e.offers("lib"); n != 1 {
 		t.Fatalf("lib offered %d times, want once", n)
 	}
-}
-
-// A library whose root the engine did not answer for while it stayed up
-// (a reload that ran out of time on a slow mount) gets the warning a
-// refused one gets while it waits, and is offered again at the next answer
-// that finds it held, though nothing crossed.
-func TestALibraryWhoseReloadGetsNoAnswerIsOfferedAgainAtTheNextAnswer(t *testing.T) {
-	t.Parallel()
-	ctx, svc, uc := newCatalogFixture(t)
-	bridge := &hookedFlowRoots{fakeFlowRoots: fakeFlowRoots{names: []string{"lib"}}}
-	svc.Roots.FollowEngine(ctx, bridge)
-	bridge.up(ctx)
-	bridge.refuse(flow.ErrRootHeld)
-
-	dir := t.TempDir()
-	info, err := svc.Roots.AddLibrary(ctx, uc, AddLibraryInput{Name: "books", Path: dir})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(info.StreamingWarning, "not available yet") {
-		t.Fatalf("streaming warning = %q, want the one a refused library gets", info.StreamingWarning)
-	}
-	bridge.refuse(nil)
-	bridge.held("books")
-	waitFor(t, func() bool { return slices.Contains(bridge.RootNames(), "books") }, "the held root offered again at the next answer")
 }

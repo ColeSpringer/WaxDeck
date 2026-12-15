@@ -77,7 +77,7 @@ func (f *fakeTap) Enumerate(ctx context.Context, url string, opts waxtap.Enumera
 	if f.enumErr != nil {
 		return nil, f.enumErr
 	}
-	out := &waxtap.Playlist{ID: f.playlist.ID, Title: f.playlist.Title, Author: f.playlist.Author}
+	out := &waxtap.Playlist{ID: f.playlist.ID, Title: f.playlist.Title, Author: f.playlist.Author, VideoCount: f.playlist.VideoCount}
 	for _, e := range f.playlist.Entries {
 		if opts.Stop != nil && opts.Stop(e.VideoID) {
 			break
@@ -2252,6 +2252,23 @@ func TestProbeDecidesTheShapeFromTheLink(t *testing.T) {
 	}
 }
 
+// The check of a list carries the count the source states from its one-entry
+// listing, which a video has none of.
+func TestProbeReadsTheListsStatedCount(t *testing.T) {
+	t.Parallel()
+	f := channelFake(1)
+	f.playlist.VideoCount = 500
+	p := testProvider(t, f, nil)
+	list, err := p.Probe(context.Background(), "https://www.youtube.com/playlist?list=PLexample0123456789", false)
+	if err != nil || list.Count != 500 {
+		t.Errorf("list check = %+v (%v), want the 500 the source states", list, err)
+	}
+	video, err := p.Probe(context.Background(), "https://www.youtube.com/watch?v=dQw4w9WgXcQ", false)
+	if err != nil || video.Count != 0 {
+		t.Errorf("video check = %+v (%v), want no count", video, err)
+	}
+}
+
 // A link that names no video, playlist or channel is refused in WaxDeck's
 // words before the source is asked anything; a foreign host's list= is not
 // a YouTube playlist.
@@ -2289,7 +2306,7 @@ func TestProbeKeepsTheShapeWhenTheSourceFails(t *testing.T) {
 		shape string
 	}{
 		"a throttled list":  {"https://www.youtube.com/playlist?list=PLexample0123456789", waxtap.ErrRateLimited, syncsource.ShapePlaylist},
-		"a private list":    {"https://www.youtube.com/playlist?list=PLexample0123456789", &waxtap.PlaylistUnavailableError{Reason: "This playlist is private."}, syncsource.ShapePlaylist},
+		"a private list":    {"https://www.youtube.com/playlist?list=PLexample0123456789", &waxtap.PlaylistUnavailableError{Kind: waxtap.PlaylistUnavailablePrivate}, syncsource.ShapePlaylist},
 		"a Shorts shelf":    {"https://www.youtube.com/playlist?list=UUSH0123456789abcdefghijkl", waxtap.ErrShortsPlaylist, syncsource.ShapePlaylist},
 		"a private video":   {"https://www.youtube.com/watch?v=dQw4w9WgXcQ", waxtap.ErrLoginRequired, syncsource.ShapeVideo},
 		"a throttled video": {"https://www.youtube.com/watch?v=dQw4w9WgXcQ", waxtap.ErrRateLimited, syncsource.ShapeVideo},

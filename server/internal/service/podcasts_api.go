@@ -99,9 +99,6 @@ func (l *Podcasts) subscribe(ctx context.Context, uc *UserCtx, req SubscribeRequ
 	if u, err := url.Parse(rawURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") {
 		return Subscription{}, false, errInvalid("url must be http or https")
 	}
-	if !l.allowPrivateFeedHosts && refusedNAT64Host(rawURL) {
-		return Subscription{}, false, blockedFeedAddress()
-	}
 	folder, err := subscriptionFolder(req.Folder)
 	if err != nil {
 		return Subscription{}, false, err
@@ -869,14 +866,10 @@ func (l *Podcasts) EpisodeDetailFor(ctx context.Context, uc *UserCtx, apiEpisode
 		Persons:         feedPersonsDTO(det.Persons),
 		Soundbites:      soundbitesDTO(det.Soundbites),
 	}
-	for i, ch := range det.Chapters {
-		out.Chapters = append(out.Chapters, ChapterMark{
-			Index: i, Title: ch.Title, StartMS: ch.StartMS, EndMS: ch.EndMS,
-		})
-	}
-	// The catalog stores an episode's chapters when it downloads it, so
-	// one that is only streamed has them from the feed's document instead.
-	if len(out.Chapters) == 0 {
+	out.Chapters = chapterMarks(det.Chapters)
+	// A streamed episode's chapters are stored the first time a reader
+	// who may spend its feed opens it.
+	if len(out.Chapters) == 0 && det.Episode.ChaptersURL != "" {
 		out.Chapters = l.fetchedChapters(ctx, uc.ID, det.Episode)
 	}
 	return out, nil
@@ -999,7 +992,7 @@ func (l *Podcasts) QueueEpisodeFetch(ctx context.Context, uc *UserCtx, apiEpisod
 		}
 		return nil
 	}
-	if l.playlistEnclosure(ctx, ep) {
+	if playlistEnclosure(ep) {
 		return errNotFound("episode " + apiEpisodePID + " names a playlist, not audio; there is nothing to fetch")
 	}
 	if l.podcastDir == "" {

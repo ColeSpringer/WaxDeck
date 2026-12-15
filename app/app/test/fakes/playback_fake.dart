@@ -119,13 +119,13 @@ mixin FakePlayback on FakeRepositoryState implements PlaybackApi {
     // presentation: seekable, and never cut.
     final presents = hls == true && rendersHls;
     // What the server does with a position on a stream it cannot range:
-    // cuts it there, floored to the second, and says where.
+    // cuts it there, to the millisecond, and says where.
     ({String query, int offsetMs}) cutAt(int? atMs, {required bool seekable}) {
       if (seekable || atMs == null || atMs < 1000) {
         return (query: '', offsetMs: 0);
       }
-      final seconds = atMs ~/ 1000;
-      return (query: '&t=$seconds', offsetMs: seconds * 1000);
+      final seconds = atMs % 1000 == 0 ? '${atMs ~/ 1000}' : '${atMs / 1000}';
+      return (query: '&t=$seconds', offsetMs: atMs);
     }
 
     final episode = findEpisode(pid);

@@ -39,6 +39,7 @@ export 'models/admin.g.dart'
         Schedule,
         ScrobblingAdminConfig,
         SealedCasualty,
+        SidecarStatus,
         ThumbnailCacheReport,
         ThumbnailPruneResult,
         ThumbnailRung,
