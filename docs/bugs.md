@@ -36,7 +36,7 @@ List of current bugs or correctness issues. Also an area for me to keep my rambl
 
 [11-27-26] Should change the order of sections in the lower half of the sidebar on the left. Listening stats should be at the bottom and App settings at the top at the very least. (this is just on web. might also need to be rearranged on mobile/desktop if they are also in this same order for their equivalent)
 
-[11-27-26] Scrolling up and down quickly is laggy on the edit metadata page. Look into this problem in general in case it also shows in other places. UPDATE: after further updates, there noticable lag in general when switching pages. Overall, need to look into UI performance across the board as it feels (looks?) more sluggish throughout than it used to.
+[11-27-26] Scrolling up and down quickly is laggy on the edit metadata page. Look into this problem in general in case it also shows in other places. UPDATE: after further updates, there noticable lag in general when switching pages. Overall, need to look into UI performance across the board as it feels (looks?) more sluggish throughout than it used to. UPDATE2: A lot of the performance issues seem to be firefox specific. At least when it comes with overall sluggishness. Testing in Chrome feels good for the most part. The scrolling issue pointed out earlier is still a problem for both. Still would be good to look into overall performance but need to look into firefox specific issues.
 
 [12-14-26] The "Type ORGANIZE to confirm" is not necessary. Actions like that should be reserved to destructive actions or similar. Organization is not among those and should should be applied once the user hits apply (especially since we have a preview and an "undo moves" action)
 

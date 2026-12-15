@@ -391,6 +391,38 @@ Every entry carries a gate tag saying what actually blocks it:
   `engines.spec.ts` holds Safari to the JavaScript build. Lifted by a
   WebKit whose footprint at a ratio of 2 drops, measured the same way, or
   by a measurement on a real iPhone that contradicts this one.
+- `[in-repo]` **The web engine fetches Noto shards that 404 whenever
+  text beats its deferred face.** `FontWarmupInterceptor` starts the CJK
+  face (16 MB) or the emoji face (10 MB) when an API response names its
+  script, but the screen lays that text out in the same frame, and the
+  face installs 150 to 200 ms later on localhost (seconds over a LAN).
+  Flutter 3.50's `FallbackFontService` finds the codepoints unresolved
+  and asks `vendor/wax-font-fallback/` for Noto shards, which 404 by
+  design. It tries up to five candidate fonts per Unicode component
+  (Han in an English browser: SC, TC, HK, JP, KR) and switches itself
+  off for the session after ten failures. Measured 2026-12-15 on one
+  load of a list with Han, kana, Hangul and emoji names: 10 failed
+  requests and 23 console warnings, in Chrome and Firefox alike. The
+  text renders right once the owned face lands; until then it draws
+  boxes. Release builds cannot turn the engine's fallback off
+  (`ui_web.TestEnvironment.setUp` throws outside debug). The fix is a
+  placeholder face of about 1 KB whose format-13 cmap maps every
+  codepoint `WaxFonts` routes to a deferred face onto one glyph,
+  generated from the same ranges, last in the owned chain, and loaded
+  at startup on the web only (native draws those codepoints with system
+  faces until the bundled one lands, and must not see it). The engine
+  then finds nothing unresolved and never fetches. Checked 2026-12-15
+  against the shipped CanvasKit: a paragraph naming such a face reports
+  none of its CJK codepoints unresolved; skwasm, which the wasm build
+  runs, is unchecked. Open when it is built: a blank glyph avoids the
+  flash of boxes but needs typed text (the search field) warmed too, a
+  box keeps today's look. It also wants an assertion in `fonts.spec.ts`
+  that no shard is requested, and the `fontFallbackBaseUrl` comment in
+  `web/index.html` rewritten, since "a shard request 404s and is not
+  repeated" understates this. Holding the response in the interceptor
+  until the face lands was the other route: it reverses the rule that
+  rendering never waits on a font, and a slow first load still races.
+  Deferred by the owner on 2026-12-15.
 - `[decision]` **CI runs the engine at the go.mod pin, not the image
   users pull** (2026-11-06). `deploy/compose.yaml` names WaxFlow's own
   image, which does not exist yet, so the compose job builds the stock
