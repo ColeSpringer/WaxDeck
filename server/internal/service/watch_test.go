@@ -413,14 +413,16 @@ func TestALibraryAddedWhileRunningIsWatched(t *testing.T) {
 
 // An overflow loses events nothing can name, and WaxBin answers it by
 // scheduling every root's own folder: that is one whole scan of the
-// library, not a folder scan of its root.
+// library, not a folder scan of its root. The track is there before the
+// watcher starts, as if its events were lost: one dropped in while it runs
+// raises its own hand-over of the root, a second whole scan.
 func TestAnOverflowScansTheLibraryWhole(t *testing.T) {
 	t.Parallel()
 	lib := t.TempDir()
+	dropTrack(t, lib, "Lost To An Overflow")
 	ctx, svc := openWatched(t, []Root{{Name: "lib", Path: lib}}, nil)
 	pid := tablePID(t, svc, lib)
 	rec := recordWatch(svc)
-	dropTrack(t, lib, "Lost To An Overflow")
 	if _, err := (watchEngine{svc.Roots}).Rescan(ctx, model.PID(pid), lib, false); err != nil {
 		t.Fatal(err)
 	}

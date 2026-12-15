@@ -418,11 +418,11 @@ Every entry carries a gate tag saying what actually blocks it:
   flash of boxes but needs typed text (the search field) warmed too, a
   box keeps today's look. It also wants an assertion in `fonts.spec.ts`
   that no shard is requested, and the `fontFallbackBaseUrl` comment in
-  `web/index.html` rewritten, since "a shard request 404s and is not
-  repeated" understates this. Holding the response in the interceptor
-  until the face lands was the other route: it reverses the rule that
-  rendering never waits on a font, and a slow first load still races.
-  Deferred by the owner on 2026-12-15.
+  `web/index.html`, which describes the requests it ends, rewritten.
+  Holding the response in the interceptor until the face lands was the
+  other route: it reverses the rule that rendering never waits on a
+  font, and a slow first load still races. Deferred by the owner on
+  2026-12-15.
 - `[decision]` **CI runs the engine at the go.mod pin, not the image
   users pull** (2026-11-06). `deploy/compose.yaml` names WaxFlow's own
   image, which does not exist yet, so the compose job builds the stock

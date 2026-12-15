@@ -260,10 +260,13 @@
         // is served, vendored at the engine's own path by
         // tools/fetch-fonts.sh, since the renderers want a face to fall
         // back on before any text is laid out. The shards are not: the
-        // owned chain in waxdeck_ui covers what WaxDeck renders, so a
-        // shard request 404s and is not repeated. Absolute, because
-        // skwasm puts a relative base under assets/ and CanvasKit does
-        // not, and both have to find the same file.
+        // owned chain in waxdeck_ui covers what WaxDeck renders, but text
+        // laid out before its script's deferred face lands asks for them,
+        // and each 404s. The engine never asks for a shard twice, tries at
+        // most five for any one character, and turns its fallback off for
+        // the session after ten failures (docs/deferred-work.md).
+        // Absolute, because skwasm puts a relative base under assets/ and
+        // CanvasKit does not, and both have to find the same file.
         fontFallbackBaseUrl: new URL('vendor/wax-font-fallback/', document.baseURI).href,
       },
     });
