@@ -100,6 +100,10 @@ mixin FakeRadio on FakeRepositoryState implements RadioApi {
       url: '/media/radio/$pid?mt=fake',
       nowPlaying: line,
       nowPlayingItemPid: radioNowPlayingItemPid[pid],
+      nowPlayingItemArtUrl: switch (radioNowPlayingItemPid[pid]) {
+        final match? => '/api/v1/items/$match/art?v=1',
+        null => null,
+      },
       nowPlayingArtKey: radioNowPlayingArtKey[pid],
       nowPlayingSaved: saved != null,
       nowPlayingSavedPid: saved?.pid,
@@ -120,8 +124,9 @@ mixin FakeRadio on FakeRepositoryState implements RadioApi {
   final Map<String, String> radioNowPlaying = {};
 
   /// The library item a station's announced line resolved to, where the
-  /// server matched one. What gives a station a cover of its own rather
-  /// than its logo, and so what the face's artwork shape follows.
+  /// server matched one, its cover answered at version `1`. What gives a
+  /// station a cover of its own rather than its logo, and so what the
+  /// face's artwork shape follows.
   final Map<String, String> radioNowPlayingItemPid = {};
 
   /// The saved songs, newest first, keyed by the announced line so the

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/colespringer/waxbin"
+	"github.com/colespringer/waxbin/art"
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/source"
 	waxlabel "github.com/colespringer/waxlabel"
@@ -28,28 +29,29 @@ func TestArtRankOrdersTheSources(t *testing.T) {
 		}}
 	}
 	const caa = "https://coverartarchive.org"
+	placeholder := prov(model.SourceTag, "", "")
+	placeholder.Placeholder = true
 	for _, tc := range []struct {
-		name       string
-		prov       *model.ArtProvenance
-		locked     bool
-		downloaded string
-		want       int
+		name   string
+		prov   *model.ArtProvenance
+		locked bool
+		want   int
 	}{
-		{"a user's cover", prov(model.SourceUser, "", ""), false, "", artRankHeld},
-		{"a locked download thumbnail", prov(model.SourceTag, "", ""), true, "youtube", artRankHeld},
-		{"a lock with nothing behind it", nil, true, "", artRankHeld},
-		{"the archive's release front", prov(model.SourceEnrichment, "coverartarchive", caa+"/release/0f6c1b5e-3c5a-4a7e-9e4f-1d2b3c4d5e6f/front-500"), false, "", artRankRelease},
-		{"the archive's release front, full size", prov(model.SourceEnrichment, "coverartarchive", caa+"/release/0f6c1b5e-3c5a-4a7e-9e4f-1d2b3c4d5e6f/front"), false, "", artRankRelease},
-		{"the archive's group front", prov(model.SourceEnrichment, "coverartarchive", caa+"/release-group/0f6c1b5e-3c5a-4a7e-9e4f-1d2b3c4d5e6f/front-1200"), false, "", artRankGroup},
-		{"a release path from another provider", prov(model.SourceEnrichment, "deezer", "https://api.deezer.test/release/1/front"), false, "", artRankGroup},
-		{"a provider keyed by name", prov(model.SourceEnrichment, "deezer", "https://e-cdns-images.dzcdn.test/images/cover/abc/1000x1000.jpg"), false, "", artRankGroup},
-		{"a file's own art", prov(model.SourceTag, "", ""), false, "", artRankFile},
-		{"a sidecar beside a download", prov(model.SourceSidecar, "", ""), false, "youtube", artRankFile},
-		{"a download's thumbnail", prov(model.SourceTag, "", ""), false, "youtube", artRankDownload},
-		{"a generated mosaic", prov(model.SourceGenerated, "", ""), false, "", artRankGenerated},
-		{"no art at all", nil, false, "", artRankNone},
+		{"a user's cover", prov(model.SourceUser, "", ""), false, artRankHeld},
+		{"a locked download thumbnail", placeholder, true, artRankHeld},
+		{"a lock with nothing behind it", nil, true, artRankHeld},
+		{"the archive's release front", prov(model.SourceEnrichment, "coverartarchive", caa+"/release/0f6c1b5e-3c5a-4a7e-9e4f-1d2b3c4d5e6f/front-500"), false, artRankRelease},
+		{"the archive's release front, full size", prov(model.SourceEnrichment, "coverartarchive", caa+"/release/0f6c1b5e-3c5a-4a7e-9e4f-1d2b3c4d5e6f/front"), false, artRankRelease},
+		{"the archive's group front", prov(model.SourceEnrichment, "coverartarchive", caa+"/release-group/0f6c1b5e-3c5a-4a7e-9e4f-1d2b3c4d5e6f/front-1200"), false, artRankGroup},
+		{"a release path from another provider", prov(model.SourceEnrichment, "deezer", "https://api.deezer.test/release/1/front"), false, artRankGroup},
+		{"a provider keyed by name", prov(model.SourceEnrichment, "deezer", "https://e-cdns-images.dzcdn.test/images/cover/abc/1000x1000.jpg"), false, artRankGroup},
+		{"a file's own art", prov(model.SourceTag, "", ""), false, artRankFile},
+		{"a sidecar", prov(model.SourceSidecar, "", ""), false, artRankFile},
+		{"a download's thumbnail", placeholder, false, artRankDownload},
+		{"a generated mosaic", prov(model.SourceGenerated, "", ""), false, artRankGenerated},
+		{"no art at all", nil, false, artRankNone},
 	} {
-		if got := artRank(tc.prov, tc.locked, tc.downloaded); got != tc.want {
+		if got := artRank(tc.prov, tc.locked); got != tc.want {
 			t.Errorf("%s: rank %d, want %d", tc.name, got, tc.want)
 		}
 	}
@@ -89,7 +91,8 @@ func thumbnailPNG(t *testing.T, shade uint8) []byte {
 
 // openThumbnailFixture is one scanned track whose file carries a front
 // picture, under a server with a youtube source provider registered.
-// origin, when set, is recorded as the item's acquisition origin.
+// origin, when set, is recorded as the item's acquisition origin, and a
+// download's picture is marked as its import marks it.
 func openThumbnailFixture(t *testing.T, origin model.SourceType) (context.Context, *Library, *UserCtx, string, *model.ItemView) {
 	t.Helper()
 	ctx, svc, uc := openEnrichFixture(t, func(c *Config) {
@@ -125,9 +128,9 @@ func openThumbnailFixture(t *testing.T, origin model.SourceType) (context.Contex
 		}, waxbin.AcquisitionEditOptions{Lock: model.LockOff}); err != nil {
 			t.Fatal(err)
 		}
-		// An upload names no source, so its import records nothing.
+		// An upload names no source, so its import marks nothing.
 		if origin != model.SourceManual {
-			recordDownload(t, ctx, svc, pid, origin)
+			markThumbnail(t, ctx, svc, pid)
 		}
 	}
 	it, err := svc.lib.Get(ctx, pid)
@@ -135,13 +138,6 @@ func openThumbnailFixture(t *testing.T, origin model.SourceType) (context.Contex
 		t.Fatal(err)
 	}
 	return ctx, svc, uc, apiPID, it
-}
-
-// recordDownload records what landing a download as a new item records:
-// the picture it arrived with, under the source it came through.
-func recordDownload(t *testing.T, ctx context.Context, svc *Library, pid model.PID, from model.SourceType) {
-	t.Helper()
-	svc.Ingest.recordAcquiredArt(ctx, pid, from)
 }
 
 // A download's thumbnail is a vacancy any better cover may fill through
@@ -169,8 +165,8 @@ func TestADownloadsThumbnailIsVacant(t *testing.T) {
 	}
 }
 
-// An upload's embedded art is the file's own: the import records a
-// manual origin, which is no registered source's.
+// An upload's embedded art is the file's own: its import marks no
+// placeholder.
 func TestAnUploadsEmbeddedArtIsNotVacant(t *testing.T) {
 	t.Parallel()
 	ctx, svc, _, _, it := openThumbnailFixture(t, model.SourceManual)
@@ -200,7 +196,7 @@ func TestAUserCoverOnADownloadIsNotVacant(t *testing.T) {
 
 // Every read that answers a cover's source names a download's thumbnail
 // as the source's, with no address; the catalog still holds it as the
-// file's.
+// file's, marked.
 func TestADownloadsThumbnailReadsAsTheSources(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc, apiPID, it := openThumbnailFixture(t, model.SourceYouTube)
@@ -235,8 +231,8 @@ func TestADownloadsThumbnailReadsAsTheSources(t *testing.T) {
 		t.Errorf("the catalog's attribution = %+v (%v), want it left as tag", prov, err)
 	}
 
-	// The album borrows the thumbnail from its member: the picture's hash
-	// is the one the member arrived with.
+	// The album borrows the thumbnail from its member, named by the
+	// member's acquisition.
 	album, err := svc.Reads.Album(ctx, uc, d.AlbumPID)
 	if err != nil {
 		t.Fatal(err)
@@ -252,10 +248,10 @@ func TestADownloadsThumbnailReadsAsTheSources(t *testing.T) {
 	same("the album's art read", albumBlob.Source)
 }
 
-// A borrowed picture is the download's only while its hash is the one a
-// member arrived with: once the member's file carries another, the album
-// reads it as the file's.
-func TestABorrowedCoverIsTheDownloadsOnlyByItsHash(t *testing.T) {
+// A borrowed picture is the download's only while it is the marked one
+// a member arrived with: once the member's file carries another, the
+// album reads it as the file's.
+func TestABorrowedCoverStopsBeingTheDownloadsWhenTheFileCarriesAnother(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc, apiPID, it := openThumbnailFixture(t, model.SourceYouTube)
 	replacePicture(t, string(it.Path), thumbnailPNG(t, 10))
@@ -275,9 +271,8 @@ func TestABorrowedCoverIsTheDownloadsOnlyByItsHash(t *testing.T) {
 	}
 }
 
-// What a download arrived with is a recorded fact: with no acquisition
-// provider configured now, its thumbnail still ranks and reads as the
-// source's.
+// The mark is the catalog's fact: with no acquisition provider
+// configured now, a thumbnail still ranks and reads as the source's.
 func TestAThumbnailIsKnownWithItsProviderSwitchedOff(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc, apiPID, it := openThumbnailFixture(t, model.SourceYouTube)
@@ -330,30 +325,27 @@ func replacePicture(t *testing.T, path string, data []byte) {
 	}
 }
 
-// The thumbnail is the picture the download arrived with, known by its
-// bytes. A person's cover written into the file reads back as the file's
-// once a rescan re-reads it, and stays theirs: the file's own art, not
-// the source's, and not a vacancy.
-func TestAPersonsCoverWrittenIntoADownloadStaysTheFiles(t *testing.T) {
+// A cover a person sets in the editor, unpinned and written into a
+// download's file, stays theirs through a forced rescan that re-reads
+// it: not the source's, not the file's, and not a vacancy.
+func TestAPersonsCoverWrittenIntoADownloadStaysTheirs(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc, apiPID, it := openThumbnailFixture(t, model.SourceYouTube)
-	if err := svc.lib.SetItemArt(ctx, it.PID, model.ArtRoleFront, thumbnailPNG(t, 60), waxbin.ArtEditOptions{
-		Source: model.SourceUser, Lock: model.LockOff, WriteBack: true,
-	}); err != nil {
+	if _, err := svc.Editor.SetItemArtwork(ctx, uc, apiPID, string(model.ArtRoleFront), thumbnailPNG(t, 60), true, false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.lib.Scan(ctx, waxbin.ScanRequest{Force: true}); err != nil {
 		t.Fatal(err)
 	}
-	if got := rankOf(ctx, svc, it.PID); got == artRankDownload || artVacant(got) {
-		t.Errorf("the person's cover after a rescan ranks %d, want it held (rank %d or better)", got, artRankFile)
+	if got := rankOf(ctx, svc, it.PID); got != artRankHeld {
+		t.Errorf("the person's cover after a rescan ranks %d, want it held (%d)", got, artRankHeld)
 	}
 	d, err := svc.Reads.Item(ctx, uc, apiPID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.ArtSource.Source == artSourceAcquisition {
-		t.Errorf("item detail names the person's cover the source's: %+v", d.ArtSource)
+	if d.ArtSource.Source != string(model.SourceUser) {
+		t.Errorf("item detail artSource = %+v, want the person's", d.ArtSource)
 	}
 	if got, _ := svc.Enrichment.coverGuard(ctx, it, map[string]bool{}); got != "cover: already present" {
 		t.Errorf("coverGuard = %q, want cover: already present", got)
@@ -381,8 +373,8 @@ func TestADownloadRetaggedElsewhereCarriesTheFilesArt(t *testing.T) {
 	}
 }
 
-// An origin alone does not make a thumbnail: an item nothing recorded a
-// download picture for carries the file's own art.
+// An origin alone does not make a thumbnail: an item whose picture no
+// import marked carries the file's own art.
 func TestAnOriginAloneIsNotAThumbnail(t *testing.T) {
 	t.Parallel()
 	ctx, svc, _, _, it := openThumbnailFixture(t, "")
@@ -397,7 +389,8 @@ func TestAnOriginAloneIsNotAThumbnail(t *testing.T) {
 }
 
 // The cover want's fill over a download's thumbnail goes into the file
-// too, as an approval's does, so a forced re-read keeps it.
+// too, as an approval's does, so other players read it, and a forced
+// re-read keeps it.
 func TestACoverWantFillOverAThumbnailReachesTheFile(t *testing.T) {
 	t.Parallel()
 	ctx, svc, _, _, it := openThumbnailFixture(t, model.SourceYouTube)
@@ -519,7 +512,7 @@ func TestATrackShowingABorrowedThumbnailIsTheDownloads(t *testing.T) {
 	}, waxbin.AcquisitionEditOptions{Lock: model.LockOff}); err != nil {
 		t.Fatal(err)
 	}
-	recordDownload(t, ctx, svc, thumbed, model.SourceYouTube)
+	markThumbnail(t, ctx, svc, thumbed)
 	apiPID, bare := fixtureTrackPID(t, ctx, svc, uc, "Bare Cut")
 	if err := svc.lib.SetAcquisition(ctx, bare, model.AcquisitionInput{SourceType: model.SourceManual},
 		waxbin.AcquisitionEditOptions{Lock: model.LockOff}); err != nil {
@@ -551,4 +544,237 @@ func TestATrackShowingABorrowedThumbnailIsTheDownloads(t *testing.T) {
 	if err != nil || prov.Level != model.ArtTrack || prov.SourceURL != fakeArchive+"/release/"+approvedRelease+"/front-500" {
 		t.Errorf("front after the approval = %+v (%v), want the release's own", prov, err)
 	}
+}
+
+// markThumbnail marks an item's own front as a placeholder, as an
+// acquisition's import marks the picture a download arrived with.
+func markThumbnail(t *testing.T, ctx context.Context, svc *Library, pid model.PID) {
+	t.Helper()
+	roles, err := svc.lib.ArtRoles(ctx, model.EntityRef{Type: model.ArtTrack, PID: pid})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range roles {
+		if r.Role == model.ArtRoleFront {
+			if _, err := svc.lib.SetArtPlaceholder(ctx, r.SourceHash, true); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+	}
+	t.Fatalf("item %s has no front to mark", pid)
+}
+
+// openCoveredAlbumDownload is a download filed on an album already ripped
+// with covers, its own front its thumbnail, marked a placeholder; the
+// release's cover is release. coveredAlbumCandidate is that album's
+// release, so an approval keeps the download on it.
+func openCoveredAlbumDownload(t *testing.T, release []byte) (context.Context, *Library, *UserCtx, string, *model.ItemView, []byte) {
+	t.Helper()
+	thumb := thumbnailPNG(t, 200)
+	ctx, svc, uc := openEnrichFixture(t, func(c *Config) {
+		c.SourceProviders = []source.Provider{registeredSource{typ: model.SourceYouTube}}
+		c.ReleaseCovers = &fakeReleaseCovers{front: map[string][]byte{approvedRelease: release}}
+		for _, title := range []string{"Ripped One", "Ripped Two", "Video Cut"} {
+			paths, err := fixtures.Generate(c.Roots[0].Path, fixtures.Spec{
+				Name: strings.ToLower(strings.ReplaceAll(title, " ", "-")), Codec: fixtures.CodecFLAC, Duration: time.Second,
+				Tags: map[string]string{"TITLE": title, "ARTIST": "Test Ensemble", "ALBUMARTIST": "Test Ensemble", "ALBUM": "Ripped Album"},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			picture := thumbnailPNG(t, 90)
+			if title == "Video Cut" {
+				picture = thumb
+			}
+			replacePicture(t, paths[0], picture)
+		}
+	})
+	if _, err := svc.lib.Scan(ctx, waxbin.ScanRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	apiPID, video := fixtureTrackPID(t, ctx, svc, uc, "Video Cut")
+	if err := svc.lib.SetAcquisition(ctx, video, model.AcquisitionInput{
+		SourceType: model.SourceYouTube, SourceURL: "https://www.youtube.test/watch?v=abc123",
+	}, waxbin.AcquisitionEditOptions{Lock: model.LockOff}); err != nil {
+		t.Fatal(err)
+	}
+	markThumbnail(t, ctx, svc, video)
+	it, err := svc.lib.Get(ctx, video)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ctx, svc, uc, apiPID, it, thumb
+}
+
+func coveredAlbumCandidate() reviewCandidateDoc {
+	cand := approvedCandidate()
+	cand.Title, cand.Artist = "Ripped Album", "Test Ensemble"
+	cand.Pairings[0].Title = "Video Cut"
+	return cand
+}
+
+// A download the review matches to an album already ripped with covers:
+// the catalog's walk ranks its own thumbnail below its siblings' covers,
+// yet the thumbnail is still what its file carries, so the cover want
+// and the approval read its own slot and replace it.
+func TestAThumbnailOnACoveredAlbumIsStillWanted(t *testing.T) {
+	t.Parallel()
+	release := thumbnailPNG(t, 30)
+	ctx, svc, uc, _, it, _ := openCoveredAlbumDownload(t, release)
+	video := it.PID
+	if got, rank := svc.Enrichment.coverGuard(ctx, it, map[string]bool{}); got != "" || rank != artRankDownload {
+		t.Errorf("coverGuard = %q (rank %d), want the thumbnail open to a better cover", got, rank)
+	}
+
+	e := pendingMatch(t, ctx, svc, coveredAlbumCandidate(), it)
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, e.ID, "approve", "", "", false); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	prov, err := svc.lib.ArtProvenance(ctx, model.EntityRef{Type: model.ArtTrack, PID: video}, model.ArtRoleFront)
+	if err != nil || prov.Level != model.ArtTrack || prov.SourceURL != fakeArchive+"/release/"+approvedRelease+"/front-500" {
+		t.Errorf("front after the approval = %+v (%v), want the release's own", prov, err)
+	}
+	if !bytes.Equal(filePicture(t, string(it.Path)), release) {
+		t.Error("the file still carries the thumbnail")
+	}
+}
+
+// Reverting that approval puts the thumbnail back in the catalog and the
+// file, a placeholder again and labelled by its source, though the walk
+// answers the album's cover above it.
+func TestRevertingAnApprovalOnACoveredAlbumRestoresTheThumbnail(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc, apiPID, it, thumb := openCoveredAlbumDownload(t, thumbnailPNG(t, 30))
+	album := it.AlbumPID
+	e := pendingMatch(t, ctx, svc, coveredAlbumCandidate(), it)
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, e.ID, "approve", "", "", false); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	if now, err := svc.lib.Get(ctx, it.PID); err != nil || now.AlbumPID != album {
+		t.Fatalf("the approval moved the download off the covered album (%v)", err)
+	}
+	if _, err := svc.Ingest.RevertReviewEntry(ctx, uc, e.ID); err != nil {
+		t.Fatalf("revert: %v", err)
+	}
+	roles, err := svc.Reads.ItemArtRoles(ctx, uc, apiPID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var front *ArtRoleInfoDTO
+	for i := range roles.Roles {
+		if roles.Roles[i].Role == string(model.ArtRoleFront) {
+			front = &roles.Roles[i]
+		}
+	}
+	if front == nil || front.SourceHash != art.Hash(thumb) || front.Locked {
+		t.Fatalf("own front after the revert = %+v, want the thumbnail, unlocked", front)
+	}
+	if front.Source != artSourceAcquisition || front.Provider != "youtube" {
+		t.Errorf("restored thumbnail reads as %s/%s, want acquisition/youtube", front.Source, front.Provider)
+	}
+	if got := rankOf(ctx, svc, it.PID); got != artRankDownload {
+		t.Errorf("the restored thumbnail ranks %d, want %d", got, artRankDownload)
+	}
+	if !bytes.Equal(filePicture(t, string(it.Path)), thumb) {
+		t.Error("the file's picture is not the thumbnail again")
+	}
+}
+
+// A track with no picture of its own, filed on an album whose other
+// tracks carry covers, is covered by the album's: only its own
+// placeholder is open to a better cover, an empty slot defers to what
+// the walk shows.
+func TestATrackWithNoPictureUnderACoveredAlbumIsNotWanted(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc := openEnrichFixture(t, func(c *Config) {
+		for _, title := range []string{"Ripped One", "Ripped Two", "Bare Cut"} {
+			paths, err := fixtures.Generate(c.Roots[0].Path, fixtures.Spec{
+				Name: strings.ToLower(strings.ReplaceAll(title, " ", "-")), Codec: fixtures.CodecFLAC, Duration: time.Second,
+				Tags: map[string]string{"TITLE": title, "ARTIST": "Test Ensemble", "ALBUM": "Ripped Album"},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if title != "Bare Cut" {
+				replacePicture(t, paths[0], thumbnailPNG(t, 90))
+			}
+		}
+	})
+	if _, err := svc.lib.Scan(ctx, waxbin.ScanRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	_, bare := fixtureTrackPID(t, ctx, svc, uc, "Bare Cut")
+	it, err := svc.lib.Get(ctx, bare)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, rank := svc.Enrichment.coverGuard(ctx, it, map[string]bool{}); got == "" || artVacant(rank) {
+		t.Errorf("coverGuard = %q (rank %d), want the album's cover to leave the track alone", got, rank)
+	}
+}
+
+// An album cover a person sets with write-back lands in every member's
+// file, and each member whose front came from its file takes it as its
+// own: the tracks read it as the person's, through a forced rescan too.
+func TestAnAlbumCoverWrittenBackReadsAsThePersonsOnItsTracks(t *testing.T) {
+	t.Parallel()
+	titles := []string{"Side A", "Side B"}
+	ctx, svc, uc := openEnrichFixture(t, func(c *Config) {
+		for _, title := range titles {
+			paths, err := fixtures.Generate(c.Roots[0].Path, fixtures.Spec{
+				Name: strings.ToLower(strings.ReplaceAll(title, " ", "-")), Codec: fixtures.CodecFLAC, Duration: time.Second,
+				Tags: map[string]string{"TITLE": title, "ARTIST": "Test Ensemble", "ALBUM": "Edited Album"},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			replacePicture(t, paths[0], thumbnailPNG(t, 90))
+		}
+	})
+	if _, err := svc.lib.Scan(ctx, waxbin.ScanRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	first, _ := fixtureTrackPID(t, ctx, svc, uc, titles[0])
+	d, err := svc.Reads.Item(ctx, uc, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Editor.SetEntityArtwork(ctx, uc, "album", d.AlbumPID, "front", thumbnailPNG(t, 60), true); err != nil {
+		t.Fatal(err)
+	}
+	check := func(when string) {
+		t.Helper()
+		for _, title := range titles {
+			apiPID, _ := fixtureTrackPID(t, ctx, svc, uc, title)
+			d, err := svc.Reads.Item(ctx, uc, apiPID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d.ArtSource.Source != string(model.SourceUser) {
+				t.Errorf("%s: %s artSource = %+v, want the person's", when, title, d.ArtSource)
+			}
+			blob, err := svc.Reads.Art(ctx, uc, apiPID, string(model.ArtRoleFront), 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if blob.Source.Source != string(model.SourceUser) {
+				t.Errorf("%s: %s art read source = %+v, want the person's", when, title, blob.Source)
+			}
+			roles, err := svc.Reads.ItemArtRoles(ctx, uc, apiPID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range roles.Roles {
+				if r.Role == string(model.ArtRoleFront) && r.Source != string(model.SourceUser) {
+					t.Errorf("%s: %s front slot = %+v, want the person's", when, title, r)
+				}
+			}
+		}
+	}
+	check("after the write")
+	if _, err := svc.lib.Scan(ctx, waxbin.ScanRequest{Force: true}); err != nil {
+		t.Fatal(err)
+	}
+	check("after a forced rescan")
 }

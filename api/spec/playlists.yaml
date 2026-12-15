@@ -1573,16 +1573,16 @@ components:
         isOwner:
           type: boolean
           description: True when the caller owns this playlist and may edit it.
-        hasArt:
-          type: boolean
-          default: false
+        artUrl:
+          type: string
+          format: uri-reference
           description: >
-            A cover is stored for this playlist, readable at
-            `/items/{pid}/art` with the playlist's own PID. It is true
-            for an owner's uploaded cover and for the mosaic the server
-            builds from the members when there is none; the two are the
-            same slot, and uploading wins until it is cleared. Absent
-            means false.
+            Origin-relative URL of the cover stored for this playlist,
+            carrying its version in `v`: an owner's uploaded cover, or
+            the mosaic the server builds from the members when there is
+            none. The two are the same slot, and uploading wins until it
+            is cleared. Absent when no cover is stored.
+          example: /api/v1/items/pl-01JZX5N8QW3F4V9T2B7KD3M9R6/art?v=9f2c4e1ab07d
         itemCount:
           type: integer
           description: >

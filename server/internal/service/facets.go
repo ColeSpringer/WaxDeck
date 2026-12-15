@@ -175,6 +175,9 @@ type FacetBucket struct {
 	// neither do the year, kind, and tag dimensions.
 	EntityPID string
 	Unknown   bool
+	// ArtHash is the version of the cover the bucket's entity draws,
+	// empty for none and for a dimension whose buckets are no entity.
+	ArtHash string
 	// Letter is the alphabet-rail row the bucket files under, taken from
 	// the same fold that orders the buckets: "A" to "Z", or "#" for
 	// everything the fold does not lead with a Latin letter. Empty on the
@@ -565,6 +568,10 @@ func (l *Reads) facetBuckets(ctx context.Context, uc *UserCtx, dimension string,
 		// entities the first-party API has no pid surface for.
 		if prefix := facetEntityPrefix(dimension); prefix != "" {
 			bucket.EntityPID = entityAPIPID(prefix, b.EntityPID)
+			// The art endpoint serves no release group.
+			if bucket.EntityPID != "" && prefix != PrefixReleaseGroup {
+				bucket.ArtHash = b.ArtHash
+			}
 		}
 		out = append(out, facetFolded(bucket))
 	}

@@ -1,10 +1,7 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../artwork/artwork_palette.dart';
-import '../artwork/artwork_providers.dart';
 import '../home/home_shelves.dart';
 import '../queue/queue_recheck.dart';
 import 'catalog_reads.dart';
@@ -40,28 +37,9 @@ class CatalogWrites {
   /// since the write can be on any row of it; then one more pass is owed
   /// for once the server has caught up, since what it answers this
   /// instant can lag the write (see `PacedRefresh.owe`). With no session
-  /// bound the sweep is all there is.
-  ///
-  /// [artUrls] are covers whose bytes the write replaced under the same
-  /// URL. Each is evicted first, so a read the sweep prompts asks for
-  /// the new bytes: the store notes a replacement before its first
-  /// await, and the files it drops after that are nothing to wait for.
-  void landed({Set<String> artUrls = const {}}) {
-    if (artUrls.isNotEmpty) {
-      final store = _container.read(artworkStoreProvider);
-      final palettes = _container.read(paletteCacheProvider);
-      for (final url in artUrls) {
-        // What it does after noting the replacement (file drops, a
-        // re-pin) fails alone: the sweep has already asked again.
-        unawaited(
-          store.evict(url).catchError((Object error) {
-            debugPrint('cover write: the cached cover did not clear: $error');
-          }),
-        );
-        // The colour read off those bytes is as stale as they are.
-        palettes.forget(url);
-      }
-    }
+  /// bound the sweep is all there is. A cover the write replaced is drawn
+  /// from the new version the reads carry.
+  void landed() {
     _container.read(catalogFanOutProvider).sweep(CatalogRefresh.loaded);
     // Home's probe is outside the registry for what a pass of a scan
     // would cost it. A write is one read, and can empty the library or

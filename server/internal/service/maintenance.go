@@ -190,10 +190,6 @@ func (l *Library) catalogReplaced(ctx context.Context, seq, ts int64) bool {
 	if repeated {
 		return false
 	}
-	// What was recorded names the catalog that is gone. Marked before the
-	// generation moves, so a drain that reads the new one holds the mark,
-	// or one before it did.
-	l.feed.changes.markUnknown()
 	l.feed.mu.Lock()
 	gen := ulid.Make().String()
 	l.feed.gen, l.feed.tail, l.feed.tailTS, l.feed.floor = gen, seq, ts, seq

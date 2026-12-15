@@ -72,6 +72,10 @@ func (l *Reads) ResolveItems(ctx context.Context, uc *UserCtx, apiPIDs []string)
 		}
 	}
 
+	art, err := l.itemArtVersions(ctx, read)
+	if err != nil {
+		return nil, nil, err
+	}
 	out := make([]ItemSummary, 0, len(asks))
 	var departed []string
 	named := map[string]bool{}
@@ -85,7 +89,7 @@ func (l *Reads) ResolveItems(ctx context.Context, uc *UserCtx, apiPIDs []string)
 			continue
 		}
 		if shown[a.pid] {
-			out = append(out, summary(v))
+			out = append(out, summary(v, art))
 		}
 	}
 	return out, departed, nil

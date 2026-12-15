@@ -36,6 +36,7 @@ FacetBucket _artist(String name, {int count = 3, String? letter}) =>
       label: name,
       count: count,
       entityPid: 'ar-01JZX$name',
+      artUrl: '/api/v1/items/ar-01JZX$name/art?v=c0ffee',
       letter: letter,
     );
 
@@ -44,6 +45,7 @@ FacetBucket _album(String name, {int count = 9}) => FacetBucket(
   label: name,
   count: count,
   entityPid: 'al-01JZX$name',
+  artUrl: '/api/v1/items/al-01JZX$name/art?v=c0ffee',
 );
 
 ItemSummary _track(
@@ -226,11 +228,8 @@ void main() {
   testWidgets('artist and album rows ask for artwork, and a release-group '
       'row does not', (tester) async {
     // The server's artist-art walk writes artist-level artwork now, so
-    // the artist index asks like the album one does. The release-group
-    // leg is the meaningful negative: its bucket carries an entityPid
-    // (genre and year buckets carry none, so a leg over those would
-    // pass whatever hasArtwork said), but the item art endpoint has no
-    // rg- arm, so asking would 404 on every row.
+    // the artist index draws like the album one does. A release-group
+    // bucket carries an entityPid and never a cover.
     final repository = FakeRepository()
       ..facets['artist'] = <FacetBucket>[_artist('Nightjar')]
       ..facets['album'] = <FacetBucket>[_album('Gullwing')]
@@ -380,12 +379,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(artwork.warmed, isNotEmpty);
-    // A bucket carries the entity rather than an art URL, so the warm
-    // has to build the same URL the row draws from.
     expect(
-      artwork.warmed.every((w) => w.url.contains('/art')),
+      artwork.warmed.every((w) => w.url.endsWith('/art?v=c0ffee')),
       isTrue,
-      reason: 'a warm must ask the endpoint the row asks',
+      reason: 'a warm must ask the URL the row draws',
     );
   });
 

@@ -423,32 +423,19 @@ void main() {
     expect(_reads(home.server), _each(1));
   });
 
-  testWidgets('a reconnect answered with a change named since the cursor '
-      'reads the lists again', (tester) async {
+  testWidgets('a reconnect answered with a change since the cursor reads '
+      'the lists again', (tester) async {
     final home = await _offlineHome(tester);
     home.server.whileAway = [_changed];
-    home.link.catalogAnswer = {
-      'pids': [_away],
-    };
     await _comeBack(tester, home);
     // The pull from the held cursor finds the change, and the answer's
     // pull reads the shelves again a window later.
     expect(_reads(home.server), _each(3));
   });
 
-  testWidgets('a reconnect answered with nothing named and nothing unnamed, '
-      'as for a genre changed while away, reads the lists again', (
-    tester,
-  ) async {
+  testWidgets('a reconnect answered with a change, as for a genre changed '
+      'while away, reads the lists again', (tester) async {
     final home = await _offlineHome(tester);
-    await _comeBack(tester, home);
-    expect(_reads(home.server), _each(2));
-  });
-
-  testWidgets('a reconnect answered with entities changed and not named '
-      'reads the lists again', (tester) async {
-    final home = await _offlineHome(tester);
-    home.link.catalogAnswer = {'unnamed': true};
     await _comeBack(tester, home);
     expect(_reads(home.server), _each(2));
   });
@@ -532,12 +519,9 @@ void main() {
   });
 
   testWidgets('a list open from before the outage is read again when the '
-      'answer names a change', (tester) async {
+      'answer says something changed', (tester) async {
     final home = await _offlineHome(tester);
     await _holdOpen(tester, home, recentlyAddedShelfProvider);
-    home.link.catalogAnswer = {
-      'pids': [_away],
-    };
     await _comeBack(tester, home);
     // Held or built as the socket came up, each list is read again.
     expect(_reads(home.server), _each(2));

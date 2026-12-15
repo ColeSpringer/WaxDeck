@@ -1,6 +1,7 @@
 package api
 
 import (
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -113,12 +114,11 @@ func TestArtworkRolesAndLevelScope(t *testing.T) {
 }
 
 // TestArtCacheHeaders pins the caching contract the client grids are
-// built on. Before it, a warm two-hundred-cover grid spent a conditional
-// GET per cover because the response carried a validator and no
-// freshness at all. The 304 carries the same three headers as the body:
-// a revalidated copy that learns nothing about its own freshness
-// revalidates again on the next paint, which is the round trip this is
-// here to remove.
+// built on: the URL a read hands out carries the cover's version, and
+// only a response whose version names the picture it serves is cached
+// for good. Anything else revalidates through the ETag, so a replaced
+// cover is never drawn from a copy cached under the URL it left. The 304
+// carries the same headers as the body.
 func TestArtCacheHeaders(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
@@ -129,11 +129,14 @@ func TestArtCacheHeaders(t *testing.T) {
 	pid := page.Items[0].Pid
 	wantStatus(t, metadataPutBytes(t, h.ts, "/api/v1/items/"+pid+"/artwork", h.token, tinyPNG(t)),
 		200, "set front")
+	item := decode[Item](t, get(t, h.ts, "/api/v1/items/"+pid, h.token))
+	versioned := deref(item.ArtUrl)
+	if !strings.Contains(versioned, "?v=") {
+		t.Fatalf("artUrl = %q, want the cover's version in it", versioned)
+	}
 
-	resp := getArt(t, h, "/api/v1/items/"+pid+"/art?size=256", "")
+	resp := getArt(t, h, versioned+"&size=256", "")
 	etag := resp.Header.Get("ETag")
-	cacheControl := resp.Header.Get("Cache-Control")
-	vary := resp.Header.Get("Vary")
 	resp.Body.Close()
 	if resp.StatusCode != 200 {
 		t.Fatalf("art status = %d, want 200", resp.StatusCode)
@@ -141,32 +144,35 @@ func TestArtCacheHeaders(t *testing.T) {
 	if etag == "" {
 		t.Error("the art response carries no ETag")
 	}
-	if cacheControl != artCacheControl {
-		t.Errorf("Cache-Control = %q, want %q", cacheControl, artCacheControl)
-	}
-	// Artwork follows the item's visibility, so a cache shared by two
-	// accounts must key on the session and no shared cache may store it
-	// at all.
-	if vary != artVary {
-		t.Errorf("Vary = %q, want %q", vary, artVary)
-	}
-	if !strings.HasPrefix(cacheControl, "private,") {
-		t.Errorf("Cache-Control = %q, want it to start private", cacheControl)
-	}
-
-	again := getArt(t, h, "/api/v1/items/"+pid+"/art?size=256", etag)
-	again.Body.Close()
-	if again.StatusCode != 304 {
-		t.Fatalf("If-None-Match status = %d, want 304", again.StatusCode)
-	}
-	if got := again.Header.Get("ETag"); got != etag {
-		t.Errorf("304 ETag = %q, want the validator it was asked with (%q)", got, etag)
-	}
-	if got := again.Header.Get("Cache-Control"); got != artCacheControl {
-		t.Errorf("304 Cache-Control = %q, want %q", got, artCacheControl)
-	}
-	if got := again.Header.Get("Vary"); got != artVary {
-		t.Errorf("304 Vary = %q, want %q", got, artVary)
+	for _, c := range []struct {
+		name, path, ifNoneMatch string
+		status                  int
+		want                    string
+	}{
+		{"the versioned URL", versioned + "&size=256", "", 200, artImmutable},
+		{"its revalidation", versioned + "&size=256", etag, 304, artImmutable},
+		{"no version", "/api/v1/items/" + pid + "/art?size=256", "", 200, artRevalidate},
+		{"no version, revalidated", "/api/v1/items/" + pid + "/art?size=256", etag, 304, artRevalidate},
+		{"a version the cover left", "/api/v1/items/" + pid + "/art?size=256&v=0123abcd", "", 200, artRevalidate},
+	} {
+		got := getArt(t, h, c.path, c.ifNoneMatch)
+		got.Body.Close()
+		if got.StatusCode != c.status {
+			t.Errorf("%s: status = %d, want %d", c.name, got.StatusCode, c.status)
+			continue
+		}
+		if cc := got.Header.Get("Cache-Control"); cc != c.want {
+			t.Errorf("%s: Cache-Control = %q, want %q", c.name, cc, c.want)
+		}
+		// Artwork follows the item's visibility, so a cache shared by
+		// two accounts must key on the session and no shared cache may
+		// store it at all.
+		if v := got.Header.Get("Vary"); v != artVary {
+			t.Errorf("%s: Vary = %q, want %q", c.name, v, artVary)
+		}
+		if e := got.Header.Get("ETag"); e != etag {
+			t.Errorf("%s: ETag = %q, want %q", c.name, e, etag)
+		}
 	}
 
 	// The validator names the rung that answered, not the size that was
@@ -194,6 +200,122 @@ func TestArtCacheHeaders(t *testing.T) {
 	shared.Body.Close()
 	if shared.StatusCode != 304 {
 		t.Errorf("If-None-Match across the rung status = %d, want 304", shared.StatusCode)
+	}
+}
+
+// TestArtRoleURLsCarryTheirRolesVersion pins the same contract for a
+// slot other than the front, as the player draws an item's back cover
+// from its art-roles read: the slot's URL names its own version and is
+// cached for good, and a version that is not the slot's revalidates.
+func TestArtRoleURLsCarryTheirRolesVersion(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	page := h.items(t, "")
+	if len(page.Items) == 0 {
+		t.Fatal("no items in the demo library")
+	}
+	pid := page.Items[0].Pid
+	wantStatus(t, metadataPutBytes(t, h.ts, "/api/v1/items/"+pid+"/artwork", h.token, tinyPNG(t)),
+		200, "set front")
+	wantStatus(t, metadataPutBytes(t, h.ts, "/api/v1/items/"+pid+"/artwork?role=back", h.token, bigPNG(t, 64)),
+		200, "set back")
+
+	roles := decode[ArtRoles](t, get(t, h.ts, "/api/v1/items/"+pid+"/art-roles", h.token))
+	urls := map[string]string{}
+	for _, r := range roles.Roles {
+		urls[string(r.Role)] = deref(r.Url)
+	}
+	back, err := url.Parse(urls["back"])
+	if err != nil || back.Query().Get("role") != "back" || back.Query().Get("v") == "" {
+		t.Fatalf("back slot url = %q, want its role and its version", urls["back"])
+	}
+	front, err := url.Parse(urls["front"])
+	if err != nil || front.Query().Get("v") == "" || front.Query().Get("v") == back.Query().Get("v") {
+		t.Fatalf("front slot url = %q beside back %q, want a version of its own", urls["front"], urls["back"])
+	}
+
+	stale := url.Values{"role": {"back"}, "v": {front.Query().Get("v")}, "size": {"256"}}
+	for _, c := range []struct {
+		name, path string
+		want       string
+	}{
+		{"the back slot's URL", urls["back"] + "&size=256", artImmutable},
+		{"the back slot under the front's version", "/api/v1/items/" + pid + "/art?" + stale.Encode(), artRevalidate},
+		{"the back slot with no version", "/api/v1/items/" + pid + "/art?role=back&size=256", artRevalidate},
+	} {
+		got := getArt(t, h, c.path, "")
+		got.Body.Close()
+		if got.StatusCode != 200 {
+			t.Errorf("%s: status = %d, want 200", c.name, got.StatusCode)
+			continue
+		}
+		if cc := got.Header.Get("Cache-Control"); cc != c.want {
+			t.Errorf("%s: Cache-Control = %q, want %q", c.name, cc, c.want)
+		}
+	}
+}
+
+// TestArtURLsCarryTheCoverVersion pins what lets a client cache a cover
+// for good: the URL a listing, an album's detail and an album bucket hand
+// out names the cover's version, and moves when the cover is replaced.
+func TestArtURLsCarryTheCoverVersion(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	var album string
+	var members []string
+	for _, it := range h.items(t, "?limit=200").Items {
+		if album == "" && deref(it.AlbumPid) != "" {
+			album = *it.AlbumPid
+		}
+		if album != "" && deref(it.AlbumPid) == album {
+			members = append(members, it.Pid)
+		}
+	}
+	if album == "" {
+		t.Fatal("no album in the demo library")
+	}
+	urls := func() (item, detail, bucket string) {
+		t.Helper()
+		for _, it := range h.items(t, "?limit=200").Items {
+			if it.Pid == members[0] {
+				item = deref(it.ArtUrl)
+			}
+		}
+		detail = deref(decode[AlbumDetail](t, get(t, h.ts, "/api/v1/albums/"+album, h.token)).ArtUrl)
+		for _, b := range facetPage(t, h, "?dimension=album&limit=200").Buckets {
+			if deref(b.EntityPid) == album {
+				bucket = deref(b.ArtUrl)
+			}
+		}
+		for _, u := range []string{item, detail, bucket} {
+			if !strings.Contains(u, "?v=") {
+				t.Fatalf("art URLs %q, %q, %q: want each to carry the cover's version", item, detail, bucket)
+			}
+		}
+		return item, detail, bucket
+	}
+	// Every member carries the cover, so the album draws it whichever
+	// member it borrows from.
+	cover := func(shade uint8) {
+		t.Helper()
+		for _, pid := range members {
+			wantStatus(t, metadataPutBytes(t, h.ts, "/api/v1/items/"+pid+"/artwork", h.token, coverBytes(t, shade)),
+				200, "set front")
+		}
+	}
+	cover(40)
+	item, detail, bucket := urls()
+	cover(200)
+	item2, detail2, bucket2 := urls()
+	if item2 == item || detail2 == detail || bucket2 == bucket {
+		t.Errorf("art URLs after the cover changed: item %q -> %q, album %q -> %q, bucket %q -> %q; want each to move",
+			item, item2, detail, detail2, bucket, bucket2)
+	}
+	// The URL handed out is the one the picture is cached for good under.
+	resp := getArt(t, h, item2, "")
+	resp.Body.Close()
+	if cc := resp.Header.Get("Cache-Control"); resp.StatusCode != 200 || cc != artImmutable {
+		t.Errorf("GET %s = %d, Cache-Control %q; want 200 and %q", item2, resp.StatusCode, cc, artImmutable)
 	}
 }
 

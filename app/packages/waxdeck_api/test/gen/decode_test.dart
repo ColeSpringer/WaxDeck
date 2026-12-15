@@ -672,6 +672,19 @@ void main() {
     });
   });
 
+  test('a playlist reads its versioned art URL off the wire', () {
+    final page = decodePlaylistPage({
+      'playlists': [
+        {...playlist, 'artUrl': '/api/v1/items/pl-1/art?v=c0ffee'},
+        {...playlist, 'pid': 'pl-2'},
+      ],
+    }, ctx);
+    expect(page.playlists.map((p) => p.artUrl), [
+      'https://wax.example/api/v1/items/pl-1/art?v=c0ffee',
+      null,
+    ]);
+  });
+
   group('a hand class', () {
     test('reads a matched M3U line with its item', () {
       final line = decodeM3uPreviewLine({
@@ -681,32 +694,6 @@ void main() {
       }, ctx);
       expect(line.outcome, M3uLineOutcome.matched);
       expect(line.item?.pid, 'tr-1');
-    });
-
-    test('reads its art URL from hasArt when a playlist page holds it', () {
-      final page = decodePlaylistPage({
-        'playlists': [
-          {...playlist, 'hasArt': true},
-          {...playlist, 'pid': 'pl-2', 'hasArt': false},
-          {...playlist, 'pid': 'pl-3'},
-        ],
-        'nextCursor': 'c-2',
-      }, ctx);
-      expect(page.playlists.map((p) => p.artUrl), [
-        'https://wax.example/api/v1/items/pl-1/art',
-        null,
-        null,
-      ]);
-      expect(page.nextCursor, 'c-2');
-    });
-
-    test('leaves its art URL relative when the base URL is empty', () {
-      final page = decodePlaylistPage({
-        'playlists': [
-          {...playlist, 'hasArt': true},
-        ],
-      }, noBase);
-      expect(page.playlists.single.artUrl, '/api/v1/items/pl-1/art');
     });
 
     test('reads a rule tree when a smart playlist holds it', () {

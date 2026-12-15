@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show File;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -9,7 +8,6 @@ import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:waxdeck/src/admin/admin_providers.dart';
-import 'package:waxdeck/src/artwork/artwork_palette.dart';
 import 'package:waxdeck/src/artwork/artwork_providers.dart';
 import 'package:waxdeck/src/artwork/artwork_store.dart';
 import 'package:waxdeck/src/books/book_screen.dart';
@@ -18,6 +16,7 @@ import 'package:waxdeck/src/books/series_controller.dart';
 import 'package:waxdeck/src/discovery/track_list_screen.dart';
 import 'package:waxdeck/src/health/health_controller.dart';
 import 'package:waxdeck/src/home/home_shelves.dart';
+import 'package:waxdeck/src/home/pinned_controller.dart';
 import 'package:waxdeck/src/metadata/entity_editor_screen.dart';
 import 'package:waxdeck/src/metadata/metadata_controller.dart';
 import 'package:waxdeck/src/music/album_detail.dart';
@@ -169,6 +168,7 @@ Map<Family, ProviderBase<Object?>> _oneOfEachFamily() {
     albumCurationProvider: albumCurationProvider(album),
     entityCardProvider: entityCardProvider(artist),
     appearsOnProvider: appearsOnProvider(artist),
+    ownReleasesProvider: ownReleasesProvider(artist),
     headedReleasesProvider: headedReleasesProvider(artist),
     itemArtRolesProvider: itemArtRolesProvider(track),
     itemDetailProvider: itemDetailProvider(track),
@@ -365,23 +365,11 @@ _Session _bound(
   return (container: container, sync: sync, binder: binder);
 }
 
-/// A catalog invalidation said on [link]'s socket, naming [pids] when
-/// given or carrying the [unnamed] marker, and the pull it prompts
-/// landed.
-Future<void> _frame(
-  WidgetTester tester,
-  _Session s,
-  FakeLink link, [
-  List<String>? pids,
-  bool? unnamed,
-]) async {
+/// A catalog invalidation said on [link]'s socket, and the pull it
+/// prompts landed.
+Future<void> _frame(WidgetTester tester, _Session s, FakeLink link) async {
   link.attempts.last.onFrame(
-    jsonEncode({
-      'type': 'invalidate',
-      'topic': 'catalog',
-      'pids': ?pids,
-      'unnamed': ?unnamed,
-    }),
+    jsonEncode({'type': 'invalidate', 'topic': 'catalog'}),
   );
   await s.sync.beforeSync(() async {});
   await tester.pump(_tick);
@@ -451,16 +439,6 @@ class _Prefs extends PrefsController {
 
   void showUnknown(bool shown) =>
       state = AsyncData(Prefs(browseShowUnknown: shown));
-}
-
-/// A store whose eviction fails past its first await, as a file drop
-/// can.
-class _StuckArtwork extends FakeArtworkStore {
-  @override
-  Future<void> evict(String artUrl) async {
-    await null;
-    throw StateError('disk full');
-  }
 }
 
 /// Which providers were invalidated, from the hook every invalidation
@@ -2158,33 +2136,6 @@ void main() {
       expect(repo.asks, (2, 2), reason: 'once, where no session paces more');
     });
 
-    testWidgets('evicts the covers it names before any read asks again', (
-      tester,
-    ) async {
-      const cover = '/api/v1/items/al-01JZX5N8QW3F4V9T2B7KDREG01/art';
-      final store = FakeArtworkStore();
-      final repo = _Library(_page);
-      final container = appContainer(repo: repo, artwork: store);
-      addTearDown(container.dispose);
-      container.listen(musicItemsProvider(_tracks), (_, _) {});
-      await container.read(musicItemsProvider(_tracks).future);
-      container.read(paletteCacheProvider).remember(cover, null);
-      repo.requests.clear();
-      final evictedWhenAsked = <int>[];
-      repo.asked = () => evictedWhenAsked.add(store.evicted.length);
-
-      container.read(catalogWritesProvider).landed(artUrls: {cover});
-      await tester.pump(_tick);
-
-      expect(store.evicted, [cover]);
-      expect(evictedWhenAsked, [1], reason: 'the re-read came after');
-      expect(
-        container.read(paletteCacheProvider).holds(cover),
-        isFalse,
-        reason: 'the colour read off the old bytes went with them',
-      );
-    });
-
     testWidgets('asks the home probe again, which a delete can empty', (
       tester,
     ) async {
@@ -2199,27 +2150,6 @@ void main() {
       await tester.pump(_tick);
 
       expect(container.read(libraryHasAnythingProvider).value, isFalse);
-    });
-
-    testWidgets('a cover that will not evict is reported, and the sweep '
-        'still runs', (tester) async {
-      const cover = '/api/v1/items/al-01JZX5N8QW3F4V9T2B7KDREG01/art';
-      final printed = <String?>[];
-      final print = debugPrint;
-      debugPrint = (message, {wrapWidth}) => printed.add(message);
-      final repo = _Library(_page);
-      final container = appContainer(repo: repo, artwork: _StuckArtwork());
-      container.listen(musicItemsProvider(_tracks), (_, _) {});
-      await container.read(musicItemsProvider(_tracks).future);
-      repo.requests.clear();
-
-      container.read(catalogWritesProvider).landed(artUrls: {cover});
-      await tester.pump(_tick);
-      // The binding refuses a test that ends with it replaced.
-      debugPrint = print;
-
-      expect(repo.requests, [null]);
-      expect(printed, [contains('disk full')]);
     });
 
     testWidgets('leaves a probe on its first build to finish, and asks it '
@@ -2474,668 +2404,139 @@ void main() {
     });
   });
 
-  group('NamedCovers', () {
-    const window = kCatalogRefreshWindow;
-    const second = Duration(seconds: 1);
+  // Playlist rows ride the user stream, and a member change wakes no
+  // catalog frame; a playlist pinned to Home draws its mosaic under the
+  // version its card read named.
+  group('a playlist pinned to Home', () {
+    const pid = 'pl-01JZX5N8QW3F4V9T2B7KDPL001';
 
-    /// The rule, with what it told by name and what it said of every
-    /// cover (`owed` as a stretch goes busy, `all` as it ends), in order.
-    ({NamedCovers covers, List<String> told, List<String> said}) rule() {
-      final told = <String>[];
-      final said = <String>[];
-      final covers = NamedCovers(
-        replaced: told.add,
-        owed: () => said.add('owed'),
-        allReplaced: () => said.add('all'),
+    /// Signed in, as pins live on the account's preferences.
+    _Library signedIn() => _Library(3)
+      ..sessionState = const SessionState(
+        authenticated: true,
+        user: WaxDeckUser(id: 'us-1', username: 'admin', roles: ['admin']),
       );
-      return (covers: covers, told: told, said: said);
-    }
 
-    List<String> names(int from, int to) => [
-      for (var i = from; i < to; i++) 'al-$i',
-    ];
-
-    CatalogNames named(List<String> pids) => CatalogNames.of(pids);
-    const unnamed = CatalogNames.unnamed();
-
-    test('a frame\'s worth is the contract\'s bound on the names a frame '
-        'carries', () {
-      final spec = File('../../api/openapi.yaml').readAsStringSync();
-      const header = '\n    WsEventFrame:\n';
-      final frame = spec.indexOf(header);
-      expect(frame, isNonNegative, reason: 'the frame is no longer a schema');
-      // The frame's own schema: to the next header at its depth.
-      final body = frame + header.length - 1;
-      final next = RegExp(r'\n    \w+:\n').firstMatch(spec.substring(body));
-      final schema = spec.substring(
-        frame,
-        next == null ? spec.length : body + next.start,
-      );
-      expect(schema, contains('\n        topic:\n'));
-      final bound = RegExp(
-        r'\n        pids:\n          type: array\n          maxItems: (\d+)\n',
-      ).firstMatch(schema);
-      expect(bound, isNotNull, reason: 'pids no longer states a bound');
-      expect(kCatalogFrameNames, int.parse(bound!.group(1)!));
-    });
-
-    test('the browser suite waits by the same window', () {
-      final driver = File('../../e2e/tests/driver/surfaces/artwork.ts')
-          .readAsStringSync();
-      final window = RegExp(
-        r'^const catalogWindow = ([\d_]+);$',
-        multiLine: true,
-      ).firstMatch(driver);
-      expect(window, isNotNull, reason: 'the driver no longer names it');
-      expect(
-        int.parse(window!.group(1)!.replaceAll('_', '')),
-        kCatalogRefreshWindow.inMilliseconds,
-      );
-    });
-
-    testWidgets('tells each name of a small frame as it is heard', (
-      tester,
-    ) async {
-      final r = rule();
-      r.covers.heard(named(['al-A', 'tr-B']));
-      expect(r.told, ['al-A', 'tr-B']);
-      // Named again, a cover may have been replaced again.
-      r.covers.heard(named(['al-A']));
-      expect(r.told, ['al-A', 'tr-B', 'al-A']);
-      await tester.pump(window * 3);
-      expect(r.said, isEmpty);
-    });
-
-    testWidgets('a window that names exactly one frame\'s worth is not '
-        'busy', (tester) async {
-      final r = rule();
-      r.covers.heard(named(names(0, 40)));
-      await tester.pump(second);
-      r.covers.heard(named(names(20, kCatalogFrameNames)));
-      expect(r.told, [...names(0, 40), ...names(20, kCatalogFrameNames)]);
-      await tester.pump(window * 3);
-      expect(r.said, isEmpty);
-    });
-
-    testWidgets('one name past a frame\'s worth in a window makes the '
-        'stretch busy: the frame that crosses is not told, nor any after '
-        'it, and every cover is owed once', (tester) async {
-      final r = rule();
-      r.covers.heard(named(names(0, kCatalogFrameNames)));
-      await tester.pump(second);
-      r.covers.heard(named(['ar-one-more', 'al-0']));
-      expect(r.said, ['owed']);
-      r.covers.heard(named(['al-1']));
-      r.covers.heard(named(names(100, 200)));
-      expect(r.told, names(0, kCatalogFrameNames));
-      expect(r.said, ['owed']);
-      r.covers.dispose();
-    });
-
-    testWidgets('a busy stretch ends a window after the one that ran over, '
-        'in one ask', (tester) async {
-      final r = rule();
-      r.covers.heard(named(names(0, 65)));
-      expect(r.said, ['owed']);
-
-      // The window that ran over ends: the stretch goes on.
-      await tester.pump(window);
-      expect(r.said, ['owed']);
-      // A window that stayed within the bound: the names it heard are
-      // not told, the ask at its end covers them.
-      await tester.pump(second);
-      r.covers.heard(named(['al-A']));
-      await tester.pump(window - second * 2);
-      expect(r.said, ['owed']);
-      await tester.pump(second);
-      expect(r.said, ['owed', 'all']);
-      expect(r.told, isEmpty);
-
-      await tester.pump(window * 3);
-      expect(r.said, ['owed', 'all'], reason: 'once a stretch');
-    });
-
-    testWidgets('busy is a rate: a trickle that never pauses is told by '
-        'name, window after window', (tester) async {
-      final r = rule();
-      // Ten new names a second for a minute: fifty a window.
-      for (var i = 0; i < 60; i++) {
-        r.covers.heard(named(names(i * 10, i * 10 + 10)));
-        await tester.pump(second);
-      }
-      expect(r.told, names(0, 600));
-      expect(r.said, isEmpty);
-      r.covers.dispose();
-    });
-
-    testWidgets('a stretch is busy for as long as its windows run over', (
-      tester,
-    ) async {
-      final r = rule();
-      // A frame past the bound every second for twelve.
-      for (var i = 0; i < 12; i++) {
-        r.covers.heard(named(names(i * 100, i * 100 + 65)));
-        await tester.pump(second);
-      }
-      // Windows end at 5, 10 and 15 seconds, each having run over; the
-      // one that ends at 20 heard nothing.
-      await tester.pump(second * 7);
-      expect(r.said, ['owed']);
-      await tester.pump(second);
-      expect(r.said, ['owed', 'all']);
-      expect(r.told, isEmpty);
-    });
-
-    testWidgets('an unnamed marker makes the stretch busy at once, however '
-        'little was named', (tester) async {
-      final r = rule();
-      r.covers.heard(named(['al-A']));
-      r.covers.heard(unnamed);
-      expect(r.said, ['owed']);
-      r.covers.heard(named(['al-B']));
-      expect(r.told, ['al-A']);
-
-      await tester.pump(window * 2 - second);
-      expect(r.said, ['owed']);
-      await tester.pump(second);
-      expect(r.said, ['owed', 'all']);
-    });
-
-    testWidgets('a marker alone opens a window, and one in a later window '
-        'keeps the stretch going', (tester) async {
-      final r = rule();
-      // A marker every second for eight: windows end at 5, 10 and 15.
-      for (var i = 0; i < 8; i++) {
-        r.covers.heard(unnamed);
-        await tester.pump(second);
-      }
-      await tester.pump(second * 6);
-      expect(r.said, ['owed']);
-      await tester.pump(second);
-      expect(r.said, ['owed', 'all']);
-    });
-
-    testWidgets('the count starts over with each window, and after a busy '
-        'stretch a name is told again', (tester) async {
-      final r = rule();
-      r.covers.heard(named(names(0, 60)));
-      await tester.pump(window + second);
-      r.covers.heard(named(names(60, 120)));
-      expect(r.told, names(0, 120));
-      await tester.pump(window * 3);
-      expect(r.said, isEmpty);
-
-      r.told.clear();
-      r.covers.heard(named(names(0, 65)));
-      await tester.pump(window * 2);
-      expect(r.said, ['owed', 'all']);
-      r.covers.heard(named(['al-A']));
-      expect(r.told, ['al-A']);
-      await tester.pump(window * 3);
-      expect(r.said, ['owed', 'all']);
-    });
-
-    testWidgets('a session that ended tells nothing and asks nothing: what '
-        'it owed stands', (tester) async {
-      final r = rule();
-      r.covers.heard(named(names(0, 65)));
-      r.covers.dispose();
-      r.covers.heard(named(['al-A']));
-      r.covers.heard(unnamed);
-      await tester.pump(window * 3);
-      expect(r.told, isEmpty);
-      expect(r.said, ['owed']);
-    });
-  });
-
-  group('the names on a catalog frame', () {
-    const window = kCatalogRefreshWindow;
-    const second = Duration(seconds: 1);
-
-    String shown(NetworkArtworkStore store, String artUrl) =>
-        ((store.imageFor(artUrl, 64)! as ResizeImage).imageProvider
-                as NetworkImage)
-            .url;
-
-    Matcher tagged(String artUrl) => matches(
-      RegExp(
-        '^${RegExp.escape(artUrl)}'
-        r'[?&]size=64&v=\d+$',
-      ),
-    );
-
-    List<String> albums(int from, int to) => [
-      for (var i = from; i < to; i++) 'al-$i',
-    ];
-
-    /// What the store is told of [pid]: its front cover, once. The store
-    /// keys a replacement by its entity, so that one URL stands for every
-    /// picture the entity can hold.
-    List<String> covers(FakeRepository repo, String pid) => [
-      repo.artUrlFor(pid),
-    ];
-
-    /// Two frames a second apart that name more than a frame's worth
-    /// between them. The first forty are told.
-    Future<void> runOver(WidgetTester tester, _Session s, FakeLink link) async {
-      await _frame(tester, s, link, albums(0, 40));
-      await tester.pump(second);
-      await _frame(tester, s, link, albums(40, 70));
-    }
-
-    testWidgets('are told replaced in the turn they are heard, before the '
-        'refresh they prompt asks for anything', (tester) async {
-      final repo = _Library(3);
-      final store = NetworkArtworkStore(baseUrl: '');
-      addTearDown(store.dispose);
-      final link = FakeLink();
-      final s = _bound(repo, link: link, artwork: store);
-      s.container.listen(musicItemsProvider(_tracks), (_, _) {});
-      await tester.pump(window * 2);
-      final named = repo.artUrlFor('ar-A');
-      final back = repo.artUrlFor('ar-A', role: 'back');
-      final other = repo.artUrlFor('ar-B');
-      expect(shown(store, named), '$named?size=64');
-      // What a row would ask for, as the next listener of the same names
-      // hears them: the turn after the binder's, so an eviction made any
-      // later than on hearing them is not in it.
-      final atNames = <String>[];
-      final next = s.sync.catalogNamed.listen(
-        (_) => atNames
-          ..add(shown(store, named))
-          ..add(shown(store, back)),
-      );
-      addTearDown(next.cancel);
-      // And at each read the refresh makes.
-      final atRead = <String>[];
-      repo.requests.clear();
-      repo.asked = () => atRead.add(shown(store, named));
-
-      await _frame(tester, s, link, ['ar-A']);
-
-      expect(atNames, [tagged(named), tagged(back)]);
-      // The refresh is the one a frame that names nothing prompts.
-      expect(repo.requests, [null]);
-      expect(atRead.single, tagged(named));
-      expect(shown(store, other), '$other?size=64');
-      await _unbind(tester, s.container);
-    });
-
-    testWidgets('a small frame\'s names are told at once, whatever they '
-        'name: once a name, by its front cover', (tester) async {
-      final repo = _Library(3);
-      final store = FakeArtworkStore();
-      final link = FakeLink();
-      final s = _bound(repo, link: link, artwork: store);
-      final palettes = s.container.read(paletteCacheProvider);
-      await tester.pump(window * 2);
-      // A gone item is spelled as a track whatever it was.
-      const pids = ['al-A', 'ar-B', 'bk-C', 'tr-GONE'];
-      final urls = [for (final pid in pids) ...covers(repo, pid)];
-      expect(urls, hasLength(pids.length));
-      for (final url in urls) {
-        palettes.remember(url, null);
-      }
-
-      await _frame(tester, s, link, pids);
-
-      expect(store.evicted, urls);
-      // The colour read off the old bytes goes with them.
-      for (final url in urls) {
-        expect(palettes.holds(url), isFalse);
-      }
-
-      // A frame that says nothing of what changed tells nothing.
-      await _frame(tester, s, link);
-      expect(store.evicted, hasLength(urls.length));
-      await tester.pump(window * 3);
-      expect(store.owedEvictAll, 0);
-      expect(store.evictedAll, 0, reason: 'a small window asks nothing afresh');
-      await _unbind(tester, s.container);
-    });
-
-    testWidgets('a window that runs over tells nothing by name after the '
-        'bound, owes every cover at once, and asks each afresh exactly once '
-        'a window later, sweeping no read', (tester) async {
-      final repo = _Library(3);
-      final store = FakeArtworkStore();
-      final invalidations = _Invalidations();
-      final link = FakeLink();
-      final s = _bound(
-        repo,
-        observers: [invalidations],
-        link: link,
-        artwork: store,
-      );
-      // A paged listing and a plain read, both held open.
-      final listing = musicItemsProvider(_tracks);
-      final plain = booksProvider;
-      s.container
-        ..listen(listing, (_, _) {})
-        ..listen(plain, (_, _) {});
-      final palettes = s.container.read(paletteCacheProvider)
-        ..remember('/art/any', null);
-      await tester.pump(window * 2);
-
-      await runOver(tester, s, link);
-      expect(store.owedEvictAll, 1, reason: 'as the bound is crossed');
-      await _frame(tester, s, link, ['al-0', 'ar-new']);
-
-      expect(store.evicted, [
-        for (final pid in albums(0, 40)) ...covers(repo, pid),
-      ]);
-      expect(store.evictedAll, 0, reason: 'not while the stretch goes on');
-
-      // The window that ran over ends four seconds on; the one after it
-      // hears nothing.
-      await tester.pump(window * 2 - second * 2);
-      expect(store.evictedAll, 0);
-      invalidations.seen.clear();
-      await tester.pump(second);
-
-      expect(store.evictedAll, 1);
-      expect(store.owedEvictAll, 1);
-      expect(store.evicted, hasLength(40));
-      expect(palettes.holds('/art/any'), isFalse);
-      // The store tells every cover on screen to ask again; no read is
-      // rebuilt for it.
-      expect(invalidations.seen, isNot(contains(listing)));
-      expect(invalidations.seen, isNot(contains(plain)));
-
-      await tester.pump(window * 3);
-      expect(store.evictedAll, 1);
-      await _unbind(tester, s.container);
-    });
-
-    testWidgets('a scan that never rests is busy for as long as it runs, '
-        'and once it slows to a trickle is answered by one ask and told by '
-        'name again', (tester) async {
-      final repo = _Library(3);
-      final store = FakeArtworkStore();
-      final link = FakeLink();
-      final s = _bound(repo, link: link, artwork: store);
-      await tester.pump(window * 2);
-
-      // A frame past the bound every second for twelve.
-      for (var i = 0; i < 12; i++) {
-        await _frame(tester, s, link, albums(i * 100, i * 100 + 65));
-        await tester.pump(second);
-      }
-      // Then a name every two seconds: the catalog is never silent for
-      // a window, and no window runs over.
-      for (var i = 0; i < 8; i++) {
-        await _frame(tester, s, link, ['ar-$i']);
-        await tester.pump(second * 2);
-      }
-
-      expect(store.owedEvictAll, 1);
-      expect(store.evictedAll, 1);
-      // The scan's names were not told; nor were the trickle's first, in
-      // the window the ask at its end covers. The rest were.
-      expect(store.evicted, isNot(contains(repo.artUrlFor('al-0'))));
-      expect(store.evicted, isNot(contains(repo.artUrlFor('ar-0'))));
-      expect(store.evicted, containsAll(covers(repo, 'ar-7')));
-      await _unbind(tester, s.container);
-    });
-
-    testWidgets('a run of frames that left entities unnamed is busy, and '
-        'ends in one ask', (tester) async {
-      final repo = _Library(3);
-      final store = FakeArtworkStore();
-      final link = FakeLink();
-      final s = _bound(repo, link: link, artwork: store);
-      await tester.pump(window * 2);
-
-      // A marker a second for eight: windows end at 5, 10 and 15.
-      for (var i = 0; i < 8; i++) {
-        await _frame(tester, s, link, null, true);
-        await tester.pump(second);
-      }
-      expect(store.owedEvictAll, 1);
-      await tester.pump(second * 6);
-      expect(store.evictedAll, 0);
-      await tester.pump(second);
-
-      expect(store.evictedAll, 1);
-      expect(store.owedEvictAll, 1);
-      expect(store.evicted, isEmpty);
-      await tester.pump(window * 3);
-      expect(store.evictedAll, 1);
-      await _unbind(tester, s.container);
-    });
-
-    testWidgets('a marker inside a small named run does the same', (
-      tester,
-    ) async {
-      final repo = _Library(3);
-      final store = FakeArtworkStore();
-      final link = FakeLink();
-      final s = _bound(repo, link: link, artwork: store);
-      await tester.pump(window * 2);
-
-      await _frame(tester, s, link, ['al-A']);
-      await tester.pump(second);
-      await _frame(tester, s, link, null, true);
-      expect(store.owedEvictAll, 1);
-      await _frame(tester, s, link, ['al-B']);
-      expect(store.evicted, covers(repo, 'al-A'));
-
-      await tester.pump(window * 2 - second * 2);
-      expect(store.evictedAll, 0);
-      await tester.pump(second);
-      expect(store.evictedAll, 1);
-      expect(store.evicted, covers(repo, 'al-A'));
-      await _unbind(tester, s.container);
-    });
-
-    testWidgets('a resync of the catalog is a busy stretch of its own', (
-      tester,
-    ) async {
-      final repo = _Library(3);
-      final store = FakeArtworkStore();
-      final link = FakeLink();
-      final s = _bound(repo, link: link, artwork: store);
-      await tester.pump(window * 2);
-
-      link.attempts.last.onFrame(
-        jsonEncode({'type': 'resync', 'topic': 'catalog'}),
-      );
-      await s.sync.beforeSync(() async {});
-      await tester.pump(_tick);
-      expect(store.owedEvictAll, 1);
-
-      await tester.pump(window * 2 - second);
-      expect(store.evictedAll, 0);
-      await tester.pump(second);
-      expect(store.evictedAll, 1);
-      expect(store.evicted, isEmpty);
-      await _unbind(tester, s.container);
-    });
-
-    testWidgets('a frame with neither names nor the marker changes '
-        'nothing, however many come', (tester) async {
-      final repo = _Library(3);
-      final store = FakeArtworkStore();
-      final link = FakeLink();
-      final s = _bound(repo, link: link, artwork: store);
-      await tester.pump(window * 2);
-
-      await _frame(tester, s, link, albums(0, 60));
-      for (var i = 0; i < 100; i++) {
-        await _frame(tester, s, link);
-      }
-      await _frame(tester, s, link, ['al-0']);
-
-      expect(store.evicted, hasLength(61));
-      await tester.pump(window * 3);
-      expect(store.owedEvictAll, 0);
-      expect(store.evictedAll, 0);
-      await _unbind(tester, s.container);
-    });
-
-    testWidgets('the next small frame after a busy stretch is told by name '
-        'again', (tester) async {
-      final repo = _Library(3);
-      final store = FakeArtworkStore();
-      final link = FakeLink();
-      final s = _bound(repo, link: link, artwork: store);
-      await tester.pump(window * 2);
-      await runOver(tester, s, link);
-      await tester.pump(window * 2);
-      expect(store.evictedAll, 1);
-      store.evicted.clear();
-
-      await _frame(tester, s, link, ['al-41', 'ar-B']);
-
-      expect(store.evicted, [
-        ...covers(repo, 'al-41'),
-        ...covers(repo, 'ar-B'),
-      ]);
-      await tester.pump(window * 3);
-      expect(store.evictedAll, 1);
-      expect(store.owedEvictAll, 1);
-      await _unbind(tester, s.container);
-    });
-
-    testWidgets('the quiet edge re-reads the paged listings alone, after a '
-        'busy stretch too', (tester) async {
-      final repo = _Library(3);
-      final invalidations = _Invalidations();
-      final link = FakeLink();
-      final s = _bound(repo, observers: [invalidations], link: link);
-      final listing = musicItemsProvider(_tracks);
-      final plain = booksProvider;
-      s.container
-        ..listen(listing, (_, _) {})
-        ..listen(plain, (_, _) {});
-      await tester.pump(window * 2);
-
-      await _frame(tester, s, link, ['al-A']);
-      await tester.pump(second);
-      invalidations.seen.clear();
-      await tester.pump(window);
-
-      expect(invalidations.seen, contains(listing));
-      expect(invalidations.seen, isNot(contains(plain)));
-
-      // The edge inside a busy stretch is the same pass: the ask at the
-      // stretch's end rebuilds no read. Half a second past
-      // the paced pass the run's second frame was owed, the edge is half
-      // a second off.
-      await runOver(tester, s, link);
-      await tester.pump(window - second + const Duration(milliseconds: 500));
-      invalidations.seen.clear();
-      await tester.pump(second);
-
-      expect(invalidations.seen, contains(listing));
-      expect(invalidations.seen, isNot(contains(plain)));
-      await _unbind(tester, s.container);
-    });
-
-    /// A named frame said on [socket] as the server would, with nothing
-    /// awaited: the session that would land its pull may be gone.
-    void sayNamed(LinkedChannel socket, List<String> pids) => socket.onFrame(
-      jsonEncode({'type': 'invalidate', 'topic': 'catalog', 'pids': pids}),
-    );
-
-    testWidgets('a session that ended is told nothing', (tester) async {
-      final repo = _Library(3);
-      final store = FakeArtworkStore();
-      final link = FakeLink();
-      final s = _bound(repo, link: link, artwork: store);
-      await tester.pump(window * 2);
-      final socket = link.attempts.last;
-
-      // The binder goes as the signed-in tree does.
-      s.binder.close();
-      await tester.pump(_tick);
-      // A frame can still arrive between the stop and the close, and
-      // nothing before it made the stretch busy.
-      sayNamed(socket, ['al-A']);
-      await tester.pump(_tick);
-
-      expect(store.evicted, isEmpty);
-      await _unbind(tester, s.container);
-    });
-
-    testWidgets('a session that ended in a busy stretch asks nothing '
-        'afresh: what it owed stands', (tester) async {
-      final repo = _Library(3);
-      final store = FakeArtworkStore();
-      final link = FakeLink();
-      final s = _bound(repo, link: link, artwork: store);
-      await tester.pump(window * 2);
-      await runOver(tester, s, link);
-      expect(store.owedEvictAll, 1);
-
-      s.binder.close();
-      await tester.pump(_tick);
-      await tester.pump(window * 3);
-
-      expect(store.evictedAll, 0);
-      expect(store.owedEvictAll, 1);
-      await _unbind(tester, s.container);
-    });
-  });
-
-  group('a playlist changed on the user stream', () {
-    testWidgets('has its cover told replaced, and its colour forgotten', (
-      tester,
-    ) async {
-      final repo = _Library(3);
-      final store = FakeArtworkStore();
-      final s = _bound(repo, artwork: store);
+    testWidgets('has its card read again when the user stream says a '
+        'playlist changed', (tester) async {
+      final repo = signedIn()..prefs = Prefs(pinned: const [pid]);
+      final s = _bound(repo);
+      s.container.listen(pinnedCardsProvider, (_, _) {});
       await tester.pump(kUserRefreshWindow * 2);
-      const pid = 'pl-01JZX5N8QW3F4V9T2B7KDPL001';
-      final cover = repo.artUrlFor(pid);
-      final palettes = s.container.read(paletteCacheProvider)
-        ..remember(cover, null);
+      final read = repo.resolvedEntityPids.length;
+      expect(repo.resolvedEntityPids.last, [pid]);
 
-      // Another device changed it: its mosaic or its upload moved under
-      // the one URL this server mints for it.
       s.container
           .read(serverEventBusProvider)
           .add(const ServerSyncEvent(kind: 'playlist', pid: pid));
       await tester.pump(_tick);
 
-      expect(store.evicted, [cover]);
-      expect(palettes.holds(cover), isFalse);
+      expect(repo.resolvedEntityPids.length, read + 1);
       await _unbind(tester, s.container);
     });
 
-    testWidgets('that the stream does not name has every held playlist\'s '
-        'cover told replaced', (tester) async {
+    testWidgets('has its card read again after this client changes its '
+        'members', (tester) async {
+      final repo = signedIn();
+      repo.libraryItems = List.of(repo.tracks);
+      final created = await repo.createPlaylist(
+        name: 'Pinned',
+        kind: 'static',
+        itemPids: [_pid(0)],
+      );
+      repo.prefs = Prefs(pinned: [created.pid]);
+      final container = appContainer(repo: repo);
+      addTearDown(container.dispose);
+      container
+        ..listen(pinnedCardsProvider, (_, _) {})
+        ..listen(playlistDetailProvider(created.pid), (_, _) {});
+      await container.read(pinnedCardsProvider.future);
+      await container.read(playlistDetailProvider(created.pid).future);
+
+      Future<void> changes(Future<void> Function() write) async {
+        final read = repo.resolvedEntityPids.length;
+        await write();
+        await tester.pump(_tick);
+        await container.read(pinnedCardsProvider.future);
+        expect(repo.resolvedEntityPids.length, read + 1);
+      }
+
+      final detail = container.read(
+        playlistDetailProvider(created.pid).notifier,
+      );
+      await changes(() => detail.append(const ['tr-B']));
+      await changes(() => detail.reorder(const ['tr-B', 'tr-A']));
+      await changes(() => detail.removeAt(0, itemPid: 'tr-B'));
+      await changes(
+        () => container.read(playlistsProvider.notifier).appendTo(
+          created,
+          const ['tr-C'],
+        ),
+      );
+    });
+  });
+
+  group('a catalog frame', () {
+    testWidgets('refreshes at once and tells the pin layer once the frames '
+        'go quiet', (tester) async {
       final repo = _Library(3);
       final store = FakeArtworkStore();
-      final s = _bound(repo, artwork: store);
-      for (final (pid, art) in [
-        ('pl-A', true),
-        ('pl-B', true),
-        ('pl-C', false),
-      ]) {
-        repo.playlistsByPid[pid] = Playlist(
-          pid: pid,
-          name: pid,
-          kind: 'static',
-          visibility: 'private',
-          ownerName: 'me',
-          isOwner: true,
-          artUrl: art ? repo.artUrlFor(pid) : null,
-          createdAt: DateTime.utc(2026),
-          updatedAt: DateTime.utc(2026),
-        );
+      final link = FakeLink();
+      final s = _bound(repo, link: link, artwork: store);
+      s.container.listen(musicItemsProvider(_tracks), (_, _) {});
+      await tester.pump(kCatalogRefreshWindow * 2);
+      final told = store.catalogChanges;
+      repo.requests.clear();
+
+      // A scan reports about once a second.
+      for (var i = 0; i < 5; i++) {
+        await _frame(tester, s, link);
+        if (i == 0) expect(repo.requests, [null]);
+        await tester.pump(const Duration(seconds: 1));
       }
-      final listed = s.container.listen(playlistsProvider, (_, _) {});
-      await tester.pump(kUserRefreshWindow * 2);
-      expect(s.container.read(playlistsProvider).requireValue, hasLength(3));
+      expect(store.catalogChanges, told, reason: 'the frames still come');
 
-      s.container
-          .read(serverEventBusProvider)
-          .add(const ServerSyncEvent(kind: 'playlist'));
-      await tester.pump(_tick);
+      await tester.pump(kPinCompareQuiet);
+      expect(store.catalogChanges, told + 1);
+      await _unbind(tester, s.container);
+    });
 
-      expect(store.evicted, [repo.artUrlFor('pl-A'), repo.artUrlFor('pl-B')]);
-      listed.close();
+    testWidgets('owes the pin layer its compare at once, so an app closed '
+        'before the frames go quiet compares at its next start', (
+      tester,
+    ) async {
+      final repo = _Library(3);
+      final store = FakeArtworkStore();
+      final link = FakeLink();
+      final s = _bound(repo, link: link, artwork: store);
+      await tester.pump(kCatalogRefreshWindow * 2);
+      final owed = store.catalogMoves;
+      final told = store.catalogChanges;
+
+      await _frame(tester, s, link);
+      expect(store.catalogMoves, owed + 1);
+      expect(store.catalogChanges, told);
+      await tester.pump(kPinCompareQuiet);
+      expect(store.catalogChanges, told + 1);
+      await _unbind(tester, s.container);
+    });
+
+    testWidgets('that never pause tell the pin layer once a minute', (
+      tester,
+    ) async {
+      final repo = _Library(3);
+      final store = FakeArtworkStore();
+      final link = FakeLink();
+      final s = _bound(repo, link: link, artwork: store);
+      await tester.pump(kCatalogRefreshWindow * 2);
+      final told = store.catalogChanges;
+
+      for (var i = 0; i < 130; i++) {
+        await _frame(tester, s, link);
+        await tester.pump(const Duration(seconds: 1));
+      }
+
+      expect(store.catalogChanges, told + 2);
       await _unbind(tester, s.container);
     });
   });

@@ -277,15 +277,14 @@ class TopEntry {
   final String? pid;
 
   /// The URL of the entry's picture, origin-relative. For a catalog entity it
-  /// is the entity's `/api/v1/items/{pid}/art`, which answers `not-found` only
-  /// when nothing in the entity's art chain has a picture (an album with no
-  /// cover of its own falls through to a member's); an artist, author, or show,
-  /// whose chain is its own picture alone, draws the art of its most-listened
-  /// item the caller can open when it has none. A station draws its logo, and
-  /// an entry grouped by name the art of its most-listened item the caller can
-  /// open. Absent for genres, for an entry whose item or station has left, for
-  /// an entry grouped by name with no item the caller can open, and for an
-  /// entry the caller cannot open now.
+  /// is the entity's cover, carrying its version in `v` (an album with no cover
+  /// of its own draws a member's); an artist, author, or show, whose chain is
+  /// its own picture alone, draws the cover of its most-listened item the
+  /// caller can open when it has none. A station draws its logo, and an entry
+  /// grouped by name the cover of its most-listened item the caller can open.
+  /// Absent for genres, for an entry whose item or station has left, for an
+  /// entry grouped by name with no item the caller can open, for an entry the
+  /// caller cannot open now, and for an entry whose picture is no cover at all.
   /// Arrives resolved against the client's base URL.
   final String? artUrl;
 

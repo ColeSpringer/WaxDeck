@@ -434,20 +434,19 @@ MediaTileData bucketTile(
 );
 
 /// One release on an artist's page, whether they head it or are only
-/// credited on it. A loose folder of tagged files has no entity [pid], so it
-/// draws the monogram and carries no handle.
+/// credited on it. A loose folder of tagged files has no entity, so it
+/// has no [artUrl]: it draws the monogram and carries no handle.
 MediaTileData releaseTile(
   String title, {
   required int trackCount,
   required AppLocalizations l10n,
   required ArtworkStore store,
-  required MediaUrlsApi repository,
-  String? pid,
+  String? artUrl,
   String? semanticsId,
 }) => MediaTileData(
   title: title,
   subtitle: l10n.musicTrackCount(trackCount),
-  artwork: pid == null ? null : waxArtwork(store, repository.artUrlFor(pid)),
+  artwork: waxArtwork(store, artUrl),
   semanticsId: semanticsId,
 );
 
@@ -499,7 +498,6 @@ MediaTileData pinnedCardTile(
   EntityCard card, {
   required AppLocalizations l10n,
   required ArtworkStore store,
-  required MediaUrlsApi repository,
   required String semanticsId,
 }) {
   final caption = pinnedCardCaption(l10n, card);
@@ -509,11 +507,7 @@ MediaTileData pinnedCardTile(
     // The card clamps every line, so the full name lives on the hover
     // tooltip, as on every other home shelf.
     tooltip: '${card.title}\n$caption',
-    // A release group statically holds no artwork of its own, so it draws
-    // a monogram rather than asking for a cover that 404s.
-    artwork: card.kind == EntityCardKind.releaseGroup
-        ? null
-        : waxArtwork(store, repository.artUrlFor(card.pid)),
+    artwork: waxArtwork(store, card.artUrl),
     domain: _pinnedDomain(card),
     shape: card.kind == EntityCardKind.artist
         ? ArtworkShape.circle

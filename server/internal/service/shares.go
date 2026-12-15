@@ -440,8 +440,10 @@ func (l *Reads) ResolveShare(ctx context.Context, shareID string) (*SharePublic,
 		pub.Title, pub.Subtitle, _ = itemNames(it)
 		views = []*model.ItemView{it}
 	}
+	// A share's page draws its covers through its own art route, never
+	// the art URL a summary's version mints.
 	for _, it := range views {
-		pub.Items = append(pub.Items, summary(it))
+		pub.Items = append(pub.Items, summary(it, nil))
 	}
 	if pub.Audio, err = l.shareAudio(ctx, views, episode); err != nil {
 		return nil, err

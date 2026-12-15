@@ -253,13 +253,16 @@ platform itself shows for a playlist nobody gave a cover.
 An owner can upload a cover instead (playlist menu, Set cover). It
 replaces the generated one - and a synced list's source thumbnail -
 everywhere at once, and Reset cover hands the slot back rather than
-leaving the playlist bare. Covers serve at
-the same artwork endpoint as everything else, under the playlist's own
-id, so third-party Subsonic clients pick them up through `coverArt`
-with no extra work; a private playlist's cover is as private as the
-playlist. The cover belongs to the playlist, like its name, so a
-shared list shows every reader the owner's mosaic, including covers of
-members a reader's own access leaves out of their listing.
+leaving the playlist bare. Covers serve at the same artwork endpoint as
+everything else, under the playlist's own id, so third-party Subsonic
+clients pick them up through `coverArt` with no extra work (a new cover
+lists a new id); a private playlist's cover is as private as the
+playlist. The cover belongs to the playlist, like its name, so a shared
+list shows its readers the owner's cover. The one exception is a
+generated cover drawn from a member a reader may not see (a library
+they are not granted, a tag rule, explicit content kept from a kid
+account): that reader is shown the cover of the first member they may
+see that has one instead.
 
 ## Internet radio
 
@@ -448,23 +451,27 @@ managed under Settings; the login password never works there.
 Browsing covers the ID3 views and folder mode (`getIndexes`,
 `getMusicDirectory`, `getAlbumList`, `getStarred`, emulated from tags
 with the same ids as the ID3 views), search, `getRandomSongs`,
-`getSongsByGenre`, `getGenres`, `getScanStatus` and cover art. A cover
-that does not exist answers HTTP 404, so a client shows its own
-placeholder. Music folders are your music libraries, each under an id
-that stays put as libraries come and go; `musicFolderId` narrows
-browsing, the album and song lists, search and the starred lists to one
-of them, and an album with tracks in two libraries is in both.
-Audiobook libraries and the podcast library are never music folders.
-Books and episodes appear as songs in the starred lists (unless
-`musicFolderId` narrows them), playlists, bookmarks, `getNowPlaying`
-and `getSong` on their own ids, and episodes in `getPodcasts` and
-`getNewestPodcasts`. An episode names its show as its parent, and
-`getMusicDirectory` on the show's id lists those of the episodes
-`getPodcasts` lists for it (the newest 100) that can play, to whoever
-it lists them to; to anyone else the show is not found. Apart from that
-directory they never appear
-in the browse views, the album lists, search, `getRandomSongs`,
-`getSongsByGenre`, `getGenres`,
+`getSongsByGenre`, `getGenres`, `getScanStatus` and cover art. A row
+with no cover carries no `coverArt`, and a cover that does not exist
+answers HTTP 404, so a client shows its own placeholder. A `coverArt`
+id carries its cover's version after a dot, so a replaced cover lists a
+new id and a client fetches it fresh, and the id listed now is cached
+for good. An id without the version, as a client cached it before,
+still answers, revalidated on every use through its ETag (a cheap 304
+when the cover has not moved). Music folders are your music libraries,
+each under an id that stays put as libraries come and go;
+`musicFolderId` narrows browsing, the album and song lists, search and
+the starred lists to one of them, and an album with tracks in two
+libraries is in both. Audiobook libraries and the podcast library are
+never music folders. Books and episodes appear as songs in the starred
+lists (unless `musicFolderId` narrows them), playlists, bookmarks,
+`getNowPlaying` and `getSong` on their own ids, and episodes in
+`getPodcasts` and `getNewestPodcasts`. An episode names its show as its
+parent, and `getMusicDirectory` on the show's id lists those of the
+episodes `getPodcasts` lists for it (the newest 100) that can play, to
+whoever it lists them to; to anyone else the show is not found. Apart
+from that directory they never appear in the browse views, the album
+lists, search, `getRandomSongs`, `getSongsByGenre`, `getGenres`,
 `getTopSongs` or the similar-song views, and `getScanStatus` counts
 music alone.
 

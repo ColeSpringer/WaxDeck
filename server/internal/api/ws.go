@@ -18,7 +18,7 @@ import (
 // upgrades and never speaks; the write deadline bounds a peer that
 // stopped reading; pings keep intermediaries from reaping
 // idle-but-live sockets. The outbound queue bounds a slow reader:
-// invalidations cannot overflow (flags and one bounded set of pids), and
+// invalidations cannot overflow (flags and one position), and
 // command-bus frames are best-effort or answer-or-close, so a full queue
 // means the connection is dead anyway.
 const (
@@ -162,9 +162,9 @@ func (s *Server) ServeWS(hub *events.Hub) http.HandlerFunc {
 
 		// A returning client (any cursor presented) gets one immediate
 		// invalidate per subscribed topic: pulling is cheap and a no-op
-		// when current, and it closes the offline gap. The catalog's names
-		// what changed after the cursor, read here on the socket's own
-		// goroutine under its own bound.
+		// when current, and it closes the offline gap. The catalog's says
+		// whether anything changed after the cursor, read here on the
+		// socket's own goroutine under its own bound.
 		if sub.CatalogSince != "" {
 			conn.MarkCatalogSince(sub.CatalogSince)
 		}

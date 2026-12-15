@@ -407,7 +407,10 @@ void main() {
 
     final held = container.read(radioPlaybackProvider);
     expect(held.nowPlaying, 'Salt Harbour - The Bree Trio');
-    expect(held.nowPlayingItemPid, 'tr-01JZX5N8QW3F4V9T2B7KDMATCH1');
+    expect(
+      held.nowPlayingItemArtUrl,
+      '/api/v1/items/tr-01JZX5N8QW3F4V9T2B7KDMATCH1/art?v=1',
+    );
 
     // And a real answer still lands: this holds a blank, not the state.
     repo.radioNowPlaying[_stationPid] = 'Nightjar - Long Way Down';

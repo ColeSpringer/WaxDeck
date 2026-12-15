@@ -5,42 +5,125 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
 )
 
-// RepointPlaylistPins rewrites every account's home pins of one playlist
-// to name another, for a playlist that was replaced by a copy under a new
-// pid, and answers the accounts whose pins changed. from and to are API
-// pids ("pl-..."). Pins are stored canonical, and the document is read
-// whole, so the pid is replaced in the text: one statement, with nothing
-// read first that an account's own save could overwrite.
-func (d *DB) RepointPlaylistPins(ctx context.Context, from, to string) ([]string, error) {
+// PinMove is one entity whose home pins follow it to another pid, as API
+// pids ("al-...", "pl-...").
+type PinMove struct{ From, To string }
+
+// RepointPins rewrites every account's home pins named in moves to name
+// the pid they moved to, for entities that were replaced or merged into
+// another, and answers the accounts whose pins changed. A moved pin keeps
+// its place; an account that held both ends keeps one, at the place of
+// whichever came first. Only the document's pinned list is rewritten, in
+// one transaction with the read, so nothing an account saved meanwhile is
+// overwritten.
+func (d *DB) RepointPins(ctx context.Context, moves []PinMove) ([]string, error) {
 	fail := func(err error) ([]string, error) {
-		return nil, fmt.Errorf("db: repointing playlist pins: %w", err)
+		return nil, fmt.Errorf("db: repointing pins: %w", err)
 	}
-	rows, err := d.w.QueryContext(ctx, `
-		UPDATE prefs SET json = replace(json, ?, ?), updated_at_ns = ?
-		WHERE instr(json, ?) > 0
-		RETURNING user_id`,
-		quoted(from), quoted(to), time.Now().UnixNano(), quoted(from))
+	if len(moves) == 0 {
+		return nil, nil
+	}
+	to := make(map[string]string, len(moves))
+	where := make([]string, 0, len(moves))
+	args := make([]any, 0, len(moves))
+	for _, m := range moves {
+		if m.From == m.To {
+			continue
+		}
+		to[m.From] = m.To
+		where = append(where, "instr(json, ?) > 0")
+		args = append(args, quoted(m.From))
+	}
+	if len(to) == 0 {
+		return nil, nil
+	}
+	tx, err := d.w.BeginTx(ctx, nil)
 	if err != nil {
 		return fail(err)
 	}
-	defer rows.Close()
-	var out []string
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, `SELECT user_id, json FROM prefs WHERE `+strings.Join(where, " OR "), args...)
+	if err != nil {
+		return fail(err)
+	}
+	docs := map[string]string{}
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var id, doc string
+		if err := rows.Scan(&id, &doc); err != nil {
+			rows.Close()
+			return fail(err)
+		}
+		docs[id] = doc
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fail(err)
+	}
+	rows.Close()
+	var out []string
+	now := time.Now().UnixNano()
+	for _, id := range slices.Sorted(maps.Keys(docs)) {
+		doc, moved, err := repointPinnedList(docs[id], to)
+		if err != nil {
+			return fail(fmt.Errorf("account %s: %w", id, err))
+		}
+		if !moved {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE prefs SET json = ?, updated_at_ns = ? WHERE user_id = ?`, doc, now, id); err != nil {
 			return fail(err)
 		}
 		out = append(out, id)
 	}
-	if err := rows.Err(); err != nil {
+	if err := tx.Commit(); err != nil {
 		return fail(err)
 	}
 	return out, nil
+}
+
+// repointPinnedList rewrites the document's pinned list through to,
+// leaving every other member of the document as it was, and reports
+// whether the list changed.
+func repointPinnedList(doc string, to map[string]string) (string, bool, error) {
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(doc), &members); err != nil {
+		return "", false, err
+	}
+	raw, ok := members["pinned"]
+	if !ok {
+		return doc, false, nil
+	}
+	var pins []string
+	if err := json.Unmarshal(raw, &pins); err != nil {
+		return "", false, err
+	}
+	seen := make(map[string]bool, len(pins))
+	out := make([]string, 0, len(pins))
+	for _, pin := range pins {
+		if next, ok := to[pin]; ok {
+			pin = next
+		}
+		if !seen[pin] {
+			seen[pin] = true
+			out = append(out, pin)
+		}
+	}
+	if slices.Equal(out, pins) {
+		return doc, false, nil
+	}
+	list, err := json.Marshal(out)
+	if err != nil {
+		return "", false, err
+	}
+	members["pinned"] = list
+	res, err := json.Marshal(members)
+	return string(res), err == nil, err
 }
 
 // quoted is a pid as it reads inside a JSON document.

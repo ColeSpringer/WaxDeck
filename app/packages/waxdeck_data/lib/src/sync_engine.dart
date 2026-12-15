@@ -113,7 +113,6 @@ class SyncEngine {
   final _status = StreamController<SyncStatus>.broadcast();
   final _catalogChanged = StreamController<void>.broadcast();
   final _catalogCurrent = StreamController<void>.broadcast();
-  final _catalogNamed = StreamController<CatalogNames>.broadcast();
   final _playStateChanged = StreamController<PlayStateChange>.broadcast();
   final _serverEvents = StreamController<ServerSyncEvent>.broadcast();
   final _serverResets = StreamController<void>.broadcast();
@@ -180,14 +179,6 @@ class SyncEngine {
     _actedSeeded = true;
     _seedOnWalk = false;
   }
-
-  /// What a frame said of the catalog's entities that changed: the ones
-  /// an invalidation named, or that it left some unnamed, as a resync
-  /// that covers the catalog leaves them all. One event per frame that
-  /// says either, as it arrives, so ahead of the [catalogChanged] its
-  /// pull ends in and whatever pull is already running. A frame that
-  /// says neither says nothing here.
-  Stream<CatalogNames> get catalogNamed => _catalogNamed.stream;
 
   /// Per-user playback states that moved: an item's own, announced with
   /// the state the mirror now holds, or an artist's or album's star or
@@ -348,7 +339,6 @@ class SyncEngine {
     _status.close();
     _catalogChanged.close();
     _catalogCurrent.close();
-    _catalogNamed.close();
     _playStateChanged.close();
     _serverEvents.close();
     _serverResets.close();
@@ -482,10 +472,6 @@ class SyncEngine {
     } on FormatException {
       return;
     }
-    // Before the pull or the re-mirror the frame prompts, which may wait
-    // behind one under way.
-    final named = catalogFrameNames(frame);
-    if (named != null && !_catalogNamed.isClosed) _catalogNamed.add(named);
     switch (frame['type']) {
       case 'invalidate':
         switch (frame['topic']) {

@@ -127,6 +127,8 @@ type PodcastShow struct {
 	// hand-set replacement. Detail reads only, beside Persons: a
 	// subscription row draws no caption.
 	ArtSource ArtSourceDTO
+	// ArtHash is the version of the show's cover, empty for none.
+	ArtHash string
 
 	// notes is the feed's own description, unsanitized, read only through
 	// DescriptionText: the sanitized form escapes what markup it drops.

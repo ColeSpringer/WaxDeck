@@ -235,13 +235,11 @@ info:
       `reason: unreadable` marks a completed upload whose bytes do not
       read as audio at all, a damaged file rather than a format the
       server refuses. Under `invalid-request`, `reason` names
-      three refusals a client words itself: `incompatible-schema` (a backup
-      whose schema this server cannot open), `cue-rip` (a delete
+      two refusals a client words itself: `incompatible-schema` (a backup
+      whose schema this server cannot open) and `cue-rip` (a delete
       naming some tracks of a cue rip but not all, which also carries
       `tracks`: every track of the rips it named some of, comma-separated
-      in the order they play, for the client to offer them together) and
-      `recording-id-held` (an unlock of a track's recording id whose
-      file carries none); a URL download, a playlist source's link
+      in the order they play, for the client to offer them together); a URL download, a playlist source's link
       and an import's server address refused for the address itself
       also name why: `invalid-address` (a URL download's or playlist
       source's link that is not an `http` or `https` address, or any

@@ -236,9 +236,10 @@ func (l *Identity) StarredEntities(ctx context.Context, uc *UserCtx) (StarredEnt
 				continue
 			}
 			*k.hits = append(*k.hits, SearchHit{
-				PID:   apiPID(k.prefix, st.EntityPID),
-				Kind:  string(k.read),
-				Title: info.Name,
+				PID:     apiPID(k.prefix, st.EntityPID),
+				Kind:    string(k.read),
+				Title:   info.Name,
+				ArtHash: info.ArtHash,
 			})
 		}
 	}

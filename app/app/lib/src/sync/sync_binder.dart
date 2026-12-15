@@ -7,7 +7,6 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_data/waxdeck_data.dart';
 
 import '../admin/admin_providers.dart';
-import '../artwork/artwork_palette.dart';
 import '../artwork/artwork_providers.dart';
 import '../auth/auth_controller.dart';
 import '../books/book_screen.dart';
@@ -16,6 +15,7 @@ import '../downloads/downloads_controller.dart';
 import '../downloads/held_covers.dart';
 import '../health/health_controller.dart';
 import '../home/home_shelves.dart';
+import '../home/pinned_controller.dart';
 import '../organize/organize_screen.dart';
 import '../player/entity_play_state_controller.dart';
 import '../player/play_progress.dart';
@@ -51,6 +51,12 @@ import 'sync_providers.dart';
 /// holds is a catalog read; the first change after a quiet spell still
 /// lands at once.
 const kCatalogRefreshWindow = kRefreshWindow;
+
+/// How long the catalog frames must stop before the pinned covers are
+/// compared with the server's versions. A pin is an offline copy nobody
+/// is waiting on, so a scan's run of frames is one compare at its end;
+/// one that never pauses gets one a minute ([kQuietCeiling] of these).
+const kPinCompareQuiet = Duration(seconds: 10);
 
 /// The same for the user stream. Longer than the pacer's default because
 /// this client's own writes come back on it (a star, a rating, a mark)
@@ -216,6 +222,14 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
     providers: [healthProvider],
     families: [healthIssuesProvider],
   );
+  // A playlist's members moved: its rows ride the user fan-out, and a
+  // card pinned to Home draws its mosaic under the version the card read
+  // named, which no catalog frame moves.
+  final playlistsFanOut = InvalidationFanOut(
+    container: ref.container,
+    firstBuilds: firstBuilds,
+    providers: [pinnedCardsProvider],
+  );
   // A task's progress moves only its own list.
   final tasksFanOut = InvalidationFanOut(
     container: ref.container,
@@ -297,38 +311,18 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
     quiet: kCatalogRefreshWindow,
   );
 
-  // What a catalog frame says of the entities that changed, as covers
-  // this client drops before the refresh the frame prompts rebuilds a
-  // row. The store keys a replacement by its entity, so the front's URL
-  // stands for every picture the entity can hold, and a colour is only
-  // read off a front. The store notes the replacement before its first
-  // await; what it drops after that fails alone.
   final container = ref.container;
-  final covers = NamedCovers(
-    replaced: (pid) {
-      final url = container.read(repositoryProvider).artUrlFor(pid);
-      unawaited(
-        container.read(artworkStoreProvider).evict(url).catchError((
-          Object error,
-        ) {
-          debugPrint('named cover: the cached cover did not clear: $error');
-        }),
-      );
-      container.read(paletteCacheProvider).forget(url);
+
+  // The pin layer compares its covers once a run of catalog changes goes
+  // quiet: each compare looks every pinned item up. The compare is owed
+  // from the first hint, so an app closed before the quiet makes it at
+  // its next start.
+  final pinsOnceQuiet = QuietRefresh(
+    fanOut: () {
+      container.read(artworkStoreProvider).catalogChanged();
+      return true;
     },
-    owed: () => container.read(artworkStoreProvider).oweEvictAll(),
-    // Nothing is swept for it: every cover on screen hears the store and
-    // asks again by itself, and one not on screen asks when it is built.
-    allReplaced: () {
-      unawaited(
-        container.read(artworkStoreProvider).evictAll().catchError((
-          Object error,
-        ) {
-          debugPrint('named covers: the cached covers did not clear: $error');
-        }),
-      );
-      container.read(paletteCacheProvider).clear();
-    },
+    quiet: kPinCompareQuiet,
   );
 
   // The reads that audit the catalog are asked once a run of changes
@@ -405,6 +399,8 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
     window: kUserRefreshWindow,
   );
   void catalogHint() {
+    container.read(artworkStoreProvider).catalogMoving();
+    pinsOnceQuiet.hint();
     catalog.hint();
     probeOnceQuiet.hint();
     countsOnceQuiet.hint();
@@ -455,6 +451,11 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
     fanOut: () => listensFanOut.sweep(CatalogRefresh.loaded),
     retry: listensFanOut.retry,
   );
+  final playlists = PacedRefresh(
+    fanOut: playlistsFanOut.sweep,
+    retry: playlistsFanOut.retry,
+    window: kUserRefreshWindow,
+  );
   final libraries = PacedRefresh(
     fanOut: librariesFanOut.sweep,
     retry: librariesFanOut.retry,
@@ -481,6 +482,7 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
       health,
       tasks,
       listens,
+      playlists,
       libraries,
       radio,
     ]) {
@@ -489,10 +491,10 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
     probeOnceQuiet.dispose();
     countsOnceQuiet.dispose();
     queueOnceQuiet.dispose();
+    pinsOnceQuiet.dispose();
     pagedOnceQuiet.dispose();
     auditsOnceQuiet.dispose();
     reviewOnceQuiet.dispose();
-    covers.dispose();
   });
 
   // A walk that lost its place, or a catch-up that may have lost changes,
@@ -641,8 +643,8 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
       case 'entity-state':
         entities.hint();
       case 'playlist':
-        _playlistCoversReplaced(container, event.pid);
         userHint();
+        playlists.hint();
       default:
         userHint();
     }
@@ -671,9 +673,6 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
   }, fireImmediately: true);
   final tick = ref.read(userStreamTickProvider.notifier);
   if (engine != null) {
-    // What a frame says of names is on its stream before its pull
-    // starts, so it is heard ahead of the change that pull ends in.
-    final namedSub = engine.catalogNamed.listen(covers.heard);
     final catalogSub = engine.catalogChanged.listen((_) => catalogHint());
     final currentSub = engine.catalogCurrent.listen((_) => catalogCurrent());
     // The mirror has stored the state by the time it says so, and says
@@ -686,16 +685,14 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
         entities.hint();
       }
     });
-    // Each time the socket comes up: a cover drawn off a pin still owed
-    // its refresh asks the server, whatever holds the pin walk back, and
-    // a download with no cover pinned gets one. A walk that finds nothing
+    // Each time the socket comes up: a download with no cover pinned
+    // gets one. A walk that finds nothing
     // of the user's makes no pass, so what failed meanwhile is asked here.
     final reachSub = engine.status
         .map((status) => status.online)
         .distinct()
         .where((online) => online)
         .listen((_) {
-          container.read(artworkStoreProvider).serverReached();
           unawaited(pinHeldCovers(container));
           stateUnhealthy();
         });
@@ -837,7 +834,6 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
       unreached: ref.read(authControllerProvider.notifier).unconfirmed,
     );
     ref.onDispose(() {
-      namedSub.cancel();
       catalogSub.cancel();
       currentSub.cancel();
       stateSub.cancel();
@@ -882,8 +878,6 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
     // that left, whose screens go.
     live.onSessionInDoubt = () async =>
         await doubt.ask() != SessionRecheck.left;
-    // Said in the same turn as the frame's `onCatalog`, and before it.
-    live.onCatalogNamed = covers.heard;
     live.onCatalogCurrent = catalogCurrent;
     live.onPlayer = connect.onPlayerInvalidate;
     live.onRadio = radio.hint;
@@ -935,129 +929,6 @@ final List<ProviderBase<Object?>> _listenReads = [
 
 /// The same, as families: a year's recap.
 final List<Family> _listenFamilies = [yearInReviewProvider];
-
-/// The most entities one catalog invalidation names: the contract's
-/// bound on its `pids`.
-const kCatalogFrameNames = 64;
-
-/// What catalog invalidations do to covers, by what they say of the
-/// entities that changed.
-///
-/// A frame names the entities whose rows changed, not the covers that
-/// did, and a scan names a frameful several times a second or says only
-/// that entities went unnamed. So busy is a rate. Time runs in windows of
-/// [window], the first opening at the first word heard after none. While
-/// a window has named no more than a single frame can and carried no
-/// unnamed marker, each name is told replaced as it is heard, ahead of
-/// the refresh its frame prompts. Past either the stretch is busy:
-/// every cover is owed a fresh ask and nothing is told by name, window
-/// after window, until one stays within the bound and carries no marker.
-/// At that window's end every cover is asked afresh, one time, and the
-/// stretch is over.
-class NamedCovers {
-  NamedCovers({
-    required this.replaced,
-    required this.owed,
-    required this.allReplaced,
-    this.window = kCatalogRefreshWindow,
-  });
-
-  /// The pictures of one named entity changed.
-  final void Function(String pid) replaced;
-
-  /// A stretch became busy: every cover is owed a fresh ask, which a
-  /// session that ends first never makes.
-  final void Function() owed;
-
-  /// A busy stretch ended: every cover is asked afresh.
-  final void Function() allReplaced;
-
-  final Duration window;
-
-  /// The open window's end; null between windows.
-  Timer? _end;
-
-  /// What the open window has named, counted no further than past the
-  /// bound.
-  final _named = <String>{};
-
-  /// Whether the open window heard that entities went unnamed.
-  var _unnamed = false;
-  var _busy = false;
-  var _disposed = false;
-
-  bool get _over => _unnamed || _named.length > kCatalogFrameNames;
-
-  /// What a frame said, before the refresh it prompts. A name heard
-  /// again is told again: its cover may have been replaced again.
-  void heard(CatalogNames names) {
-    if (_disposed) return;
-    _end ??= Timer(window, _close);
-    if (!_over) {
-      _named.addAll(names.pids);
-      _unnamed = names.unnamed;
-    }
-    if (_busy) return;
-    if (_over) {
-      _busy = true;
-      owed();
-      return;
-    }
-    names.pids.forEach(replaced);
-  }
-
-  void _close() {
-    final over = _over;
-    _named.clear();
-    _unnamed = false;
-    if (_busy && over) {
-      _end = Timer(window, _close);
-      return;
-    }
-    _end = null;
-    if (!_busy) return;
-    _busy = false;
-    allReplaced();
-  }
-
-  /// Ignores every later call, for a session that ended. What a busy
-  /// stretch owed stays owed.
-  void dispose() {
-    _disposed = true;
-    _end?.cancel();
-    _end = null;
-  }
-}
-
-/// A playlist changed, on this device or another: its picture is minted
-/// by this server at one URL for as long as the playlist lasts, whatever
-/// it holds, so it is told replaced. A change that names no playlist
-/// tells every one held, there being few.
-void _playlistCoversReplaced(ProviderContainer container, String? pid) {
-  final repository = container.read(repositoryProvider);
-  final Iterable<String> urls;
-  if (pid != null) {
-    urls = [repository.artUrlFor(pid)];
-  } else if (container.exists(playlistsProvider)) {
-    urls = [
-      for (final playlist
-          in container.read(playlistsProvider).value ?? const <Playlist>[])
-        ?playlist.artUrl,
-    ];
-  } else {
-    return;
-  }
-  final store = container.read(artworkStoreProvider);
-  final palettes = container.read(paletteCacheProvider);
-  for (final url in urls) {
-    unawaited(
-      store.evict(url).catchError((Object error) {
-        debugPrint('playlist cover: the cached cover did not clear: $error');
-      }),
-    );
-    palettes.forget(url);
-  }
-}
 
 /// Whether home's probe last said the library is empty, which opens it
 /// to every catalog pass.

@@ -3,6 +3,8 @@ package api
 import (
 	"encoding/json"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -51,7 +53,14 @@ func TestStatsMediaAndTopKinds(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+	// The episode carries a cover of its own, which its download brings;
+	// the show has none.
 	feed := newFeedServer(t, 1)
+	if err := os.WriteFile(filepath.Join(feed.dir, "episode.png"), tinyPNG(t), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	feed.episodeImage = feed.ts.URL + "/episode.png"
+	feed.writeFeed(t, 1)
 	sub := decode[Subscription](t, h.postJSON(t, "/api/v1/podcasts", map[string]any{"url": feed.feedURL()}))
 	eps := decode[EpisodePage](t, get(t, h.ts, "/api/v1/podcasts/"+sub.Show.Pid+"/episodes", h.token))
 	items := map[string]ItemSummary{}
@@ -64,6 +73,8 @@ func TestStatsMediaAndTopKinds(t *testing.T) {
 	if genre.Pid == "" || book.Pid == "" || len(eps.Items) != 1 {
 		t.Fatalf("fixture items missing: %+v, episodes %+v", items, eps.Items)
 	}
+	wantStatus(t, h.postJSON(t, "/api/v1/episodes/"+eps.Items[0].Pid+"/fetch", nil), 202, "fetch the episode")
+	drainFetches(t, h)
 	// A minute ago, but never before today's start, so the listens are
 	// today's at any start time.
 	now := time.Now().UTC()
@@ -107,7 +118,12 @@ func TestStatsMediaAndTopKinds(t *testing.T) {
 	refused("/api/v1/stats/heatmap?mediaType=vinyl")
 	refused("/api/v1/stats/top?kind=vinyl")
 
-	art := func(pid string) string { return "/api/v1/items/" + pid + "/art" }
+	// The listened track and book carry a cover, the artists above them
+	// none of their own, as the show has none above its episode.
+	for _, path := range []string{"/api/v1/items/" + genre.Pid, "/api/v1/items/" + book.Pid} {
+		wantStatus(t, metadataPutBytes(t, h.ts, path+"/artwork", h.token, tinyPNG(t)), 200, "set front")
+	}
+	art := func(pid string) string { return "/api/v1/items/" + pid + "/art?v=" }
 	// An artist, author or show with no picture of its own draws its
 	// most-listened item's.
 	for _, c := range []struct {
@@ -154,7 +170,7 @@ func TestStatsMediaAndTopKinds(t *testing.T) {
 		if drawn == "" {
 			drawn = c.pid
 		}
-		if e.Pid == nil || *e.Pid != c.pid || e.ArtUrl == nil || *e.ArtUrl != art(drawn) {
+		if e.Pid == nil || *e.Pid != c.pid || e.ArtUrl == nil || !strings.HasPrefix(*e.ArtUrl, art(drawn)) {
 			t.Errorf("kind %s entry = %+v, want pid %s drawing %s", c.kind, e, c.pid, art(drawn))
 			continue
 		}

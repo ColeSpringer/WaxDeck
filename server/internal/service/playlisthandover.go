@@ -470,14 +470,7 @@ func (l *Playlists) forgetHandover(ctx context.Context, source model.PID) {
 // repointPins moves every account's home pin of one playlist to another
 // and tells the accounts whose pins changed.
 func (l *Playlists) repointPins(ctx context.Context, from, to model.PID) error {
-	pinners, err := l.db.RepointPlaylistPins(ctx, apiPID(PrefixPlaylist, from), apiPID(PrefixPlaylist, to))
-	if err != nil {
-		return &Error{Kind: KindInternal, Err: err}
-	}
-	for _, id := range pinners {
-		l.emitUserEvent(ctx, id, eventPrefs, "")
-	}
-	return nil
+	return l.repointHomePins(ctx, []wdb.PinMove{{From: apiPID(PrefixPlaylist, from), To: apiPID(PrefixPlaylist, to)}})
 }
 
 // gone reports whether the catalog no longer has a playlist.

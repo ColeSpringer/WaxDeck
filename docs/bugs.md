@@ -16,8 +16,6 @@ List of current bugs or correctness issues. Also an area for me to keep my rambl
 
 [11-26-26] When uploading a playlist through the add to library by URL, there should be interface options that allow you to create an identical playlist here and if you want to sync it (maybe even allowing to select sync period if the ui isnt too cluttered. if needed, the users can just go to the playlist and change that themselves).
 
-[11-26-26] Tracks in the library with cover art will always have the "Art from the file" shown. This is not how its supposed to work. If the cover art is sourced from somewhere like the cover art archive, youtube, etc. then it should show where it came from. The "Art from the file" should only really be used for uploaded files that had cover art already attached. Furthermore, for example, if a user changes the artwork manually it should say "Art from USER". This needs some work in general to work properly given the various scenarios.
-
 [11-26-26] Need to replace ";" throughout text with just normal punctuation. Seems to be the new em dash that AI agents will overuse. Stinky.
 
 [11-26-26] When you try to edit an artist, you are given the ability to change artwork for an album? There are even options to pin the cover? Seems like mostly a copy and paste from the album editing page. Needs work (rework?). We should be able to edit the artist picture if desired.
@@ -38,4 +36,10 @@ List of current bugs or correctness issues. Also an area for me to keep my rambl
 
 [11-27-26] Should change the order of sections in the lower half of the sidebar on the left. Listening stats should be at the bottom and App settings at the top at the very least. (this is just on web. might also need to be rearranged on mobile/desktop if they are also in this same order for their equivalent)
 
-[11-27-26] Scrolling up and down quickly is laggy on the edit metadata page. Look into this problem in general in case it also shows in other places.
+[11-27-26] Scrolling up and down quickly is laggy on the edit metadata page. Look into this problem in general in case it also shows in other places. UPDATE: after further updates, there noticable lag in general when switching pages. Overall, need to look into UI performance across the board as it feels (looks?) more sluggish throughout than it used to.
+
+[12-14-26] The "Type ORGANIZE to confirm" is not necessary. Actions like that should be reserved to destructive actions or similar. Organization is not among those and should should be applied once the user hits apply (especially since we have a preview and an "undo moves" action)
+
+[12-14-26] Using the organize feature, hitting apply, then hitting the back button brings you back to the organize page you were just at.
+
+[12-14-26] The continue listening feature will display tracks that you hit the next button with one second remaining. It is also awkward that this feature seems to display tracks that you hit next or skipped on anyway. The thought for this is more when you hit pause or close the app that you can continue off where you were at before for tracks/playlists/books/radio/podcasts/whatever. Not really for things that were skipped or nexted.

@@ -497,8 +497,9 @@ func TestRadioNowPlayingItemPidNeedsACover(t *testing.T) {
 
 	h.svc.Radio.NoteRadioMeta(st.Pid, "Fixture Artist - Alpha Song", host.URL+"/cover.png")
 	waitForSavedSnapshotArt(t, h, st.Pid)
-	if info := playInfo(); info.NowPlayingItemPid != nil {
-		t.Fatalf("nowPlayingItemPid = %q for a track with no cover, want absent", *info.NowPlayingItemPid)
+	if info := playInfo(); info.NowPlayingItemPid != nil || info.NowPlayingItemArtUrl != nil {
+		t.Fatalf("nowPlayingItemPid = %v, art %v for a track with no cover, want absent",
+			info.NowPlayingItemPid, info.NowPlayingItemArtUrl)
 	}
 
 	bravo := pids["Bravo Song"]
@@ -511,5 +512,15 @@ func TestRadioNowPlayingItemPidNeedsACover(t *testing.T) {
 	}
 	if info.NowPlayingArtKey != nil {
 		t.Fatalf("nowPlayingArtKey = %q beside a matched cover, want absent", *info.NowPlayingArtKey)
+	}
+	// The versioned URL the listing hands out, so a replaced cover moves it.
+	var listed *string
+	for _, it := range h.items(t, "").Items {
+		if it.Pid == bravo {
+			listed = it.ArtUrl
+		}
+	}
+	if listed == nil || info.NowPlayingItemArtUrl == nil || *info.NowPlayingItemArtUrl != *listed {
+		t.Fatalf("nowPlayingItemArtUrl = %v, want the listing's %v", info.NowPlayingItemArtUrl, listed)
 	}
 }

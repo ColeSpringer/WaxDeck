@@ -9,7 +9,8 @@ import (
 
 // EditItemMetadata applies scalar field edits to one item's catalog
 // row, optionally mirroring them into the backing file's tags, all but a
-// track's recording id, which the catalog keeps (editTrackFields).
+// track's recording id another track holds (recordingHeldElsewhere), which
+// stays in the catalog, locked.
 func (l *Editor) EditItemMetadata(ctx context.Context, uc *UserCtx, apiPID string, fields map[string]string, p MetadataEditParams) (EditOutcomeDTO, error) {
 	it, err := l.Grants.getVisibleItem(ctx, uc, apiPID)
 	if err != nil {
@@ -24,8 +25,22 @@ func (l *Editor) EditItemMetadata(ctx context.Context, uc *UserCtx, apiPID strin
 		}
 	}
 	opts := waxbin.EditOptions{WriteBack: p.WriteBack, Lock: model.LockOf(p.Lock), Force: p.Force}
-	if it.Kind == model.KindTrack {
-		return editOutcomeFromWriteBack(l.editTrackFields(ctx, it.PID, fields, opts))
+	if p.WriteBack && it.Kind == model.KindTrack {
+		held, err := recordingHeldElsewhere(ctx, l.lib, it.PID, fields[recordingIDField])
+		if err != nil {
+			return EditOutcomeDTO{}, classify(err)
+		}
+		if held {
+			res, err := l.editKeepingRecordingIDs(ctx, []model.PID{it.PID}, map[model.PID]*model.ItemView{it.PID: it}, fields, opts)
+			if err != nil {
+				return EditOutcomeDTO{}, classify(err)
+			}
+			out := EditOutcomeDTO{Warnings: []string{heldRecordingWords}}
+			if wbe := res.WriteBackErrors[it.PID]; wbe != nil {
+				out.Failures = writeBackFailures(wbe)
+			}
+			return out, nil
+		}
 	}
 	return editOutcomeFromWriteBack(l.lib.EditFields(ctx, it.PID, fields, opts))
 }
@@ -46,7 +61,15 @@ func (l *Editor) BulkEditMetadata(ctx context.Context, uc *UserCtx, apiPIDs []st
 	}
 	pids := make([]model.PID, 0, len(apiPIDs))
 	apiByBare := make(map[model.PID]string, len(apiPIDs))
-	tracks := map[model.PID]bool{}
+	held := map[model.PID]*model.ItemView{}
+	var keeper recordingKeeper
+	if id, ok := fields[recordingIDField]; ok && writeBack {
+		holders, err := readRecordingHolders(ctx, l.lib, []string{id})
+		if err != nil {
+			return BulkEditOutcomeDTO{}, classify(err)
+		}
+		keeper.holders = holders
+	}
 	for _, apiPID := range apiPIDs {
 		it, err := l.Grants.getVisibleItem(ctx, uc, apiPID)
 		if err != nil {
@@ -63,8 +86,8 @@ func (l *Editor) BulkEditMetadata(ctx context.Context, uc *UserCtx, apiPIDs []st
 		if _, seen := apiByBare[it.PID]; seen {
 			continue
 		}
-		if it.Kind == model.KindTrack {
-			tracks[it.PID] = true
+		if id, ok := fields[recordingIDField]; ok && writeBack && it.Kind == model.KindTrack && keeper.keeps(it.PID, id) {
+			held[it.PID] = it
 		}
 		pids = append(pids, it.PID)
 		apiByBare[it.PID] = apiPID
@@ -73,7 +96,13 @@ func (l *Editor) BulkEditMetadata(ctx context.Context, uc *UserCtx, apiPIDs []st
 		WriteBack: writeBack, Force: force, SkipLocked: skipLocked,
 		Lock: model.LockOn,
 	}
-	res, err := l.editManyKeepingRecordingID(ctx, pids, tracks, fields, opts)
+	edit := l.lib.EditManyFields
+	if len(held) > 0 {
+		edit = func(ctx context.Context, pids []model.PID, fields map[string]string, opts waxbin.EditOptions) (*waxbin.BatchEditResult, error) {
+			return l.editKeepingRecordingIDs(ctx, pids, held, fields, opts)
+		}
+	}
+	res, err := edit(ctx, pids, fields, opts)
 	if err != nil {
 		return BulkEditOutcomeDTO{}, classify(err)
 	}
@@ -86,6 +115,13 @@ func (l *Editor) BulkEditMetadata(ctx context.Context, uc *UserCtx, apiPIDs []st
 	}
 	for _, wbe := range res.WriteBackErrors {
 		out.Failures = append(out.Failures, writeBackFailures(wbe)...)
+	}
+	for _, pid := range res.Edited {
+		if it := held[pid]; it != nil {
+			out.Failures = append(out.Failures, WriteBackFailureDTO{
+				FilePID: string(it.FilePID), Path: string(it.Path), Key: recordingIDField, Reason: heldRecordingReason,
+			})
+		}
 	}
 	out.ResultingAlbumPID = l.resultingAlbum(ctx, fields, res.Edited)
 	return out, nil

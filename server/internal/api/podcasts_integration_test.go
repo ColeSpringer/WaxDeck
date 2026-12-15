@@ -44,6 +44,8 @@ type feedServer struct {
 	// guid is the show's podcast:guid, its own per server: two feeds
 	// sharing one are one show to the catalog.
 	guid string
+	// episodeImage, when set, is every episode's own itunes:image.
+	episodeImage string
 }
 
 func newFeedServer(t *testing.T, episodes int) *feedServer {
@@ -119,8 +121,11 @@ func (fs *feedServer) writeFeedOf(t *testing.T, eps ...int) {
 			t.Fatal(err)
 		}
 		extra := ""
+		if fs.episodeImage != "" {
+			extra = `<itunes:image href="` + fs.episodeImage + `"/>`
+		}
 		if i == 0 {
-			extra = `<podcast:transcript url="` + fs.ts.URL + `/transcript.vtt" type="text/vtt"/>` +
+			extra += `<podcast:transcript url="` + fs.ts.URL + `/transcript.vtt" type="text/vtt"/>` +
 				`<podcast:person role="Guest">Guest Star</podcast:person>` +
 				`<podcast:soundbite startTime="1.5" duration="1.0">A great moment</podcast:soundbite>`
 		}

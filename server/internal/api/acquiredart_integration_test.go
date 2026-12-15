@@ -95,9 +95,10 @@ func origin(t *testing.T, h *harness, pid string) (string, string) {
 }
 
 // A download records the source it came through as the item's origin,
-// and its embedded thumbnail is that source's picture, not the file's
-// own: item detail names the source after an as-is import, and a forced
-// rescan, which re-reads the picture as the file's, does not undo that.
+// and its import marks the embedded thumbnail as a placeholder, which
+// every read names as that source's picture, not the file's own: the
+// item's own front slot among them, after an as-is import and after a
+// forced rescan that re-reads the picture.
 func TestADownloadsThumbnailIsTheSources(t *testing.T) {
 	t.Parallel()
 	const videoURL = "https://tube.example/watch?v=thumb"
@@ -143,6 +144,10 @@ func TestADownloadsThumbnailIsTheSources(t *testing.T) {
 		roles := decode[ArtRoles](t, get(t, h.ts, "/api/v1/items/"+pid+"/art-roles", h.token))
 		if roles.ArtSource == nil || roles.ArtSource.Source != "acquisition" {
 			t.Errorf("%s: the artwork read's artSource = %+v, want acquisition", when, roles.ArtSource)
+		}
+		if len(roles.Roles) != 1 || roles.Roles[0].Role != "front" || deref(roles.Roles[0].Source) != "acquisition" ||
+			deref(roles.Roles[0].Provider) != "youtube" {
+			t.Errorf("%s: the own slots = %+v, want the front marked, acquisition/youtube", when, roles.Roles)
 		}
 		// The single's album page borrows the thumbnail from its track.
 		if item.AlbumPid == nil {

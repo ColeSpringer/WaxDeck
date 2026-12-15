@@ -47,6 +47,8 @@ type ItemSummary struct {
 	// advisory lives in the ITUNESADVISORY custom tag instead.
 	AdvisoryFlagged bool
 	ArtistSortKey   string
+	// ArtHash is the version of the item's cover, empty when it has none.
+	ArtHash string
 }
 
 // ItemDetail is the full single-item shape.
@@ -97,6 +99,8 @@ type AlbumDetail struct {
 	ItemCount       int
 	TotalDurationMS int64
 	ArtSource       ArtSourceDTO
+	// ArtHash is the version of the album's cover, empty for none.
+	ArtHash string
 }
 
 // Page is one keyset page of items.
@@ -113,6 +117,8 @@ type SearchHit struct {
 	Title    string
 	Subtitle string
 	Exact    bool
+	// ArtHash is the version of the hit's cover, empty for none.
+	ArtHash string
 }
 
 // SearchResults groups hits by kind.

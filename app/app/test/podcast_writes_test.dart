@@ -42,18 +42,6 @@ _open() {
   return (repo: repo, container: container, swept: swept);
 }
 
-/// A store whose sweep prelude can be made to throw: a defect in the
-/// sweep a write lands through.
-class _BrokenStore extends FakeArtworkStore {
-  bool broken = false;
-
-  @override
-  void forgetAbsences() {
-    if (broken) throw StateError('the sweep broke');
-    super.forgetAbsences();
-  }
-}
-
 /// Every plain read of the registry: more than any site's own list held.
 Matcher get _everyRead => containsAll(catalogReadProviders);
 
@@ -216,30 +204,6 @@ void main() {
 
     expect(container.read(show).value?.subscribed, isTrue);
     expect(repo.getPodcastCalls, isEmpty);
-  });
-
-  testWidgets('a show whose write broke in its sweep leaves no answer for a '
-      'later build', (tester) async {
-    final repo = FakeRepository()..addSubscription(testShow(_show));
-    repo.subscriptions.remove(_show);
-    final store = _BrokenStore();
-    final container = appContainer(repo: repo, artwork: store);
-    final show = podcastDetailProvider(_show);
-    container.listen(show, (_, _) {});
-    await container.read(show.future);
-
-    store.broken = true;
-    await expectLater(
-      container.read(show.notifier).subscribe(),
-      throwsStateError,
-    );
-    store.broken = false;
-    repo.getPodcastCalls.clear();
-    container.invalidate(show);
-    await container.read(show.future);
-
-    expect(repo.getPodcastCalls, [_show], reason: 'read, not handed over');
-    await tester.pump(const Duration(seconds: 1));
   });
 
   group('a show open on a long listing', () {

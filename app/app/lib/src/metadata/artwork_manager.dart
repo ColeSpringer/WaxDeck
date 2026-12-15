@@ -117,9 +117,6 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
       .where((action) => busyBy((role: slot.role, action: action)))
       .firstOrNull;
 
-  String _urlFor(ArtSlot slot) =>
-      ref.read(repositoryProvider).artUrlFor(widget.pid, role: slot.role);
-
   Future<void> _pick(ArtSlot slot) async {
     final picker = ref.read(filePickerProvider);
     if (picker == null) return;
@@ -163,7 +160,6 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
     }
     final repository = ref.read(repositoryProvider);
     final writes = ref.read(catalogWritesProvider);
-    final url = _urlFor(slot);
     final redraw = _redrawer();
     await runAs((role: slot.role, action: _ArtAction.set), () async {
       try {
@@ -189,7 +185,7 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
                 role: slot.role,
                 writeBack: writeBack,
               );
-        writes.landed(artUrls: {url});
+        writes.landed();
         redraw();
         messenger.show(
           result.writeBackFailures.isEmpty
@@ -218,7 +214,6 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
     final messenger = ref.read(shellMessengerProvider);
     final repository = ref.read(repositoryProvider);
     final writes = ref.read(catalogWritesProvider);
-    final url = _urlFor(slot);
     final redraw = _redrawer();
     await runAs((role: slot.role, action: _ArtAction.clear), () async {
       try {
@@ -232,7 +227,7 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
             role: slot.role,
           );
         }
-        writes.landed(artUrls: {url});
+        writes.landed();
         redraw();
         messenger.show(l10n.artworkCleared(slot.labelOf(l10n)));
       } on WaxDeckApiException catch (e) {
@@ -244,9 +239,8 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
   /// What this grid redraws of its own once a write to a slot lands,
   /// read before the write is sent: it may land once the grid has gone.
   /// The rest is the write path's: the slot listing is one of the
-  /// catalog's reads, and the cover's eviction there is the cache bust,
-  /// which notes the URL as replaced and asks for it under a new `v`
-  /// everywhere. A counter here would bust a URL only this screen draws.
+  /// catalog's reads, and read again it names each slot's new version, so
+  /// every surface that draws the cover draws it under a new URL.
   VoidCallback _redrawer() {
     final container = ProviderScope.containerOf(context, listen: false);
     final pid = widget.pid;
@@ -371,7 +365,11 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
                 // tile alone: it is the only slot that inherits, and the
                 // only one an inherited picture can appear in.
                 resolved: slot == ArtSlot.front ? roles.value?.artSource : null,
-                artUrl: _urlFor(slot),
+                // The front draws what a cover read answers, its own or
+                // inherited; every other slot its own picture.
+                artUrl: slot == ArtSlot.front
+                    ? roles.value?.artUrl
+                    : own[slot.role]?.url,
                 working: _workOn(slot),
                 waiting: busy,
                 canPick: picker != null,
@@ -488,7 +486,7 @@ class _SlotTile extends ConsumerWidget {
   /// which never inherits and carries its own row instead.
   final ArtSource? resolved;
 
-  final String artUrl;
+  final String? artUrl;
 
   /// What this slot's request in flight is doing: that control draws
   /// busy and the tile dims under the scrim.
@@ -577,9 +575,8 @@ class _SlotTile extends ConsumerWidget {
     // question the three controls below each used to answer for
     // themselves. A pin with nothing behind it holds nothing.
     final holdsImage = info != null && !info!.pinnedEmpty;
-    // The tile draws whatever the endpoint answers for this slot, which
-    // for `front` may be the album's. Every other slot 404s when it is
-    // empty, and a 404 is the placeholder tile.
+    // The tile draws this slot's picture, which for `front` may be the
+    // album's. An empty slot has no URL and draws the placeholder.
     final artwork = holdsImage || inherited ? store.source(artUrl) : null;
     return Semantics(
       identifier: SemanticsIds.artSlot(slot.role),

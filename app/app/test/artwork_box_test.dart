@@ -230,35 +230,10 @@ void main() {
         expect(store.listening, 0);
         final asks = store.askedFor.length;
         await store.evict(_art);
-        await store.evictAll();
         await tester.pump();
         expect(store.askedFor, hasLength(asks));
       });
     }
-
-    testWidgets('every cover on screen asks again, once, when covers changed '
-        'and nothing says which', (tester) async {
-      final store = _RecordingStore();
-      await _mount(
-        tester,
-        store,
-        Column(
-          children: <Widget>[
-            kinds['a design-system cover']!(store, _art),
-            kinds['a box']!(store, _art),
-            kinds['a design-system cover']!(store, _other),
-            kinds['a box']!(store, _other),
-          ],
-        ),
-      );
-      expect((asksFor(store, _art), asksFor(store, _other)), (2, 2));
-
-      await store.evictAll();
-      await tester.pump();
-      expect((asksFor(store, _art), asksFor(store, _other)), (4, 4));
-      await tester.pump(const Duration(seconds: 1));
-      expect(store.askedFor, hasLength(8));
-    });
   });
 }
 
@@ -327,13 +302,7 @@ class _RecordingStore extends ArtworkStore {
   Future<void> unpinExact(String pid, List<OwedPin> owed) async {}
 
   @override
-  Future<void> evict(String artUrl) async => noteReplaced(artUrl);
-
-  @override
-  Future<void> evictAll() async => noteAllReplaced();
-
-  @override
-  void oweEvictAll() {}
+  Future<void> evict(String artUrl) async => noteEvicted(artUrl);
 
   @override
   Future<void> forgetEverything() async {}

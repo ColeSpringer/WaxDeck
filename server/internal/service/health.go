@@ -48,6 +48,9 @@ type Health struct {
 	// pathPlanHook runs as the path rule plans the items it is given, nil
 	// for the whole library, in a test; nothing in the server sets it.
 	pathPlanHook func(pids []string)
+	// heldReadHook runs as the write rule reads which tracks hold the
+	// recording ids it is given, in a test; nothing in the server sets it.
+	heldReadHook func(ids []string)
 	// jobOriginInsertHook stands in for recording who started a job, and
 	// awaitJobHook for waiting a catalog job out, in a test; nothing in the
 	// server sets them.
@@ -336,8 +339,9 @@ func (l *Health) SweepHealth(ctx context.Context) error {
 		if err != nil {
 			return classify(err)
 		}
+		held := l.heldRecordings(ctx, page.Items, fileRules)
 		for _, it := range page.Items {
-			fromFiles, duration := l.itemFileRules(ctx, it, fileRules)
+			fromFiles, duration := l.itemFileRules(ctx, it, fileRules, held)
 			rules := l.itemHealthRules(ctx, it, unofficial[it.PID], fromFiles, moves[it.PID], lyricsPresent, norm)
 			evaluated++
 			if len(rules) == 0 {
@@ -604,14 +608,15 @@ func (ff *fileFinding) duration() *DurationMismatchDTO {
 
 // itemFileRules gathers an item's file findings, its own file's or every
 // part's for a multi-file book, and the lengths of the file furthest off.
-func (l *Health) itemFileRules(ctx context.Context, it *model.ItemView, findings map[string]*fileFinding) ([]string, *DurationMismatchDTO) {
+// held is heldRecordings over the items graded with it.
+func (l *Health) itemFileRules(ctx context.Context, it *model.ItemView, findings map[string]*fileFinding, held recordingHolders) ([]string, *DurationMismatchDTO) {
 	if len(findings) == 0 {
 		return nil, nil
 	}
 	rules, d, owed := l.itemFindings(ctx, it, findings)
 	// Owed values make the item out of sync only where the file is to
-	// carry them: a recording id is the catalog's.
-	if len(owed) > 0 && !slices.Contains(rules, ruleWriteUnsynced) && len(owedToFiles(it, owed)) > 0 {
+	// carry them (owedToFiles).
+	if len(owed) > 0 && !slices.Contains(rules, ruleWriteUnsynced) && len(owedToFiles(it, owed, held)) > 0 {
 		rules = append(slices.Clone(rules), ruleWriteUnsynced)
 	}
 	return rules, d
@@ -668,14 +673,58 @@ func (l *Health) itemFindings(ctx context.Context, it *model.ItemView, findings 
 }
 
 // owedToFiles drops the owed keys no file is to be written: a track's
-// recording id (recordingIDField), and an album's or release group's id,
-// which WaxDeck keeps database-only (editorEntityFields). A clean-up
-// pass's values are left out where the rows are read.
-func owedToFiles(it *model.ItemView, keys []string) []string {
+// recording id another track holds, read in held, and owedClears. A
+// clean-up pass's values are left out where the rows are read.
+func owedToFiles(it *model.ItemView, keys []string, held recordingHolders) []string {
+	keys = owedClears(it, keys)
+	if it.Kind != model.KindTrack || !slices.Contains(keys, recordingIDField) || !held.heldElsewhere(it.PID, it.MBID) {
+		return keys
+	}
+	return slices.DeleteFunc(slices.Clone(keys), func(k string) bool { return k == recordingIDField })
+}
+
+// owedClears drops an owed album or release-group id the item's album or
+// release group no longer holds: a clear in the catalog alone, which
+// nothing can strip from the files later, so a fix could never pay it.
+func owedClears(it *model.ItemView, keys []string) []string {
 	return slices.DeleteFunc(slices.Clone(keys), func(k string) bool {
-		return k == model.OwedAlbumMBID || k == model.OwedReleaseGroupMBID ||
-			(it.Kind == model.KindTrack && k == recordingIDField)
+		return (k == model.OwedAlbumMBID && it.AlbumMBID == "") ||
+			(k == model.OwedReleaseGroupMBID && it.ReleaseGroupMBID == "")
 	})
+}
+
+// heldRecordings reads in one query which tracks hold the recording ids
+// that alone decide whether one of items is out of sync: a track owing its
+// id and no other key, its files not out of sync already. A failed read
+// holds none, so those items read as out of sync.
+func (l *Health) heldRecordings(ctx context.Context, items []*model.ItemView, findings map[string]*fileFinding) recordingHolders {
+	if len(findings) == 0 {
+		return nil
+	}
+	var ids []string
+	for _, it := range items {
+		if it.Kind != model.KindTrack || it.MBID == "" {
+			continue
+		}
+		rules, _, owed := l.itemFindings(ctx, it, findings)
+		owed = owedClears(it, owed)
+		if !slices.Contains(rules, ruleWriteUnsynced) && slices.Contains(owed, recordingIDField) &&
+			!slices.ContainsFunc(owed, func(k string) bool { return k != recordingIDField }) {
+			ids = append(ids, it.MBID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	if l.heldReadHook != nil {
+		l.heldReadHook(ids)
+	}
+	held, err := readRecordingHolders(ctx, l.lib, ids)
+	if err != nil {
+		l.log.Warn("health: reading who holds owed recording ids", "err", err)
+		return nil
+	}
+	return held
 }
 
 // plannedMoves plans the default organize profile across the library

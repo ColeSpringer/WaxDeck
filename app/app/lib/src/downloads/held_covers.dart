@@ -4,7 +4,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:waxdeck_data/waxdeck_data.dart';
 
 import '../artwork/artwork_providers.dart';
-import '../providers.dart';
 import '../queue/queue_persistence.dart';
 import '../sync/sync_providers.dart';
 import 'downloads_controller.dart';
@@ -15,13 +14,12 @@ import 'downloads_controller.dart';
 /// download's own start is the only other thing that pins its cover.
 ///
 /// Every held item is named, whoever downloaded it, as the sync engine
-/// names every one to the server: the art endpoint answers what the
-/// signed-in account may see, and no cover for an item it may not.
+/// names every one to the server: the item lookup answers what the
+/// signed-in account may see, and nothing for an item it may not.
 Future<void> pinHeldCovers(ProviderContainer container) async {
   final port = container.read(downloadManagerProvider);
   if (port == null) return;
   final store = container.read(artworkStoreProvider);
-  final artUrlFor = container.read(repositoryProvider).artUrlFor;
   final List<DownloadedItem> held;
   try {
     held = await port.stored();
@@ -31,7 +29,7 @@ Future<void> pinHeldCovers(ProviderContainer container) async {
   }
   store.pinHeld({
     for (final item in held)
-      if (item.complete) item.pid: artUrlFor(item.pid),
+      if (item.complete) item.pid,
   }, landed: (pid) => _coverPinned(container, pid));
 }
 

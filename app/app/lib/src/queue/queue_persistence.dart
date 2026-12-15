@@ -8,6 +8,7 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 // builds.
 import 'package:waxdeck_data/waxdeck_data.dart' hide QueueEntry;
 
+import '../artwork/artwork_providers.dart';
 import '../player/now_playing_controller.dart';
 import '../providers.dart';
 import '../settings/client_settings_providers.dart';
@@ -236,6 +237,7 @@ class QueueRestoreController extends AsyncNotifier<RestorableQueue?> {
             db,
             pid,
             artUrlFor: ref.read(repositoryProvider).artUrlFor,
+            servedVersion: ref.read(artworkStoreProvider).servedCoverVersion,
           );
     return RestorableQueue(
       queue: queue,
@@ -343,23 +345,25 @@ class QueueRestoreController extends AsyncNotifier<RestorableQueue?> {
     state = const AsyncData(null);
   }
 
-  /// A cover was pinned for [pid] after the offer read its item with
-  /// none: the item is read again, so the bar draws it.
+  /// [pid]'s cover was pinned, or another version of it is served, after
+  /// the offer read its item: the item is read again, so the bar draws
+  /// it.
   Future<void> coverPinned(String pid) async {
     final offer = state.value;
     final item = offer?.currentItem;
     if (offer == null || item == null) return;
-    if (item.pid != pid || item.artUrl != null) return;
+    if (item.pid != pid) return;
     final db = ref.read(mirrorDatabaseProvider);
     if (db == null) return;
     final now = await mirrorItemByPid(
       db,
       pid,
       artUrlFor: ref.read(repositoryProvider).artUrlFor,
+      servedVersion: ref.read(artworkStoreProvider).servedCoverVersion,
     );
     // Accepted, declined or read again meanwhile: not this offer's.
     if (!ref.mounted || !identical(state.value, offer)) return;
-    if (now?.artUrl == null) return;
+    if (now?.artUrl == null || now!.artUrl == item.artUrl) return;
     state = AsyncData(
       RestorableQueue(
         queue: offer.queue,

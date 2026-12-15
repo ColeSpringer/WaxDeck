@@ -125,7 +125,7 @@ func TestFeedTitlesAreClippedWhereverTheyAreShown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	row := summary(it)
+	row := summary(it, nil)
 	clipped("an item row", row.Title, episodeTitle)
 	clipped("an item row's artist", row.Artist, showTitle)
 	queue, err := svc.Playback.QueueEntries(ctx, admin.ID, []string{ep.PID})

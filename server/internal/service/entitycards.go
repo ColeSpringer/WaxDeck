@@ -21,14 +21,13 @@ import (
 // would put the contract's ordering promise in the least reliable place.
 
 // EntityCard is the display facts behind one entity pid.
-//
-// No artwork field: /items/{pid}/art already takes every prefix here
-// except rg-, which statically has none, so a client builds the URL from
-// the pid it already holds.
 type EntityCard struct {
 	PID   string
 	Kind  string
 	Title string
+	// ArtHash is the version of the card's cover, empty for none (a
+	// release group never has one).
+	ArtHash string
 	// Artist is the context line - an album's or book's artist, a show's
 	// author. Empty for an artist, whose title is the name.
 	Artist string
@@ -243,6 +242,9 @@ func (l *Reads) entityKindCards(ctx context.Context, uc *UserCtx, prefix string,
 			Year:   info.Year,
 			Artist: names[pid],
 		}
+		if prefix != PrefixReleaseGroup {
+			card.ArtHash = info.ArtHash
+		}
 		switch {
 		case prefix == PrefixArtist:
 			// What the card opens, in the caller's scope, so true for
@@ -406,6 +408,7 @@ func (l *Reads) playlistCards(ctx context.Context, uc *UserCtx, pids []model.PID
 			Title:     dto.Name,
 			Artist:    dto.OwnerName,
 			ItemCount: dto.ItemCount,
+			ArtHash:   dto.ArtHash,
 		}
 	}
 	return out, departed, nil
@@ -441,10 +444,11 @@ func (l *Reads) showCards(ctx context.Context, uc *UserCtx, pids []model.PID) (m
 			return nil, nil, err
 		}
 		out[api] = EntityCard{
-			PID:    api,
-			Kind:   entityCardKind[PrefixPodcast],
-			Title:  clipFeedTitle(pod.Title),
-			Artist: pod.Author,
+			PID:     api,
+			Kind:    entityCardKind[PrefixPodcast],
+			Title:   clipFeedTitle(pod.Title),
+			Artist:  pod.Author,
+			ArtHash: pod.ArtHash,
 		}
 	}
 	return out, departed, nil
@@ -462,6 +466,7 @@ func (l *Reads) showCards(ctx context.Context, uc *UserCtx, pids []model.PID) (m
 func (l *Reads) bookCards(ctx context.Context, uc *UserCtx, pids []model.PID) (map[string]EntityCard, map[string]bool, error) {
 	out := make(map[string]EntityCard, len(pids))
 	departed := map[string]bool{}
+	var books []*model.ItemView
 	for _, pid := range pids {
 		api := apiPID(PrefixBook, pid)
 		it, err := l.getItem(ctx, api)
@@ -486,6 +491,16 @@ func (l *Reads) bookCards(ctx context.Context, uc *UserCtx, pids []model.PID) (m
 			Artist: it.Artist,
 			Year:   it.Year,
 		}
+		books = append(books, it)
+	}
+	art, err := l.itemArtVersions(ctx, books)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, it := range books {
+		card := out[apiPID(PrefixBook, it.PID)]
+		card.ArtHash = art[it.PID]
+		out[card.PID] = card
 	}
 	return out, departed, nil
 }

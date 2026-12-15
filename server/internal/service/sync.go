@@ -353,12 +353,6 @@ type syncFeed struct {
 	// bootTS stamps the head at a boot that could not continue its
 	// cursor: catalog rows no later predate the generation it minted.
 	bootTS int64
-	// changes is what the catalog wakes stand for, as far as it can be
-	// named; showCovers remembers the shows whose cover moved, for a
-	// subscribe's walk of the log, whose rows cannot say so. Neither is
-	// under mu: each keeps its own lock, a leaf never taken with mu held.
-	changes    catalogChanges
-	showCovers showCoverLog
 	// played holds the play_state rows the feed has yet to follow,
 	// under mu; follow serializes the passes that follow them.
 	played []playedRow
@@ -414,7 +408,6 @@ const (
 // catalog, pruned-past-cursor history) mints a new generation, which
 // retires every outstanding client cursor at its next use.
 func (l *Library) initSync(ctx context.Context) error {
-	l.feed.showCovers.start(time.Now().UnixNano())
 	sg, err := l.db.SyncStateGet(ctx, syncKeyServerGen)
 	if err != nil {
 		return err
@@ -513,9 +506,6 @@ func (l *Library) initSync(ctx context.Context) error {
 func (l *Library) mintCatalogGeneration(ctx context.Context) {
 	l.resetMu.Lock()
 	defer l.resetMu.Unlock()
-	// Marked before the generation moves, so a drain that reads the new
-	// one holds the mark, or one before it did.
-	l.feed.changes.markUnknown()
 	l.feed.mu.Lock()
 	gen := ulid.Make().String()
 	l.feed.gen = gen
@@ -638,7 +628,7 @@ func (l *Library) feedPastTheLog(ctx context.Context) error {
 }
 
 // advanceFeed tracks one change row and wakes the hub when a client's
-// mirror or listings could care, having recorded which entity moved.
+// mirror or listings could care.
 func (l *Library) advanceFeed(ctx context.Context, ch model.Change) {
 	l.feed.mu.Lock()
 	history := ch.TS <= l.feed.bootTS
@@ -648,13 +638,7 @@ func (l *Library) advanceFeed(ctx context.Context, ch model.Change) {
 		l.wakeLibraryJournal()
 		return
 	}
-	// Recorded before the position moves past it, so a drain that reads
-	// the position first holds every row up to it, and before the wake,
-	// so the drain a wake prompts holds everything the wake stood for.
 	wakes := wakesCatalog(ch.EntityType)
-	if wakes {
-		l.feed.changes.record(ch)
-	}
 	l.feed.mu.Lock()
 	if ch.Seq > l.feed.tail {
 		if ch.EntityType == "play_state" && !history {
@@ -777,7 +761,7 @@ func parseFeedCursor(s string) (seq, ts int64) {
 
 // CatalogWakeups signals when item, show or entity changes landed. It
 // is a coalesced hint, not a delivery guarantee; the sync endpoints are
-// the authoritative path. DrainCatalogChanges names what a hint stood for.
+// the authoritative path.
 func (l *Library) CatalogWakeups() <-chan struct{} { return l.catalogWake }
 
 // UserEventWakeups carries the WaxDeck user id whose server state just
@@ -792,27 +776,16 @@ func (l *Library) UserEventWakeups() <-chan string { return l.userWake }
 // from another row a log put back to an earlier copy numbers the same. A
 // zero ts stands on no row.
 func encodeCatalogCursor(gen string, epoch, seq, ts int64) string {
-	return encodeCatalogPosition(gen, epoch, seq, ts, 0)
-}
-
-// encodeCatalogPosition is encodeCatalogCursor for a position a catalog
-// invalidation hands out, which also carries the newest show cover move
-// it covers (see showCoverLog), zero for none.
-func encodeCatalogPosition(gen string, epoch, seq, ts, cover int64) string {
 	raw := fmt.Sprintf("c2|%s|%d|%d|%d", gen, epoch, seq, ts)
-	if cover != 0 {
-		raw += "|" + strconv.FormatInt(cover, 10)
-	}
 	return base64.RawURLEncoding.EncodeToString([]byte(raw))
 }
 
 // catalogCursor is a decoded catalog cursor. One from before cursors
-// carried their row's time is not stamped, and serves nothing. cover is
-// the newest show cover move a frame's position covers, zero for none.
+// carried their row's time is not stamped, and serves nothing.
 type catalogCursor struct {
-	gen                   string
-	epoch, seq, ts, cover int64
-	stamped               bool
+	gen            string
+	epoch, seq, ts int64
+	stamped        bool
 }
 
 func decodeCatalogCursor(s string) (catalogCursor, bool) {
@@ -821,7 +794,7 @@ func decodeCatalogCursor(s string) (catalogCursor, bool) {
 		return catalogCursor{}, false
 	}
 	parts := strings.Split(string(raw), "|")
-	c := catalogCursor{stamped: (len(parts) == 5 || len(parts) == 6) && parts[0] == "c2"}
+	c := catalogCursor{stamped: len(parts) == 5 && parts[0] == "c2"}
 	if !c.stamped && (len(parts) != 4 || parts[0] != "c1") {
 		return catalogCursor{}, false
 	}
@@ -832,9 +805,6 @@ func decodeCatalogCursor(s string) (catalogCursor, bool) {
 	c.gen, c.epoch, c.seq = parts[1], nums[0], nums[1]
 	if c.stamped {
 		c.ts = nums[2]
-	}
-	if len(nums) == 4 {
-		c.cover = nums[3]
 	}
 	return c, true
 }
@@ -1040,8 +1010,12 @@ func (l *Library) SyncCatalogSnapshot(ctx context.Context, uc *UserCtx, cursor s
 	if err != nil {
 		return CatalogSnapshotPage{}, err
 	}
+	art, err := l.itemArtVersions(ctx, visible)
+	if err != nil {
+		return CatalogSnapshotPage{}, err
+	}
 	for _, it := range visible {
-		entry, ok := l.itemSyncEntry(ctx, subs, nil, eps, it)
+		entry, ok := l.itemSyncEntry(ctx, subs, nil, eps, art, it)
 		if !ok || entry.Op == syncOpDelete {
 			// A fresh mirror has nothing to tombstone, so an archived
 			// item is simply absent here rather than one delete per
@@ -1116,7 +1090,7 @@ func (l *Library) snapshotShows(ctx context.Context, uc *UserCtx, afterShow stri
 // delta would tombstone correctly for a running client and still hand a
 // fresh mirror every trashed item on first sync, shedding them only if
 // some later change happened to touch that pid.
-func (l *Library) itemSyncEntry(ctx context.Context, subs *subscriptionFilter, restorable func() map[string]trashPlaces, eps episodeBatch, it *model.ItemView) (CatalogSyncEntry, bool) {
+func (l *Library) itemSyncEntry(ctx context.Context, subs *subscriptionFilter, restorable func() map[string]trashPlaces, eps episodeBatch, art artVersions, it *model.ItemView) (CatalogSyncEntry, bool) {
 	if archived(it) {
 		// Archiving emits OpUpdate, not OpDelete (the item survives so a
 		// restore can find it), so a mirror following the change log would
@@ -1125,7 +1099,7 @@ func (l *Library) itemSyncEntry(ctx context.Context, subs *subscriptionFilter, r
 		// re-adds by the ordinary upsert path.
 		return l.archivedTombstone(it, restorable), true
 	}
-	s := summary(it)
+	s := summary(it, art)
 	entry := CatalogSyncEntry{Op: syncOpUpsert, PID: s.PID, Item: &s}
 	if it.Kind == model.KindEpisode {
 		ep := eps.eps[it.PID]
@@ -1316,6 +1290,10 @@ func (l *Library) SyncCatalogDelta(ctx context.Context, uc *UserCtx, since strin
 	if err != nil {
 		return CatalogDelta{}, err
 	}
+	art, err := l.itemArtVersions(ctx, views)
+	if err != nil {
+		return CatalogDelta{}, err
+	}
 	// Where the libraries of the items this page would tombstone sat, read
 	// once for the page.
 	if reach != nil {
@@ -1427,7 +1405,7 @@ func (l *Library) SyncCatalogDelta(ctx context.Context, uc *UserCtx, since strin
 			})
 			continue
 		}
-		if entry, ok := l.itemSyncEntry(ctx, subs, restorable, eps, it); ok {
+		if entry, ok := l.itemSyncEntry(ctx, subs, restorable, eps, art, it); ok {
 			out.Entries = append(out.Entries, entry)
 		}
 	}

@@ -79,8 +79,11 @@ type TopEntry struct {
 	Name   string
 	PID    string // the entry's entity or item (API pid); empty for genres and name groups
 	ArtPID string // the API pid whose picture the entry draws; empty for none
-	Plays  int
-	Ms     int64
+	// ArtHash is the version of ArtPID's catalog cover, empty when it has
+	// none and for a station, whose logo is no catalog cover.
+	ArtHash string
+	Plays   int
+	Ms      int64
 }
 
 // TopList is one ranked list.
@@ -486,8 +489,21 @@ func (l *Reads) groupTotals(ctx context.Context, uc *UserCtx, totals map[string]
 		return nil, err
 	}
 	entries := make([]TopEntry, len(groups))
+	refs := make([]model.EntityRef, 0, len(groups))
 	for i, g := range groups {
 		entries[i] = g.entry
+		if ref, ok := apiArtRef(g.entry.ArtPID); ok {
+			refs = append(refs, ref)
+		}
+	}
+	hashes, err := l.artHashes(ctx, refs)
+	if err != nil {
+		return nil, err
+	}
+	for i := range entries {
+		if ref, ok := apiArtRef(entries[i].ArtPID); ok {
+			entries[i].ArtHash = hashes[ref]
+		}
 	}
 	return entries, nil
 }

@@ -354,7 +354,8 @@ void main() {
       // A launch offline after a sign-out took the pins: the offer reads
       // its item with no cover, and the server comes into reach later.
       const pid = 'tr-01JZX5N8QW3F4V9T2B7KDSOWHAT';
-      const art = 'http://deck.local:4420/api/v1/items/$pid/art';
+      // Pinned under the version it was fetched at.
+      const art = 'http://deck.local:4420/api/v1/items/$pid/art?v=$_pinnedV';
       final db = inMemoryMirrorDatabase();
       addTearDown(db.close);
       await db
@@ -410,6 +411,78 @@ void main() {
       expect(after.currentItem!.title, 'So What');
       expect(after.queue, same(before.queue));
       expect(after.savedAt, before.savedAt);
+    });
+
+    test('a replaced cover the server serves ahead of its pin reaches the '
+        'offer', () async {
+      // Wifi-only downloads on mobile data: the compare names the new
+      // version, and the pin's fetch waits for wifi.
+      const pid = 'tr-01JZX5N8QW3F4V9T2B7KDSOWHAT';
+      const base = 'http://deck.local:4420/api/v1/items/$pid/art';
+      final db = inMemoryMirrorDatabase();
+      addTearDown(db.close);
+      await db
+          .into(db.mirrorItems)
+          .insert(
+            MirrorItemsCompanion.insert(
+              pid: pid,
+              ulid: pid.substring(3),
+              mediaType: 'music',
+              title: 'So What',
+              durationMs: 545000,
+              sortKey: 'so what',
+            ),
+          );
+      await DriftArtworkPinStore(db).put(
+        ArtworkPinRecord(
+          pid: pid,
+          sizePx: 1024,
+          artUrl: '$base?v=old',
+          etag: '"1024"',
+          localPath: '/art/$pid-1024.img',
+          sizeBytes: 1024,
+          pinnedAt: DateTime.utc(2026, 11, 18),
+        ),
+      );
+      final store = RecordingQueueStore()
+        ..saved = StoredQueue(
+          entries: const [
+            StoredQueueEntry(queueId: 'q0', pid: pid, sourceRank: 0),
+          ],
+          currentIndex: 0,
+          shuffled: false,
+          repeat: 'off',
+          sourceKind: 'album',
+          sourceLabel: 'Kind of Blue',
+          nextQueueId: 1,
+          updatedAt: DateTime.utc(2026, 7, 25),
+        );
+      final downloads = FakeDownloads()
+        ..setStored(const <DownloadedItem>[
+          DownloadedItem(pid: pid, sizeBytes: 1024, files: 1, complete: true),
+        ]);
+      addTearDown(downloads.dispose);
+      final container = appContainer(
+        repo: ArtUnderBase('http://deck.local:4420'),
+        mirror: db,
+        downloads: downloads,
+        artwork: _ServesAhead(),
+        extra: [
+          queueStoreProvider.overrideWithValue(store),
+          queueSaveDebounceProvider.overrideWithValue(_tick),
+        ],
+      );
+      final shown = container.listen(queueRestoreProvider, (_, _) {});
+      addTearDown(shown.close);
+      final before = await container.read(queueRestoreProvider.future);
+      expect(before!.currentItem!.artUrl, '$base?v=old');
+
+      await pinHeldCovers(container);
+      await _settle();
+
+      final after = container.read(queueRestoreProvider).value!;
+      expect(after.currentItem!.artUrl, '$base?v=new');
+      expect(after.queue, same(before.queue));
     });
 
     test(
@@ -632,6 +705,24 @@ void main() {
   });
 }
 
+/// Names a new version of each held download's cover and says so, as the
+/// native store's compare does while the pins' fetches wait.
+class _ServesAhead extends FakeArtworkStore {
+  String? _served;
+
+  @override
+  String? servedCoverVersion(String pid) => _served;
+
+  @override
+  void pinHeld(Set<String> held, {void Function(String pid)? landed}) {
+    _served = 'new';
+    held.forEach(landed ?? (_) {});
+  }
+}
+
+/// The version [_PinsWhenAsked] pins each cover at.
+const _pinnedV = 'c0ffee';
+
 /// Pins a cover in the mirror for each held download it is handed, and
 /// says so, as the native store does once the server answers.
 class _PinsWhenAsked extends FakeArtworkStore {
@@ -640,14 +731,15 @@ class _PinsWhenAsked extends FakeArtworkStore {
   final MirrorDatabase db;
 
   @override
-  void pinHeld(Map<String, String> held, {void Function(String pid)? landed}) =>
+  void pinHeld(Set<String> held, {void Function(String pid)? landed}) =>
       unawaited(() async {
-        for (final MapEntry(key: pid, value: artUrl) in held.entries) {
+        for (final pid in held) {
           await DriftArtworkPinStore(db).put(
             ArtworkPinRecord(
               pid: pid,
               sizePx: 1024,
-              artUrl: artUrl,
+              artUrl:
+                  'http://deck.local:4420/api/v1/items/$pid/art?v=$_pinnedV',
               etag: '"1024"',
               localPath: '/art/$pid-1024.img',
               sizeBytes: 1024,

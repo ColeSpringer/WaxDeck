@@ -28,8 +28,9 @@ paths:
         refused or failed write-back, a value the format could not
         store, and a value an edit changed in the catalog without
         writing it (a value a clean-up pass normalized in the catalog
-        alone does not count, nor does a track's recording id, which
-        the catalog keeps alone). Its fix writes those values and counts
+        alone does not count, nor does a track's recording id that
+        another track holds, which stays out of the file because the
+        next scan would merge the two). Its fix writes those values and counts
         an item filled only when none remains.
         `genre-whitelist` flags an
         item carrying a genre the server's genre tree does not know; it

@@ -165,7 +165,7 @@ func (l *Radio) savedSnapshot(ctx context.Context, uc *UserCtx, apiStationPID, s
 	fits := func(data []byte) bool {
 		return len(data) > 0 && len(data) <= wdb.RadioSavedArtMaxBytes
 	}
-	if pid := l.NowPlayingItem(ctx, uc, apiStationPID, stationName, line); pid != "" {
+	if pid := l.NowPlayingItem(ctx, uc, apiStationPID, stationName, line).PID; pid != "" {
 		if blob, err := l.Reads.Art(ctx, uc, pid, "front", radioSavedSnapshotPx); err == nil && fits(blob.Bytes) {
 			return blob.Bytes, blob.MimeType, radioSavedETag(blob.Bytes)
 		}
@@ -277,7 +277,8 @@ func (l *Radio) ListRadioSaved(ctx context.Context, uc *UserCtx, cursor string, 
 		}
 		if r.Artist != "" && r.Title != "" {
 			// A failed search marks nothing; the next read asks again.
-			dto.InLibraryPID, _ = l.matchLibraryTrack(ctx, uc, r.Artist, r.Title)
+			hit, _ := l.matchLibraryTrack(ctx, uc, r.Artist, r.Title)
+			dto.InLibraryPID = hit.PID
 		}
 		page.Songs = append(page.Songs, dto)
 	}

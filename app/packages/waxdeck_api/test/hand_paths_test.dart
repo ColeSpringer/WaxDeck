@@ -1,8 +1,6 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
-import 'package:waxdeck_api/src/hand_models.dart';
-import 'package:waxdeck_api/src/wire.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 
 import 'support/recording_adapter.dart';
@@ -79,21 +77,6 @@ void main() {
       'downloadBackup',
       params: {'backupId': 'bk-1'},
     );
-  });
-
-  test('a playlist\'s art is its operation\'s path', () {
-    final playlist = decodePlaylist({
-      'pid': 'pl-1',
-      'name': 'Mix',
-      'kind': 'static',
-      'visibility': 'private',
-      'ownerName': 'ada',
-      'isOwner': true,
-      'hasArt': true,
-      'createdAt': '2024-05-01T10:00:00Z',
-      'updatedAt': '2024-05-01T10:00:00Z',
-    }, const WireContext(baseUrl: base));
-    expectOperation(playlist.artUrl!, 'getItemArt', params: {'pid': 'pl-1'});
   });
 
   test('the exit requests are their operations\' paths and methods', () {

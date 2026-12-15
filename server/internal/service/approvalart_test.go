@@ -136,7 +136,7 @@ type approvalFixture struct {
 }
 
 type approvalSetup struct {
-	origin    model.SourceType // recorded as a download when not manual
+	origin    model.SourceType // its picture marked as a download's when not manual
 	picture   []byte           // the file's front picture; none when nil
 	covers    *fakeReleaseCovers
 	providers []enrich.Provider
@@ -176,8 +176,8 @@ func openApprovalFixture(t *testing.T, s approvalSetup) approvalFixture {
 		}, waxbin.AcquisitionEditOptions{Lock: model.LockOff}); err != nil {
 			t.Fatal(err)
 		}
-		if s.origin != model.SourceManual {
-			recordDownload(t, ctx, svc, pid, s.origin)
+		if s.origin != model.SourceManual && s.picture != nil {
+			markThumbnail(t, ctx, svc, pid)
 		}
 	}
 	it, err := svc.lib.Get(ctx, pid)
@@ -299,7 +299,7 @@ func TestApprovalReplacesADownloadsThumbnailWithTheReleaseCover(t *testing.T) {
 	if !f.locked(t) {
 		t.Error("the approval's cover is not locked")
 	}
-	if got := artRank(prov, false, ""); got != artRankRelease {
+	if got := artRank(prov, false); got != artRankRelease {
 		t.Errorf("the approval's cover ranks %d unlocked, want %d", got, artRankRelease)
 	}
 	if !bytes.Equal(filePicture(t, f.path), release) {
@@ -311,6 +311,27 @@ func TestApprovalReplacesADownloadsThumbnailWithTheReleaseCover(t *testing.T) {
 	}
 	if it.AlbumMBID != approvedRelease || it.ReleaseGroupMBID != approvedGroup {
 		t.Errorf("album ids = %q / %q, want the release and its group", it.AlbumMBID, it.ReleaseGroupMBID)
+	}
+}
+
+// The approval's cover keeps the archive's label through a forced rescan
+// that re-reads it from the file.
+func TestAnApprovalsCoverKeepsItsLabelThroughAForcedRescan(t *testing.T) {
+	t.Parallel()
+	f := openApprovalFixture(t, approvalSetup{
+		origin: model.SourceYouTube, picture: thumbnailPNG(t, 200),
+		covers: &fakeReleaseCovers{front: map[string][]byte{approvedRelease: thumbnailPNG(t, 30)}},
+	})
+	f.approve(t)
+	if _, err := f.svc.lib.Scan(f.ctx, waxbin.ScanRequest{Force: true}); err != nil {
+		t.Fatal(err)
+	}
+	d, err := f.svc.Reads.Item(f.ctx, f.uc, apiPID(PrefixTrack, f.it.PID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.ArtSource.Source != string(model.SourceEnrichment) || d.ArtSource.Provider != enrich.ProviderCoverArt {
+		t.Errorf("artSource after a forced rescan = %+v, want the archive's", d.ArtSource)
 	}
 }
 
@@ -478,6 +499,43 @@ func TestRevertRestoresTheThumbnail(t *testing.T) {
 	}
 }
 
+// TestRevertAfterACatalogRepairKeepsTheThumbnailAPlaceholder: once the
+// release cover replaced it, no row maps the download's thumbnail, so a
+// catalog repair's art sweep drops its placeholder mark; the revert puts
+// the mark back with the bytes, and the thumbnail still reads as the
+// download's.
+func TestRevertAfterACatalogRepairKeepsTheThumbnailAPlaceholder(t *testing.T) {
+	t.Parallel()
+	thumb := thumbnailPNG(t, 200)
+	f := openApprovalFixture(t, approvalSetup{
+		origin: model.SourceYouTube, picture: thumb,
+		covers: &fakeReleaseCovers{front: map[string][]byte{approvedRelease: thumbnailPNG(t, 30)}},
+	})
+	if before := f.front(t); before == nil || !before.Placeholder {
+		t.Fatalf("front before the approval = %+v, want a placeholder", before)
+	}
+	id, _ := f.approve(t)
+	if _, _, err := f.svc.lib.GCArt(f.ctx); err != nil {
+		t.Fatalf("the repair's art sweep: %v", err)
+	}
+	if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
+		t.Fatalf("revert: %v", err)
+	}
+	if after := f.front(t); after == nil || !after.Placeholder {
+		t.Fatalf("front after the revert = %+v, want the thumbnail a placeholder again", after)
+	}
+	blob, err := f.svc.Reads.Art(f.ctx, f.uc, apiPID(PrefixTrack, f.it.PID), string(model.ArtRoleFront), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if blob.Source.Source != "acquisition" || blob.Source.Provider != "youtube" {
+		t.Errorf("the restored thumbnail reads as %s/%s, want acquisition/youtube", blob.Source.Source, blob.Source.Provider)
+	}
+	if got := rankOf(f.ctx, f.svc, f.it.PID); got != artRankDownload {
+		t.Errorf("the restored thumbnail ranks %d, want %d", got, artRankDownload)
+	}
+}
+
 // A cover the approval gave an item that had none goes with the revert.
 func TestRevertRemovesACoverTheApprovalAdded(t *testing.T) {
 	t.Parallel()
@@ -608,12 +666,14 @@ func TestBulkApprovalStaysInsideItsCoverBudget(t *testing.T) {
 	}
 }
 
-// The approved album keeps its pid through a re-read: catalog-only ids,
-// and ids written into the file by hand.
+// The approval writes the release and group ids into the file, and the
+// approved album keeps its pid through a forced re-read of it.
 func TestApprovedReleaseIdentitySurvivesAReRead(t *testing.T) {
 	t.Parallel()
 	f := openApprovalFixture(t, approvalSetup{covers: &fakeReleaseCovers{}})
-	f.approve(t)
+	if _, warnings := f.approve(t); hasWarning(warnings, "not written") {
+		t.Errorf("warnings = %v, want every write landed", warnings)
+	}
 	approved, err := f.svc.lib.Get(f.ctx, f.it.PID)
 	if err != nil {
 		t.Fatal(err)
@@ -621,41 +681,27 @@ func TestApprovedReleaseIdentitySurvivesAReRead(t *testing.T) {
 	if approved.AlbumMBID != approvedRelease || approved.AlbumPID == "" {
 		t.Fatalf("approved album = %q (%s), want the release recorded", approved.AlbumMBID, approved.AlbumPID)
 	}
-	reread := func(when string) {
-		t.Helper()
-		if _, err := f.svc.lib.Scan(f.ctx, waxbin.ScanRequest{Force: true}); err != nil {
-			t.Fatal(err)
-		}
-		// By title: the item itself is the catalog's to key, and a file
-		// carrying a recording id is keyed by it.
-		_, pid := fixtureTrackPID(t, f.ctx, f.svc, f.uc, "Approved Cut")
-		it, err := f.svc.lib.Get(f.ctx, pid)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Logf("%s: item %s (was %s), album %s (%q), group %s (%q)", when, it.PID, f.it.PID,
-			it.AlbumPID, it.AlbumMBID, it.ReleaseGroupPID, it.ReleaseGroupMBID)
-		if it.AlbumPID != approved.AlbumPID {
-			t.Errorf("%s: album pid %s, want %s kept", when, it.AlbumPID, approved.AlbumPID)
-		}
-		if it.AlbumMBID != approvedRelease {
-			t.Errorf("%s: album id %q, want the release's", when, it.AlbumMBID)
-		}
+	if got := fileTag(t, f.path, tag.MBReleaseID); got != approvedRelease {
+		t.Errorf("file release id = %q, want the release's", got)
 	}
-	reread("catalog-only ids, forced re-read")
-	doc, err := waxlabel.ParseFile(context.Background(), f.path)
+	if got := fileTag(t, f.path, tag.MBReleaseGroupID); got != approvedGroup {
+		t.Errorf("file release group id = %q, want the group's", got)
+	}
+	if _, err := f.svc.lib.Scan(f.ctx, waxbin.ScanRequest{Force: true}); err != nil {
+		t.Fatal(err)
+	}
+	// By title: the item itself is the catalog's to key.
+	_, pid := fixtureTrackPID(t, f.ctx, f.svc, f.uc, "Approved Cut")
+	it, err := f.svc.lib.Get(f.ctx, pid)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ed := doc.Edit().Set(tag.MBReleaseID, approvedRelease).Set(tag.MBReleaseGroupID, approvedGroup)
-	plan, err := ed.Prepare()
-	if err != nil {
-		t.Fatal(err)
+	if it.PID != f.it.PID || it.AlbumPID != approved.AlbumPID {
+		t.Errorf("after a forced re-read: item %s, album %s; want %s, %s kept", it.PID, it.AlbumPID, f.it.PID, approved.AlbumPID)
 	}
-	if _, _, err := plan.Execute(context.Background(), waxlabel.SaveBack()); err != nil {
-		t.Fatal(err)
+	if it.AlbumMBID != approvedRelease || it.ReleaseGroupMBID != approvedGroup {
+		t.Errorf("after a forced re-read: ids %q / %q, want the release's", it.AlbumMBID, it.ReleaseGroupMBID)
 	}
-	reread("ids in the file, re-read")
 }
 
 // Kept fronts outlive no entry that could restore them: an open sweeps
@@ -979,6 +1025,12 @@ func TestRevertRestoresTheAlbumsIdsAsTheyWere(t *testing.T) {
 		if row == nil || row.Value != priorRelease || row.Source != model.SourceEnrichment ||
 			row.Provider != enrich.ProviderMusicBrainz || row.Locked {
 			t.Errorf("album id after the revert = %+v, want %s from musicbrainz, unlocked", row, priorRelease)
+		}
+		if got := fileTag(t, f.path, tag.MBReleaseID); got != priorRelease {
+			t.Errorf("file release id after the revert = %q, want %s", got, priorRelease)
+		}
+		if got := fileTag(t, f.path, tag.MBReleaseGroupID); got != "" {
+			t.Errorf("file release group id after the revert = %q, want none", got)
 		}
 	})
 	t.Run("shared since", func(t *testing.T) {

@@ -209,6 +209,7 @@ export 'models/playlists.g.dart'
         M3uImportResult,
         NspGap,
         NspReport,
+        Playlist,
         PlaylistEntry,
         PlaylistImportMiss,
         PlaylistImportResult,

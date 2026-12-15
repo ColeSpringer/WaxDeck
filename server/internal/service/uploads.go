@@ -1268,7 +1268,9 @@ func (l *Ingest) importEntryFiles(ctx context.Context, uc *UserCtx, entry *wdb.R
 	kind, _ := kindForMediaType(entry.MediaType)
 	files := make([]waxbin.AcquiredFile, len(rest))
 	for j, i := range rest {
-		files[j].Path = payload.Tracks[i].Path
+		// A download's picture stands in for a cover; an upload's is the
+		// file's own.
+		files[j].Path, files[j].PlaceholderCover = payload.Tracks[i].Path, payload.Tracks[i].SourceType != ""
 	}
 	meta := waxbin.AcquiredMeta{Copy: false, DupPolicy: model.DupAllow}
 	// Files downloaded from addresses of their own (a list downloaded
@@ -1407,7 +1409,6 @@ func (l *Ingest) importEntryFiles(ctx context.Context, uc *UserCtx, entry *wdb.R
 				continue
 			}
 			owned[out.pid] = true
-			l.recordAcquiredArt(ctx, model.PID(out.pid), doc.SourceType)
 		}
 		if applyErr != nil {
 			if cause := l.Roots.storageRefused(applyErr.Error()); cause != "" {

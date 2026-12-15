@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -114,6 +115,77 @@ func jlist(v any) []any {
 	return l
 }
 
+// coverFetch fetches a coverArt id the way the client's image loader
+// does, revalidating with etag when given, and answers the status, the
+// Cache-Control and the ETag.
+func coverFetch(t *testing.T, h *harness, secret, client, id, etag string) (int, string, string) {
+	t.Helper()
+	salt := fmt.Sprintf("s%d", time.Now().UnixNano())
+	sum := md5.Sum([]byte(secret + salt))
+	q := "?u=admin&t=" + hex.EncodeToString(sum[:]) + "&s=" + salt + "&v=1.16.1&c=" + client +
+		"&size=300&id=" + url.QueryEscape(id)
+	req, _ := http.NewRequest("GET", h.ts.URL+"/rest/getCoverArt"+q, nil)
+	if etag != "" {
+		req.Header.Set("If-None-Match", etag)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	return resp.StatusCode, resp.Header.Get("Cache-Control"), resp.Header.Get("ETag")
+}
+
+// setFronts stores a front cover of one shade on each item.
+func setFronts(t *testing.T, h *harness, shade uint8, pids ...string) {
+	t.Helper()
+	for _, pid := range pids {
+		resp := putArtwork(t, h, "/api/v1/items/"+pid+"/artwork", coverBytes(t, shade))
+		resp.Body.Close()
+		if resp.StatusCode != 200 {
+			t.Fatalf("set the front of %s: status %d", pid, resp.StatusCode)
+		}
+	}
+}
+
+// checkCoverForms checks a listed coverArt is id plus the cover's
+// version, which a client caches for good, and that the bare id a cache
+// filled before versions holds still answers, revalidating every use.
+func checkCoverForms(t *testing.T, h *harness, secret, client, id string, coverArt any) {
+	t.Helper()
+	got, _ := coverArt.(string)
+	if !regexp.MustCompile(`^` + regexp.QuoteMeta(id) + `\.[0-9a-f]{16}$`).MatchString(got) {
+		t.Fatalf("%s: coverArt of %s = %q, want the id and the cover's version", client, id, got)
+	}
+	if status, cc, _ := coverFetch(t, h, secret, client, got, ""); status != 200 || cc != service.ArtImmutable {
+		t.Errorf("%s: cover %s = %d, Cache-Control %q; want 200 and %q", client, got, status, cc, service.ArtImmutable)
+	}
+	status, cc, etag := coverFetch(t, h, secret, client, id, "")
+	if status != 200 || cc != service.ArtRevalidate || etag == "" {
+		t.Errorf("%s: bare cover %s = %d, Cache-Control %q, ETag %q; want 200, %q and an ETag",
+			client, id, status, cc, etag, service.ArtRevalidate)
+	}
+	if status, cc, _ := coverFetch(t, h, secret, client, id, etag); status != 304 || cc != service.ArtRevalidate {
+		t.Errorf("%s: bare cover %s revalidated = %d, Cache-Control %q; want 304 and %q",
+			client, id, status, cc, service.ArtRevalidate)
+	}
+}
+
+// checkCoverMoved checks a cover replaced between two listings changed
+// the listed coverArt, and that the id listed before now revalidates.
+func checkCoverMoved(t *testing.T, h *harness, secret, client string, before, after any) {
+	t.Helper()
+	if before == after {
+		t.Errorf("%s: coverArt stayed %v after the cover was replaced", client, after)
+	}
+	old, _ := before.(string)
+	if status, cc, _ := coverFetch(t, h, secret, client, old, ""); status != 200 || cc != service.ArtRevalidate {
+		t.Errorf("%s: the replaced cover's id %s = %d, Cache-Control %q; want 200 and %q",
+			client, old, status, cc, service.ArtRevalidate)
+	}
+}
+
 // addLaterAlbum scans in one more album after the demo one, so "most
 // recently added" and "alphabetically first" name different albums.
 func addLaterAlbum(t *testing.T, h *harness) {
@@ -188,6 +260,54 @@ func TestSubsonicClientDSub(t *testing.T) {
 	}
 	if !strings.HasPrefix(songID, "tr-") {
 		t.Fatalf("songID = %q", songID)
+	}
+
+	// DSub caches a cover by its coverArt id. Once the album's songs carry
+	// a cover, its folder and its songs list it with the cover's version.
+	var songIDs []string
+	for _, ch := range songs {
+		songIDs = append(songIDs, fmt.Sprint(jmap(ch)["id"]))
+	}
+	listed := func() (album, song any) {
+		t.Helper()
+		for _, ch := range jlist(jmap(mustOK(t, h, secret, c, "getMusicDirectory.view", "&id="+url.QueryEscape(artistID))["directory"])["child"]) {
+			if jmap(ch)["id"] == albumID {
+				album = jmap(ch)["coverArt"]
+			}
+		}
+		for _, ch := range jlist(jmap(mustOK(t, h, secret, c, "getMusicDirectory.view", "&id="+url.QueryEscape(albumID))["directory"])["child"]) {
+			if jmap(ch)["id"] == songID {
+				song = jmap(ch)["coverArt"]
+			}
+		}
+		return album, song
+	}
+	setFronts(t, h, 40, songIDs...)
+	album, song := listed()
+	checkCoverForms(t, h, secret, c, albumID, album)
+	checkCoverForms(t, h, secret, c, songID, song)
+	setFronts(t, h, 200, songIDs...)
+	album2, song2 := listed()
+	checkCoverMoved(t, h, secret, c, album, album2)
+	checkCoverMoved(t, h, secret, c, song, song2)
+
+	// A cover set in the album editor, not written into the files, is the
+	// album's over its tracks' own: the album's listed id moves to it and
+	// serves it, the songs keep theirs.
+	resp := putArtwork(t, h, "/api/v1/entities/album/"+albumID+"/artwork", coverBytes(t, 120))
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("set the album's cover: status %d", resp.StatusCode)
+	}
+	album3, song3 := listed()
+	checkCoverMoved(t, h, secret, c, album2, album3)
+	checkCoverForms(t, h, secret, c, albumID, album3)
+	if song3 != song2 {
+		t.Errorf("song coverArt moved to %v with the album's cover, want %v", song3, song2)
+	}
+	_, _, albumTag := coverFetch(t, h, secret, c, fmt.Sprint(album3), "")
+	if _, _, songTag := coverFetch(t, h, secret, c, fmt.Sprint(song3), ""); albumTag == songTag {
+		t.Errorf("the album's coverArt serves its song's cover (ETag %s)", albumTag)
 	}
 
 	// The home screen lists and secondary tabs. "Recently added" leads
@@ -606,6 +726,30 @@ func TestSubsonicClientSymfonium(t *testing.T) {
 		}
 	}
 	songID, _ := jmap(jlist(jmap(env["album"])["song"])[0])["id"].(string)
+
+	// Symfonium caches covers by coverArt id: the artist, album and song
+	// rows list it with the cover's version once the songs carry one.
+	var songIDs []string
+	for _, s := range jlist(jmap(env["album"])["song"]) {
+		songIDs = append(songIDs, fmt.Sprint(jmap(s)["id"]))
+	}
+	listed := func() (artist, album, song any) {
+		t.Helper()
+		artist = jmap(mustOK(t, h, secret, c, "getArtist", "&id="+url.QueryEscape(artistID))["artist"])["coverArt"]
+		a := jmap(mustOK(t, h, secret, c, "getAlbum", "&id="+url.QueryEscape(albumID))["album"])
+		return artist, a["coverArt"], jmap(jlist(a["song"])[0])["coverArt"]
+	}
+	setFronts(t, h, 40, songIDs...)
+	artist, album, song := listed()
+	checkCoverForms(t, h, secret, c, artistID, artist)
+	checkCoverForms(t, h, secret, c, albumID, album)
+	checkCoverForms(t, h, secret, c, songID, song)
+	setFronts(t, h, 200, songIDs...)
+	artist2, album2, song2 := listed()
+	checkCoverMoved(t, h, secret, c, artist, artist2)
+	checkCoverMoved(t, h, secret, c, album, album2)
+	checkCoverMoved(t, h, secret, c, song, song2)
+
 	streamAndAssertBytes(t, h, "/rest/stream?apiKey="+secret+"&id="+songID)
 	mustOK(t, h, secret, c, "scrobble",
 		fmt.Sprintf("&id=%s&time=%d&submission=true", songID, time.Now().Add(-time.Minute).UnixMilli()))
@@ -675,9 +819,15 @@ func TestSubsonicClientSymfoniumResumesAnUnfetchedEpisode(t *testing.T) {
 	t.Parallel()
 	h := newPodcastHarness(t)
 	feed := newFeedServer(t, 1)
-	decodeStatus[Subscription](t, h.postJSON(t, "/api/v1/podcasts", map[string]any{"url": feed.feedURL()}), 201, "subscribe")
+	sub := decodeStatus[Subscription](t, h.postJSON(t, "/api/v1/podcasts", map[string]any{"url": feed.feedURL()}), 201, "subscribe")
 	secret := newSubsonicSecret(t, h)
 	const c = "Symfonium"
+	// The show carries a cover, which its episodes draw.
+	resp := putArtwork(t, h, "/api/v1/entities/podcast/"+sub.Show.Pid+"/artwork", coverBytes(t, 90))
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("set the show's cover: status %d", resp.StatusCode)
+	}
 
 	env := mustOK(t, h, secret, c, "getOpenSubsonicExtensions", "")
 	offsets := false
@@ -690,7 +840,11 @@ func TestSubsonicClientSymfoniumResumesAnUnfetchedEpisode(t *testing.T) {
 	env = mustOK(t, h, secret, c, "getPodcasts", "&includeEpisodes=true")
 	var streamID string
 	for _, ch := range jlist(jmap(env["podcasts"])["channel"]) {
+		// Symfonium's podcast tab caches the show's and each episode's
+		// cover by coverArt id.
+		checkCoverForms(t, h, secret, c, fmt.Sprint(jmap(ch)["id"]), jmap(ch)["coverArt"])
 		for _, ep := range jlist(jmap(ch)["episode"]) {
+			checkCoverForms(t, h, secret, c, fmt.Sprint(jmap(ep)["id"]), jmap(ep)["coverArt"])
 			if jmap(ep)["status"] == "skipped" {
 				streamID, _ = jmap(ep)["streamId"].(string)
 			}

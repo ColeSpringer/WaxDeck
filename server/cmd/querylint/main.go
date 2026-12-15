@@ -76,6 +76,9 @@ var allowed = map[string]map[string]bool{
 	"core.go": {"itemViewsByPID": true},
 	// The admin library row counts what a root holds.
 	"rootadmin.go": {"libraryItemCount": true},
+	// A scan joins a file naming a recording id to the track holding it,
+	// trashed or not, so the guard against that fold sees the trash too.
+	"recordingguard.go": {"readRecordingHolders": true},
 }
 
 func run(pass *analysis.Pass) (any, error) {

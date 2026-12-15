@@ -341,6 +341,10 @@
   "@musicFieldReleaseGroupType": {
     "description": "What a release group is - an album, an EP, a single, a compilation, an audiobook."
   },
+  "musicFieldReleaseGroupWriteBackHelp": "Also writes the ID into every file of its releases",
+  "@musicFieldReleaseGroupWriteBackHelp": {
+    "description": "Info tip on the release-group editor's write-back switch: the group's MusicBrainz ID is written into every file of the group's releases; its other fields stay in the database."
+  },
   "musicFieldSort": "Sort name",
   "@musicFieldSort": {
     "description": "The album's filing name, as against its title."

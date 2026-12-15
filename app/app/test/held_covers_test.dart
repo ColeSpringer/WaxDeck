@@ -23,7 +23,7 @@ class _LandsWhenTold extends FakeArtworkStore {
   void Function(String pid)? landed;
 
   @override
-  void pinHeld(Map<String, String> held, {void Function(String pid)? landed}) =>
+  void pinHeld(Set<String> held, {void Function(String pid)? landed}) =>
       this.landed = landed;
 }
 

@@ -859,9 +859,7 @@ func playlistHeader(pl service.Playlist) playlistShape {
 		Created: pl.CreatedAt.UTC().Format(time.RFC3339),
 		Changed: pl.UpdatedAt.UTC().Format(time.RFC3339),
 	}
-	if pl.HasArt {
-		out.CoverArt = pl.PID
-	}
+	out.CoverArt = coverID(pl.PID, pl.ArtHash)
 	if pl.ItemCount != nil {
 		out.SongCount = *pl.ItemCount
 	}

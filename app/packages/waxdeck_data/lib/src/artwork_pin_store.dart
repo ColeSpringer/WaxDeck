@@ -30,8 +30,7 @@ class ArtworkPinRecord {
 
   /// The URL of the picture the bytes are of, so a re-pin asks for the
   /// same variant rather than whatever the item's front slot has become:
-  /// where they came from, or where the server has named that picture
-  /// since ([ArtworkPinStore.recordUrl]).
+  /// where they came from.
   final String artUrl;
 
   /// The validator the server gave these bytes; a re-pin presents it and
@@ -60,11 +59,6 @@ abstract class ArtworkPinStore {
   Future<List<ArtworkPinRecord>> pinsToDraw(String pid);
 
   Future<void> put(ArtworkPinRecord pin);
-
-  /// Records that the picture [pin] holds is at [artUrl] now, where it is
-  /// still the pin held: of that size, pinned at that instant. One
-  /// replaced or removed meanwhile is left alone, and no row is made.
-  Future<void> recordUrl(ArtworkPinRecord pin, String artUrl);
 
   /// The next [limit] of every pin there is, past [after] or from the
   /// first, in an order that holds while pins come and go: a walk of
@@ -132,19 +126,6 @@ class DriftArtworkPinStore implements ArtworkPinStore {
             pinnedAt: pin.pinnedAt,
           ),
         );
-  }
-
-  @override
-  Future<void> recordUrl(ArtworkPinRecord pin, String artUrl) async {
-    // An update of the row as it was read, never an upsert: a pin taken
-    // back meanwhile must not come back as a row with no file.
-    await (db.update(db.artworkPins)..where(
-          (t) =>
-              t.pid.equals(pin.pid) &
-              t.sizePx.equals(pin.sizePx) &
-              t.pinnedAt.equals(pin.pinnedAt),
-        ))
-        .write(ArtworkPinsCompanion(artUrl: Value(artUrl)));
   }
 
   @override
@@ -228,9 +209,6 @@ class NoArtworkPinStore implements ArtworkPinStore {
 
   @override
   Future<void> put(ArtworkPinRecord pin) async {}
-
-  @override
-  Future<void> recordUrl(ArtworkPinRecord pin, String artUrl) async {}
 
   @override
   Future<List<ArtworkPinRecord>> pinsAfter(

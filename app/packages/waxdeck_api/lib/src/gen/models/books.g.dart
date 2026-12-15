@@ -183,7 +183,8 @@ class BookDetail {
   /// Total duration across all parts, in milliseconds.
   final int durationMs;
 
-  /// Origin-relative URL of the book's artwork endpoint.
+  /// Origin-relative URL of the book's cover, carrying its version in `v`.
+  /// Absent when the book has no cover.
   /// Arrives resolved against the client's base URL.
   final String? artUrl;
 
@@ -486,9 +487,8 @@ class ItemSummary {
   /// feed-declared duration, or 0 when the feed declares none.
   final int durationMs;
 
-  /// Origin-relative URL of the item's artwork endpoint. Always populated; the
-  /// endpoint itself returns 404 for items with no artwork, so clients keep a
-  /// placeholder ready.
+  /// Origin-relative URL of the item's cover, carrying its version in `v`.
+  /// Absent when the item has no cover; a replaced cover changes the URL.
   /// Arrives resolved against the client's base URL.
   final String? artUrl;
 }

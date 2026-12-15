@@ -321,6 +321,38 @@ void main() {
     expect(find.text('Art from the file'), findsOneWidget);
   });
 
+  testWidgets('each slot draws the picture its read hands out', (tester) async {
+    // The front draws the cover a front read answers, inherited here;
+    // the back its own slot's picture.
+    final repo = _repo()
+      ..artworkPids.add('tr-1')
+      ..artSource = const ArtSource(source: 'tag', level: 'album')
+      ..artRoles.add(
+        const ArtRoleInfo(
+          role: 'back',
+          format: 'png',
+          url: '/api/v1/items/tr-1/art?role=back&v=c0ffee',
+        ),
+      );
+    final store = FakeArtworkStore();
+    await _pump(
+      tester,
+      appContainer(
+        repo: repo,
+        artwork: store,
+        extra: [filePickerProvider.overrideWithValue(null)],
+      ),
+    );
+
+    expect(
+      store.requested,
+      containsAll(<String>[
+        '/api/v1/items/tr-1/art',
+        '/api/v1/items/tr-1/art?role=back&v=c0ffee',
+      ]),
+    );
+  });
+
   testWidgets('an inherited front cover names the rung that answered', (
     tester,
   ) async {

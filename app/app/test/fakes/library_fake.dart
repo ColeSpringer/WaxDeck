@@ -544,11 +544,34 @@ mixin FakeLibrary on FakeRepositoryState implements LibraryApi {
     artRolesReads.add(pid);
     await artRolesGates[pid]?.future;
     if (artRolesErrors[pid] case final error?) throw error;
+    final roles = artRolesByPid[pid] ?? artRoles;
+    // As the server answers: each slot holding an image carries its URL,
+    // and the read carries the cover a front read answers.
     return ArtRoles(
-      roles: List.unmodifiable(artRolesByPid[pid] ?? artRoles),
+      roles: List.unmodifiable([for (final r in roles) _withUrl(pid, r)]),
       artSource: artSource,
+      artUrl: artSource == null ? null : '/api/v1/items/$pid/art',
     );
   }
+
+  static ArtRoleInfo _withUrl(String pid, ArtRoleInfo r) =>
+      r.url != null || (r.format ?? '').isEmpty
+      ? r
+      : ArtRoleInfo(
+          role: r.role,
+          url: r.role == 'front'
+              ? '/api/v1/items/$pid/art'
+              : '/api/v1/items/$pid/art?role=${r.role}',
+          format: r.format,
+          width: r.width,
+          height: r.height,
+          source: r.source,
+          provider: r.provider,
+          sourceUrl: r.sourceUrl,
+          updatedAt: r.updatedAt,
+          locked: r.locked,
+          roleLocked: r.roleLocked,
+        );
 
   /// Preset delete plans by pid; absent pids get one file of 1 MiB.
   final Map<String, DeletePlanEntry> deletePlansByPid = {};

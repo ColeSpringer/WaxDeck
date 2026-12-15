@@ -7,7 +7,6 @@ import '../artwork/artwork_providers.dart';
 import '../l10n/l10n.dart';
 import '../music/music_controllers.dart';
 import '../player/play_progress.dart';
-import '../providers.dart';
 import '../search/search_chrome.dart';
 import '../shell/async_sliver_face.dart';
 import '../shell/paged_scroll.dart';
@@ -163,7 +162,7 @@ class _BookBucketScreenState extends ConsumerState<BookBucketScreen>
                     artwork: store.source(
                       pid == null
                           ? books.firstOrNull?.artUrl
-                          : ref.watch(repositoryProvider).artUrlFor(pid),
+                          : ref.watch(itemArtRolesProvider(pid)).value?.artUrl,
                     ),
                   ),
                 ),

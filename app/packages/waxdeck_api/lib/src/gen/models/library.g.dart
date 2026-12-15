@@ -21,6 +21,7 @@ class AlbumDetail {
     this.country,
     this.itemCount,
     this.totalDurationMs,
+    this.artUrl,
     this.artSource,
   });
 
@@ -71,6 +72,11 @@ class AlbumDetail {
   /// `itemCount`, and for its reason.
   final int? totalDurationMs;
 
+  /// Origin-relative URL of the album's cover, carrying its version in `v`.
+  /// Absent when the album has no cover.
+  /// Arrives resolved against the client's base URL.
+  final String? artUrl;
+
   final ArtSource? artSource;
 }
 
@@ -98,6 +104,7 @@ class AlbumDetail {
 class ArtRoleInfo {
   const ArtRoleInfo({
     required this.role,
+    this.url,
     this.format,
     this.width,
     this.height,
@@ -110,6 +117,12 @@ class ArtRoleInfo {
   });
 
   final String role;
+
+  /// Origin-relative URL of this slot's image, carrying the role (any but
+  /// `front`, the default) and the image's version in `v`. Absent when the slot
+  /// holds no image.
+  /// Arrives resolved against the client's base URL.
+  final String? url;
 
   /// The format token the catalog stored for this image, lowercase (`jpeg`,
   /// `png`, `webp`, `gif`, `bmp`, `tiff`, and the exotics a caller declared or
@@ -163,9 +176,14 @@ class ArtRoleInfo {
 /// The artwork slots an entity holds at its own level, and the provenance of
 /// the cover a front-cover read would actually answer with.
 class ArtRoles {
-  const ArtRoles({required this.roles, this.artSource});
+  const ArtRoles({required this.roles, this.artUrl, this.artSource});
 
   final List<ArtRoleInfo> roles;
+
+  /// Origin-relative URL of the cover a front-cover read answers, inherited or
+  /// not, carrying its version in `v`. Absent when the entity draws no cover.
+  /// Arrives resolved against the client's base URL.
+  final String? artUrl;
 
   final ArtSource? artSource;
 }
@@ -362,15 +380,13 @@ class DeletePlanFile {
   final String role;
 }
 
-/// Display facts for one entity: what a card draws. Artwork is not a field -
-/// `/items/{pid}/art` takes every prefix this endpoint answers for except
-/// `rg-`, which statically has none, so a client builds the URL from the pid
-/// rather than being handed it.
+/// Display facts for one entity, what a card draws.
 class EntityCard {
   const EntityCard({
     required this.pid,
     required this.kind,
     required this.title,
+    this.artUrl,
     this.artist,
     this.year,
     this.itemCount,
@@ -385,6 +401,11 @@ class EntityCard {
 
   /// Display title - the album, artist, show, or book name.
   final String title;
+
+  /// Origin-relative URL of the entity's cover, carrying its version in `v`.
+  /// Absent when the entity has no cover, and always on a `release-group` card.
+  /// Arrives resolved against the client's base URL.
+  final String? artUrl;
 
   /// The context line: an album's or book's artist, a show's author, a
   /// playlist's owner. Absent for an artist (whose title is the name) and
@@ -452,6 +473,7 @@ class FacetBucket {
     required this.label,
     required this.count,
     this.entityPid,
+    this.artUrl,
     this.unknown = false,
     this.letter,
   });
@@ -475,6 +497,13 @@ class FacetBucket {
   /// `al-<ulid>` drills with `facetKey=<ulid>`, and the entity endpoints
   /// (`/albums/{pid}/play-state` and friends) take the prefixed form.
   final String? entityPid;
+
+  /// Origin-relative URL of the cover the bucket's entity draws, carrying its
+  /// version in `v`, for the `artist`, `credit-artist`, `album-artist`,
+  /// `author`, `narrator` and `album` dimensions. Absent when the entity has no
+  /// cover, on the unknown bucket, and on every other dimension.
+  /// Arrives resolved against the client's base URL.
+  final String? artUrl;
 
   /// True for the bucket holding items the dimension is absent from. Its
   /// `label` is the canonical sentinel and its `key` is empty.
@@ -760,6 +789,7 @@ class SearchHit {
     required this.kind,
     required this.title,
     this.subtitle,
+    this.artUrl,
     this.exact = false,
   });
 
@@ -779,6 +809,11 @@ class SearchHit {
   /// Context line: the artist for a track or an album, the author for a book or
   /// a series, the show for an episode and the show's author for a podcast.
   final String? subtitle;
+
+  /// Origin-relative URL of the hit's cover, carrying its version in `v`.
+  /// Absent when the hit has no cover, and always on a `series` hit.
+  /// Arrives resolved against the client's base URL.
+  final String? artUrl;
 
   /// True on an artist, author, narrator, series, album or podcast whose own
   /// name is the query, ignoring case, accents, punctuation and spacing (`jayz`

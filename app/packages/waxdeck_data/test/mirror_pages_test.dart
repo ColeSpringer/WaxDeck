@@ -108,6 +108,79 @@ void main() {
     });
   });
 
+  group('a cover pinned under a versioned URL', () {
+    setUp(() => _item(db, _pinned));
+
+    test('is drawn under its version, at this address, and under the new '
+        'one once its pin is fetched again', () async {
+      final pins = DriftArtworkPinStore(db);
+      await _pin(
+        db,
+        _pinned,
+        1024,
+        artUrl: 'http://old.local:4420/api/v1/items/$_pinned/art?v=aaa',
+      );
+      await _pin(db, _pinned, 256, artUrl: '$_base/$_pinned/art?v=aaa');
+      expect(
+        (await mirrorItemByPid(db, _pinned, artUrlFor: _artAt))!.artUrl,
+        '$_base/$_pinned/art?v=aaa',
+      );
+
+      // Each size fetched again, as a catalog move that changed the cover
+      // has the pins do.
+      for (final pin in await pins.pinsFor(_pinned)) {
+        await pins.put(
+          ArtworkPinRecord(
+            pid: pin.pid,
+            sizePx: pin.sizePx,
+            artUrl: '$_base/$_pinned/art?v=bbb',
+            etag: pin.etag,
+            localPath: pin.localPath,
+            sizeBytes: pin.sizeBytes,
+            pinnedAt: pin.pinnedAt,
+          ),
+        );
+      }
+      expect(
+        (await mirrorItemsPage(db, artUrlFor: _artAt)).items.single.artUrl,
+        '$_base/$_pinned/art?v=bbb',
+      );
+    });
+
+    test('is drawn under the version the server serves where it is known, '
+        'ahead of the fetch', () async {
+      await _pin(db, _pinned, 1024, artUrl: '$_base/$_pinned/art?v=aaa');
+      String? served(String pid) => pid == _pinned ? 'ccc' : null;
+      expect(
+        (await mirrorItemByPid(
+          db,
+          _pinned,
+          artUrlFor: _artAt,
+          servedVersion: served,
+        ))!.artUrl,
+        '$_base/$_pinned/art?v=ccc',
+      );
+      expect(
+        (await mirrorItemsPage(
+          db,
+          artUrlFor: _artAt,
+          servedVersion: served,
+        )).items.single.artUrl,
+        '$_base/$_pinned/art?v=ccc',
+      );
+      expect(
+        (await mirrorItemByPid(
+          db,
+          _pinned,
+          artUrlFor: _artAt,
+          servedVersion: (_) => null,
+        ))!.artUrl,
+        '$_base/$_pinned/art?v=aaa',
+        reason: 'none known: the pin\'s',
+      );
+    });
+  });
+
   group('after a kind change', () {
     const ulid = '01JZX5N8QW3F4V9T2B7KDKIND01';
 

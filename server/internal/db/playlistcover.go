@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 )
 
 // Cover origins. The catalog stores every kind identically -- a
@@ -26,47 +25,8 @@ const (
 	CoverSource = "source"
 )
 
-// artEpochKey is the sync_state row counting artwork writes anywhere in
-// the catalog. A generated playlist cover records the epoch it was built
-// at, so a member replacing its own cover in place -- which changes no
-// membership and so no member-pid fingerprint -- still refreshes the
-// mosaic built from it.
-const artEpochKey = "art-epoch"
-
-// ArtEpoch reads the artwork-write counter; 0 before the first write.
-func (d *DB) ArtEpoch(ctx context.Context) (int64, error) {
-	raw, err := d.SyncStateGet(ctx, artEpochKey)
-	if err != nil {
-		return 0, err
-	}
-	if raw == "" {
-		return 0, nil
-	}
-	n, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil {
-		return 0, fmt.Errorf("db: reading the art epoch: %w", err)
-	}
-	return n, nil
-}
-
-// BumpArtEpoch records that artwork somewhere in the catalog changed.
-// It is a single counter rather than per-entity bookkeeping: the reader
-// only needs to know something moved, and a coarse signal costs one
-// regeneration per playlist on its next read instead of a fan-out over
-// every playlist holding the edited item.
-func (d *DB) BumpArtEpoch(ctx context.Context) error {
-	if _, err := d.w.ExecContext(ctx, `
-		INSERT INTO sync_state (key, value) VALUES (?, '1')
-		ON CONFLICT (key) DO UPDATE SET
-			value = CAST(CAST(sync_state.value AS INTEGER) + 1 AS TEXT)`,
-		artEpochKey); err != nil {
-		return fmt.Errorf("db: bumping the art epoch: %w", err)
-	}
-	return nil
-}
-
 // PlaylistCover records where one playlist's stored cover came from.
-// Fingerprint is over the member list and the art epoch a generated
+// Fingerprint is over the member list and the member covers a generated
 // cover was built from, and is empty for a custom one. Sources are the
 // members a generated cover's tiles came from, nil where that is not
 // known.

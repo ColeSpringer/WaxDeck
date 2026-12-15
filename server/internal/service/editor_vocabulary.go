@@ -5,14 +5,13 @@ import (
 )
 
 // editorTrackFields is the track scalar vocabulary; every track field
-// writes back but the recording id, which stays in the catalog
-// (recordingIDField).
+// writes back.
 var editorTrackFields = []EditableFieldDTO{
 	{"title", true}, {"title_sort", true}, {"artist", true}, {"album_artist", true},
 	{"album", true}, {"album_sort", true}, {"composer", true}, {"composer_sort", true},
 	{"comment", true}, {"genre", true}, {"year", true}, {"track_no", true},
 	{"track_total", true}, {"disc_no", true}, {"disc_total", true}, {"bpm", true},
-	{"isrc", true}, {"mbid", false}, {"compilation", true},
+	{"isrc", true}, {"mbid", true}, {"compilation", true},
 }
 
 // editorBookFields is the book scalar vocabulary; every field writes
@@ -47,16 +46,17 @@ var editorBookRoles = []EditableFieldDTO{
 	{"author", true}, {"narrator", true}, {"translator", false}, {"editor", false},
 }
 
-// editorEntityFields is the entity edit vocabulary. Only an album's
-// release identifiers, country, and sort, and an artist's sort, fan out
-// to member files; entity MBIDs, release-group fields, and an album's
-// media stay database-only (MEDIA is a per-medium tag, so an
-// album-level fan-out would stamp one value across mixed media).
+// editorEntityFields is the entity edit vocabulary. An album's release
+// identifiers, MBID, country, and sort, a release group's MBID, and an
+// artist's sort fan out to member files; an artist's MBID, a release
+// group's sort and type, and an album's media stay database-only (MEDIA
+// is a per-medium tag, so an album-level fan-out would stamp one value
+// across mixed media).
 var editorEntityFields = []EntityTypeFieldsDTO{
 	{EntityType: "artist", Fields: []EditableFieldDTO{{"sort", true}, {"mbid", false}}},
-	{EntityType: "release-group", Fields: []EditableFieldDTO{{"sort", false}, {"mbid", false}, {"type", false}}},
+	{EntityType: "release-group", Fields: []EditableFieldDTO{{"sort", false}, {"mbid", true}, {"type", false}}},
 	{EntityType: "album", Fields: []EditableFieldDTO{
-		{"sort", true}, {"mbid", false}, {"barcode", true}, {"label", true}, {"catalog_number", true},
+		{"sort", true}, {"mbid", true}, {"barcode", true}, {"label", true}, {"catalog_number", true},
 		{"media", false}, {"country", true},
 	}},
 }

@@ -718,10 +718,9 @@ void main() {
       final entity = releaseTile(
         'Record',
         trackCount: 9,
-        pid: 'al-1',
+        artUrl: '/api/v1/items/al-1/art?v=c0ffee',
         l10n: _l10n,
         store: store,
-        repository: repository,
         semanticsId: 'album-al-1',
       );
       final loose = releaseTile(
@@ -729,12 +728,11 @@ void main() {
         trackCount: 2,
         l10n: _l10n,
         store: store,
-        repository: repository,
       );
 
       expect(entity.title, 'Record');
       expect(entity.subtitle, _l10n.musicTrackCount(9));
-      expect(artworkUrl(entity), repository.artUrlFor('al-1'));
+      expect(artworkUrl(entity), '/api/v1/items/al-1/art?v=c0ffee');
       expect(entity.semanticsId, 'album-al-1');
       expect(loose.title, 'Loose folder');
       expect(loose.artwork, isNull);
@@ -771,10 +769,10 @@ void main() {
           kind: EntityCardKind.album,
           title: 'Record',
           artist: 'Band',
+          artUrl: '/api/v1/items/al-1/art?v=c0ffee',
         ),
         l10n: _l10n,
         store: store,
-        repository: repository,
         semanticsId: 'pinned-al-1',
       );
       final artist = pinnedCardTile(
@@ -785,7 +783,6 @@ void main() {
         ),
         l10n: _l10n,
         store: store,
-        repository: repository,
         semanticsId: 'pinned-ar-1',
       );
       final group = pinnedCardTile(
@@ -796,7 +793,6 @@ void main() {
         ),
         l10n: _l10n,
         store: store,
-        repository: repository,
         semanticsId: 'pinned-rg-1',
       );
       final show = pinnedCardTile(
@@ -807,14 +803,12 @@ void main() {
         ),
         l10n: _l10n,
         store: store,
-        repository: repository,
         semanticsId: 'pinned-pc-1',
       );
       final book = pinnedCardTile(
         const EntityCard(pid: 'bk-1', kind: EntityCardKind.book, title: 'Bk'),
         l10n: _l10n,
         store: store,
-        repository: repository,
         semanticsId: 'pinned-bk-1',
       );
 
@@ -823,7 +817,7 @@ void main() {
         _l10n.homePinnedCaption(_l10n.homePinnedKindAlbum, 'Band'),
       );
       expect(album.tooltip, 'Record\n${album.subtitle}');
-      expect(artworkUrl(album), repository.artUrlFor('al-1'));
+      expect(artworkUrl(album), '/api/v1/items/al-1/art?v=c0ffee');
       expect(album.domain, WaxDomain.music);
       expect(album.shape, ArtworkShape.square);
       expect(artist.subtitle, _l10n.homePinnedKindArtist);
@@ -855,7 +849,6 @@ void main() {
         ),
         l10n: _l10n,
         store: store,
-        repository: repository,
         semanticsId: 'pinned-ar-1',
       );
       final author = pinned(const [MediaType.audiobook]);

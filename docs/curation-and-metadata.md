@@ -43,16 +43,21 @@ against it. Decisions:
 
 - **Approve** applies the chosen candidate (the ranked best by
   default), writes it into the files' tags, and locks the applied
-  fields so a rescan cannot undo the acceptance. The recording id is
-  the exception: the catalog keeps it, and a file's own is left as it
-  is. An approval also fetches the release's cover (its front, else
-  its release group's, else a cover provider's) where an item has
-  none, a download's thumbnail, or an earlier approval's cover, and
-  writes it into the files, locked. The release's own front also
-  replaces a provider's cover found by name or by release group, a
-  looser match; a cover someone set or locked and a file's own art
-  stay. An item left without a better cover is named
-  in the decision's warnings.
+  fields so a rescan cannot undo the acceptance. The release and
+  release group ids go into the files too, and so does the recording
+  id, unless another track in the library already holds it - a
+  download of a song the library has as a CD rip, say: written into
+  the download's file, it would make the next scan merge the two, so
+  it stays in the catalog and the decision says so. A release that
+  lists one recording twice writes it into the first of the two
+  tracks' files alone, for the same reason. An approval also fetches
+  the release's cover (its front, else its release group's, else a
+  cover provider's) where an item has none, a download's thumbnail,
+  or an earlier approval's cover, and writes it into the files,
+  locked. The release's own front also replaces a provider's cover
+  found by name or by release group, a looser match; a cover someone
+  set or locked and a file's own art stay. An item left without a
+  better cover is named in the decision's warnings.
 - **Keep as is** accepts the current metadata. A downloaded music
   track still without an album gets the "<Title> - Single" album
   described under acquiring from a URL, and the reviewer can ask for
@@ -67,15 +72,14 @@ against it. Decisions:
   status are treated the same way.
 - **Skip** dismisses the entry without touching anything.
 - **Revert** (on applied entries) restores the pre-apply snapshot, in
-  the files as well, and unlocks the fields; a restored recording id
-  the file does not carry stays locked, since a rescan would otherwise
-  clear it. It puts back the cover the approval replaced, or removes
-  one it added. A reverted download is unmatched again, so one left
-  without an album gets the "<Title> - Single" album. Reverts of
-  entries the matcher applied at its own threshold feed the
-  calibration statistic the queue shows, so trust in auto-apply is
-  measured, not asserted; an accept-the-best-match apply, which also
-  reads auto-applied, does not count.
+  the files as well, the recording id and the release ids included,
+  and unlocks the fields. It puts back the cover the approval
+  replaced, or removes one it added. A reverted download is unmatched
+  again, so one left without an album gets the "<Title> - Single"
+  album. Reverts of entries the matcher applied at its own threshold
+  feed the calibration statistic the queue shows, so trust in
+  auto-apply is measured, not asserted; an accept-the-best-match
+  apply, which also reads auto-applied, does not count.
 
 An uploaded or downloaded entry whose files are not yet in the library
 says what it imports as, Music or Audiobook, and the reviewer can switch
@@ -407,10 +411,15 @@ Covers and lyrics carry the same attribution the scalar fields do:
 whether they were read out of the file's own tags, out of an image or
 `.lrc` sitting beside the audio, out of a podcast feed, fetched from a
 metadata provider (which is named), or set by hand. A download's
-picture, such as a video thumbnail, is named as the source it came
-from ("Art from YouTube") rather than as the file's, on the track and
-on an album showing it, for as long as the file carries the picture
-it arrived with; any better cover may replace it.
+picture, such as a video thumbnail, stands in for a cover: it is named
+as the source it came from ("Art from YouTube") rather than as the
+file's, on the track and on an album showing it, and shows only where
+no real cover does. A track filed onto an album shows the album's
+cover, or another track's, ahead of its own thumbnail; the catalog's
+enrichment pass fills the album's cover over it; and any better cover
+may replace it on the track. A cover written into the files keeps who
+chose it through a rescan: one set on an album and written to its
+tracks reads as yours on each of them, not as the file's.
 
 Wherever a cover is drawn large enough to carry a caption - the
 artwork manager, the album, artist, book and show headers, the radio
@@ -500,14 +509,17 @@ editor uses (set, clear, the source mark, and the pin), the release's
 own name and handle (**Sort name** and the **MusicBrainz release
 ID**), and its edition columns (barcode, label, catalog number, media,
 country), each showing where its current value came from and whether
-it is locked. Only the fields that changed are sent, so a one-word
-correction does not lock the other six. Total tracks appears among
-them as a derived number, not a field: the release stores none - it is
-its membership counted - so the row shows the count and marks it
-derived. Each track keeps its own track and disc totals, the "of 12"
-its file carries, and the track editor edits them; renumbering a track
-past a total the edit does not also set clears that total, in the file
-too under write-back, so nothing reads "7 of 1".
+it is locked. Behind the write-back switch the sort name, the release
+ID and every edition column but media reach the member files' tags,
+the release ID only when every file can take it. Only the fields that
+changed are sent, so a one-word correction does not lock the other
+six. Total tracks appears among them as a derived number, not a
+field: the release stores none - it is its membership counted - so
+the row shows the count and marks it derived. Each track keeps its
+own track and disc totals, the "of 12" its file carries, and the track
+editor edits them; renumbering a track past a total the edit does not
+also set clears that total, in the file too under write-back, so
+nothing reads "7 of 1".
 
 The album title and album artist live on the tracks rather than the
 release, so the album form ends with a rewrite section that applies
@@ -541,8 +553,10 @@ own pids. An artist's editor holds the artwork grid with the pin
 field that fans out to the crediting files' tags, behind the same
 write-back switch - and the MusicBrainz artist ID. A release group's
 holds its sort name, its MusicBrainz ID, and its type (album, EP,
-single, compilation, audiobook), all database-only overrides; its
-picture is its releases' and is not managed here. Both are
+single, compilation, audiobook). Behind its own write-back switch the
+ID reaches every file of its releases, only when every file can take
+it; the sort name and type are database-only overrides. Its picture
+is its releases' and is not managed here. Both are
 administrators-only, like every entity edit, and both seed from the
 curation rows: a field nobody has set opens honestly empty rather
 than echoing a derived value it would then offer to write back. The
@@ -604,9 +618,13 @@ was refused or failed, when a format could not store a value, and when
 an edit changed a value in the catalog without writing it; a value the
 genre clean-up rewrote is the catalog's alone by design and does not
 count. Fixing that rule writes each lagging value through the editor
-that owns it (fields, credits, custom tags, the item's own cover),
-keeping who set it, and counts an item only once nothing is left
-owed; an album's or an origin's value is written by its own editor.
+that owns it (fields, credits, custom tags, the item's own cover, its
+release's and release group's MusicBrainz ids), keeping who set it,
+and counts an item only once nothing is left owed; an album's other
+values and an origin are written by their own editors. A release or
+release group id cleared in the catalog alone does not count: no fix
+can take it out of the files, which keep the old id until it is set
+and cleared again with write-back on.
 Items marked unofficial are exempt from the rules that assume a
 canonical release.
 An administrator can fix a rule in bulk where this install has what

@@ -393,9 +393,7 @@ func playlistJSON(pl service.Playlist) Playlist {
 	if pl.Description != "" {
 		out.Description = new(pl.Description)
 	}
-	if pl.HasArt {
-		out.HasArt = new(true)
-	}
+	out.ArtUrl = artURL(pl.PID, pl.ArtHash)
 	if pl.Rule != nil {
 		r := ruleToWire(*pl.Rule)
 		out.Rule = &r

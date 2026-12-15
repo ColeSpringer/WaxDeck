@@ -444,10 +444,10 @@ func (l *Similarity) edgesToSummaries(ctx context.Context, uc *UserCtx, edges []
 	for _, v := range views {
 		byPID[string(v.PID)] = v
 	}
-	out := make([]ItemSummary, 0, limit)
+	kept := make([]*model.ItemView, 0, limit)
 	seen := map[string]bool{}
 	for _, pid := range order {
-		if len(out) >= limit {
+		if len(kept) >= limit {
 			break
 		}
 		if seen[pid] {
@@ -469,9 +469,9 @@ func (l *Similarity) edgesToSummaries(ctx context.Context, uc *UserCtx, edges []
 		if !l.Grants.allowedByContent(ctx, uc, v) {
 			continue
 		}
-		out = append(out, summary(v))
+		kept = append(kept, v)
 	}
-	return out, nil
+	return l.summaries(ctx, kept)
 }
 
 // tracksWhere pages the music tracks the caller may be offered matching
@@ -551,7 +551,7 @@ func (l *Similarity) metadataMix(ctx context.Context, uc *UserCtx, genre, artist
 	shuffle(artistPool)
 	shuffle(genrePool)
 	shuffle(randomPool)
-	out := make([]ItemSummary, 0, size)
+	out := make([]*model.ItemView, 0, size)
 	seen := map[string]bool{}
 	take := func(pool *[]*model.ItemView) bool {
 		for len(*pool) > 0 {
@@ -562,7 +562,7 @@ func (l *Similarity) metadataMix(ctx context.Context, uc *UserCtx, genre, artist
 				continue
 			}
 			seen[pid] = true
-			out = append(out, summary(it))
+			out = append(out, it)
 			return true
 		}
 		return false
@@ -586,5 +586,5 @@ func (l *Similarity) metadataMix(ctx context.Context, uc *UserCtx, genre, artist
 			}
 		}
 	}
-	return out, nil
+	return l.summaries(ctx, out)
 }

@@ -656,6 +656,12 @@ const Map<String, String> _unswept = {
       'the rule editor\'s sample of what its rule matches, alive only '
       'under that form and asked again each time the rule is edited',
 
+  // Asked by the pin layer after each catalog invalidation, and kept by
+  // nothing but the pins it brings up to date.
+  'lib/src/artwork/artwork_providers.dart: coverVersions: resolveItems':
+      'the pinned covers\' compare, which the catalog hint itself sets '
+      'going and which holds no answer past its pass',
+
   // Read afresh each time their surface shows, and gone with it.
   'lib/src/health/health_controller.dart: FoldsController.build: '
           'listEntityFolds':

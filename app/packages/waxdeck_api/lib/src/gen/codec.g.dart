@@ -253,6 +253,12 @@ AlbumDetail decodeAlbumDetail(Map<String, Object?> json, WireContext ctx) {
     country: readOptional(json, 'country', type, wireString),
     itemCount: readOptional(json, 'itemCount', type, wireInt),
     totalDurationMs: readOptional(json, 'totalDurationMs', type, wireInt),
+    artUrl: readOptional(
+      json,
+      'artUrl',
+      type,
+      (v, at) => resolveMediaUrl(ctx.baseUrl, wireString(v, at)),
+    ),
     artSource: readOptional(
       json,
       'artSource',
@@ -276,6 +282,7 @@ Map<String, Object?> encodeAlbumDetail(AlbumDetail value) => {
   'country': ?value.country,
   'itemCount': ?value.itemCount,
   'totalDurationMs': ?value.totalDurationMs,
+  'artUrl': ?value.artUrl,
   if (value.artSource case final v?) 'artSource': encodeArtSource(v),
 };
 
@@ -356,6 +363,12 @@ ArtRoleInfo decodeArtRoleInfo(Map<String, Object?> json, WireContext ctx) {
   const type = 'ArtRoleInfo';
   return ArtRoleInfo(
     role: readRequired(json, 'role', type, wireString),
+    url: readOptional(
+      json,
+      'url',
+      type,
+      (v, at) => resolveMediaUrl(ctx.baseUrl, wireString(v, at)),
+    ),
     format: readOptional(json, 'format', type, wireString),
     width: readOptional(json, 'width', type, wireInt),
     height: readOptional(json, 'height', type, wireInt),
@@ -370,6 +383,7 @@ ArtRoleInfo decodeArtRoleInfo(Map<String, Object?> json, WireContext ctx) {
 
 Map<String, Object?> encodeArtRoleInfo(ArtRoleInfo value) => {
   'role': value.role,
+  'url': ?value.url,
   'format': ?value.format,
   'width': ?value.width,
   'height': ?value.height,
@@ -391,6 +405,12 @@ ArtRoles decodeArtRoles(Map<String, Object?> json, WireContext ctx) {
       (v, at) =>
           wireList(v, at, (e, at) => decodeArtRoleInfo(wireObject(e, at), ctx)),
     ),
+    artUrl: readOptional(
+      json,
+      'artUrl',
+      type,
+      (v, at) => resolveMediaUrl(ctx.baseUrl, wireString(v, at)),
+    ),
     artSource: readOptional(
       json,
       'artSource',
@@ -402,6 +422,7 @@ ArtRoles decodeArtRoles(Map<String, Object?> json, WireContext ctx) {
 
 Map<String, Object?> encodeArtRoles(ArtRoles value) => {
   'roles': [for (final e in value.roles) encodeArtRoleInfo(e)],
+  'artUrl': ?value.artUrl,
   if (value.artSource case final v?) 'artSource': encodeArtSource(v),
 };
 
@@ -2626,6 +2647,12 @@ EntityCard decodeEntityCard(Map<String, Object?> json, WireContext ctx) {
       (v, at) => wireEnum(v, at, EntityCardKind.fromWire),
     ),
     title: readRequired(json, 'title', type, wireString),
+    artUrl: readOptional(
+      json,
+      'artUrl',
+      type,
+      (v, at) => resolveMediaUrl(ctx.baseUrl, wireString(v, at)),
+    ),
     artist: readOptional(json, 'artist', type, wireString),
     year: readOptional(json, 'year', type, wireInt),
     itemCount: readOptional(json, 'itemCount', type, wireInt),
@@ -2643,6 +2670,7 @@ Map<String, Object?> encodeEntityCard(EntityCard value) => {
   'pid': value.pid,
   'kind': value.kind.wireName,
   'title': value.title,
+  'artUrl': ?value.artUrl,
   'artist': ?value.artist,
   'year': ?value.year,
   'itemCount': ?value.itemCount,
@@ -3191,6 +3219,12 @@ FacetBucket decodeFacetBucket(Map<String, Object?> json, WireContext ctx) {
     label: readRequired(json, 'label', type, wireString),
     count: readRequired(json, 'count', type, wireInt),
     entityPid: readOptional(json, 'entityPid', type, wireString),
+    artUrl: readOptional(
+      json,
+      'artUrl',
+      type,
+      (v, at) => resolveMediaUrl(ctx.baseUrl, wireString(v, at)),
+    ),
     unknown: readOptional(json, 'unknown', type, wireBool) ?? false,
     letter: readOptional(json, 'letter', type, wireString),
   );
@@ -3201,6 +3235,7 @@ Map<String, Object?> encodeFacetBucket(FacetBucket value) => {
   'label': value.label,
   'count': value.count,
   'entityPid': ?value.entityPid,
+  'artUrl': ?value.artUrl,
   'unknown': value.unknown,
   'letter': ?value.letter,
 };
@@ -6644,6 +6679,51 @@ Map<String, Object?> encodePlayerEndpointList(PlayerEndpointList value) => {
   'endpoints': [for (final e in value.endpoints) encodePlayerEndpoint(e)],
 };
 
+Playlist decodePlaylist(Map<String, Object?> json, WireContext ctx) {
+  const type = 'Playlist';
+  return Playlist(
+    pid: readRequired(json, 'pid', type, wireString),
+    previousPid: readOptional(json, 'previousPid', type, wireString),
+    name: readRequired(json, 'name', type, wireString),
+    description: readOptional(json, 'description', type, wireString),
+    kind: readRequired(json, 'kind', type, wireString),
+    visibility: readRequired(json, 'visibility', type, wireString),
+    ownerName: readRequired(json, 'ownerName', type, wireString),
+    isOwner: readRequired(json, 'isOwner', type, wireBool),
+    artUrl: readOptional(
+      json,
+      'artUrl',
+      type,
+      (v, at) => resolveMediaUrl(ctx.baseUrl, wireString(v, at)),
+    ),
+    itemCount: readOptional(json, 'itemCount', type, wireInt),
+    rule: readOptional(
+      json,
+      'rule',
+      type,
+      (v, at) => decodeSmartRule(wireObject(v, at), ctx),
+    ),
+    createdAt: readRequired(json, 'createdAt', type, wireDateTime),
+    updatedAt: readRequired(json, 'updatedAt', type, wireDateTime),
+  );
+}
+
+Map<String, Object?> encodePlaylist(Playlist value) => {
+  'pid': value.pid,
+  'previousPid': ?value.previousPid,
+  'name': value.name,
+  'description': ?value.description,
+  'kind': value.kind,
+  'visibility': value.visibility,
+  'ownerName': value.ownerName,
+  'isOwner': value.isOwner,
+  'artUrl': ?value.artUrl,
+  'itemCount': ?value.itemCount,
+  if (value.rule case final v?) 'rule': encodeSmartRule(v),
+  'createdAt': value.createdAt.toUtc().toIso8601String(),
+  'updatedAt': value.updatedAt.toUtc().toIso8601String(),
+};
+
 PlaylistCreate decodePlaylistCreate(
   Map<String, Object?> json,
   WireContext ctx,
@@ -7518,6 +7598,12 @@ RadioPlayInfo decodeRadioPlayInfo(Map<String, Object?> json, WireContext ctx) {
       type,
       wireString,
     ),
+    nowPlayingItemArtUrl: readOptional(
+      json,
+      'nowPlayingItemArtUrl',
+      type,
+      (v, at) => resolveMediaUrl(ctx.baseUrl, wireString(v, at)),
+    ),
     nowPlayingArtKey: readOptional(json, 'nowPlayingArtKey', type, wireString),
     nowPlayingArtSource: readOptional(
       json,
@@ -7540,6 +7626,7 @@ Map<String, Object?> encodeRadioPlayInfo(RadioPlayInfo value) => {
   'url': value.url,
   'nowPlaying': ?value.nowPlaying,
   'nowPlayingItemPid': ?value.nowPlayingItemPid,
+  'nowPlayingItemArtUrl': ?value.nowPlayingItemArtUrl,
   'nowPlayingArtKey': ?value.nowPlayingArtKey,
   if (value.nowPlayingArtSource case final v?)
     'nowPlayingArtSource': encodeArtSource(v),
@@ -8576,6 +8663,12 @@ SearchHit decodeSearchHit(Map<String, Object?> json, WireContext ctx) {
     kind: readRequired(json, 'kind', type, wireString),
     title: readRequired(json, 'title', type, wireString),
     subtitle: readOptional(json, 'subtitle', type, wireString),
+    artUrl: readOptional(
+      json,
+      'artUrl',
+      type,
+      (v, at) => resolveMediaUrl(ctx.baseUrl, wireString(v, at)),
+    ),
     exact: readOptional(json, 'exact', type, wireBool) ?? false,
   );
 }
@@ -8585,6 +8678,7 @@ Map<String, Object?> encodeSearchHit(SearchHit value) => {
   'kind': value.kind,
   'title': value.title,
   'subtitle': ?value.subtitle,
+  'artUrl': ?value.artUrl,
   'exact': value.exact,
 };
 
@@ -10792,13 +10886,6 @@ WsEventFrame decodeWsEventFrame(Map<String, Object?> json, WireContext ctx) {
   return WsEventFrame(
     type: readRequired(json, 'type', type, wireString),
     topic: readOptional(json, 'topic', type, wireString),
-    pids: readOptional(
-      json,
-      'pids',
-      type,
-      (v, at) => wireList(v, at, wireString),
-    ),
-    unnamed: readOptional(json, 'unnamed', type, wireBool),
     unchanged: readOptional(json, 'unchanged', type, wireBool),
     since: readOptional(json, 'since', type, wireString),
   );
@@ -10807,8 +10894,6 @@ WsEventFrame decodeWsEventFrame(Map<String, Object?> json, WireContext ctx) {
 Map<String, Object?> encodeWsEventFrame(WsEventFrame value) => {
   'type': value.type,
   'topic': ?value.topic,
-  'pids': ?value.pids,
-  'unnamed': ?value.unnamed,
   'unchanged': ?value.unchanged,
   'since': ?value.since,
 };

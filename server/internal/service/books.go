@@ -55,9 +55,11 @@ type BookDetail struct {
 	// ArtSource is where the cover this book answers came from, for the
 	// mark under it. Zero when the book has no artwork.
 	ArtSource ArtSourceDTO
-	Chapters  []ChapterMark
-	Parts     []BookPart
-	Settings  *BookSettings
+	// ArtHash is the version of the book's cover, empty for none.
+	ArtHash  string
+	Chapters []ChapterMark
+	Parts    []BookPart
+	Settings *BookSettings
 }
 
 // BookCredit is one person a book credits in a role: the artist behind
@@ -114,7 +116,12 @@ func (l *Reads) BookDetailFor(ctx context.Context, uc *UserCtx, apiBookPID strin
 	// The marks and the length on the timeline the parts play on, which
 	// is where every position on this surface is.
 	out.Chapters, out.DurationMS = bookMarks(bd)
-	out.ArtSource = l.artSourceForRef(ctx, model.EntityRef{Type: model.ArtTrack, PID: bd.Item.PID})
+	out.ArtSource = l.artSourceForRef(ctx, model.EntityRef{Type: model.ArtTrack, PID: bd.Item.PID}, bd.Item.AlbumPID)
+	art, err := l.itemArtVersions(ctx, []*model.ItemView{bd.Item})
+	if err != nil {
+		return BookDetail{}, err
+	}
+	out.ArtHash = art[bd.Item.PID]
 	if out.Authors == nil {
 		out.Authors = []string{}
 	}
@@ -482,6 +489,10 @@ func (l *Reads) BookSeriesDetailFor(ctx context.Context, uc *UserCtx, apiPID str
 	if err != nil {
 		return BookSeriesDetailDTO{}, err
 	}
+	art, err := l.itemArtVersions(ctx, books)
+	if err != nil {
+		return BookSeriesDetailDTO{}, err
+	}
 	held, heldMS := 0, int64(0)
 	for _, it := range books {
 		// A listing never offers a trashed book, and the series listing
@@ -496,7 +507,7 @@ func (l *Reads) BookSeriesDetailFor(ctx context.Context, uc *UserCtx, apiPID str
 		}
 		out.Books = append(out.Books, BookSeriesEntryDTO{
 			Sequence: it.SeriesSeq,
-			Book:     summary(it),
+			Book:     summary(it, art),
 		})
 	}
 	// Absent exactly where the listing leaves it out.

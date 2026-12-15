@@ -353,7 +353,6 @@ class InvalidationFanOut {
     this.owed,
     this.failed,
     this.firstBuilds,
-    this.prelude,
   }) : assert(
          owed != null || (pagedProviders.isEmpty && pagedFamilies.isEmpty),
          'a paged listing is told its depth through the ledger',
@@ -383,18 +382,12 @@ class InvalidationFanOut {
   /// the pre-deferral behavior.
   final FirstBuildObserver? firstBuilds;
 
-  /// Runs at the head of every full [sweep], for the topic's
-  /// non-invalidation work (the artwork negative cache). Not run on
-  /// [retry]: a retry carries no new information about the world.
-  final void Function()? prelude;
-
   /// What a run left alone mid-first-build, owed an invalidation.
   final _deferred = <ProviderBase<Object?>>{};
 
   /// The full fan-out, each paged listing owed [depth]. A deferred one
   /// keeps the depth it was told for the retry that reaches it.
   bool sweep([CatalogRefresh depth = CatalogRefresh.head]) {
-    prelude?.call();
     _deferred.clear();
     owed?.prune();
     for (final family in families) {

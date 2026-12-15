@@ -180,7 +180,7 @@ func TestAPersonReachedByAnyRoleTakesAStar(t *testing.T) {
 		if _, err := svc.Identity.SetEntityRating(ctx, reader, pid, &rating, nil); err != nil {
 			t.Errorf("%s: rating = %v", c.label, err)
 		}
-		if _, err := svc.Reads.artRef(ctx, reader, pid); err != nil {
+		if _, _, err := svc.Reads.artRef(ctx, reader, pid); err != nil {
 			t.Errorf("%s: artwork = %v", c.label, err)
 		}
 		if list, err := svc.Identity.StarredEntities(ctx, reader); err != nil || !slices.Contains(hitTitles(list.Artists), c.label) {
@@ -196,7 +196,7 @@ func TestAPersonReachedByAnyRoleTakesAStar(t *testing.T) {
 		if _, err := svc.Identity.SetEntityRating(ctx, outsider, pid, &rating, nil); KindOf(err) != KindNotFound {
 			t.Errorf("%s: outsider rating = %v, want not-found", c.label, err)
 		}
-		if _, err := svc.Reads.artRef(ctx, outsider, pid); KindOf(err) != KindNotFound {
+		if _, _, err := svc.Reads.artRef(ctx, outsider, pid); KindOf(err) != KindNotFound {
 			t.Errorf("%s: outsider artwork = %v, want not-found", c.label, err)
 		}
 		if list, err := svc.Identity.StarredEntities(ctx, outsider); err != nil || slices.Contains(hitTitles(list.Artists), c.label) {

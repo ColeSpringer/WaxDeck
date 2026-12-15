@@ -708,8 +708,9 @@ func (l *Library) startAnalyze(ctx context.Context, userID string) (Job, error) 
 	return l.Jobs.Status(ctx, apiPID(PrefixJob, pid))
 }
 
-// summary converts an item view to the list-row DTO.
-func summary(it *model.ItemView) ItemSummary {
+// summary converts an item view to the list-row DTO, its cover version
+// read from the page's art.
+func summary(it *model.ItemView, art artVersions) ItemSummary {
 	title, artist, album := itemNames(it)
 	return ItemSummary{
 		PID:             itemAPIPID(it),
@@ -727,6 +728,7 @@ func summary(it *model.ItemView) ItemSummary {
 		Virtual:         it.Virtual,
 		AdvisoryFlagged: it.AdvisoryFlagged(),
 		ArtistSortKey:   artistSortKey(it),
+		ArtHash:         art[it.PID],
 	}
 }
 

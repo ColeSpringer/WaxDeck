@@ -119,8 +119,8 @@ func TestPlaylistMosaicFromDistinctCovers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !got.HasArt {
-		t.Error("hasArt = false with a cover stored")
+	if got.ArtHash == "" {
+		t.Error("no cover version with a cover stored")
 	}
 }
 
@@ -184,7 +184,7 @@ func TestPlaylistCoverFollowsMembership(t *testing.T) {
 
 // TestPlaylistCustomCoverWinsAndClearsBack is the whole provenance
 // point: the catalog cannot tell an upload from a mosaic (both are a
-// front-role row on the playlist that sets HasArt), so without the
+// front-role row on the playlist that sets ArtHash), so without the
 // recorded origin a membership change would silently overwrite the
 // owner's cover, and clearing it would leave the playlist bare.
 func TestPlaylistCustomCoverWinsAndClearsBack(t *testing.T) {
@@ -323,8 +323,8 @@ func TestPlaylistWithoutCoveredMembers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.HasArt {
-		t.Error("hasArt = true for a playlist whose members carry no art")
+	if got.ArtHash != "" {
+		t.Error("a cover version for a playlist whose members carry no art")
 	}
 	if _, err := svc.Reads.Art(ctx, uc, plPID, "", 0); err == nil {
 		t.Error("the art endpoint answered for a playlist with no cover")
@@ -347,9 +347,9 @@ func TestPlaylistWithoutCoveredMembers(t *testing.T) {
 	}
 }
 
-// TestPlaylistCoverFollowsMemberArtwork is the staleness the member-pid
-// fingerprint cannot see on its own: a member replacing its own cover in
-// place moves no membership, so without the artwork epoch the mosaic
+// TestPlaylistCoverFollowsMemberArtwork is the staleness the member pids
+// cannot see on their own: a member replacing its own cover in place
+// moves no membership, so without the members' cover hashes the mosaic
 // built from the old art would survive until the membership next
 // changed.
 func TestPlaylistCoverFollowsMemberArtwork(t *testing.T) {
@@ -361,8 +361,8 @@ func TestPlaylistCoverFollowsMemberArtwork(t *testing.T) {
 	plPID := playlistWith(t, ctx, svc, uc, "Repainted", pids)
 	before := playlistArt(t, ctx, svc, uc, plPID)
 
-	// Swap one member's cover through the editor, which is what bumps the
-	// epoch. The membership is untouched.
+	// Swap one member's cover through the editor. The membership is
+	// untouched.
 	if _, err := svc.Editor.SetItemArtwork(ctx, uc, pids[0], "", coverPNG(t, 250), false, false); err != nil {
 		t.Fatalf("replacing a member cover: %v", err)
 	}
@@ -393,9 +393,107 @@ func TestPlaylistCoverFollowsMemberArtwork(t *testing.T) {
 	}
 }
 
-// TestPlaylistCustomCoverIgnoresMemberArtwork keeps the epoch from
-// reaching an owner's upload: it is not built from the members, so
-// nothing about them should displace it.
+// TestPlaylistCoverFollowsACoverNoWaxDeckWriteMade is a member whose
+// cover changes in the catalog without the editor: what a scan or the
+// watcher does when files are retagged with new art. The mosaic is
+// rebuilt on the next read all the same.
+func TestPlaylistCoverFollowsACoverNoWaxDeckWriteMade(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc := newCatalogFixture(t)
+	pids := fixtureItemPIDs(t, ctx, svc, uc)[:4]
+	giveCovers(t, ctx, svc, uc, pids,
+		coverPNG(t, 20), coverPNG(t, 90), coverPNG(t, 160), coverPNG(t, 230))
+	plPID := playlistWith(t, ctx, svc, uc, "Retagged", pids)
+	before := playlistArt(t, ctx, svc, uc, plPID)
+
+	it, err := svc.Grants.getVisibleItem(ctx, uc, pids[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.lib.SetItemArt(ctx, it.PID, model.ArtRoleFront, coverPNG(t, 250), waxbin.ArtEditOptions{
+		Lock: model.LockOff, Force: true,
+	}); err != nil {
+		t.Fatalf("replacing a member cover in the catalog: %v", err)
+	}
+	if _, err := svc.Playlists.Items(ctx, uc, plPID, "", 50); err != nil {
+		t.Fatal(err)
+	}
+	if after := playlistArt(t, ctx, svc, uc, plPID); bytes.Equal(before.Bytes, after.Bytes) {
+		t.Error("the mosaic kept a member's old cover after the catalog replaced it")
+	}
+}
+
+// TestPlaylistCoverRebuiltOnReadTellsReaders: a mosaic a members read
+// rebuilds after a member's cover changed goes under a new immutable URL,
+// so the owner and every reader of the shared list get the playlist event
+// a membership write sends, and a read that rebuilds nothing sends none.
+func TestPlaylistCoverRebuiltOnReadTellsReaders(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc := newCatalogFixture(t)
+	pids := fixtureItemPIDs(t, ctx, svc, uc)[:4]
+	giveCovers(t, ctx, svc, uc, pids,
+		coverPNG(t, 20), coverPNG(t, 90), coverPNG(t, 160), coverPNG(t, 230))
+	plPID := playlistWith(t, ctx, svc, uc, "Shared mosaic", pids)
+	shared := "shared"
+	if _, err := svc.Playlists.UpdatePlaylist(ctx, uc, plPID, PlaylistUpdate{Visibility: &shared}); err != nil {
+		t.Fatal(err)
+	}
+	acct, err := svc.Identity.CreateAccount(ctx, AccountCreate{Username: "listener", Password: "correct-horse"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := svc.Grants.UserCtxFor(ctx, acct.User)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, bare, _ := parseAPIPID(plPID)
+	playlistEvents := func(userID string) int {
+		t.Helper()
+		evs, _, err := svc.db.EventsSince(ctx, userID, 0, 1000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, e := range evs {
+			if e.Kind == eventPlaylist && e.ItemPID == string(bare) {
+				n++
+			}
+		}
+		return n
+	}
+
+	it, err := svc.Grants.getVisibleItem(ctx, uc, pids[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.lib.SetItemArt(ctx, it.PID, model.ArtRoleFront, coverPNG(t, 250), waxbin.ArtEditOptions{
+		Lock: model.LockOff, Force: true,
+	}); err != nil {
+		t.Fatalf("replacing a member cover in the catalog: %v", err)
+	}
+	ownerBefore, otherBefore := playlistEvents(uc.ID), playlistEvents(other.ID)
+	if _, err := svc.Playlists.Items(ctx, other, plPID, "", 50); err != nil {
+		t.Fatal(err)
+	}
+	if got := playlistEvents(uc.ID) - ownerBefore; got != 1 {
+		t.Errorf("owner got %d playlist events for the rebuilt mosaic, want 1", got)
+	}
+	if got := playlistEvents(other.ID) - otherBefore; got != 1 {
+		t.Errorf("reader got %d playlist events for the rebuilt mosaic, want 1", got)
+	}
+
+	ownerBefore, otherBefore = playlistEvents(uc.ID), playlistEvents(other.ID)
+	if _, err := svc.Playlists.Items(ctx, uc, plPID, "", 50); err != nil {
+		t.Fatal(err)
+	}
+	if playlistEvents(uc.ID) != ownerBefore || playlistEvents(other.ID) != otherBefore {
+		t.Error("a read that rebuilt nothing sent a playlist event")
+	}
+}
+
+// TestPlaylistCustomCoverIgnoresMemberArtwork keeps a member's cover
+// change from reaching an owner's upload: it is not built from the
+// members, so nothing about them should displace it.
 func TestPlaylistCustomCoverIgnoresMemberArtwork(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc := newCatalogFixture(t)
@@ -456,8 +554,8 @@ func TestSmartPlaylistRuleChangeRefreshesCover(t *testing.T) {
 	if err != nil {
 		t.Fatalf("replacing the rule: %v", err)
 	}
-	if !got.HasArt {
-		t.Error("hasArt = false right after a rule edit that still matches covered tracks")
+	if got.ArtHash == "" {
+		t.Error("no cover version right after a rule edit that still matches covered tracks")
 	}
 	after := playlistArt(t, ctx, svc, uc, pl.PID)
 	if bytes.Equal(before.Bytes, after.Bytes) {

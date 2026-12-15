@@ -134,7 +134,7 @@ func (l *Playback) SubsonicItems(ctx context.Context, uc *UserCtx, apiItemPIDs [
 		}
 		for _, api := range asked[it.PID] {
 			if prefix, _, _ := parseAPIPID(api); prefixFitsKind(prefix, it.Kind) {
-				out[api] = summary(it)
+				out[api] = summary(it, nil)
 			}
 		}
 	}
@@ -298,7 +298,7 @@ func (l *Playback) SubsonicBookmarks(ctx context.Context, uc *UserCtx) ([]Subson
 	out := make([]SubsonicBookmark, 0, len(rows)+len(positioned))
 	for _, br := range rows {
 		b := SubsonicBookmark{
-			Item:       summary(br.item),
+			Item:       summary(br.item, nil),
 			PositionMS: br.row.PositionMS,
 			Comment:    br.row.Comment,
 			CreatedAt:  time.Unix(0, br.row.CreatedAtNS).UTC(),

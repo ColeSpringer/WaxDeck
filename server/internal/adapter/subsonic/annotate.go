@@ -297,6 +297,7 @@ func (h *Handler) annotate(r *http.Request, env *envelope) {
 		return
 	}
 	ctx := r.Context()
+	h.versionCovers(ctx, uc, &s)
 	var items map[string]service.ItemMark
 	if pids := s.itemPIDs(); len(pids) > 0 {
 		var err error

@@ -568,7 +568,6 @@ const scheduledEnrichLimit = 2000
 // carries the outcome the status surface reads.
 func (l *Enrichment) RunScheduledEnrichment(ctx context.Context) error {
 	opts := waxbin.EnrichOptions{WriteTags: l.Settings.enrichWritesTags(ctx), Limit: scheduledEnrichLimit}
-	// Followed: its pictures move the artwork epoch when it ends.
 	if _, err := l.Jobs.startCancelable(l.procCtx, wdb.JobOrigin{}, func(ctx context.Context) (model.PID, error) {
 		return l.lib.StartEnrich(ctx, opts)
 	}); err != nil {
@@ -1144,10 +1143,10 @@ func (l *Enrichment) enrichProvidersWith(want enrich.Capability, target enrich.T
 // coverGuard is the cover want's local preconditions, shared by the
 // propose and commit halves so a slot that locked or filled between a
 // preview and its apply is skipped, never overwritten. Presence is
-// judged through the art resolution chain, so an item already covered
-// by its album's art is left alone; a download's thumbnail is a vacancy
-// any provider's cover may fill. rank is the front's, when the guard got
-// as far as reading it.
+// judged as frontArtRank judges it: an item already covered by its
+// album's art is left alone, and a placeholder of its own or borrowed is
+// a vacancy any provider's cover may fill. rank is the front's, when the
+// guard got as far as reading it.
 func (l *Enrichment) coverGuard(ctx context.Context, it *model.ItemView, locked map[string]bool) (skippedEntry string, rank int) {
 	// The catalog holds item-level art for tracks and books only, so an
 	// episode write is refused whatever the bytes are. Without this the
@@ -1231,9 +1230,9 @@ func (l *Enrichment) commitCover(ctx context.Context, it *model.ItemView, propos
 		Source: model.SourceEnrichment, Provider: proposal.Provider, SourceURL: proposal.SourceURL,
 		Format: proposal.Format, Lock: model.LockUnchanged,
 	}
-	// Over a download's thumbnail the cover goes into the file too, as an
-	// approval's does: the file still carries the thumbnail, and a forced
-	// re-read would put it back over an unlocked front.
+	// Over a placeholder the cover goes into the file too, as an
+	// approval's does: the file still carries the thumbnail every other
+	// player reads.
 	const unwritten = "cover: not written to the file: "
 	var note string
 	if rank == artRankDownload {
@@ -1257,7 +1256,6 @@ func (l *Enrichment) commitCover(ctx context.Context, it *model.ItemView, propos
 			}
 		}
 	}
-	l.Playlists.noteArtworkChanged(ctx)
 	l.forgetApprovalFront(ctx, it.PID)
 	return "cover: " + proposal.Provider, note
 }

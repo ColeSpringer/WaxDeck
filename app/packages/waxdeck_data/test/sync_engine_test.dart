@@ -3612,14 +3612,11 @@ void main() {
       }
 
       /// A server whose catalog stands at [head]: a cursor there is told
-      /// nothing changed, an older one that an artist did.
+      /// nothing changed, an older one that something did.
       _Link serving(String Function() head) => _Link()
         ..answerFor = (since) => since == head()
             ? {'unchanged': true, 'since': head()}
-            : {
-                'pids': ['ar-G'],
-                'since': head(),
-              };
+            : {'since': head()};
 
       test('is the one whose answer was lost when the socket before it went '
           'before its answer came', () async {
@@ -3856,38 +3853,19 @@ void main() {
       });
     });
 
-    test('is a change on a connect the server answers with names', () async {
-      expect(
-        await changesOnConnect({
-          'pids': ['al-A'],
-        }),
-        1,
-      );
-    });
-
-    test('is a change on a connect the server answers with entities changed '
-        'unnamed', () async {
-      expect(await changesOnConnect({'unnamed': true}), 1);
-    });
-
     test('is no change on a connect the server answers with nothing changed '
         'after the cursor', () async {
       expect(await changesOnConnect({'unchanged': true}), 0);
     });
 
-    test('is a change on a connect the server answers with nothing named '
-        'and nothing unnamed, as for a genre', () async {
+    test('is a change on a connect the server answers with a change, as for '
+        'a genre', () async {
       expect(await changesOnConnect(const {}), 1);
     });
 
     test('is a change on a connect the server answers with unchanged that '
         'does not read as true', () async {
       expect(await changesOnConnect({'unchanged': 'true'}), 1);
-    });
-
-    test('is a change on a connect the server answers with names that do '
-        'not read as names', () async {
-      expect(await changesOnConnect({'pids': 'al-A'}), 1);
     });
 
     test(
@@ -3926,139 +3904,6 @@ void main() {
       await engine.reconcile();
       await pumpEventQueue();
       expect(changes, 0);
-    });
-  });
-
-  group('a catalog frame', () {
-    late void Function(String) deliver;
-    late SyncEngine framed;
-
-    /// What the engine said, in order.
-    late List<Object> heard;
-
-    setUp(() async {
-      framed = SyncEngine(
-        db: db,
-        repository: repo,
-        channelFactory: capturingFrames((sink) => deliver = sink),
-      );
-      addTearDown(framed.dispose);
-      await framed.pullCatalog();
-      framed.start();
-      await pumpEventQueue();
-      heard = [];
-      final named = framed.catalogNamed.listen(
-        (names) => heard.add(names.unnamed ? 'unnamed' : names.pids),
-      );
-      final changed = framed.catalogChanged.listen((_) => heard.add('changed'));
-      addTearDown(named.cancel);
-      addTearDown(changed.cancel);
-    });
-
-    void say(Object? pids, {Object? unnamed}) => deliver(
-      jsonEncode({
-        'type': 'invalidate',
-        'topic': 'catalog',
-        'pids': ?pids,
-        'unnamed': ?unnamed,
-      }),
-    );
-
-    test('that left entities unnamed says so before the change', () async {
-      say(null, unnamed: true);
-      await pumpEventQueue();
-      expect(heard, ['unnamed', 'changed']);
-    });
-
-    test('whose marker does not read as one is a plain one', () async {
-      say(null, unnamed: false);
-      say(null, unnamed: 'true');
-      say(null, unnamed: 1);
-      await pumpEventQueue();
-      expect(heard, ['changed', 'changed', 'changed']);
-    });
-
-    test('that carries the marker beside names is unnamed: they are not all '
-        'of them', () async {
-      say(['al-AAA'], unnamed: true);
-      await pumpEventQueue();
-      expect(heard, ['unnamed', 'changed']);
-    });
-
-    test('says nothing of names for another topic', () async {
-      deliver(
-        jsonEncode({'type': 'invalidate', 'topic': 'user', 'unnamed': true}),
-      );
-      await pumpEventQueue();
-      expect(heard, isEmpty);
-    });
-
-    // A replaced or repaired catalog can change any cover.
-    for (final topic in ['catalog', null]) {
-      test('beside it, a resync of ${topic ?? 'every stream'} says entities '
-          'went unnamed before the change its re-mirror ends in', () async {
-        deliver(jsonEncode({'type': 'resync', 'topic': ?topic}));
-        await pumpEventQueue();
-        expect(heard.first, 'unnamed');
-        expect(heard.skip(1), isNotEmpty);
-        expect(heard.skip(1), everyElement('changed'));
-      });
-    }
-
-    test('beside it, a resync of the user stream says nothing of '
-        'names', () async {
-      deliver(jsonEncode({'type': 'resync', 'topic': 'user'}));
-      await pumpEventQueue();
-      expect(heard, isNot(contains('unnamed')));
-    });
-
-    test('that names what moved says the names before the change', () async {
-      say(['al-AAA', 'tr-BBB']);
-      await pumpEventQueue();
-      expect(heard, [
-        ['al-AAA', 'tr-BBB'],
-        'changed',
-      ]);
-    });
-
-    test('that names nothing says only the change', () async {
-      say(null);
-      await pumpEventQueue();
-      expect(heard, ['changed']);
-    });
-
-    test('whose names do not read as names is a plain one', () async {
-      say('al-AAA');
-      say(['al-AAA', 7]);
-      say(<String>[]);
-      say({'al-AAA': true});
-      await pumpEventQueue();
-      expect(heard, ['changed', 'changed', 'changed', 'changed']);
-    });
-
-    test('says its names as it arrives, a pull under way or not', () async {
-      final gate = repo.catalogGate = Completer<void>();
-      say(['al-AAA']);
-      await pumpEventQueue();
-      expect(heard, [
-        ['al-AAA'],
-      ], reason: 'the names do not wait on the pull');
-
-      say(['ar-BBB']);
-      say(null, unnamed: true);
-      say(['al-AAA', 'tr-CCC']);
-      await pumpEventQueue();
-      expect(heard, [
-        ['al-AAA'],
-        ['ar-BBB'],
-        'unnamed',
-        ['al-AAA', 'tr-CCC'],
-      ], reason: 'each frame its own word, none held behind the pull');
-
-      repo.catalogGate = null;
-      gate.complete();
-      await pumpEventQueue();
-      expect(heard.sublist(4), ['changed', 'changed', 'changed', 'changed']);
     });
   });
 

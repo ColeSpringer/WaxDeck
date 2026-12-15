@@ -1323,9 +1323,8 @@ void main() {
     expect(find.textContaining('Nothing to add'), findsOneWidget);
   });
 
-  testWidgets('a membership write drops the cover it just changed', (
-    tester,
-  ) async {
+  testWidgets('a membership write reads the playlist again for the cover '
+      'it changed, and evicts nothing', (tester) async {
     final repo = FakeRepository(items: const [_track, _second]);
     repo.playlistsByPid['pl-COVERED'] = _covered();
     repo.playlistMembers['pl-COVERED'] = [_track.pid, _second.pid];
@@ -1336,16 +1335,17 @@ void main() {
       const PlaylistScreen(pid: 'pl-COVERED'),
       artwork: store,
     );
+    repo.playlistItemPageCalls.clear();
 
     await tester.tap(
       find.bySemanticsIdentifier(SemanticsIds.playlistEntryRemove(0)),
     );
     await tester.pumpAndSettle();
 
-    // The server builds the cover from the first few members and keys it
-    // on their order, so a removal changes it - at the same URL, which
-    // is what every cache keys on.
-    expect(store.evicted, ['/api/v1/items/pl-COVERED/art']);
+    // The server draws the cover again from the new members, under a new
+    // version the playlist read again carries.
+    expect(repo.playlistItemPageCalls, isNotEmpty);
+    expect(store.evicted, isEmpty);
   });
 
   testWidgets('the add-to-playlist sheet appends without opening the list', (
@@ -1383,9 +1383,9 @@ void main() {
     // Through the listing rather than the detail: building that notifier
     // would read the playlist and page its members to add one track.
     expect(repo.playlistItemPageCalls, isEmpty);
-    // And the cover it just changed is dropped, which needs the artUrl
-    // the listing already holds.
-    expect(store.evicted, ['/api/v1/items/${target.pid}/art']);
+    // The cover it changed comes with the listing read again, under a new
+    // version: nothing is evicted.
+    expect(store.evicted, isEmpty);
   });
 
   testWidgets('a smart list shows its rules and no way to reorder', (

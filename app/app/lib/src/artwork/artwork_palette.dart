@@ -42,9 +42,7 @@ final artworkPaletteProvider = FutureProvider.autoDispose
       final cache = ref.watch(paletteCacheProvider);
       if (cache.holds(artUrl)) return cache.recall(artUrl);
 
-      // Heard before the read: a colour read off a pin goes when the
-      // store names that cover anew.
-      final store = ref.watch(artworkStoreProvider)..onRenamed(cache.forget);
+      final store = ref.watch(artworkStoreProvider);
       final bytes = await store.bytesFor(artUrl, artworkPaletteSize);
       WaxPalette? palette;
       if (bytes != null && bytes.isNotEmpty) {
@@ -268,8 +266,7 @@ class ArtworkPaletteCache {
       _entries.putNewest(artUrl, palette, capacity: _capacity);
 
   /// Forgets one cover, for when its bytes are replaced under the same
-  /// URL: the artwork editors evict the image, and the colour read off
-  /// it has to go with it.
+  /// URL: a station's logo after an edit.
   void forget(String artUrl) => _entries.remove(artUrl);
 
   void clear() => _entries.clear();

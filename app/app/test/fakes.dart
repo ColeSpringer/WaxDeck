@@ -370,8 +370,7 @@ class FakeArtworkStore extends ArtworkStore {
   final List<String> requested = <String>[];
 
   /// Every URL something asked this store to forget, for the invalidations
-  /// that happen behind a stable URL: a cover write, a station's logo
-  /// re-pointed.
+  /// that happen behind a stable URL: a station's logo re-pointed.
   final List<String> evicted = <String>[];
 
   @override
@@ -427,17 +426,17 @@ class FakeArtworkStore extends ArtworkStore {
   @override
   Future<void> evict(String artUrl) async => evicted.add(artUrl);
 
-  /// How many times this store was told every cover may have changed.
-  var evictedAll = 0;
+  /// How many times this store was told the catalog moved.
+  var catalogChanges = 0;
 
   @override
-  Future<void> evictAll() async => evictedAll++;
+  void catalogChanged() => catalogChanges++;
 
-  /// How many times this store was told every cover is owed a fresh ask.
-  var owedEvictAll = 0;
+  /// How many times this store was told a compare is owed.
+  var catalogMoves = 0;
 
   @override
-  void oweEvictAll() => owedEvictAll++;
+  void catalogMoving() => catalogMoves++;
 
   var forgotten = 0;
 

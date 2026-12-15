@@ -9,7 +9,6 @@ import '../artwork/artwork_providers.dart';
 import '../l10n/l10n.dart';
 import '../music/music_controllers.dart';
 import '../presenters/media_tiles.dart';
-import '../providers.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import 'item_shelf.dart';
@@ -77,14 +76,12 @@ class PinnedShelf extends ConsumerWidget {
     }
 
     final store = ref.watch(artworkStoreProvider);
-    final repository = ref.watch(repositoryProvider);
     final tiles = <MediaTileData>[
       for (final card in cards)
         pinnedCardTile(
           card,
           l10n: l10n,
           store: store,
-          repository: repository,
           semanticsId: SemanticsIds.shelfCard(_shelf, card.pid),
         ),
     ];

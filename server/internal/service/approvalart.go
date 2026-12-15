@@ -14,6 +14,7 @@ import (
 	"github.com/colespringer/waxbin/query"
 	"github.com/colespringer/waxbin/read"
 	"github.com/colespringer/waxbin/waxerr"
+	waxlabel "github.com/colespringer/waxlabel"
 
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
 	"github.com/colespringer/waxdeck/server/internal/providers"
@@ -44,18 +45,20 @@ const (
 // reviewCoverDoc is the front an approval replaced on one item, its
 // bytes kept under reviewCoverDir. Had is false for an item with no
 // front of its own, which a revert leaves with none. Locked and Approval
-// say the slot was locked and the front an earlier approval's. Applied
-// is the hash of the cover the approval set: a revert leaves a front
-// that changed since alone.
+// say the slot was locked and the front an earlier approval's, and
+// Placeholder that it was a download's stand-in, a mark a catalog repair
+// drops once nothing maps the picture. Applied is the hash of the cover
+// the approval set: a revert leaves a front that changed since alone.
 type reviewCoverDoc struct {
-	Had       bool                   `json:"had,omitempty"`
-	Format    string                 `json:"format,omitempty"`
-	Source    model.ProvenanceSource `json:"source,omitempty"`
-	Provider  string                 `json:"provider,omitempty"`
-	SourceURL string                 `json:"sourceUrl,omitempty"`
-	Locked    bool                   `json:"locked,omitempty"`
-	Approval  bool                   `json:"approval,omitempty"`
-	Applied   string                 `json:"applied"`
+	Had         bool                   `json:"had,omitempty"`
+	Format      string                 `json:"format,omitempty"`
+	Source      model.ProvenanceSource `json:"source,omitempty"`
+	Provider    string                 `json:"provider,omitempty"`
+	SourceURL   string                 `json:"sourceUrl,omitempty"`
+	Locked      bool                   `json:"locked,omitempty"`
+	Approval    bool                   `json:"approval,omitempty"`
+	Placeholder bool                   `json:"placeholder,omitempty"`
+	Applied     string                 `json:"applied"`
 }
 
 // reviewEntityDoc is an album's or release group's id before an
@@ -110,8 +113,7 @@ type entityWrite struct {
 // belong to that an approval records the release and its group on, and
 // keeps in the snapshot what each held for the revert. Only an entity
 // the edited items hold alone takes it: one track's match must never
-// relabel an album other tracks share. Catalog only: the pinned catalog
-// has no way to write either id into the files.
+// relabel an album other tracks share.
 func (l *Ingest) planReleaseIdentity(ctx context.Context, cand *reviewCandidateDoc, order []model.PID, snap *reviewSnapshot) []entityWrite {
 	var writes []entityWrite
 	seen := map[model.PID]bool{}
@@ -152,10 +154,11 @@ func (l *Ingest) planReleaseIdentity(ctx context.Context, cand *reviewCandidateD
 }
 
 // writeReleaseIdentity records the planned release ids, locked, over an
-// earlier approval's. An entity the write misses keeps the snapshot doc
-// it had before. An id another entity already holds is named in the
+// earlier approval's, and writes them into the unit's files. An entity
+// the write misses keeps the snapshot doc it had before. An id another
+// entity already holds, and a file the id missed, are named in the
 // warnings.
-func (l *Ingest) writeReleaseIdentity(ctx context.Context, writes []entityWrite, snap *reviewSnapshot) []string {
+func (l *Ingest) writeReleaseIdentity(ctx context.Context, writes []entityWrite, order []model.PID, snap *reviewSnapshot, reader *UserCtx) []string {
 	var warnings []string
 	said := map[string]bool{}
 	warn := func(w string) {
@@ -164,11 +167,21 @@ func (l *Ingest) writeReleaseIdentity(ctx context.Context, writes []entityWrite,
 			warnings = append(warnings, w)
 		}
 	}
+	writeBack := len(writes) > 0 && l.unitWritable(ctx, order)
 	for _, w := range writes {
 		_, err := l.lib.EditEntity(ctx, w.et, w.pid, map[string]string{"mbid": w.want}, waxbin.EntityEditOptions{
 			Lock: model.LockOn, Force: true, Source: model.SourceEnrichment, Provider: reviewMatchProvider,
+			WriteBack: writeBack,
 		})
 		if err == nil {
+			continue
+		}
+		if wbe, ok := errors.AsType[*waxbin.WriteBackError](err); ok {
+			for _, f := range wbe.Failures {
+				if l.mayReadFailure(ctx, reader, f) {
+					warn(l.writeBackWarning(f))
+				}
+			}
 			continue
 		}
 		snap.unplanEntity(w)
@@ -307,7 +320,7 @@ func (l *Ingest) planApprovalArt(ctx context.Context, entryID string, cand *revi
 		}
 		if prov, ok := l.approvalFront(ctx, ref); ok {
 			if prov.SourceURL != l.releaseCovers.FrontCoverURL(cand.MBID) {
-				wanting = append(wanting, approvalWant{pid: pid, rank: artRankNone, stands: artRank(prov, false, ""), locked: locked, earlier: true})
+				wanting = append(wanting, approvalWant{pid: pid, rank: artRankNone, stands: artRank(prov, false), locked: locked, earlier: true})
 			}
 			continue
 		}
@@ -388,9 +401,9 @@ func (l *Ingest) planApprovalArt(ctx context.Context, entryID string, cand *revi
 	var writes []approvalCoverWrite
 	var warnings []string
 	for _, w := range wanting {
-		name := string(w.pid)
+		name, path := string(w.pid), ""
 		if it := items[w.pid]; it != nil {
-			name = filepath.Base(string(it.Path))
+			name, path = filepath.Base(string(it.Path)), string(it.Path)
 		}
 		var cover *approvalCover
 		late, failed := false, false
@@ -419,7 +432,7 @@ func (l *Ingest) planApprovalArt(ctx context.Context, entryID string, cand *revi
 			}
 			continue
 		}
-		write, ok := l.keepApprovalFront(ctx, entryID, w, name, cover, snap)
+		write, ok := l.keepApprovalFront(ctx, entryID, w, name, path, cover, snap)
 		if !ok {
 			warnings = append(warnings, name+": the cover it had could not be kept for a revert, so it was not replaced")
 			continue
@@ -454,8 +467,8 @@ func (c *core) forgetApprovalFront(ctx context.Context, pid model.PID) {
 // item, for the revert, and records it in the snapshot under the hash of
 // the cover going in. An earlier attempt's doc for the item stands: the
 // front it kept is the one from before. ok is false when the front
-// could not be kept.
-func (l *Ingest) keepApprovalFront(ctx context.Context, entryID string, w approvalWant, name string, c *approvalCover, snap *reviewSnapshot) (approvalCoverWrite, bool) {
+// could not be kept. path is the item's file.
+func (l *Ingest) keepApprovalFront(ctx context.Context, entryID string, w approvalWant, name, path string, c *approvalCover, snap *reviewSnapshot) (approvalCoverWrite, bool) {
 	pid := w.pid
 	write := approvalCoverWrite{w: w, name: name, cover: c}
 	if snap.Covers == nil {
@@ -481,11 +494,30 @@ func (l *Ingest) keepApprovalFront(ctx context.Context, entryID string, w approv
 		l.log.Warn("reading the front an approval replaces", "item", pid, "err", err)
 		return write, false
 	}
-	if err == nil && blob.Level == model.ArtTrack && !blob.Derived {
+	var data []byte
+	var format string
+	var a model.Attribution
+	placeholder := false
+	if err == nil {
+		if blob.Level == model.ArtTrack && !blob.Derived {
+			data, format, a, placeholder = blob.Bytes, blob.Format, blob.Attribution, blob.Placeholder
+		} else {
+			// The walk answers an album's or a sibling's cover above the
+			// item's own placeholder, which the cover replaces all the same.
+			own, pic, ok := l.ownFrontPicture(ctx, ref, path)
+			if !ok {
+				return write, false
+			}
+			if own != nil {
+				data, format, a, placeholder = pic, own.Format, own.Attribution, own.Placeholder
+			}
+		}
+	}
+	if data != nil {
 		kept := l.keptCoverPath(entryID, pid)
 		err := os.MkdirAll(filepath.Dir(kept), 0o755)
 		if err == nil {
-			err = writeFileCrashSafe(kept, blob.Bytes, 0o600)
+			err = writeFileCrashSafe(kept, data, 0o600)
 		}
 		if err != nil {
 			// Without the old front the revert could not put it back.
@@ -493,23 +525,60 @@ func (l *Ingest) keepApprovalFront(ctx context.Context, entryID string, w approv
 			return write, false
 		}
 		write.kept = kept
-		prior.Had, prior.Format, prior.Source, prior.Provider, prior.SourceURL = true, blob.Format, blob.Source, blob.Provider, blob.SourceURL
-		prior.Locked, prior.Approval = w.locked, w.earlier
+		prior.Had, prior.Format, prior.Source, prior.Provider, prior.SourceURL = true, format, a.Source, a.Provider, a.SourceURL
+		prior.Locked, prior.Approval, prior.Placeholder = w.locked, w.earlier, placeholder
 	}
 	snap.Covers[string(pid)] = prior
 	return write, true
 }
 
+// ownFrontPicture reads the picture an item's own front slot holds from
+// the item's file at path, for a slot the walk answers above. The catalog
+// keeps a picture within art.MaxSourceDim as it arrived, so the file's
+// copy hashes to the slot's. own is nil for an empty slot; ok is false
+// when the file holds no picture matching the slot (one stored scaled),
+// which a revert could not put back.
+func (l *Ingest) ownFrontPicture(ctx context.Context, ref model.EntityRef, path string) (own *model.ArtRoleInfo, data []byte, ok bool) {
+	roles, err := l.lib.ArtRoles(ctx, ref)
+	if err != nil {
+		l.log.Warn("reading the front an approval replaces", "item", ref.PID, "err", err)
+		return nil, nil, false
+	}
+	for i := range roles {
+		if roles[i].Role == model.ArtRoleFront && roles[i].SourceHash != "" {
+			own = &roles[i]
+		}
+	}
+	if own == nil {
+		return nil, nil, true
+	}
+	if path == "" {
+		return own, nil, false
+	}
+	doc, err := waxlabel.ParseFile(ctx, path)
+	if err != nil {
+		l.log.Warn("reading the front an approval replaces", "item", ref.PID, "err", err)
+		return own, nil, false
+	}
+	for _, p := range doc.Pictures() {
+		if len(p.Data) > 0 && art.Hash(p.Data) == own.SourceHash {
+			return own, p.Data, true
+		}
+	}
+	l.log.Info("the front an approval replaces is not in its file as stored", "item", ref.PID)
+	return own, nil, false
+}
+
 // writeApprovalArt puts the planned covers in place, written into the
-// files and locked. A cover the write misses leaves the item's snapshot
-// doc as it was before.
+// files and locked: the reviewer chose it, and the lock keeps the
+// catalog's enrichment pass off it. A cover the write misses leaves the
+// item's snapshot doc as it was before.
 func (l *Ingest) writeApprovalArt(ctx context.Context, writes []approvalCoverWrite, order []model.PID, snap *reviewSnapshot, reader *UserCtx) []string {
 	if len(writes) == 0 {
 		return nil
 	}
 	writeBack := l.unitWritable(ctx, order)
 	var warnings []string
-	changed := false
 	for _, cw := range writes {
 		pid, c := cw.w.pid, cw.cover
 		err := l.lib.SetItemArt(ctx, pid, model.ArtRoleFront, c.data, waxbin.ArtEditOptions{
@@ -530,7 +599,6 @@ func (l *Ingest) writeApprovalArt(ctx context.Context, writes []approvalCoverWri
 			warnings = append(warnings, cw.name+": the release's cover could not be stored")
 			continue
 		}
-		changed = true
 		if wbe != nil {
 			for _, f := range wbe.Failures {
 				if l.mayReadFailure(ctx, reader, f) {
@@ -546,9 +614,6 @@ func (l *Ingest) writeApprovalArt(ctx context.Context, writes []approvalCoverWri
 				l.log.Warn("recording an approval's cover", "item", pid, "err", err)
 			}
 		}
-	}
-	if changed {
-		l.Playlists.noteArtworkChanged(ctx)
 	}
 	return warnings
 }
@@ -581,9 +646,12 @@ func (l *Ingest) revertApprovalExtras(ctx context.Context, entryID string, snap 
 		if e.Locked {
 			lock = model.LockOn
 		}
-		if _, err := l.lib.EditEntity(ctx, e.Type, model.PID(e.PID), map[string]string{"mbid": e.MBID}, waxbin.EntityEditOptions{
-			Lock: lock, Force: true, Source: src, Provider: e.Provider,
-		}); err != nil {
+		_, err := l.lib.EditEntity(ctx, e.Type, model.PID(e.PID), map[string]string{"mbid": e.MBID}, waxbin.EntityEditOptions{
+			Lock: lock, Force: true, Source: src, Provider: e.Provider, WriteBack: l.unitWritable(ctx, pids),
+		})
+		if _, ok := errors.AsType[*waxbin.WriteBackError](err); ok {
+			l.log.Info("reverting an approved release: files not written", "entity", e.Type, "pid", e.PID, "err", err)
+		} else if err != nil {
 			l.log.Warn("reverting an approved release", "entity", e.Type, "pid", e.PID, "err", err)
 		}
 	}
@@ -591,7 +659,6 @@ func (l *Ingest) revertApprovalExtras(ctx context.Context, entryID string, snap 
 		return
 	}
 	writeBack := l.unitWritable(ctx, pids)
-	changed := false
 	for p, c := range snap.Covers {
 		pid := model.PID(p)
 		prov, err := l.lib.ArtProvenance(ctx, model.EntityRef{Type: model.ArtTrack, PID: pid}, model.ArtRoleFront)
@@ -621,11 +688,21 @@ func (l *Ingest) revertApprovalExtras(ctx context.Context, entryID string, snap 
 			l.log.Warn("reverting an approval's cover", "item", pid, "err", err)
 			continue
 		}
-		changed = true
+		if c.Had && c.Placeholder {
+			l.remarkPlaceholder(ctx, pid)
+		}
 		l.reRecordApprovalFront(ctx, pid, c)
 	}
-	if changed {
-		l.Playlists.noteArtworkChanged(ctx)
+}
+
+// remarkPlaceholder marks a restored front a placeholder again.
+func (l *Ingest) remarkPlaceholder(ctx context.Context, pid model.PID) {
+	prov, err := l.lib.ArtProvenance(ctx, model.EntityRef{Type: model.ArtTrack, PID: pid}, model.ArtRoleFront)
+	if err == nil {
+		_, err = l.lib.SetArtPlaceholder(ctx, prov.SourceHash, true)
+	}
+	if err != nil {
+		l.log.Warn("marking a reverted approval's thumbnail a placeholder", "item", pid, "err", err)
 	}
 }
 

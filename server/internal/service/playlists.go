@@ -55,10 +55,10 @@ type Playlist struct {
 	IsOwner     bool
 	ItemCount   *int
 	Rule        *SmartRule
-	// HasArt says a cover is stored for this playlist, whether the owner
-	// uploaded one or WaxDeck built it from the members. It is what tells
-	// a grid to fetch the art endpoint instead of drawing a placeholder.
-	HasArt    bool
+	// ArtHash is the version of the cover stored for this playlist,
+	// whether the owner uploaded one or WaxDeck built it from the
+	// members; empty when none is stored.
+	ArtHash   string
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }

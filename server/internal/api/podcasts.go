@@ -386,8 +386,7 @@ func (s *Server) GetBook(ctx context.Context, req GetBookRequestObject) (GetBook
 		Parts:           make([]BookPart, 0, len(bd.Parts)),
 		Abridged:        bd.Abridged,
 	}
-	art := "/api/v1/items/" + bd.PID + "/art"
-	out.ArtUrl = &art
+	out.ArtUrl = artURL(bd.PID, bd.ArtHash)
 	out.ArtSource = artSourceJSON(bd.ArtSource)
 	setOpt(&out.Subtitle, bd.Subtitle)
 	setOpt(&out.Series, bd.Series)
@@ -616,14 +615,13 @@ func (s *Server) GetSkipMap(ctx context.Context, req GetSkipMapRequestObject) (G
 	return GetSkipMap200JSONResponse(out), nil
 }
 
-// waveformCacheControl caches a ready waveform exactly as artwork is
-// cached, and for the same reasons: peaks are deterministic per audio
-// essence, the URL names a pid rather than the bytes (so re-analysis
-// under the same pid must be able to invalidate), and the answer follows
-// the item's visibility (so a shared browser must not serve one account
-// from another's copy). Neither `public` nor `immutable`, for those two
-// reasons in that order.
-const waveformCacheControl = artCacheControl
+// waveformCacheControl is a ready waveform's freshness: peaks are
+// deterministic per audio essence, but the URL names a pid rather than
+// the bytes (so re-analysis under the same pid must be able to
+// invalidate), and the answer follows the item's visibility (so a shared
+// browser must not serve one account from another's copy). Neither
+// `public` nor `immutable`, for those two reasons in that order.
+const waveformCacheControl = dayCacheControl
 
 func (s *Server) GetWaveform(ctx context.Context, req GetWaveformRequestObject) (GetWaveformResponseObject, error) {
 	uc := userCtx(ctx)
@@ -719,8 +717,7 @@ func showJSON(show service.PodcastShow) PodcastShow {
 	setOpt(&out.DescriptionHtml, show.DescriptionHTML)
 	setOpt(&out.FeedUrl, show.FeedURL)
 	setOpt(&out.Link, show.Link)
-	art := "/api/v1/items/" + show.PID + "/art"
-	out.ArtUrl = &art
+	out.ArtUrl = artURL(show.PID, show.ArtHash)
 	if show.EpisodeCount > 0 {
 		n := show.EpisodeCount
 		out.EpisodeCount = &n
@@ -892,8 +889,7 @@ func episodeSummaryJSON(ep service.EpisodeSummary) EpisodeSummary {
 	setOpt(&out.Artist, ep.Artist)
 	setOpt(&out.Album, ep.Album)
 	setOpt(&out.SortKey, ep.SortKey)
-	art := "/api/v1/items/" + ep.PID + "/art"
-	out.ArtUrl = &art
+	out.ArtUrl = artURL(ep.PID, ep.ArtHash)
 	if ep.Season > 0 {
 		n := ep.Season
 		out.Season = &n

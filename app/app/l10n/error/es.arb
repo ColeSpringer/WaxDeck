@@ -52,7 +52,6 @@
   "errorQuotaExceeded": "Eso supera un límite de este servidor.",
   "errorRateLimited": "Demasiados intentos. Espera un momento e inténtalo de nuevo.",
   "errorReadOnly": "El servidor o esta biblioteca está en modo de solo lectura, así que no se puede cambiar nada.",
-  "errorRecordingIdHeld": "El ID de grabación de esta pista sigue bloqueado porque su archivo no contiene ninguno. Desbloqueado, el próximo escaneo del archivo lo borraría.",
   "errorServiceUnreachable": "Un servicio externo necesario no ha respondido. Inténtalo más tarde.",
   "errorSourceAgeRestricted": "Ese vídeo tiene restricción de edad, así que no se puede descargar.",
   "errorSourceBroken": "El enlace con esa fuente necesita mantenimiento. Pregunta a quien administra este servidor.",

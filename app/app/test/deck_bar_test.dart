@@ -749,7 +749,7 @@ void main() {
 
       expect(
         artwork.requested,
-        contains(repo.artUrlFor('tr-A')),
+        contains('${repo.artUrlFor('tr-A')}?v=1'),
         reason: 'the bar must ask for the song the station is playing',
       );
       // And it is drawn as a sleeve, not as a logo: a cover cropped to a

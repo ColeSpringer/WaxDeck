@@ -90,6 +90,14 @@ func (l *Playlists) PreviewPlaylistM3U(ctx context.Context, uc *UserCtx, content
 	if err != nil {
 		return M3uPreview{}, err
 	}
+	views := make([]*model.ItemView, 0, len(lines))
+	for _, ln := range lines {
+		views = append(views, ln.item)
+	}
+	art, err := l.itemArtVersions(ctx, views)
+	if err != nil {
+		return M3uPreview{}, err
+	}
 	out := M3uPreview{Lines: make([]M3uPreviewLine, 0, len(lines))}
 	for _, ln := range lines {
 		row := M3uPreviewLine{Path: ln.path, Outcome: ln.outcome}
@@ -102,7 +110,7 @@ func (l *Playlists) PreviewPlaylistM3U(ctx context.Context, uc *UserCtx, content
 			out.Unmatched++
 		}
 		if ln.item != nil {
-			s := summary(ln.item)
+			s := summary(ln.item, art)
 			row.Item = &s
 		}
 		out.Lines = append(out.Lines, row)

@@ -351,8 +351,9 @@ type playlists struct {
 
 // playlistShape is the protocol's playlist header. Duration and song
 // count are exact on both responses; the list response computes them
-// through a per-caller cache. CoverArt is the playlist's own id, which
-// getCoverArt resolves to the owner's cover or the members' mosaic.
+// through a per-caller cache. CoverArt is the playlist's own id and its
+// cover's version, which getCoverArt resolves to the owner's cover or
+// the members' mosaic.
 type playlistShape struct {
 	ID        string `xml:"id,attr" json:"id"`
 	Name      string `xml:"name,attr" json:"name"`

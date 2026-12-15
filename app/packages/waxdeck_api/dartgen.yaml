@@ -483,11 +483,6 @@ hand:
       playing, index, positionMs, positionAt, rate, volume, repeat, shuffle,
       queueVersion, entries, ended, updatedAt]
   PlaybackSessionEntry: {covers: [pid, title, artist, durationMs]}
-  Playlist:
-    covers: [pid, name, description, kind, visibility, ownerName, isOwner,
-      hasArt, itemCount, rule, createdAt, updatedAt]
-    # Retired: rule edits apply in place under a stable pid now.
-    ignores: [previousPid]
   RuleNode: {covers: [type, nodes, node, field, op, value, values]}
   SessionInfo:
     covers: [authenticated, user, server, sessionId]

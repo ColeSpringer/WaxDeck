@@ -19,7 +19,6 @@ import '../player/entity_star_rating_row.dart';
 import '../player/now_playing_controller.dart';
 import '../player/play_progress.dart';
 import '../presenters/media_tiles.dart';
-import '../providers.dart';
 import '../queue/queue_drag.dart';
 import '../queue/queue_state.dart';
 import '../search/search_chrome.dart';
@@ -365,7 +364,7 @@ class _Header extends ConsumerWidget {
       ),
       artwork: ref
           .watch(artworkStoreProvider)
-          .source(ref.watch(repositoryProvider).artUrlFor(pid)),
+          .source(ref.watch(albumDetailProvider(pid)).value?.artUrl),
       actions: <WaxAction>[
         WaxAction(
           label: context.l10n.musicPlay,

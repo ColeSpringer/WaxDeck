@@ -395,7 +395,8 @@ class PodcastShow {
   /// treat unknown values like `rss`.
   final String sourceType;
 
-  /// Origin-relative URL of the show's artwork endpoint.
+  /// Origin-relative URL of the show's cover, carrying its version in `v`.
+  /// Absent when the show has no cover.
   /// Arrives resolved against the client's base URL.
   final String? artUrl;
 

@@ -3,9 +3,8 @@ import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 
-import '../artwork/artwork_palette.dart';
-import '../artwork/artwork_providers.dart';
 import '../auth/auth_controller.dart';
+import '../home/pinned_controller.dart';
 import '../providers.dart';
 import '../sync/catalog_writes.dart';
 
@@ -114,25 +113,11 @@ class PlaylistsController extends AsyncNotifier<List<Playlist>> {
   Future<void> appendTo(Playlist playlist, List<String> itemPids) async {
     if (itemPids.isEmpty) return;
     await ref.read(repositoryProvider).addPlaylistItems(playlist.pid, itemPids);
-    await evictPlaylistCover(ref, playlist.artUrl);
     // A no-op while nothing is watching it, which is the case here.
     ref.invalidate(playlistDetailProvider(playlist.pid));
     ref.invalidateSelf();
+    ref.invalidate(pinnedCardsProvider);
   }
-}
-
-/// Drops a playlist's cover from every cache holding it.
-///
-/// The server keys the generated cover on a hash of the ordered member
-/// pids, so every membership write regenerates it at the same URL - the
-/// one the caches key on. Pass the URL from before the write. Run even
-/// where the cover may be an upload: the wire does not say which it is,
-/// and being wrong costs one request that answers 304.
-Future<void> evictPlaylistCover(Ref ref, String? artUrl) async {
-  if (artUrl == null) return;
-  await ref.read(artworkStoreProvider).evict(artUrl);
-  // The colour read off those bytes is as stale as the bytes are.
-  ref.read(paletteCacheProvider).forget(artUrl);
 }
 
 final playlistsProvider =
@@ -221,22 +206,24 @@ class PlaylistDetailController extends AsyncNotifier<PlaylistView> {
         .updatePlaylist(pid, rule: rule);
     ref.invalidateSelf();
     ref.invalidate(playlistsProvider);
+    ref.invalidate(pinnedCardsProvider);
     return next;
   }
 
   /// Replaces the full member order; this is the reorder primitive. The
   /// stored `updatedAt` rides along as the lost-update guard.
   ///
-  /// The listing is deliberately not invalidated: a reorder changes
-  /// nothing a card draws. The cover it does change, hence the evict.
+  /// The listing, and a card pinned to Home, are read again for the
+  /// cover a card draws: the server draws a new one from the new order,
+  /// under a new version.
   Future<void> reorder(List<String> itemPids) async {
     final base = state.value?.playlist.updatedAt;
-    final cover = state.value?.playlist.artUrl;
     await ref
         .read(repositoryProvider)
         .replacePlaylistItems(pid, itemPids, baseUpdatedAt: base);
-    await evictPlaylistCover(ref, cover);
     ref.invalidateSelf();
+    ref.invalidate(playlistsProvider);
+    ref.invalidate(pinnedCardsProvider);
   }
 
   /// Drops the member at [position] in the stored order, guarded by
@@ -248,7 +235,6 @@ class PlaylistDetailController extends AsyncNotifier<PlaylistView> {
   /// dismissal throws. A refusal puts the list back from the server.
   Future<void> removeAt(int position, {required String itemPid}) async {
     final current = state.value;
-    final cover = current?.playlist.artUrl;
     if (current != null) {
       state = AsyncData<PlaylistView>(
         PlaylistView(
@@ -270,10 +256,10 @@ class PlaylistDetailController extends AsyncNotifier<PlaylistView> {
       await ref
           .read(repositoryProvider)
           .removePlaylistItemAt(pid, position, itemPid: itemPid);
-      await evictPlaylistCover(ref, cover);
     } finally {
       ref.invalidateSelf();
       ref.invalidate(playlistsProvider);
+      ref.invalidate(pinnedCardsProvider);
     }
   }
 
@@ -282,34 +268,31 @@ class PlaylistDetailController extends AsyncNotifier<PlaylistView> {
   /// device is holding.
   Future<void> append(List<String> itemPids) async {
     if (itemPids.isEmpty) return;
-    final cover = state.value?.playlist.artUrl;
     await ref.read(repositoryProvider).addPlaylistItems(pid, itemPids);
-    await evictPlaylistCover(ref, cover);
     ref.invalidateSelf();
     ref.invalidate(playlistsProvider);
+    ref.invalidate(pinnedCardsProvider);
   }
 
   /// Uploads a cover, which stands in for the one the server generates
   /// from the members until it is reset.
   Future<void> setCover(Uint8List bytes) async {
-    final cover = state.value?.playlist.artUrl;
     final writes = ref.read(catalogWritesProvider);
     await ref
         .read(repositoryProvider)
         .setEntityArtwork('playlist', pid, bytes: bytes);
     // This detail is among the reads the sweep covers, as are the pinned
     // card and the search row that draw the cover; the grid is not.
-    writes.landed(artUrls: {?cover});
+    writes.landed();
     ref.invalidate(playlistsProvider);
   }
 
   /// Drops an uploaded cover, which hands the slot back to the
   /// generated one rather than leaving the playlist bare.
   Future<void> resetCover() async {
-    final cover = state.value?.playlist.artUrl;
     final writes = ref.read(catalogWritesProvider);
     await ref.read(repositoryProvider).clearEntityArtwork('playlist', pid);
-    writes.landed(artUrls: {?cover});
+    writes.landed();
     ref.invalidate(playlistsProvider);
   }
 }

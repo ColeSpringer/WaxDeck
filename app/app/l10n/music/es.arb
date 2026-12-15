@@ -68,6 +68,7 @@
   "musicFieldMediaHint": "CD, 2xVinyl, Digital Media",
   "musicFieldReleaseGroupMbid": "ID de grupo de lanzamiento de MusicBrainz",
   "musicFieldReleaseGroupType": "Tipo",
+  "musicFieldReleaseGroupWriteBackHelp": "Escribe también el ID en todos los archivos de sus lanzamientos",
   "musicFieldSort": "Nombre de ordenación",
   "musicGenreReady": "Listo para abrir: {genre}",
   "musicHubAddToLibrary": "Añadir a la biblioteca",

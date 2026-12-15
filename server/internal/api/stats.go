@@ -137,7 +137,7 @@ func topEntriesJSON(entries []service.TopEntry) []TopEntry {
 			if strings.HasPrefix(e.ArtPID, service.PrefixRadioStation+"-") {
 				te.ArtUrl = new("/api/v1/radio/stations/" + url.PathEscape(e.ArtPID) + "/logo")
 			} else {
-				te.ArtUrl = new("/api/v1/items/" + url.PathEscape(e.ArtPID) + "/art")
+				te.ArtUrl = artURL(e.ArtPID, e.ArtHash)
 			}
 		}
 		out = append(out, te)

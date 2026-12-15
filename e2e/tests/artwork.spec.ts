@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
 import { test, expect } from './fixtures';
+import { Api } from './driver/api';
 import { clickThrough } from './driver/gestures';
 
 // Setting a cover by hand, in the one format that separates the two
@@ -142,77 +143,64 @@ test('the full-screen artwork turns to the back cover', async ({ app }) => {
 // Slow Signal is Long Division's artist and nobody else's, and no spec
 // reads that artist's picture; the scan gives it none, so clearing it
 // puts it back. The track is the one the test above sets the covers of,
-// in parallel: its writes name the track and its album, never the
-// artist, and it counts the track's own slots, which an artist's
+// in parallel: its writes count the track's own slots, which an artist's
 // picture is not one of. The write is the test's API hand, which is
-// another device as far as the page can tell, and this account sees the
-// whole catalog, so the server names the artist to it. What the page
-// then owes is a request: the artist's art URL, asked for again under a
-// tag.
-//
-// Twice, because the client gets there by two paths that end in that
-// same request. Named in a quiet catalog, the cover is dropped as its
-// name is heard. Named inside a stretch of changes too busy to follow
-// by name, as a scan or the rest of the suite can make one, it is asked
-// for with every other cover once the stretch ends. In order, on one
-// worker: each sets the same artist's picture, as the test after them
-// does.
+// another device as far as the page can tell. The server wakes the
+// page's catalog, the index reads its rows again, and the artist's row
+// carries its cover's new version: what the page then owes is a request
+// for the artist's art URL under that version. In order, on one worker:
+// each sets the same artist's picture.
 const ARTIST = 'Slow Signal';
 
-test.describe.serial('a cover set on another device is asked for again, under a new name, by an open artists index', () => {
-  for (const busy of [false, true]) {
-    test(busy ? 'inside a stretch too busy to follow by name, when it ends' : 'as its artist is named', async ({
-      app,
-      api,
-    }) => {
-      const track = await app.seed.item('Long Division');
-      const { artistPid } = await app.api.get('/items/{pid}', { path: { pid: track.pid } });
-      expect(artistPid, 'Long Division should be credited to an artist').toMatch(/^ar-/);
-      const artist = { entityType: 'artist', entityPid: artistPid! } as const;
-      const socket = await app.artwork.liveSocket();
-      try {
-        await app.nav.enter('artists');
-        await app.artwork.intoView(app.music.indexRow(ARTIST));
-        await socket.subscribed();
+test.describe.serial('a cover set on another device reaches the artists index under its new version', () => {
+  /// The version the artist's cover has now, as the server names it.
+  const versionOf = async (api: Api, artistPid: string) => {
+    const roles = await api.get('/items/{pid}/art-roles', { path: { pid: artistPid } });
+    const v = roles.artUrl === undefined ? null : new URL(roles.artUrl, 'http://x').searchParams.get('v');
+    expect(v, 'the artist should have a versioned cover').toBeTruthy();
+    return v!;
+  };
 
-        const asked = app.artwork.askedAfresh(artistPid!);
-        // With no pause before the write, so its name is heard in the
-        // window that ran over.
-        const said = busy ? socket.busy() : null;
-        const put = await api.raw.replace(
-          '/entities/{entityType}/{entityPid}/artwork',
-          readFileSync(coverSrc),
-          { path: artist, query: { role: 'front' } },
-        );
-        expect(put.status()).toBe(200);
-        const at = await asked;
-        if (said !== null) app.artwork.askedAtStretchEnd(said, at);
-      } finally {
-        // Unpinned, then cleared: the artist as the scan left it. Raw, so a
-        // failure above stays the one the run reports.
-        await app.api.raw.put('/entities/{entityType}/{entityPid}/artwork/lock', {
-          path: artist,
-          data: { locked: false },
-        });
-        await app.api.raw.delete('/entities/{entityType}/{entityPid}/artwork', {
-          path: artist,
-          query: { role: 'front' },
-        });
-      }
-    });
-  }
+  test('on the open page', async ({ app, api }) => {
+    const track = await app.seed.item('Long Division');
+    const { artistPid } = await app.api.get('/items/{pid}', { path: { pid: track.pid } });
+    expect(artistPid, 'Long Division should be credited to an artist').toMatch(/^ar-/);
+    const artist = { entityType: 'artist', entityPid: artistPid! } as const;
+    const socket = await app.artwork.liveSocket();
+    try {
+      const covers = app.artwork.coversAsked(artistPid!);
+      await app.nav.enter('artists');
+      await app.artwork.intoView(app.music.indexRow(ARTIST));
+      await socket.subscribed();
+
+      const put = await api.raw.replace(
+        '/entities/{entityType}/{entityPid}/artwork',
+        readFileSync(coverSrc),
+        { path: artist, query: { role: 'front' } },
+      );
+      expect(put.status()).toBe(200);
+      await covers.under(await versionOf(app.api, artistPid!));
+    } finally {
+      // Unpinned, then cleared: the artist as the scan left it. Raw, so a
+      // failure above stays the one the run reports.
+      await app.api.raw.put('/entities/{entityType}/{entityPid}/artwork/lock', {
+        path: artist,
+        data: { locked: false },
+      });
+      await app.api.raw.delete('/entities/{entityType}/{entityPid}/artwork', {
+        path: artist,
+        query: { role: 'front' },
+      });
+    }
+  });
 
   // A cover replaced while no page was open, reaching the next one.
   //
-  // A page that heard a catalog change keeps where it heard it up to, and
-  // presents it when a page of the same browser next subscribes; the
-  // server answers with the names of what changed after it. So the first
-  // page draws a cover set while it is open (which is what it hears), and
-  // closes; the cover is replaced; a new page in the same browser opens
-  // the index and asks for the cover under a tag newer than the first
-  // page's, and is given the new picture. Without the position presented
-  // nothing names the artist, and the browser goes on drawing the copy it
-  // keeps for the day. In the group, for the artist it shares.
+  // The first page draws a cover set while it is open, under that
+  // cover's version, which the browser keeps for good, and closes; the
+  // cover is replaced; a new page in the same browser reads the index,
+  // whose row names the new version, and asks for it. Under the old URL
+  // the browser would draw the copy it kept.
   test('and by the next one the browser opens, when no page was open as it changed', async ({
     app,
     api,
@@ -228,29 +216,24 @@ test.describe.serial('a cover set on another device is asked for again, under a 
         query: { role: 'front' },
       });
       expect(put.status()).toBe(200);
+      return versionOf(app.api, artistPid!);
     };
     try {
       const socket = await app.artwork.liveSocket();
+      const covers = app.artwork.coversAsked(artistPid!);
       await app.nav.enter('artists');
       await app.artwork.intoView(app.music.indexRow(ARTIST));
       await socket.subscribed();
-      const drawn = app.artwork.coverAskedAfter(artistPid!, 0);
-      await setCover(solidPng([200, 40, 40]));
-      const first = await drawn;
+      const first = await covers.under(await setCover(solidPng([200, 40, 40])));
       await app.artwork.leave();
 
-      await setCover(readFileSync(coverSrc));
+      const replaced = await setCover(readFileSync(coverSrc));
       const back = await tab();
-      const told = await back.artwork.liveSocket();
-      const asked = back.artwork.coverAskedAfter(artistPid!, first.tag);
+      const asked = back.artwork.coversAsked(artistPid!);
       await back.nav.enter('artists');
-      // Named in answer to its subscribe: nothing changed after it opened,
-      // so no live frame can name the artist, and a tag raised for any
-      // other reason does not pass this.
-      await told.named(artistPid!);
       await back.artwork.intoView(back.music.indexRow(ARTIST));
-      const again = await asked;
-      expect(again.body.equals(first.body), 'the returning page was given the picture it had').toBe(false);
+      const again = await asked.under(replaced);
+      expect(again.equals(first), 'the returning page was given the picture it had').toBe(false);
     } finally {
       await app.api.raw.put('/entities/{entityType}/{entityPid}/artwork/lock', {
         path: artist,

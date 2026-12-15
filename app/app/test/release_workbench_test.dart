@@ -1473,9 +1473,18 @@ void main() {
     expect(find.text('Art from the file'), findsNothing);
   });
 
-  testWidgets('a cover set in the workbench is evicted, and read again by '
-      'the albums index under it', (tester) async {
-    final repo = coverFrom('tag')..entityArtworkGate = null;
+  testWidgets('a cover set in the workbench reaches the albums index under '
+      'it under its new version', (tester) async {
+    final repo = coverFrom('tag');
+    final art = repo.artUrlFor(_album);
+    FacetBucket covered(String version) => FacetBucket(
+      key: _album.substring(3),
+      label: 'Long Exposure',
+      count: 2,
+      entityPid: _album,
+      artUrl: '$art?v=$version',
+    );
+    repo.facets['album'] = [covered('1')];
     final albums = WaxRoute.musicIndex(MusicDimension.albums);
     final router = await _openInApp(
       tester,
@@ -1488,6 +1497,7 @@ void main() {
       listen: false,
     );
     final store = container.read(artworkStoreProvider) as FakeArtworkStore;
+    expect(store.requested, contains('$art?v=1'));
     int indexReads() =>
         repo.facetReads.where((read) => read.dimension == 'album').length;
     final before = indexReads();
@@ -1495,16 +1505,22 @@ void main() {
     await tester.ensureVisible(set);
     await tester.pumpAndSettle();
     await tester.tap(set);
+    await tester.pump();
+    // The server mints the new cover's version into what it lists.
+    repo.facets['album'] = [covered('2')];
+    repo.entityArtworkGate!.complete();
     await tester.pumpAndSettle();
 
     expect(repo.entityArtworkCalls.single.entityPid, _album);
-    expect(store.evicted, [repo.artUrlFor(_album)]);
     expect(indexReads(), before, reason: 'a covered index reads nothing');
 
+    store.requested.clear();
     tester.element(find.byType(ReleaseWorkbench)).back();
     await tester.pumpAndSettle();
     expect(_top(router), albums);
     expect(indexReads(), before + 1);
+    // The old picture stands until the read answers.
+    expect(store.requested.last, '$art?v=2');
   });
 
   testWidgets('a cover cleared once the workbench was left has the album page '

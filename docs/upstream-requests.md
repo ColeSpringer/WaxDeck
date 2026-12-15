@@ -85,113 +85,6 @@ note.
   so, far past any real one. Shipped workaround: WaxDeck cuts show and
   episode titles to their first 1,000 characters where it maps them, in
   its REST and Subsonic answers, its notifications and its OPML export.
-- **Art has no version a URL can carry.** Item views, entity cards and
-  facet buckets carry nothing that changes when an entity's picture
-  does, so WaxDeck's art URLs name the entity alone and their responses
-  are fresh for a day and may be served stale for a week more: a cover
-  replaced by enrichment, a scan or another device keeps drawing the
-  old bytes on every client that already had it. Working a version out
-  in WaxDeck is a provenance chain walk per row on every listing read,
-  which `docs/deferred-work.md` measured and ruled out for the has-art
-  signal. Wanted: the resolved front-art source hash (or an art-change
-  sequence) on item views, entity cards and facet buckets, so every art
-  URL can carry it and the response can be immutable. Shipped
-  workaround: the catalog invalidation frame names the entities whose
-  rows changed, the album beside each changed track, the tracks beside
-  each changed album and the episodes beside a show whose cover was set
-  in the editor, or says that entities changed which it does not name,
-  and a client drops its cached covers to match: every picture of a
-  named entity as it is named while a five-second window names at most
-  64 entities and leaves none unnamed, and every cover at once, a
-  window after a busier stretch (a scan) slows, not as each changes. A
-  client that was away presents the position it last heard and is told
-  what changed after it. A cover derived from a row the log did not
-  name (a member deleted or moved away, a release group's, an artist's
-  or a genre's picture drawn by what has none of its own, a cover that
-  came with a show's feed) keeps the old picture until the cache
-  expires.
-- **An entity rename's report does not name the releases it folded.**
-  `EntityRenameReport` (and `EntityEditReport` for an `mbid` clear)
-  names the survivor of the entity renamed and the albums that moved
-  between release groups, not the other albums and release groups the
-  write dissolved into others: an artist merged into another folds its
-  release group of a title the survivor has, and its album too where
-  both editions sit in one folder. `RenameEntity` already reads the
-  members' albums before and after inside its transaction
-  (`albumGroupsTx`). Wanted: the folded pairs, each dissolved album or
-  release group with the one it went into, on both reports. Shipped
-  workaround: WaxDeck reads the members' releases before and after the
-  write (one query each side, at most 5000 members) and answers the
-  pairs as `folded`; the two reads are not the write's transaction.
-- **A same-hash re-read rewrites a cover's attribution to `tag`.** When
-  a rescan re-reads a file whose embedded picture has the hash of the
-  standing front, `refreshArtProvenanceTx` (reached from the same-hash
-  branch of `attachEntityArtTxChanged`, `store/sqlite/art.go`) stamps
-  the row `tag`, so an unlocked `enrichment` or `user` cover that was
-  written back into the file reads as the file's own after any forced
-  rescan or external edit. Wanted: a scan's same-hash refresh leaves an
-  attribution other than `tag` or `sidecar` alone. Shipped workaround:
-  the cover a review approval writes is locked, and a download's
-  thumbnail is known by the hash of the picture it landed with, which
-  WaxDeck records, so a person's cover read back as `tag` is still the
-  file's own rather than the download's. It still reads "from the
-  file" rather than as theirs.
-- **The album and group front fills cannot be told a front is a
-  placeholder.** `albumArtHalves` (`store/sqlite/enrich.go`) and
-  `albumFrontOpenTx`/`fillAlbumArtTx` (`store/sqlite/art.go`) count a
-  member track's embedded front as resolving the album's, so a
-  download's video thumbnail keeps the album and release-group fronts
-  from being filled, and the track's row answers ahead of any album
-  cover anyway. Wanted: a placeholder mark on an attachment that those
-  fills may replace and the resolve chain ranks below an album's own.
-  Shipped workaround: WaxDeck's cover want treats a download's
-  thumbnail as vacant and writes the provider's cover on the track, and
-  a review approval replaces it with the release's. The catalog's own
-  enrichment pass cannot replace a thumbnail until this mark lands: it
-  writes no track art, and its album fills count the thumbnail as the
-  album's front.
-- **A derived cover's provenance does not name the member that
-  answered.** `ArtProvenance` and `ArtBlob` for an album with no front
-  of its own carry `Derived` and the member track's attribution, not
-  which track (`artInChain` takes the first member row by `rowid`), so a
-  consumer that wants the member has to infer it. Wanted: the answering
-  member's pid on both. Shipped workaround: the derived provenance
-  carries the picture's `SourceHash`, and WaxDeck records the hash each
-  download arrived with, so a derived album front whose hash is one of
-  its members' arrival hashes is labelled as that acquisition source's;
-  a read that needs the member itself still cannot name it.
-- **A set album or release-group mbid cannot reach the files.**
-  `EditEntity` with `WriteBack` fans no set entity mbid ("stay DB-only",
-  `entityedit.go`), `SetItemTag` refuses `MUSICBRAINZ_ALBUMID` and
-  `MUSICBRAINZ_RELEASEGROUPID` as reserved, and no item field carries
-  them. A review approval records the release and its group on the
-  album, and a re-read of a member whose file then carries both ids
-  keeps the album's pid, so writing them is safe; there is no call to
-  do it. Wanted: a set album or release-group mbid fanned into the
-  member files with write-back, as a clear's strip already is. Shipped
-  workaround: the approval's ids stay in the catalog, so another player
-  reading the files sees none.
-- **A recording id written into a track's file re-mints the item.**
-  `scan.go` keys a track `identity.TrackKey(tags.MBID, essence)`, so a
-  file whose MUSICBRAINZ_TRACKID is new or changed resolves no item on
-  its next read (a forced rescan, an external edit, the watcher): the
-  scan mints a fresh pid and folds the old item into it, and every
-  client and WaxDeck table holding the old pid loses it. An `mbid` edit
-  with `WriteBack` does exactly that, as does a hand-written id.
-  `RekeyBook` and `reanchorBookIdentity` re-anchor a book after its
-  identity fields are written; nothing does it for a track. Wanted: a
-  track's `mbid` edit that lands in the file re-keys the item to
-  `mbid:<id>` (the book re-anchor's twin), or a scan that adopts the
-  item already holding that recording id in `mbid` for the file it
-  backs. Shipped workaround: every WaxDeck writer (review approval and
-  revert, the metadata editor's single and bulk edits) keeps a track's
-  recording id in the catalog alone, locked so a read of the silent
-  file cannot clear it, and the write-drift rule and fix
-  never count or write a track's owed `mbid`, so another player reading
-  the files sees none. WaxBin also offers no way to clear an owed tag a
-  caller must not write: each such edit leaves an info-level
-  `tag_write_owed` row for `mbid` on the file, which the diagnostics
-  dashboard lists for good.
 - **A part landing at a book's end unfinishes its listeners silently.**
   `unfinishForArrivalTx` (store/sqlite/fold.go) clears `finished` with
   no `play_state` row, unlike every place the catalog moves itself
@@ -316,6 +209,33 @@ note.
   the part there when their lengths match (`EncodingLengthsMatch`).
   Shipped workaround: WaxDeck refuses such a batch, naming the parts
   that hold the places, so the person removes the old parts first.
+- **A catalog-only release id clear can never reach the files.**
+  `EditEntity` clearing an album's or a release group's `mbid` without
+  `WriteBack` leaves `album.mbid` (or `release_group.mbid`) owed on
+  every member file, and nothing strips it later: a later clear strips
+  only the ids it takes back itself (`entityMBIDStripEdits`,
+  `ClearedIDs`), and the entity holds none by then. Real use: the
+  album form clears a wrong release id with its write-back switch off,
+  its default. Wanted: an owed id clear that a later write-back (or a
+  dedicated call) strips from the member files still naming the
+  cleared id. Shipped workaround: WaxDeck leaves an owed clear out of
+  the write-drift rule, so the files keep the old id until a person
+  sets it and clears it again with write-back on.
+- **An unchanged id still resets an entity's fetched art.** Every
+  `EditEntity` naming `mbid` clears the album's or release group's
+  unlocked enrichment art and deletes its art backfill marker, even
+  when the id equals the stored one, so re-asserting an owed album or
+  release-group id to write it into the files wipes fetched covers;
+  setting a cover back through `SetEntityArt` is no answer, since an
+  album front set over an empty slot is owed to every member file.
+  Real use: a track joining an album whose id a person set owes
+  `album.mbid`, and so does an approval made while the library was
+  read-only; Health's tags fix writes the id once the files take it.
+  Wanted: an edit whose id equals the stored one is no id change (no
+  art clear, no marker delete), or a write-back-only call for an owed
+  entity id. Shipped workaround: WaxDeck's drift fix pins the entity's
+  unlocked fetched art across the re-assert and releases it after, so
+  the pictures and their labels stand.
 
 ## WaxTap
 

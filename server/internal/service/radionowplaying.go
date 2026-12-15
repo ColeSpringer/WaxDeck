@@ -4,8 +4,6 @@ import (
 	"context"
 	"strings"
 
-	"github.com/colespringer/waxbin/model"
-
 	"github.com/colespringer/waxdeck/server/internal/providers"
 )
 
@@ -38,21 +36,28 @@ const maxNowPlayingMemo = 256
 // here" is the common answer and the one most worth not recomputing.
 type nowPlayingMemo struct {
 	title string
-	pid   string
+	match NowPlayingMatch
+}
+
+// NowPlayingMatch is the library track a station's title resolved to and
+// its cover's version; zero for no match.
+type NowPlayingMatch struct {
+	PID     string
+	ArtHash string
 }
 
 func nowPlayingMemoKey(userID, apiStationPID string) string {
 	return userID + "\x00" + apiStationPID
 }
 
-func (l *Radio) cachedNowPlayingItem(userID, apiStationPID, title string) (string, bool) {
+func (l *Radio) cachedNowPlayingItem(userID, apiStationPID, title string) (NowPlayingMatch, bool) {
 	l.nowPlayingMemoMu.Lock()
 	defer l.nowPlayingMemoMu.Unlock()
 	entry, ok := l.nowPlayingMemos[nowPlayingMemoKey(userID, apiStationPID)]
 	if !ok || entry.title != title {
-		return "", false
+		return NowPlayingMatch{}, false
 	}
-	return entry.pid, true
+	return entry.match, true
 }
 
 // forgetNowPlayingMemos drops every memo, whose pids name a catalog that
@@ -63,7 +68,7 @@ func (l *Radio) forgetNowPlayingMemos() {
 	l.nowPlayingMemos = nil
 }
 
-func (l *Radio) memoNowPlayingItem(userID, apiStationPID, title, pid string) {
+func (l *Radio) memoNowPlayingItem(userID, apiStationPID, title string, match NowPlayingMatch) {
 	l.nowPlayingMemoMu.Lock()
 	defer l.nowPlayingMemoMu.Unlock()
 	if l.nowPlayingMemos == nil {
@@ -79,7 +84,7 @@ func (l *Radio) memoNowPlayingItem(userID, apiStationPID, title, pid string) {
 		len(l.nowPlayingMemos) >= maxNowPlayingMemo {
 		l.nowPlayingMemos = map[string]nowPlayingMemo{}
 	}
-	l.nowPlayingMemos[key] = nowPlayingMemo{title: title, pid: pid}
+	l.nowPlayingMemos[key] = nowPlayingMemo{title: title, match: match}
 }
 
 // radioTitleNoise is what stations put around a track line: their own
@@ -102,7 +107,7 @@ var radioTitleNoise = []string{
 }
 
 // NowPlayingItem resolves a station's announced title to a library
-// track pid, empty when there is no confident match.
+// track with a cover, zero when there is no confident match.
 //
 // The title is passed in rather than read here, and that is what keeps
 // the answer consistent: the relay goroutine rewrites a station's title
@@ -113,75 +118,52 @@ var radioTitleNoise = []string{
 // Best effort by construction and by contract: the spec says the field
 // is absent more often than not and that a client falls back to the
 // station's artwork. Nothing downstream treats it as authoritative.
-func (l *Radio) NowPlayingItem(ctx context.Context, uc *UserCtx, apiStationPID, stationName, raw string) string {
+func (l *Radio) NowPlayingItem(ctx context.Context, uc *UserCtx, apiStationPID, stationName, raw string) NowPlayingMatch {
 	if raw == "" {
-		return ""
+		return NowPlayingMatch{}
 	}
 	// Answered from the memo when this caller has already resolved this
 	// exact title. Clients poll play-info every 15 seconds for the whole
 	// time a station is on and a station announces every few minutes, so
 	// without this the overwhelming majority of polls re-run an FTS
 	// search that can only produce the answer already in hand.
-	if pid, ok := l.cachedNowPlayingItem(uc.ID, apiStationPID, raw); ok {
-		return pid
+	if match, ok := l.cachedNowPlayingItem(uc.ID, apiStationPID, raw); ok {
+		return match
 	}
-	pid, err := l.resolveNowPlayingItem(ctx, uc, stationName, raw)
+	match, err := l.resolveNowPlayingItem(ctx, uc, stationName, raw)
 	if err != nil {
 		// Not an answer: the next poll asks again.
-		return ""
+		return NowPlayingMatch{}
 	}
-	l.memoNowPlayingItem(uc.ID, apiStationPID, raw, pid)
-	return pid
+	l.memoNowPlayingItem(uc.ID, apiStationPID, raw, match)
+	return match
 }
 
 // resolveNowPlayingItem answers only a match with a cover, since the
 // face draws the pid's own. The memo keeps that answer per title, so
-// art added later shows from the station's next announcement.
-func (l *Radio) resolveNowPlayingItem(ctx context.Context, uc *UserCtx, stationName, raw string) (string, error) {
+// art added or replaced later shows from the station's next announcement.
+func (l *Radio) resolveNowPlayingItem(ctx context.Context, uc *UserCtx, stationName, raw string) (NowPlayingMatch, error) {
 	artist, title, ok := parseRadioTitle(raw, stationName)
 	if !ok {
-		return "", nil
+		return NowPlayingMatch{}, nil
 	}
-	pid, err := l.matchLibraryTrack(ctx, uc, artist, title)
-	if err != nil || pid == "" {
-		return "", err
+	hit, err := l.matchLibraryTrack(ctx, uc, artist, title)
+	if err != nil || hit.ArtHash == "" {
+		return NowPlayingMatch{}, err
 	}
-	has, err := l.hasFrontArt(ctx, pid)
-	if err != nil || !has {
-		return "", err
-	}
-	return pid, nil
-}
-
-// hasFrontArt walks the chain a front-cover read walks, off the row
-// alone, for a search hit the search already checked for visibility. An
-// error is a failed read, not the absence of a cover.
-func (l *Radio) hasFrontArt(ctx context.Context, apiPID string) (bool, error) {
-	_, pid, ok := parseAPIPID(apiPID)
-	if !ok {
-		return false, nil
-	}
-	_, err := l.lib.ArtProvenance(ctx, model.EntityRef{Type: model.ArtTrack, PID: pid}, model.ArtRoleFront)
-	switch {
-	case err == nil:
-		return true, nil
-	case KindOf(err) == KindNotFound:
-		return false, nil
-	default:
-		return false, err
-	}
+	return NowPlayingMatch{PID: hit.PID, ArtHash: hit.ArtHash}, nil
 }
 
 // matchLibraryTrack looks an announced artist and title up in this
-// caller's library, answering a track pid or nothing, and an error when
-// the search itself failed.
+// caller's library, answering a track's hit or the zero hit, and an
+// error when the search itself failed.
 //
 // Split out from the resolution above because the saved-songs list runs
 // exactly this search against rows that were parsed once, months ago:
 // what marks a saved song "in your library now" has to be the same
 // judgement that drew its cover on the face, or the two surfaces would
 // disagree about whether the same announcement matches.
-func (l *Radio) matchLibraryTrack(ctx context.Context, uc *UserCtx, rawArtist, rawTitle string) (string, error) {
+func (l *Radio) matchLibraryTrack(ctx context.Context, uc *UserCtx, rawArtist, rawTitle string) (SearchHit, error) {
 	artist, title := normalizeRadioField(rawArtist), normalizeRadioField(rawTitle)
 	// Both halves have to survive normalization. A title alone matches
 	// every cover version there is, and the artist is what makes the
@@ -191,14 +173,14 @@ func (l *Radio) matchLibraryTrack(ctx context.Context, uc *UserCtx, rawArtist, r
 	// through as a title-only match is the case the artist check below
 	// exists to refuse.
 	if title == "" || artist == "" {
-		return "", nil
+		return SearchHit{}, nil
 	}
 	// Both halves, because a title alone matches every cover version and
 	// the artist is what makes the answer this recording. A small limit:
 	// the top hits are the only ones a confident match could be in.
 	hits, err := l.Reads.searchTracks(ctx, uc, artist+" "+title, 5)
 	if err != nil {
-		return "", err
+		return SearchHit{}, err
 	}
 	for _, hit := range hits {
 		// The title has to actually be the title. FTS ranks by relevance
@@ -222,9 +204,9 @@ func (l *Radio) matchLibraryTrack(ctx context.Context, uc *UserCtx, rawArtist, r
 			tokensOf(normalizeRadioField(hit.Subtitle)), tokensOf(artist)) {
 			continue
 		}
-		return hit.PID, nil
+		return hit, nil
 	}
-	return "", nil
+	return SearchHit{}, nil
 }
 
 // radioFieldsMatch compares two normalized fields, allowing one to carry

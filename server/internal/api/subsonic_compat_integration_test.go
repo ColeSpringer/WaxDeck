@@ -56,6 +56,11 @@ func TestSubsonicMissingCoverIs404(t *testing.T) {
 	song := subsonicSongID(t, h, secret, "Alpha")
 	_, albums := albumListNames(t, h, secret, "&type=alphabeticalByName")
 	album, _ := albums["Fixture Album"]["id"].(string)
+	// Nothing lists a cover it would answer 404 for, so a client draws its
+	// placeholder without asking.
+	if ca, ok := albums["Fixture Album"]["coverArt"]; ok {
+		t.Errorf("a coverless album lists coverArt %v, want none", ca)
+	}
 
 	for _, id := range []string{song, album, "al-01JZX5N8QW3F4V9T2B7KD3M9R6", "nonsense"} {
 		status, ct, body := rawSubsonic(t, h, "/rest/getCoverArt?apiKey="+secret+"&f=json&id="+url.QueryEscape(id))

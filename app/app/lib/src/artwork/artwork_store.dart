@@ -15,11 +15,6 @@ import 'package:dio/dio.dart';
 import 'package:waxdeck_data/waxdeck_data.dart' show OwedPin;
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
-import 'art_slot.dart';
-import 'replaced_covers.dart';
-
-export 'replaced_covers.dart';
-
 /// The sizes artwork is ever requested at.
 ///
 /// Buckets, not exact extents: the server renders and caches a thumbnail
@@ -86,27 +81,21 @@ int artworkDrawSize(int px) {
   return stepped < kArtworkRungs.last ? stepped : kArtworkRungs.last;
 }
 
-/// The same art URL asking for one size rung, and optionally under a
-/// name no cache has seen ([bust], the endpoint's ignored `v`). A URL
-/// that carries a `v` of its own keeps it: a station's now-playing cover
-/// is asked for by a key in that parameter, which names the bytes
-/// already.
+/// The same art URL asking for one size rung.
 ///
 /// Built through [Uri] rather than string concatenation because art URLs
-/// already carry a `role` for anything but a front cover, and a naive
-/// `?size=` would strip it.
+/// already carry a `role` for anything but a front cover and a `v` for
+/// the cover's version, and a naive `?size=` would strip them.
 /// A null [rung] asks for whatever the endpoint has, for the endpoints
 /// that hold one rendition (see [isUnsizedArtUrl]).
-String sizedArtUrl(String artUrl, int? rung, {int? bust}) {
+String sizedArtUrl(String artUrl, int? rung) {
+  if (rung == null) return artUrl;
   final uri = Uri.parse(artUrl);
-  final tag = uri.queryParameters.containsKey('v') ? null : bust;
-  if (rung == null && tag == null) return artUrl;
   return uri
       .replace(
         queryParameters: <String, String>{
           ...uri.queryParameters,
-          if (rung != null) 'size': '$rung',
-          if (tag != null) 'v': '$tag',
+          'size': '$rung',
         },
       )
       .toString();
@@ -133,28 +122,6 @@ final RegExp _unsizedArt = RegExp(
 String? artworkPidOf(String artUrl) {
   final match = RegExp(r'/items/([^/?#]+)/art').firstMatch(artUrl);
   return match?.group(1);
-}
-
-/// Every URL a picture of [artUrl]'s entity is drawn from: one per role
-/// for an item's art, or [artUrl] alone.
-List<String> coverUrlsOf(String artUrl) {
-  final uri = Uri.tryParse(artUrl);
-  if (uri == null || !isItemArt(uri) || uri.queryParameters.containsKey('v')) {
-    return <String>[artUrl];
-  }
-  final key = coverKeyOf(artUrl);
-  final rest = Uri.parse(key).queryParameters;
-  return <String>[
-    for (final slot in ArtSlot.values)
-      if (slot == ArtSlot.front)
-        key
-      else if (rest.isEmpty)
-        '$key?role=${slot.role}'
-      else
-        Uri.parse(key)
-            .replace(queryParameters: {...rest, 'role': slot.role})
-            .toString(),
-  ];
 }
 
 /// Whether [artUrl] is served by the WaxDeck server this app is signed
@@ -196,165 +163,36 @@ class ArtworkBytes {
 /// cache that is better than anything reimplementable and no offline
 /// mode at all. The port is what the screens see either way.
 abstract class ArtworkStore {
-  /// [replaced] carries the store's clock and, on web, its storage. A
-  /// store handed one over storage closes it in [dispose].
-  ArtworkStore({ReplacedCovers? replaced})
-    : _replaced = replaced ?? ReplacedCovers();
-
   /// The server origin, empty on web where art URLs are relative.
   String get baseUrl;
 
-  /// Covers this store has been told were replaced, and the tag that
-  /// tells the old bytes from the new ones apart.
-  final ReplacedCovers _replaced;
-
-  /// Covers the server has answered 404 for.
-  ///
-  /// Every item carries an art URL whether or not there is anything
-  /// behind it - the contract says so, and the endpoint 404s for the
-  /// ones there is not - so an index of art-less rows asks once per row
-  /// and asks again every time it is scrolled back over. Remembering
-  /// the answer turns that into one request per cover for the life of
-  /// the session, and turns the monogram into the first thing drawn
-  /// rather than the thing drawn after a failed round trip.
-  ///
-  /// Keyed per rung: the server refuses some sizes of a cover it still
-  /// serves whole (an unscalable original in a thumbnail slot), so one
-  /// rung's 404 must not silence the others.
-  final Set<String> _absent = <String>{};
-
-  /// How many absences are worth remembering. A library's art-less
-  /// items are unbounded in principle, and each entry is a short
-  /// string, so this is a ceiling on a leak rather than a working-set
-  /// estimate: past it the oldest are dropped and, if they are drawn
-  /// again, asked for again. Comfortably more than a screen and its
-  /// scroll-back either way.
-  static const int _maxAbsent = 4096;
-
   /// Where to fetch [artUrl] for a draw of [px] physical pixels: a
   /// stranger's is asked for exactly as it was given, ours asks for the
-  /// rung that covers it, under the tag of a replacement this store has
-  /// seen. [tagged] false is the name it had before any replacement.
+  /// rung that covers it.
   @protected
-  String requestUrl(String artUrl, int px, {bool tagged = true}) {
+  String requestUrl(String artUrl, int px) {
     if (!isWaxDeckUrl(artUrl, baseUrl)) return artUrl;
     return sizedArtUrl(
       artUrl,
       isUnsizedArtUrl(artUrl) ? null : artworkRung(px),
-      bust: tagged ? _replaced.tagFor(artUrl) : null,
     );
   }
 
-  /// Records that the bytes behind [artUrl] have changed, so everything
-  /// asked for afterwards is asked for under a new name - and that
-  /// whatever this store knew about the old bytes no longer holds,
-  /// including their absence. For every role of its entity: a cover is
-  /// kept by entity ([coverKeyOf]).
+  /// How often each URL was evicted: part of the identity of what it is
+  /// drawn from, so a cover on screen asks again for the bytes behind a
+  /// URL that stayed the same.
+  final Map<String, int> _evictions = <String, int>{};
+
+  /// The eviction [artUrl] is drawn under now.
   @protected
-  void noteReplaced(String artUrl) {
-    _replaced.note(artUrl);
-    final covers = coverUrlsOf(artUrl);
-    for (final url in covers) {
-      forgetAbsent(url);
-    }
-    _tell([for (final url in covers) ...?_listeners[url]]);
-  }
+  int evictionOf(String artUrl) => _evictions[artUrl] ?? 0;
 
-  /// The drops under way, by cover.
-  final Map<String, Future<void>> _dropping = <String, Future<void>>{};
-
-  /// What [evict] has in common on every platform: forgets every role's
-  /// absence, takes the names the old bytes are held under ([held], read
-  /// before the replacement is noted), notes it, and runs the drop
-  /// [held] returns. A cover evicted again while a drop of it is under
-  /// way joins that drop: what it would drop is nothing a draw asks for
-  /// again.
+  /// Draws [artUrl] under a new eviction, and tells a cover of it on
+  /// screen to ask again.
   @protected
-  Future<void> replaceCover(
-    String artUrl,
-    Future<void> Function() Function(List<String> covers) held,
-  ) {
-    final covers = coverUrlsOf(artUrl);
-    // The absence first: a known-absent URL answers null for every
-    // provider, which would leave real decoded bytes behind.
-    for (final url in covers) {
-      forgetAbsent(url);
-    }
-    final key = coverKeyOf(artUrl);
-    final under = _dropping[key];
-    final drop = under == null ? held(covers) : null;
-    noteReplaced(artUrl);
-    if (drop == null) return under!;
-    late final Future<void> dropping;
-    dropping = () async {
-      try {
-        await drop();
-      } finally {
-        if (identical(_dropping[key], dropping)) _dropping.remove(key);
-      }
-    }();
-    return _dropping[key] = dropping;
-  }
-
-  /// Records that covers changed and nothing says which, so every one
-  /// is asked for afterwards under a name no cache has seen, the ones
-  /// known to be missing included.
-  @protected
-  void noteAllReplaced() {
-    _replaced.raiseFloor();
-    forgetAbsences();
-    _tell(_listeners.values.expand((listening) => listening));
-  }
-
-  /// The rung an absence at [px] is recorded under; null where requests
-  /// carry no size (a stranger's URL, a one-rendition endpoint).
-  @protected
-  int? absentRung(String artUrl, int px) =>
-      !isWaxDeckUrl(artUrl, baseUrl) || isUnsizedArtUrl(artUrl)
-      ? null
-      : artworkRung(px);
-
-  String _absentKey(String artUrl, int? rung) =>
-      rung == null ? artUrl : '$artUrl#$rung';
-
-  /// Records that the server has no artwork at [artUrl].
-  ///
-  /// Re-recording one already known must cost nothing, because it is
-  /// routine: several providers for the same cover at different sizes
-  /// can be in flight at once, and each 404 arrives separately.
-  @protected
-  void noteAbsent(String artUrl, int? rung) {
-    if (!_absent.add(_absentKey(artUrl, rung))) return;
-    if (_absent.length > _maxAbsent) {
-      // Insertion-ordered, so this is the least recently learned.
-      _absent.remove(_absent.first);
-    }
-  }
-
-  /// Whether the server has already said there is nothing at [artUrl].
-  @protected
-  bool knownAbsent(String artUrl, int? rung) =>
-      _absent.contains(_absentKey(artUrl, rung));
-
-  /// Forgets which covers are missing, so they are asked for again.
-  ///
-  /// Public because the important caller is outside: artwork mostly
-  /// appears without anything here being told which cover. Without this
-  /// the monogram cached during a browse of a fresh
-  /// library would outlast the enrichment that filled it in, for the
-  /// rest of the session. Anything that invalidates the catalog calls
-  /// this; sign-out does too.
-  void forgetAbsences() => _absent.clear();
-
-  /// Forgets that one cover was missing. For an invalidation that names
-  /// the URL it is about. By key, never a walk of the set: a scan
-  /// invalidates covers by the dozen a frame.
-  @protected
-  void forgetAbsent(String artUrl) {
-    _absent.remove(artUrl);
-    for (final rung in kArtworkRungs) {
-      _absent.remove(_absentKey(artUrl, rung));
-    }
+  void noteEvicted(String artUrl) {
+    _evictions[artUrl] = evictionOf(artUrl) + 1;
+    _tell([...?_listeners[artUrl]]);
   }
 
   /// The artwork at [artUrl] ready to paint at [px] physical pixels, or
@@ -418,58 +256,40 @@ abstract class ArtworkStore {
   /// does nothing.
   Future<void> unpinExact(String pid, List<OwedPin> owed);
 
-  /// Forgets everything held for [artUrl]'s entity, every role of it at
-  /// every size. Called when an entity's artwork is replaced: the URL is
-  /// stable across a cover change, so nothing else would notice. One
-  /// call per entity, with any of its art URLs, is enough.
-  ///
-  /// The replacement is noted before the first await, so a surface that
-  /// asks again in the same turn already gets the new bytes; what is
-  /// dropped after that is nothing a redraw waits for. A cover on screen
-  /// drawn from [source] is told then, and asks again by itself. Where
-  /// the picture [artUrl] names is pinned for offline, that pin is asked
-  /// about again in the background, as [evictAll] asks about every pin.
+  /// Forgets what is held for [artUrl] at every size, for a URL whose
+  /// bytes changed under it: a station's logo, which keeps its URL across
+  /// an edit. A versioned art URL never needs this: a new cover is a new
+  /// URL. A cover on screen drawn from [source] is told once the new
+  /// bytes can be asked for, and asks again by itself.
   Future<void> evict(String artUrl);
 
-  /// [evict] for every cover at once, for when covers were replaced and
-  /// nothing says which: each is asked for afresh, once, at the cost of
-  /// fetching every one drawn again. Noted before the first await, as
-  /// there, and every cover on screen is told. Where covers are pinned
-  /// for offline, each is asked about again in the background.
-  Future<void> evictAll();
+  /// The catalog moved: where covers are pinned for offline, the pins
+  /// whose version moved are fetched again in the background. Nothing
+  /// where there are no pins.
+  void catalogChanged() {}
 
-  /// Marks every cover as owed a fresh ask, so a session that ends before
-  /// [evictAll] makes it still does at its next start.
-  void oweEvictAll();
+  /// The catalog is moving: where covers are pinned for offline, a compare
+  /// is owed from now, so a session that ends before [catalogChanged]
+  /// leaves it to the next start. Nothing is asked here.
+  void catalogMoving() {}
 
-  /// The server is known to be in reach again. Where covers are pinned
-  /// for offline, one drawn off a pin still owed its refresh is told
-  /// replaced and asks the server, whatever holds the refresh back.
-  /// Nothing where there are no pins.
-  void serverReached() {}
+  /// The version of [pid]'s cover the server last named to the pins'
+  /// compare, which can run ahead of the pinned bytes while their fetch
+  /// waits for the network the download setting allows. Null where none
+  /// is known.
+  String? servedCoverVersion(String pid) => null;
 
-  /// [told] hears the art URL of each cover drawn off a pin that this
-  /// store names anew by itself (the pin rewritten, the server back in
-  /// reach), for what was read off the old bytes elsewhere. Once however
-  /// often it is handed in. Nothing where there are no pins.
-  void onRenamed(void Function(String artUrl) told) {}
-
-  /// Pins the cover of each download in [held], its art URL by pid, at
-  /// every offline size it has no pin at: a download pins its cover only
-  /// as it lands, and a sign-out drops every pin and keeps the audio.
-  /// [held] is every download there is: what was kept of one not in it
-  /// is dropped.
+  /// Pins the cover of each download in [held] at every offline size it
+  /// has no pin at: a download pins its cover only as it lands, and a
+  /// sign-out drops every pin and keeps the audio. [held] is every
+  /// download there is.
   ///
-  /// The pin walk's work, in the background behind its gate and at its
-  /// pace: a size the server will not give is asked for again in the
-  /// walk's rounds, and one it could not be asked about once the walk's
-  /// wait is up, however often this is called meanwhile. A size still
-  /// refused after the rounds, or one the server answers it has no cover
-  /// at, is not asked for again until the item is named replaced, every
-  /// cover is, or a sign-out: the first until the next launch at most,
-  /// the second in a later launch too. [landed] hears each pid a cover
-  /// was pinned for, once a call. Nothing where there are no pins.
-  void pinHeld(Map<String, String> held, {void Function(String pid)? landed}) {}
+  /// In the background, at the pins' pace, its fetches behind their gate:
+  /// each is looked up for the versioned URL of its cover; one with none
+  /// costs no fetch, nor another look until the catalog moves. [landed] hears
+  /// each pid whose pins were made, fetched again or dropped. Nothing
+  /// where there are no pins.
+  void pinHeld(Set<String> held, {void Function(String pid)? landed}) {}
 
   /// Drops every cached and pinned byte. Sign-out: the next account has
   /// no business reading the last one's covers.
@@ -478,7 +298,7 @@ abstract class ArtworkStore {
   void dispose();
 }
 
-/// Says when its store is told one cover, or every cover, was replaced.
+/// Says when its store evicts one cover.
 ///
 /// Handed out with every [ArtworkStore.source] and costing nothing until
 /// something listens: the store keeps a listener, not this. Equal for
@@ -518,24 +338,18 @@ class _CoverReplaced implements Listenable {
 ///
 /// This is the web build, where the session cookie rides every
 /// same-origin request, the browser's own cache is honest about ETag and
-/// `Cache-Control` (a day of freshness, a week of stale-while-revalidate
-/// as of the art endpoint's caching contract), and there is no offline
-/// mode to pin for. That cache outlives the page, so the web build hands
-/// in a memory over browser storage and a replaced cover is still asked
-/// for under its tag after a reload. Native tests use it too: it reaches the network only
-/// when something actually paints, which under `flutter test` is a
-/// refused request and a monogram.
+/// `Cache-Control` (a versioned art URL is kept for good, any other
+/// revalidates), and there is no offline mode to pin for. Native tests
+/// use it too: it reaches the network only when something actually
+/// paints, which under `flutter test` is a refused request and a
+/// monogram.
 ///
 /// Not a native build, ever: `NetworkImage` carries no credential, which
 /// is the bug the whole pipeline was built to fix. Native gets
 /// `CachedArtworkStore`.
 class NetworkArtworkStore extends ArtworkStore {
-  NetworkArtworkStore({
-    required this.baseUrl,
-    this.token,
-    Dio? client,
-    super.replaced,
-  }) : _dio = client ?? artworkTransport();
+  NetworkArtworkStore({required this.baseUrl, this.token, Dio? client})
+    : _dio = client ?? artworkTransport();
 
   @override
   final String baseUrl;
@@ -551,8 +365,7 @@ class NetworkArtworkStore extends ArtworkStore {
   ImageProvider? imageFor(String? artUrl, int px) {
     if (artUrl == null || artUrl.isEmpty) return null;
     final draw = artworkDrawSize(px);
-    if (knownAbsent(artUrl, absentRung(artUrl, draw))) return null;
-    return _WatchedArtwork(
+    return _EvictableArtwork(
       NetworkImage(
         requestUrl(artUrl, draw),
         // Empty wherever the browser is attaching a cookie for us, which
@@ -562,8 +375,7 @@ class NetworkArtworkStore extends ArtworkStore {
         // the whole pipeline exists to have got rid of.
         headers: authHeadersFor(artUrl, baseUrl, token),
       ),
-      store: this,
-      artUrl: artUrl,
+      eviction: evictionOf(artUrl),
       width: draw,
       height: draw,
       // Fit, not exact: a portrait book cover bounded on its width alone
@@ -575,13 +387,10 @@ class NetworkArtworkStore extends ArtworkStore {
 
   @override
   Future<Uint8List?> bytesFor(String artUrl, int px) async {
-    final rung = absentRung(artUrl, px);
-    if (knownAbsent(artUrl, rung)) return null;
     final fetched = await fetchArtwork(
       _dio,
       requestUrl(artUrl, px),
       headers: authHeadersFor(artUrl, baseUrl, token),
-      onAbsent: () => noteAbsent(artUrl, rung),
     );
     return fetched?.bytes;
   }
@@ -604,114 +413,61 @@ class NetworkArtworkStore extends ArtworkStore {
 
   @override
   Future<void> evict(String artUrl) async {
-    // Async, so a URL that cannot be read fails the future, not the
-    // caller; the replacement is still noted before the first await.
-    await replaceCover(artUrl, (covers) {
-      // The whole ladder, because that is the whole set of keys a cover
-      // can be held under. Nothing has to be remembered to be dropped.
-      final held = <ImageProvider?>[
-        for (final url in covers)
-          for (final draw in kArtworkDrawSizes) imageFor(url, draw),
-      ];
-      return () async {
-        for (final image in held) {
-          await image?.evict();
-        }
-      };
-    });
+    // The browser's copy is asked about again first, so the cover told
+    // below is answered the new bytes and not the cached ones.
+    for (final url in <String>{
+      for (final rung in kArtworkRungs) requestUrl(artUrl, rung),
+    }) {
+      await askArtwork(
+        _dio,
+        url,
+        headers: <String, String>{
+          ...authHeadersFor(artUrl, baseUrl, token),
+          'Cache-Control': 'no-cache',
+        },
+      );
+    }
+    // The whole ladder of decoded copies, every key the URL can be held
+    // under, before the cover on screen is told to ask again.
+    for (final draw in kArtworkDrawSizes) {
+      await imageFor(artUrl, draw)?.evict();
+    }
+    noteEvicted(artUrl);
   }
-
-  @override
-  Future<void> evictAll() async {
-    // The decoded copies are under the old names and age out; the
-    // browser's are not ours to drop.
-    noteAllReplaced();
-  }
-
-  @override
-  void oweEvictAll() => _replaced.owe();
 
   @override
   Future<void> forgetEverything() async {
-    // The replacement tags are folded, not dropped: the browser's cache
-    // is not ours to empty and can answer the next sign-in's draw of a
-    // replaced cover with the old bytes, but which covers those were is
-    // not the next account's to read.
-    _replaced.fold();
     dropDecodedArtwork();
-    forgetAbsences();
   }
 
   @override
   void dispose() {
-    _replaced.close();
     _dio.close(force: true);
   }
 }
 
-/// The sized cover the web store hands out, which tells its store when
-/// the server answers that there is no artwork at this URL.
-///
-/// The store hands out providers rather than drawing, so this is where a
-/// failed draw can be seen: [WaxArtwork] is a one-way function from a
-/// size to a provider and cannot report anything back, but the store
-/// builds the provider, so it can watch the load it just handed out.
-///
-/// A [ResizeImage] subclass rather than a wrapper around one, so the
-/// shape a caller sees is unchanged: still a resize of a [NetworkImage],
-/// still keyed and cached identically.
-///
-/// Only a 404 counts. Being offline, or a server that is down, must not
-/// be remembered as "this item has no cover" - the next attempt would
-/// find one, and the monogram would outlive the outage.
-class _WatchedArtwork extends ResizeImage {
-  const _WatchedArtwork(
+/// A sized cover that tells apart the evictions of its URL, so an
+/// `Image` handed the one after an eviction asks again.
+class _EvictableArtwork extends ResizeImage {
+  const _EvictableArtwork(
     super.imageProvider, {
-    required this.store,
-    required this.artUrl,
+    required this.eviction,
     super.width,
     super.height,
     super.policy,
     super.allowUpscaling,
   });
 
-  final ArtworkStore store;
-
-  /// The unsized URL the absence is recorded against, at the rung the
-  /// fetch carried.
-  final String artUrl;
-
-  @override
-  ImageStreamCompleter loadImage(
-    ResizeImageKey key,
-    ImageDecoderCallback decode,
-  ) {
-    final completer = super.loadImage(key, decode);
-    // Ephemeral: it removes itself after the first error or image, and
-    // by contract affects neither the completer's listener count nor its
-    // disposal, so watching costs the image cache nothing.
-    completer.addEphemeralErrorListener((Object error, StackTrace? stack) {
-      if (error is NetworkImageLoadException && error.statusCode == 404) {
-        final w = width;
-        store.noteAbsent(
-          artUrl,
-          w == null ? null : store.absentRung(artUrl, w),
-        );
-      }
-    });
-    return completer;
-  }
+  final int eviction;
 
   @override
   bool operator ==(Object other) =>
-      other is _WatchedArtwork &&
+      other is _EvictableArtwork &&
       super == other &&
-      other.artUrl == artUrl &&
-      identical(other.store, store);
+      other.eviction == eviction;
 
   @override
-  int get hashCode =>
-      Object.hash(super.hashCode, artUrl, identityHashCode(store));
+  int get hashCode => Object.hash(super.hashCode, eviction);
 }
 
 /// Drops every decoded copy from Flutter's own image cache.
@@ -796,9 +552,9 @@ final class ArtworkUnanswered extends ArtworkAnswer {
   const ArtworkUnanswered();
 }
 
-/// One artwork GET, for a caller that tells the answers apart: a walk
-/// of pinned covers goes on past a 304, a 404 and a cover the server
-/// will not give, and stops for a server that did not answer.
+/// One artwork GET, for a caller that tells the answers apart: a pin's
+/// fetch keeps the pin it has past a 404 or a cover the server will not
+/// give, and stops its pass for a server that did not answer.
 Future<ArtworkAnswer> askArtwork(
   Dio dio,
   String url, {
@@ -849,16 +605,11 @@ Future<ArtworkAnswer> askArtwork(
 /// One artwork GET. Answers null for a 304 (the caller already has these
 /// bytes) and for any failure, which is always drawable: a missing cover
 /// is a monogram, not an error dialog.
-///
-/// [onAbsent] fires only for a 404 - the server saying there is nothing
-/// here, as opposed to being unable to say - so a caller can stop
-/// asking without confusing an outage for an empty cover.
 Future<ArtworkBytes?> fetchArtwork(
   Dio dio,
   String url, {
   Map<String, String> headers = const <String, String>{},
   String? ifNoneMatch,
-  void Function()? onAbsent,
 }) async {
   final answer = await askArtwork(
     dio,
@@ -866,6 +617,5 @@ Future<ArtworkBytes?> fetchArtwork(
     headers: headers,
     ifNoneMatch: ifNoneMatch,
   );
-  if (answer is ArtworkAbsent) onAbsent?.call();
   return answer is ArtworkFetched ? answer.art : null;
 }

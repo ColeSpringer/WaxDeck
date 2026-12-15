@@ -158,7 +158,7 @@ func TestRadioNowPlayingItemAnswersOnlyATrackWithACover(t *testing.T) {
 		{"Nobody At All - Nothing Here", ""},
 	}
 	for _, tc := range cases {
-		if got := svc.Radio.NowPlayingItem(ctx, uc, "rs-01TEST", "Deck FM", tc.line); got != tc.want {
+		if got := svc.Radio.NowPlayingItem(ctx, uc, "rs-01TEST", "Deck FM", tc.line).PID; got != tc.want {
 			t.Errorf("NowPlayingItem(%q) = %q, want %q", tc.line, got, tc.want)
 		}
 	}
@@ -175,23 +175,11 @@ func TestRadioNowPlayingItemDoesNotKeepAFailedRead(t *testing.T) {
 
 	gone, cancel := context.WithCancel(ctx)
 	cancel()
-	if got := svc.Radio.NowPlayingItem(gone, uc, "rs-01TEST", "Deck FM", line); got != "" {
+	if got := svc.Radio.NowPlayingItem(gone, uc, "rs-01TEST", "Deck FM", line).PID; got != "" {
 		t.Fatalf("a cancelled read answered %q", got)
 	}
-	if got := svc.Radio.NowPlayingItem(ctx, uc, "rs-01TEST", "Deck FM", line); got != covered {
+	if got := svc.Radio.NowPlayingItem(ctx, uc, "rs-01TEST", "Deck FM", line).PID; got != covered {
 		t.Fatalf("after a failed read the title answered %q, want %q", got, covered)
-	}
-}
-
-// A pid the art check cannot find has no cover; it is not a failed read,
-// which the memo would never keep and every poll would search again.
-func TestHasFrontArtReadsNotFoundAsNoCover(t *testing.T) {
-	t.Parallel()
-	ctx, svc, _ := newCatalogFixture(t)
-	for _, pid := range []string{"zz-not-a-pid", "tr-01M3DWQMGG0MMBGARZ8K6RMV4Z"} {
-		if has, err := svc.Radio.hasFrontArt(ctx, pid); err != nil || has {
-			t.Errorf("hasFrontArt(%q) = %v, %v; want false, nil", pid, has, err)
-		}
 	}
 }
 
@@ -216,10 +204,10 @@ func TestARadioMatchFollowsTheGrant(t *testing.T) {
 	t.Parallel()
 	ctx, svc, admin, _, granted, elsewhere := entityFixture(t)
 	want := itemPIDByTitle(t, ctx, svc, admin, "Amber Waves")
-	if got, err := svc.Radio.matchLibraryTrack(ctx, granted, "Test Ensemble", "Amber Waves"); err != nil || got != want {
-		t.Errorf("granted match = %q (%v), want %q", got, err, want)
+	if got, err := svc.Radio.matchLibraryTrack(ctx, granted, "Test Ensemble", "Amber Waves"); err != nil || got.PID != want {
+		t.Errorf("granted match = %q (%v), want %q", got.PID, err, want)
 	}
-	if got, err := svc.Radio.matchLibraryTrack(ctx, elsewhere, "Test Ensemble", "Amber Waves"); err != nil || got != "" {
-		t.Errorf("ungranted match = %q (%v), want none", got, err)
+	if got, err := svc.Radio.matchLibraryTrack(ctx, elsewhere, "Test Ensemble", "Amber Waves"); err != nil || got.PID != "" {
+		t.Errorf("ungranted match = %q (%v), want none", got.PID, err)
 	}
 }

@@ -65,10 +65,7 @@ func (l *Editor) SetItemArtwork(ctx context.Context, uc *UserCtx, apiPID, role s
 	}))
 	if err == nil {
 		// The catalog write committed (a write-back failure rides the
-		// outcome, not the error). A generated playlist cover may have been
-		// built from this item's old art, and a replacement in place moves
-		// no membership, so the epoch is what tells those covers to rebuild.
-		l.Playlists.noteArtworkChanged(ctx)
+		// outcome, not the error).
 		if art == model.ArtRoleFront {
 			l.forgetApprovalFront(ctx, it.PID)
 		}
@@ -97,7 +94,6 @@ func (l *Editor) ClearItemArtwork(ctx context.Context, uc *UserCtx, apiPID, role
 	}); err != nil {
 		return classify(err)
 	}
-	l.Playlists.noteArtworkChanged(ctx)
 	if art == model.ArtRoleFront {
 		l.forgetApprovalFront(ctx, it.PID)
 	}
@@ -191,10 +187,6 @@ func (l *Editor) SetEntityArtworkLock(ctx context.Context, uc *UserCtx, entityTy
 	if err := l.showArtworkReached(ctx, uc, ent, pid, apiEntityPID); err != nil {
 		return ArtworkLockDTO{}, err
 	}
-	was, err := l.lib.ArtLocked(ctx, ent, pid, artRole)
-	if err != nil {
-		return ArtworkLockDTO{}, entityMiss(classify(err), entityType, apiEntityPID)
-	}
 	// The write reports the effective lock after it, so the response
 	// does not have to be a second read. That distinction matters on an
 	// auxiliary role: unpinning one slot under a standing whole-artwork
@@ -205,14 +197,6 @@ func (l *Editor) SetEntityArtworkLock(ctx context.Context, uc *UserCtx, entityTy
 	change, err := l.lib.SetArtLock(ctx, ent, pid, artRole, lock)
 	if err != nil {
 		return ArtworkLockDTO{}, entityMiss(classify(err), entityType, apiEntityPID)
-	}
-	// Only on a change, and on a change in the effective lock, which is
-	// what both comparands are. The artwork epoch is what tells every
-	// generated playlist cover to re-composite, and a pin moves no
-	// bytes: bumping it for a lock that reads the same either side
-	// would rebuild every mosaic in the library to record nothing.
-	if was != change.StillLocked {
-		l.Playlists.noteArtworkChanged(ctx)
 	}
 	return ArtworkLockDTO{Locked: change.StillLocked, RoleLocked: lock}, nil
 }
@@ -401,13 +385,6 @@ func (l *Editor) SetEntityArtwork(ctx context.Context, uc *UserCtx, entityType, 
 	out, err := editOutcomeFromWriteBack(l.lib.SetEntityArt(ctx, ent, pid, art, raw, waxbin.ArtEditOptions{
 		WriteBack: writeBack, Lock: model.LockOn, Force: true,
 	}))
-	if err == nil {
-		// An album or artist cover is what a member track resolves when it
-		// carries none of its own, so this moves playlist covers too, and a
-		// show's is what its episodes resolve.
-		l.Playlists.noteArtworkChanged(ctx)
-		l.noteShowCover(ent, pid, art)
-	}
 	return out, entityMiss(err, entityType, apiEntityPID)
 }
 
@@ -449,17 +426,7 @@ func (l *Editor) ClearEntityArtwork(ctx context.Context, uc *UserCtx, entityType
 	}); err != nil {
 		return entityMiss(classify(err), entityType, apiEntityPID)
 	}
-	l.Playlists.noteArtworkChanged(ctx)
-	l.noteShowCover(ent, pid, art)
 	return nil
-}
-
-// noteShowCover tells the catalog invalidation that a show's front cover
-// moved, which its episodes draw when they have none of their own.
-func (l *Editor) noteShowCover(ent model.ArtEntity, pid model.PID, role model.ArtRole) {
-	if ent == model.ArtPodcast && role == model.ArtRoleFront {
-		l.library.showCoverMoved(pid)
-	}
 }
 
 // setPlaylistArtwork stores an owner's cover and records it as custom,

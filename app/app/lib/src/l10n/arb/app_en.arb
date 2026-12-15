@@ -5313,10 +5313,6 @@
   "@errorReadOnly": {
     "description": "Error sentence for the spec code `read-only`: reads and playback keep working."
   },
-  "errorRecordingIdHeld": "This track's recording ID stays locked because its file carries none. Unlocked, the next scan of the file would clear it.",
-  "@errorRecordingIdHeld": {
-    "description": "Error sentence for `invalid-request` when the params' reason is recording-id-held: someone tried to unlock a track's MusicBrainz recording ID while its file carries no recording ID, so only the server's catalog holds it."
-  },
   "errorServiceUnreachable": "An outside service this needs did not answer. Try again later.",
   "@errorServiceUnreachable": {
     "description": "Error sentence for the spec code `service-unreachable`, such as a scrobbling provider."
@@ -8239,6 +8235,10 @@
   "musicFieldReleaseGroupType": "Type",
   "@musicFieldReleaseGroupType": {
     "description": "What a release group is - an album, an EP, a single, a compilation, an audiobook."
+  },
+  "musicFieldReleaseGroupWriteBackHelp": "Also writes the ID into every file of its releases",
+  "@musicFieldReleaseGroupWriteBackHelp": {
+    "description": "Info tip on the release-group editor's write-back switch: the group's MusicBrainz ID is written into every file of the group's releases; its other fields stay in the database."
   },
   "musicFieldSort": "Sort name",
   "@musicFieldSort": {

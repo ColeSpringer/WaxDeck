@@ -234,13 +234,11 @@ info:
       `reason: unreadable` marks a completed upload whose bytes do not
       read as audio at all, a damaged file rather than a format the
       server refuses. Under `invalid-request`, `reason` names
-      three refusals a client words itself: `incompatible-schema` (a backup
-      whose schema this server cannot open), `cue-rip` (a delete
+      two refusals a client words itself: `incompatible-schema` (a backup
+      whose schema this server cannot open) and `cue-rip` (a delete
       naming some tracks of a cue rip but not all, which also carries
       `tracks`: every track of the rips it named some of, comma-separated
-      in the order they play, for the client to offer them together) and
-      `recording-id-held` (an unlock of a track's recording id whose
-      file carries none); a URL download, a playlist source's link
+      in the order they play, for the client to offer them together); a URL download, a playlist source's link
       and an import's server address refused for the address itself
       also name why: `invalid-address` (a URL download's or playlist
       source's link that is not an `http` or `https` address, or any
@@ -3273,8 +3271,9 @@ paths:
         refused or failed write-back, a value the format could not
         store, and a value an edit changed in the catalog without
         writing it (a value a clean-up pass normalized in the catalog
-        alone does not count, nor does a track's recording id, which
-        the catalog keeps alone). Its fix writes those values and counts
+        alone does not count, nor does a track's recording id that
+        another track holds, which stays out of the file because the
+        next scan would merge the two). Its fix writes those values and counts
         an item filled only when none remains.
         `genre-whitelist` flags an
         item carrying a genre the server's genre tree does not know; it
@@ -4353,18 +4352,18 @@ paths:
         `If-None-Match` instead of refetching.
 
 
-        Responses are cacheable for a day and reusable while revalidating
-        for a week (`Cache-Control`), so a warm grid paints from the cache
-        instead of spending a conditional GET per cover. The bytes are
-        per-caller (artwork follows the item's visibility), so the
-        directive is `private` and the response varies by the credential
-        presented (`Cookie` or `Authorization`): a browser shared by two
-        accounts must not answer one from the other's cache.
-
-
-        A URL names a PID and a size, not the bytes behind them, so a
-        client that replaces an entity's artwork has to defeat its own
-        caches: vary `v` to do it.
+        Every art URL the server hands out carries the cover's version
+        in `v`. A response whose `v` names the version of the picture it
+        serves is immutable and cacheable for a year, so a warm grid
+        paints from the cache without a request per cover; a response
+        with no `v`, or with one that no longer names the picture
+        served, is `no-cache` and revalidates through its `ETag` on
+        every use. A replaced cover takes a new version, so the URL a
+        listing hands out changes with it. The bytes are per-caller
+        (artwork follows the item's visibility), so the directive is
+        `private` and the response varies by the credential presented
+        (`Cookie` or `Authorization`): a browser shared by two accounts
+        must not answer one from the other's cache.
 
 
         The 200 carries the answering image's provenance in
@@ -4416,12 +4415,11 @@ paths:
         - name: v
           in: query
           description: >
-            Opaque cache-buster, ignored by the server. Artwork lives at
-            one URL whatever it holds, and this response is cacheable for
-            a day, so a client that has just replaced an entity's cover
-            would otherwise keep painting the old bytes out of its own
-            cache. Varying this asks for the same image under a name no
-            cache has seen.
+            The cover's version, as the art URLs the server hands out
+            carry it. It never selects a picture: the response is the
+            picture the entity draws now. When it names that picture's
+            version the response is immutable; otherwise it is
+            `no-cache`.
           schema:
             type: string
         - name: If-None-Match
@@ -4477,9 +4475,9 @@ paths:
                 type: string
             Cache-Control:
               description: >
-                `private, max-age=86400, stale-while-revalidate=604800`.
-                Not `immutable`: the URL names a pid and a size, not the
-                bytes, so replacing an item's cover reuses it.
+                `private, max-age=31536000, immutable` when `v` names the
+                version of the picture served, `private, no-cache`
+                otherwise.
               schema:
                 type: string
             Vary:
@@ -4994,7 +4992,10 @@ paths:
         Applies one or more scalar field edits atomically to the
         catalog. `writeBack` additionally writes the new values into
         the backing file's tags, all but a track's recording id
-        (`mbid`), which stays in the catalog. Write-back is refused by
+        (`mbid`) that another track holds, which stays in the catalog,
+        locked whatever `lock` says, because the next scan would merge
+        the two; `warnings` says so.
+        Write-back is refused by
         upstream design for episodes, virtual tracks, and files shared
         by several items; the edit still lands in the catalog and the
         response carries the per-file failures. `lock` (default true) locks each
@@ -5197,7 +5198,9 @@ paths:
         without it a locked item fails the whole batch with
         `field-locked`. Write-back failures are reported per item and
         never undo the catalog batch. A track's recording id (`mbid`)
-        is never written back; it stays in the catalog. Every edited
+        that another track holds, or that an earlier item of the batch
+        takes into its file, is not written back, as for a single edit,
+        and is named in `writeBackFailures` under its key. Every edited
         field is locked on
         every edited item, so a repeat edit of the same field needs
         `force` or `skipLocked`. Editing a release-keying field
@@ -5873,14 +5876,6 @@ paths:
         namespaced artifacts: `lyrics`, `chapters`, `art`,
         `art.ROLE`, `acquisition`, `credit.ROLE`, and `tag.KEY`, and
         `kind`.
-
-
-        A track's recording id (`mbid`) cannot be unlocked while its
-        file carries no recording id: the catalog alone holds it, so
-        the next scan would clear it. Naming it to unlock answers
-        `invalid-request` with `params.reason` `recording-id-held`
-        and changes no lock. A file carrying another recording id
-        allows the unlock, and the next scan takes the file's.
 
 
         `kind` pins whether the item is a track or a book: an upload
@@ -11194,12 +11189,15 @@ paths:
         chosen candidate's metadata to the whole unit (the ranked best
         when `candidateMbid` is absent), locking the applied fields so a
         rescan cannot undo the acceptance, and writes them into each
-        file's tags, all but a track's recording id, which the catalog
-        keeps alone (a file's own recording id is left as it is); for
+        file's tags, the recording id with the rest unless another track
+        holds it or an earlier track of the unit takes it: that one stays
+        in the catalog, because the next scan would merge the two, and is
+        named in `warnings`; for
         entries staging new files (uploads and imports)
         the files enter the library first. The approval records the
         release and its release group on the album, over what an
-        earlier approval recorded; a release another album already
+        earlier approval recorded, and writes both ids into the files
+        with the rest; a release another album already
         holds is not recorded and is named in `warnings`. It fetches a
         cover: the release's front cover, else its release group's,
         else a cover provider's answer for the release. That cover
@@ -11423,14 +11421,13 @@ paths:
         Restores the metadata snapshot taken before an `applied` or
         `auto-applied` entry was applied, in the catalog and the files'
         tags (catalog alone for a file in a read-only library, and for
-        the recording id, which the apply kept there), unlocks
-        the fields the apply locked (all but a restored recording id
-        the file does not carry, which a rescan would otherwise
-        clear), puts back the front cover the item
+        a restored recording id another track holds, which stays
+        locked), unlocks the fields the apply locked, puts back the front cover the item
         had where the apply replaced it and removes one the apply added
         to an item that had none, puts back the album's and release
-        group's ids where the album or group holds no other items, and
-        marks the entry `reverted`. A music acquisition's track left
+        group's ids where the album or group holds no other items, in
+        the catalog and the files' tags, and marks the entry
+        `reverted`. A music acquisition's track left
         with a title and no album is then given the `<Title> - Single`
         album a download kept as it is gets: a reverted download is
         unmatched again.
@@ -14699,10 +14696,10 @@ components:
           type: string
           format: uri-reference
           description: >
-            Origin-relative URL of the item's artwork endpoint. Always
-            populated; the endpoint itself returns 404 for items with no
-            artwork, so clients keep a placeholder ready.
-          example: /api/v1/items/tr-01JZX5N8QW3F4V9T2B7KD3M9R6/art
+            Origin-relative URL of the item's cover, carrying its version
+            in `v`. Absent when the item has no cover; a replaced cover
+            changes the URL.
+          example: /api/v1/items/tr-01JZX5N8QW3F4V9T2B7KD3M9R6/art?v=9f2c4e1ab07d
 
     DuplicateWarning:
       type: object
@@ -16853,7 +16850,9 @@ components:
         artUrl:
           type: string
           format: uri-reference
-          description: Origin-relative URL of the book's artwork endpoint.
+          description: >
+            Origin-relative URL of the book's cover, carrying its version
+            in `v`. Absent when the book has no cover.
         chapters:
           type: array
           description: Chapters on the book timeline, ordered by `startMs`.
@@ -17437,27 +17436,16 @@ components:
             on any, a `nextSince` it read all its listings after. Not where
             a later pull left a mirror: a pull moves past changes it does
             not show, so an answer to that position does not tell of them.
-            On a connection that takes the
-            `catalog` topic the server answers it at once with one
-            `catalog` invalidation that tells what changed after the
-            cursor as a live one tells it: `pids` names the entities whose
-            rows changed after it, by the rules `pids` follows on every
-            frame, except that a show also names its episodes when the
-            server cannot tell whether its cover was what changed (a
-            change from before the server last started, or one behind
-            many cover changes).
-            `unnamed` is sent in place of names when more changed than
-            `pids` holds, when the server could not read what changed in
-            time, when it cannot decide for the account whether it may see
-            a name (as on a live frame), and when the
-            server cannot serve the cursor (another server's, an earlier
-            catalog generation's, one older than the history it keeps or
-            from before what the account may see last changed, or not a
-            cursor), which a pull of `/sync/catalog` from it refuses. The
-            frame carries neither when nothing that has a pid changed after
-            the cursor, and then asks for a pull and a refresh of listings
-            as any other `catalog` invalidation does, unless it carries
-            `unchanged`: nothing in the catalog changed after the cursor.
+            On a connection that takes the `catalog` topic the server
+            answers it at once with one `catalog` invalidation, which
+            carries `unchanged` when nothing in the catalog changed after
+            the cursor, and otherwise asks for a pull and a refresh of
+            listings as any other `catalog` invalidation does. It asks for
+            them too when the server could not read what changed in time,
+            and when it cannot serve the cursor (another server's, an
+            earlier catalog generation's, one older than the history it
+            keeps or from before what the account may see last changed, or
+            not a cursor), which a pull of `/sync/catalog` from it refuses.
             Its `since` is where it covers up to.
         serverSince:
           type: string
@@ -17493,10 +17481,7 @@ components:
         cursor); a client tuned to nothing ignores `radio`.
         Invalidations are coalesced server-side, so one frame
         can cover many changes, and carry no entity data, so a redundant
-        pull is harmless; a `catalog` invalidation may name the entities
-        that changed in `pids`, which tells a client what it holds of
-        them is stale and never replaces the pull, say in `unnamed`
-        that entities changed which it does not name, or say in
+        pull is harmless; a `catalog` invalidation may say in
         `unchanged` that nothing in the catalog changed after the cursor
         a subscribe presented. A `resync` frame means continuity was lost for the
         named stream, or for every stream when `topic` is absent
@@ -17520,86 +17505,13 @@ components:
             or `radio`). Always present on `invalidate`; on `resync` its
             absence means every stream.
           example: catalog
-        pids:
-          type: array
-          maxItems: 64
-          items:
-            type: string
-          description: >
-            On a `catalog` invalidation, the pids of the entities that
-            changed, in API form (`tr-...`, `al-...`): items, albums,
-            artists, release groups, series and podcast shows. A changed
-            track names its album beside it, whose cover can be the track's,
-            and none of the album's other tracks. A changed album names its
-            tracks beside it, and a podcast show whose cover was set or
-            cleared through the API its episodes: they draw its cover when
-            they have none of their own, and those in the trash are left
-            out. An album or show that is gone names none, and so does a
-            show that changed any other way, a cover that came with its feed
-            included. A changed artist or release group names nothing beside
-            it. An item is named with its kind's prefix as it is now, and
-            one that is gone with the track prefix whatever its kind was, so
-            a client matches an item by what follows the prefix; any named
-            entity may already be gone. The list names the entities whose
-            cached copies, covers above all, a client should drop. It is not
-            everything the frame covers: a change to something that has no
-            pid, a genre for one, is named nowhere, and the client pulls
-            `/sync/catalog` and refreshes its listings either way, as on
-            every `catalog` invalidation but one carrying `unchanged`.
-            A `catalog` invalidation without `pids` or `unchanged` means
-            anything in the catalog may have changed, and `unnamed` says
-            whether entities are known to have. A connection whose account is
-            not an administrator and has `granted` library access, a tag
-            rule, or `explicitContent` off is sent only the names it may
-            see, decided as each frame is sent: an item it may see; an
-            album, release group or artist that an item it may see, named
-            in the same frame, belongs to; and a podcast show when it may
-            see the podcast library and, with `explicitContent` off, an
-            episode named in the same frame says the show is not marked
-            explicit. An item that is gone, an album or release group
-            whose items named in the frame it may see none of, and a show
-            it may not see are left out. Where the frame does not decide
-            whether the account may see a name (an album or release group
-            with no item of it named, an artist that no item it may see
-            named in the frame belongs to, a series, or, with
-            `explicitContent` off, a show with no episode of it named),
-            that account's frame carries `unnamed` in place of `pids`. A
-            frame that names nothing such an account may see carries
-            neither. No other frame carries `pids`.
-        unnamed:
-          type: boolean
-          description: >
-            On a `catalog` invalidation, true when entities of the kinds
-            `pids` names changed and the frame does not name them, so
-            everything a client cached of any entity, covers above all,
-            may be stale. The server sends it when the entities to
-            name, those named beside a changed one included, are more
-            than fit in `pids`; when it could not read which entities
-            changed; when a `resync` or a catalog repair was coalesced
-            with the changes, in either order; in answer to a subscribe
-            whose `catalogSince` it cannot serve; and, in place of
-            `pids`, to a connection whose account could not be read as
-            the frame was sent or for which it cannot decide whether a
-            name may be seen (see `pids`). Never false: it
-            is absent on a frame that carries `pids`, on one sent only
-            for a change the server has nothing to name for (a genre, a
-            catalog repair) or for changes an earlier frame already
-            named, on one whose names the account may see none of, on
-            one answering a subscribe whose `catalogSince`
-            nothing that has a pid changed after, and on every frame of
-            another topic or type. Any other invalidation that names
-            nothing and is coalesced with changes leaves their `pids` in
-            the frame. A `catalog` invalidation with neither `pids` nor
-            `unnamed` tells a client nothing about which entities
-            changed, and asks for the pull and a refresh of listings
-            like any other unless it carries `unchanged`.
         unchanged:
           type: boolean
           description: >
             On a `catalog` invalidation, true when the frame answers only
             a subscribe's `catalogSince` and nothing in the catalog
-            changed after that cursor: no entity the frame would name or
-            leave unnamed, and nothing that has no pid, a genre for one.
+            changed after that cursor: no item, show, album, artist,
+            release group, series or genre.
             What changes only users' own state (plays, stars, ratings,
             bookmarks, queues, playlists), files, libraries, jobs or
             accounts does not count: no live `catalog` invalidation is
@@ -17611,12 +17523,11 @@ components:
             before it has acted on any, a `nextSince` it read all its
             listings after) and not where a later pull left a mirror: a
             pull moves past changes it does not show. Never false: it is
-            absent on a frame that carries `pids` or `unnamed`; on the
-            answer when anything in the catalog changed after the cursor
-            or the server cannot serve it; when a live change, any other
-            `catalog` invalidation, or a `resync` was coalesced with the
-            answer, in either order; and on every frame of another topic
-            or type.
+            absent on the answer when anything in the catalog changed
+            after the cursor or the server cannot serve it; when a live
+            change, any other `catalog` invalidation, or a `resync` was
+            coalesced with the answer, in either order; and on every frame
+            of another topic or type.
         since:
           type: string
           description: >
@@ -18755,6 +18666,16 @@ components:
             the entity endpoints (`/albums/{pid}/play-state` and
             friends) take the prefixed form.
           example: al-01JZX5N8QW3F4V9T2B7KD3M9R6
+        artUrl:
+          type: string
+          format: uri-reference
+          description: >
+            Origin-relative URL of the cover the bucket's entity draws,
+            carrying its version in `v`, for the `artist`,
+            `credit-artist`, `album-artist`, `author`, `narrator` and
+            `album` dimensions. Absent when the entity has no cover, on
+            the unknown bucket, and on every other dimension.
+          example: /api/v1/items/al-01JZX5N8QW3F4V9T2B7KD3M9R6/art?v=9f2c4e1ab07d
         unknown:
           type: boolean
           default: false
@@ -18821,6 +18742,14 @@ components:
             Context line: the artist for a track or an album, the author
             for a book or a series, the show for an episode and the
             show's author for a podcast.
+        artUrl:
+          type: string
+          format: uri-reference
+          description: >
+            Origin-relative URL of the hit's cover, carrying its version
+            in `v`. Absent when the hit has no cover, and always on a
+            `series` hit.
+          example: /api/v1/items/tr-01JZX5N8QW3F4V9T2B7KD3M9R6/art?v=9f2c4e1ab07d
         exact:
           type: boolean
           default: false
@@ -18969,11 +18898,7 @@ components:
 
     EntityCard:
       type: object
-      description: >
-        Display facts for one entity: what a card draws. Artwork is not
-        a field - `/items/{pid}/art` takes every prefix this endpoint
-        answers for except `rg-`, which statically has none, so a client
-        builds the URL from the pid rather than being handed it.
+      description: Display facts for one entity, what a card draws.
       required: [pid, kind, title]
       properties:
         pid:
@@ -18987,6 +18912,14 @@ components:
         title:
           type: string
           description: Display title - the album, artist, show, or book name.
+        artUrl:
+          type: string
+          format: uri-reference
+          description: >
+            Origin-relative URL of the entity's cover, carrying its
+            version in `v`. Absent when the entity has no cover, and
+            always on a `release-group` card.
+          example: /api/v1/items/al-01JZX5N8QW3F4V9T2B7KD3M9R6/art?v=9f2c4e1ab07d
         artist:
           type: string
           description: >
@@ -19121,6 +19054,13 @@ components:
           description: >
             Total running time of those tracks, in milliseconds. Absent
             alongside `itemCount`, and for its reason.
+        artUrl:
+          type: string
+          format: uri-reference
+          description: >
+            Origin-relative URL of the album's cover, carrying its
+            version in `v`. Absent when the album has no cover.
+          example: /api/v1/items/al-01JZX5N8QW3F4V9T2B7KD3M9R6/art?v=9f2c4e1ab07d
         artSource:
           $ref: "#/components/schemas/ArtSource"
 
@@ -19582,6 +19522,14 @@ components:
       properties:
         role:
           $ref: "#/components/schemas/ArtRole"
+        url:
+          type: string
+          format: uri-reference
+          description: >
+            Origin-relative URL of this slot's image, carrying the role
+            (any but `front`, the default) and the image's version in
+            `v`. Absent when the slot holds no image.
+          example: /api/v1/items/al-01JZX5N8QW3F4V9T2B7KD3M9R6/art?role=back&v=9f2c4e1ab07d
         format:
           type: string
           description: >
@@ -19661,6 +19609,14 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ArtRoleInfo"
+        artUrl:
+          type: string
+          format: uri-reference
+          description: >
+            Origin-relative URL of the cover a front-cover read answers,
+            inherited or not, carrying its version in `v`. Absent when
+            the entity draws no cover.
+          example: /api/v1/items/ar-01JZX5N8QW3F4V9T2B7KD3M9R6/art?v=9f2c4e1ab07d
         artSource:
           $ref: "#/components/schemas/ArtSource"
 
@@ -19773,9 +19729,7 @@ components:
           type: boolean
           description: >
             Whether the value can write into file tags; false means
-            it stays in the catalog, by upstream design or, for a
-            track's recording id (`mbid`), because the catalog keys a
-            track by the recording id its file carries.
+            it stays in the catalog, by upstream design.
 
     EntityTypeFields:
       type: object
@@ -20293,11 +20247,7 @@ components:
           type: boolean
           default: true
           description: >
-            Lock the edited fields. A track's recording id (`mbid`)
-            that is not empty and that its file does not carry is
-            locked either way, since no file holds it for a scan to fall
-            back on; a cleared one, or the one its file carries, follows
-            this.
+            Lock the edited fields.
         force:
           type: boolean
           default: false
@@ -20384,8 +20334,8 @@ components:
             The other albums and release groups an entity edit dissolved
             by re-keying the entity, which only an `mbid` clear does, each
             with the one its members now sit on. Empty for every other
-            edit, when none was dissolved, and when they could not be
-            read; the edit stands either way.
+            edit and when none was dissolved. A person's home pins of a
+            dissolved release follow it to the one it became.
           items:
             $ref: "#/components/schemas/FoldedEntity"
 
@@ -20843,8 +20793,9 @@ components:
           type: boolean
           default: false
           description: >
-            Push tag-formed values into member files; an `mbid` clear strips
-            the id from them.
+            Push tag-formed values into member files, an album's or release
+            group's `mbid` included, which is written only when every member
+            file can take it; an `mbid` clear strips the id from them.
         lock:
           type: boolean
           default: true
@@ -21004,8 +20955,8 @@ components:
             The other albums and release groups this rename dissolved,
             each with the one its members now sit on: an artist merged
             into another folds a release whose title the survivor
-            already has. Empty when none did, and when they could not
-            be read; the rename stands either way.
+            already has. Empty when none did. A person's home pins of a
+            dissolved release follow it to the one it became.
           items:
             $ref: "#/components/schemas/FoldedEntity"
         members:
@@ -23890,16 +23841,16 @@ components:
         isOwner:
           type: boolean
           description: True when the caller owns this playlist and may edit it.
-        hasArt:
-          type: boolean
-          default: false
+        artUrl:
+          type: string
+          format: uri-reference
           description: >
-            A cover is stored for this playlist, readable at
-            `/items/{pid}/art` with the playlist's own PID. It is true
-            for an owner's uploaded cover and for the mosaic the server
-            builds from the members when there is none; the two are the
-            same slot, and uploading wins until it is cleared. Absent
-            means false.
+            Origin-relative URL of the cover stored for this playlist,
+            carrying its version in `v`: an owner's uploaded cover, or
+            the mosaic the server builds from the members when there is
+            none. The two are the same slot, and uploading wins until it
+            is cleared. Absent when no cover is stored.
+          example: /api/v1/items/pl-01JZX5N8QW3F4V9T2B7KD3M9R6/art?v=9f2c4e1ab07d
         itemCount:
           type: integer
           description: >
@@ -24586,8 +24537,10 @@ components:
         artUrl:
           type: string
           format: uri-reference
-          description: Origin-relative URL of the show's artwork endpoint.
-          example: /api/v1/items/pc-01JZX5N8QW3F4V9T2B7KD3M9R6/art
+          description: >
+            Origin-relative URL of the show's cover, carrying its version
+            in `v`. Absent when the show has no cover.
+          example: /api/v1/items/pc-01JZX5N8QW3F4V9T2B7KD3M9R6/art?v=9f2c4e1ab07d
         artSource:
           $ref: "#/components/schemas/ArtSource"
         episodeCount:
@@ -25296,6 +25249,14 @@ components:
             deliberately not used for scrobbling, which reports what the
             station announced.
           example: tr-01JZX5N8QW3F4V9T2B7KD3M9R6
+        nowPlayingItemArtUrl:
+          type: string
+          format: uri-reference
+          description: >
+            Origin-relative URL of `nowPlayingItemPid`'s cover, carrying
+            its version in `v`; present exactly when `nowPlayingItemPid`
+            is. A replaced cover changes the URL.
+          example: /api/v1/items/tr-01JZX5N8QW3F4V9T2B7KD3M9R6/art?v=9f2c4e1ab07d
         nowPlayingArtKey:
           type: string
           pattern: "^[0-9a-f]{32}$"
@@ -26767,18 +26728,17 @@ components:
           format: uri-reference
           description: >
             The URL of the entry's picture, origin-relative. For a
-            catalog entity it is the entity's `/api/v1/items/{pid}/art`,
-            which answers `not-found` only when nothing in the entity's
-            art chain has a picture (an album with no cover of its own
-            falls through to a member's); an artist, author, or show,
-            whose chain is its own picture alone, draws the art of its
-            most-listened item the caller can open when it has none. A
-            station draws its logo, and an entry grouped by name the art
-            of its most-listened item the caller can open. Absent for
-            genres, for an entry whose item or station has left, for an
-            entry grouped by name with no item the caller can open, and
-            for an entry the caller cannot open now.
-          example: /api/v1/items/ar-01JZX5N8QW3F4V9T2B7KD3M9R6/art
+            catalog entity it is the entity's cover, carrying its version
+            in `v` (an album with no cover of its own draws a member's);
+            an artist, author, or show, whose chain is its own picture
+            alone, draws the cover of its most-listened item the caller
+            can open when it has none. A station draws its logo, and an
+            entry grouped by name the cover of its most-listened item the
+            caller can open. Absent for genres, for an entry whose item
+            or station has left, for an entry grouped by name with no
+            item the caller can open, for an entry the caller cannot open
+            now, and for an entry whose picture is no cover at all.
+          example: /api/v1/items/ar-01JZX5N8QW3F4V9T2B7KD3M9R6/art?v=9f2c4e1ab07d
         plays:
           type: integer
           description: Listen sessions attributed to the entry in the range.

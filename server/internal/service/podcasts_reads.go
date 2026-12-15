@@ -250,6 +250,7 @@ func (l *Podcasts) showDTO(ctx context.Context, uc *UserCtx, pod *model.Podcast,
 		FundingMessage:  pod.FundingMessage,
 		Medium:          pod.Medium,
 		Persons:         feedPersonsDTO(pod.Persons),
+		ArtHash:         pod.ArtHash,
 	}
 	if out.SourceType == "" {
 		out.SourceType = "rss"
@@ -274,7 +275,7 @@ func (l *Podcasts) showDTO(ctx context.Context, uc *UserCtx, pod *model.Podcast,
 		if newest, err := l.newestVisibleEpisodeNS(ctx, uc, pod); err == nil {
 			out.LastPublishedNS = newest
 		}
-		out.ArtSource = l.Reads.artSourceForRef(ctx, model.EntityRef{Type: model.ArtPodcast, PID: pod.PID})
+		out.ArtSource = l.Reads.artSourceForRef(ctx, model.EntityRef{Type: model.ArtPodcast, PID: pod.PID}, "")
 	}
 	return out, nil
 }
@@ -576,6 +577,7 @@ func (l *Podcasts) episodeBatchFor(ctx context.Context, views []*model.ItemView)
 type episodeFacts struct {
 	fetches    map[string]wdb.FetchAttempts
 	containers map[model.PID]string
+	art        artVersions
 }
 
 // readEpisodeFacts reads the facts for a page of episodes. views are the
@@ -587,6 +589,18 @@ func (l *Podcasts) readEpisodeFacts(ctx context.Context, eps []*model.Episode, v
 	facts := episodeFacts{containers: map[model.PID]string{}}
 	var waiting []string
 	var unread []model.PID
+	refs := make([]model.EntityRef, 0, len(eps))
+	for _, ep := range eps {
+		refs = append(refs, model.EntityRef{Type: model.ArtEpisode, PID: ep.PID})
+	}
+	if hashes, err := l.artHashes(ctx, refs); err != nil {
+		l.log.Warn("reading episode cover versions", "err", err)
+	} else {
+		facts.art = make(artVersions, len(hashes))
+		for ref, h := range hashes {
+			facts.art[ref.PID] = h
+		}
+	}
 	for _, ep := range eps {
 		switch {
 		case !ep.Downloaded:
@@ -673,6 +687,7 @@ func (l *Podcasts) episodeSummary(ctx context.Context, ep *model.Episode, facts 
 			Album:      clipFeedTitle(ep.PodcastTitle),
 			SortKey:    model.SortKey(ep.Title),
 			DurationMS: ep.DurationMS,
+			ArtHash:    facts.art[ep.PID],
 		},
 		ShowPID:     apiPID(PrefixPodcast, ep.PodcastPID),
 		Season:      ep.Season,

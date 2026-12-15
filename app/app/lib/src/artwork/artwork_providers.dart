@@ -44,11 +44,23 @@ final artworkStoreProvider = Provider<ArtworkStore>((ref) {
     // in the middle of a session.
     token: () => ref.read(repositoryProvider).authToken,
     pinGate: pinRefreshGate(ref),
+    coverVersions: coverVersions(ref),
     reachable: serverReachable(ref),
   );
   ref.onDispose(store.dispose);
   return store;
 });
+
+/// The versioned art URL of each item asked, read off the batched item
+/// lookup. An answer under a pid a kind change has given the item since
+/// is matched to the pid asked by its ULID.
+CoverVersions coverVersions(Ref ref) => (pids) async {
+  final asked = {for (final pid in pids) ulidOf(pid): pid};
+  final answer = await ref.read(repositoryProvider).resolveItems(pids);
+  return <String, String?>{
+    for (final item in answer.items) ?asked[ulidOf(item.pid)]: item.artUrl,
+  };
+};
 
 /// Whether the server is known to be reachable now: the sync engine is
 /// running and connected. Anything else is not known, a cold start whose

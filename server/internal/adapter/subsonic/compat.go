@@ -383,7 +383,7 @@ func (h *Handler) getPodcasts(w http.ResponseWriter, r *http.Request, uc *servic
 			URL:         sub.Show.FeedURL,
 			Title:       sub.Show.Title,
 			Description: sub.Show.DescriptionText(),
-			CoverArt:    sub.Show.PID,
+			CoverArt:    coverID(sub.Show.PID, sub.Show.ArtHash),
 			Status:      "completed",
 		}
 		if includeEpisodes {
@@ -530,7 +530,7 @@ func episodeShape(ep service.EpisodeSummary, show service.PodcastShow) podcastEp
 			Title:       ep.Title,
 			Artist:      ep.Artist,
 			Album:       ep.Album,
-			CoverArt:    ep.PID,
+			CoverArt:    coverID(ep.PID, ep.ArtHash),
 			Duration:    int(ep.DurationMS / 1000),
 			Type:        "podcast",
 			Suffix:      suffix,

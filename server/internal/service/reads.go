@@ -143,7 +143,7 @@ func (l *Reads) Items(ctx context.Context, uc *UserCtx, filter ItemFilter, curso
 	if err != nil {
 		return Page{}, classify(err)
 	}
-	return l.pageDTO(ctx, uc, subs, page, key), nil
+	return l.pageDTO(ctx, uc, subs, page, key)
 }
 
 // browseLists maps API discovery-list names onto WaxBin's. The names
@@ -243,7 +243,7 @@ func (l *Reads) Browse(ctx context.Context, uc *UserCtx, list string, filter Ite
 		if err != nil {
 			return Page{}, classify(err)
 		}
-		return l.pageDTO(ctx, uc, subs, page, key), nil
+		return l.pageDTO(ctx, uc, subs, page, key)
 	}
 	dl, ok := browseLists[list]
 	if !ok {
@@ -274,7 +274,7 @@ func (l *Reads) Browse(ctx context.Context, uc *UserCtx, list string, filter Ite
 	if err != nil {
 		return Page{}, classify(err)
 	}
-	return l.pageDTO(ctx, uc, subs, page, key), nil
+	return l.pageDTO(ctx, uc, subs, page, key)
 }
 
 // episodeFreeLists are the lists Home draws shelves from. Episodes have
@@ -421,8 +421,8 @@ func decodeScopedCursor(cursor, scope string) (string, error) {
 // which in the ordinary case drops nothing, and subs is the follow set
 // the query was built from. A third caller has to build its query the
 // same way, or it will list what the checks hide.
-func (l *Reads) pageDTO(ctx context.Context, uc *UserCtx, subs *subscriptionFilter, p *read.Page, scope string) Page {
-	out := Page{Items: make([]ItemSummary, 0, len(p.Items))}
+func (l *Reads) pageDTO(ctx context.Context, uc *UserCtx, subs *subscriptionFilter, p *read.Page, scope string) (Page, error) {
+	kept := make([]*model.ItemView, 0, len(p.Items))
 	for _, it := range p.Items {
 		if !l.Grants.viewVisible(ctx, uc, it) {
 			continue
@@ -433,12 +433,17 @@ func (l *Reads) pageDTO(ctx context.Context, uc *UserCtx, subs *subscriptionFilt
 		if !advisoryAllows(uc, it) {
 			continue
 		}
-		out.Items = append(out.Items, summary(it))
+		kept = append(kept, it)
 	}
+	items, err := l.summaries(ctx, kept)
+	if err != nil {
+		return Page{}, err
+	}
+	out := Page{Items: items}
 	if p.HasMore {
 		out.Next = encodeScopedCursor(scope, string(p.Next))
 	}
-	return out
+	return out, nil
 }
 
 // searchMaxCandidates bounds how many full-text matches are ranked
@@ -663,7 +668,7 @@ func searchHitDTO(h read.SearchHit, prefix string) SearchHit {
 		// feed gives them.
 		title, subtitle = clipFeedTitle(title), clipFeedTitle(subtitle)
 	}
-	return SearchHit{PID: apiPID(prefix, h.PID), Kind: h.Kind, Title: title, Subtitle: subtitle, Exact: h.Exact}
+	return SearchHit{PID: apiPID(prefix, h.PID), Kind: h.Kind, Title: title, Subtitle: subtitle, Exact: h.Exact, ArtHash: h.ArtHash}
 }
 
 // appendUnseen appends the hits of more that hits does not hold.
@@ -892,8 +897,12 @@ func (l *Reads) Item(ctx context.Context, uc *UserCtx, apiItemPID string) (ItemD
 	if err != nil {
 		return ItemDetail{}, err
 	}
+	art, err := l.itemArtVersions(ctx, []*model.ItemView{it})
+	if err != nil {
+		return ItemDetail{}, err
+	}
 	d := ItemDetail{
-		ItemSummary: summary(it),
+		ItemSummary: summary(it, art),
 		Year:        it.Year,
 		BPM:         it.BPM,
 		TrackTotal:  it.TrackTotal,
@@ -920,7 +929,7 @@ func (l *Reads) Item(ctx context.Context, uc *UserCtx, apiItemPID string) (ItemD
 	if it.Kind == model.KindEpisode {
 		entity = model.ArtEpisode
 	}
-	d.ArtSource = l.artSourceForRef(ctx, model.EntityRef{Type: entity, PID: it.PID})
+	d.ArtSource = l.artSourceForRef(ctx, model.EntityRef{Type: entity, PID: it.PID}, it.AlbumPID)
 	return d, nil
 }
 
@@ -967,6 +976,7 @@ func (l *Reads) Album(ctx context.Context, uc *UserCtx, apiAlbumPID string) (Alb
 		CatalogNumber:   info.CatalogNumber,
 		Media:           info.Media,
 		Country:         info.Country,
+		ArtHash:         info.ArtHash,
 	}
 	// The catalog's counts are catalog-wide: EntityByPID takes no library
 	// or content scope, so they describe the release rather than the
@@ -978,7 +988,7 @@ func (l *Reads) Album(ctx context.Context, uc *UserCtx, apiAlbumPID string) (Alb
 	if fullReach(uc) {
 		out.ItemCount, out.TotalDurationMS = info.ItemCount, info.TotalDurationMS
 	}
-	out.ArtSource = l.artSourceForRef(ctx, model.EntityRef{Type: model.ArtAlbum, PID: info.PID})
+	out.ArtSource = l.artSourceForRef(ctx, model.EntityRef{Type: model.ArtAlbum, PID: info.PID}, "")
 	return out, nil
 }
 
@@ -1053,7 +1063,7 @@ func (l *Reads) Art(ctx context.Context, uc *UserCtx, apiPID, role string, size 
 	if !ok {
 		return ArtBlob{}, errInvalid("unknown art role " + role)
 	}
-	ref, pl, err := l.artTarget(ctx, uc, apiPID)
+	ref, pl, album, err := l.artTarget(ctx, uc, apiPID)
 	if err != nil {
 		return ArtBlob{}, err
 	}
@@ -1064,7 +1074,7 @@ func (l *Reads) Art(ctx context.Context, uc *UserCtx, apiPID, role string, size 
 			return ArtBlob{}, err
 		}
 		if member != nil {
-			ref, generated = *member, true
+			ref, album, generated = *member, "", true
 		}
 	}
 	blob, err := l.lib.ResolveArt(ctx, ref, art, size)
@@ -1074,7 +1084,7 @@ func (l *Reads) Art(ctx context.Context, uc *UserCtx, apiPID, role string, size 
 		}
 		return ArtBlob{}, classify(err)
 	}
-	source := l.artSourceFor(ctx, ref, art, blob.SourceHash, artSourceFromBlob(blob))
+	source := l.artSourceFor(ctx, ref, album, art, blobFront(blob), artSourceFromBlob(blob))
 	if generated {
 		// Drawn from the members for this reader, as the stored cover is
 		// drawn from them for the owner: nobody chose it.
@@ -1146,17 +1156,17 @@ func artSourceMark(attr model.Attribution, level model.ArtEntity, derived bool, 
 // It walks the same chain a front-cover read walks and answers off the row
 // alone, so a detail screen that draws a caption does not pay for the
 // picture it is not going to show.
-func (l *Reads) artSourceForRef(ctx context.Context, ref model.EntityRef) ArtSourceDTO {
+func (l *Reads) artSourceForRef(ctx context.Context, ref model.EntityRef, album model.PID) ArtSourceDTO {
 	prov, err := l.lib.ArtProvenance(ctx, ref, model.ArtRoleFront)
 	if err != nil || prov == nil {
 		return ArtSourceDTO{}
 	}
-	return l.artSourceFor(ctx, ref, model.ArtRoleFront, prov.SourceHash, artSourceFromProvenance(prov))
+	return l.artSourceFor(ctx, ref, album, model.ArtRoleFront, provenanceFront(prov), artSourceFromProvenance(prov))
 }
 
 // artSourceFor is the provenance a caller may be shown for one resolved
-// cover: what the blob carried, a download's thumbnail named as its
-// source's, minus a source URL that is somebody's credential.
+// cover: what the blob carried, a front marked as frontMark marks it,
+// minus a source URL that is somebody's credential.
 //
 // A feed cover's URL is minted from the feed document and lives on the
 // feed's host, so for a credentialed show it carries the same token the
@@ -1167,9 +1177,9 @@ func (l *Reads) artSourceForRef(ctx context.Context, ref model.EntityRef) ArtSou
 // It lives here, between the resolve and every DTO, rather than at the
 // call sites: the leak this closes was four call sites wide, and a
 // fifth would not know the rule either.
-func (l *Reads) artSourceFor(ctx context.Context, ref model.EntityRef, role model.ArtRole, hash string, out ArtSourceDTO) ArtSourceDTO {
+func (l *Reads) artSourceFor(ctx context.Context, ref model.EntityRef, album model.PID, role model.ArtRole, ans frontAnswer, out ArtSourceDTO) ArtSourceDTO {
 	if role == model.ArtRoleFront {
-		out = l.Ingest.downloadMark(ctx, ref, hash, out)
+		out = l.Ingest.frontMark(ctx, ref, album, ans, out)
 	}
 	return l.artSourceRedactor(ctx, ref)(out)
 }
@@ -1228,10 +1238,11 @@ func (l *Reads) feedArtIsPublic(ctx context.Context, ref model.EntityRef) bool {
 	return !l.Podcasts.showIsPrivate(ctx, pod)
 }
 
-// artRef resolves an art read/roles pid to its entity ref; see artTarget.
-func (l *Reads) artRef(ctx context.Context, uc *UserCtx, apiPID string) (model.EntityRef, error) {
-	ref, _, err := l.artTarget(ctx, uc, apiPID)
-	return ref, err
+// artRef resolves an art read/roles pid to its entity ref and an item's
+// album; see artTarget.
+func (l *Reads) artRef(ctx context.Context, uc *UserCtx, apiPID string) (model.EntityRef, model.PID, error) {
+	ref, _, album, err := l.artTarget(ctx, uc, apiPID)
+	return ref, album, err
 }
 
 // artTarget resolves an art pid to its entity ref behind the gate the
@@ -1239,11 +1250,12 @@ func (l *Reads) artRef(ctx context.Context, uc *UserCtx, apiPID string) (model.E
 // caller's grants and content rules, an album or artist with a member
 // the caller is offered, a show while the podcast library is granted,
 // and a playlist of the caller's own or a shared one, which comes back
-// too for the cover rule a reader of somebody else's follows.
-func (l *Reads) artTarget(ctx context.Context, uc *UserCtx, apiPID string) (model.EntityRef, *model.Playlist, error) {
+// too for the cover rule a reader of somebody else's follows. An item
+// answers its album as well, for frontMark.
+func (l *Reads) artTarget(ctx context.Context, uc *UserCtx, apiPID string) (model.EntityRef, *model.Playlist, model.PID, error) {
 	prefix, pid, ok := parseAPIPID(apiPID)
 	if !ok {
-		return model.EntityRef{}, nil, errNotFound("no artwork for pid " + apiPID)
+		return model.EntityRef{}, nil, "", errNotFound("no artwork for pid " + apiPID)
 	}
 	gate := func(ok bool, err error) error {
 		if err != nil {
@@ -1265,35 +1277,35 @@ func (l *Reads) artTarget(ctx context.Context, uc *UserCtx, apiPID string) (mode
 	switch {
 	case prefix == PrefixAlbum:
 		if err := gate(l.entityVisible(ctx, uc, PrefixAlbum, pid)); err != nil {
-			return model.EntityRef{}, nil, err
+			return model.EntityRef{}, nil, "", err
 		}
-		return model.EntityRef{Type: model.ArtAlbum, PID: pid}, nil, nil
+		return model.EntityRef{Type: model.ArtAlbum, PID: pid}, nil, "", nil
 	case prefix == PrefixArtist:
 		if err := gate(l.artistReached(ctx, uc, pid)); err != nil {
-			return model.EntityRef{}, nil, err
+			return model.EntityRef{}, nil, "", err
 		}
-		return model.EntityRef{Type: model.ArtArtist, PID: pid}, nil, nil
+		return model.EntityRef{Type: model.ArtArtist, PID: pid}, nil, "", nil
 	case prefix == PrefixPodcast:
 		// A show is not a catalog item: it resolves to its own art level
 		// (its feed image) behind what the show's detail answers.
 		if err := gate(l.Podcasts.showReached(ctx, uc, pid)); err != nil {
-			return model.EntityRef{}, nil, err
+			return model.EntityRef{}, nil, "", err
 		}
-		return model.EntityRef{Type: model.ArtPodcast, PID: pid}, nil, nil
+		return model.EntityRef{Type: model.ArtPodcast, PID: pid}, nil, "", nil
 	case prefix == PrefixPlaylist:
 		pl, err := l.Playlists.resolvePlaylist(ctx, uc, apiPID)
 		if err != nil {
-			return model.EntityRef{}, nil, missing(err)
+			return model.EntityRef{}, nil, "", missing(err)
 		}
-		return model.EntityRef{Type: model.ArtPlaylist, PID: pl.PID}, pl, nil
+		return model.EntityRef{Type: model.ArtPlaylist, PID: pl.PID}, pl, "", nil
 	case itemPrefix(prefix):
 		it, err := l.Grants.getVisibleItem(ctx, uc, apiPID)
 		if err != nil {
-			return model.EntityRef{}, nil, missing(err)
+			return model.EntityRef{}, nil, "", missing(err)
 		}
-		return itemArtRef(it), nil, nil
+		return it.ArtRef(), nil, it.AlbumPID, nil
 	default:
-		return model.EntityRef{}, nil, errNotFound("no artwork for pid " + apiPID)
+		return model.EntityRef{}, nil, "", errNotFound("no artwork for pid " + apiPID)
 	}
 }
 
@@ -1310,7 +1322,10 @@ func (l *Reads) artTarget(ctx context.Context, uc *UserCtx, apiPID string) (mode
 // releasing its own pin would open nothing. On the front the two pins
 // are one field and the two values agree.
 type ArtRoleInfoDTO struct {
-	Role       string
+	Role string
+	// SourceHash is the version of the slot's picture, empty for a pin
+	// with nothing behind it.
+	SourceHash string
 	Format     string
 	Width      int
 	Height     int
@@ -1328,6 +1343,9 @@ type ArtRoleInfoDTO struct {
 type ArtRolesDTO struct {
 	Roles     []ArtRoleInfoDTO
 	ArtSource ArtSourceDTO
+	// ArtHash is the version of the cover a front-cover read answers,
+	// empty for none.
+	ArtHash string
 }
 
 // ItemArtRoles lists the artwork slots an entity holds at its own level
@@ -1335,7 +1353,7 @@ type ArtRolesDTO struct {
 // signal the front-cover read cannot give. Accepts the PIDs Art does,
 // behind the same gate.
 func (l *Reads) ItemArtRoles(ctx context.Context, uc *UserCtx, apiPID string) (ArtRolesDTO, error) {
-	ref, err := l.artRef(ctx, uc, apiPID)
+	ref, album, err := l.artRef(ctx, uc, apiPID)
 	if err != nil {
 		return ArtRolesDTO{}, err
 	}
@@ -1346,9 +1364,14 @@ func (l *Reads) ItemArtRoles(ctx context.Context, uc *UserCtx, apiPID string) (A
 		}
 		return ArtRolesDTO{}, classify(err)
 	}
+	hashes, err := l.artHashes(ctx, []model.EntityRef{ref})
+	if err != nil {
+		return ArtRolesDTO{}, err
+	}
 	out := ArtRolesDTO{
 		Roles:     make([]ArtRoleInfoDTO, 0, len(infos)),
-		ArtSource: l.artSourceForRef(ctx, ref),
+		ArtSource: l.artSourceForRef(ctx, ref, album),
+		ArtHash:   hashes[ref],
 	}
 	// Every row through the same rule the envelope's mark goes through.
 	// These are the call sites artSourceFor's comment warned would not
@@ -1361,11 +1384,12 @@ func (l *Reads) ItemArtRoles(ctx context.Context, uc *UserCtx, apiPID string) (A
 		if i.Role == model.ArtRoleFront {
 			// A slot is the entity's own, so it answers at the entity's level.
 			mark.Level = string(ref.Type)
-			mark = l.Ingest.downloadMark(ctx, ref, i.SourceHash, mark)
+			mark = l.Ingest.frontMark(ctx, ref, album, frontAnswer{hash: i.SourceHash, placeholder: i.Placeholder}, mark)
 		}
 		mark = redact(mark)
 		role := ArtRoleInfoDTO{
 			Role:       string(i.Role),
+			SourceHash: i.SourceHash,
 			Format:     i.Format,
 			Width:      i.Width,
 			Height:     i.Height,

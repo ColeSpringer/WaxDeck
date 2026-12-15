@@ -164,6 +164,82 @@ class NspReport {
   final SmartRule? rule;
 }
 
+/// A playlist: a manual ordered list (`static`) or a rule evaluated per user on
+/// read (`smart`). `rule` is present only for smart playlists. `itemCount` is
+/// always the caller's own view of the membership: present and live for a
+/// static playlist, computed on detail reads and omitted from list pages for a
+/// smart one.
+class Playlist {
+  const Playlist({
+    required this.pid,
+    required this.name,
+    required this.kind,
+    required this.visibility,
+    required this.ownerName,
+    required this.isOwner,
+    required this.createdAt,
+    required this.updatedAt,
+    this.previousPid,
+    this.description,
+    this.artUrl,
+    this.itemCount,
+    this.rule,
+  });
+
+  /// Type-prefixed ULID. Stable for the playlist's lifetime, including across
+  /// rule edits.
+  final String pid;
+
+  /// Retired. Rule edits once reissued the pid and set this to the retired one;
+  /// edits now apply in place under a stable pid, so this is never populated.
+  /// Retained for wire compatibility and always absent.
+  final String? previousPid;
+
+  /// Display name.
+  final String name;
+
+  /// The owner's note on the playlist, as stored: trimmed, line breaks as line
+  /// feeds. Absent when there is none.
+  final String? description;
+
+  /// `static` (manual ordered members) or `smart` (rule evaluated on read). A
+  /// string, not a closed enum; clients must treat unknown kinds as read-only.
+  final String kind;
+
+  /// `private` (owner only) or `shared` (readable by every user). A string, not
+  /// a closed enum.
+  final String visibility;
+
+  /// The owning user's display name.
+  final String ownerName;
+
+  /// True when the caller owns this playlist and may edit it.
+  final bool isOwner;
+
+  /// Origin-relative URL of the cover stored for this playlist, carrying its
+  /// version in `v`: an owner's uploaded cover, or the mosaic the server builds
+  /// from the members when there is none. The two are the same slot, and
+  /// uploading wins until it is cleared. Absent when no cover is stored.
+  /// Arrives resolved against the client's base URL.
+  final String? artUrl;
+
+  /// How many members this caller is offered, which is what the member listing
+  /// beside it returns: archived items, items in libraries the caller has no
+  /// grant for, and episodes of unsubscribed shows are all out of it. Entries,
+  /// not distinct items, so a static playlist holding one track twice counts it
+  /// twice. Live and exact for a static playlist; computed for smart playlists
+  /// on detail reads and absent on list pages.
+  final int? itemCount;
+
+  final SmartRule? rule;
+
+  /// When the playlist was created.
+  final DateTime createdAt;
+
+  /// When the playlist row last changed.
+  final DateTime updatedAt;
+}
+
 /// Create a playlist.
 class PlaylistCreate {
   const PlaylistCreate({

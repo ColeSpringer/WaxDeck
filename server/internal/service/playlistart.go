@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"slices"
-	"strconv"
 	"sync"
 	"time"
 
@@ -26,7 +25,7 @@ import (
 // beside it, so it rides the same blob store, thumbnail cache, and ETag
 // as every other cover and needs no second serving path. The cost of
 // that is provenance: the catalog cannot tell a mosaic from an upload,
-// since both are a front-role art row that sets HasArt. playlist_cover
+// since both are a front-role art row that sets ArtHash. playlist_cover
 // carries the difference, plus the fingerprint that says when a mosaic
 // has gone stale.
 
@@ -45,13 +44,12 @@ const coverMosaicSize = ArtSizeMosaic
 const coverScanDepth = 64
 
 // playlistCoverFingerprint hashes the ordered member pids a generated
-// cover was built from, scoped by the artwork-write epoch. The playlist
-// read has the member list in hand already, so this costs nothing per
-// read and catches every membership change and reorder; the epoch
-// catches the other way a mosaic goes stale, a member replacing its own
-// cover in place, which moves no member pid. Neither term needs an art
-// resolve, which is what keeps this off the per-read cost.
-func playlistCoverFingerprint(items []*model.ItemView, artEpoch int64) string {
+// cover was built from, each with the hash of the front cover it shows.
+// The pids catch every membership change and reorder; the hashes catch
+// the other way a mosaic goes stale, a member's cover changing in place,
+// whether by an edit here or by files retagged and rescanned. A member
+// with no cover has no entry and hashes as empty.
+func playlistCoverFingerprint(items []*model.ItemView, hashes map[model.EntityRef]string) string {
 	h := sha256.New()
 	for i, it := range items {
 		if i == coverScanDepth {
@@ -59,8 +57,21 @@ func playlistCoverFingerprint(items []*model.ItemView, artEpoch int64) string {
 		}
 		h.Write([]byte(it.PID))
 		h.Write([]byte{0})
+		h.Write([]byte(hashes[it.ArtRef()]))
+		h.Write([]byte{0})
 	}
-	return strconv.FormatInt(artEpoch, 10) + "-" + hex.EncodeToString(h.Sum(nil)[:16])
+	return hex.EncodeToString(h.Sum(nil)[:16])
+}
+
+// memberArtHashes reads the front cover hash of the first coverScanDepth
+// members in one call.
+func (l *Playlists) memberArtHashes(ctx context.Context, items []*model.ItemView) (map[model.EntityRef]string, error) {
+	items = items[:min(len(items), coverScanDepth)]
+	refs := make([]model.EntityRef, len(items))
+	for i, it := range items {
+		refs[i] = it.ArtRef()
+	}
+	return l.lib.ArtHashes(ctx, refs)
 }
 
 // reshufflesEveryRead reports whether a smart playlist draws a
@@ -79,8 +90,8 @@ func reshufflesEveryRead(pl *model.Playlist) bool {
 // time anyone looks at it.
 //
 // Failures are logged, not returned: a playlist that cannot be
-// decorated still lists.
-func (l *Playlists) syncPlaylistCover(ctx context.Context, pl *model.Playlist, items []*model.ItemView) {
+// decorated still lists. It reports whether the stored cover changed.
+func (l *Playlists) syncPlaylistCover(ctx context.Context, pl *model.Playlist, items []*model.ItemView) bool {
 	rec, err := l.db.PlaylistCoverFor(ctx, string(pl.PID))
 	switch {
 	case err == nil:
@@ -88,37 +99,37 @@ func (l *Playlists) syncPlaylistCover(ctx context.Context, pl *model.Playlist, i
 		rec = wdb.PlaylistCover{PlaylistPID: string(pl.PID)}
 	default:
 		l.log.Warn("reading playlist cover state", "playlist", pl.PID, "err", err)
-		return
+		return false
 	}
 	// A user's upload wins and is never regenerated. Clearing it is what
 	// hands the slot back (ClearEntityArtwork flips the origin). A
 	// synced playlist's source thumbnail holds the slot the same way,
 	// except the sync reconciler is what refreshes it.
 	if rec.Origin == wdb.CoverCustom || rec.Origin == wdb.CoverSource {
-		return
+		return false
 	}
 	generated := rec.Origin == wdb.CoverGenerated
 	if generated && reshufflesEveryRead(pl) {
-		return
+		return false
 	}
-	epoch, err := l.db.ArtEpoch(ctx)
+	hashes, err := l.memberArtHashes(ctx, items)
 	if err != nil {
-		l.log.Warn("reading the art epoch", "playlist", pl.PID, "err", err)
-		return
+		l.log.Warn("reading member cover hashes", "playlist", pl.PID, "err", err)
+		return false
 	}
 	// The fingerprint alone decides, deliberately: a playlist whose
-	// members carry no art generates nothing, and cross-checking HasArt
+	// members carry no art generates nothing, and cross-checking ArtHash
 	// here would read that empty result as a missing cover and re-resolve
 	// every member on every read forever.
-	fp := playlistCoverFingerprint(items, epoch)
+	fp := playlistCoverFingerprint(items, hashes)
 	if generated && rec.Fingerprint == fp {
-		return
+		return false
 	}
 	// One generation per playlist at a time. A shared playlist opened by
 	// several people right after a member repaint would otherwise have
 	// each reader resolve four covers and composite the same image.
 	if !l.claimCoverSync(pl.PID) {
-		return
+		return false
 	}
 	defer l.releaseCoverSync(pl.PID)
 
@@ -132,14 +143,14 @@ func (l *Playlists) syncPlaylistCover(ctx context.Context, pl *model.Playlist, i
 		// and so are the members it was drawn from.
 		l.log.Warn("composing playlist cover", "playlist", pl.PID, "err", err)
 		l.recordGeneratedCover(ctx, pl.PID, fp, rec.Sources)
-		return
+		return false
 	}
 	// The recorded sources vouch for the stored image, so they are
 	// forgotten before another is stored: an image whose own sources then
 	// fail to be recorded goes to no reader who cannot see every member.
 	if err := l.db.ForgetPlaylistCoverSources(ctx, string(pl.PID)); err != nil {
 		l.log.Warn("forgetting playlist cover sources", "playlist", pl.PID, "err", err)
-		return
+		return false
 	}
 	// Empty bytes clear the slot: a playlist whose members all lost their
 	// art should lose the mosaic built from it, not keep a stale one.
@@ -153,10 +164,12 @@ func (l *Playlists) syncPlaylistCover(ctx context.Context, pl *model.Playlist, i
 		Lock: model.LockOff, Force: true, Source: model.SourceGenerated,
 	}); err != nil {
 		l.log.Warn("storing playlist cover", "playlist", pl.PID, "err", err)
-		return
+		return false
 	}
+	prev := pl.ArtHash
 	pl.ArtHash = l.storedPlaylistArtHash(ctx, pl.PID)
 	l.recordGeneratedCover(ctx, pl.PID, fp, drawn)
+	return pl.ArtHash != prev
 }
 
 // storedPlaylistArtHash is the hash the catalog serves for a playlist's
@@ -172,7 +185,7 @@ func (l *Playlists) storedPlaylistArtHash(ctx context.Context, pid model.PID) st
 	return hashes[ref]
 }
 
-// recordGeneratedCover stamps the member set and art epoch a generated
+// recordGeneratedCover stamps the member set and cover hashes a generated
 // cover was built at, so the next read knows it is current, and the
 // members its tiles came from (nil where that is not known).
 func (l *Playlists) recordGeneratedCover(ctx context.Context, playlistPID model.PID, fingerprint string, sources []string) {
@@ -235,17 +248,13 @@ func (l *Playlists) coverSources(ctx context.Context, items []*model.ItemView) [
 		if i == coverScanDepth || len(out) == art.MosaicTiles {
 			break
 		}
-		entity := model.ArtTrack
-		if it.Kind == model.KindEpisode {
-			entity = model.ArtEpisode
-		}
 		// Ask for the mosaic's own edge rather than the original. Every
 		// tile is scaled into a quadrant half that wide, so a full-size
 		// original would be decoded and thrown away; the catalog serves the
 		// source untouched when it is already within the box, which most
 		// covers are, and the single-cover fallback below then stores a
 		// sensibly sized image rather than a multi-megabyte scan.
-		blob, err := l.lib.ResolveArt(ctx, model.EntityRef{Type: entity, PID: it.PID},
+		blob, err := l.lib.ResolveArt(ctx, it.ArtRef(),
 			model.ArtRoleFront, coverMosaicSize)
 		if err != nil || blob == nil || len(blob.Bytes) == 0 {
 			continue
@@ -343,12 +352,8 @@ func (l *Playlists) readerMemberCover(ctx context.Context, uc *UserCtx, pl *mode
 	if err != nil {
 		return nil, classify(err)
 	}
-	epoch, err := l.db.ArtEpoch(ctx)
-	if err != nil {
-		return nil, &Error{Kind: KindInternal, Err: err}
-	}
 	key := readerCoverKey{playlist: pl.PID, user: uc.ID, scope: uc.ScopeKey()}
-	stamp := readerCoverStamp{generation: l.library.catalogGeneration(), head: head, art: epoch, updated: pl.UpdatedAt}
+	stamp := readerCoverStamp{generation: l.library.catalogGeneration(), head: head, updated: pl.UpdatedAt}
 	ref, held := l.readerCovers.get(key, stamp)
 	if !held {
 		if ref, err = l.firstShownCover(ctx, uc, pl); err != nil {
@@ -400,10 +405,10 @@ type readerCoverKey struct {
 }
 
 // readerCoverStamp is what a kept answer stands on: the catalog's
-// generation and change-log head, the artwork epoch, and the playlist's
-// own last change.
+// generation and change-log head, which a cover write moves, and the
+// playlist's own last change.
 type readerCoverStamp struct {
-	generation, head, art, updated int64
+	generation, head, updated int64
 }
 
 type readerCoverEntry struct {
@@ -471,16 +476,6 @@ func composePlaylistCover(covers []coverTile) ([]byte, []string, error) {
 	}
 	raw, err := art.Mosaic(tiles, coverMosaicSize)
 	return raw, drawn, err
-}
-
-// noteArtworkChanged records that artwork somewhere in the catalog moved,
-// so generated playlist covers built from it refresh on their next read.
-// Failures are logged: a missed bump leaves a mosaic stale until the
-// membership next changes, which is not worth failing an art edit over.
-func (l *Playlists) noteArtworkChanged(ctx context.Context) {
-	if err := l.db.BumpArtEpoch(ctx); err != nil {
-		l.log.Warn("recording an artwork change", "err", err)
-	}
 }
 
 // claimPlaylistCoverCustom records a user's upload as the playlist's

@@ -787,6 +787,7 @@ type recheckInputs struct {
 	moves    map[model.PID]bool
 	findings map[string]*fileFinding
 	lyrics   map[model.PID]bool
+	held     recordingHolders
 }
 
 // recheckHealthRule re-tests one rule for every item the index holds it
@@ -823,6 +824,9 @@ func (l *Health) recheckHealthRule(ctx context.Context, rule string, scope []str
 		items, err := l.presentItems(ctx, chunk)
 		if err != nil {
 			return res, err
+		}
+		if rule == ruleWriteUnsynced {
+			in.held = l.heldRecordings(ctx, slices.Collect(maps.Values(items)), in.findings)
 		}
 		for _, pid := range chunk {
 			it, ok := items[model.PID(pid)]
@@ -913,7 +917,7 @@ func (l *Health) stillFails(ctx context.Context, rule string, it *model.ItemView
 	case rulePathMismatch:
 		return in.moves[it.PID]
 	case ruleWriteUnsynced:
-		rules, _ := l.itemFileRules(ctx, it, in.findings)
+		rules, _ := l.itemFileRules(ctx, it, in.findings, in.held)
 		return in.findings == nil || slices.Contains(rules, ruleWriteUnsynced)
 	}
 	return true

@@ -46,7 +46,13 @@ func (l *Ingest) itemWriteDrift(ctx context.Context, it *model.ItemView) (writeD
 			}
 		}
 	}
-	d.owed = owedToFiles(it, owed)
+	var held recordingHolders
+	if it.Kind == model.KindTrack && slices.Contains(owed, recordingIDField) {
+		if held, err = readRecordingHolders(ctx, l.lib, []string{it.MBID}); err != nil {
+			return writeDrift{}, classify(err)
+		}
+	}
+	d.owed = owedToFiles(it, owed, held)
 	return d, nil
 }
 
@@ -120,7 +126,8 @@ func creditTwin(k model.Kind, role string) string {
 // payWriteDrift re-asserts each owed value through the verb that owns
 // it, with write-back, under the attribution the value carries so the
 // fix does not turn a source's value into a person's: scalar fields,
-// credits, custom tags and the item's own front cover. A file that
+// credits, custom tags, the item's own front cover and its album's and
+// release group's ids. A file that
 // refused or lost a write, and that nothing else here writes, is
 // rewritten by re-asserting its title.
 func (l *Ingest) payWriteDrift(ctx context.Context, it *model.ItemView, drift writeDrift) error {
@@ -154,6 +161,7 @@ func (l *Ingest) payWriteDrift(ctx context.Context, it *model.ItemView, drift wr
 		fields[a][key] = value
 	}
 	var roles, tags []string
+	var entities []model.MergeEntity
 	var art bool
 	for _, key := range drift.owed {
 		role, credit := model.CutCreditPrefix(key)
@@ -171,6 +179,10 @@ func (l *Ingest) payWriteDrift(ctx context.Context, it *model.ItemView, drift wr
 			tags = append(tags, tagKey)
 		case key == model.OwedArt:
 			art = true
+		case key == model.OwedAlbumMBID:
+			entities = append(entities, model.MergeAlbum)
+		case key == model.OwedReleaseGroupMBID:
+			entities = append(entities, model.MergeReleaseGroup)
 		case vocabulary[key]:
 			payField(key, values[key])
 		}
@@ -234,7 +246,70 @@ func (l *Ingest) payWriteDrift(ctx context.Context, it *model.ItemView, drift wr
 	if art {
 		errs = append(errs, l.payOwedArt(ctx, it, attributionOf(model.OwedArt)))
 	}
+	for _, et := range entities {
+		errs = append(errs, l.payOwedEntityID(ctx, it, et))
+	}
 	return errors.Join(errs...)
+}
+
+// payOwedEntityID writes the id of the item's album or release group into
+// every member file again, as the entity's own edit does, under the
+// attribution the id carries. An id cleared in the catalog has nothing to
+// write and stays owed.
+func (l *Ingest) payOwedEntityID(ctx context.Context, it *model.ItemView, et model.MergeEntity) error {
+	pid := it.AlbumPID
+	if et == model.MergeReleaseGroup {
+		pid = it.ReleaseGroupPID
+	}
+	if pid == "" {
+		return nil
+	}
+	id, ok := l.entityMBID(ctx, et, pid)
+	if !ok || id == "" {
+		return nil
+	}
+	a := model.Attribution{Source: model.SourceTag}
+	if row := l.entityMBIDRow(ctx, et, pid); row != nil {
+		a = model.Attribution{Source: row.Source, Provider: row.Provider}
+	}
+	// An mbid edit drops the entity's unlocked fetched art even when the
+	// id is unchanged, and writing a cover back would owe an album's
+	// front to every member file. So its fetched rows are pinned across
+	// the write and released after it, even when the fix is cancelled
+	// mid-write: the same pictures, under the same labels.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	ref := model.EntityRef{Type: model.ArtAlbum, PID: pid}
+	if et == model.MergeReleaseGroup {
+		ref.Type = model.ArtReleaseGroup
+	}
+	var pinned []model.ArtRole
+	if roles, err := l.lib.ArtRoles(ctx, ref); err == nil {
+		for _, r := range roles {
+			if r.Source != model.SourceEnrichment || r.Locked || r.SourceHash == "" {
+				continue
+			}
+			if _, err := l.lib.SetArtLock(ctx, ref.Type, pid, r.Role, true); err != nil {
+				l.log.Warn("health: keeping a fetched cover", "entity", et, "pid", pid, "role", r.Role, "err", err)
+				continue
+			}
+			pinned = append(pinned, r.Role)
+		}
+	}
+	if l.entityIDPinHook != nil {
+		l.entityIDPinHook()
+	}
+	_, err := l.lib.EditEntity(ctx, et, pid, map[string]string{"mbid": id}, waxbin.EntityEditOptions{
+		WriteBack: true, Force: true, Lock: model.LockUnchanged, Source: a.Source, Provider: a.Provider,
+	})
+	release := context.WithoutCancel(ctx)
+	for _, role := range pinned {
+		if _, e := l.lib.SetArtLock(release, ref.Type, pid, role, false); e != nil {
+			l.log.Warn("health: releasing a fetched cover", "entity", et, "pid", pid, "role", role, "err", e)
+		}
+	}
+	return err
 }
 
 // payOwedArt embeds the item's own front cover in its files again. A

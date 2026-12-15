@@ -10,6 +10,7 @@ import (
 	"image/png"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -145,8 +146,8 @@ func TestPlaylistCoverAcrossSurfaces(t *testing.T) {
 		t.Fatalf("playlist create status = %d (%s)", created.StatusCode, body)
 	}
 	pl := decode[Playlist](t, created)
-	if pl.HasArt == nil || !*pl.HasArt {
-		t.Fatalf("hasArt = %v on a playlist whose members all carry covers", pl.HasArt)
+	if pl.ArtUrl == nil || !strings.Contains(*pl.ArtUrl, "?v=") {
+		t.Fatalf("artUrl = %v on a playlist whose members all carry covers", pl.ArtUrl)
 	}
 
 	// The first-party art endpoint answers the playlist pid.
@@ -173,19 +174,17 @@ func TestPlaylistCoverAcrossSurfaces(t *testing.T) {
 
 	// The compatibility surface advertises the cover on the playlist
 	// header and serves the same bytes under the same validator.
-	var listed bool
+	var coverArt string
 	for _, p := range subsonicPlaylists(t, h, secret) {
 		if p.ID == pl.Pid {
-			listed = true
-			if p.CoverArt != pl.Pid {
-				t.Errorf("subsonic coverArt = %q, want the playlist id %q", p.CoverArt, pl.Pid)
-			}
+			coverArt = p.CoverArt
 		}
 	}
-	if !listed {
-		t.Fatal("the playlist is missing from getPlaylists")
+	_, version, _ := strings.Cut(*pl.ArtUrl, "?v=")
+	if want := pl.Pid + "." + version[:16]; coverArt != want {
+		t.Fatalf("subsonic coverArt = %q, want the playlist id and its cover's version %q", coverArt, want)
 	}
-	status, subETag, subBody := subsonicCoverArt(t, h, secret, pl.Pid, "")
+	status, subETag, subBody := subsonicCoverArt(t, h, secret, coverArt, "")
 	if status != 200 {
 		t.Fatalf("subsonic getCoverArt status = %d", status)
 	}

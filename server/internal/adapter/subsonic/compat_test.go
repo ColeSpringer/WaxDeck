@@ -69,3 +69,19 @@ func TestEpisodeShape(t *testing.T) {
 		t.Fatalf("episode of an explicit show = %q, want explicit", got.ExplicitStatus)
 	}
 }
+
+// TestEpisodeShapeCoverVersion: an episode row's coverArt carries the
+// version its page already read, and none without a cover.
+func TestEpisodeShapeCoverVersion(t *testing.T) {
+	show := service.PodcastShow{PID: "pc-01JZX5N8QW3F4V9T2B7KD3M9R7"}
+	ep := service.EpisodeSummary{ItemSummary: service.ItemSummary{
+		PID: "ep-01JZX5N8QW3F4V9T2B7KD3M9R6", ArtHash: "0123456789abcdef0123",
+	}}
+	if got, want := episodeShape(ep, show).CoverArt, ep.PID+".0123456789abcdef"; got != want {
+		t.Errorf("coverArt = %q, want %q", got, want)
+	}
+	ep.ArtHash = ""
+	if got := episodeShape(ep, show).CoverArt; got != "" {
+		t.Errorf("coverArt of a coverless episode = %q, want none", got)
+	}
+}

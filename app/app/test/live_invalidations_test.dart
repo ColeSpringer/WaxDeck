@@ -807,112 +807,6 @@ void main() {
     expect(user, 1);
   });
 
-  group('a catalog invalidation', () {
-    late void Function(String) deliver;
-
-    /// What the listener did, in order.
-    late List<Object> heard;
-    late LiveInvalidations live;
-
-    setUp(() {
-      heard = [];
-      live =
-          LiveInvalidations(
-              channelFactory:
-                  ({required onFrame, required onDone, required subscribe}) {
-                    deliver = onFrame;
-                    return _GatedChannel(
-                      gate: Completer<void>(),
-                      onFrame: onFrame,
-                      onDone: onDone,
-                      subscribe: subscribe,
-                    );
-                  },
-              onCatalog: () => heard.add('catalog'),
-              onUser: () => heard.add('user'),
-            )
-            ..onCatalogNamed = ((names) {
-              heard.add(names.unnamed ? 'unnamed' : names.pids);
-            })
-            ..start();
-      addTearDown(live.stop);
-    });
-
-    void say(Object? pids, {Object? unnamed}) => deliver(
-      jsonEncode({
-        'type': 'invalidate',
-        'topic': 'catalog',
-        'pids': ?pids,
-        'unnamed': ?unnamed,
-      }),
-    );
-
-    test('that names what moved hands the names on, then refreshes', () {
-      say(['al-AAA', 'tr-BBB']);
-      expect(heard, [
-        ['al-AAA', 'tr-BBB'],
-        'catalog',
-      ]);
-    });
-
-    test('that names nothing only refreshes', () {
-      say(null);
-      expect(heard, ['catalog']);
-    });
-
-    test('whose names do not read as names is a plain one', () {
-      say('al-AAA');
-      say(['al-AAA', 7]);
-      say(<String>[]);
-      say({'al-AAA': true});
-      expect(heard, ['catalog', 'catalog', 'catalog', 'catalog']);
-    });
-
-    test('that left entities unnamed says so, then refreshes', () {
-      say(null, unnamed: true);
-      expect(heard, ['unnamed', 'catalog']);
-    });
-
-    test('whose marker does not read as one is a plain one', () {
-      say(null, unnamed: false);
-      say(null, unnamed: 'true');
-      say(null, unnamed: 1);
-      expect(heard, ['catalog', 'catalog', 'catalog']);
-    });
-
-    test('that carries the marker beside names is unnamed: they are not '
-        'all of them', () {
-      say(['al-AAA'], unnamed: true);
-      expect(heard, ['unnamed', 'catalog']);
-    });
-
-    test('refreshes though the names\' listener throws, which is heard as '
-        'itself', () {
-      final surfaced = <Object>[];
-      runZonedGuarded(() {
-        live.onCatalogNamed = (_) => throw StateError('the listener broke');
-        say(['al-AAA']);
-        say(null, unnamed: true);
-      }, (error, _) => surfaced.add(error));
-      expect(heard, ['catalog', 'catalog']);
-      expect(surfaced, [isA<StateError>(), isA<StateError>()]);
-    });
-
-    test('says nothing of names for another topic', () {
-      deliver(
-        jsonEncode({
-          'type': 'invalidate',
-          'topic': 'user',
-          'pids': ['al-AAA'],
-        }),
-      );
-      deliver(
-        jsonEncode({'type': 'invalidate', 'topic': 'user', 'unnamed': true}),
-      );
-      expect(heard, ['user', 'user']);
-    });
-  });
-
   group('a resync', () {
     late void Function(String) deliver;
 
@@ -921,48 +815,41 @@ void main() {
 
     setUp(() {
       heard = [];
-      final live =
-          LiveInvalidations(
-              channelFactory:
-                  ({required onFrame, required onDone, required subscribe}) {
-                    deliver = onFrame;
-                    return _GatedChannel(
-                      gate: Completer<void>(),
-                      onFrame: onFrame,
-                      onDone: onDone,
-                      subscribe: subscribe,
-                    );
-                  },
-              onCatalog: () => heard.add('catalog'),
-              onUser: () => heard.add('user'),
-            )
-            ..onCatalogNamed = ((names) {
-              heard.add(names.unnamed ? 'unnamed' : 'named');
-            })
-            ..start();
+      final live = LiveInvalidations(
+        channelFactory:
+            ({required onFrame, required onDone, required subscribe}) {
+              deliver = onFrame;
+              return _GatedChannel(
+                gate: Completer<void>(),
+                onFrame: onFrame,
+                onDone: onDone,
+                subscribe: subscribe,
+              );
+            },
+        onCatalog: () => heard.add('catalog'),
+        onUser: () => heard.add('user'),
+      )..start();
       addTearDown(live.stop);
     });
 
     void say(String? topic) =>
         deliver(jsonEncode({'type': 'resync', 'topic': ?topic}));
 
-    // A replaced or repaired catalog can change any cover.
-    test('that covers the catalog says entities went unnamed before the '
-        'refresh it prompts', () {
+    test('that covers the catalog refreshes it', () {
       say('catalog');
-      expect(heard, ['unnamed', 'catalog']);
+      expect(heard, ['catalog']);
 
       heard.clear();
       say(null);
-      expect(heard, ['unnamed', 'catalog', 'user']);
+      expect(heard, ['catalog', 'user']);
     });
 
-    test('of the user topic says nothing of names', () {
+    test('of the user topic refreshes that alone', () {
       say('user');
       expect(heard, ['user']);
     });
 
-    test('of a topic this build does not know says nothing of names', () {
+    test('of a topic this build does not know refreshes both', () {
       say('lyrics');
       expect(heard, ['catalog', 'user']);
     });
@@ -1315,168 +1202,6 @@ void main() {
         heard.clear();
         say(const {'type': 'invalidate', 'topic': 'user'});
         expect(heard, ['user'], reason: 'and hears the socket as it speaks');
-      });
-
-      /// What a frame said of the entities that changed, as heard.
-      void hearNames() => live.onCatalogNamed = (names) => heard.add(
-        names.unnamed ? 'unnamed' : 'named ${names.pids.join(' ')}',
-      );
-
-      testWidgets('hands on a held catalog frame with what it said of the '
-          'entities that changed', (tester) async {
-        hearNames();
-        await back(tester);
-        say(const {
-          'type': 'invalidate',
-          'topic': 'catalog',
-          'pids': ['al-AAA', 'tr-BBB'],
-        });
-        say(const {'type': 'invalidate', 'topic': 'catalog'});
-        say(const {'type': 'invalidate', 'topic': 'catalog', 'unnamed': true});
-        await tester.pump();
-        expect(heard, isEmpty);
-
-        answer.complete(true);
-        await tester.pump();
-        expect(heard, [
-          ...caughtUp,
-          'named al-AAA tr-BBB',
-          'catalog',
-          'catalog',
-          'unnamed',
-          'catalog',
-        ]);
-      });
-
-      /// More frames than are held, none of them the catalog's.
-      void spill() {
-        for (var i = 0; i <= LiveInvalidations.mostHeld; i++) {
-          say(const {'type': 'invalidate', 'topic': 'player'});
-        }
-      }
-
-      // The catch-up's own order: connected, the catalog, the user
-      // topic, then the two a spill adds.
-      const spilledUnnamed = [
-        'connected',
-        'unnamed',
-        'catalog',
-        'user',
-        'player',
-        'radio',
-      ];
-
-      testWidgets('names let go with a spill count as unnamed: the catch-up '
-          'says so before it refreshes, once', (tester) async {
-        hearNames();
-        await back(tester);
-        say(const {
-          'type': 'invalidate',
-          'topic': 'catalog',
-          'pids': ['al-AAA'],
-        });
-        spill();
-        await tester.pump();
-
-        answer.complete(true);
-        await tester.pump();
-        expect(heard, spilledUnnamed);
-
-        // The next return let nothing go.
-        heard.clear();
-        answer = Completer<bool>();
-        link.attempts.last.drop(1006);
-        await tester.pump(const Duration(seconds: 1));
-        answer.complete(true);
-        await tester.pump();
-        expect(heard, caughtUp);
-      });
-
-      testWidgets('so does a marker let go with one, and names said after '
-          'it', (tester) async {
-        hearNames();
-        await back(tester);
-        say(const {'type': 'invalidate', 'topic': 'catalog', 'unnamed': true});
-        spill();
-        answer.complete(true);
-        await tester.pump();
-        expect(heard, spilledUnnamed);
-
-        heard.clear();
-        answer = Completer<bool>();
-        link.attempts.last.drop(1006);
-        await tester.pump(const Duration(seconds: 1));
-        spill();
-        say(const {
-          'type': 'invalidate',
-          'topic': 'catalog',
-          'pids': ['al-AAA'],
-        });
-        answer.complete(true);
-        await tester.pump();
-        expect(heard, spilledUnnamed);
-      });
-
-      testWidgets('a spill that let no names go says nothing of them', (
-        tester,
-      ) async {
-        hearNames();
-        await back(tester);
-        say(const {'type': 'invalidate', 'topic': 'catalog'});
-        say(const {
-          'type': 'invalidate',
-          'topic': 'user',
-          'pids': ['al-AAA'],
-        });
-        say(const {'type': 'resync', 'topic': 'user'});
-        spill();
-        say(const {'type': 'invalidate', 'topic': 'catalog'});
-        answer.complete(true);
-        await tester.pump();
-        expect(heard, [...caughtUp, 'player', 'radio']);
-      });
-
-      testWidgets('a resync that covers the catalog, let go with a spill, '
-          'counts as unnamed too', (tester) async {
-        hearNames();
-        await back(tester);
-        say(const {'type': 'resync', 'topic': 'catalog'});
-        spill();
-        answer.complete(true);
-        await tester.pump();
-        expect(heard, spilledUnnamed);
-
-        heard.clear();
-        answer = Completer<bool>();
-        link.attempts.last.drop(1006);
-        await tester.pump(const Duration(seconds: 1));
-        spill();
-        say(const {'type': 'resync'});
-        answer.complete(true);
-        await tester.pump();
-        expect(heard, spilledUnnamed);
-      });
-
-      testWidgets('hands on the rest of what was held though the names\' '
-          'listener throws', (tester) async {
-        final surfaced = <Object>[];
-        live.onCatalogNamed = (_) => throw StateError('the listener broke');
-        await back(tester, onError: surfaced.add);
-        say(const {
-          'type': 'invalidate',
-          'topic': 'catalog',
-          'pids': ['al-AAA'],
-        });
-        say(const {'type': 'invalidate', 'topic': 'player'});
-        await tester.pump();
-
-        answer.complete(true);
-        await tester.pump();
-        expect(heard, [...caughtUp, 'catalog', 'player']);
-        expect(surfaced, [isA<StateError>()], reason: 'heard as itself');
-
-        say(const {'type': 'invalidate', 'topic': 'user'});
-        expect(heard.last, 'user', reason: 'and the socket is still heard');
       });
 
       testWidgets('a read that fails hands it on too', (tester) async {
@@ -1894,12 +1619,7 @@ void main() {
       listening();
       await tester.pump();
       say({'type': 'invalidate', 'topic': 'catalog', 'since': 'c-7'});
-      say({
-        'type': 'invalidate',
-        'topic': 'catalog',
-        'pids': ['al-A'],
-        'since': 'c-9',
-      });
+      say({'type': 'invalidate', 'topic': 'catalog', 'since': 'c-9'});
       await reconnect(tester);
 
       expect(link.attempts, hasLength(2));
@@ -2003,28 +1723,12 @@ void main() {
         expect(currents, [true], reason: 'what failed is read again');
       });
 
-      testWidgets('presenting a cursor the server answers with a change named '
+      testWidgets('presenting a cursor the server answers with a change '
           'makes one', (tester) async {
-        link.catalogAnswer = {
-          'pids': ['al-A'],
-        };
-        final c = await connecting(tester, held: true);
-        expect(c.passes.single, 1);
-      });
-
-      testWidgets('presenting a cursor the server answers with nothing named '
-          'and nothing unnamed, as for a genre, makes one', (tester) async {
         final c = await connecting(tester, held: true);
         expect(await subscribed(), {'catalogSince': 'c-7'});
         expect(c.passes.single, 1);
         expect(currents, isEmpty);
-      });
-
-      testWidgets('presenting a cursor the server answers with entities '
-          'changed unnamed makes one', (tester) async {
-        link.catalogAnswer = {'unnamed': true};
-        final c = await connecting(tester, held: true);
-        expect(c.passes.single, 1);
       });
 
       testWidgets('presenting no cursor makes one', (tester) async {
@@ -2115,34 +1819,17 @@ void main() {
         )
         .any((raw) => raw.image != null);
 
-    testWidgets('a row drawn as a monogram after a 404 asks again under a '
-        'new name once a frame names its artist, and shows the '
-        'picture', (tester) async {
+    /// The whole app on the artists index over [repo], its covers from
+    /// [server]: the socket a frame is said on, and the engine it reaches.
+    Future<(FakeLink, SyncEngine)> openIndex(
+      WidgetTester tester,
+      FakeRepository repo,
+      _ArtServer server,
+    ) async {
       tester.view.physicalSize = const Size(1600, 1200);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      final cover = (await tester.runAsync(_png))!;
-      final server = _ArtServer();
       debugNetworkImageHttpClientProvider = () => server;
-      // Before the body ends: the binding checks it there.
-      void restore() => debugNetworkImageHttpClientProvider = null;
-      addTearDown(restore);
-      final repo =
-          FakeRepository(
-              sessionState: const SessionState(
-                authenticated: true,
-                user: WaxDeckUser(id: 'us-1', username: 'admin'),
-              ),
-            )
-            ..facets['artist'] = [
-              FacetBucket(
-                key: artist.substring(3),
-                label: 'The Bree Trio',
-                count: 1,
-                entityPid: artist,
-              ),
-            ];
-      final art = repo.artUrlFor(artist);
       final store = NetworkArtworkStore(baseUrl: '');
       addTearDown(store.dispose);
       final db = inMemoryMirrorDatabase();
@@ -2174,33 +1861,53 @@ void main() {
           .go(WaxRoute.musicIndex(MusicDimension.artists));
       await tester.pumpAndSettle();
       expect(find.text('The Bree Trio'), findsOneWidget);
-      expect(server.asked, ['$art?size=64']);
-      expect(drawsAPicture(tester), isFalse);
-      // Past the session's own start, so the frame's refresh lands at
-      // once.
+      // Past the session's own start, so a frame's refresh lands at once.
       await tester.pump(kCatalogRefreshWindow * 2);
+      return (link, engine);
+    }
 
-      server.covers[art] = cover;
+    /// A catalog invalidation said on [link]'s socket, and the refresh it
+    /// prompts landed.
+    Future<void> frame(
+      WidgetTester tester,
+      FakeLink link,
+      SyncEngine engine,
+    ) async {
       link.attempts.last.onFrame(
-        jsonEncode({
-          'type': 'invalidate',
-          'topic': 'catalog',
-          'pids': [artist],
-        }),
+        jsonEncode({'type': 'invalidate', 'topic': 'catalog'}),
       );
       await engine.beforeSync(() async {});
       await tester.pumpAndSettle();
+    }
 
-      expect(server.asked, hasLength(2));
-      expect(
-        server.asked.last,
-        matches(
-          RegExp(
-            '^${RegExp.escape(art)}'
-            r'\?size=64&v=\d+$',
-          ),
-        ),
-      );
+    FakeRepository signedIn() => FakeRepository(
+      sessionState: const SessionState(
+        authenticated: true,
+        user: WaxDeckUser(id: 'us-1', username: 'admin'),
+      ),
+    );
+
+    testWidgets('a row drawn as a monogram after a 404 asks again under the '
+        'new version the frame\'s refresh reads, and shows the picture', (
+      tester,
+    ) async {
+      final cover = (await tester.runAsync(_png))!;
+      final server = _ArtServer();
+      // Before the body ends: the binding checks it there.
+      void restore() => debugNetworkImageHttpClientProvider = null;
+      addTearDown(restore);
+      final repo = signedIn()
+        ..facets['artist'] = [_artistBucket(artist, 'old')];
+      final art = repo.artUrlFor(artist);
+      final (link, engine) = await openIndex(tester, repo, server);
+      expect(server.asked, ['$art?v=old&size=64']);
+      expect(drawsAPicture(tester), isFalse);
+
+      server.covers[art] = cover;
+      repo.facets['artist'] = [_artistBucket(artist, 'new')];
+      await frame(tester, link, engine);
+
+      expect(server.asked, ['$art?v=old&size=64', '$art?v=new&size=64']);
       // The decode is the engine's, outside the test's clock.
       for (var i = 0; i < 500 && !drawsAPicture(tester); i++) {
         await tester.runAsync(
@@ -2211,5 +1918,47 @@ void main() {
       expect(drawsAPicture(tester), isTrue);
       restore();
     });
+
+    // A URL built from a pid carries no version (held covers, radio's
+    // matched item, an artist's releases grouped from its tracks), and
+    // one the server answered 404 is not remembered: what keeps a frame
+    // from asking for it again is that the row is handed an equal
+    // provider, which an image on screen does not resolve again.
+    testWidgets('a row whose unversioned URL answered 404 asks nothing more '
+        'across a catalog frame and its refresh', (tester) async {
+      final server = _ArtServer();
+      void restore() => debugNetworkImageHttpClientProvider = null;
+      addTearDown(restore);
+      final repo = signedIn()
+        ..facets['artist'] = [
+          FacetBucket(
+            key: artist.substring(3),
+            label: 'The Bree Trio',
+            count: 1,
+            entityPid: artist,
+            artUrl: '/api/v1/items/$artist/art',
+          ),
+        ];
+      final art = repo.artUrlFor(artist);
+      final (link, engine) = await openIndex(tester, repo, server);
+      expect(server.asked, ['$art?size=64']);
+      final reads = repo.facetReads.length;
+
+      await frame(tester, link, engine);
+
+      expect(repo.facetReads.length, greaterThan(reads), reason: 're-read');
+      expect(server.asked, ['$art?size=64']);
+      expect(drawsAPicture(tester), isFalse);
+      restore();
+    });
   });
 }
+
+/// The artists index's row for [artist], its cover at [version].
+FacetBucket _artistBucket(String artist, String version) => FacetBucket(
+  key: artist.substring(3),
+  label: 'The Bree Trio',
+  count: 1,
+  entityPid: artist,
+  artUrl: '/api/v1/items/$artist/art?v=$version',
+);

@@ -19,10 +19,10 @@ const (
 	// artRankGroup is a provider's cover keyed on the release group or
 	// found by name.
 	artRankGroup
-	// artRankFile is a file's own art on an item that is not a download.
+	// artRankFile is a file's own art.
 	artRankFile
-	// artRankDownload is the picture a download arrived with, such as a
-	// video thumbnail.
+	// artRankDownload is a placeholder: the picture a download arrived
+	// with, such as a video thumbnail.
 	artRankDownload
 	// artRankGenerated is composed by the server; nobody chose it.
 	artRankGenerated
@@ -30,20 +30,21 @@ const (
 	artRankNone
 )
 
-// artSourceAcquisition is the source a read reports for a download's
-// thumbnail. The catalog keeps it as the file's (tag), so a rescan cannot
-// undo the label: it is derived where it is read.
+// artSourceAcquisition is the source a read reports for a placeholder,
+// with the source its download came through as the provider.
 const artSourceAcquisition = "acquisition"
 
-// artRank ranks a front cover from its attribution, whether the slot is
-// locked, and the source the answering item was downloaded through
-// ("" for none).
-func artRank(prov *model.ArtProvenance, locked bool, downloadedFrom string) int {
+// artRank ranks a front cover from its attribution and whether the slot
+// is locked.
+func artRank(prov *model.ArtProvenance, locked bool) int {
 	if locked {
 		return artRankHeld
 	}
 	if prov == nil {
 		return artRankNone
+	}
+	if prov.Placeholder {
+		return artRankDownload
 	}
 	switch prov.Source {
 	case model.SourceUser:
@@ -55,10 +56,6 @@ func artRank(prov *model.ArtProvenance, locked bool, downloadedFrom string) int 
 		return artRankGroup
 	case model.SourceGenerated:
 		return artRankGenerated
-	case model.SourceTag:
-		if downloadedFrom != "" {
-			return artRankDownload
-		}
 	}
 	return artRankFile
 }
@@ -84,112 +81,79 @@ func releaseKeyedCover(a model.Attribution) bool {
 	return n >= 3 && segs[n-3] == "release" && strings.HasPrefix(segs[n-1], "front")
 }
 
-// frontArtRank ranks the front cover a read of ref answers with. A read
-// that fails ranks as no art, the reading the enrichment guards have
-// always given it.
+// frontArtRank ranks the front a cover want would replace on a track or
+// book. Its own placeholder ranks as one whatever the walk answers above
+// it: the walk ranks it below an album's or a sibling's cover, yet it is
+// still what the file carries for every other player. Anything else is
+// ranked by the front the walk answers, so an item covered by its
+// album's art is left alone. A read that fails ranks as no art, the
+// reading the enrichment guards have always given it.
 func (l *Ingest) frontArtRank(ctx context.Context, ref model.EntityRef, locked bool) int {
+	if locked {
+		return artRankHeld
+	}
+	if roles, err := l.lib.ArtRoles(ctx, ref); err == nil {
+		for _, r := range roles {
+			if r.Role == model.ArtRoleFront && r.Placeholder {
+				return artRankDownload
+			}
+		}
+	}
 	prov, err := l.lib.ArtProvenance(ctx, ref, model.ArtRoleFront)
 	if err != nil {
 		prov = nil
 	}
-	from := model.SourceType("")
-	if prov != nil {
-		from = l.thumbnailDownload(ctx, ref, prov.Source, string(prov.Level), prov.Derived, prov.SourceHash)
-	}
-	return artRank(prov, locked, string(from))
+	return artRank(prov, false)
 }
 
-// thumbnailDownload is the source a front came through when it is a
-// download's thumbnail: the file's own art (tag) whose bytes are the
-// picture a download landed with, known by the hash recorded then. An
-// item's own front is matched against its own record; an album's front
-// borrowed from a member (derived), and an item's front borrowed from
-// its album or group, against the members' records: exact, by hash,
-// never by guessing which member answered. Empty otherwise, so a cover
-// someone put in the file since is the file's own. The record is the
-// fact, whatever acquisition providers run now.
-func (l *Ingest) thumbnailDownload(ctx context.Context, ref model.EntityRef, src model.ProvenanceSource, level string, derived bool, hash string) model.SourceType {
-	if hash == "" || src != model.SourceTag {
-		return ""
-	}
-	switch ref.Type {
-	case model.ArtAlbum, model.ArtReleaseGroup:
-		if derived {
-			return l.memberThumbnail(ctx, ref, hash)
-		}
-		return ""
-	case model.ArtTrack, model.ArtEpisode:
-	default:
-		return ""
-	}
-	if derived || level != string(ref.Type) {
-		it, err := l.lib.Get(ctx, ref.PID)
-		if err != nil {
-			return ""
-		}
-		for _, up := range []model.EntityRef{
-			{Type: model.ArtAlbum, PID: it.AlbumPID}, {Type: model.ArtReleaseGroup, PID: it.ReleaseGroupPID},
-		} {
-			if up.PID == "" {
-				continue
-			}
-			if from := l.memberThumbnail(ctx, up, hash); from != "" {
-				return from
-			}
-		}
-		return ""
-	}
-	landed, from, err := l.db.AcquiredArt(ctx, string(ref.PID))
-	if err != nil || landed != hash {
-		return ""
-	}
-	return model.SourceType(from)
+// frontAnswer is what a front read landed on, past the attribution its
+// mark starts from: the picture's hash, whether it is a placeholder, and
+// the member a derived answer came from.
+type frontAnswer struct {
+	hash        string
+	placeholder bool
+	member      model.PID
 }
 
-// memberThumbnail is the source a member of an album or release group
-// came through when this picture is the one it arrived with.
-func (l *Ingest) memberThumbnail(ctx context.Context, ref model.EntityRef, hash string) model.SourceType {
-	rows, err := l.db.AcquiredArtByHash(ctx, hash)
-	if err != nil {
-		return ""
-	}
-	for _, r := range rows {
-		it, err := l.lib.Get(ctx, model.PID(r.ItemPID))
-		if err != nil {
-			continue
-		}
-		if (ref.Type == model.ArtAlbum && it.AlbumPID == ref.PID) ||
-			(ref.Type == model.ArtReleaseGroup && it.ReleaseGroupPID == ref.PID) {
-			return model.SourceType(r.SourceType)
-		}
-	}
-	return ""
+func blobFront(b *model.ArtBlob) frontAnswer {
+	return frontAnswer{hash: b.SourceHash, placeholder: b.Placeholder, member: b.MemberPID}
 }
 
-// recordAcquiredArt records the front a download landed with as a new
-// item, under the source it came through. An item that landed with no
-// picture of its own records nothing.
-func (l *Ingest) recordAcquiredArt(ctx context.Context, pid model.PID, from model.SourceType) {
-	if from == "" {
-		return
-	}
-	prov, err := l.lib.ArtProvenance(ctx, model.EntityRef{Type: model.ArtTrack, PID: pid}, model.ArtRoleFront)
-	if err != nil || prov.Source != model.SourceTag || prov.Level != model.ArtTrack || prov.Derived || prov.SourceHash == "" {
-		return
-	}
-	if err := l.db.RecordAcquiredArt(ctx, string(pid), prov.SourceHash, string(from)); err != nil {
-		l.log.Warn("recording a download's picture", "item", pid, "err", err)
-	}
+func provenanceFront(p *model.ArtProvenance) frontAnswer {
+	return frontAnswer{hash: p.SourceHash, placeholder: p.Placeholder, member: p.MemberPID}
 }
 
-// downloadMark relabels a front that is a download's thumbnail as the
-// acquisition source's. It carries no address: where a download came
-// from is the item's acquisition record.
-func (l *Ingest) downloadMark(ctx context.Context, ref model.EntityRef, hash string, out ArtSourceDTO) ArtSourceDTO {
-	from := l.thumbnailDownload(ctx, ref, model.ProvenanceSource(out.Source), out.Level, out.Derived, hash)
-	if from == "" {
+// frontMark is the mark a read reports for a front. A placeholder is
+// named as the source its download came through, from the acquisition
+// record of the item it belongs to, with no address: where a download
+// came from is that record. A track's own front read from its file that
+// is its album's cover, written into the file from the album, carries
+// the album row's attribution; album is that track's album, which every
+// caller already holds, empty for none.
+func (l *Ingest) frontMark(ctx context.Context, ref model.EntityRef, album model.PID, ans frontAnswer, out ArtSourceDTO) ArtSourceDTO {
+	if ans.placeholder {
+		pid := ref.PID
+		if out.Derived {
+			pid = ans.member
+		}
+		out.Source, out.Provider, out.SourceURL = artSourceAcquisition, "", ""
+		if acq, err := l.lib.Acquisition(ctx, pid); err == nil {
+			out.Provider = string(acq.SourceType)
+		}
 		return out
 	}
-	out.Source, out.Provider, out.SourceURL = artSourceAcquisition, string(from), ""
+	if ref.Type != model.ArtTrack || out.Level != string(model.ArtTrack) || out.Derived ||
+		out.Source != string(model.SourceTag) || ans.hash == "" || album == "" {
+		return out
+	}
+	roles, err := l.lib.ArtRoles(ctx, model.EntityRef{Type: model.ArtAlbum, PID: album})
+	if err != nil {
+		return out
+	}
+	for _, r := range roles {
+		if r.Role == model.ArtRoleFront && r.SourceHash == ans.hash {
+			out.Source, out.Provider, out.SourceURL = string(r.Source), r.Provider, r.SourceURL
+		}
+	}
 	return out
 }

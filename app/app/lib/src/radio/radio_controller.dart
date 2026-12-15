@@ -79,8 +79,8 @@ class RadioStationsController extends AsyncNotifier<List<RadioStation>> {
       logoUrl: logoUrl,
     );
     // The proxy URL is keyed by pid, which an edit does not change. The
-    // server drops its copy; this drops ours, including the note that the
-    // station had no logo, or the fix draws the old picture all session.
+    // server drops its copy; this drops ours and has the logo on screen
+    // ask again, or the fix draws the old picture all session.
     await ref.read(artworkStoreProvider).evict(repository.radioLogoUrlFor(pid));
     ref.read(paletteCacheProvider).forget(repository.radioLogoUrlFor(pid));
     ref.invalidateSelf();
@@ -272,7 +272,7 @@ class RadioPlayback {
     this.station,
     this.starting = false,
     this.nowPlaying,
-    this.nowPlayingItemPid,
+    this.nowPlayingItemArtUrl,
     this.nowPlayingArtKey,
     this.nowPlayingArtSource,
     this.nowPlayingSaved = false,
@@ -288,12 +288,12 @@ class RadioPlayback {
   /// The station's current in-stream title, when it announces one.
   final String? nowPlaying;
 
-  /// A library track the server matched [nowPlaying] to, when it
-  /// recognised one. Every surface that draws the station draws that
-  /// track's cover in its place - the full player, the deck bar, the
-  /// mini window - through one mapping, so the picture a face expands
+  /// The versioned cover of the library track the server matched
+  /// [nowPlaying] to, when it recognised one. Every surface that draws
+  /// the station draws it in its place - the full player, the deck bar,
+  /// the mini window - through one mapping, so the picture a face expands
   /// from is the one it lands on.
-  final String? nowPlayingItemPid;
+  final String? nowPlayingItemArtUrl;
 
   /// The token naming the external cover the server holds for
   /// [nowPlaying], the rung below the library match. Null until the
@@ -328,7 +328,7 @@ class RadioPlayback {
     station: station,
     starting: starting,
     nowPlaying: nowPlaying,
-    nowPlayingItemPid: nowPlayingItemPid,
+    nowPlayingItemArtUrl: nowPlayingItemArtUrl,
     nowPlayingArtKey: nowPlayingArtKey,
     nowPlayingArtSource: nowPlayingArtSource,
     nowPlayingSaved: saved,
@@ -500,7 +500,7 @@ class RadioPlaybackController extends Notifier<RadioPlayback> {
       state = RadioPlayback(
         station: station,
         nowPlaying: info.nowPlaying,
-        nowPlayingItemPid: info.nowPlayingItemPid,
+        nowPlayingItemArtUrl: info.nowPlayingItemArtUrl,
         nowPlayingArtKey: info.nowPlayingArtKey,
         nowPlayingArtSource: info.nowPlayingArtSource,
         nowPlayingSaved: info.nowPlayingSaved,
@@ -630,7 +630,7 @@ class RadioPlaybackController extends Notifier<RadioPlayback> {
       state = RadioPlayback(
         station: station,
         nowPlaying: held.nowPlaying,
-        nowPlayingItemPid: held.nowPlayingItemPid,
+        nowPlayingItemArtUrl: held.nowPlayingItemArtUrl,
         nowPlayingArtKey: held.nowPlayingArtKey,
         nowPlayingArtSource: held.nowPlayingArtSource,
         nowPlayingSaved: held.nowPlayingSaved,
@@ -711,7 +711,7 @@ class RadioPlaybackController extends Notifier<RadioPlayback> {
       // equality, so an identical assignment rebuilds the dial band, every
       // visible tile, and the deck bar for the same words.
       if (info.nowPlaying == state.nowPlaying &&
-          info.nowPlayingItemPid == state.nowPlayingItemPid &&
+          info.nowPlayingItemArtUrl == state.nowPlayingItemArtUrl &&
           info.nowPlayingArtKey == state.nowPlayingArtKey &&
           // The art key can stand while its attribution arrives: the
           // cover is resolved on a detached worker, so the first poll
@@ -743,7 +743,7 @@ class RadioPlaybackController extends Notifier<RadioPlayback> {
         // station that is still buffering.
         starting: state.starting,
         nowPlaying: info.nowPlaying,
-        nowPlayingItemPid: info.nowPlayingItemPid,
+        nowPlayingItemArtUrl: info.nowPlayingItemArtUrl,
         nowPlayingArtKey: info.nowPlayingArtKey,
         nowPlayingArtSource: info.nowPlayingArtSource,
         nowPlayingSaved: holdHeart
@@ -875,14 +875,10 @@ final radioPlaybackProvider =
 /// title to, or null when it matched none - which is most of the time,
 /// and is not a failure: the caller falls back to the station's logo.
 ///
-/// A URL rather than a fetch. `artUrlFor` addresses the art endpoint by
-/// pid, exactly as `radioLogoUrlFor` addresses a station's, so there is
-/// nothing to await: pulling a whole `ItemDetail` over the network to
-/// read one field off it would be a round trip per song for a string
-/// this can build. The endpoint walks the album and artist chain, so a
-/// track with no cover of its own still draws its album's; one with
-/// none anywhere falls to the monogram, like any other coverless track
-/// in the app.
+/// A URL rather than a fetch: the play-info answer carries the match's
+/// versioned art URL, so a replaced cover is a new URL. The endpoint
+/// walks the album and artist chain, so a track with no cover of its own
+/// still draws its album's.
 ///
 /// Selected down to what decides the answer, so the title moving without
 /// the match moving does not rebuild this.
@@ -896,10 +892,10 @@ final radioPlaybackProvider =
 /// and Cover Art Archive lookup the operator has to have switched on.
 final radioNowPlayingArtProvider = Provider<String?>((ref) {
   final match = ref.watch(
-    radioPlaybackProvider.select((p) => p.nowPlayingItemPid),
+    radioPlaybackProvider.select((p) => p.nowPlayingItemArtUrl),
   );
+  if (match != null) return match;
   final repository = ref.watch(repositoryProvider);
-  if (match != null) return repository.artUrlFor(match);
   final external = ref.watch(
     radioPlaybackProvider.select(
       (p) => p.nowPlayingArtKey == null

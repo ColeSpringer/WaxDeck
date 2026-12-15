@@ -140,8 +140,15 @@ func TestAReadersSharedListCoverReadsBoundedMembers(t *testing.T) {
 	if n := r.readerCovers(t, &reads, mixed, 5, own.Bytes); n != 1 {
 		t.Errorf("five cover reads of a list drawn from a member the reader cannot see read its members %d times, want once", n)
 	}
-	r.svc.Playlists.noteArtworkChanged(r.ctx)
-	if n := r.readerCovers(t, &reads, mixed, 3, own.Bytes); n != 1 {
+	giveCovers(t, r.ctx, r.svc, r.owner, r.seen[:1], coverPNG(t, 250))
+	changed, err := r.svc.Reads.Art(r.ctx, r.reader, r.seen[0], "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(changed.Bytes, own.Bytes) {
+		t.Fatal("the member's cover did not change")
+	}
+	if n := r.readerCovers(t, &reads, mixed, 3, changed.Bytes); n != 1 {
 		t.Errorf("after an artwork change, three cover reads read the members %d times, want once", n)
 	}
 }

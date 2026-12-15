@@ -105,8 +105,9 @@ func (s *Server) GetRadioPlayInfo(ctx context.Context, req GetRadioPlayInfoReque
 		// answer, and the two rungs below it decide: the picture the
 		// station announced and the external lookup, which the service
 		// walks without ever waiting on either.
-		if pid := s.svc.Radio.NowPlayingItem(ctx, uc, req.Pid, station.Name, title); pid != "" {
-			out.NowPlayingItemPid = new(pid)
+		if match := s.svc.Radio.NowPlayingItem(ctx, uc, req.Pid, station.Name, title); match.PID != "" {
+			out.NowPlayingItemPid = new(match.PID)
+			out.NowPlayingItemArtUrl = artURL(match.PID, match.ArtHash)
 		} else if key := s.svc.Radio.NowPlayingCover(req.Pid, station.Name, announced); key != "" {
 			out.NowPlayingArtKey = new(key)
 			out.NowPlayingArtSource = artSourceJSON(s.svc.Radio.NowPlayingArtSource(key))
@@ -115,13 +116,13 @@ func (s *Server) GetRadioPlayInfo(ctx context.Context, req GetRadioPlayInfoReque
 	return GetRadioPlayInfo200JSONResponse(out), nil
 }
 
-// radioLogoCacheControl is the freshness a station logo carries: the same
-// as item artwork, because it is the same kind of thing - a picture
-// behind a stable URL, cheap to revalidate and harmless to hold. No Vary
-// beside it, unlike artwork: the station library is shared, so these
-// bytes do not depend on who asked. Still private, because the request
-// needs a session and a shared cache must not answer one without.
-const radioLogoCacheControl = artCacheControl
+// radioLogoCacheControl is the freshness a station logo carries: a
+// picture behind a stable URL, cheap to revalidate and harmless to hold.
+// No Vary beside it, unlike artwork: the station library is shared, so
+// these bytes do not depend on who asked. Still private, because the
+// request needs a session and a shared cache must not answer one
+// without.
+const radioLogoCacheControl = dayCacheControl
 
 // The hardening pair of a station's logo and now-playing artwork: these
 // bytes came from a host any account can name, and they are served from

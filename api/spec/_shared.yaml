@@ -421,10 +421,10 @@ components:
           type: string
           format: uri-reference
           description: >
-            Origin-relative URL of the item's artwork endpoint. Always
-            populated; the endpoint itself returns 404 for items with no
-            artwork, so clients keep a placeholder ready.
-          example: /api/v1/items/tr-01JZX5N8QW3F4V9T2B7KD3M9R6/art
+            Origin-relative URL of the item's cover, carrying its version
+            in `v`. Absent when the item has no cover; a replaced cover
+            changes the URL.
+          example: /api/v1/items/tr-01JZX5N8QW3F4V9T2B7KD3M9R6/art?v=9f2c4e1ab07d
 
     DuplicateWarning:
       type: object

@@ -408,7 +408,13 @@ func (l *Playlists) Items(ctx context.Context, uc *UserCtx, apiPlaylistPID, curs
 	// the state predicate inside it, so a trashed member stops
 	// contributing cover art; that is a deliberate consequence of moving
 	// the predicate into the query rather than a second policy.
-	l.syncPlaylistCover(ctx, pl, items)
+	//
+	// A rebuilt cover goes out under a new URL, so its readers are told as
+	// a membership write tells them: the owner, and everyone when shared (a
+	// list read by anyone but its owner is shared).
+	if l.syncPlaylistCover(ctx, pl, items) {
+		l.emitPlaylistEvent(ctx, uc, pl.Visibility == model.VisibilityShared, string(pl.PID))
+	}
 	// A static list's members are stored rows and are filtered here; a
 	// smart list's already left the query filtered. Positions count off
 	// the full stored list, members the caller cannot see included, so a
@@ -422,6 +428,8 @@ func (l *Playlists) Items(ctx context.Context, uc *UserCtx, apiPlaylistPID, curs
 		return PlaylistItemsPage{}, err
 	}
 	out := PlaylistItemsPage{Entries: []PlaylistEntry{}}
+	var page []*model.ItemView
+	var at []int
 	shown := 0
 	for i, it := range items {
 		if !l.memberVisible(ctx, f, it) {
@@ -431,13 +439,21 @@ func (l *Playlists) Items(ctx context.Context, uc *UserCtx, apiPlaylistPID, curs
 		if shown <= off {
 			continue
 		}
-		if len(out.Entries) == limit {
+		if len(page) == limit {
 			out.Next = encodeOffsetCursor(off + limit)
 			break
 		}
-		entry := PlaylistEntry{Item: summary(it)}
+		page = append(page, it)
+		at = append(at, i)
+	}
+	art, err := l.itemArtVersions(ctx, page)
+	if err != nil {
+		return PlaylistItemsPage{}, err
+	}
+	for n, it := range page {
+		entry := PlaylistEntry{Item: summary(it, art)}
 		if positioned {
-			pos := i
+			pos := at[n]
 			entry.Position = &pos
 		}
 		out.Entries = append(out.Entries, entry)
@@ -649,15 +665,19 @@ func (l *Playlists) PreviewRule(ctx context.Context, uc *UserCtx, rule SmartRule
 	if err != nil {
 		return PlaylistPreview{}, err
 	}
-	out := PlaylistPreview{Items: []ItemSummary{}, Total: total}
+	kept := make([]*model.ItemView, 0, min(len(items), limit))
 	for _, it := range items {
-		if len(out.Items) >= limit {
+		if len(kept) >= limit {
 			break
 		}
 		if !l.memberVisible(ctx, f, it) {
 			continue
 		}
-		out.Items = append(out.Items, summary(it))
+		kept = append(kept, it)
 	}
-	return out, nil
+	sums, err := l.summaries(ctx, kept)
+	if err != nil {
+		return PlaylistPreview{}, err
+	}
+	return PlaylistPreview{Items: sums, Total: total}, nil
 }

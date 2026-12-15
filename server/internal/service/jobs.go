@@ -627,9 +627,7 @@ func (l *Jobs) emitEveryoneEvent(ctx context.Context, kind string) {
 	}
 }
 
-// onJobFinished is a job's end: a pass that gathered pictures moves the
-// artwork epoch, so generated playlist covers re-composite, and whoever
-// started the job hears of it.
+// onJobFinished is a job's end: whoever started the job hears of it.
 func (l *Jobs) onJobFinished(ctx context.Context, j *model.Job) {
 	if hook := l.jobFinishedHook.Load(); hook != nil {
 		(*hook)(j, false)
@@ -653,12 +651,6 @@ func (l *Jobs) onJobFinished(ctx context.Context, j *model.Job) {
 	if j.Kind == "remove-root" && !l.hasOrigin(ctx, j.PID) {
 		l.Roots.settleUnrecordedRemoval(ctx, j)
 		return
-	}
-	if j.Kind == "enrich" && j.Result != "" {
-		var res enrich.Result
-		if json.Unmarshal([]byte(j.Result), &res) == nil && (res.ArtFetched > 0 || res.AuxArtFetched > 0) {
-			l.Playlists.noteArtworkChanged(ctx)
-		}
 	}
 	l.settleJobOrigin(ctx, j)
 }

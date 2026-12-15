@@ -9,6 +9,11 @@ extension WaxDeckUserX on WaxDeckUser {
   String get label => displayName ?? username;
 }
 
+extension PlaylistX on Playlist {
+  bool get isSmart => kind == 'smart';
+  bool get isShared => visibility == 'shared';
+}
+
 extension DeviceSessionX on DeviceSession {
   /// Name to show in UI chrome.
   String get label => deviceName ?? client ?? kind.wireName;

@@ -122,6 +122,7 @@ class DownloadsController extends AsyncNotifier<DownloadsState> {
     // by the account it was pinned for: a sign-out clears the pins.
     ref.watch(signedInAccountProvider);
     final artUrlFor = ref.watch(repositoryProvider).artUrlFor;
+    final served = ref.watch(artworkStoreProvider).servedCoverVersion;
     final records = await port.stored();
     final entries = <DownloadEntry>[];
     for (final record in records) {
@@ -130,7 +131,12 @@ class DownloadsController extends AsyncNotifier<DownloadsState> {
           record: record,
           item: db == null
               ? null
-              : await mirrorItemByPid(db, record.pid, artUrlFor: artUrlFor),
+              : await mirrorItemByPid(
+                  db,
+                  record.pid,
+                  artUrlFor: artUrlFor,
+                  servedVersion: served,
+                ),
           progress: await sync?.localPlayState(record.pid),
         ),
       );

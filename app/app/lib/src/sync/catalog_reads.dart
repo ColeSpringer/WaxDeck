@@ -107,9 +107,10 @@ final List<Family> catalogReadFamilies = <Family>[
   albumDetailProvider,
   albumCurationProvider,
   // An artist page's own reads: the entity's name, the albums it
-  // appears on or heads, the art its header draws.
+  // appears on or heads, the art its header and releases draw.
   entityCardProvider,
   appearsOnProvider,
+  ownReleasesProvider,
   headedReleasesProvider,
   itemArtRolesProvider,
   // One item's facts, for the sheet and an album's release line, and
@@ -202,7 +203,6 @@ class CatalogFanOut {
     required OwedDepths owed,
     FailedRefreshes? failed,
     FirstBuildObserver? firstBuilds,
-    void Function()? prelude,
   }) : _reads = InvalidationFanOut(
          container: container,
          providers: catalogReadProviders,
@@ -211,7 +211,6 @@ class CatalogFanOut {
          owed: owed,
          failed: failed,
          firstBuilds: firstBuilds,
-         prelude: prelude,
        ),
        _paged = InvalidationFanOut(
          container: container,
@@ -258,13 +257,5 @@ final catalogFanOutProvider = Provider<CatalogFanOut>((ref) {
     firstBuilds: container.observers
         .whereType<FirstBuildObserver>()
         .firstOrNull,
-    // Covers appear as part of the catalog changing - a scan reading
-    // embedded art, enrichment landing, another device writing one -
-    // and the store has been remembering which ones answered 404 so it
-    // can draw the monogram without asking again. Those answers are
-    // exactly what a catalog change can falsify, and this is the only
-    // signal that sees it: the cover editors call `evict`, and nothing
-    // else does.
-    prelude: () => container.read(artworkStoreProvider).forgetAbsences(),
   );
 });

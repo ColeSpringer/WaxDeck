@@ -595,18 +595,18 @@ paths:
         `If-None-Match` instead of refetching.
 
 
-        Responses are cacheable for a day and reusable while revalidating
-        for a week (`Cache-Control`), so a warm grid paints from the cache
-        instead of spending a conditional GET per cover. The bytes are
-        per-caller (artwork follows the item's visibility), so the
-        directive is `private` and the response varies by the credential
-        presented (`Cookie` or `Authorization`): a browser shared by two
-        accounts must not answer one from the other's cache.
-
-
-        A URL names a PID and a size, not the bytes behind them, so a
-        client that replaces an entity's artwork has to defeat its own
-        caches: vary `v` to do it.
+        Every art URL the server hands out carries the cover's version
+        in `v`. A response whose `v` names the version of the picture it
+        serves is immutable and cacheable for a year, so a warm grid
+        paints from the cache without a request per cover; a response
+        with no `v`, or with one that no longer names the picture
+        served, is `no-cache` and revalidates through its `ETag` on
+        every use. A replaced cover takes a new version, so the URL a
+        listing hands out changes with it. The bytes are per-caller
+        (artwork follows the item's visibility), so the directive is
+        `private` and the response varies by the credential presented
+        (`Cookie` or `Authorization`): a browser shared by two accounts
+        must not answer one from the other's cache.
 
 
         The 200 carries the answering image's provenance in
@@ -658,12 +658,11 @@ paths:
         - name: v
           in: query
           description: >
-            Opaque cache-buster, ignored by the server. Artwork lives at
-            one URL whatever it holds, and this response is cacheable for
-            a day, so a client that has just replaced an entity's cover
-            would otherwise keep painting the old bytes out of its own
-            cache. Varying this asks for the same image under a name no
-            cache has seen.
+            The cover's version, as the art URLs the server hands out
+            carry it. It never selects a picture: the response is the
+            picture the entity draws now. When it names that picture's
+            version the response is immutable; otherwise it is
+            `no-cache`.
           schema:
             type: string
         - name: If-None-Match
@@ -719,9 +718,9 @@ paths:
                 type: string
             Cache-Control:
               description: >
-                `private, max-age=86400, stale-while-revalidate=604800`.
-                Not `immutable`: the URL names a pid and a size, not the
-                bytes, so replacing an item's cover reuses it.
+                `private, max-age=31536000, immutable` when `v` names the
+                version of the picture served, `private, no-cache`
+                otherwise.
               schema:
                 type: string
             Vary:
@@ -1162,6 +1161,16 @@ components:
             the entity endpoints (`/albums/{pid}/play-state` and
             friends) take the prefixed form.
           example: al-01JZX5N8QW3F4V9T2B7KD3M9R6
+        artUrl:
+          type: string
+          format: uri-reference
+          description: >
+            Origin-relative URL of the cover the bucket's entity draws,
+            carrying its version in `v`, for the `artist`,
+            `credit-artist`, `album-artist`, `author`, `narrator` and
+            `album` dimensions. Absent when the entity has no cover, on
+            the unknown bucket, and on every other dimension.
+          example: /api/v1/items/al-01JZX5N8QW3F4V9T2B7KD3M9R6/art?v=9f2c4e1ab07d
         unknown:
           type: boolean
           default: false
@@ -1228,6 +1237,14 @@ components:
             Context line: the artist for a track or an album, the author
             for a book or a series, the show for an episode and the
             show's author for a podcast.
+        artUrl:
+          type: string
+          format: uri-reference
+          description: >
+            Origin-relative URL of the hit's cover, carrying its version
+            in `v`. Absent when the hit has no cover, and always on a
+            `series` hit.
+          example: /api/v1/items/tr-01JZX5N8QW3F4V9T2B7KD3M9R6/art?v=9f2c4e1ab07d
         exact:
           type: boolean
           default: false
@@ -1376,11 +1393,7 @@ components:
 
     EntityCard:
       type: object
-      description: >
-        Display facts for one entity: what a card draws. Artwork is not
-        a field - `/items/{pid}/art` takes every prefix this endpoint
-        answers for except `rg-`, which statically has none, so a client
-        builds the URL from the pid rather than being handed it.
+      description: Display facts for one entity, what a card draws.
       required: [pid, kind, title]
       properties:
         pid:
@@ -1394,6 +1407,14 @@ components:
         title:
           type: string
           description: Display title - the album, artist, show, or book name.
+        artUrl:
+          type: string
+          format: uri-reference
+          description: >
+            Origin-relative URL of the entity's cover, carrying its
+            version in `v`. Absent when the entity has no cover, and
+            always on a `release-group` card.
+          example: /api/v1/items/al-01JZX5N8QW3F4V9T2B7KD3M9R6/art?v=9f2c4e1ab07d
         artist:
           type: string
           description: >
@@ -1528,6 +1549,13 @@ components:
           description: >
             Total running time of those tracks, in milliseconds. Absent
             alongside `itemCount`, and for its reason.
+        artUrl:
+          type: string
+          format: uri-reference
+          description: >
+            Origin-relative URL of the album's cover, carrying its
+            version in `v`. Absent when the album has no cover.
+          example: /api/v1/items/al-01JZX5N8QW3F4V9T2B7KD3M9R6/art?v=9f2c4e1ab07d
         artSource:
           $ref: "#/components/schemas/ArtSource"
 
@@ -1989,6 +2017,14 @@ components:
       properties:
         role:
           $ref: "#/components/schemas/ArtRole"
+        url:
+          type: string
+          format: uri-reference
+          description: >
+            Origin-relative URL of this slot's image, carrying the role
+            (any but `front`, the default) and the image's version in
+            `v`. Absent when the slot holds no image.
+          example: /api/v1/items/al-01JZX5N8QW3F4V9T2B7KD3M9R6/art?role=back&v=9f2c4e1ab07d
         format:
           type: string
           description: >
@@ -2068,5 +2104,13 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ArtRoleInfo"
+        artUrl:
+          type: string
+          format: uri-reference
+          description: >
+            Origin-relative URL of the cover a front-cover read answers,
+            inherited or not, carrying its version in `v`. Absent when
+            the entity draws no cover.
+          example: /api/v1/items/ar-01JZX5N8QW3F4V9T2B7KD3M9R6/art?v=9f2c4e1ab07d
         artSource:
           $ref: "#/components/schemas/ArtSource"

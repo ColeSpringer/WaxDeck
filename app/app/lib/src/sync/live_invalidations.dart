@@ -24,9 +24,7 @@ class LiveInvalidations {
   /// instead: an invalidation or a resync asks for its topic to be read
   /// again, and [onConnected] is where the Connect layer registers, watches
   /// and tunes again, which the server answers with the state as it is.
-  /// What a frame let go said of the catalog's entities that changed goes
-  /// with it, so the catch-up tells [onCatalogNamed] that entities went
-  /// unnamed. One thing is lost: a reply to a command sent meanwhile
+  /// One thing is lost: a reply to a command sent meanwhile
   /// times out as one sent on a socket that dropped does.
   static const mostHeld = 64;
 
@@ -42,15 +40,9 @@ class LiveInvalidations {
   void _userCatchUp() => (onUserCatchUp ?? onUser)();
 
   /// The newest catalog position heard, presented on each subscribe so
-  /// the server names what changed after it. Null subscribes with none.
+  /// the server says whether anything changed after it. Null subscribes
+  /// with none.
   final CatalogCursor? cursor;
-
-  /// What a frame said of the catalog's entities that changed: the ones
-  /// an invalidation named, or that it left some unnamed, as a resync
-  /// that covers the catalog leaves them all. Handed on just before
-  /// [onCatalog] for the same frame; a frame that says neither calls
-  /// [onCatalog] alone.
-  void Function(CatalogNames names)? onCatalogNamed;
 
   /// The server's answer to the cursor presented said nothing in the
   /// catalog changed after it: in place of [onCatalog], for the reads
@@ -117,10 +109,6 @@ class LiveInvalidations {
   /// Whether more than [mostHeld] frames came while the session was read.
   bool _spilled = false;
 
-  /// Whether a frame let go for that said which entities changed, or
-  /// that some did.
-  bool _spilledNames = false;
-
   /// Whether the next catalog frame is the server's answer to the cursor
   /// this socket presented, which then says whether the catalog changed
   /// while it was away.
@@ -171,8 +159,8 @@ class LiveInvalidations {
       onFrame: _onFrame,
       onDone: _onDown,
       // No mirror means no user cursor, and the catalog's is only the
-      // newest position heard: the server then names what changed after
-      // it. With none, live invalidations only.
+      // newest position heard: the server then says whether anything
+      // changed after it. With none, live invalidations only.
       subscribe: () async {
         final since = cursor?.since;
         _answerDue = since != null;
@@ -207,7 +195,6 @@ class LiveInvalidations {
         _unvouched = true;
         _held = [];
         _spilled = false;
-        _spilledNames = false;
         asking().then(
           (ours) => _answered(channel, ours: ours),
           onError: (Object _) => _answered(channel, ours: true),
@@ -228,17 +215,16 @@ class LiveInvalidations {
     _held = null;
     if (!ours) return;
     _unvouched = false;
-    _catchUp(everyTopic: _spilled, unnamed: _spilledNames);
+    _catchUp(everyTopic: _spilled);
     for (final frame in held ?? const <String>[]) {
       if (!_running || !identical(_channel, channel)) return;
       _hear(frame);
     }
   }
 
-  void _catchUp({bool everyTopic = false, bool unnamed = false}) {
+  void _catchUp({bool everyTopic = false}) {
     _caughtUp = true;
     onConnected?.call();
-    if (unnamed) _sayNames(const CatalogNames.unnamed());
     // The socket may have been down across changes; refresh once, unless
     // the server's answer to the cursor presented is still to be heard:
     // that says whether anything changed.
@@ -271,15 +257,11 @@ class LiveInvalidations {
     // What a socket that came back says waits on its session's answer.
     if (_unvouched) {
       final held = _held;
-      if (held == null) {
-        // Let go like the rest of a spill.
-        if (_spilled && !_spilledNames) _spilledNames = _saysNames(data);
-        return;
-      }
+      // Let go like the rest of a spill.
+      if (held == null) return;
       if (held.length < mostHeld) {
         held.add(data);
       } else {
-        _spilledNames = held.any(_saysNames) || _saysNames(data);
         _held = null;
         _spilled = true;
         // The answer may be among what goes, so the catch-up refreshes.
@@ -290,28 +272,6 @@ class LiveInvalidations {
     _hear(data);
   }
 
-  /// Whether the frame [data] says something of the catalog's entities
-  /// that changed.
-  static bool _saysNames(String data) {
-    final Object? frame;
-    try {
-      frame = jsonDecode(data);
-    } on FormatException {
-      return false;
-    }
-    return frame is Map<String, Object?> && catalogFrameNames(frame) != null;
-  }
-
-  /// The refresh, and what is heard after, do not hang on the names'
-  /// listener: its throw is reported as itself.
-  void _sayNames(CatalogNames names) {
-    try {
-      onCatalogNamed?.call(names);
-    } on Object catch (error, stack) {
-      Zone.current.handleUncaughtError(error, stack);
-    }
-  }
-
   void _hear(String data) {
     Map<String, Object?> frame;
     try {
@@ -320,8 +280,6 @@ class LiveInvalidations {
       return;
     }
     if (catalogFrameSince(frame) case final since?) cursor?.heard(since);
-    // Before the refresh the frame prompts.
-    if (catalogFrameNames(frame) case final named?) _sayNames(named);
     switch (frame['type']) {
       case 'invalidate':
         switch (frame['topic']) {

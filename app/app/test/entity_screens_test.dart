@@ -22,6 +22,7 @@ import 'package:waxdeck/src/shell/async_sliver_face.dart';
 import 'package:waxdeck/src/queue/queue_state.dart';
 import 'package:waxdeck/src/shell/routes.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
+import 'package:waxdeck/src/sync/catalog_writes.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
@@ -525,6 +526,25 @@ void main() {
       expect(find.text('THIS EDITION'), findsNothing);
       // Absent fields draw nothing rather than a blank row.
       expect(find.text('Catalog number'), findsNothing);
+    });
+
+    testWidgets('the header draws the cover the album read hands out', (
+      tester,
+    ) async {
+      final repository = FakeRepository()
+        ..facetItems['album 1'] = <ItemSummary>[_track('One', track: 1)];
+      repository.albums['al-1'] = const AlbumDetail(
+        pid: 'al-1',
+        title: 'Gullwing',
+        artUrl: '/api/v1/items/al-1/art?v=c0ffee',
+      );
+
+      await _pump(tester, const AlbumScreen(pid: 'al-1'), repository);
+
+      expect(
+        tester.widget<EntityHeader>(find.byType(EntityHeader)).artwork?.cover,
+        '/api/v1/items/al-1/art?v=c0ffee',
+      );
     });
 
     testWidgets('an album carrying no identity draws no block at all', (
@@ -1623,6 +1643,75 @@ void main() {
       _expectPlayCounts(tester, repository, <String, int>{'One': 1, 'Two': 0});
     });
 
+    testWidgets('the header draws the cover the art-roles read hands out', (
+      tester,
+    ) async {
+      // An artist has no detail read of its own to carry a cover.
+      final repository = FakeRepository()
+        ..facetItems['artist 1'] = <ItemSummary>[_track('One', track: 1)]
+        ..artSource = const ArtSource(source: 'enrichment', level: 'artist');
+
+      await _pump(
+        tester,
+        const ArtistScreen(pid: 'ar-1', label: 'Nightjar'),
+        repository,
+      );
+
+      expect(
+        tester.widget<EntityHeader>(find.byType(EntityHeader)).artwork?.cover,
+        '/api/v1/items/ar-1/art',
+      );
+    });
+
+    testWidgets('a replaced album cover reaches the Releases tile', (
+      tester,
+    ) async {
+      FacetBucket gullwing(String version) => FacetBucket(
+        key: 'gullwing',
+        label: 'Gullwing',
+        count: 1,
+        entityPid: 'al-1',
+        artUrl: '/api/v1/items/al-1/art?v=$version',
+      );
+      final repository = FakeRepository()
+        ..facetItems['artist 1'] = <ItemSummary>[
+          _track('One', track: 1),
+          _track('Two', album: 'Bare', albumPid: 'al-2'),
+        ]
+        ..facets['album|artist|1'] = <FacetBucket>[
+          gullwing('old'),
+          const FacetBucket(
+            key: 'bare',
+            label: 'Bare',
+            count: 1,
+            entityPid: 'al-2',
+          ),
+        ];
+      final container = await _pump(
+        tester,
+        const ArtistScreen(pid: 'ar-1', label: 'Nightjar'),
+        repository,
+      );
+      String? cover(String title) => tester
+          .widget<MediaCard>(find.widgetWithText(MediaCard, title))
+          .data
+          .artwork
+          ?.cover;
+
+      expect(cover('Gullwing'), '/api/v1/items/al-1/art?v=old');
+      expect(cover('Bare'), isNull, reason: 'no cover, nothing to ask');
+
+      // Replaced in the editor: the write's sweep re-reads the shelf.
+      repository.facets['album|artist|1'] = <FacetBucket>[
+        gullwing('new'),
+        ...repository.facets['album|artist|1']!.skip(1),
+      ];
+      container.read(catalogWritesProvider).landed();
+      await tester.pumpAndSettle();
+
+      expect(cover('Gullwing'), '/api/v1/items/al-1/art?v=new');
+    });
+
     testWidgets('a top track never played draws no count at all', (
       tester,
     ) async {
@@ -1999,10 +2088,13 @@ void main() {
       // Two scoped reads, and both are bucket reads: the credited albums,
       // and the ones this artist heads. The second is what the exclusion
       // is taken from, so it holds however little of the listing loaded.
-      expect(repository.facetScopes, <(String, String, String)>[
-        ('album', 'credit-artist', '1'),
-        ('album', 'artist', '1'),
-      ]);
+      expect(
+        repository.facetScopes,
+        unorderedEquals(<(String, String, String)>[
+          ('album', 'credit-artist', '1'),
+          ('album', 'artist', '1'),
+        ]),
+      );
       expect(find.text('Appears on'), findsOneWidget);
       // A release the artist heads is drawn above under Releases, and
       // [Non-Album] has no entity to open, so neither is a card here -

@@ -852,7 +852,7 @@ Future<void> inAClosure(WidgetRef ref, String pid) async {
   final writes = ref.read(catalogWritesProvider);
   await Future<void>(() async {
     await ref.read(repositoryProvider).detachItem(pid);
-    writes.landed(artUrls: {pid});
+    writes.landed();
   });
 }
 

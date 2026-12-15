@@ -1,9 +1,3 @@
-table acquired_art
-  column art_hash|TEXT|notnull=1|default=<none>|pk=0
-  column item_pid|TEXT|notnull=0|default=<none>|pk=1
-  column source_type|TEXT|notnull=1|default=<none>|pk=0
-  autoindex pk|unique=1|(item_pid)
-  index acquired_art_hash|unique=0|partial=0|(art_hash)
 table analysis_queue
   column attempts|INTEGER|notnull=1|default=0|pk=0
   column enqueued_at_ns|INTEGER|notnull=1|default=<none>|pk=0

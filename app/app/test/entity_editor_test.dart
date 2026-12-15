@@ -465,6 +465,34 @@ void main() {
     expect(repo.entityEdits.single.writeBack, isTrue);
   });
 
+  testWidgets('a release-group id can reach the member files', (tester) async {
+    final repo = _repo();
+    await _pump(tester, repo, entity: EditableEntity.releaseGroup, pid: _group);
+
+    expect(
+      infoTipHolding('Also writes the ID into every file of its releases'),
+      findsOneWidget,
+    );
+
+    final writeBack = find.bySemanticsIdentifier(
+      SemanticsIds.metadataWriteback,
+    );
+    await tester.ensureVisible(writeBack);
+    await tester.pumpAndSettle();
+    await tester.tap(writeBack);
+    await tester.pump();
+    await tester.enterText(
+      _field('mbid'),
+      'c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f',
+    );
+    await tester.pump();
+    await _save(tester);
+
+    final edit = repo.entityEdits.single;
+    expect(edit.entityType, 'release-group');
+    expect(edit.writeBack, isTrue);
+  });
+
   testWidgets('the artist editor manages the entity artwork', (tester) async {
     final repo = _repo();
     await _pump(tester, repo, entity: EditableEntity.artist, pid: _artist);
@@ -489,12 +517,6 @@ void main() {
       find.bySemanticsIdentifier(SemanticsIds.artSlot('front')),
       findsNothing,
     );
-    // No write-back switch: every release-group field is database-only.
-    expect(
-      find.bySemanticsIdentifier(SemanticsIds.metadataWriteback),
-      findsNothing,
-    );
-
     final choice = _field('type');
     await tester.ensureVisible(choice);
     await tester.pumpAndSettle();
@@ -829,14 +851,22 @@ void main() {
     expect(find.text(_oldName), findsNothing);
   });
 
-  testWidgets('an artist cover set in the editor is asked for under a new '
-      'name by the index row behind it', (tester) async {
+  testWidgets('an artist cover set in the editor is asked for under its new '
+      'version by the index row behind it', (tester) async {
     final repo = _indexed();
+    final art = repo.artUrlFor(_artist);
+    FacetBucket covered(String version) => FacetBucket(
+      key: _artist.substring(3),
+      label: _oldName,
+      count: 1,
+      entityPid: _artist,
+      artUrl: '$art?v=$version',
+    );
+    repo.facets['artist'] = [covered('1')];
     final store = NetworkArtworkStore(baseUrl: '');
     addTearDown(store.dispose);
-    final art = repo.artUrlFor(_artist);
 
-    /// What the index row asks the network for, covered or not.
+    /// What the index row asks the network for.
     String rowAsks() {
       final image = tester.widget<Image>(
         find.descendant(
@@ -854,29 +884,24 @@ void main() {
       artwork: store,
       picker: _OneImage(),
     );
-    expect(rowAsks(), '$art?size=64');
+    expect(rowAsks(), '$art?v=1&size=64');
 
     final set = find.bySemanticsIdentifier(SemanticsIds.artSlotSet('front'));
     await tester.ensureVisible(set);
     await tester.pumpAndSettle();
+    repo.entityArtworkGate = Completer<void>();
     await tester.tap(set);
+    await tester.pump();
+    // The server mints the new cover's version into what it lists.
+    repo.facets['artist'] = [covered('2')];
+    repo.entityArtworkGate!.complete();
     await tester.pumpAndSettle();
     expect(repo.entityArtworkCalls.single.entityPid, _artist);
 
     await _back(tester);
     await _back(tester);
     expect(_top(router), WaxRoute.musicIndex(MusicDimension.artists));
-    // The bucket the index read again is equal to the one it held: the
-    // row is rebuilt all the same, and asks under the tag.
-    expect(
-      rowAsks(),
-      matches(
-        RegExp(
-          '^${RegExp.escape(art)}'
-          r'\?size=64&v=\d+$',
-        ),
-      ),
-    );
+    expect(rowAsks(), '$art?v=2&size=64');
   });
 
   testWidgets('an artist a rename merged away leaves the visitor on the '

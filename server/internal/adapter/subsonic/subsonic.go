@@ -714,13 +714,16 @@ func (h *Handler) getCoverArt(w http.ResponseWriter, r *http.Request, uc *servic
 		h.fail(w, r, 10, "missing id")
 		return
 	}
+	id, version := splitCoverID(id)
 	pid := id
-	// Artist and album ids resolve through a member item, whose art
-	// chain falls back to album and artist artwork. An entity pid could
-	// be handed to the art path directly, but the artist level has no
-	// derived fallback to a member's embedded cover the way the album
-	// level does, so going through a member is what keeps artist covers
-	// working for a library whose artists carry no art of their own.
+	// A catalog album's id goes to the album level, which falls back to a
+	// member's cover itself, so a cover set on the album wins over its
+	// tracks' own. Artist ids, and album ids with no catalog album, resolve
+	// through a member item, whose art chain falls back to album and
+	// artist artwork: the artist level has no derived fallback to a
+	// member's embedded cover the way the album level does, so going
+	// through a member is what keeps artist covers working for a library
+	// whose artists carry no art of their own.
 	// Playlist ids need none of that: a playlist is a terminal art level
 	// holding its own cover, and it goes straight to the art path, which
 	// applies the same owner-or-shared gate as every other playlist read.
@@ -730,17 +733,11 @@ func (h *Handler) getCoverArt(w http.ResponseWriter, r *http.Request, uc *servic
 			h.fail(w, r, 0, "reading the library failed")
 			return
 		}
-		var tracks []track
-		if al := idx.findAlbum(id); al != nil {
-			tracks = al.tracks
-		} else if a := idx.findArtist(id); a != nil && len(a.albums) > 0 {
-			tracks = a.albums[0].tracks
-		}
-		if len(tracks) == 0 {
+		var ok bool
+		if pid, ok = coverPID(idx, id); !ok {
 			h.failStatus(w, r, http.StatusNotFound, 70, "no such cover")
 			return
 		}
-		pid = tracks[0].PID
 	}
 	// The protocol lets a client name any size, and a size past the top
 	// of the ladder is served as asked rather than rounded - so an
@@ -767,6 +764,11 @@ func (h *Handler) getCoverArt(w http.ResponseWriter, r *http.Request, uc *servic
 	// and the protocol says nothing against ordinary HTTP revalidation.
 	etag := fmt.Sprintf("%q", fmt.Sprintf("%s-%d", blob.SourceHash, blob.Box))
 	w.Header().Set("ETag", etag)
+	if version != "" && version == coverVersion(blob.SourceHash) {
+		w.Header().Set("Cache-Control", service.ArtImmutable)
+	} else {
+		w.Header().Set("Cache-Control", service.ArtRevalidate)
+	}
 	if httpcache.ETagMatches(r.Header.Get("If-None-Match"), etag) {
 		w.WriteHeader(http.StatusNotModified)
 		return

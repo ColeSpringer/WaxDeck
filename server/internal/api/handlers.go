@@ -487,6 +487,7 @@ func (s *Server) ListFacets(ctx context.Context, req ListFacetsRequestObject) (L
 		bucket := FacetBucket{Key: b.Key, Label: b.Label, Count: b.Count}
 		if b.EntityPID != "" {
 			bucket.EntityPid = &b.EntityPID
+			bucket.ArtUrl = artURL(b.EntityPID, b.ArtHash)
 		}
 		if b.Unknown {
 			unknown := true
@@ -584,9 +585,10 @@ func (s *Server) ResolveEntities(ctx context.Context, req ResolveEntitiesRequest
 	}
 	for _, c := range cards {
 		card := EntityCard{
-			Pid:   c.PID,
-			Kind:  EntityCardKind(c.Kind),
-			Title: c.Title,
+			Pid:    c.PID,
+			Kind:   EntityCardKind(c.Kind),
+			Title:  c.Title,
+			ArtUrl: artURL(c.PID, c.ArtHash),
 		}
 		if c.Artist != "" {
 			card.Artist = new(c.Artist)
@@ -639,7 +641,7 @@ func (s *Server) GetAlbum(ctx context.Context, req GetAlbumRequestObject) (GetAl
 // the five, and a header that draws a row per absent value would be
 // mostly blank labels.
 func albumJSON(d service.AlbumDetail) AlbumDetail {
-	out := AlbumDetail{Pid: d.PID, Title: d.Title}
+	out := AlbumDetail{Pid: d.PID, Title: d.Title, ArtUrl: artURL(d.PID, d.ArtHash)}
 	for _, f := range []struct {
 		value string
 		into  **string
@@ -679,19 +681,20 @@ func (s *Server) GetItem(ctx context.Context, req GetItemRequestObject) (GetItem
 	return GetItem200JSONResponse(itemJSON(d)), nil
 }
 
-// Artwork is the one response worth caching hard: the bytes for a pid
-// and size never change without the ETag changing, and a grid asks for
-// two hundred of them at once. A day of freshness with a week of
-// stale-while-revalidate turns a warm grid from two hundred conditional
-// GETs into none. It stays private and varies by the credential
-// presented because artwork follows the item's visibility: this endpoint
-// takes a session cookie or a bearer token, and a cache shared by two of
-// either must not answer one from the other's copy. No immutable: the
-// URL names a pid and a size, not the bytes, so a replaced cover reuses
-// it (which is what the ignored `v` parameter is for).
+// Every art URL the server mints carries the cover's version in `v`, so
+// a response whose `v` names the picture it serves never changes and is
+// cached for good: a warm grid of two hundred covers costs no request.
+// Anything else (no `v`, or one a replaced cover left behind) revalidates
+// through the ETag on every use. Both stay private and vary by the
+// credential presented because artwork follows the item's visibility.
 const (
-	artCacheControl = "private, max-age=86400, stale-while-revalidate=604800"
-	artVary         = "Cookie, Authorization"
+	artImmutable  = service.ArtImmutable
+	artRevalidate = service.ArtRevalidate
+	artVary       = "Cookie, Authorization"
+	// dayCacheControl is the freshness of a picture whose URL carries no
+	// version (a waveform, a station logo): a day fresh, a week stale
+	// while revalidating.
+	dayCacheControl = "private, max-age=86400, stale-while-revalidate=604800"
 	// maxArtHeaderURL bounds the fetch URL echoed as a response header.
 	// Generous for a real cover address, well under where an
 	// intermediary's own header limits begin.
@@ -801,7 +804,10 @@ func (s *Server) GetItemArt(ctx context.Context, req GetItemArtRequestObject) (G
 	// the old ones were cached with, and a browser holding the old copy
 	// would revalidate into a 304 and keep it indefinitely.
 	etag := fmt.Sprintf("%q", fmt.Sprintf("%s-%d", blob.SourceHash, blob.Box))
-	cacheControl, vary := artCacheControl, artVary
+	cacheControl, vary := artRevalidate, artVary
+	if req.Params.V != nil && *req.Params.V != "" && *req.Params.V == blob.SourceHash {
+		cacheControl = artImmutable
+	}
 	if req.Params.IfNoneMatch != nil && httpcache.ETagMatches(*req.Params.IfNoneMatch, etag) {
 		// A 304 repeats the validator and the freshness the body would
 		// have carried; without them the cached copy stays as stale as
@@ -869,10 +875,12 @@ func (s *Server) GetItemArtRoles(ctx context.Context, req GetItemArtRolesRequest
 	out := ArtRoles{
 		Roles:     make([]ArtRoleInfo, 0, len(infos.Roles)),
 		ArtSource: artSourceJSON(infos.ArtSource),
+		ArtUrl:    artURL(req.Pid, infos.ArtHash),
 	}
 	for _, i := range infos.Roles {
 		info := ArtRoleInfo{
 			Role:       ArtRole(i.Role),
+			Url:        roleArtURL(req.Pid, i.Role, i.SourceHash),
 			Width:      new(i.Width),
 			Height:     new(i.Height),
 			Locked:     new(i.Locked),
@@ -1174,7 +1182,7 @@ func (s *Server) GetPlayState(ctx context.Context, req GetPlayStateRequestObject
 func searchHitsJSON(hits []service.SearchHit) []SearchHit {
 	out := make([]SearchHit, 0, len(hits))
 	for _, h := range hits {
-		hit := SearchHit{Pid: h.PID, Kind: h.Kind, Title: h.Title}
+		hit := SearchHit{Pid: h.PID, Kind: h.Kind, Title: h.Title, ArtUrl: artURL(h.PID, h.ArtHash)}
 		if h.Subtitle != "" {
 			hit.Subtitle = new(h.Subtitle)
 		}
@@ -1273,13 +1281,31 @@ func pageJSON(p service.Page) ItemPage {
 	return out
 }
 
+// artURL is the versioned URL of a pid's cover, nil when it has none.
+func artURL(pid, hash string) *string {
+	return roleArtURL(pid, "", hash)
+}
+
+// roleArtURL is artURL for one artwork slot; the front is the default
+// and goes unnamed.
+func roleArtURL(pid, role, hash string) *string {
+	if hash == "" {
+		return nil
+	}
+	q := url.Values{"v": {hash}}
+	if role != "" && role != string(Front) {
+		q.Set("role", role)
+	}
+	return new("/api/v1/items/" + url.PathEscape(pid) + "/art?" + q.Encode())
+}
+
 func summaryJSON(it service.ItemSummary) ItemSummary {
 	s := ItemSummary{
 		Pid:        it.PID,
 		MediaType:  MediaType(it.MediaType),
 		Title:      it.Title,
 		DurationMs: it.DurationMS,
-		ArtUrl:     new("/api/v1/items/" + url.PathEscape(it.PID) + "/art"),
+		ArtUrl:     artURL(it.PID, it.ArtHash),
 	}
 	if it.Artist != "" {
 		s.Artist = new(it.Artist)
@@ -1317,7 +1343,7 @@ func itemJSON(d service.ItemDetail) Item {
 		MediaType:  MediaType(d.MediaType),
 		Title:      d.Title,
 		DurationMs: d.DurationMS,
-		ArtUrl:     new("/api/v1/items/" + url.PathEscape(d.PID) + "/art"),
+		ArtUrl:     artURL(d.PID, d.ArtHash),
 	}
 	if d.Artist != "" {
 		it.Artist = new(d.Artist)

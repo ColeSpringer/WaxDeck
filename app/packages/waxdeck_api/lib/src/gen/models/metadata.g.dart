@@ -231,8 +231,7 @@ class EditableField {
   final String name;
 
   /// Whether the value can write into file tags; false means it stays in the
-  /// catalog, by upstream design or, for a track's recording id (`mbid`),
-  /// because the catalog keys a track by the recording id its file carries.
+  /// catalog, by upstream design.
   final bool writeBack;
 }
 
@@ -399,8 +398,9 @@ class EntityEdit {
   /// `media` and `country` for albums.
   final Map<String, String> edits;
 
-  /// Push tag-formed values into member files; an `mbid` clear strips the id
-  /// from them.
+  /// Push tag-formed values into member files, an album's or release group's
+  /// `mbid` included, which is written only when every member file can take it;
+  /// an `mbid` clear strips the id from them.
   final bool writeBack;
 
   /// Lock the edited entity fields.
@@ -472,8 +472,8 @@ class EntityRenameResult {
 
   /// The other albums and release groups this rename dissolved, each with the
   /// one its members now sit on: an artist merged into another folds a release
-  /// whose title the survivor already has. Empty when none did, and when they
-  /// could not be read; the rename stands either way.
+  /// whose title the survivor already has. Empty when none did. A person's home
+  /// pins of a dissolved release follow it to the one it became.
   final List<FoldedEntity> folded;
 
   /// How many items carried the rename.
@@ -1052,10 +1052,7 @@ class MetadataEdit {
   /// Also write the new values into the file's tags.
   final bool writeBack;
 
-  /// Lock the edited fields. A track's recording id (`mbid`) that is not empty
-  /// and that its file does not carry is locked either way, since no file holds
-  /// it for a scan to fall back on; a cleared one, or the one its file carries,
-  /// follows this.
+  /// Lock the edited fields.
   final bool lock;
 
   /// Override existing locks on the edited fields.
@@ -1098,8 +1095,8 @@ class MetadataEditResult {
 
   /// The other albums and release groups an entity edit dissolved by re-keying
   /// the entity, which only an `mbid` clear does, each with the one its members
-  /// now sit on. Empty for every other edit, when none was dissolved, and when
-  /// they could not be read; the edit stands either way.
+  /// now sit on. Empty for every other edit and when none was dissolved. A
+  /// person's home pins of a dissolved release follow it to the one it became.
   final List<FoldedEntity> folded;
 }
 

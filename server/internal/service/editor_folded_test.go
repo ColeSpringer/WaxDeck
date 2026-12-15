@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -11,7 +10,6 @@ import (
 
 	"github.com/colespringer/waxbin"
 	"github.com/colespringer/waxbin/model"
-	"github.com/colespringer/waxbin/query"
 	"github.com/colespringer/waxbin/read"
 
 	"github.com/colespringer/waxdeck/fixtures"
@@ -93,6 +91,8 @@ func TestAnArtistMergeNamesTheReleasesItFolded(t *testing.T) {
 				want = append(want, FoldedDTO{
 					apiPID(PrefixReleaseGroup, gone.ReleaseGroupPID), apiPID(PrefixReleaseGroup, kept.ReleaseGroupPID)})
 			}
+			// The write's own order; albums read before groups here.
+			slices.SortFunc(out.Folded, func(a, b FoldedDTO) int { return strings.Compare(a.PID, b.PID) })
 			if !slices.Equal(out.Folded, want) {
 				t.Fatalf("folded = %+v, want %+v", out.Folded, want)
 			}
@@ -112,102 +112,35 @@ func TestAnArtistMergeNamesTheReleasesItFolded(t *testing.T) {
 	}
 }
 
-// An artist featured on a single track of another's large album keys
-// none of it: the merge keeps no release of that credit to read again,
-// and folds only the artist's own.
-func TestAMergeReadsNoReleaseItsArtistIsOnlyCreditedOn(t *testing.T) {
-	t.Parallel()
-	var root string
-	ctx, svc, _ := openEnrichFixture(t, func(c *Config) { root = c.Roots[0].Path })
-	own := func(folder, artist string, sec int) {
-		t.Helper()
-		if _, err := fixtures.Generate(filepath.Join(root, folder), fixtures.Spec{
-			Name: artist, Codec: fixtures.CodecFLAC, Duration: time.Duration(sec) * time.Second,
-			Tags: map[string]string{"TITLE": artist + " song", "ARTIST": artist, "ALBUMARTIST": artist, "ALBUM": "Common Ground"},
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	own("ash", "Ash Vale", 1)
-	own("birch", "Birch Lane", 2)
-	var session []fixtures.Spec
-	for i := range 12 {
-		artist := "Big Band"
-		if i == 0 {
-			artist = "Big Band feat. Ash Vale"
-		}
-		session = append(session, fixtures.Spec{
-			Name: fmt.Sprintf("session-%02d", i), Codec: fixtures.CodecFLAC, Duration: time.Duration(i%8+3) * time.Second,
-			Tags: map[string]string{
-				"TITLE": fmt.Sprintf("Take %d", i+1), "ARTIST": artist, "ALBUMARTIST": "Big Band",
-				"ALBUM": "Long Session",
-			},
-		})
-	}
-	if _, err := fixtures.Generate(filepath.Join(root, "session"), session...); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.lib.Scan(ctx, waxbin.ScanRequest{}); err != nil {
-		t.Fatal(err)
-	}
-	views, err := svc.lib.Query(ctx, visibleItems().Build(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var ash model.PID
-	var long model.PID
-	for _, v := range views {
-		switch v.Artist {
-		case "Ash Vale":
-			ash = v.ArtistPID
-		case "Big Band":
-			long = v.AlbumPID
-		}
-	}
-	credited, err := svc.lib.Query(ctx, visibleItems().Where("credit_artist_pid", query.OpIs, string(ash)).Build(), "")
-	featured := false
-	for _, v := range credited {
-		featured = featured || v.AlbumPID == long
-	}
-	if err != nil || !featured {
-		t.Fatalf("credited items = %d (%v), want the session's featured track among them", len(credited), err)
-	}
-
-	places := svc.Editor.placesBefore(ctx, model.MergeArtist, ash)
-	if places == nil {
-		t.Fatal("no places read before the write")
-	}
-	if _, ok := places.albums[long]; ok || len(places.albums) != 1 {
-		t.Fatalf("kept albums = %v, want only the artist's own, not the session it is credited on", places.albums)
-	}
-	out, err := svc.Editor.RenameEntity(ctx, "artist", apiPID(PrefixArtist, ash),
-		map[string]string{"name": "Birch Lane"}, MetadataEditParams{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(out.Folded) != 1 || !strings.HasPrefix(out.Folded[0].PID, PrefixReleaseGroup+"-") {
-		t.Fatalf("folded = %+v, want the artist's own release group alone", out.Folded)
-	}
-}
-
-// A trashed member stops the rename: the catalog cannot key a member
-// whose file sits in the trash, so it refuses the write whole. So no
-// write that goes through has a trashed member, and the releases read
-// before it are the visible members' alone.
-func TestAMergeWithATrashedMemberIsRefusedAndFoldsNothing(t *testing.T) {
+// An album pinned to Home keeps its place there when the rename that folds
+// it into the surviving edition retires its pid: the pin follows to the
+// survivor. A person who pinned both ends with one pin, and a pin of the
+// renamed artist itself follows it to the artist it merged into.
+func TestAnArtistMergeMovesTheHomePinsOfWhatItFolded(t *testing.T) {
 	t.Parallel()
 	ctx, svc, admin, by := foldLibrary(t,
 		foldRelease{"shared", "Ash Vale", "Common Ground"}, foldRelease{"shared", "Birch Lane", "Common Ground"})
-	gone := by["Ash Vale"]
-	if _, err := svc.Tools.DeleteItems(ctx, admin, []string{itemAPIPID(gone)}, "trash", false); err != nil {
+	gone, kept := by["Ash Vale"], by["Birch Lane"]
+	goneAlbum, keptAlbum := apiPID(PrefixAlbum, gone.AlbumPID), apiPID(PrefixAlbum, kept.AlbumPID)
+	goneArtist, keptArtist := apiPID(PrefixArtist, gone.ArtistPID), apiPID(PrefixArtist, kept.ArtistPID)
+	other := apiPID(PrefixAlbum, "01JZX5N8QW3F4V9T2B7KDAAAAA")
+
+	if _, err := svc.Identity.PutPrefs(ctx, admin, Prefs{Pinned: []string{goneAlbum, other, goneArtist, keptAlbum}}); err != nil {
 		t.Fatal(err)
 	}
-	out, err := svc.Editor.RenameEntity(ctx, "artist", apiPID(PrefixArtist, gone.ArtistPID),
-		map[string]string{"name": "Birch Lane"}, MetadataEditParams{})
-	if err == nil || !strings.Contains(err.Error(), "archived") {
-		t.Fatalf("rename = %+v (%v), want it refused for the trashed member", out, err)
+	if _, err := svc.Editor.RenameEntity(ctx, "artist", goneArtist,
+		map[string]string{"name": "Birch Lane"}, MetadataEditParams{}); err != nil {
+		t.Fatal(err)
 	}
-	if places := svc.Editor.placesBefore(ctx, model.MergeArtist, gone.ArtistPID); places == nil || len(places.albums) != 0 {
-		t.Fatalf("kept albums = %+v, want none: the trashed member is not a visible one", places)
+	prefs, err := svc.Identity.Prefs(ctx, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{keptAlbum, other, keptArtist}; !slices.Equal(prefs.Pinned, want) {
+		t.Fatalf("pins = %v, want %v", prefs.Pinned, want)
+	}
+	// The document still saves as it reads: no duplicate left to refuse it.
+	if _, err := svc.Identity.PutPrefs(ctx, admin, prefs); err != nil {
+		t.Fatalf("saving the moved pins: %v", err)
 	}
 }

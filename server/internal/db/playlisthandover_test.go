@@ -15,7 +15,7 @@ const (
 
 // The home pins that named a replaced playlist are rewritten in place for
 // every account that held one, and nothing else in any document moves.
-func TestRepointPlaylistPinsFollowsThePlaylistToItsNewPid(t *testing.T) {
+func TestRepointPinsFollowsAPlaylistToItsNewPid(t *testing.T) {
 	d := openTest(t)
 	ctx := context.Background()
 	shareUser(t, d, "us-B", "bob")
@@ -29,7 +29,7 @@ func TestRepointPlaylistPinsFollowsThePlaylistToItsNewPid(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	who, err := d.RepointPlaylistPins(ctx, oldPlaylist, newPlaylist)
+	who, err := d.RepointPins(ctx, []PinMove{{oldPlaylist, newPlaylist}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,15 +44,48 @@ func TestRepointPlaylistPinsFollowsThePlaylistToItsNewPid(t *testing.T) {
 	}
 
 	// Run again, as a retry does: nothing names the old pid any more.
-	if who, err := d.RepointPlaylistPins(ctx, oldPlaylist, newPlaylist); err != nil || len(who) != 0 {
+	if who, err := d.RepointPins(ctx, []PinMove{{oldPlaylist, newPlaylist}}); err != nil || len(who) != 0 {
 		t.Errorf("a second run = %v (%v), want no one to tell", who, err)
 	}
 	// And back, as a rollback does.
-	if who, err := d.RepointPlaylistPins(ctx, newPlaylist, oldPlaylist); err != nil || !slices.Equal(who, []string{"us-B"}) {
+	if who, err := d.RepointPins(ctx, []PinMove{{newPlaylist, oldPlaylist}}); err != nil || !slices.Equal(who, []string{"us-B"}) {
 		t.Errorf("the way back = %v (%v), want bob's pin again", who, err)
 	}
 	if doc, _ := d.PrefsJSON(ctx, "us-B"); doc != pinned {
 		t.Errorf("bob's prefs after the way back = %s, want %s", doc, pinned)
+	}
+}
+
+// Several pids move in one call, a moved pin keeps its place, an account
+// that held both ends keeps one, and a document that names none of them
+// is left alone.
+func TestRepointPinsMovesSeveralAndFoldsDuplicates(t *testing.T) {
+	d := openTest(t)
+	ctx := context.Background()
+	shareUser(t, d, "us-B", "bob")
+	shareUser(t, d, "us-C", "carol")
+	const (
+		a, b = "al-01JZX5N8QW3F4V9T2B7KDAAAAA", "al-01JZX5N8QW3F4V9T2B7KDBBBBB"
+		c, e = "rg-01JZX5N8QW3F4V9T2B7KDCCCCC", "rg-01JZX5N8QW3F4V9T2B7KDEEEEE"
+		x    = "al-01JZX5N8QW3F4V9T2B7KDXXXXX"
+	)
+	if err := d.PutPrefsJSON(ctx, "us-B", `{"theme":"dark","pinned":["`+a+`","`+x+`","`+c+`","`+b+`"]}`); err != nil {
+		t.Fatal(err)
+	}
+	untouched := `{"pinned":["` + x + `"]}`
+	if err := d.PutPrefsJSON(ctx, "us-C", untouched); err != nil {
+		t.Fatal(err)
+	}
+	who, err := d.RepointPins(ctx, []PinMove{{a, b}, {c, e}})
+	if err != nil || !slices.Equal(who, []string{"us-B"}) {
+		t.Fatalf("pinners = %v (%v), want bob alone", who, err)
+	}
+	want := `{"pinned":["` + b + `","` + x + `","` + e + `"],"theme":"dark"}`
+	if doc, _ := d.PrefsJSON(ctx, "us-B"); doc != want {
+		t.Errorf("bob's prefs = %s, want %s", doc, want)
+	}
+	if doc, _ := d.PrefsJSON(ctx, "us-C"); doc != untouched {
+		t.Errorf("carol's prefs = %s, want them untouched", doc)
 	}
 }
 

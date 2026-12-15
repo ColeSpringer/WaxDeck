@@ -719,27 +719,6 @@ void main() {
       );
     });
 
-    test('writes whether a playlist has art from its art URL', () {
-      const json = <String, Object?>{
-        'pid': 'pl-1',
-        'name': 'Mix',
-        'kind': 'static',
-        'visibility': 'private',
-        'ownerName': 'ada',
-        'isOwner': true,
-        'hasArt': true,
-        'createdAt': '2024-05-01T10:00:00Z',
-        'updatedAt': '2024-05-01T10:00:00Z',
-      };
-      expect(encodePlaylist(decodePlaylist(json, noBase))['hasArt'], isTrue);
-      expect(
-        encodePlaylist(
-          decodePlaylist({...json, 'hasArt': false}, noBase),
-        )['hasArt'],
-        isFalse,
-      );
-    });
-
     test('writes a rule tree as it came, its empty lists left out', () {
       const json = <String, Object?>{
         'type': 'all',

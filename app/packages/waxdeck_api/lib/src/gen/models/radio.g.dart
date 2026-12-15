@@ -58,6 +58,7 @@ class RadioPlayInfo {
     required this.url,
     this.nowPlaying,
     this.nowPlayingItemPid,
+    this.nowPlayingItemArtUrl,
     this.nowPlayingArtKey,
     this.nowPlayingArtSource,
     this.nowPlayingSaved = false,
@@ -92,6 +93,12 @@ class RadioPlayInfo {
   /// file, and it is deliberately not used for scrobbling, which reports what
   /// the station announced.
   final String? nowPlayingItemPid;
+
+  /// Origin-relative URL of `nowPlayingItemPid`'s cover, carrying its version
+  /// in `v`; present exactly when `nowPlayingItemPid` is. A replaced cover
+  /// changes the URL.
+  /// Arrives resolved against the client's base URL.
+  final String? nowPlayingItemArtUrl;
 
   /// An opaque token naming the cover this server holds for what the station
   /// last announced, present only when it holds one. It covers both of the

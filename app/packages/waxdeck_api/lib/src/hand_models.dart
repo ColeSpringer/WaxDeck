@@ -62,54 +62,6 @@ class RuleNode {
   final List<String> values;
 }
 
-/// A playlist: `static` (manual ordered members) or `smart` (rule
-/// evaluated on read). [itemCount] is null when omitted (smart playlists
-/// on list pages). [rule] is null for static playlists.
-class Playlist {
-  const Playlist({
-    required this.pid,
-    required this.name,
-    required this.kind,
-    required this.visibility,
-    required this.ownerName,
-    required this.isOwner,
-    required this.createdAt,
-    required this.updatedAt,
-    this.description,
-    this.itemCount,
-    this.rule,
-    this.artUrl,
-  });
-
-  final String pid;
-  final String name;
-
-  /// The owner's note on the playlist; null when there is none.
-  final String? description;
-
-  /// `static` or `smart`; unknown kinds render read-only.
-  final String kind;
-
-  /// `private` or `shared`.
-  final String visibility;
-  final String ownerName;
-
-  /// True when the caller owns the playlist and may edit it.
-  final bool isOwner;
-  final int? itemCount;
-  final SmartRule? rule;
-
-  /// The playlist's cover, when it has one: an owner's upload, or the
-  /// mosaic the server builds from the members. Null means neither, so
-  /// the client draws its own placeholder rather than fetching a 404.
-  final String? artUrl;
-  final DateTime createdAt;
-  final DateTime updatedAt;
-
-  bool get isSmart => kind == 'smart';
-  bool get isShared => visibility == 'shared';
-}
-
 /// How one path line of an M3U8 document reads: an entry, the item of
 /// the line before it through a different path to it (another of its
 /// files, or another spelling of the same file), or nothing the caller
@@ -362,50 +314,6 @@ Map<String, Object?> encodeRuleNode(RuleNode value) => {
   'op': ?value.op,
   'value': ?value.value,
   if (value.values.isNotEmpty) 'values': value.values,
-};
-
-/// [Playlist.artUrl] is the shared art endpoint under the playlist's own
-/// pid when the wire says it has art.
-Playlist decodePlaylist(Map<String, Object?> json, WireContext ctx) {
-  const type = 'Playlist';
-  final pid = readRequired(json, 'pid', type, wireString);
-  final hasArt = readOptional(json, 'hasArt', type, wireBool) ?? false;
-  return Playlist(
-    pid: pid,
-    name: readRequired(json, 'name', type, wireString),
-    description: readOptional(json, 'description', type, wireString),
-    kind: readRequired(json, 'kind', type, wireString),
-    visibility: readRequired(json, 'visibility', type, wireString),
-    ownerName: readRequired(json, 'ownerName', type, wireString),
-    isOwner: readRequired(json, 'isOwner', type, wireBool),
-    itemCount: readOptional(json, 'itemCount', type, wireInt),
-    rule: readOptional(
-      json,
-      'rule',
-      type,
-      (v, at) => decodeSmartRule(wireObject(v, at), ctx),
-    ),
-    artUrl: hasArt
-        ? resolveMediaUrl(ctx.baseUrl, '/api/v1/items/$pid/art')
-        : null,
-    createdAt: readRequired(json, 'createdAt', type, wireDateTime),
-    updatedAt: readRequired(json, 'updatedAt', type, wireDateTime),
-  );
-}
-
-Map<String, Object?> encodePlaylist(Playlist value) => {
-  'pid': value.pid,
-  'name': value.name,
-  'description': ?value.description,
-  'kind': value.kind,
-  'visibility': value.visibility,
-  'ownerName': value.ownerName,
-  'isOwner': value.isOwner,
-  'hasArt': value.artUrl != null,
-  'itemCount': ?value.itemCount,
-  if (value.rule case final v?) 'rule': encodeSmartRule(v),
-  'createdAt': value.createdAt.toUtc().toIso8601String(),
-  'updatedAt': value.updatedAt.toUtc().toIso8601String(),
 };
 
 /// An outcome a newer server added reads as unmatched, without its item:

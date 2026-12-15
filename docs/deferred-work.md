@@ -130,16 +130,16 @@ Every entry carries a gate tag saying what actually blocks it:
 - `[in-repo]` **Lists are read again for changes their first read already
   saw.** A cold start after the catalog moved reads Home's lists twice: they
   are read as they are built, then the server's answer to the position the
-  client last acted on names what changed since, which those reads already
-  show, and nothing tells the client which, so the pass it prompts reads
-  each open list again. A reconnect after changes made while away reads
-  them three times within seconds: Home's online lists are built, the
-  answer's pass reads them, and the reconnect walk's own report of the same
-  changes lands inside the pacing window and reads them once more. (A
-  reconnect with nothing changed reads each list once.) Telling them apart
-  needs a position stamped on each read, or the server answering a
-  subscribe that presents no cursor with where it stands, and the walk's
-  report folded into the answer's pass.
+  client last acted on says something changed since, which those reads
+  already show, and nothing tells the client which, so the pass it
+  prompts reads each open list again. A reconnect after changes made
+  while away reads them three times within seconds: Home's online lists
+  are built, the answer's pass reads them, and the reconnect walk's own
+  report of the same changes lands inside the pacing window and reads
+  them once more. (A reconnect with nothing changed reads each list
+  once.) Telling them apart needs a position stamped on each read, or the
+  server answering a subscribe that presents no cursor with where it
+  stands, and the walk's report folded into the answer's pass.
 
 - `[in-repo]` **A mirror can name the wrong account for its catalog
   position.** The mirror records which account its server cursor was
@@ -148,8 +148,9 @@ Every entry carries a gate tag saying what actually blocks it:
   server half of a walk, so a walk whose catalog half landed and whose
   server half failed leaves it naming the account before; a later start
   as that account presents the other's position, the server cannot serve
-  it, and the client evicts its covers once. The catalog cursor carrying
-  its own account would close it, which is a mirror schema change.
+  it, and the client reads its listings once more. The catalog cursor
+  carrying its own account would close it, which is a mirror schema
+  change.
 
 - `[in-repo]` **On the web a reconnect reads the lists built on the
   listener's own plays once more, whatever changed.** The web keeps no
@@ -508,75 +509,6 @@ Every entry carries a gate tag saying what actually blocks it:
 - `[in-repo]` **Time and mood mixes.** Daylist-style rotating mixes
   with scheduled auto-names are a scheduler and a naming table over
   the instant-mix engine that shipped; nothing else blocks them.
-- `[in-repo]` **A has-art signal on `FacetBucket`.** Kept for the
-  reasoning, because the next agent tempted by a `hasArt` field needs
-  the probe rulings below. The situation it was sequenced on has
-  arrived: artist-level art is written now - by the catalog's
-  enrichment pass for a matched artist and by the name-matched sweep
-  for the rest - the artists index asks per row like the album one, and
-  the misses land in
-  `ArtworkStore`'s negative cache - asked once, drawn as a monogram
-  from then on. What a contract field would still buy is trimming the
-  first-session 404 per artless artist, which the negative cache
-  already bounds, so it stays not worth the spec surface unless facet
-  pages measurably suffer.
-
-  **Two candidate probes were ruled out on evidence, and both would have
-  shipped a regression.** A `hasArt` boolean computed from `ArtRoles`
-  reports only the entity's own `art_map` rows, while scans store cover
-  art at track level and album art is derived on read from the current
-  track maps (`store/sqlite/art.go`, which keeps a re-cover or delete
-  from leaving a stale cover behind). For a normally scanned album
-  `/art` answers 200 and `ArtRoles(al-...)` is empty, so gating on it
-  would have turned the album index into a wall of monograms.
-  `ResolveArt(ref, front, 0)` is not the escape either: the `size <= 0`
-  early return does skip the thumbnail, but it fires *after* the full
-  source blob is loaded, so a 100-bucket page becomes 100 whole-image
-  reads. `ArtProvenance(ref, front)` follows the same chain without
-  loading the picture (the detail reads use it), but it is still a
-  chain walk per bucket on every facet read, for a signal the negative
-  cache already bounds.
-
-  **The negative cache's own limit, for whoever touches it next.** It is
-  cleared by a catalog invalidation, by a cover editor's `evict`, and by
-  sign-out. An invalidation follows every row a cover can come from:
-  items and shows, and artist, album, release-group, genre and series
-  rows as well, which is what lets a portrait the enrichment pass
-  fetched land on an open index. Nothing else clears it - so a cover that appears
-  while the app is open and the sync channel is down stays a monogram
-  until the channel reconnects and invalidates. That is the same window
-  every other cached view has, and it closes the same way.
-- `[upstream]` **A replaced cover can keep drawing the old picture until
-  its cache expires.** An art URL names the entity, not the bytes, and
-  the response is fresh for a day and may be served stale for a week
-  more, so a client drops its copy only when it is told to. The cover
-  editors tell this client; the catalog invalidation tells the others.
-  It names the entities whose rows changed, the album beside each
-  changed track, the tracks beside each changed album and the episodes
-  beside a show whose cover was set in the editor, or it says that
-  entities changed which it does not name (for one, more than it can
-  carry, or an account that is sent no names). A client drops every
-  picture of a named entity as it is named, for as long as the
-  invalidations of one five-second window name at most 64 entities
-  between them, the most one carries, and none says entities went
-  unnamed. Past either the stretch is busy and is not followed by name:
-  at the end of the first window that stays within both, the client
-  asks for every cover afresh, once, the ones pinned for offline
-  included, and a session that ends before then asks at its next start.
-  So a cover changed in a busy stretch, a scan above all, draws the old
-  picture until a window after the stretch slows. A client that was
-  away is told on its return: it presents the catalog position it last
-  heard, and the server answers with what changed after it, by the same
-  rules. A playlist's cover follows the playlist's own change on the
-  user stream. One case keeps the old picture until the cache expires,
-  a cover derived from a row the change log did not name: an album
-  drawing a member track's cover after that track was deleted or moved
-  away; a track, album or artist with no picture of its own drawing its
-  release group's, its artist's or its first genre's after that one
-  changed; a track drawing a sibling's cover through its album; an
-  episode drawing a cover that came with its show's feed. Blocker: a
-  version on the art URL needs WaxBin to expose one
-  (`docs/upstream-requests.md`, "Art has no version a URL can carry").
 - `[in-repo]` **Clip cards for episode shares are not built.** The
   year-in-review cards render, export, and now draw their top artists'
   covers. A clip card is the same shape of

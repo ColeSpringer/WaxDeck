@@ -879,10 +879,13 @@ void main() {
     });
 
     group('with the real store', () {
-      // Built outside the test's fake clock, as the walk awaits the mirror
+      // Built outside the test's fake clock, as the compare awaits the mirror
       // from real time and a database opened under the fake one never
       // answers it there.
       var reach = false;
+      // The art URL the server names for the track's cover now.
+      const pinned = '$_trackArt?v=old';
+      var cover = pinned;
       late Directory temp;
       late MirrorDatabase db;
       late FakeArtServer server;
@@ -892,7 +895,7 @@ void main() {
       setUp(() async {
         temp = Directory.systemTemp.createTempSync('waxdeck-downloads');
         db = await _mirror();
-        // The walk asks about a pin only for an item the device holds.
+        // A pin is fetched only for an item the device holds.
         await db
             .into(db.downloadRecords)
             .insert(
@@ -915,7 +918,7 @@ void main() {
             ArtworkPinRecord(
               pid: _track,
               sizePx: rung,
-              artUrl: _trackArt,
+              artUrl: pinned,
               etag: '"old-$rung"',
               localPath: file.path,
               sizeBytes: old.length,
@@ -924,6 +927,7 @@ void main() {
           );
         }
         reach = false;
+        cover = pinned;
         server = FakeArtServer();
         cache = FakeArtCache();
         store = CachedArtworkStore(
@@ -932,6 +936,7 @@ void main() {
           client: Dio()..httpClientAdapter = server,
           pinDirectory: temp,
           cache: cache,
+          coverVersions: (pids) async => {for (final pid in pids) pid: cover},
           reachable: () => reach,
         );
       });
@@ -942,14 +947,15 @@ void main() {
       });
 
       testWidgets('a stored row draws its pinned cover with no server, and '
-          'the new one once a cover change rewrites the pin', (tester) async {
+          'a catalog move that changed the cover rewrites the pin, which '
+          'the row draws under its new version', (tester) async {
         await pump(
           tester,
           stored: <DownloadedItem>[_stored(_track)],
           mirror: db,
           store: store,
         );
-        expect(row(tester).artwork?.cover, _trackArt);
+        expect(row(tester).artwork?.cover, pinned);
         await coverDraws(tester, 40);
         expect(cache.asked, isEmpty, reason: 'the disk cache fetches nothing');
         expect(
@@ -958,21 +964,73 @@ void main() {
           reason: 'the pin is read, and the store asks nothing of its own',
         );
 
-        // What a frame naming the item does, with the server back long
-        // enough for the walk to bring the pin up to date.
+        // What a catalog frame does, with the server back long enough for
+        // the compare to bring the pin up to date.
+        cover = '$_trackArt?v=new';
         final fresh = (await tester.runAsync(() => artPng(24)))!;
         for (final rung in kOfflineArtworkRungs) {
-          server.serveBytes('$_trackArt?size=$rung', fresh);
+          server.serveBytes('$cover&size=$rung', fresh);
         }
+        reach = true;
         await tester.runAsync(() async {
-          await store.evict(_trackArt);
+          store.catalogChanged();
           await store.settled;
         });
+        expect(server.requested, [
+          for (final rung in kOfflineArtworkRungs) '$cover&size=$rung',
+        ]);
         for (final rung in kOfflineArtworkRungs) {
-          server.cut('$_trackArt?size=$rung');
+          server.cut('$cover&size=$rung');
         }
-        await coverDraws(tester, 24);
+        reach = false;
+        final held = await tester.runAsync(() => store.bytesFor(cover, 1024));
+        expect(held, fresh, reason: 'drawn off the new pin from here on');
         expect(cache.asked, isEmpty);
+
+        // The list read again, as a pin landing has it read: the row's
+        // URL moved with the pin, so the new picture is drawn.
+        ProviderScope.containerOf(tester.element(find.byType(DownloadsScreen)))
+            .invalidate(downloadsProvider);
+        await tester.pumpAndSettle();
+        expect(row(tester).artwork?.cover, cover);
+        await coverDraws(tester, 24);
+      });
+
+      testWidgets('on a network the download setting refuses, a replaced '
+          'cover reaches the row under its new version while its pin waits', (
+        tester,
+      ) async {
+        final metered = CachedArtworkStore(
+          baseUrl: _base,
+          pins: DriftArtworkPinStore(db),
+          client: Dio()..httpClientAdapter = server,
+          pinDirectory: temp,
+          cache: cache,
+          pinGate: const _Shut(),
+          coverVersions: (pids) async => {for (final pid in pids) pid: cover},
+          reachable: () => reach,
+        );
+        addTearDown(metered.dispose);
+        await pump(
+          tester,
+          stored: <DownloadedItem>[_stored(_track)],
+          mirror: db,
+          store: metered,
+        );
+        expect(row(tester).artwork?.cover, pinned);
+
+        cover = '$_trackArt?v=new';
+        reach = true;
+        await tester.runAsync(() async {
+          metered.catalogChanged();
+          await metered.settled;
+        });
+        expect(server.requested, isEmpty, reason: 'the pin waits');
+
+        ProviderScope.containerOf(tester.element(find.byType(DownloadsScreen)))
+            .invalidate(downloadsProvider);
+        await tester.pumpAndSettle();
+        expect(row(tester).artwork?.cover, cover);
       });
 
       testWidgets('a row whose cover a sign-out took draws it once the server '
@@ -983,7 +1041,7 @@ void main() {
         await tester.runAsync(store.forgetEverything);
         final picture = (await tester.runAsync(() => artPng(24)))!;
         for (final rung in kOfflineArtworkRungs) {
-          server.serveBytes('$_trackArt?size=$rung', picture);
+          server.serveBytes('$pinned&size=$rung', picture);
         }
         await pump(
           tester,
@@ -1002,13 +1060,13 @@ void main() {
           await store.settled;
         });
         await tester.pumpAndSettle();
-        expect(row(tester).artwork?.cover, _trackArt);
+        expect(row(tester).artwork?.cover, pinned);
         await coverDraws(tester, 24);
 
         // A later visit, nothing decoded and nobody to ask.
         reach = false;
         for (final rung in kOfflineArtworkRungs) {
-          server.cut('$_trackArt?size=$rung');
+          server.cut('$pinned&size=$rung');
         }
         server.requested.clear();
         cache.asked.clear();
@@ -1020,7 +1078,7 @@ void main() {
           mirror: db,
           store: store,
         );
-        expect(row(tester).artwork?.cover, _trackArt);
+        expect(row(tester).artwork?.cover, pinned);
         await coverDraws(tester, 24);
         expect(cache.asked, isEmpty);
         expect(server.requested, isEmpty);
@@ -1242,4 +1300,15 @@ class _CountingDownloads extends FakeDownloads {
     probes++;
     return super.isComplete(pid);
   }
+}
+
+/// The gate on a network the download setting refuses.
+class _Shut implements TransferGate {
+  const _Shut();
+
+  @override
+  Future<bool> isOpen() async => false;
+
+  @override
+  Stream<bool> get changes => const Stream<bool>.empty();
 }

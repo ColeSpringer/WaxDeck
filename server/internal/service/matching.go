@@ -1907,8 +1907,9 @@ func (l *Ingest) applyEntry(ctx context.Context, entry *wdb.ReviewEntry, payload
 		for f, v := range edits {
 			snapshot.record(string(pid), f, was[f], v)
 		}
-		// A prior id the revert may restore held keeps its attribution,
-		// unless an earlier attempt's before-value stands.
+		// A prior id keeps its attribution, for a revert that restores it
+		// to the catalog alone, unless an earlier attempt's before-value
+		// stands.
 		_, kept := snapshot.Recordings[string(pid)]
 		if _, ok := edits[recordingIDField]; ok && it.MBID != "" && !kept && snapshot.Items[string(pid)][recordingIDField] == it.MBID {
 			if a, ok := l.recordingAttribution(ctx, pid); ok {
@@ -1938,8 +1939,9 @@ func (l *Ingest) applyEntry(ctx context.Context, entry *wdb.ReviewEntry, payload
 		//
 		// The files take what the catalog takes where their library
 		// allows; the catalog refuses the others file by file, which the
-		// warnings name and the health rule lists. The recording ids stay
-		// in the catalog (recordingIDField).
+		// warnings name and the health rule lists. A recording id another
+		// track holds, or that an earlier track of the unit takes, stays in
+		// the catalog (splitHeldRecordingIDs).
 		edit := l.lib.EditItemsFields
 		if l.editFieldsHook != nil {
 			edit = l.editFieldsHook
@@ -1948,7 +1950,13 @@ func (l *Ingest) applyEntry(ctx context.Context, entry *wdb.ReviewEntry, payload
 			Lock: model.LockOn, Force: true, WriteBack: l.unitWritable(ctx, order),
 			Source: model.SourceEnrichment, Provider: reviewMatchProvider,
 		}
-		batch, recordings := splitRecordingIDs(batch)
+		var held []model.ItemFieldEdit
+		if opts.WriteBack {
+			var err error
+			if batch, held, err = splitHeldRecordingIDs(ctx, l.lib, batch); err != nil {
+				return stop(classify(err))
+			}
+		}
 		if err := l.recordApplying(ctx, entry, snapshot); err != nil {
 			return stop(&Error{Kind: KindInternal, Err: err})
 		}
@@ -1957,9 +1965,15 @@ func (l *Ingest) applyEntry(ctx context.Context, entry *wdb.ReviewEntry, payload
 			return stop(classify(err))
 		}
 		warnings = append(warnings, l.writeBackWarnings(ctx, decider, res, err)...)
-		if len(recordings) > 0 {
-			if _, err := recordRecordingIDs(ctx, l.lib, l.recordingIDsHook, recordings, opts); err != nil {
+		if len(held) > 0 {
+			catalog := opts
+			catalog.WriteBack = false
+			if _, err := l.lib.EditItemsFields(context.WithoutCancel(ctx), held, catalog); err != nil {
 				warnings = append(warnings, "recording ids not recorded: "+l.failureWords(err.Error()))
+			} else {
+				for _, e := range held {
+					warnings = append(warnings, filepath.Base(string(before[e.ItemPID].Path))+": "+heldRecordingWords)
+				}
 			}
 		}
 		// A total a new number past it cleared is the apply's doing too.
@@ -1985,7 +1999,7 @@ func (l *Ingest) applyEntry(ctx context.Context, entry *wdb.ReviewEntry, payload
 			l.dropUnrecordedCovers(covers)
 			return stop(&Error{Kind: KindInternal, Err: err})
 		}
-		warnings = append(warnings, l.writeReleaseIdentity(ctx, ids, &snapshot)...)
+		warnings = append(warnings, l.writeReleaseIdentity(ctx, ids, order, &snapshot, decider)...)
 		warnings = append(warnings, l.writeApprovalArt(ctx, covers, order, &snapshot, decider)...)
 	}
 
@@ -2128,32 +2142,15 @@ func (l *Ingest) restoreSnapshot(ctx context.Context, entryID string, snap revie
 	opts := waxbin.EditOptions{
 		Lock: model.LockOff, Force: true, Source: model.SourceTag, WriteBack: l.unitWritable(ctx, pids),
 	}
-	// The recording ids, which key no release, restore to the catalog
-	// alone, as the apply set them. One the file does not carry stays
-	// locked (lacksRecordingID), under the attribution it had.
-	batch, recordings := splitRecordingIDs(batch)
-	held := map[string]bool{}
-	var freed []model.ItemFieldEdit
-	type idGroup struct {
-		ids  []model.ItemFieldEdit
-		opts waxbin.EditOptions
-	}
-	var groups []idGroup
-	for _, e := range recordings {
-		if !lacksRecordingID(ctx, l.lib, e.ItemPID, e.Fields[recordingIDField]) {
-			freed = append(freed, e)
-			continue
+	// A restored recording id kept out of the files (splitHeldRecordingIDs)
+	// goes back to the catalog alone, under the attribution it had, and
+	// locked, or the next read of the silent file would clear it.
+	var held []model.ItemFieldEdit
+	if opts.WriteBack {
+		var err error
+		if batch, held, err = splitHeldRecordingIDs(ctx, l.lib, batch); err != nil {
+			return classify(err)
 		}
-		held[string(e.ItemPID)] = true
-		o := opts
-		o.Lock = model.LockOn
-		if a, ok := snap.Recordings[string(e.ItemPID)]; ok {
-			o.Source, o.Provider = a.Source, a.Provider
-		}
-		groups = append(groups, idGroup{[]model.ItemFieldEdit{e}, o})
-	}
-	if len(freed) > 0 {
-		groups = append(groups, idGroup{freed, opts})
 	}
 	if len(batch) > 0 {
 		res, err := l.lib.EditItemsFields(ctx, batch, opts)
@@ -2165,18 +2162,22 @@ func (l *Ingest) restoreSnapshot(ctx context.Context, entryID string, snap revie
 		}
 	}
 	// Not reverted until the ids are back: a retry restores them.
-	for _, g := range groups {
-		if _, err := recordRecordingIDs(ctx, l.lib, l.recordingIDsHook, g.ids, g.opts); err != nil {
+	kept := map[string]bool{}
+	for _, e := range held {
+		o := opts
+		o.WriteBack, o.Lock = false, model.LockOn
+		kept[string(e.ItemPID)] = true
+		if a, ok := snap.Recordings[string(e.ItemPID)]; ok {
+			o.Source, o.Provider = a.Source, a.Provider
+		}
+		if _, err := l.lib.EditItemsFields(context.WithoutCancel(ctx), []model.ItemFieldEdit{e}, o); err != nil {
 			return classify(err)
 		}
 	}
 	for pid, fields := range snap.Items {
-		names := make([]string, 0, len(fields))
-		for f := range fields {
-			if f == recordingIDField && held[pid] {
-				continue
-			}
-			names = append(names, f)
+		names := slices.Collect(maps.Keys(fields))
+		if kept[pid] {
+			names = slices.DeleteFunc(names, func(n string) bool { return n == recordingIDField })
 		}
 		if err := l.lib.Unlock(ctx, model.PID(pid), names...); err != nil {
 			l.log.Warn("unlocking reverted fields", "item", pid, "err", err)

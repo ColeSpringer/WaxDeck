@@ -23,7 +23,8 @@ import (
 // order per document, RFC 3339 timestamps become TS, the serverVersion
 // attribute becomes VERSION, and a file's size and bitrate, which are
 // whatever the fixture encoders wrote and move with a codec bump or the
-// machine's float arithmetic, become SIZE and BR. Regenerate the files
+// machine's float arithmetic, become SIZE and BR, and a cover's version
+// in a coverArt id becomes VERSION. Regenerate the files
 // with UPDATE_GOLDEN=1 go test -run TestSubsonicGolden ./internal/api/.
 var (
 	goldenULID     = regexp.MustCompile(`[0-9A-HJKMNP-TV-Z]{26}`)
@@ -36,6 +37,7 @@ var (
 	goldenSizeJSON = regexp.MustCompile(`"size":\d+`)
 	goldenBRXML    = regexp.MustCompile(` bitRate="\d+"`)
 	goldenBRJSON   = regexp.MustCompile(`"bitRate":\d+`)
+	goldenCover    = regexp.MustCompile(`\.[0-9a-f]{16}"`)
 )
 
 func normalizeSubsonic(body []byte) []byte {
@@ -48,6 +50,7 @@ func normalizeSubsonic(body []byte) []byte {
 	s = goldenSizeJSON.ReplaceAllString(s, `"size":"SIZE"`)
 	s = goldenBRXML.ReplaceAllString(s, ` bitRate="BR"`)
 	s = goldenBRJSON.ReplaceAllString(s, `"bitRate":"BR"`)
+	s = goldenCover.ReplaceAllString(s, `.VERSION"`)
 	seen := map[string]string{}
 	n := 0
 	s = goldenULID.ReplaceAllStringFunc(s, func(m string) string {
@@ -109,6 +112,9 @@ func TestSubsonicGolden(t *testing.T) {
 		t.Fatalf("audiobook items = %d, want 1", len(books.Items))
 	}
 	book := books.Items[0]
+	// Alpha carries a cover, so its album and artist do too; the other
+	// songs list none.
+	setFronts(t, h, 40, alpha.Pid)
 
 	// Deterministic state: one star, one playlist over the whole album
 	// in title order, one radio station, one spoken-word resume point.

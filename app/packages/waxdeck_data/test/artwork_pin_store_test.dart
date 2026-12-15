@@ -45,50 +45,6 @@ void main() {
     expect(pins.single.etag, 'W/"new"');
   });
 
-  group('recording where a pinned picture is now', () {
-    const now = 'https://deck.moved.example/api/v1/items/bk-A/art';
-
-    test('moves the URL of that pin and nothing else of it', () async {
-      await store.put(_pin('bk-A', 1024));
-      await store.put(_pin('bk-A', 256));
-      final [hero, cell] = await store.pinsFor('bk-A');
-
-      await store.recordUrl(hero, now);
-
-      final [after, other] = await store.pinsFor('bk-A');
-      expect(after.artUrl, now);
-      expect(after.etag, hero.etag);
-      expect(after.localPath, hero.localPath);
-      expect(after.pinnedAt, hero.pinnedAt);
-      expect(other.artUrl, cell.artUrl);
-    });
-
-    test('leaves a size pinned again since, and makes no row for one that '
-        'is gone', () async {
-      await store.put(_pin('bk-A', 1024));
-      final read = (await store.pinsFor('bk-A')).single;
-      await store.put(
-        ArtworkPinRecord(
-          pid: read.pid,
-          sizePx: read.sizePx,
-          artUrl: read.artUrl,
-          etag: 'W/"since"',
-          localPath: read.localPath,
-          sizeBytes: read.sizeBytes,
-          pinnedAt: DateTime.utc(2030),
-        ),
-      );
-      await store.recordUrl(read, now);
-      expect((await store.pinsFor('bk-A')).single.artUrl, read.artUrl);
-
-      await store.removeExactly('bk-A', [
-        (sizePx: 1024, pinnedAt: DateTime.utc(2030)),
-      ]);
-      await store.recordUrl(read, now);
-      expect(await store.pinsFor('bk-A'), isEmpty);
-    });
-  });
-
   group('a walk of every pin', () {
     List<String> names(List<ArtworkPinRecord> pins) => [
       for (final pin in pins) '${pin.pid}/${pin.sizePx}',

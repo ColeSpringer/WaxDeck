@@ -123,7 +123,7 @@ func TestABooksArtistKeyFollowsTheCatalogsAuthorOrder(t *testing.T) {
 	}
 	var titles, keys []string
 	for _, v := range views {
-		s := summary(v)
+		s := summary(v, nil)
 		titles, keys = append(titles, s.Title), append(keys, s.ArtistSortKey)
 	}
 	if want := []string{"Bk Three", "Bk Two", "Bk One", "Bk Four"}; !slices.Equal(titles, want) {

@@ -494,12 +494,10 @@ class _PlayerFaceState extends ConsumerState<PlayerFace> {
     });
   }
 
-  /// The item's own cover under its own URL, everything else by slot.
-  String? _urlOf(PlayerArtwork artwork) => _isCover(artwork)
-      ? _item.artUrl
-      : ref
-            .read(repositoryProvider)
-            .artUrlFor(artwork.pid, role: artwork.slot.role);
+  /// The item's own cover under its own URL, everything else under its
+  /// slot's.
+  String? _urlOf(PlayerArtwork artwork) =>
+      _isCover(artwork) ? _item.artUrl : artwork.info?.url;
 
   /// The picture at [url], noting the size the hero asks for it at.
   WaxArtwork? _heroArtwork(String? url) {

@@ -558,7 +558,9 @@ components:
         artUrl:
           type: string
           format: uri-reference
-          description: Origin-relative URL of the book's artwork endpoint.
+          description: >
+            Origin-relative URL of the book's cover, carrying its version
+            in `v`. Absent when the book has no cover.
         chapters:
           type: array
           description: Chapters on the book timeline, ordered by `startMs`.

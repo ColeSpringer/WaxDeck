@@ -243,7 +243,7 @@ class _Header extends ConsumerWidget {
       ),
       artwork: ref
           .watch(artworkStoreProvider)
-          .source(ref.watch(repositoryProvider).artUrlFor(pid)),
+          .source(ref.watch(itemArtRolesProvider(pid)).value?.artUrl),
       actions: <WaxAction>[
         WaxAction(
           label: l10n.musicPlay,
@@ -358,17 +358,15 @@ class _ReleaseBuckets extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final store = ref.watch(artworkStoreProvider);
-    final repository = ref.watch(repositoryProvider);
     final l10n = context.l10n;
     final tiles = <MediaTileData>[
       for (final album in albums)
         releaseTile(
           album.label,
           trackCount: album.count,
-          pid: album.entityPid!,
+          artUrl: album.artUrl,
           l10n: l10n,
           store: store,
-          repository: repository,
           semanticsId: SemanticsIds.entityAlbum(album.entityPid!),
         ),
     ];
@@ -455,17 +453,24 @@ class _Body extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final albums = own ? albumsOf(items) : const <ArtistAlbum>[];
     final store = ref.watch(artworkStoreProvider);
-    final repository = ref.watch(repositoryProvider);
+    // A track's own cover is not its album's, so each release draws its
+    // bucket's versioned URL; none until the buckets answer.
+    final covers = <String, String?>{
+      if (albums.isNotEmpty)
+        for (final bucket
+            in ref.watch(ownReleasesProvider(pid)).value ??
+                const <FacetBucket>[])
+          ?bucket.entityPid: bucket.artUrl,
+    };
     final l10n = context.l10n;
     final tiles = <MediaTileData>[
       for (final album in albums)
         releaseTile(
           album.title,
           trackCount: album.tracks.length,
-          pid: album.pid,
+          artUrl: covers[album.pid],
           l10n: l10n,
           store: store,
-          repository: repository,
           semanticsId: album.pid == null
               ? null
               : SemanticsIds.entityAlbum(album.pid!),
@@ -718,13 +723,13 @@ const _creditArtistDimension = 'credit-artist';
 /// this artist plays most on rather than with whichever sorted first.
 ///
 /// Two reads, because the exclusion has to be exact. The albums the
-/// artist *heads* come from the same facet space rather than from the
-/// rows the screen happens to have loaded: the listing above pages at
-/// five hundred tracks and the credited side is now a complete
-/// enumeration, so a prolific artist's own release whose tracks sort past
-/// the loaded window would be missing from the exclusion set and drawn
-/// here - the duplication this shelf exists to prevent, appearing exactly
-/// where a big catalogue makes it hardest to notice.
+/// artist *heads* come from [ownReleasesProvider], the same facet space,
+/// rather than from the rows the screen happens to have loaded: the
+/// listing above pages at five hundred tracks and the credited side is
+/// now a complete enumeration, so a prolific artist's own release whose
+/// tracks sort past the loaded window would be missing from the exclusion
+/// set and drawn here - the duplication this shelf exists to prevent,
+/// appearing exactly where a big catalogue makes it hardest to notice.
 ///
 /// Concurrent: they are the same shape against the same index and neither
 /// needs the other's answer.
@@ -733,24 +738,41 @@ const _creditArtistDimension = 'credit-artist';
 final appearsOnProvider = FutureProvider.autoDispose
     .family<List<FacetBucket>, String>((ref, pid) async {
       final repository = ref.watch(repositoryProvider);
-      final key = musicFacetKey(MusicDimension.artists, pid);
-      final pages = await Future.wait(<Future<FacetPage>>[
+      final answers = await Future.wait<Object>(<Future<Object>>[
         repository.listFacets(
           MusicDimension.albums.wireName,
           facet: _creditArtistDimension,
-          facetKey: key,
+          facetKey: musicFacetKey(MusicDimension.artists, pid),
           limit: _appearsOnLimit,
         ),
-        repository.listFacets(
+        ref.watch(ownReleasesProvider(pid).future),
+      ]);
+      return appearsOnBuckets((answers[0] as FacetPage).buckets, <String>{
+        for (final bucket in answers[1] as List<FacetBucket>) ?bucket.entityPid,
+      });
+    });
+
+/// The releases an artist's own tracks are on, as album buckets, every
+/// page of them: what Appears on leaves out, and the versioned cover each
+/// tile of the Releases shelf draws.
+final ownReleasesProvider = FutureProvider.autoDispose
+    .family<List<FacetBucket>, String>((ref, pid) async {
+      final repository = ref.watch(repositoryProvider);
+      final buckets = <FacetBucket>[];
+      String? cursor;
+      do {
+        final page = await repository.listFacets(
           MusicDimension.albums.wireName,
           facet: MusicDimension.artists.wireName,
-          facetKey: key,
-          limit: _appearsOnLimit,
-        ),
-      ]);
-      return appearsOnBuckets(pages[0].buckets, <String>{
-        for (final bucket in pages[1].buckets) ?bucket.entityPid,
-      });
+          facetKey: musicFacetKey(MusicDimension.artists, pid),
+          cursor: cursor,
+          limit: _facetPageMax,
+        );
+        if (!ref.mounted) return const <FacetBucket>[];
+        buckets.addAll(page.buckets);
+        cursor = page.nextCursor;
+      } while (cursor != null);
+      return buckets;
     });
 
 /// The dimension that buckets a track under its album artist.

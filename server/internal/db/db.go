@@ -230,14 +230,14 @@ const baselineSchema = `
 	);
 
 	-- The library each item sat in as the catalog's change log moved,
-	-- read from the item when the journal reaches a row that changed it,
-	-- so the catalog delta tells an item a caller may hold from one only
-	-- ever in libraries outside its grants. A change's rows name where the
-	-- item sat from that change on, more than one where its trash rows
-	-- name several; '' marks the change that dropped it. The service's
-	-- markers stand for the podcast library, no library, and a library it
-	-- could not follow. Rows superseded at or below the change log's floor
-	-- go with it; where the journal stands is sync_state's.
+	-- taken from each change row's own library, so the catalog delta
+	-- tells an item a caller may hold from one only ever in libraries
+	-- outside its grants. A change's rows name where the item sat from
+	-- that change on, more than one where its trash rows name several;
+	-- '' marks the change that dropped it. The service's markers stand
+	-- for the podcast library, no library, and a library it could not
+	-- follow. Rows superseded at or below the change log's floor go with
+	-- it; where the journal stands is sync_state's.
 	CREATE TABLE item_library_journal (
 		item_pid    TEXT    NOT NULL,
 		seq         INTEGER NOT NULL,
@@ -846,17 +846,6 @@ const baselineSchema = `
 	);
 	CREATE INDEX review_entries_status ON review_entries (status, created_at_ns DESC, id);
 	CREATE INDEX review_entries_uploader ON review_entries (uploaded_by, created_at_ns DESC, id);
-	-- The front picture a download landed with, by its content hash, and
-	-- the source it came through. Once a rescan re-reads it the catalog
-	-- holds a thumbnail as the file's own art, so this is what tells it
-	-- from a cover someone put in the file since.
-	CREATE TABLE acquired_art (
-		item_pid    TEXT PRIMARY KEY,
-		art_hash    TEXT NOT NULL,
-		source_type TEXT NOT NULL
-	);
-	-- An album borrowing a member's picture is matched by the hash.
-	CREATE INDEX acquired_art_hash ON acquired_art (art_hash);
 	-- The front an approval wrote on an item, by its content hash: the
 	-- one locked front a later approval may replace.
 	CREATE TABLE approval_art (
@@ -1139,13 +1128,13 @@ const baselineSchema = `
 
 	-- Playlist covers. The catalog stores the image and cannot tell a
 	-- user's upload from a generated mosaic: both are a front-role art
-	-- row on the playlist entity, and both set HasArt. This table is
+	-- row on the playlist entity, and both set its ArtHash. This table is
 	-- the provenance the catalog has no place for. origin says which
 	-- one it is, so clearing a custom cover falls back to the mosaic
 	-- instead of leaving the playlist bare; fingerprint is over the
-	-- member list the mosaic was built from plus the artwork-write epoch
-	-- in sync_state, so a membership change or a member repainting its
-	-- own cover regenerates it and an unrelated read does not. sources
+	-- member list the mosaic was built from and each member's cover
+	-- hash, so a membership change or a member's cover changing
+	-- regenerates it and an unrelated read does not. sources
 	-- names the members a generated cover's tiles came from (a JSON
 	-- array of item pids, '' where that is not known), so a reader who
 	-- cannot see one of them is not shown it.

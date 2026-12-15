@@ -13,13 +13,15 @@ bool isMirrorCursor(String cursor) => cursor.startsWith(_mirrorCursorPrefix);
 
 /// One page of the mirror's items. [artUrlFor] mints the art URL of an
 /// item whose cover is pinned on disk; left out, by a reader that draws
-/// nothing, no summary carries one.
+/// nothing, no summary carries one. [servedVersion] names the version
+/// the server serves now where it is known, drawn ahead of the pin's.
 Future<ItemPage> mirrorItemsPage(
   MirrorDatabase db, {
   MediaType? mediaType,
   String? cursor,
   int limit = 60,
   String Function(String pid)? artUrlFor,
+  String? Function(String pid)? servedVersion,
 }) async {
   var offset = 0;
   if (cursor != null && isMirrorCursor(cursor)) {
@@ -37,7 +39,12 @@ Future<ItemPage> mirrorItemsPage(
   final rows = await query.get();
   final hasMore = rows.length > limit;
   return ItemPage(
-    items: await _summaries(db, rows.take(limit).toList(), artUrlFor),
+    items: await _summaries(
+      db,
+      rows.take(limit).toList(),
+      artUrlFor,
+      servedVersion,
+    ),
     nextCursor: hasMore ? '$_mirrorCursorPrefix${offset + limit}' : null,
   );
 }
@@ -46,22 +53,30 @@ Future<ItemPage> mirrorItemsPage(
 /// the cover pinned for it on disk, and none where nothing is: a
 /// placeholder rather than a request that may have nobody to answer it.
 /// The URL is minted for the row's own pid at the server's address now,
-/// not read off the pin: a pin keeps the URL its bytes came from, which
-/// names the old pid after a kind change and the old host after the
-/// server moved, and the store finds a pin by its pid alone.
+/// carrying the version [servedVersion] names, else that of the pinned
+/// bytes: a pin keeps the URL its bytes came from, which names the old
+/// pid after a kind change and the old host after the server moved, and
+/// a cover replaced is a new URL, so a row read again draws it. Offline,
+/// the pin is found by pid whatever version the URL names.
 Future<List<ItemSummary>> _summaries(
   MirrorDatabase db,
   List<MirrorItem> rows,
   String Function(String pid)? artUrlFor,
+  String? Function(String pid)? servedVersion,
 ) async {
   if (rows.isEmpty) return const <ItemSummary>[];
-  final pinned = <String>{};
+  final pinned = <String, String?>{};
   if (artUrlFor != null) {
     final t = db.artworkPins;
-    final held = db.selectOnly(t, distinct: true)
-      ..addColumns([t.pid])
-      ..where(t.pid.isIn([for (final r in rows) r.pid]));
-    pinned.addAll([for (final row in await held.get()) row.read(t.pid)!]);
+    final held = db.selectOnly(t)
+      ..addColumns([t.pid, t.artUrl])
+      ..where(t.pid.isIn([for (final r in rows) r.pid]))
+      // The largest size's version, read last, is the one kept.
+      ..orderBy([OrderingTerm.asc(t.sizePx)]);
+    for (final row in await held.get()) {
+      pinned[row.read(t.pid)!] = Uri.tryParse(row.read(t.artUrl)!)
+          ?.queryParameters['v'];
+    }
   }
   return [
     for (final r in rows)
@@ -76,11 +91,23 @@ Future<List<ItemSummary>> _summaries(
         album: r.album,
         sortKey: r.sortKey,
         durationMs: r.durationMs,
-        artUrl: artUrlFor != null && pinned.contains(r.pid)
-            ? artUrlFor(r.pid)
+        artUrl: artUrlFor != null && pinned.containsKey(r.pid)
+            ? _versioned(
+                artUrlFor(r.pid),
+                servedVersion?.call(r.pid) ?? pinned[r.pid],
+              )
             : null,
       ),
   ];
+}
+
+/// [artUrl] carrying [version], where there is one.
+String _versioned(String artUrl, String? version) {
+  if (version == null) return artUrl;
+  final uri = Uri.parse(artUrl);
+  return uri
+      .replace(queryParameters: {...uri.queryParameters, 'v': version})
+      .toString();
 }
 
 /// Pids of items with every file on disk, newest first. Feeds the Auto
@@ -140,10 +167,11 @@ Future<ItemSummary?> mirrorItemByPid(
   MirrorDatabase db,
   String pid, {
   String Function(String pid)? artUrlFor,
+  String? Function(String pid)? servedVersion,
 }) async {
   final row = await (db.select(
     db.mirrorItems,
   )..where((t) => t.pid.equals(pid))).getSingleOrNull();
   if (row == null) return null;
-  return (await _summaries(db, [row], artUrlFor)).single;
+  return (await _summaries(db, [row], artUrlFor, servedVersion)).single;
 }

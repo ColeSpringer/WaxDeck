@@ -154,21 +154,16 @@ class _MusicIndexScreenState extends ConsumerState<MusicIndexScreen> {
       ref.read(musicIndexProvider(_key).notifier).loadMore();
     }
     if (notification is! ScrollEndNotification) return;
-    // A bucket carries the entity behind it rather than an art URL, and
-    // the art endpoint serves entity pids: the same URL _BucketRow draws.
+    // The same URL _BucketRow draws.
     final buckets = ref.read(musicIndexProvider(_key)).value?.buckets;
     if (buckets == null || !widget.dimension.hasArtwork) return;
-    final repository = ref.read(repositoryProvider);
     warmArtworkAhead(
       context: context,
       precacher: _precacher,
       store: ref.read(artworkStoreProvider),
       metrics: metrics,
       count: buckets.length,
-      urlAt: (index) {
-        final pid = buckets[index].entityPid;
-        return pid == null ? null : repository.artUrlFor(pid);
-      },
+      urlAt: (index) => buckets[index].artUrl,
     );
   }
 
@@ -555,12 +550,8 @@ class _BucketRow extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final entityPid = bucket.entityPid;
-    // The listing hands an item its own artUrl; a bucket carries only the
-    // entity behind it, and the art endpoint serves entity pids too.
     final artwork = dimension.hasArtwork && entityPid != null
-        ? ref
-              .watch(artworkStoreProvider)
-              .source(ref.watch(repositoryProvider).artUrlFor(entityPid))
+        ? ref.watch(artworkStoreProvider).source(bucket.artUrl)
         : null;
 
     // A book queues as itself rather than as a bucket query, so a books

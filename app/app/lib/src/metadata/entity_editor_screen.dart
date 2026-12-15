@@ -265,7 +265,7 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
             widget.entity.wire,
             widget.pid,
             edits: changed,
-            writeBack: widget.entity == EditableEntity.artist && _writeBack,
+            writeBack: _writeBack,
             lock: _lock,
             force: _force,
           );
@@ -508,20 +508,20 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
           ],
           const SizedBox(height: WaxSpace.s12),
           // The item editor's own switches, down to the semantics
-          // identifiers. Write-back only where a value has files to
-          // reach: an artist's sort fans out to member tags, a release
-          // group's fields are database-only by upstream design.
-          if (artist)
-            WaxSettingRow(
-              title: l10n.metadataWriteBackTitle,
-              info: l10n.musicFieldArtistWriteBackHelp,
-              control: WaxSwitch(
-                label: l10n.metadataWriteBackTitle,
-                value: _writeBack,
-                semanticsId: SemanticsIds.metadataWriteback,
-                onChanged: (v) => setState(() => _writeBack = v),
-              ),
+          // identifiers. Write-back reaches the member files: an
+          // artist's sort, a release group's id.
+          WaxSettingRow(
+            title: l10n.metadataWriteBackTitle,
+            info: artist
+                ? l10n.musicFieldArtistWriteBackHelp
+                : l10n.musicFieldReleaseGroupWriteBackHelp,
+            control: WaxSwitch(
+              label: l10n.metadataWriteBackTitle,
+              value: _writeBack,
+              semanticsId: SemanticsIds.metadataWriteback,
+              onChanged: (v) => setState(() => _writeBack = v),
             ),
+          ),
           WaxSettingRow(
             title: l10n.metadataLockTitle,
             info: l10n.metadataLockHelp,

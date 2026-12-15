@@ -92,12 +92,15 @@ paths:
         chosen candidate's metadata to the whole unit (the ranked best
         when `candidateMbid` is absent), locking the applied fields so a
         rescan cannot undo the acceptance, and writes them into each
-        file's tags, all but a track's recording id, which the catalog
-        keeps alone (a file's own recording id is left as it is); for
+        file's tags, the recording id with the rest unless another track
+        holds it or an earlier track of the unit takes it: that one stays
+        in the catalog, because the next scan would merge the two, and is
+        named in `warnings`; for
         entries staging new files (uploads and imports)
         the files enter the library first. The approval records the
         release and its release group on the album, over what an
-        earlier approval recorded; a release another album already
+        earlier approval recorded, and writes both ids into the files
+        with the rest; a release another album already
         holds is not recorded and is named in `warnings`. It fetches a
         cover: the release's front cover, else its release group's,
         else a cover provider's answer for the release. That cover
@@ -321,14 +324,13 @@ paths:
         Restores the metadata snapshot taken before an `applied` or
         `auto-applied` entry was applied, in the catalog and the files'
         tags (catalog alone for a file in a read-only library, and for
-        the recording id, which the apply kept there), unlocks
-        the fields the apply locked (all but a restored recording id
-        the file does not carry, which a rescan would otherwise
-        clear), puts back the front cover the item
+        a restored recording id another track holds, which stays
+        locked), unlocks the fields the apply locked, puts back the front cover the item
         had where the apply replaced it and removes one the apply added
         to an item that had none, puts back the album's and release
-        group's ids where the album or group holds no other items, and
-        marks the entry `reverted`. A music acquisition's track left
+        group's ids where the album or group holds no other items, in
+        the catalog and the files' tags, and marks the entry
+        `reverted`. A music acquisition's track left
         with a title and no album is then given the `<Title> - Single`
         album a download kept as it is gets: a reverted download is
         unmatched again.
