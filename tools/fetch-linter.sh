@@ -92,7 +92,10 @@ if [ ! -x "$bin" ]; then
     exit 1
   fi
   case "$asset" in
-    *.zip) unzip -q "$work/$asset" "$member" -d "$work" ;;
+    # Only the Windows builds are zipped. Git for Windows stopped shipping
+    # unzip in 2.56.1(2), and the tar on Git's PATH is GNU's, which cannot
+    # read zip; Windows' own tar is bsdtar, which can.
+    *.zip) "$(cygpath -S)/tar.exe" -xf "$(cygpath -m "$work/$asset")" -C "$(cygpath -m "$work")" "$member" ;;
     *) tar -xzf "$work/$asset" -C "$work" "$member" ;;
   esac
   new="$work/$member"
