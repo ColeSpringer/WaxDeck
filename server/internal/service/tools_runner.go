@@ -522,6 +522,18 @@ func (b *runBound) endLocked(err error) {
 	}
 }
 
+// endWithParentLocked ends the bound if its parent has ended. The
+// AfterFunc watching the parent runs on a goroutine of its own, later, and
+// a run must read a cancel as soon as it is made, as under
+// context.WithTimeout.
+func (b *runBound) endWithParentLocked() {
+	if b.err == nil {
+		if err := b.Context.Err(); err != nil {
+			b.endLocked(err)
+		}
+	}
+}
+
 func (b *runBound) Deadline() (time.Time, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -531,11 +543,17 @@ func (b *runBound) Deadline() (time.Time, bool) {
 	return b.deadline, true
 }
 
-func (b *runBound) Done() <-chan struct{} { return b.done }
+func (b *runBound) Done() <-chan struct{} {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.endWithParentLocked()
+	return b.done
+}
 
 func (b *runBound) Err() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.endWithParentLocked()
 	return b.err
 }
 

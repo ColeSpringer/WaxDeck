@@ -566,6 +566,28 @@ func TestACanceledBookMergeFilesNoFailure(t *testing.T) {
 	}
 }
 
+// A run's time bound reads a cancel of its run, cause and all, as soon as
+// the cancel is made, as a context.WithTimeout child does: a run canceled
+// between its steps stops at the next, and tells the cancel from a timeout.
+func TestARunBoundReadsACancelOfItsRunAtOnce(t *testing.T) {
+	t.Parallel()
+	run, cancel := context.WithCancelCause(context.Background())
+	bound, stop := withRunBound(run, time.Hour)
+	defer stop()
+	cancel(errToolCanceled)
+	select {
+	case <-bound.Done():
+	default:
+		t.Fatal("the bound is not done right after its run's cancel")
+	}
+	if err := bound.Err(); !errors.Is(err, context.Canceled) {
+		t.Fatalf("the bound's error after its run's cancel = %v, want canceled", err)
+	}
+	if cause := context.Cause(bound); !errors.Is(cause, errToolCanceled) {
+		t.Fatalf("the bound's cause after its run's cancel = %v, want the cancel's", cause)
+	}
+}
+
 // A health fix canceled between its items stops there, keeps the count of
 // what it did, and tells nobody it finished.
 func TestACanceledFixStopsBetweenItsItems(t *testing.T) {
