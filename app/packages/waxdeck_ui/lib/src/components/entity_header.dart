@@ -263,13 +263,19 @@ class EntityHeader extends StatelessWidget {
               horizontal: sizeClass.gutter.horizontal / 2,
               vertical: WaxSpace.s24,
             ),
+            // The backdrop's stack loosens the width, so the stacked
+            // column takes the full row; shrunk to its widest child it
+            // would sit at the start, off the middle of a phone.
             child: stacked
-                ? Column(
-                    children: <Widget>[
-                      art,
-                      const SizedBox(height: WaxSpace.s16),
-                      text,
-                    ],
+                ? SizedBox(
+                    width: double.infinity,
+                    child: Column(
+                      children: <Widget>[
+                        art,
+                        const SizedBox(height: WaxSpace.s16),
+                        text,
+                      ],
+                    ),
                   )
                 : Row(
                     crossAxisAlignment: CrossAxisAlignment.end,

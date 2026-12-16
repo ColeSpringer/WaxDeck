@@ -157,6 +157,32 @@ void main() {
     semantics.dispose();
   });
 
+  testWidgets('a stacked header sits in the middle of the screen', (
+    tester,
+  ) async {
+    // Full width, as a page's sliver lays it out.
+    await _pump(
+      tester,
+      const SizedBox(
+        width: 400,
+        child: EntityHeader(
+          title: 'A Bright Shore',
+          subtitle: 'Ines Marchetti',
+        ),
+      ),
+      width: 400,
+    );
+    const middle = 200.0;
+    expect(
+      tester.getCenter(find.byType(ArtworkImage)).dx,
+      closeTo(middle, 0.5),
+    );
+    expect(
+      tester.getCenter(find.text('A Bright Shore')).dx,
+      closeTo(middle, 0.5),
+    );
+  });
+
   testWidgets('no links draws no button', (tester) async {
     await _pump(tester, const EntityHeader(title: 'A Bright Shore'));
     expect(find.byType(WaxButton), findsNothing);

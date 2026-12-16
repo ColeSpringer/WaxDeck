@@ -107,6 +107,42 @@ void main() {
       );
     });
 
+    test('a cover is named without its version, so a new version keeps '
+        'the picture drawn until its own lands', () {
+      expect(
+        artworkCoverName('$_art?v=aaaa'),
+        artworkCoverName('$_art?v=bbbb'),
+      );
+      expect(artworkCoverName('$_art?v=aaaa'), _art);
+      expect(
+        artworkCoverName('$_art?role=back&v=k'),
+        artworkCoverName('$_art?role=back&v=j'),
+      );
+      expect(
+        artworkCoverName('$_art?role=back&v=k'),
+        isNot(artworkCoverName('$_art?v=k')),
+      );
+      expect(
+        artworkCoverName('$_other?v=k'),
+        isNot(artworkCoverName('$_art?v=k')),
+      );
+    });
+
+    test(
+      'a station\'s now-playing art names its song where a cover names '
+      'its version, so the next song never shows the last one\'s picture',
+      () {
+        const playing =
+            '/api/v1/radio/stations/rs-01JZX5N8QW3F4V9T2B7KD3M9R6'
+            '/now-playing-art';
+        expect(
+          artworkCoverName('$playing?v=first'),
+          isNot(artworkCoverName('$playing?v=second')),
+        );
+        expect(artworkCoverName('$playing?v=first'), '$playing?v=first');
+      },
+    );
+
     test('an art URL names the item it belongs to, which is how a pin is '
         'found', () {
       expect(artworkPidOf(_art), 'tr-01JZX5N8QW3F4V9T2B7KD3M9R6');
@@ -176,6 +212,14 @@ void main() {
       expect(store.imageFor('', 128), isNull);
       expect(store.source(null), isNull);
       expect(store.source(''), isNull);
+    });
+
+    test('the artwork handed to a cover names it without its version', () {
+      expect(store.source('$_art?v=aaaa')!.cover, _art);
+      expect(
+        store.source('$_art?v=aaaa')!.cover,
+        store.source('$_art?v=bbbb')!.cover,
+      );
     });
 
     test('a draw asks the server for the rung and decodes to the draw', () {

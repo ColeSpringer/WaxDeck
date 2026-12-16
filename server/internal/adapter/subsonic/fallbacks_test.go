@@ -95,14 +95,14 @@ func TestPlaylistTotalsOverAFallbackAreNotKept(t *testing.T) {
 		return len(h.totals)
 	}
 	fell.Store(true)
-	if _, _, err := h.playlistTotals(ctx, uc, uc.ScopeKey(), pl); err != nil {
+	if _, _, _, err := h.playlistTotals(ctx, uc, uc.ScopeKey(), pl); err != nil {
 		t.Fatal(err)
 	}
 	if n := held(); n != 0 {
 		t.Fatalf("totals counted over a fallback were kept (%d held)", n)
 	}
 	fell.Store(false)
-	if _, _, err := h.playlistTotals(ctx, uc, uc.ScopeKey(), pl); err != nil {
+	if _, _, _, err := h.playlistTotals(ctx, uc, uc.ScopeKey(), pl); err != nil {
 		t.Fatal(err)
 	}
 	if n := held(); n != 1 {

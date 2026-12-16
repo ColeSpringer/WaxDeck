@@ -50,7 +50,10 @@ against it. Decisions:
   the download's file, it would make the next scan merge the two, so
   it stays in the catalog and the decision says so. A release that
   lists one recording twice writes it into the first of the two
-  tracks' files alone, for the same reason. An approval also fetches
+  tracks' files alone, for the same reason. The release ids are not
+  recorded on an album or release group that tracks outside the unit
+  share, nor on one when another already holds the release, which the
+  decision's warnings name. An approval also fetches
   the release's cover (its front, else its release group's, else a
   cover provider's) where an item has none, a download's thumbnail,
   or an earlier approval's cover, and writes it into the files,
@@ -243,7 +246,7 @@ encoding; parts sent after the book's first, whose places it holds,
 are numbered after its last part (by their names where those number
 them). Parts that each run as long as the part at their place are the
 book sent again: where the import cannot pair them (the same codec at
-another bit rate) the batch is refused, naming the parts that hold the
+another bit rate) the batch is refused, naming the book that holds the
 places, so the old parts go first. Once the import is planned, and before anything moves, the
 staged files are also given that title, its author and each part's
 place wherever a tag is missing or disagrees across them, so the files
@@ -801,7 +804,8 @@ elsewhere, which would be left as the book.
 What you see while one runs: the Tasks row follows it, and reads
 Waiting, with why and the time of its next try, while it waits out
 something that passes on its own (the catalog busy with a scan, a
-library flagged read-only, the streaming engine unreachable), and that
+library flagged read-only, the streaming engine unreachable, a library
+folder the engine cannot open, such as an unmounted drive), and that
 it is trying again once that time comes; while the originals are in the
 trash it says the book's files are there until it finishes. A task waits
 six hours in a row at most. One that fails, or whose runs kept ending
@@ -809,7 +813,10 @@ with the server and is parked (Needs attention), tells whoever started
 it in their notifications, and its row says why and where each file it
 made or moved is; dismissing it, or Clear finished, frees the book for
 another merge or split, and the row says beforehand what that does with
-new files still hidden beside the book.
+new files still hidden beside the book. A finished merge or split whose
+source audio was damaged or ended short says about how much: damaged
+stretches play as silence in the new files, and a cut-short end is left
+out.
 
 What a run guarantees:
 

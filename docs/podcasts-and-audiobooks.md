@@ -69,8 +69,8 @@ you asked for tells you when its audio is on the server, however many
 others asked for it too, and whether or not it was already on its way.
 A feed that keeps failing is suspended from the schedule and
 reactivates on a successful manual refresh. Only the feed's own
-failures count: its host not answering, an answer that is not a feed,
-or the YouTube source's error. A refresh this server cuts short (a
+failures count: its host not answering or answering with an error, an
+answer that is not a feed, or the YouTube source's error. A refresh this server cuts short (a
 catalog error or maintenance, YouTube switched off, a restart) leaves
 the count where it was.
 
@@ -444,9 +444,11 @@ it, and their uploader gains nothing over it (where it sits in a
 library they cannot open, the change says only that they joined
 something there). An upload's media type does the same at import.
 
-Subsonic clients list no books: books reach them through bookmarks,
-so a library of MP3 audiobooks a Subsonic music client used to browse
-as albums leaves its listings once it holds Books. Books play in the
+Subsonic clients browse no books: album lists, search, folders and
+random picks hold none, and a book reaches them as one song through a
+bookmark, a star or a playlist entry, so a library of MP3 audiobooks a
+Subsonic music client used to browse as albums leaves its listings
+once it holds Books. Books play in the
 WaxDeck apps. A book in parts that a Subsonic client plays from a
 bookmark streams from there on through its later parts as one stream.
 Without the streaming engine only a book whose parts are all MP3 at one

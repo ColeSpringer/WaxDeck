@@ -55,10 +55,10 @@ ANY of them, and groups nest, so "music AND (rating at least 80 OR
 starred)" is three rows and one nested group. Fields cover the catalog
 (title, artist, composer, album, genre, year, duration, codec, added
 date, the file's path, MusicBrainz ids), the spoken-word dimensions
-(show, season, published date), your own listening state (starred,
-rating, play count, played, finished, last played), and every custom
-tag as `tag.KEY`. Because listening state is per user, the same smart
-playlist gives each user their own results.
+(show, season, published date, author, narrator, series), your own
+listening state (starred, rating, play count, played, finished, last
+played), and every custom tag as `tag.KEY`. Listening state is per
+user, and a smart playlist reads its owner's.
 
 Sort keys and a member limit turn rules into charts: "my 25 most
 played this collection" is one condition, one sort, one limit. The
@@ -572,13 +572,13 @@ protocol; a book in parts has no one file, and gets the joined stream
 described below. A `format` on its own, with no cap beside it, changes
 nothing: there is no encode for it to aim.
 
-`timeOffset` starts the stream that many whole seconds in, through the
-streaming engine. A track that would otherwise play as the file is
-encoded from that point instead and counts as a transcode like any
-other: lossless stays lossless and a lossy file keeps its codec and
-bitrate where the engine writes them, unless a cap or the account's
-transcode ceiling calls for less. `format=raw` beats it, as it beats a
-cap. A podcast episode whose audio the server has not fetched has only
+`timeOffset` starts the stream that many seconds in, fractions to the
+millisecond, through the streaming engine. A track that would otherwise
+play as the file is encoded from that point instead and counts as a
+transcode like any other: lossless stays lossless and a lossy file
+keeps its codec and bitrate where the engine writes them, unless a cap
+or the account's transcode ceiling calls for less. `format=raw` beats
+it, as it beats a cap. A podcast episode whose audio the server has not fetched has only
 the feed's own file to relay, which nothing can cut, so a stream of one
 asked to start part way in is refused rather than played from its start
 under a clock that says otherwise; from its start it plays as ever.

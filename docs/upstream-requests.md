@@ -99,9 +99,11 @@ note.
 - **The watcher's goroutines run outside the host's recover boundary.**
   `Run` starts the live layer, its event worker, the debouncer's timers
   and the Windows and kqueue sources' readers with bare `go`, so a panic
-  in one ends the host process. Real use: WaxDeck runs every worker under
-  a supervisor that degrades a failing subsystem rather than the server.
-  Wanted: a spawn hook in `Options` (a
+  in one ends the host process. Real use: a server run from the macOS or
+  Windows release binary, whose watcher reads through those sources,
+  loses playback and every other subsystem to a panic there, where
+  WaxDeck's supervisor degrades only the failing worker. Wanted: a spawn
+  hook in `Options` (a
   `func(name string, fn func())`) the watcher starts its goroutines
   through. Shipped workaround: none.
 - **A folder armed after the start gets no rescan after its arm.** A

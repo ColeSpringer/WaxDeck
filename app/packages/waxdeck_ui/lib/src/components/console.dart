@@ -835,14 +835,92 @@ class WaxStatGrid extends StatelessWidget {
     return _StatGridScope(
       reserveCaption: reserve,
       child: Wrap(
-        spacing: WaxSpace.s12,
-        runSpacing: WaxSpace.s12,
+        spacing: _gap,
+        runSpacing: _gap,
         children: <Widget>[
-          for (final tile in tiles) SizedBox(width: width, child: tile),
+          for (final tile in tiles) _TileSlot(width: width, child: tile),
         ],
       ),
     );
   }
+
+  static const double _gap = WaxSpace.s12;
+}
+
+/// A grid tile at [width], or across the whole row where two tiles do
+/// not fit side by side (a phone): a lone tile at the grid's width would
+/// leave the rest of its row empty. Decided in layout, against the row
+/// the wrap hands it, and answered for intrinsic sizes too, which a
+/// golden's table and a dialog ask for.
+class _TileSlot extends SingleChildRenderObjectWidget {
+  const _TileSlot({required this.width, required Widget super.child});
+
+  final double width;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderTileSlot(width);
+
+  @override
+  void updateRenderObject(BuildContext context, RenderObject renderObject) {
+    (renderObject as _RenderTileSlot).width = width;
+  }
+}
+
+class _RenderTileSlot extends RenderProxyBox {
+  _RenderTileSlot(this._width);
+
+  double _width;
+  set width(double value) {
+    if (value == _width) return;
+    _width = value;
+    markNeedsLayout();
+  }
+
+  /// The width a tile takes in a row [available] wide.
+  double _within(double available) =>
+      available.isFinite && available < 2 * _width + WaxStatGrid._gap
+      ? available
+      : _width;
+
+  BoxConstraints _childConstraints(BoxConstraints constraints) =>
+      BoxConstraints.tightFor(
+        width: constraints.constrainWidth(_within(constraints.maxWidth)),
+      );
+
+  @override
+  void performLayout() {
+    final child = this.child;
+    if (child == null) {
+      size = constraints.smallest;
+      return;
+    }
+    child.layout(_childConstraints(constraints), parentUsesSize: true);
+    size = constraints.constrain(child.size);
+  }
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) {
+    final child = this.child;
+    if (child == null) return constraints.smallest;
+    return constraints.constrain(
+      child.getDryLayout(_childConstraints(constraints)),
+    );
+  }
+
+  @override
+  double computeMinIntrinsicWidth(double height) => _width;
+
+  @override
+  double computeMaxIntrinsicWidth(double height) => _width;
+
+  @override
+  double computeMinIntrinsicHeight(double width) =>
+      child?.getMinIntrinsicHeight(_within(width)) ?? 0;
+
+  @override
+  double computeMaxIntrinsicHeight(double width) =>
+      child?.getMaxIntrinsicHeight(_within(width)) ?? 0;
 }
 
 /// One headline number with its caption underneath: the bare figure a

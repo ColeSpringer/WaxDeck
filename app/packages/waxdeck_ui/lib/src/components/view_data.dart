@@ -39,8 +39,9 @@ class WaxArtwork {
 
   final ImageProvider? Function(int px) _at;
 
-  /// Names the cover, at whatever size or under whatever name it is
-  /// fetched: its art URL, for a cover the app's store hands out.
+  /// Names the cover, at whatever size, version or name it is fetched
+  /// under: its art URL without the version, for a cover the app's store
+  /// hands out.
   ///
   /// A cover keeps its place while its bytes change, and [ArtworkImage]
   /// goes on showing the picture it has until the new one is ready. A

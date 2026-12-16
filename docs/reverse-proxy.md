@@ -81,6 +81,13 @@ The web app is a cross-origin-isolated WebAssembly build and the
 server already sends the required COOP and COEP headers; pass response
 headers through untouched.
 
+Cover art URLs carry a version in `?v=`. The server answers
+`private, max-age=31536000, immutable` when it names the cover served
+and `private, no-cache` when it does not, varying by credential, so
+leave `Cache-Control` and `Vary` as sent: a proxy cache that keeps a
+cover longer, or hands it to another user, shows a replaced cover late
+or one the reader may not see.
+
 ## Deep links and the single-page fallback
 
 Every screen has a real URL - `https://wax.example.com/music/albums/al-01J...`

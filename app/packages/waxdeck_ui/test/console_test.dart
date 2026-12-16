@@ -543,6 +543,27 @@ void main() {
     );
   });
 
+  testWidgets('a tile alone on its row takes the row, and only then', (
+    tester,
+  ) async {
+    const grid = WaxStatGrid(
+      tiles: <StatTile>[
+        StatTile(label: 'One', value: '1'),
+        StatTile(label: 'Two', value: '2'),
+      ],
+    );
+    // A phone: two tiles do not fit side by side.
+    await _pump(tester, grid, width: 380);
+    for (final tile in tester.widgetList(find.byType(StatTile))) {
+      expect(tester.getSize(find.byWidget(tile)).width, 380);
+    }
+    // Two fit: each keeps the grid's own width.
+    await _pump(tester, grid, width: 560);
+    for (final tile in tester.widgetList(find.byType(StatTile))) {
+      expect(tester.getSize(find.byWidget(tile)).width, WaxStatGrid.tileWidth);
+    }
+  });
+
   testWidgets('a grid that never captions pays no empty line', (tester) async {
     await _pump(
       tester,

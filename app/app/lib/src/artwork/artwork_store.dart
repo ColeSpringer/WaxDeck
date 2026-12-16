@@ -101,6 +101,22 @@ String sizedArtUrl(String artUrl, int? rung) {
       .toString();
 }
 
+/// The name [artUrl]'s cover goes by whatever its version: the URL
+/// without its `v` parameter. A new version is the same cover with new
+/// bytes, so a picture on screen stays drawn until the new one lands.
+/// A station's now-playing art names its song in `v`, and another song
+/// is another cover, never drawn under the last one's picture.
+String artworkCoverName(String artUrl) {
+  final uri = Uri.parse(artUrl);
+  if (!uri.queryParameters.containsKey('v') ||
+      _nowPlayingArt.hasMatch(uri.path)) {
+    return artUrl;
+  }
+  final rest = <String, String>{...uri.queryParameters}..remove('v');
+  final path = artUrl.substring(0, artUrl.indexOf('?'));
+  return rest.isEmpty ? path : '$path?${Uri(queryParameters: rest).query}';
+}
+
 /// Whether [artUrl] answers one rendition however it is asked.
 ///
 /// Neither radio endpoint has a stored original to scale from, so the
@@ -110,6 +126,8 @@ String sizedArtUrl(String artUrl, int? rung) {
 /// same bytes, and two decoded copies of them.
 bool isUnsizedArtUrl(String artUrl) =>
     _unsizedArt.hasMatch(Uri.parse(artUrl).path);
+
+final RegExp _nowPlayingArt = RegExp(r'/radio/stations/[^/]+/now-playing-art$');
 
 final RegExp _unsizedArt = RegExp(
   r'/radio/stations/[^/]+/(logo|now-playing-art)$',
@@ -222,7 +240,7 @@ abstract class ArtworkStore {
     if (artUrl == null || artUrl.isEmpty) return null;
     return WaxArtwork(
       (int px) => imageFor(artUrl, px),
-      cover: artUrl,
+      cover: artworkCoverName(artUrl),
       replaced: _CoverReplaced(this, artUrl),
     );
   }

@@ -955,7 +955,7 @@ void main() {
           mirror: db,
           store: store,
         );
-        expect(row(tester).artwork?.cover, pinned);
+        expect(row(tester).artwork!(64), store.imageFor(pinned, 64));
         await coverDraws(tester, 40);
         expect(cache.asked, isEmpty, reason: 'the disk cache fetches nothing');
         expect(
@@ -992,7 +992,7 @@ void main() {
         ProviderScope.containerOf(tester.element(find.byType(DownloadsScreen)))
             .invalidate(downloadsProvider);
         await tester.pumpAndSettle();
-        expect(row(tester).artwork?.cover, cover);
+        expect(row(tester).artwork!(64), store.imageFor(cover, 64));
         await coverDraws(tester, 24);
       });
 
@@ -1017,7 +1017,7 @@ void main() {
           mirror: db,
           store: metered,
         );
-        expect(row(tester).artwork?.cover, pinned);
+        expect(row(tester).artwork!(64), metered.imageFor(pinned, 64));
 
         cover = '$_trackArt?v=new';
         reach = true;
@@ -1030,7 +1030,7 @@ void main() {
         ProviderScope.containerOf(tester.element(find.byType(DownloadsScreen)))
             .invalidate(downloadsProvider);
         await tester.pumpAndSettle();
-        expect(row(tester).artwork?.cover, cover);
+        expect(row(tester).artwork!(64), metered.imageFor(cover, 64));
       });
 
       testWidgets('a row whose cover a sign-out took draws it once the server '
@@ -1060,7 +1060,7 @@ void main() {
           await store.settled;
         });
         await tester.pumpAndSettle();
-        expect(row(tester).artwork?.cover, pinned);
+        expect(row(tester).artwork!(64), store.imageFor(pinned, 64));
         await coverDraws(tester, 24);
 
         // A later visit, nothing decoded and nobody to ask.
@@ -1078,7 +1078,7 @@ void main() {
           mirror: db,
           store: store,
         );
-        expect(row(tester).artwork?.cover, pinned);
+        expect(row(tester).artwork!(64), store.imageFor(pinned, 64));
         await coverDraws(tester, 24);
         expect(cache.asked, isEmpty);
         expect(server.requested, isEmpty);

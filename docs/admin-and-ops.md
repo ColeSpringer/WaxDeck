@@ -314,9 +314,9 @@ or `-reset-catalog`. A catalog reset alone needs no `make reset`,
 which would drop the accounts as well.
 
 What a reset discards is everything the catalog holds that is not on
-disk: play positions, ratings, stars, playlists, curation edits,
-podcast subscriptions, and trash. Media files are untouched, and the
-startup scan re-indexes them. Accounts live in WaxDeck's own database
+disk: play positions, ratings, stars, playlists, curation edits, kind
+locks, podcast subscriptions, and trash. Media files are untouched, and
+the startup scan re-indexes them. Accounts live in WaxDeck's own database
 and carry over, each given a user in the new catalog at startup.
 Library roots added at runtime rather than through configuration are
 the part startup will not put back. The reset says so three times:
@@ -332,37 +332,87 @@ there.
 Things worth knowing before you take the upgrade this note is
 attached to:
 
-- **This upgrade also recreates the server database.** WaxDeck's own
-  `waxdeck.db` moved its baseline in the same release, and the server
-  refuses to start on the old one, flag or no flag. Accounts, app
-  passwords, sessions, notification targets, settings, and the names of
-  libraries added at runtime do not carry over: on the compose stack
-  `make reset` is the one step (it drops both databases and leaves the
-  library alone). A bare binary deletes `waxdeck.db` with its `-wal`
-  and `-shm` files and starts once with the reset flag, which sets the
-  old catalog aside. With no accounts left, the first-run setup creates
-  the administrator again, and no `catalog-reset` notification has
-  anyone to reach.
-- **A backup taken before the upgrade carries the old baseline.**
+- **This upgrade recreates both databases.** The catalog's baseline
+  moved, and so did that of WaxDeck's own `waxdeck.db`, which the
+  server refuses to start on, flag or no flag. Nothing either one
+  holds carries over. Gone with the server database: accounts, app
+  passwords, sessions, settings (the job schedules among them, so
+  scheduled scans, backups and the analyze pass are off until set
+  again), notification targets, scrobbling and private feed logins,
+  share links, listening history, and the libraries added at runtime.
+  Gone with the catalog: play positions, ratings, stars, playlists,
+  curation edits, podcast subscriptions, the trash, and kind locks, so
+  a file re-filed by hand with **Treat as audiobook** or **Treat as
+  music**, or uploaded as a book its tags do not make one, goes back
+  to automatic classification unless the change wrote the kind into
+  the file. Media files in the libraries are untouched, and the first
+  scan catalogs them again.
+- **Before you upgrade, take out what you want to keep.** Each user
+  exports their playlists, a static one with **Export M3U** and a
+  smart one with **Export as NSP**, which keeps the rules NSP can
+  carry and names the rest first, and their podcast subscriptions
+  (**Export OPML**), to bring back through **Import playlist** and
+  **Import OPML** once the new catalog has scanned. Decide every
+  entry waiting in the review queue, and discard the uploads you do
+  not want: an upload or a download not yet imported waits in the
+  data directory's `staging` folder, which the compose reset drops and
+  a bare binary keeps with nothing left to import it. Empty the trash,
+  or restore what you want from it: a file left there stays in its
+  library's `.waxbin-trash` folder, which the new catalog neither
+  lists nor empties. Clear each device's downloads
+  (**Manage downloads**, **Clear all**): the new catalog numbers every
+  item afresh, so nothing a device downloaded carries over, and the old
+  copies are not reclaimed on their own (afterwards, **Forget this
+  server...** on the app's server address screen drops them). On the
+  compose stack, copy out the backup archives and the keyfile, since
+  the reset drops the data volume that holds them:
+  `docker compose -f deploy/compose.yaml cp waxdeck:/data/backups ./waxdeck-backups`,
+  and the same for `/data/secret.key`.
+- **On the compose stack** `make reset` and then `make up` is the
+  whole upgrade, with no reset flag: the reset drops the data volume
+  (both databases, the backups and the keyfile), the downloaded
+  podcast episodes and the streaming engine's state, and leaves your
+  music, audiobooks and `deploy/.env` alone, and `make up` builds the
+  streaming engine this release pins. The first-run setup then creates
+  the administrator again. **A bare binary** deletes `waxdeck.db` with
+  its `-wal` and `-shm` files and starts once with the reset flag,
+  which sets the old catalog aside; with no accounts left, no
+  `catalog-reset` notification has anyone to reach. Its streaming
+  engine moves with it: build `waxflow` again from the server module,
+  as [Getting started](getting-started.md) shows.
+- **Thumbnails move out of the catalog.** They now live in
+  `waxbin.db.thumbs` beside it, which starts empty and fills as covers
+  are viewed. Backups leave it out, and a later catalog reset or
+  restore keeps it, since a thumbnail serves any catalog that holds
+  its cover. On a bare binary the old catalog the reset sets aside
+  keeps its own thumbnails inside it: delete its `.stale-<ts>.bak`
+  files once the new catalog is to your liking.
+- **A backup taken before the upgrade carries the old baselines.**
   Restoring a byte copy under the new build hits the same refusal the
   reset exists for, and staging a WaxDeck backup archive from before
   the upgrade is refused for the same reason. Restore either under the
-  version it was taken with.
-- **The new catalog files some things differently.** Files with the
-  same audio become copies of one item rather than items of their own
-  (the first one found is the item; the rest are its alternates), a
-  library declared as audiobooks catalogs every file in it as part of
-  a book, and albums are keyed without the track year: an album's year
-  follows the years of its tracks, so a year edit no longer splits a
-  release. Kind locks are among what the reset drops, so a file
-  re-filed by hand with **Treat as audiobook** or **Treat as music**,
-  or uploaded as a book its tags do not make one, goes back to
-  automatic classification unless the change wrote the kind into the
-  file.
-- **Media URLs and gpodder logins from before the upgrade stop
-  working.** Both changed form: a player asks for a fresh stream URL
-  as it would when one expires, and a podcast client signs in again
-  (with a new app password where the database was recreated).
+  version it was taken with. A bare binary keeps the old archives in
+  the data directory's `backups` folder, out of the console's list.
+- **Every client starts over.** The apps sign in again and mirror the
+  new catalog from the start; download again what you want offline.
+  Subsonic and podcast clients sign in with a new app password.
+- **Analysis starts again.** Loudness and fingerprints come back as
+  the analyze schedule passes over the library once it is set (or a
+  run started with `POST /api/v1/library/analyze`), and the similarity
+  behind instant mixes as the background analysis reaches each track.
+- **Pull the YouTube sidecar.** Compose runs `waxseal:latest`, and
+  `make up` keeps a copy it already has; this release was run against
+  WaxSeal 1.6.1, so run `docker compose -f deploy/compose.yaml pull
+  waxseal` before `make up` when the sidecar is on.
+- **Libraries are also rescanned on a timer.** The library watcher
+  scans each library whole every 30 minutes, as a backstop for events
+  it misses, which on a network share stats every file;
+  `WAXDECK_LIBRARY_RESCAN_MINUTES` sets the interval and 0 turns it
+  off.
+- **A root that reaches another root's folder through a link is
+  refused** when it is registered, as one that overlaps it by path
+  always was; a configured one is left out at startup, with a warning
+  in the server log.
 
 ## Catalog check and repair
 
@@ -610,7 +660,8 @@ Adding one there creates a library root without restarting the server:
 the path is validated (absolute, an existing folder the server can read
 and list, answering within 15 seconds, writable by the server when the
 library is managed and the server is not read-only, not overlapping an
-existing root, the inbox, or the podcast download dir), cataloged, and
+existing root, the inbox, or the podcast download dir, as typed or
+through a link), cataloged, and
 scanned in the background. A path that is a symlink, or runs through
 one, is stored as typed and scanned as the folder the link reaches, so
 repointing the link later moves the library with it. Links inside a
@@ -663,8 +714,8 @@ is not answering (still starting, or stopped), a library created or
 removed changes the file at once, and the reload follows once it
 answers: nothing the server writes there can keep the engine from
 starting. A reload the engine answers
-without the root just written means it reads another file; the create
-then fails naming the path. Under
+without the root just written means it reads another file; the
+create's streaming warning then names the path. Under
 compose the file lives in the `waxflow` volume both containers mount,
 which is also why both run as the same user; it holds roots only, and
 `WAXFLOW_API_KEYS` stays an environment variable the engine reapplies on
@@ -911,7 +962,8 @@ at rest.
 The tasks screen shows background work: file tooling, acquisitions,
 migration imports (with their reports), health fixes, catalog repairs,
 and, for an administrator, the catalog's own jobs (scans, analysis, enrichment,
-organize runs and their undos, library removals, emptying the trash)
+organize runs and their undos, unfolds, library removals, emptying the
+trash)
 with their progress and, once they end, what they did. A running job is
 listed however many newer ones came after it; finished jobs that answer
 their own request (an upload's imports, deletes, restores, trash purges)
@@ -940,12 +992,13 @@ which says its pass was canceled and what its re-check found. A job the
 server's shutdown stopped still tells its starter, as does one the
 command line canceled. Stopping the server cancels a command line's
 running job, which keeps what it did. Every other job runs
-to its end: a kind change, a library removal, an organize run or its
-undo, the rescan a library's media change starts (stopped part way, it
-would leave files in the old class), the per-request jobs (an upload's
-imports, deletes, restores, emptying the trash, purges), and a scan or
-enrichment run inside other work, such as a single item's enrichment or
-the watcher's scan of a folder, which ends with that work
+to its end: a kind change, a library removal, an unfold, an organize
+run or its undo, the rescan a library's media change starts (stopped
+part way, it would leave files in the old class), the per-request
+jobs (an upload's imports, deletes, restores, emptying the trash,
+purges), and a scan or enrichment run inside other work, such as a
+single item's enrichment or the watcher's scan of a folder, which ends
+with that work
 (`POST /api/v1/jobs/{pid}/cancel` answers these with `conflict`).
 
 A task that has not finished has a stop control too, for its owner and
@@ -967,7 +1020,8 @@ canceled task files no notification
 A book merge or split, or a CUE split, waiting out a passing failure
 reads Waiting rather than running: why (the catalog busy, a library
 read-only, a folder that refuses the server, the streaming engine
-unreachable), what would end it where that takes somebody, and when it
+unreachable or unable to open a library's folder, as an unmounted drive
+leaves it), what would end it where that takes somebody, and when it
 tries next. Once a merge's or split's originals are in the trash, its
 row says the book's files are there until it finishes; the next try is
 said as a time of day, and once it comes, that the task is trying again.
@@ -997,12 +1051,13 @@ was on. Its dialog follows it and opens the result; anyone who may edit
 that item can read the finished job, so an uploader follows their own.
 
 Whoever started a scan, an analysis, an enrichment pass, a health fix,
-a kind change, an organize run or an undo of one (an `organize-undo`
-job) or a library removal gets a notification when it ends, saying what
-it did or why it failed (a job cut off by the server stopping says so),
-even when the server restarted in between. A book merge or split, or a
-CUE split, that fails or is parked tells whoever started it the same
-way, saying why and where its files are. An organize run and its undo
+a kind change, an unfold, an organize run or an undo of one (an
+`organize-undo` job) or a library removal gets a notification when it
+ends, saying what it did or why it failed (a job cut off by the
+server stopping says so), even when the server restarted in between.
+A book merge or split, or a CUE split, that fails or is parked tells
+whoever started it the same way, saying why and where its files are.
+An organize run and its undo
 answer the request that started them once the job ends. Emptying the
 trash runs inside the request that started it: its starter hears of
 success, and a failure is answered on the request. Work the server

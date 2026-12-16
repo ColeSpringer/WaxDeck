@@ -236,3 +236,120 @@ func TestPlaylistCoverAcrossSurfaces(t *testing.T) {
 		t.Error("the mosaic did not come back after the clear")
 	}
 }
+
+// repaintedPlaylist makes a playlist of four members with covers, then
+// replaces the first member's cover, which leaves the stored mosaic
+// behind until the members are next read. It returns the playlist pid
+// and the cover version from before the repaint.
+func repaintedPlaylist(t *testing.T, h *harness) (string, string) {
+	t.Helper()
+	items := h.items(t, "")
+	if len(items.Items) < 4 {
+		t.Fatalf("fixture library has %d items, want at least 4", len(items.Items))
+	}
+	pids := make([]string, 0, 4)
+	for i, it := range items.Items[:4] {
+		resp := putArtwork(t, h, "/api/v1/items/"+it.Pid+"/artwork", coverBytes(t, uint8(30+i*60)))
+		resp.Body.Close()
+		if resp.StatusCode != 200 {
+			t.Fatalf("item artwork status = %d", resp.StatusCode)
+		}
+		pids = append(pids, it.Pid)
+	}
+	created := h.postJSON(t, "/api/v1/playlists", map[string]any{
+		"name": "Repainted", "kind": "static", "itemPids": pids,
+	})
+	if created.StatusCode != 201 {
+		body, _ := io.ReadAll(created.Body)
+		created.Body.Close()
+		t.Fatalf("playlist create status = %d (%s)", created.StatusCode, body)
+	}
+	pl := decode[Playlist](t, created)
+	if pl.ArtUrl == nil || !strings.Contains(*pl.ArtUrl, "?v=") {
+		t.Fatalf("artUrl = %v on a playlist whose members all carry covers", pl.ArtUrl)
+	}
+	_, before, _ := strings.Cut(*pl.ArtUrl, "?v=")
+
+	resp := putArtwork(t, h, "/api/v1/items/"+pids[0]+"/artwork", coverBytes(t, 250))
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("replacing a member's cover: status = %d", resp.StatusCode)
+	}
+	return pl.Pid, before
+}
+
+// subsonicPlaylistCover opens one playlist over Subsonic, as a client
+// does, and returns the coverArt id its header names.
+func subsonicPlaylistCover(t *testing.T, h *harness, secret, pid string) string {
+	t.Helper()
+	salt := "abc123"
+	sum := md5.Sum([]byte(secret + salt))
+	q := "?u=admin&t=" + hex.EncodeToString(sum[:]) + "&s=" + salt + "&v=1.16.1&c=test&f=json&id=" + pid
+	got, err := http.Get(h.ts.URL + "/rest/getPlaylist" + q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(got.Body)
+	got.Body.Close()
+	var wrapper struct {
+		Response struct {
+			Playlist struct {
+				CoverArt string `json:"coverArt"`
+			} `json:"playlist"`
+		} `json:"subsonic-response"`
+	}
+	if err := json.Unmarshal(body, &wrapper); err != nil {
+		t.Fatalf("getPlaylist: %v (body %s)", err, body)
+	}
+	return wrapper.Response.Playlist.CoverArt
+}
+
+// TestSubsonicGetPlaylistNamesTheCoverItsReadRebuilt opens a repainted
+// playlist once over Subsonic: that read rebuilds the mosaic, and its
+// header must name the rebuilt cover, or the client caches the old
+// picture under an id that never changes until it opens the playlist
+// again.
+func TestSubsonicGetPlaylistNamesTheCoverItsReadRebuilt(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	secret := newSubsonicSecret(t, h)
+	pid, before := repaintedPlaylist(t, h)
+
+	opened := subsonicPlaylistCover(t, h, secret, pid)
+	if opened == pid+"."+before[:16] {
+		t.Fatalf("getPlaylist coverArt = %q: the version from before the repaint its own read rebuilt", opened)
+	}
+	var listed string
+	for _, p := range subsonicPlaylists(t, h, secret) {
+		if p.ID == pid {
+			listed = p.CoverArt
+		}
+	}
+	if opened != listed {
+		t.Errorf("getPlaylist coverArt = %q, getPlaylists lists %q after it", opened, listed)
+	}
+}
+
+// TestSubsonicGetPlaylistsNamesTheCoverItsTotalsReadRebuilt lists the
+// playlists once after a repaint, as a client refreshing its playlist
+// grid does: the list's song totals read the members, which rebuilds the
+// mosaic, and the listed id must name the cover that read left.
+func TestSubsonicGetPlaylistsNamesTheCoverItsTotalsReadRebuilt(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	secret := newSubsonicSecret(t, h)
+	pid, before := repaintedPlaylist(t, h)
+
+	var listed string
+	for _, p := range subsonicPlaylists(t, h, secret) {
+		if p.ID == pid {
+			listed = p.CoverArt
+		}
+	}
+	if listed == pid+"."+before[:16] {
+		t.Fatalf("getPlaylists coverArt = %q: the version from before the repaint its own totals read rebuilt", listed)
+	}
+	if opened := subsonicPlaylistCover(t, h, secret, pid); opened != listed {
+		t.Errorf("getPlaylists coverArt = %q, getPlaylist names %q after it", listed, opened)
+	}
+}

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:waxdeck/src/artwork/artwork_providers.dart';
 import 'package:waxdeck/src/books/book_bucket_screen.dart';
 import 'package:waxdeck/src/books/book_dimension.dart';
 import 'package:waxdeck/src/books/book_screen.dart';
@@ -151,6 +152,16 @@ Future<ProviderContainer> _pump(
 Future<void> _stop(WidgetTester tester, ProviderContainer container) async {
   container.read(queueControllerProvider.notifier).clear();
   await tester.pumpAndSettle();
+}
+
+/// The URL [artwork] is drawn from, as the store is asked for it: a
+/// cover's name leaves its version out, the URL it is drawn from does not.
+String? _drawnFrom(ProviderContainer container, WaxArtwork? artwork) {
+  if (artwork == null) return null;
+  artwork(64);
+  return (container.read(
+    artworkStoreProvider,
+  ) as FakeArtworkStore).requested.last;
 }
 
 List<String> _rowTitles(WidgetTester tester) => tester
@@ -539,10 +550,17 @@ void main() {
         artUrl: '/api/v1/items/al-1/art?v=c0ffee',
       );
 
-      await _pump(tester, const AlbumScreen(pid: 'al-1'), repository);
+      final container = await _pump(
+        tester,
+        const AlbumScreen(pid: 'al-1'),
+        repository,
+      );
 
       expect(
-        tester.widget<EntityHeader>(find.byType(EntityHeader)).artwork?.cover,
+        _drawnFrom(
+          container,
+          tester.widget<EntityHeader>(find.byType(EntityHeader)).artwork,
+        ),
         '/api/v1/items/al-1/art?v=c0ffee',
       );
     });
@@ -1692,11 +1710,13 @@ void main() {
         const ArtistScreen(pid: 'ar-1', label: 'Nightjar'),
         repository,
       );
-      String? cover(String title) => tester
-          .widget<MediaCard>(find.widgetWithText(MediaCard, title))
-          .data
-          .artwork
-          ?.cover;
+      String? cover(String title) => _drawnFrom(
+        container,
+        tester
+            .widget<MediaCard>(find.widgetWithText(MediaCard, title))
+            .data
+            .artwork,
+      );
 
       expect(cover('Gullwing'), '/api/v1/items/al-1/art?v=old');
       expect(cover('Bare'), isNull, reason: 'no cover, nothing to ask');

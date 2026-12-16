@@ -88,12 +88,20 @@ func (h *Handler) getPlaylists(w http.ResponseWriter, r *http.Request, uc *servi
 	out := &playlists{}
 	scope := uc.ScopeKey()
 	for _, pl := range rows {
-		shape := playlistHeader(pl)
 		// Both fields: a count disagreeing with the duration beside it
 		// would be the same bug in a new place. Best effort, and said
 		// out loud: the fallback is the stored count, which is the wrong
 		// answer this computation exists to replace.
-		if songs, seconds, err := h.playlistTotals(r.Context(), uc, scope, pl); err == nil {
+		songs, seconds, read, err := h.playlistTotals(r.Context(), uc, scope, pl)
+		if read {
+			// The members read brings a stale mosaic up to date, so the
+			// header names the cover that read left.
+			if fresh, err := h.svc.Playlists.ByPID(r.Context(), uc, pl.PID); err == nil {
+				pl = fresh
+			}
+		}
+		shape := playlistHeader(pl)
+		if err == nil {
 			shape.SongCount, shape.Duration = songs, seconds
 		} else {
 			h.warn("subsonic playlist totals", "playlist", pl.PID, "err", err)
@@ -104,7 +112,8 @@ func (h *Handler) getPlaylists(w http.ResponseWriter, r *http.Request, uc *servi
 }
 
 // playlistTotals answers one playlist's song count and duration as this
-// caller sees it, from the cache where the answer still holds.
+// caller sees it, from the cache where the answer still holds, and
+// whether it read the members for them.
 //
 // The cache stays even though the REST listing's count is a live indexed
 // COUNT now: Subsonic wants a duration beside the count, and duration
@@ -113,7 +122,7 @@ func (h *Handler) getPlaylists(w http.ResponseWriter, r *http.Request, uc *servi
 // The price is lag the REST listing no longer has: a change that moves
 // neither UpdatedAt nor the caller's scope - a member trashed, a
 // subscription dropped - reads stale here for up to the TTL.
-func (h *Handler) playlistTotals(ctx context.Context, uc *service.UserCtx, scope string, pl service.Playlist) (int, int, error) {
+func (h *Handler) playlistTotals(ctx context.Context, uc *service.UserCtx, scope string, pl service.Playlist) (int, int, bool, error) {
 	key := playlistTotalKey{userID: uc.ID, scope: scope, pid: pl.PID}
 	updated := pl.UpdatedAt.UnixNano()
 	now := time.Now()
@@ -122,13 +131,13 @@ func (h *Handler) playlistTotals(ctx context.Context, uc *service.UserCtx, scope
 	held, ok := h.totals[key]
 	h.totalsMu.Unlock()
 	if ok && held.updatedAtNS == updated && now.Sub(held.at) < playlistTotalsTTL {
-		return held.songs, held.seconds, nil
+		return held.songs, held.seconds, false, nil
 	}
 
 	counted, fell := h.watchReads(ctx)
 	entries, err := h.playlistEntries(counted, uc, pl.PID)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, false, err
 	}
 	var durMS int64
 	for _, e := range entries {
@@ -141,7 +150,7 @@ func (h *Handler) playlistTotals(ctx context.Context, uc *service.UserCtx, scope
 		seconds:     int(durMS / 1000),
 	}
 	if fell() {
-		return fresh.songs, fresh.seconds, nil
+		return fresh.songs, fresh.seconds, true, nil
 	}
 
 	h.totalsMu.Lock()
@@ -153,7 +162,7 @@ func (h *Handler) playlistTotals(ctx context.Context, uc *service.UserCtx, scope
 	}
 	h.totals[key] = fresh
 	h.totalsMu.Unlock()
-	return fresh.songs, fresh.seconds, nil
+	return fresh.songs, fresh.seconds, true, nil
 }
 
 func (h *Handler) getPlaylist(w http.ResponseWriter, r *http.Request, uc *service.UserCtx) {
@@ -162,17 +171,7 @@ func (h *Handler) getPlaylist(w http.ResponseWriter, r *http.Request, uc *servic
 		h.fail(w, r, 10, "missing id")
 		return
 	}
-	pl, err := h.svc.Playlists.ByPID(r.Context(), uc, id)
-	if err != nil {
-		h.failFromService(w, r, err, "no such playlist")
-		return
-	}
-	entries, err := h.playlistEntries(r.Context(), uc, id)
-	if err != nil {
-		h.failFromService(w, r, err, "no such playlist")
-		return
-	}
-	h.renderPlaylist(w, r, uc, pl, entries)
+	h.respondWithPlaylist(w, r, uc, id)
 }
 
 func (h *Handler) renderPlaylist(w http.ResponseWriter, r *http.Request, uc *service.UserCtx, pl service.Playlist, entries []service.PlaylistEntry) {
@@ -253,12 +252,14 @@ func (h *Handler) createPlaylist(w http.ResponseWriter, r *http.Request, uc *ser
 }
 
 func (h *Handler) respondWithPlaylist(w http.ResponseWriter, r *http.Request, uc *service.UserCtx, id string) {
-	pl, err := h.svc.Playlists.ByPID(r.Context(), uc, id)
+	// Members first: their read brings a stale mosaic up to date, and the
+	// header must name the cover that read left.
+	entries, err := h.playlistEntries(r.Context(), uc, id)
 	if err != nil {
 		h.failFromService(w, r, err, "no such playlist")
 		return
 	}
-	entries, err := h.playlistEntries(r.Context(), uc, id)
+	pl, err := h.svc.Playlists.ByPID(r.Context(), uc, id)
 	if err != nil {
 		h.failFromService(w, r, err, "no such playlist")
 		return
