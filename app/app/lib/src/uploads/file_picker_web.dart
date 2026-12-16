@@ -93,12 +93,13 @@ FolderPick pickedFromDirectory(
     // A directory pick cannot be filtered by the dialog - `accept` is
     // ignored once `webkitdirectory` is set - so the tree is filtered
     // here, the way the desktop walk filters what it lists.
-    if (!builder.keep(file.name)) continue;
+    final relativeDir = _relativeDirOf(entry.relativePath);
+    if (!builder.keep(file.name, folders: _belowRoot(relativeDir))) continue;
     builder.files.add(
       PickedAudioFile(
         name: file.name,
         size: file.size,
-        relativeDir: _relativeDirOf(entry.relativePath),
+        relativeDir: relativeDir,
         openRead: ([int? start, int? end]) => _readBlob(file, start, end),
       ),
     );
@@ -166,6 +167,13 @@ Future<List<DirectoryEntry>> _pickDirectory() {
 String _relativeDirOf(String relativePath) {
   final cut = relativePath.lastIndexOf('/');
   return cut < 0 ? '' : relativePath.substring(0, cut);
+}
+
+/// [relativeDir] without its first segment, the chosen folder's own
+/// name: that one is the pick itself, so it is never litter to prune.
+String _belowRoot(String relativeDir) {
+  final cut = relativeDir.indexOf('/');
+  return cut < 0 ? '' : relativeDir.substring(cut + 1);
 }
 
 /// One `[start, end)` window of a browser file. Slicing first is what

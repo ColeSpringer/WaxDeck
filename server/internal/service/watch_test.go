@@ -2,26 +2,23 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/colespringer/waxbin"
 	"github.com/colespringer/waxbin/config"
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/query"
-	"github.com/colespringer/waxbin/scan"
 	"github.com/colespringer/waxdeck/fixtures"
 
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
@@ -45,21 +42,31 @@ func waitForWatch(t *testing.T, cond func() bool, what string) {
 }
 
 // openWatched opens a service watching roots, with a short settle window
-// and tick, its log written to logs (nil for none).
-func openWatched(t *testing.T, roots []Root, logs io.Writer) (context.Context, *Library) {
+// and tick, its log written to logs (nil for none), and its watcher
+// recorded from the start.
+func openWatched(t *testing.T, roots []Root, logs io.Writer) (context.Context, *Library, *watchRecord) {
 	t.Helper()
 	return openWatchedWith(t, roots, logs, nil)
 }
 
 // openWatchedWith is openWatched with the configuration changed by mutate.
-func openWatchedWith(t *testing.T, roots []Root, logs io.Writer, mutate func(*Config)) (context.Context, *Library) {
+func openWatchedWith(t *testing.T, roots []Root, logs io.Writer, mutate func(*Config)) (context.Context, *Library, *watchRecord) {
+	t.Helper()
+	ctx, svc, rec, _ := openWatchedAt(t, t.TempDir(), roots, logs, mutate)
+	return ctx, svc, rec
+}
+
+// openWatchedAt is openWatchedWith over the data in dataDir, answering
+// too what stops the service before the test ends. The watcher's workers
+// are the ones Open spawns, started once its record is in place, so the
+// record misses nothing the watcher does.
+func openWatchedAt(t *testing.T, dataDir string, roots []Root, logs io.Writer, mutate func(*Config)) (context.Context, *Library, *watchRecord, func()) {
 	t.Helper()
 	if logs == nil {
 		logs = io.Discard
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	log := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	dataDir := t.TempDir()
 	store, err := wdb.Open(ctx, filepath.Join(dataDir, "waxdeck.db"))
 	if err != nil {
 		cancel()
@@ -72,6 +79,8 @@ func openWatchedWith(t *testing.T, roots []Root, logs io.Writer, mutate func(*Co
 	if mutate != nil {
 		mutate(&cfg)
 	}
+	watching := cfg.WatchLibraries
+	cfg.WatchLibraries = false
 	group := supervise.NewGroup(log)
 	svc, err := Open(ctx, cfg, store, group)
 	if err != nil {
@@ -80,17 +89,24 @@ func openWatchedWith(t *testing.T, roots []Root, logs io.Writer, mutate func(*Co
 		store.Close()
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
+	rec := recordWatch(svc)
+	if watching {
+		group.Go(ctx, "library-watch", svc.Roots.watchLibraries)
+		group.Go(ctx, "library-watch-scan", svc.Roots.watchScanWorker)
+	}
+	stop := sync.OnceFunc(func() {
 		cancel()
 		group.Wait()
 		svc.Close()
 		store.Close()
 	})
-	return ctx, svc
+	t.Cleanup(stop)
+	return ctx, svc, rec, stop
 }
 
 // watchRecord is what the watcher handed over (a folder, or "" for a
-// tick) and what its worker scanned ("" for a whole library), by library.
+// whole ask) and what its worker scanned ("" for a whole library), by
+// library.
 type watchRecord struct {
 	mu      sync.Mutex
 	handed  []watchStep
@@ -133,8 +149,8 @@ func (r *watchRecord) handedWhere(match func(dir string) bool) []watchStep {
 	return out
 }
 
-// ticks counts the ticks that asked about pid.
-func (r *watchRecord) ticks(pid string) int {
+// asks counts the whole asks handed over for pid.
+func (r *watchRecord) asks(pid string) int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	n := 0
@@ -159,11 +175,37 @@ func (r *watchRecord) scans(pid, dir string) []watchStep {
 	return out
 }
 
-// awaitTicks waits for n more ticks to ask about pid.
-func (r *watchRecord) awaitTicks(t *testing.T, pid string, n int) {
+// scanCount is how many scans the worker ran.
+func (r *watchRecord) scanCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.scanned)
+}
+
+// wholeScanned answers the libraries scanned whole, in order.
+func (r *watchRecord) wholeScanned() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []string
+	for _, s := range r.scanned {
+		if s.dir == "" {
+			out = append(out, s.pid)
+		}
+	}
+	return out
+}
+
+// awaitCaughtUp waits for the whole scan WaxBin asks of the library pid
+// once its watch is armed, the start's catch-up.
+func (r *watchRecord) awaitCaughtUp(t *testing.T, pid string) {
 	t.Helper()
-	want := r.ticks(pid) + n
-	waitForWatch(t, func() bool { return r.ticks(pid) >= want }, "the watcher's ticks")
+	waitForWatch(t, func() bool { return len(r.scans(pid, "")) > 0 }, "the library's catch-up scan")
+}
+
+// awaitAsked waits for the watcher to have asked n whole scans of pid.
+func (r *watchRecord) awaitAsked(t *testing.T, pid string, n int) {
+	t.Helper()
+	waitForWatch(t, func() bool { return r.asks(pid) >= n }, "the watcher's whole asks")
 }
 
 // awaitWatched waits until an event in dir reaches the watcher: it makes
@@ -187,6 +229,21 @@ func awaitWatched(t *testing.T, r *watchRecord, dir string) {
 			t.Fatalf("no event in %s reached the watcher", dir)
 		}
 	}
+}
+
+// awaitFolderScanned drops a track into a new folder of the library root
+// at pid and waits until the watcher has scanned it: the worker runs one
+// batch at a time, so whatever it was handed before is settled by then.
+func awaitFolderScanned(t *testing.T, ctx context.Context, svc *Library, rec *watchRecord, root, pid, title string) {
+	t.Helper()
+	album := filepath.Join(root, title)
+	if err := os.Mkdir(album, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dropTrack(t, album, title)
+	waitForTitle(t, ctx, svc, title)
+	waitForWatch(t, func() bool { return len(rec.scans(pid, album)) > 0 || len(rec.scans(pid, "")) > 0 },
+		"the scan that cataloged "+title+" to end")
 }
 
 // tablePID is the library pid the root table holds for the root at path.
@@ -237,6 +294,29 @@ func watchAdmin(t *testing.T, ctx context.Context, svc *Library) *UserCtx {
 	return uc
 }
 
+// awaitNoWholeAsk waits until the queue holds no whole ask of the library
+// pid, a boot ask put back behind the start's scan included. Taken after
+// that, a boot ask is decided in the batch that took it.
+func awaitNoWholeAsk(t *testing.T, svc *Library, pid string) {
+	t.Helper()
+	q := svc.Roots.watchQueue
+	waitForWatch(t, func() bool {
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		_, queued := q.whole[pid]
+		return !queued
+	}, "the library's whole ask to leave the queue")
+}
+
+// awaitCatalogIdle waits until no catalog job runs.
+func awaitCatalogIdle(t *testing.T, ctx context.Context, svc *Library) {
+	t.Helper()
+	waitForWatch(t, func() bool {
+		running, err := svc.Jobs.catalogJobRunning(ctx)
+		return err == nil && !running
+	}, "the catalog's jobs to end")
+}
+
 // gate is a channel a test closes once; its cleanup closes it before the
 // service stops, so a failure cannot leave a worker parked on it.
 type gate struct {
@@ -254,31 +334,72 @@ func (g *gate) release() { g.once.Do(func() { close(g.ch) }) }
 
 func (g *gate) wait() { <-g.ch }
 
-// A settled folder is due at once, WaxBin having waited the settle out; one
-// put back behind a running catalog job waits a whole settle window before
-// it is tried again, rather than hammering the lease.
+// A settled folder and a whole ask are due at once, WaxBin having waited
+// the settle out. One put back behind a running catalog job waits a whole
+// settle window before it is tried again, rather than hammering the lease.
 func TestWatchPendingRequeueWaitsAgain(t *testing.T) {
 	t.Parallel()
 	p := newWatchPending(10 * time.Second)
 	base := time.Now()
 	p.note("/lib/a", base)
-	p.tick("lib-1")
-	dirs, ticks := p.due(base)
-	if !slices.Equal(dirs, []string{"/lib/a"}) || !slices.Equal(ticks, []string{"lib-1"}) {
-		t.Fatalf("due = %v, %v; want the folder and the tick at once", dirs, ticks)
+	p.ask("lib-1", base)
+	dirs, whole := p.due(base)
+	if !slices.Equal(dirs, []string{"/lib/a"}) || !maps.Equal(whole, map[string]bool{"lib-1": false}) {
+		t.Fatalf("due = %v, %v; want the folder and the whole ask at once", dirs, whole)
 	}
 	p.renote(dirs, base)
-	if dirs, ticks := p.due(base.Add(5 * time.Second)); len(dirs) != 0 || len(ticks) != 0 {
-		t.Fatalf("requeued folder came back early: %v, %v", dirs, ticks)
+	p.reask(whole, base)
+	if dirs, whole := p.due(base.Add(5 * time.Second)); len(dirs) != 0 || len(whole) != 0 {
+		t.Fatalf("what was put back came back early: %v, %v", dirs, whole)
 	}
-	if dirs, _ := p.due(base.Add(10 * time.Second)); !slices.Equal(dirs, []string{"/lib/a"}) {
-		t.Fatalf("requeued folder never came back: %v", dirs)
+	dirs, whole = p.due(base.Add(10 * time.Second))
+	if !slices.Equal(dirs, []string{"/lib/a"}) || !maps.Equal(whole, map[string]bool{"lib-1": false}) {
+		t.Fatalf("what was put back never came back: %v, %v", dirs, whole)
+	}
+}
+
+// Only the first whole ask of a library the process started with is a
+// boot ask, which the start's own scan can stand for: a second ask, one
+// joining it in the queue, a library added later, and every ask of a
+// watcher started again are scanned.
+func TestOnlyAStartLibrarysFirstAskIsABootAsk(t *testing.T) {
+	t.Parallel()
+	p := newWatchPending(time.Second)
+	base := time.Now()
+	p.startBoot([]Root{{PID: "one"}, {PID: "two"}})
+	p.startBoot([]Root{{PID: "later"}})
+	p.ask("one", base)
+	p.ask("later", base)
+	if _, whole := p.due(base); !maps.Equal(whole, map[string]bool{"one": true, "later": false}) {
+		t.Fatalf("first asks = %v, want one a boot ask and the later library not", whole)
+	}
+	p.ask("one", base)
+	p.ask("two", base)
+	p.ask("two", base)
+	if _, whole := p.due(base); !maps.Equal(whole, map[string]bool{"one": false, "two": false}) {
+		t.Fatalf("asks after the first = %v, want none a boot ask", whole)
+	}
+	// A new ask joins a boot ask put back, and a boot ask is put back onto
+	// a new ask: either way the library is scanned.
+	p.reask(map[string]bool{"three": true}, base)
+	p.ask("three", base)
+	p.ask("four", base)
+	p.reask(map[string]bool{"four": true}, base)
+	if _, whole := p.due(base.Add(time.Hour)); !maps.Equal(whole, map[string]bool{"three": false, "four": false}) {
+		t.Fatalf("a boot ask put back beside a new ask = %v, want no boot ask", whole)
+	}
+	q := newWatchPending(time.Second)
+	q.startBoot([]Root{{PID: "one"}})
+	q.endBoot()
+	q.ask("one", base)
+	if _, whole := q.due(base); !maps.Equal(whole, map[string]bool{"one": false}) {
+		t.Fatalf("an ask after the first watcher ended = %v, want no boot ask", whole)
 	}
 }
 
 // An album copied into a library root by hand is cataloged by the watcher
 // alone, as one scan of its folder once the folder has been quiet for
-// the settle window.
+// the settle window, with no whole scan beyond the start's catch-up.
 func TestAnAlbumDroppedInIsCatalogedAsOneScanOfItsFolder(t *testing.T) {
 	t.Parallel()
 	const settle = time.Second
@@ -287,9 +408,9 @@ func TestAnAlbumDroppedInIsCatalogedAsOneScanOfItsFolder(t *testing.T) {
 	for _, title := range titles {
 		dropTrack(t, staging, title)
 	}
-	ctx, svc := openWatchedWith(t, []Root{{Name: "lib", Path: lib}}, nil, func(c *Config) { c.WatchSettle = settle })
+	ctx, svc, rec := openWatchedWith(t, []Root{{Name: "lib", Path: lib}}, nil, func(c *Config) { c.WatchSettle = settle })
 	pid := tablePID(t, svc, lib)
-	rec := recordWatch(svc)
+	rec.awaitCaughtUp(t, pid)
 	awaitWatched(t, rec, lib)
 
 	album := filepath.Join(lib, "Album")
@@ -320,8 +441,8 @@ func TestAnAlbumDroppedInIsCatalogedAsOneScanOfItsFolder(t *testing.T) {
 	if len(scans) != 1 {
 		t.Fatalf("the album's folder was scanned %d times, want once", len(scans))
 	}
-	if whole := rec.scans(pid, ""); len(whole) != 0 {
-		t.Errorf("the library was scanned whole %d times for an album drop", len(whole))
+	if whole := rec.scans(pid, ""); len(whole) != 1 {
+		t.Errorf("the library was scanned whole %d times, want only its catch-up", len(whole))
 	}
 	handed := rec.handedWhere(func(d string) bool { return d == album })
 	if len(handed) != 1 {
@@ -342,8 +463,9 @@ func TestAFolderMovedInIsCataloged(t *testing.T) {
 		t.Fatal(err)
 	}
 	dropTrack(t, album, "Moved In")
-	ctx, svc := openWatched(t, []Root{{Name: "lib", Path: lib}}, nil)
-	awaitWatched(t, recordWatch(svc), lib)
+	ctx, svc, rec := openWatched(t, []Root{{Name: "lib", Path: lib}}, nil)
+	rec.awaitCaughtUp(t, tablePID(t, svc, lib))
+	awaitWatched(t, rec, lib)
 	if err := os.Rename(album, filepath.Join(lib, "Moved Album")); err != nil {
 		t.Fatal(err)
 	}
@@ -357,8 +479,7 @@ func TestARootWhoseFolderAppearsLaterIsWatched(t *testing.T) {
 	t.Parallel()
 	present := t.TempDir()
 	later := filepath.Join(t.TempDir(), "later")
-	ctx, svc := openWatched(t, []Root{{Name: "lib", Path: present}, {Name: "later", Path: later}}, nil)
-	rec := recordWatch(svc)
+	ctx, svc, rec := openWatched(t, []Root{{Name: "lib", Path: present}, {Name: "later", Path: later}}, nil)
 	awaitWatched(t, rec, present)
 	dropTrack(t, present, "Watched Beside A Gap")
 	waitForTitle(t, ctx, svc, "Watched Beside A Gap")
@@ -371,34 +492,27 @@ func TestARootWhoseFolderAppearsLaterIsWatched(t *testing.T) {
 	waitForTitle(t, ctx, svc, "Dropped Once Mounted")
 }
 
-// A library added while the server runs is watched from the next tick:
-// one created in the console, and a root the waxbin command line adds
-// with files already in it, which no create scanned and the first tick
-// scans whole.
+// A library added while the server runs is watched and caught up once its
+// watch is armed: one created in the console, after the create's scan,
+// and a root the waxbin command line adds with files already in it, which
+// only its catch-up scans.
 func TestALibraryAddedWhileRunningIsWatched(t *testing.T) {
 	t.Parallel()
-	ctx, svc := openWatchedWith(t, []Root{{Name: "lib", Path: t.TempDir()}}, nil, func(c *Config) { c.WatchRescan = time.Hour })
-	rec := recordWatch(svc)
+	ctx, svc, rec := openWatched(t, []Root{{Name: "lib", Path: t.TempDir()}}, nil)
 	uc := watchAdmin(t, ctx, svc)
 
 	added := t.TempDir()
 	if _, err := svc.Roots.AddLibrary(ctx, uc, AddLibraryInput{Name: "added", Path: added}); err != nil {
 		t.Fatal(err)
 	}
+	rec.awaitCaughtUp(t, tablePID(t, svc, added))
 	awaitWatched(t, rec, added)
-	waitForWatch(t, func() bool {
-		running, err := svc.Jobs.catalogJobRunning(ctx)
-		return err == nil && !running
-	}, "the create's scan to end")
 	album := filepath.Join(added, "Album")
 	if err := os.Mkdir(album, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	dropTrack(t, album, "Dropped Into The New One")
 	waitForTitle(t, ctx, svc, "Dropped Into The New One")
-	if whole := rec.scans(tablePID(t, svc, added), ""); len(whole) != 0 {
-		t.Errorf("the watcher scanned a library its create had scanned whole %d times", len(whole))
-	}
 
 	cli := t.TempDir()
 	dropTrack(t, cli, "Already There")
@@ -411,23 +525,18 @@ func TestALibraryAddedWhileRunningIsWatched(t *testing.T) {
 	waitForTitle(t, ctx, svc, "Dropped After The Command Line")
 }
 
-// An overflow loses events nothing can name, and WaxBin answers it by
-// scheduling every root's own folder: that is one whole scan of the
-// library, not a folder scan of its root. The track is there before the
-// watcher starts, as if its events were lost: one dropped in while it runs
-// raises its own hand-over of the root, a second whole scan.
-func TestAnOverflowScansTheLibraryWhole(t *testing.T) {
+// A file dropped into a root's own folder settles as that folder, which
+// is one whole scan of the library, not a folder scan of its root.
+func TestAFileInARootsOwnFolderScansTheLibraryWhole(t *testing.T) {
 	t.Parallel()
 	lib := t.TempDir()
-	dropTrack(t, lib, "Lost To An Overflow")
-	ctx, svc := openWatched(t, []Root{{Name: "lib", Path: lib}}, nil)
+	ctx, svc, rec := openWatched(t, []Root{{Name: "lib", Path: lib}}, nil)
 	pid := tablePID(t, svc, lib)
-	rec := recordWatch(svc)
-	if _, err := (watchEngine{svc.Roots}).Rescan(ctx, model.PID(pid), lib, false); err != nil {
-		t.Fatal(err)
-	}
-	waitForTitle(t, ctx, svc, "Lost To An Overflow")
-	waitForWatch(t, func() bool { return len(rec.scans(pid, "")) == 1 }, "one whole scan of the library")
+	rec.awaitCaughtUp(t, pid)
+	awaitWatched(t, rec, lib)
+	dropTrack(t, lib, "Dropped At The Root")
+	waitForTitle(t, ctx, svc, "Dropped At The Root")
+	waitForWatch(t, func() bool { return len(rec.scans(pid, "")) >= 2 }, "a whole scan after the catch-up")
 	if scoped := rec.scans(pid, lib); len(scoped) != 0 {
 		t.Errorf("the root folder was scanned as a folder %d times", len(scoped))
 	}
@@ -438,8 +547,7 @@ func TestAnOverflowScansTheLibraryWhole(t *testing.T) {
 func TestAServerStartedWithNoLibraryWatchesItsFirst(t *testing.T) {
 	t.Parallel()
 	var logged lockedBuffer
-	ctx, svc := openWatched(t, nil, &logged)
-	rec := recordWatch(svc)
+	ctx, svc, rec := openWatched(t, nil, &logged)
 	uc := watchAdmin(t, ctx, svc)
 	first := t.TempDir()
 	if _, err := svc.Roots.AddLibrary(ctx, uc, AddLibraryInput{Name: "first", Path: first}); err != nil {
@@ -458,14 +566,13 @@ func rootHandedOver(rec *watchRecord, root string) []watchStep {
 	return rec.handedWhere(func(d string) bool { return filepath.Clean(d) == filepath.Clean(root) })
 }
 
-// The managed roots' write probe writes inside the watched tree every
+// The managed roots' write probe writes in the root's own folder every
 // half hour: it must not wake a scan, which for the root's own folder is
-// a whole scan of the library.
+// a whole scan of the library, and it leaves nothing behind.
 func TestTheWriteProbeSchedulesNothing(t *testing.T) {
 	t.Parallel()
 	lib := t.TempDir()
-	ctx, svc := openWatched(t, []Root{{Name: "lib", Path: lib, Managed: true}}, nil)
-	rec := recordWatch(svc)
+	ctx, svc, rec := openWatched(t, []Root{{Name: "lib", Path: lib, Managed: true}}, nil)
 	awaitWatched(t, rec, lib)
 	svc.Roots.probeRoots()
 	waitForWatch(t, svc.Roots.rootProbe.idle, "the probe pass to end")
@@ -479,152 +586,297 @@ func TestTheWriteProbeSchedulesNothing(t *testing.T) {
 	if handed := rootHandedOver(rec, lib); len(handed) != 0 {
 		t.Fatalf("the probe scheduled the root folder %d times", len(handed))
 	}
-}
-
-// The catalog trashes into <root>/.waxbin-trash, inside the watched
-// tree; nothing written there is scanned, or a deleted file would be
-// cataloged again straight out of the trash.
-func TestNothingUnderTheLibraryTrashIsScanned(t *testing.T) {
-	t.Parallel()
-	lib := t.TempDir()
-	ctx, svc := openWatched(t, []Root{{Name: "lib", Path: lib}}, nil)
-	rec := recordWatch(svc)
-	awaitWatched(t, rec, lib)
-	trashed := filepath.Join(lib, model.TrashDirName, "tr-1")
-	if err := os.MkdirAll(trashed, 0o755); err != nil {
+	entries, err := os.ReadDir(lib)
+	if err != nil {
 		t.Fatal(err)
 	}
-	dropTrack(t, trashed, "Thrown Away")
-	awaitWatched(t, rec, lib)
-	awaitWatched(t, rec, lib)
-	inTrash := rec.handedWhere(func(d string) bool { return strings.Contains(d, model.TrashDirName) })
-	if len(inTrash) != 0 || len(rootHandedOver(rec, lib)) != 0 {
-		t.Fatalf("the trash woke the watcher: %d folders under it, %d of the root", len(inTrash), len(rootHandedOver(rec, lib)))
-	}
-	if len(itemsTitled(t, ctx, svc, "Thrown Away")) != 0 {
-		t.Fatal("a file in the trash was cataloged")
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), "watch-check-") {
+			t.Errorf("the probe left %s in the root", e.Name())
+		}
 	}
 }
 
-// A tick asks for a library's whole rescan only once the interval has
-// passed since a whole scan last reached its folder (the watcher's own
-// folder scans are none): not for the
-// libraries the process starts with, whose start stands for one; at once
-// for a root the command line added, which no scan covered; and, once its
-// last scan found its folder missing, only when a look finds the folder
-// there again, whatever the interval.
-func TestATickScansALibraryWholeOnlyWhenDue(t *testing.T) {
+// The timed rescan scans every library whole each interval while the
+// watcher runs, and with the interval at zero there is none.
+func TestTheTimedRescanScansEveryLibraryEachInterval(t *testing.T) {
+	t.Parallel()
+	t.Run("every interval", func(t *testing.T) {
+		t.Parallel()
+		one, two := t.TempDir(), t.TempDir()
+		_, svc, rec := openWatchedWith(t, []Root{{Name: "one", Path: one}, {Name: "two", Path: two}}, nil,
+			func(c *Config) { c.WatchRescan = 300 * time.Millisecond })
+		for _, pid := range []string{tablePID(t, svc, one), tablePID(t, svc, two)} {
+			waitForWatch(t, func() bool { return len(rec.scans(pid, "")) >= 3 }, "the catch-up and two timed rescans of each library")
+		}
+	})
+	t.Run("none at zero", func(t *testing.T) {
+		t.Parallel()
+		if got := (&Roots{watchQueue: newWatchPending(0)}).watchOptions().Interval; got != watchNoSchedule {
+			t.Fatalf("with the rescan at zero WaxBin's interval is %v, want %v", got, watchNoSchedule)
+		}
+		lib := t.TempDir()
+		ctx, svc, rec := openWatched(t, []Root{{Name: "lib", Path: lib}}, nil)
+		pid := tablePID(t, svc, lib)
+		rec.awaitCaughtUp(t, pid)
+		for _, title := range []string{"Later One", "Later Two", "Later Three"} {
+			awaitFolderScanned(t, ctx, svc, rec, lib, pid, title)
+		}
+		if n, whole := rec.asks(pid), len(rec.scans(pid, "")); n != 1 || whole != 1 {
+			t.Fatalf("%d whole asks and %d whole scans, want only the catch-up", n, whole)
+		}
+	})
+}
+
+// A whole ask that meets a running catalog job (an import, a manual
+// rescan) is kept, and scans once the job ends: a drive back or a library
+// added during an import is caught up after it.
+func TestAWholeAskWaitingOnACatalogJobIsKept(t *testing.T) {
 	t.Parallel()
 	dataDir := t.TempDir()
-	away := filepath.Join(dataDir, "away")
-	ctx, svc, _, _ := openServiceAt(t, dataDir, func(c *Config) {
-		c.Roots = append(c.Roots, Root{Name: "away", Path: away})
-		c.WatchRescan = time.Hour
-	})
+	ctx, svc, _, _ := openServiceAt(t, dataDir, nil)
 	r := svc.Roots
-	present := tablePID(t, svc, filepath.Join(dataDir, "configured"))
-	awayPID := tablePID(t, svc, away)
-	start, _ := watchEngine{r}.Roots(ctx)
-	r.watchQueue.seed(start, r.Jobs.openedAtNS)
-	due := func(pids ...string) []string {
-		return r.wholeScansDue(ctx, pids, r.libraryRoots(), time.Now())
-	}
-	if got := due(present, awayPID); len(got) != 0 {
-		t.Fatalf("at the start %v were due, want none", got)
-	}
-
-	r.watchQueue.mu.Lock()
-	r.watchQueue.covered[present] = time.Now().Add(-2 * time.Hour).UnixNano()
-	r.watchQueue.mu.Unlock()
-	if got := due(present); !slices.Equal(got, []string{present}) {
-		t.Fatalf("an interval past its last whole scan, due = %v, want the library", got)
-	}
-	// The watcher's own folder scans keep job rows when they change
-	// something, and stand for no whole scan.
-	album := filepath.Join(dataDir, "configured", "Album")
-	if err := os.Mkdir(album, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	dropTrack(t, album, "Scanned As A Folder")
-	r.runWatchScans(ctx, []string{album}, nil)
-	if len(itemsTitled(t, ctx, svc, "Scanned As A Folder")) != 1 {
-		t.Fatal("the folder scan cataloged nothing")
-	}
-	if got := due(present); !slices.Equal(got, []string{present}) {
-		t.Fatalf("after a folder scan, due = %v, want the library still", got)
-	}
+	root := filepath.Join(dataDir, "configured")
+	writeBulk(t, filepath.Join(root, "Bulk"))
+	pid := tablePID(t, svc, root)
+	rec := recordWatch(svc)
 	if _, err := svc.Rescan(ctx, false); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, func() bool { return libraryAt(t, ctx, svc, away).Unreachable }, "the scan to find away gone")
-	waitFor(t, func() bool { return len(due(present)) == 0 }, "a catalog scan to stand for the library's whole scan")
-
-	if got := due(awayPID); len(got) != 0 {
-		t.Fatalf("with its folder missing, due = %v, want none", got)
+	r.runWatchScans(ctx, nil, map[string]bool{pid: false})
+	if n := rec.scanCount(); n != 0 {
+		t.Fatalf("%d scans ran beside the catalog job", n)
 	}
+	awaitCatalogIdle(t, ctx, svc)
+	dirs, whole := r.watchQueue.due(time.Now().Add(time.Hour))
+	if !maps.Equal(whole, map[string]bool{pid: false}) {
+		t.Fatalf("queued = %v, want the whole ask kept", whole)
+	}
+	r.runWatchScans(ctx, dirs, whole)
+	if got := rec.wholeScanned(); !slices.Equal(got, []string{pid}) {
+		t.Fatalf("scanned whole %v, want the library once the job ended", got)
+	}
+}
+
+// A start whose own scan reached a library hands the watcher no second
+// scan of it, while a library that scan found out of reach is scanned
+// by its catch-up.
+func TestAStartWhoseScanReachedALibraryHandsTheWatcherNoSecondScan(t *testing.T) {
+	t.Parallel()
+	lib := t.TempDir()
+	dropTrack(t, lib, "Scanned At The Start")
+	away := filepath.Join(t.TempDir(), "away")
+	ctx, svc, rec := openWatchedWith(t, []Root{{Name: "lib", Path: lib}, {Name: "away", Path: away}}, nil,
+		func(c *Config) { c.ScanOnStart = true })
+	pid, awayPID := tablePID(t, svc, lib), tablePID(t, svc, away)
+	waitForTitle(t, ctx, svc, "Scanned At The Start")
+	rec.awaitCaughtUp(t, awayPID)
+	rec.awaitAsked(t, pid, 1)
+	// Once the start's scan ended, an ask put back behind it is decided
+	// for good when next taken.
+	awaitCatalogIdle(t, ctx, svc)
+	awaitNoWholeAsk(t, svc, pid)
+	awaitFolderScanned(t, ctx, svc, rec, lib, pid, "Dropped After The Start")
+	if whole := rec.scans(pid, ""); len(whole) != 0 {
+		t.Fatalf("the watcher scanned a library the start's scan reached %d times", len(whole))
+	}
+}
+
+// A start whose own scan covered nothing of a library leaves that
+// library's first whole ask to scan: a scan that could not launch (another
+// catalog job held the catalog) or was canceled. An ask taken before the
+// launch settled goes back in the queue.
+func TestAStartScanThatCoveredNothingLeavesTheFirstAskToScan(t *testing.T) {
+	t.Parallel()
+	// bootAsk opens a service whose start scans, with a boot ask of its
+	// library queued.
+	bootAsk := func(t *testing.T) (context.Context, *Library, *UserCtx, string, *watchRecord) {
+		dataDir := t.TempDir()
+		ctx, svc, uc, _ := openServiceAt(t, dataDir, nil)
+		root := filepath.Join(dataDir, "configured")
+		writeBulk(t, filepath.Join(root, "Bulk"))
+		r := svc.Roots
+		r.startupScan = true
+		r.watchQueue.startBoot(r.libraryRoots())
+		pid := tablePID(t, svc, root)
+		if _, err := (watchEngine{r}).Rescan(ctx, model.PID(pid), "", false); err != nil {
+			t.Fatal(err)
+		}
+		return ctx, svc, uc, pid, recordWatch(svc)
+	}
+	run := func(ctx context.Context, r *Roots) {
+		dirs, whole := r.watchQueue.due(time.Now().Add(time.Hour))
+		r.runWatchScans(ctx, dirs, whole)
+	}
+
+	t.Run("could not launch", func(t *testing.T) {
+		t.Parallel()
+		ctx, svc, _, pid, rec := bootAsk(t)
+		r := svc.Roots
+		run(ctx, r)
+		if n := rec.scanCount(); n != 0 {
+			t.Fatalf("%d scans ran before the start's launch settled", n)
+		}
+		r.watchQueue.mu.Lock()
+		ask, queued := r.watchQueue.whole[pid]
+		r.watchQueue.mu.Unlock()
+		if !queued || !ask.boot {
+			t.Fatalf("the boot ask left the queue (%+v, %v), want it back", ask, queued)
+		}
+		r.startupScanLaunched("")
+		run(ctx, r)
+		if got := rec.wholeScanned(); !slices.Equal(got, []string{pid}) {
+			t.Fatalf("scanned whole %v, want the library its start could not scan", got)
+		}
+	})
+
+	t.Run("canceled", func(t *testing.T) {
+		t.Parallel()
+		ctx, svc, uc, pid, rec := bootAsk(t)
+		r := svc.Roots
+		job, err := svc.Rescan(ctx, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, jobPID, _ := parseAPIPID(job.PID)
+		r.startupScanLaunched(jobPID)
+		if _, err := svc.Jobs.CancelFor(ctx, uc, job.PID); err != nil {
+			t.Fatal(err)
+		}
+		waitForWatch(t, func() bool {
+			j, err := svc.lib.Job(ctx, jobPID)
+			return err == nil && j.State != model.JobRunning
+		}, "the start's scan to end")
+		if j, err := svc.lib.Job(ctx, jobPID); err != nil || j.State != model.JobCanceled {
+			t.Fatalf("the start's scan = %+v (%v), want it canceled", j, err)
+		}
+		run(ctx, r)
+		if got := rec.wholeScanned(); !slices.Equal(got, []string{pid}) {
+			t.Fatalf("scanned whole %v, want the library its canceled start left", got)
+		}
+	})
+}
+
+// A start with no startup scan, as on a console-managed install with no
+// configured root, scans each library once after its watch is armed.
+func TestAConsoleManagedStartScansEachLibraryOnceAfterItsArm(t *testing.T) {
+	t.Parallel()
+	dataDir, books := t.TempDir(), t.TempDir()
+	ctx, svc, _, stop := openWatchedAt(t, dataDir, nil, nil, nil)
+	uc := watchAdmin(t, ctx, svc)
+	if _, err := svc.Roots.AddLibrary(ctx, uc, AddLibraryInput{Name: "books", Path: books}); err != nil {
+		t.Fatal(err)
+	}
+	awaitCatalogIdle(t, ctx, svc)
+	stop()
+	dropTrack(t, books, "Added While Stopped")
+
+	ctx, svc, rec, _ := openWatchedAt(t, dataDir, nil, nil, nil)
+	pid := tablePID(t, svc, books)
+	waitForTitle(t, ctx, svc, "Added While Stopped")
+	rec.awaitCaughtUp(t, pid)
+	awaitFolderScanned(t, ctx, svc, rec, books, pid, "Dropped After The Start")
+	if whole := rec.scans(pid, ""); len(whole) != 1 {
+		t.Fatalf("the library was scanned whole %d times, want once", len(whole))
+	}
+}
+
+// With the startup scan turned off, the watcher scans no library at the
+// start: the operator left them to the scan schedule.
+func TestTheStartScanTurnedOffScansNothingAtBoot(t *testing.T) {
+	t.Parallel()
+	lib := t.TempDir()
+	dropTrack(t, lib, "Left To The Schedule")
+	ctx, svc, rec := openWatchedWith(t, []Root{{Name: "lib", Path: lib}}, nil, func(c *Config) { c.ScanOnStartOff = true })
+	pid := tablePID(t, svc, lib)
+	rec.awaitAsked(t, pid, 1)
+	awaitNoWholeAsk(t, svc, pid)
+	awaitFolderScanned(t, ctx, svc, rec, lib, pid, "Dropped After The Start")
+	if whole := rec.scans(pid, ""); len(whole) != 0 || len(itemsTitled(t, ctx, svc, "Left To The Schedule")) != 0 {
+		t.Fatalf("the start's library was scanned whole %d times", len(whole))
+	}
+}
+
+// With the startup scan turned off, a library whose drive was unplugged
+// while the server was down lists unreachable from the start, though no
+// scan runs: one look at its folder says so. A library whose folder is
+// there lists reachable.
+func TestAStartScanTurnedOffListsAMissingLibraryUnreachable(t *testing.T) {
+	t.Parallel()
+	lib, away := t.TempDir(), filepath.Join(t.TempDir(), "away")
+	ctx, svc, rec := openWatchedWith(t, []Root{{Name: "lib", Path: lib}, {Name: "away", Path: away}}, nil,
+		func(c *Config) { c.ScanOnStartOff = true })
+	pid, awayPID := tablePID(t, svc, lib), tablePID(t, svc, away)
+	waitForWatch(t, func() bool { return libraryAt(t, ctx, svc, away).Unreachable }, "the missing library listed unreachable")
+	rec.awaitAsked(t, pid, 1)
+	awaitNoWholeAsk(t, svc, pid)
+	awaitFolderScanned(t, ctx, svc, rec, lib, pid, "Dropped After The Start")
+	if libraryAt(t, ctx, svc, lib).Unreachable {
+		t.Error("the library whose folder is there lists unreachable")
+	}
+	if n, m := len(rec.scans(pid, "")), len(rec.scans(awayPID, "")); n != 0 || m != 0 {
+		t.Errorf("the libraries were scanned whole %d and %d times, want none", n, m)
+	}
+}
+
+// With the startup scan turned off, a library whose last scan found its
+// drive unplugged starts listed unreachable from that scan, and once the
+// look at its folder finds it back (plugged in while the server was down)
+// it lists reachable, though no scan runs.
+func TestAStartScanTurnedOffListsALibraryBackAcrossARestartReachable(t *testing.T) {
+	t.Parallel()
+	dataDir, away := t.TempDir(), filepath.Join(t.TempDir(), "away")
+	roots := []Root{{Name: "away", Path: away}}
+	ctx, svc, _, stop := openWatchedAt(t, dataDir, roots, nil, func(c *Config) { c.WatchLibraries = false })
+	if _, err := svc.Rescan(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	waitForWatch(t, func() bool { return libraryAt(t, ctx, svc, away).Unreachable }, "the rescan listing the missing library unreachable")
+	stop()
+
+	// A start reads the last run's scans: the library starts unreachable.
+	ctx, svc, _, stop = openWatchedAt(t, dataDir, roots, nil, func(c *Config) { c.WatchLibraries = false })
+	if !libraryAt(t, ctx, svc, away).Unreachable {
+		t.Fatal("a start did not list the library its last scan found missing unreachable")
+	}
+	stop()
+
 	if err := os.Mkdir(away, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, func() bool { return slices.Equal(due(awayPID), []string{awayPID}) }, "the folder back to make it due")
-
-	cli := filepath.Join(dataDir, "cli")
-	if err := os.Mkdir(cli, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.lib.AddRoot(ctx, config.Root{Path: cli}); err != nil {
-		t.Fatal(err)
-	}
-	r.refreshLibraryState(ctx)
-	cliPID := tablePID(t, svc, cli)
-	if got := due(cliPID); !slices.Equal(got, []string{cliPID}) {
-		t.Fatalf("a root the command line added, due = %v, want it", got)
+	ctx, svc, rec, _ := openWatchedAt(t, dataDir, roots, nil, func(c *Config) { c.ScanOnStartOff = true })
+	pid := tablePID(t, svc, away)
+	rec.awaitAsked(t, pid, 1)
+	awaitNoWholeAsk(t, svc, pid)
+	waitForWatch(t, func() bool { return !libraryAt(t, ctx, svc, away).Unreachable }, "the library back across the restart listed reachable")
+	if n := len(rec.scans(pid, "")); n != 0 {
+		t.Errorf("the library was scanned whole %d times, want none", n)
 	}
 }
 
-// The running watcher leaves the libraries it starts with alone, and
-// scans a root whose drive is not mounted once, to learn it is missing,
-// rather than at every tick.
-func TestTheBackstopLeavesTheStartAndAnUnmountedRootAlone(t *testing.T) {
-	t.Parallel()
-	lib := t.TempDir()
-	dropTrack(t, lib, "Never Scanned")
-	away := filepath.Join(t.TempDir(), "away")
-	ctx, svc := openWatchedWith(t, []Root{{Name: "lib", Path: lib}, {Name: "away", Path: away}}, nil,
-		func(c *Config) { c.WatchRescan = time.Hour })
-	pid := tablePID(t, svc, lib)
-	rec := recordWatch(svc)
-	rec.awaitTicks(t, pid, 5)
-	if whole := rec.scans(pid, ""); len(whole) != 0 || len(itemsTitled(t, ctx, svc, "Never Scanned")) != 0 {
-		t.Fatalf("the start's library was scanned whole %d times", len(whole))
-	}
-
-	ctx, svc = openWatchedWith(t, []Root{{Name: "away", Path: away}}, nil,
-		func(c *Config) { c.WatchRescan = time.Nanosecond })
-	awayPID := tablePID(t, svc, away)
-	rec = recordWatch(svc)
-	waitForWatch(t, func() bool { return libraryAt(t, ctx, svc, away).Unreachable }, "a scan to find away missing")
-	rec.awaitTicks(t, awayPID, 5)
-	if whole := rec.scans(awayPID, ""); len(whole) > 1 {
-		t.Fatalf("the unmounted root was scanned %d times, want at most the one that found it missing", len(whole))
-	}
-}
-
-// A folder back from an outage lists as reachable, and is caught up,
-// within a tick of its drive coming back, with no backstop interval set.
+// A folder that goes away while the server runs lists unreachable at the
+// scan that finds it gone, and back from the outage lists reachable and
+// is caught up within a tick of its drive coming back.
 func TestARootBackFromAnOutageListsReachable(t *testing.T) {
 	t.Parallel()
-	later := filepath.Join(t.TempDir(), "later")
-	ctx, svc := openWatched(t, []Root{{Name: "lib", Path: t.TempDir()}, {Name: "later", Path: later}}, nil)
-	if _, err := svc.Rescan(ctx, false); err != nil {
+	lib, later := t.TempDir(), filepath.Join(t.TempDir(), "later")
+	if err := os.Mkdir(later, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	ctx, svc, rec := openWatched(t, []Root{{Name: "lib", Path: lib}, {Name: "later", Path: later}}, nil)
+	rec.awaitCaughtUp(t, tablePID(t, svc, lib))
+	rec.awaitCaughtUp(t, tablePID(t, svc, later))
+	unplugged := filepath.Join(filepath.Dir(later), "unplugged")
+	if err := os.Rename(later, unplugged); err != nil {
+		t.Fatal(err)
+	}
+	waitForWatch(t, func() bool {
+		_, err := svc.Rescan(ctx, false)
+		return err == nil
+	}, "a rescan to start")
 	waitForWatch(t, func() bool { return libraryAt(t, ctx, svc, later).Unreachable }, "the scan to find later gone")
-	staged := filepath.Join(filepath.Dir(later), "staged")
-	if err := os.Mkdir(staged, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	dropTrack(t, staged, "Back With The Drive")
-	if err := os.Rename(staged, later); err != nil {
+	dropTrack(t, unplugged, "Back With The Drive")
+	if err := os.Rename(unplugged, later); err != nil {
 		t.Fatal(err)
 	}
 	waitForWatch(t, func() bool { return !libraryAt(t, ctx, svc, later).Unreachable }, "later listed reachable")
@@ -643,11 +895,8 @@ func TestAFolderRenamedWhileWatchedIsFollowed(t *testing.T) {
 		t.Fatal(err)
 	}
 	dropTrack(t, album, "Kept Through A Rename")
-	ctx, svc := openWatched(t, []Root{{Name: "lib", Path: lib}}, nil)
-	if _, err := svc.lib.Scan(ctx, waxbin.ScanRequest{}); err != nil {
-		t.Fatal(err)
-	}
-	rec := recordWatch(svc)
+	ctx, svc, rec := openWatched(t, []Root{{Name: "lib", Path: lib}}, nil)
+	rec.awaitCaughtUp(t, tablePID(t, svc, lib))
 	awaitWatched(t, rec, album)
 	before := itemsTitled(t, ctx, svc, "Kept Through A Rename")
 	if len(before) != 1 {
@@ -665,256 +914,6 @@ func TestAFolderRenamedWhileWatchedIsFollowed(t *testing.T) {
 	awaitWatched(t, rec, filepath.Join(renamed, "Album"))
 	dropTrack(t, filepath.Join(renamed, "Album"), "Dropped After The Rename")
 	waitForTitle(t, ctx, svc, "Dropped After The Rename")
-}
-
-// A watcher whose live layer cannot watch every folder at its start (an
-// inotify budget another process spent, a library past the kernel's
-// budget) is started again, at most three times; one that still cannot is
-// left running as it is, said once. A start that arms cleanly is left
-// running.
-func TestAWatcherThatStartsDegradedIsStartedAgainUntilItArms(t *testing.T) {
-	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("one watch covers a root whole on Windows, so no cap leaves a folder unwatched")
-	}
-	const restarted = "the library watcher could not watch every folder"
-	const leftAsIs = "its live events stay as they are"
-	const armed = "live filesystem events armed"
-	// capped opens a watcher whose live layer can arm one folder, over a
-	// library of two.
-	capped := func(t *testing.T) (*Library, *lockedBuffer, string) {
-		var logged lockedBuffer
-		ctx, svc := openWatched(t, nil, &logged)
-		svc.Roots.watchMaxDirs.Store(1)
-		shortenDegradedChecks(svc, 300*time.Millisecond)
-		lib := t.TempDir()
-		if err := os.Mkdir(filepath.Join(lib, "sub"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		uc := watchAdmin(t, ctx, svc)
-		if _, err := svc.Roots.AddLibrary(ctx, uc, AddLibraryInput{Name: "lib", Path: lib}); err != nil {
-			t.Fatal(err)
-		}
-		return svc, &logged, lib
-	}
-
-	t.Run("degraded at every start", func(t *testing.T) {
-		t.Parallel()
-		svc, logged, lib := capped(t)
-		waitForWatch(t, func() bool {
-			return strings.Contains(logged.String(), leftAsIs) || strings.Count(logged.String(), restarted) > 3
-		}, "the watcher left as it is")
-		if n := strings.Count(logged.String(), restarted); n != 3 {
-			t.Fatalf("restarted %d times, want 3", n)
-		}
-		rec := recordWatch(svc)
-		rec.awaitTicks(t, tablePID(t, svc, lib), 10)
-		if n, left := strings.Count(logged.String(), restarted), strings.Count(logged.String(), leftAsIs); n != 3 || left != 1 {
-			t.Fatalf("after it was left as it is: %d restarts, said %d times; want 3 and once", n, left)
-		}
-		if strings.Contains(logged.String(), armed) {
-			t.Fatal("a capped start armed cleanly")
-		}
-	})
-
-	t.Run("until a start arms", func(t *testing.T) {
-		t.Parallel()
-		svc, logged, lib := capped(t)
-		// The first check restarts at once; the later ones leave time to
-		// lift the cap before the last gives up.
-		checks := []time.Duration{300 * time.Millisecond, 3 * time.Second, 3 * time.Second, 3 * time.Second}
-		svc.Roots.watchDegradedChecks.Store(&checks)
-		waitForWatch(t, func() bool { return strings.Contains(logged.String(), restarted) }, "a restart while degraded")
-		if strings.Contains(logged.String(), armed) {
-			t.Fatal("a capped start armed cleanly")
-		}
-		svc.Roots.watchMaxDirs.Store(0)
-		waitForWatch(t, func() bool { return strings.Contains(logged.String(), armed) }, "a start that arms cleanly")
-		n := strings.Count(logged.String(), restarted)
-		rec := recordWatch(svc)
-		rec.awaitTicks(t, tablePID(t, svc, lib), 10)
-		if again := strings.Count(logged.String(), restarted); again != n {
-			t.Fatalf("a watcher that armed cleanly was restarted %d more times", again-n)
-		}
-		if strings.Contains(logged.String(), leftAsIs) {
-			t.Fatal("a watcher that armed cleanly was said to be left as it is")
-		}
-	})
-}
-
-// shortenDegradedChecks makes every check of the watcher's live layer wait d.
-func shortenDegradedChecks(svc *Library, d time.Duration) {
-	checks := slices.Repeat([]time.Duration{d}, len(watchDegradedChecks))
-	svc.Roots.watchDegradedChecks.Store(&checks)
-}
-
-// A library on a mount that stopped answering (an NFS share whose server
-// is down) leaves another library whose drive comes back to be scanned
-// and listed reachable within a tick; the hung look, out since an earlier
-// tick, is not waited on again.
-func TestAHungMountHoldsUpNoReturningLibrary(t *testing.T) {
-	t.Parallel()
-	parent := t.TempDir()
-	one, two := filepath.Join(parent, "one"), filepath.Join(parent, "two")
-	ctx, svc := openWatched(t, []Root{{Name: "one", Path: one}, {Name: "two", Path: two}}, nil)
-	// The hung library sorts first, so its look is the first one asked.
-	hung, back := one, two
-	if tablePID(t, svc, two) < tablePID(t, svc, one) {
-		hung, back = two, one
-	}
-	stuck := newGate(t)
-	c := &svc.Roots.creates
-	c.mu.Lock()
-	c.look = func(path string) folderAnswer {
-		if path == hung {
-			stuck.wait()
-		}
-		return lookAt(path)
-	}
-	c.mu.Unlock()
-	rec := recordWatch(svc)
-	if _, err := svc.Rescan(ctx, false); err != nil {
-		t.Fatal(err)
-	}
-	waitForWatch(t, func() bool {
-		return libraryAt(t, ctx, svc, one).Unreachable && libraryAt(t, ctx, svc, two).Unreachable
-	}, "the scan to find both folders gone")
-	staged := filepath.Join(parent, "staged")
-	if err := os.Mkdir(staged, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	dropTrack(t, staged, "Back Beside A Hung Mount")
-	if err := os.Rename(staged, back); err != nil {
-		t.Fatal(err)
-	}
-	waitForWatch(t, func() bool { return !libraryAt(t, ctx, svc, back).Unreachable }, "the returning library listed reachable")
-	waitForTitle(t, ctx, svc, "Back Beside A Hung Mount")
-	backPID := tablePID(t, svc, back)
-	waitForWatch(t, func() bool { return len(rec.scans(backPID, "")) > 0 }, "the returning library's whole scan")
-	if !libraryAt(t, ctx, svc, hung).Unreachable {
-		t.Fatal("the hung library listed reachable")
-	}
-	began := time.Now()
-	svc.Roots.wholeScansDue(ctx, []string{tablePID(t, svc, hung)}, svc.Roots.libraryRoots(), time.Now())
-	if took := time.Since(began); took >= watchLookWait {
-		t.Fatalf("a look out since an earlier tick was waited on again for %v", took)
-	}
-}
-
-// With the backstop off, a library no scan has covered (a root the
-// command line added with files already in it) is still scanned whole at
-// its first tick; the libraries the process starts with are not.
-func TestALibraryNoScanCoveredIsScannedWithTheBackstopOff(t *testing.T) {
-	t.Parallel()
-	lib := t.TempDir()
-	dropTrack(t, lib, "Left To The Schedule")
-	ctx, svc := openWatched(t, []Root{{Name: "lib", Path: lib}}, nil)
-	pid := tablePID(t, svc, lib)
-	rec := recordWatch(svc)
-	cli := t.TempDir()
-	dropTrack(t, cli, "Added From The Command Line")
-	if _, err := svc.lib.AddRoot(ctx, config.Root{Path: cli}); err != nil {
-		t.Fatal(err)
-	}
-	waitForTitle(t, ctx, svc, "Added From The Command Line")
-	rec.awaitTicks(t, pid, 3)
-	if whole := rec.scans(pid, ""); len(whole) != 0 || len(itemsTitled(t, ctx, svc, "Left To The Schedule")) != 0 {
-		t.Fatalf("the start's library was scanned whole %d times", len(whole))
-	}
-}
-
-// The backstop interval counts from the end of a library's last whole
-// scan: one that ran longer than the interval (a big library on a slow
-// share) is not followed at once by another, whether the watcher ran it
-// or the catalog did.
-func TestAWholeScanLongerThanTheIntervalIsNotFollowedAtOnce(t *testing.T) {
-	t.Parallel()
-	dataDir := t.TempDir()
-	ctx, svc, _, _ := openServiceAt(t, dataDir, nil)
-	r := svc.Roots
-	root := filepath.Join(dataDir, "configured")
-	pid := tablePID(t, svc, root)
-	rec := recordWatch(svc)
-	// shorter answers an interval the newest whole scan of pid ran longer
-	// than, and the moment half that interval after the scan ended.
-	shorter := func() (time.Duration, time.Time) {
-		t.Helper()
-		var started, ended int64
-		jobs, err := svc.lib.Jobs(ctx, reachSeedWindow)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, j := range jobs {
-			var res struct{ Runs []scan.Result }
-			if j.Kind != "scan" || j.State != model.JobDone || json.Unmarshal([]byte(j.Result), &res) != nil {
-				continue
-			}
-			if reachedFolder(res.Runs, pid) && j.FinishedAt > ended {
-				started, ended = j.StartedAt, j.FinishedAt
-			}
-		}
-		if ended == 0 {
-			t.Fatal("no scan job kept")
-		}
-		every := time.Duration(ended-started) * 9 / 10
-		return every, time.Unix(0, ended).Add(every / 2)
-	}
-	due := func(at time.Time) []string { return r.wholeScansDue(ctx, []string{pid}, r.libraryRoots(), at) }
-
-	r.watchRescan = time.Hour
-	for i, album := range []string{"One", "Two"} {
-		if err := os.Mkdir(filepath.Join(root, album), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		dropTrack(t, filepath.Join(root, album), "Scanned Long "+album)
-		if i == 0 {
-			r.runWatchScans(ctx, nil, []string{pid})
-			if len(rec.scans(pid, "")) != 1 {
-				t.Fatal("the watcher did not scan the library whole")
-			}
-		} else {
-			r.watchQueue.mu.Lock()
-			delete(r.watchQueue.covered, pid)
-			r.watchQueue.mu.Unlock()
-			if _, err := svc.Rescan(ctx, false); err != nil {
-				t.Fatal(err)
-			}
-			waitFor(t, func() bool { return len(itemsTitled(t, ctx, svc, "Scanned Long Two")) == 1 }, "the catalog's scan")
-			waitFor(t, func() bool {
-				running, err := svc.Jobs.catalogJobRunning(ctx)
-				return err == nil && !running
-			}, "the catalog's scan to end")
-		}
-		every, at := shorter()
-		r.watchRescan = every
-		if got := due(at); len(got) != 0 {
-			t.Fatalf("scan %d: half an interval after a scan longer than it ended, due = %v, want none", i+1, got)
-		}
-		if got := due(time.Now().Add(every)); !slices.Equal(got, []string{pid}) {
-			t.Fatalf("scan %d: an interval after it ended, due = %v, want the library", i+1, got)
-		}
-		r.watchRescan = time.Hour
-	}
-}
-
-// scanCount is how many scans the worker ran.
-func (r *watchRecord) scanCount() int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return len(r.scanned)
-}
-
-// wholeScanned answers the libraries scanned whole, in order.
-func (r *watchRecord) wholeScanned() []string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	var out []string
-	for _, s := range r.scanned {
-		if s.dir == "" {
-			out = append(out, s.pid)
-		}
-	}
-	return out
 }
 
 // scanJobsOf answers the catalog's scan jobs of the library pid, newest
@@ -948,15 +947,17 @@ func writeBulk(t *testing.T, dir string) {
 	}
 }
 
-// awaitTimedRescan makes the watched library pid due its timed rescan and
-// waits until that scan runs, answering its job and the record it was due
-// by.
-func awaitTimedRescan(t *testing.T, ctx context.Context, svc *Library, pid string) (model.PID, int64) {
+// awaitTimedRescan asks the timed rescan of the library pid, as WaxBin
+// does at each interval, of a service whose start scan is off, once the
+// start's own ask (which that drops) came, and waits until the rescan
+// runs, answering its job. The library's files are new to the catalog,
+// so the rescan runs long enough to meet a person's change.
+func awaitTimedRescan(t *testing.T, ctx context.Context, svc *Library, rec *watchRecord, pid string) model.PID {
 	t.Helper()
-	old := time.Now().Add(-2 * time.Hour).UnixNano()
-	svc.Roots.watchQueue.mu.Lock()
-	svc.Roots.watchQueue.covered[pid] = old
-	svc.Roots.watchQueue.mu.Unlock()
+	rec.awaitAsked(t, pid, 1)
+	if _, err := (watchEngine{svc.Roots}).Rescan(ctx, model.PID(pid), "", false); err != nil {
+		t.Fatal(err)
+	}
 	var rescan model.PID
 	waitForWatch(t, func() bool {
 		jobs := scanJobsOf(t, ctx, svc, pid)
@@ -965,12 +966,12 @@ func awaitTimedRescan(t *testing.T, ctx context.Context, svc *Library, pid strin
 		}
 		return rescan != ""
 	}, "the timed rescan to start")
-	return rescan, old
+	return rescan
 }
 
 // A person's delete while the timed rescan runs goes ahead: the rescan
-// steps aside, is neither logged as a failure nor counted as done, and a
-// later tick asks for it again.
+// steps aside, is not logged as a failure, and scans once the delete is
+// done.
 func TestADeleteWhileTheTimedRescanRunsGoesAhead(t *testing.T) {
 	t.Parallel()
 	lib := t.TempDir()
@@ -978,18 +979,16 @@ func TestADeleteWhileTheTimedRescanRunsGoesAhead(t *testing.T) {
 	dropTrack(t, doomedDir, "Deleted Mid Rescan")
 	writeBulk(t, filepath.Join(lib, "Bulk"))
 	var logged lockedBuffer
-	ctx, svc := openWatchedWith(t, []Root{{Name: "lib", Path: lib, Managed: true}}, &logged,
-		func(c *Config) { c.WatchRescan = time.Hour })
-	r := svc.Roots
+	ctx, svc, rec := openWatchedWith(t, []Root{{Name: "lib", Path: lib, Managed: true}}, &logged,
+		func(c *Config) { c.WatchRescan, c.ScanOnStartOff = time.Hour, true })
 	pid := tablePID(t, svc, lib)
 	uc := watchAdmin(t, ctx, svc)
-	r.runWatchScans(ctx, []string{doomedDir}, nil)
-	doomed := itemsTitled(t, ctx, svc, "Deleted Mid Rescan")
-	if len(doomed) != 1 {
-		t.Fatalf("%d items to delete, want one", len(doomed))
+	if _, err := (watchEngine{svc.Roots}).Rescan(ctx, model.PID(pid), doomedDir, false); err != nil {
+		t.Fatal(err)
 	}
-	rec := recordWatch(svc)
-	rescan, old := awaitTimedRescan(t, ctx, svc, pid)
+	waitForTitle(t, ctx, svc, "Deleted Mid Rescan")
+	doomed := itemsTitled(t, ctx, svc, "Deleted Mid Rescan")
+	rescan := awaitTimedRescan(t, ctx, svc, rec, pid)
 	began := time.Now()
 	if _, err := svc.Tools.DeleteItems(ctx, uc, []string{apiPID(PrefixTrack, doomed[0].PID)}, "trash", false); err != nil {
 		t.Fatalf("delete during the timed rescan = %v (kind %q), want it done", err, KindOf(err))
@@ -1001,10 +1000,7 @@ func TestADeleteWhileTheTimedRescanRunsGoesAhead(t *testing.T) {
 	if j, err := svc.lib.Job(ctx, rescan); err != nil || j.State != model.JobCanceled {
 		t.Fatalf("the rescan the delete met = %+v (%v), want it canceled", j, err)
 	}
-	if at, _ := r.watchQueue.coveredAt(pid); at != old {
-		t.Fatal("the canceled rescan was counted as a whole scan")
-	}
-	waitForWatch(t, func() bool { return len(rec.wholeScanned()) > 0 }, "a later tick's rescan")
+	waitForWatch(t, func() bool { return len(rec.wholeScanned()) > 0 }, "the rescan the delete put back")
 	waitForTitle(t, ctx, svc, fmt.Sprintf("Bulk %04d", bulkCount-1))
 	if strings.Contains(logged.String(), "level=WARN") {
 		t.Fatalf("the canceled rescan was warned of:\n%s", logged.String())
@@ -1025,7 +1021,7 @@ func TestADeleteWhileTheTimedRescanRunsGoesAhead(t *testing.T) {
 func TestTheWatcherStartsNoScanWhileAChangeHoldsIt(t *testing.T) {
 	t.Parallel()
 	dataDir := t.TempDir()
-	ctx, svc, _, _ := openServiceAt(t, dataDir, func(c *Config) { c.WatchRescan = time.Hour })
+	ctx, svc, _, _ := openServiceAt(t, dataDir, nil)
 	r := svc.Roots
 	root := filepath.Join(dataDir, "configured")
 	pid := tablePID(t, svc, root)
@@ -1033,107 +1029,26 @@ func TestTheWatcherStartsNoScanWhileAChangeHoldsIt(t *testing.T) {
 	dropTrack(t, album, "Held Back")
 	rec := recordWatch(svc)
 	release := r.holdWatcher()
-	r.runWatchScans(ctx, []string{album}, []string{pid})
+	r.runWatchScans(ctx, []string{album}, map[string]bool{pid: false})
 	if n := rec.scanCount(); n != 0 || len(itemsTitled(t, ctx, svc, "Held Back")) != 0 {
 		t.Fatalf("%d scans ran while a change held the watcher", n)
 	}
-	r.watchQueue.mu.Lock()
-	_, queued := r.watchQueue.dirs[album]
-	r.watchQueue.mu.Unlock()
-	if !queued {
-		t.Fatal("the folder due while held left the queue")
-	}
 	release()
-	r.runWatchScans(ctx, []string{album}, nil)
-	if len(itemsTitled(t, ctx, svc, "Held Back")) != 1 {
-		t.Fatal("the folder was not scanned once the hold was let go")
+	dirs, whole := r.watchQueue.due(time.Now().Add(time.Hour))
+	if !slices.Equal(dirs, []string{album}) || !maps.Equal(whole, map[string]bool{pid: false}) {
+		t.Fatalf("queued %v and %v, want what was due while held", dirs, whole)
+	}
+	r.runWatchScans(ctx, dirs, whole)
+	if len(itemsTitled(t, ctx, svc, "Held Back")) != 1 || !slices.Equal(rec.wholeScanned(), []string{pid}) {
+		t.Fatal("what was due was not scanned once the hold was let go")
 	}
 }
 
-// Libraries due together are scanned whole a tick apart, the one due
-// longest first, so a person's change meets one timed rescan, not a run
-// of them.
-func TestLibrariesDueTogetherAreScannedOnDifferentTicks(t *testing.T) {
-	t.Parallel()
-	dataDir := t.TempDir()
-	second := filepath.Join(dataDir, "second")
-	if err := os.Mkdir(second, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	ctx, svc, _, _ := openServiceAt(t, dataDir, func(c *Config) {
-		c.Roots = append(c.Roots, Root{Name: "second", Path: second})
-		c.WatchRescan = time.Hour
-	})
-	r := svc.Roots
-	one, two := tablePID(t, svc, filepath.Join(dataDir, "configured")), tablePID(t, svc, second)
-	now := time.Now()
-	r.watchQueue.mu.Lock()
-	r.watchQueue.covered[one] = now.Add(-2 * time.Hour).UnixNano()
-	r.watchQueue.covered[two] = now.Add(-3 * time.Hour).UnixNano()
-	r.watchQueue.mu.Unlock()
-	rec := recordWatch(svc)
-	r.runWatchScans(ctx, nil, []string{one, two})
-	if got := rec.wholeScanned(); !slices.Equal(got, []string{two}) {
-		t.Fatalf("the first tick scanned %v whole, want only the one due longest", got)
-	}
-	r.runWatchScans(ctx, nil, []string{one, two})
-	if got := rec.wholeScanned(); !slices.Equal(got, []string{two, one}) {
-		t.Fatalf("after the second tick %v were scanned whole, want the other one then", got)
-	}
-}
-
-// A tool's scan of the files it wrote (a merge, a split, a cue split's
-// pieces) is no whole scan of their library, and neither is the watcher's
-// own folder scan with the backstop off: neither puts a whole rescan back.
-func TestAScopedScanDoesNotPutTheWholeRescanBack(t *testing.T) {
-	t.Parallel()
-	dataDir := t.TempDir()
-	ctx, svc, _, _ := openServiceAt(t, dataDir, func(c *Config) { c.WatchRescan = time.Hour })
-	r := svc.Roots
-	root := filepath.Join(dataDir, "configured")
-	pid := tablePID(t, svc, root)
-	r.watchQueue.mu.Lock()
-	r.watchQueue.covered[pid] = time.Now().Add(-2 * time.Hour).UnixNano()
-	r.watchQueue.mu.Unlock()
-	due := func() []string { return r.wholeScansDue(ctx, []string{pid}, r.libraryRoots(), time.Now()) }
-	if got := due(); !slices.Equal(got, []string{pid}) {
-		t.Fatalf("an interval past its last whole scan, due = %v, want the library", got)
-	}
-	written := filepath.Join(root, "Split")
-	dropTrack(t, written, "Written By A Tool")
-	files, err := filepath.Glob(filepath.Join(written, "*"))
-	if err != nil || len(files) != 1 {
-		t.Fatalf("written = %v (%v)", files, err)
-	}
-	if err := svc.Tools.scan(ctx, waxbin.ScanRequest{LibraryPID: model.PID(pid), SubPath: files[0]}); err != nil {
-		t.Fatal(err)
-	}
-	if len(itemsTitled(t, ctx, svc, "Written By A Tool")) != 1 {
-		t.Fatal("the tool's scan cataloged nothing")
-	}
-	if got := due(); !slices.Equal(got, []string{pid}) {
-		t.Fatalf("after a tool's scan, due = %v, want the library still", got)
-	}
-
-	r.watchRescan = 0
-	r.watchQueue.mu.Lock()
-	delete(r.watchQueue.covered, pid)
-	r.watchQueue.mu.Unlock()
-	album := filepath.Join(root, "Album")
-	dropTrack(t, album, "Scanned As A Folder")
-	r.runWatchScans(ctx, []string{album}, nil)
-	if len(itemsTitled(t, ctx, svc, "Scanned As A Folder")) != 1 {
-		t.Fatal("the folder scan cataloged nothing")
-	}
-	if got := due(); !slices.Equal(got, []string{pid}) {
-		t.Fatalf("with the backstop off, after a folder scan, due = %v, want the library no whole scan covered", got)
-	}
-}
-
-// A book tool's check of a book loose at an in-place library's root, with
-// nothing trashed there yet, probes inside the root's trash folder: it
+// A book tool's check of a book loose at an in-place library's root
+// probes the root's own folder under the name the watcher ignores: it
 // hands the watcher no scan of the root folder, which is a whole scan of
-// the library. A root that will not take a file still refuses the tool.
+// the library, and makes no trash folder. A root that will not take a
+// file still refuses the tool.
 func TestABookToolsProbeOfALibraryRootSchedulesNothing(t *testing.T) {
 	t.Parallel()
 	skipWithoutUnwritablePaths(t)
@@ -1141,11 +1056,9 @@ func TestABookToolsProbeOfALibraryRootSchedulesNothing(t *testing.T) {
 	if _, err := fixtures.GenerateChapteredBook(lib); err != nil {
 		t.Fatal(err)
 	}
-	ctx, svc := openWatched(t, []Root{{Name: "books", Path: lib}}, nil)
+	ctx, svc, rec := openWatched(t, []Root{{Name: "books", Path: lib}}, nil)
 	uc := watchAdmin(t, ctx, svc)
-	if _, err := svc.lib.Scan(ctx, waxbin.ScanRequest{}); err != nil {
-		t.Fatal(err)
-	}
+	rec.awaitCaughtUp(t, tablePID(t, svc, lib))
 	book, _ := theToolBook(t, svc)
 	svc.Tools.SetFlowJobs(newFakeBookEngine(t))
 	// The run stops after its check before the trash, which would take the
@@ -1157,9 +1070,9 @@ func TestABookToolsProbeOfALibraryRootSchedulesNothing(t *testing.T) {
 		}
 		return nil
 	}
-	rec := recordWatch(svc)
 	awaitWatched(t, rec, lib)
-	if _, err := os.Stat(filepath.Join(lib, model.TrashDirName)); !errors.Is(err, fs.ErrNotExist) {
+	trash := filepath.Join(lib, model.TrashDirName)
+	if _, err := os.Stat(trash); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("the library holds a trash folder before any tool ran (%v)", err)
 	}
 
@@ -1187,19 +1100,22 @@ func TestABookToolsProbeOfALibraryRootSchedulesNothing(t *testing.T) {
 	if handed := rootHandedOver(rec, lib); len(handed) != 0 {
 		t.Fatalf("the tool's probes scheduled the root folder %d times", len(handed))
 	}
+	if _, err := os.Stat(trash); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the tool's probes made a trash folder (%v)", err)
+	}
 }
 
-// With the startup scan off, a library whose drive was unplugged across a
-// restart lists unreachable from the start, and once its folder is back
-// with a track it is scanned whole and listed reachable within a tick,
-// with the backstop off.
+// With no startup scan (a console-managed install), a library whose drive
+// was unplugged across a restart lists unreachable once its catch-up
+// finds it missing, and once its folder is back with a track it is
+// scanned whole and listed reachable within a tick.
 func TestALibraryMissingAtTheStartListsUnreachable(t *testing.T) {
 	t.Parallel()
 	later := filepath.Join(t.TempDir(), "later")
-	ctx, svc := openWatched(t, []Root{{Name: "lib", Path: t.TempDir()}, {Name: "later", Path: later}}, nil)
+	ctx, svc, rec := openWatched(t, []Root{{Name: "lib", Path: t.TempDir()}, {Name: "later", Path: later}}, nil)
 	pid := tablePID(t, svc, later)
-	rec := recordWatch(svc)
 	waitForWatch(t, func() bool { return libraryAt(t, ctx, svc, later).Unreachable }, "the missing library listed unreachable")
+	missing := len(rec.scans(pid, ""))
 	staged := filepath.Join(filepath.Dir(later), "staged")
 	dropTrack(t, staged, "Back After A Restart")
 	if err := os.Rename(staged, later); err != nil {
@@ -1207,7 +1123,7 @@ func TestALibraryMissingAtTheStartListsUnreachable(t *testing.T) {
 	}
 	waitForWatch(t, func() bool { return !libraryAt(t, ctx, svc, later).Unreachable }, "later listed reachable")
 	waitForTitle(t, ctx, svc, "Back After A Restart")
-	waitForWatch(t, func() bool { return len(rec.scans(pid, "")) > 0 }, "the returning library's whole scan")
+	waitForWatch(t, func() bool { return len(rec.scans(pid, "")) > missing }, "the returning library's whole scan")
 }
 
 // A library's type changed while its timed rescan runs starts its own
@@ -1217,10 +1133,11 @@ func TestAMediaChangeWhileTheTimedRescanRunsStartsItsScan(t *testing.T) {
 	t.Parallel()
 	lib := t.TempDir()
 	writeBulk(t, lib)
-	ctx, svc := openWatchedWith(t, []Root{{Name: "lib", Path: lib}}, nil, func(c *Config) { c.WatchRescan = time.Hour })
+	ctx, svc, rec := openWatchedWith(t, []Root{{Name: "lib", Path: lib}}, nil,
+		func(c *Config) { c.WatchRescan, c.ScanOnStartOff = time.Hour, true })
 	pid := tablePID(t, svc, lib)
 	uc := watchAdmin(t, ctx, svc)
-	rescan, _ := awaitTimedRescan(t, ctx, svc, pid)
+	rescan := awaitTimedRescan(t, ctx, svc, rec, pid)
 	info, err := svc.Roots.SetLibraryMedia(ctx, uc, apiPID(PrefixLibrary, model.PID(pid)), "music")
 	if err != nil || !info.ScanStarted {
 		t.Fatalf("media change during the timed rescan = scan started %v (%v), want its scan started", info.ScanStarted, err)
@@ -1231,8 +1148,9 @@ func TestAMediaChangeWhileTheTimedRescanRunsStartsItsScan(t *testing.T) {
 }
 
 // A hold taken while the queue scans the first of a batch's folders puts
-// back that folder, the library's others and every later library's: none
-// is lost or counted, and all are scanned once the hold is let go.
+// back that folder, the library's others, and every later library's
+// folders and whole ask: none is lost, and all are scanned once the hold
+// is let go.
 func TestAHoldMidBatchPutsBackWhatItHasNotScanned(t *testing.T) {
 	t.Parallel()
 	dataDir := t.TempDir()
@@ -1242,7 +1160,6 @@ func TestAHoldMidBatchPutsBackWhatItHasNotScanned(t *testing.T) {
 	}
 	ctx, svc, _, _ := openServiceAt(t, dataDir, func(c *Config) {
 		c.Roots = append(c.Roots, Root{Name: "second", Path: second})
-		c.WatchRescan = time.Hour
 	})
 	r := svc.Roots
 	first := filepath.Join(dataDir, "configured")
@@ -1261,7 +1178,7 @@ func TestAHoldMidBatchPutsBackWhatItHasNotScanned(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		r.runWatchScans(ctx, batch, nil)
+		r.runWatchScans(ctx, batch, map[string]bool{two: false})
 	}()
 	waitForWatch(t, func() bool {
 		jobs := scanJobsOf(t, ctx, svc, one)
@@ -1272,20 +1189,65 @@ func TestAHoldMidBatchPutsBackWhatItHasNotScanned(t *testing.T) {
 	if n := rec.scanCount(); n != 0 {
 		t.Fatalf("%d scans finished after the hold, want none", n)
 	}
-	queued, _ := r.watchQueue.due(time.Now().Add(time.Hour))
-	if !slices.Equal(queued, slices.Sorted(slices.Values(batch))) {
-		t.Fatalf("put back %v, want %v", queued, batch)
-	}
-	for _, pid := range []string{one, two} {
-		if _, ok := r.watchQueue.coveredAt(pid); ok {
-			t.Fatalf("library %s was counted as covered", pid)
-		}
+	queued, whole := r.watchQueue.due(time.Now().Add(time.Hour))
+	if !slices.Equal(queued, slices.Sorted(slices.Values(batch))) || !maps.Equal(whole, map[string]bool{two: false}) {
+		t.Fatalf("put back %v and %v, want %v and the later library's whole ask", queued, whole, batch)
 	}
 	release()
-	r.runWatchScans(ctx, queued, nil)
+	r.runWatchScans(ctx, queued, whole)
 	for _, title := range []string{fmt.Sprintf("Bulk %04d", bulkCount-1), "Other Folder", "Later Library"} {
 		if len(itemsTitled(t, ctx, svc, title)) != 1 {
 			t.Fatalf("%s was not scanned once the hold was let go", title)
 		}
+	}
+}
+
+// A hand-off that cuts a batch short (a live restore landing while a
+// returning drive's catch-up scans) puts back the whole asks it cut, and
+// they scan once the hand-off ends.
+func TestAWholeAskAHandOffCutsShortScansOnceItEnds(t *testing.T) {
+	t.Parallel()
+	dataDir := t.TempDir()
+	second := filepath.Join(dataDir, "second")
+	if err := os.Mkdir(second, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, svc, _, _ := openServiceAt(t, dataDir, func(c *Config) {
+		c.Roots = append(c.Roots, Root{Name: "second", Path: second})
+	})
+	r := svc.Roots
+	one, two := tablePID(t, svc, filepath.Join(dataDir, "configured")), tablePID(t, svc, second)
+	// The batch scans the library whose pid sorts first first.
+	if two < one {
+		one, two = two, one
+		second = filepath.Join(dataDir, "configured")
+	}
+	dropTrack(t, second, "Behind The Hand-Off")
+	awaitCatalogIdle(t, ctx, svc)
+	var once sync.Once
+	handOff := func(string, string) {
+		once.Do(func() {
+			if err := svc.lib.BeginMaintenance(ctx); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	r.watchScanHook.Store(&handOff)
+	r.runWatchScans(ctx, nil, map[string]bool{one: false, two: false})
+	if err := svc.lib.EndMaintenance(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, whole := r.watchQueue.due(time.Now().Add(time.Hour))
+	if !maps.Equal(whole, map[string]bool{two: false}) {
+		t.Fatalf("put back %v, want the whole ask the hand-off cut", whole)
+	}
+	if len(itemsTitled(t, ctx, svc, "Behind The Hand-Off")) != 0 {
+		t.Fatal("the library the hand-off cut was scanned during it")
+	}
+	waitForWatch(t, func() bool { return !svc.Maintenance() }, "the hand-off to end")
+	awaitCatalogIdle(t, ctx, svc)
+	r.runWatchScans(ctx, nil, whole)
+	if len(itemsTitled(t, ctx, svc, "Behind The Hand-Off")) != 1 {
+		t.Fatal("the library the hand-off cut was not scanned once it ended")
 	}
 }

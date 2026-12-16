@@ -107,12 +107,38 @@ func TestAReadOnlyServerWritesNoProbeAtItsStart(t *testing.T) {
 	}
 }
 
-// lockProbedRoot takes writes away from a probed root and the trash
-// folder the probe writes in, as an ownership change over the tree does.
+// lockProbedRoot takes writes away from a probed root and its trash
+// folder when it has one, as an ownership change over the tree does.
 func lockProbedRoot(t *testing.T, root string) {
 	t.Helper()
-	chmodFor(t, filepath.Join(root, model.TrashDirName), 0o555)
+	if trash := filepath.Join(root, model.TrashDirName); dirExists(trash) {
+		chmodFor(t, trash, 0o555)
+	}
 	chmodFor(t, root, 0o555)
+}
+
+// dirExists reports whether path is a folder.
+func dirExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+// A managed root whose own folder takes no file lists as not writable,
+// though a trash folder made in it while it took writes still does: the
+// probe writes in the folder the library's files go to.
+func TestARootWhoseOwnFolderRefusesWritesListsUnwritable(t *testing.T) {
+	t.Parallel()
+	skipWithoutUnwritableDirs(t)
+	ctx, svc, _, open, _ := managedOpenRoot(t, t.TempDir(), nil)
+	if err := os.Mkdir(filepath.Join(open, model.TrashDirName), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	chmodFor(t, open, 0o555)
+	svc.Roots.probeRoots()
+	waitFor(t, func() bool {
+		w := listedWritable(t, ctx, svc, open)
+		return w != nil && !*w
+	}, "the root to list not writable")
 }
 
 // listedWritable is what the listing says of the library at root.

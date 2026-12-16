@@ -22,120 +22,95 @@ note.
   one plan per address in plan order, each carrying that address as its
   `Acquisition`; a failure in a later one leaves the earlier ones
   landed, for the retry to resume.
-- **A part landing at a book's end unfinishes its listeners silently.**
-  `unfinishForArrivalTx` (store/sqlite/fold.go) clears `finished` with
-  no `play_state` row, unlike every place the catalog moves itself
-  (`playStateMovedTx`), and a part at the end shifts no place that would
-  log one. Real use: a multi-part audiobook whose last part downloads
-  after the listener reached the end of the others, which marked it
-  finished; their other devices keep showing it finished. Wanted: the
-  same `play_state` row when the clear changes one. Shipped workaround:
-  none; the holder's next write of the book refreshes their devices.
-- **A repair's book lengths move with no change row.** `RefreshRollups`
-  rewrites each drifted `book.total_duration_ms`
-  (`refreshAllBookDurations`) without logging a change, though a book's
-  item view reads its length from that column; the release years, album
-  years and covers the same call rewrites each log their own update.
-  Real use: an audiobook that lost its last part before its total was
-  cleared keeps its old length, and so wrong progress and time left, on
-  every mirrored device after an admin runs the repair the health check
-  offers. Wanted: an item update row for each book whose total it
-  rewrote. Shipped workaround: a repair that rewrote any book's length
-  sends every client back to a snapshot, a whole re-mirror of the
-  catalog for each device.
-- **The watcher refuses to start with no root.** `watch.Run` fails
-  `CodeInvalid` on an empty root set, though its tick idles on one once
-  running. Real use: a first-run server has no library until the admin
-  creates one in the console. Wanted: `Run` idling on an empty set until
-  `Engine.Roots` answers one. Shipped workaround: WaxDeck's worker waits
-  for the first root (the create's nudge) and only then builds the
-  watcher.
-- **No ignore hook for a host's own files in a root.** The live layer
-  filters only the library trash, so a file the host writes and removes
-  in a root's own folder settles as that folder, a whole-library scan.
-  Real use: WaxDeck probes every managed root for writes each half hour,
-  and a book tool probes the folders it writes in, a library's root among
-  them. Wanted: an `Options` predicate the read loop asks before an event
-  enters the debouncer. Shipped workaround: both probes write inside
-  `<root>/.waxbin-trash`, made when absent; a root whose own folder alone
-  stops taking writes (its trash still writable) lists as writable, and a
-  book tool that makes a new folder there fails at that step, not before
-  it is queued.
-- **Live events end for good when nothing arms at the start.** When no
-  folder can be armed (`lw.total() == 0` with a root in reach, as with a
-  spent inotify budget) `runLive` marks the watcher degraded and returns,
-  and the process never tries again; a partial arm stays partial. Real
-  use: a desktop or NAS whose inotify budget an indexer or IDE has spent
-  when the server boots, and frees later. Wanted: the live layer trying
-  again on a slow schedule, as it already does after running out of
-  descriptors. Shipped workaround: WaxDeck checks `Degraded()` ten
-  minutes after the start and restarts a watcher that reads degraded
-  then, checking again ten minutes after the first restart, an hour
-  after the second and six hours after the third; still degraded at
-  that last check, it restarts no more until the server restarts (a
-  library past the watch budget reads degraded at every start) and logs
-  once that live events stay as they are. A start
-  healthy at its check is never restarted; the backstop rescan covers
-  the gap.
-- **The tick's rescan cannot be paced apart from its root refresh.** One
-  `Interval` drives both the re-read and re-arm of the roots and the
-  whole rescan of every library, so a re-arm within a minute costs a
-  whole rescan a minute. Real use: a library on a network share, where a
-  whole rescan stats every file, wants a returning drive armed within a
-  minute and a rescan every half hour. Wanted: a rescan interval of its
-  own, apart from the root refresh. Shipped workaround: the WaxDeck
-  engine answers each tick at once and scans a library whole only when
-  `WAXDECK_LIBRARY_RESCAN_MINUTES` have passed since a whole scan of it
-  last ended, which it tracks itself, joined with the catalog's scan
-  jobs, and one library a tick.
-- **One live worker serves every root.** The event worker arms new
-  folders, follows the root set and stats for every root in turn, so a
-  hard mount that hangs under one root holds back arming and events for
-  all of them. Real use: a server with a local library and a library on
-  an NFS or SMB share whose server goes away. Wanted: arming and checks
-  per root, so a root delays only itself. Shipped workaround: WaxDeck's
-  scans run off the watcher's loop on its own worker; none for the live
-  worker's own looks.
-- **The watcher's goroutines run outside the host's recover boundary.**
-  `Run` starts the live layer, its event worker, the debouncer's timers
-  and the Windows and kqueue sources' readers with bare `go`, so a panic
-  in one ends the host process. Real use: a server run from the macOS or
-  Windows release binary, whose watcher reads through those sources,
-  loses playback and every other subsystem to a panic there, where
-  WaxDeck's supervisor degrades only the failing worker. Wanted: a spawn
-  hook in `Options` (a
-  `func(name string, fn func())`) the watcher starts its goroutines
-  through. Shipped workaround: none.
-- **A folder armed after the start gets no rescan after its arm.** A
-  root back from an outage, a root added at runtime and every folder a
-  restarted watcher arms are armed silently at a tick; nothing scans
-  them after the watch exists, so what lands between a scan's walk and
-  the arm waits for the next whole rescan, and the engine cannot tell a
-  root came back. Real use: a USB drive or NAS share that drops and
-  returns, a library an admin creates and starts copying into at once.
-  Wanted: the live layer scheduling a folder it arms after its start, as
-  it does a created one. Shipped workaround: the WaxDeck engine looks, at
-  each tick, at every library its last scan found missing and scans it
-  whole once the look finds the folder (which can run before the arm);
-  a runtime-added library is scanned whole at its first tick unless its
-  create's scan covered it; the backstop rescan covers the rest.
-- **A root added between ticks waits for the next tick.** The watcher
-  re-reads `Engine.Roots` only at its tick, and nothing lets the host ask
-  for a re-read sooner, so a new library is watched up to a tick after
-  its create. Real use: an admin creates a library in the console and
-  copies an album in right away; files landing after the create's scan
-  and before the arm wait for the backstop rescan. Wanted: a
-  `Watcher.Refresh()` that re-reads the roots and follows them now.
-  Shipped workaround: a one-minute tick, and the backstop rescan.
-- **An overflow leaves folders born in its gap unwatched.** On an
-  overflow the live layer schedules every root, but arms nothing: a
-  folder created while events were lost is never armed, so later changes
-  inside it raise no event until a restart. Real use: a bulk copy or
-  rsync of a collection into a library overruns the inotify queue, then
-  the owner adds tracks to one of the new album folders. Wanted: an
-  overflow re-walking the roots and arming the folders it does not
-  hold, as the tick does for a dropped watch. Shipped workaround: the
-  backstop rescan finds what lands there.
+- **A system recycle bin under a library root is cataloged.** Scans and
+  inbox plans pass over only WaxBin's own trash and its litter list
+  (`fsx.IsJunk`), so a Synology `#recycle`, a QNAP `@Recycle`, a Windows
+  `$RECYCLE.BIN`, a macOS `.Trashes` or a Linux desktop's `.Trash-<uid>`
+  at a library root is walked like any folder. Audio a person deleted
+  through the share or the desktop is cataloged again, and since a scan
+  pairs a moved file with its item by the audio's essence hash, the
+  deletion reads as a move into the bin and the item stays, playing from
+  the bin. Real use: a library on a NAS share with its recycle bin on,
+  or a USB drive used from Windows, macOS or a Linux desktop. Wanted:
+  those folders passed over as the litter list is. Shipped workaround:
+  none, the bin can be turned off on the share or emptied.
+- **The scheduled rescan counts from the watcher's start, whatever
+  scanned a root since.** `watch.Options.Interval` is a ticker begun when
+  `Run` starts, and each tick asks `Engine.Rescan(ctx, pid, "", false)`
+  for every root, so a root scanned a minute ago by the nightly scan or a
+  person's rescan is asked again at the next tick, and one whose scan
+  outlasts the interval is asked again whether or not it has ended. Real
+  use: a library on a network share, where a whole rescan stats every
+  file, rescanned minutes after the nightly scan or a manual rescan.
+  Wanted: a root's scheduled rescan due an interval after the end of its
+  last whole scan, whoever ran it. Shipped workaround: none, WaxDeck
+  scans every whole ask the watcher makes.
+- **The scheduled rescan cannot be turned off.** A non-positive
+  `Options.Interval` becomes 30 seconds, where `FullRescanInterval`
+  reads zero as none. Real use: an operator who set
+  `WAXDECK_LIBRARY_RESCAN_MINUTES=0` so the scan schedule stands alone.
+  Wanted: a non-positive `Interval` (or a switch) meaning no scheduled
+  rescan, as `FullRescanInterval` reads it. Shipped workaround: WaxDeck
+  passes an interval of a hundred years.
+- **An engine cannot tell why a whole rescan is asked, or whether a root
+  is in reach.** The scheduled rescan, a root's catch-up after its arm,
+  a root back from an outage and the rescan after lost events all reach
+  `Engine.Rescan` as `(pid, "", false)`, and only `Notify` names the
+  trigger, after the calls. A root's unit knows when the root is out of
+  reach, at its arm or at a later tick (it logs so), and tells the host
+  nothing, so a host learns a root's reach only from a scan of it. Real
+  use: WaxDeck's startup scan has just scanned every library when each
+  root's first catch-up arrives, a second pass over a network share at
+  every boot, and with `WAXDECK_SCAN_ON_START=false` the catch-up would
+  scan at boot all the same. A USB drive unplugged while the server runs
+  is logged out of reach within half a minute but stays listed reachable
+  until the next whole scan of it, up to the rescan interval later.
+  Wanted: the trigger passed to `Rescan`, or an option to skip the
+  catch-up of the roots a watcher starts with, and a root's reach told
+  to the host whenever the watcher finds it out of reach or back.
+  Shipped workaround: the first whole ask of each library the process
+  starts with is dropped when the start's own scan reached that
+  library's folder or the start scan is off (a start scan that failed,
+  was canceled or found the folder out of reach covers nothing), and for
+  each library whose first scan a start with the start scan off passes
+  over, WaxDeck looks once at its folder, bounded to about five seconds,
+  and lists the library reachable or unreachable by what the look finds.
+  Every other whole ask scans.
+- **A root the live layer knows is out of reach is still asked every
+  interval.** `Options.Interval` asks `Engine.Rescan(ctx, pid, "",
+  false)` for every root, so a root whose unit holds it out of reach (an
+  unmounted drive) gets a whole scan each interval that only finds it
+  missing again, though its return already owes a catch-up. Each is a
+  scan job that ends with "library root is not reachable", takes the
+  catalog's file lease and stays in the catalog as a row. While the
+  drive is away an administrator sees one WaxBin watch warning when the
+  live layer finds the folder gone, one WaxBin scan warning and one
+  WaxDeck warning at the first scan after, then nothing. The libraries
+  screen lists the library unreachable from that first scan until the
+  first scan after the drive is back. No notification is raised and no
+  job shows in the console, since its job list leaves out ended jobs
+  that name one library. Real use: an unplugged USB drive or a NAS that
+  is down for a day under a library while the timed rescan is on, which
+  costs a stat, a lease and a job row each interval for each such root
+  (48 rows a day at the default). Wanted: no scheduled rescan of a root
+  whose unit holds it out of reach, since its return already owes the
+  catch-up. Shipped workaround: none, WaxDeck adds no skip of its own
+  and scans every ask.
+- **A scan whose survival gate trips tells the host nothing.** When a
+  scan of a root that is there reads no file, or fewer than half of the
+  files it knew, it keeps every row and logs "skipping deletion
+  reconciliation (survival gate)" once, and `scan.Result` carries no
+  sign of it, so a root that stands empty reads as a reachable, empty
+  library. Real use: a NAS share mounted at a folder under `/mnt` with
+  fstab `nofail`, whose volume did not mount, so the folder stands empty.
+  Every whole scan of it, each interval and the catch-up after a
+  re-arm, logs that warning and nothing else, while the libraries
+  screen lists the library reachable and its items fail to play. Wanted:
+  the gate's trip reported in the scan result, or such a root reported
+  out of reach as a missing root is, so a host can list it. Shipped
+  workaround: none, the gate keeps the rows and the library lists
+  reachable until the volume is mounted, since WaxDeck cannot list it
+  without re-implementing the gate.
 - **A book part re-encoded in its own codec does not pair with its
   part.** The import pairs a staged part with the part at its place as
   that part's other encoding only through `model.OtherEncoding`, which

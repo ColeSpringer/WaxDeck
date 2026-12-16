@@ -807,19 +807,20 @@ func TestARuntimeLibraryKeepsItsNameAndPolicyAcrossARestart(t *testing.T) {
 	if !ok || r.Name != "books" || !r.Managed {
 		t.Fatalf("root after a restart = %+v (found %v), want books, managed", r, ok)
 	}
-	// The restart's own libraries are covered by its start: its ticks scan
-	// none of them whole on top of it.
-	rec := dropAndWaitForTheWatcher(t, ctx, svc, books, "Dropped After The Restart")
-	rec.awaitTicks(t, r.PID, 3)
-	if whole := rec.scans(r.PID, ""); len(whole) != 0 {
-		t.Errorf("the restart scanned a library it already watched whole %d times", len(whole))
-	}
+	// With no startup scan, the restart's watcher catches the library up
+	// once its watch is armed, and watches it.
+	waitForWatch(t, func() bool {
+		return slices.ContainsFunc(scanJobsOf(t, ctx, svc, r.PID), func(j *model.Job) bool {
+			return j.State == model.JobDone && j.FinishedAt > svc.Jobs.openedAtNS
+		})
+	}, "the restart's catch-up of the library")
+	dropAndWaitForTheWatcher(t, ctx, svc, books, "Dropped After The Restart")
 }
 
 // dropAndWaitForTheWatcher drops a track into a new folder in dir once the
 // watcher reports its events and no catalog job runs, so only the watcher
 // can catalog it, and waits until it does.
-func dropAndWaitForTheWatcher(t *testing.T, ctx context.Context, svc *Library, dir, title string) *watchRecord {
+func dropAndWaitForTheWatcher(t *testing.T, ctx context.Context, svc *Library, dir, title string) {
 	t.Helper()
 	rec := recordWatch(svc)
 	awaitWatched(t, rec, dir)
@@ -833,7 +834,6 @@ func dropAndWaitForTheWatcher(t *testing.T, ctx context.Context, svc *Library, d
 	}
 	dropTrack(t, album, title)
 	waitForTitle(t, ctx, svc, title)
-	return rec
 }
 
 // A configured root's media set at runtime is the catalog's, which the

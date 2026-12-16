@@ -1,18 +1,19 @@
 package service
 
 import (
-	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
-
-	"github.com/colespringer/waxbin/model"
+	"strings"
 )
+
+// writeProbePrefix names the file a write probe makes: the library
+// watcher ignores it, and a scan passes over it (no audio extension).
+const writeProbePrefix = ".waxdeck-write-probe-"
 
 // probeWritable reports whether the server can create a file in dir, by
 // creating one and removing it again.
 func probeWritable(dir string) error {
-	f, err := os.CreateTemp(dir, ".waxdeck-write-probe-*")
+	f, err := os.CreateTemp(dir, writeProbePrefix+"*")
 	if err != nil {
 		return err
 	}
@@ -24,13 +25,8 @@ func probeWritable(dir string) error {
 	return os.Remove(name)
 }
 
-// probeRootWritable is probeWritable for a library root, inside its trash
-// folder, made when absent: the library watcher ignores the trash, so the
-// probe wakes no scan. A root that is not there stays so.
-func probeRootWritable(root string) error {
-	trash := filepath.Join(root, model.TrashDirName)
-	if err := os.Mkdir(trash, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
-		return err
-	}
-	return probeWritable(trash)
+// isWriteProbe reports whether path is a write probe's file. It touches
+// no disk, as the watcher's Ignore must not.
+func isWriteProbe(path string) bool {
+	return strings.HasPrefix(filepath.Base(path), writeProbePrefix)
 }

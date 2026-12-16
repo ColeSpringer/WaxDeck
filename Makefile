@@ -241,7 +241,7 @@ test-app-chrome: app-deps
 # CI is deliberately not this number: it runs the same suite under
 # `-race` on a shared runner, where `internal/service` and
 # `internal/api` run for minutes rather than seconds, and
-# `.github/workflows/ci.yaml` sets 20m for that with its own note.
+# `.github/workflows/ci.yaml` sets 30m for that with its own note.
 test-server:
 	cd server && go test -timeout 240s ./...
 

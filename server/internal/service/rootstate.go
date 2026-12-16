@@ -400,7 +400,7 @@ func (l *Roots) probeRootsOnce(ctx context.Context, all bool, some map[string]bo
 		if !l.probesRoot(r.Managed, r.ReadOnly) || !all && !some[r.Path] {
 			continue
 		}
-		err := probeRootWritable(r.Path)
+		err := probeWritable(r.Path)
 		if errors.Is(err, fs.ErrNotExist) {
 			err = nil
 		}

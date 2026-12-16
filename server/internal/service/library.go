@@ -68,17 +68,22 @@ type Config struct {
 	Roots []Root
 	// ScanOnStart launches a scan as soon as the service is up.
 	ScanOnStart bool
+	// ScanOnStartOff is whether the operator turned the startup scan off,
+	// which ScanOnStart alone cannot say (it is also off with no
+	// configured root): the watcher then drops the first whole scan WaxBin
+	// asks of each library the process starts with. Its zero value means
+	// not turned off.
+	ScanOnStartOff bool
 	// WatchLibraries arms a live filesystem watcher on the roots, so
 	// files placed there by hand are cataloged without waiting for a
 	// manual rescan or the scan schedule.
 	WatchLibraries bool
-	// WatchTick is how often the watcher re-reads the root table, arms a
-	// root folder that is there again and asks whether a library's whole
-	// rescan is due; zero is a minute.
+	// WatchTick is how often the watcher reads the root table again and
+	// looks at each root (a folder back, a mount, a lost watch). Zero is
+	// WaxBin's default.
 	WatchTick time.Duration
-	// WatchRescan is the watcher's backstop: a library is rescanned whole
-	// once this long has passed since a whole scan of its folder last
-	// ended. Zero turns it off, but for a library no scan has covered.
+	// WatchRescan is the watcher's timed rescan: every library is rescanned
+	// whole this often while the watcher runs. Zero turns it off.
 	WatchRescan time.Duration
 	// WatchSettle is how long a directory must stay event-quiet before
 	// its scoped rescan fires; zero means the ten-second default. Tests
@@ -599,19 +604,23 @@ func Open(ctx context.Context, cfg Config, store *wdb.DB, group *supervise.Group
 
 	if cfg.ScanOnStart {
 		group.GoOnce(ctx, "startup-scan", func(ctx context.Context) error {
+			// The watcher waits on how the launch settled, however it ends.
+			var job model.PID
+			defer func() { l.Roots.startupScanLaunched(job) }()
 			pid, err := l.Jobs.startScan(ctx, wdb.JobOrigin{}, false, waxbin.ScanRequest{})
 			if err != nil {
 				return err
 			}
+			job = pid
 			log.Info("startup scan launched", "job", string(pid))
 			return nil
 		})
 	}
 
 	// Files placed into the roots by hand reach the catalog through the
-	// watcher; the discovery sweeper then opens their review entries.
-	// Spawned even with no roots yet: a console-managed install adds
-	// its first library at runtime, and the watcher holds for the nudge.
+	// watcher, and the discovery sweeper then opens their review entries.
+	// Spawned even with no roots yet: a console-managed install adds its
+	// first library at runtime, and the watcher idles until then.
 	if cfg.WatchLibraries {
 		group.Go(ctx, "library-watch", l.Roots.watchLibraries)
 		group.Go(ctx, "library-watch-scan", l.Roots.watchScanWorker)

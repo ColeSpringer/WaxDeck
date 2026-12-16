@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/colespringer/waxbin/model"
+	"github.com/colespringer/waxbin/watch"
 )
 
 // Roots is the library roots: creating, removing and probing them,
@@ -59,30 +60,29 @@ type Roots struct {
 	// (SetEngineState), nil before anything was said.
 	streaming atomic.Pointer[EngineState]
 	// startupScan is whether this start scans every library, which takes
-	// back what a removal the last stop cut short let go of.
-	startupScan bool
+	// back what a removal the last stop cut short let go of. startScanOff
+	// is whether the operator turned that scan off, and startLaunch how its
+	// launch settled: the watcher reads both for each start library's
+	// first whole ask (startScanCovered).
+	startupScan  bool
+	startScanOff bool
+	startLaunch  startLaunch
 	// watchQueue holds what the library watcher asked to scan, for its
-	// scan worker; watchNudge starts a watcher waiting for a first root.
+	// scan worker. watcher is the running watcher, nil between runs.
 	watchQueue *watchPending
-	watchNudge chan struct{}
+	watcher    atomic.Pointer[watch.Watcher]
 	// watchYield is the hold a person's file change takes on the
 	// watcher's scans (holdWatcher).
 	watchYield watchYield
 	// watchTick and watchRescan are Config.WatchTick and WatchRescan.
 	watchTick   time.Duration
 	watchRescan time.Duration
-	// watchDegraded counts the watcher's checks that read degraded in this
-	// process, which pace its next check.
-	watchDegraded atomic.Int32
-	// watchDegradedChecks stands in for watchDegradedChecks, watchMaxDirs
-	// caps the folders the live layer arms, watchRescanHook runs as the
-	// watcher hands over a settled folder or a tick ("" for the folder),
-	// and watchScanHook as the scan worker has scanned a folder ("" for a
-	// whole library). Tests only: nothing in the server sets them.
-	watchDegradedChecks atomic.Pointer[[]time.Duration]
-	watchMaxDirs        atomic.Int64
-	watchRescanHook     atomic.Pointer[func(pid model.PID, dir string)]
-	watchScanHook       atomic.Pointer[func(pid, dir string)]
+	// watchRescanHook runs as the watcher hands over a settled folder or a
+	// whole ask ("" for the folder), and watchScanHook as the scan worker
+	// has scanned a folder ("" for a whole library). Tests only: nothing
+	// in the server sets them.
+	watchRescanHook atomic.Pointer[func(pid model.PID, dir string)]
+	watchScanHook   atomic.Pointer[func(pid, dir string)]
 }
 
 func newRoots(c *core, cfg Config) *Roots {
@@ -90,11 +90,11 @@ func newRoots(c *core, cfg Config) *Roots {
 		core:            c,
 		configRoots:     cfg.Roots,
 		startupScan:     cfg.ScanOnStart,
+		startScanOff:    cfg.ScanOnStartOff,
 		podcastRootName: cfg.PodcastRootName,
 		rootProbeEvery:  cfg.RootProbeEvery,
 		watchQueue:      newWatchPending(cfg.WatchSettle),
 		watchTick:       cfg.WatchTick,
 		watchRescan:     cfg.WatchRescan,
-		watchNudge:      make(chan struct{}, 1),
 	}
 }

@@ -538,9 +538,6 @@ func (l *Tools) scan(ctx context.Context, req waxbin.ScanRequest) error {
 	defer l.Jobs.inlineCall("scan")()
 	res, err := l.lib.Scan(ctx, req)
 	l.Jobs.keepScanFollowUp(ctx, res)
-	if req.SubPath != "" && res != nil {
-		l.Roots.watchQueue.scopedJob(res.JobPID)
-	}
 	return err
 }
 

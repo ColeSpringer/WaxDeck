@@ -298,6 +298,32 @@ void main() {
     expect(raised.last, contains('Skipped 1 Audible file'));
   });
 
+  testWidgets('AppleDouble forks in a multi-pick are neither uploaded nor '
+      'counted as DRM', (tester) async {
+    final container = await _openPick(
+      tester,
+      _repo(),
+      _FilesPicker(
+        Future.value([
+          _file('._song.mp3'),
+          _file('song.mp3'),
+          _file('.DS_Store'),
+        ]),
+      ),
+      pickAndUpload,
+    );
+    final raised = <String>[];
+    container.listen(shellMessagesProvider, (_, next) {
+      if (next != null) raised.add(next.resolve(_l10n));
+    });
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.uploadMediaConfirm),
+    );
+    await tester.pumpAndSettle();
+    expect(raised, hasLength(1));
+    expect(raised.single, contains('Uploaded 1 file'));
+  });
+
   testWidgets('a pick answered after its host left still names what it '
       'dropped', (tester) async {
     final container = appContainer(repo: _repo());

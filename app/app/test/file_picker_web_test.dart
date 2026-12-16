@@ -63,6 +63,23 @@ void main() {
     expect(pick.skippedUnsupported, 1);
   });
 
+  test('litter files and folders are passed over, uncounted', () {
+    final pick = pickedFromDirectory(<DirectoryEntry>[
+      entry('Share/CD1/a.mp3'),
+      entry('Share/CD1/._a.mp3'),
+      entry('Share/CD1/.DS_Store'),
+      entry('Share/CD1/Thumbs.db'),
+      entry('Share/@eaDir/a.mp3/thumb.mp3'),
+      entry('Share/CD1/@__thumb/b.flac'),
+      entry('Share/.@__thumb/c.flac'),
+      entry('Share/.AppleDouble/d.flac'),
+      entry('Share/CD1/notes.txt'),
+    ], const UploadFormatSets());
+    expect(pick.files.map((f) => f.name).toList(), <String>['a.mp3']);
+    expect(pick.skippedUnsupported, 1, reason: 'the note, not the litter');
+    expect(pick.skippedDrm, 0);
+  });
+
   test('a browser that fills no relative path lands the file at the top', () {
     final pick = pickedFromDirectory(<DirectoryEntry>[
       entry('lonely.mp3'),

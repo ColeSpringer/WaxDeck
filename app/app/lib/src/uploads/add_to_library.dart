@@ -305,11 +305,18 @@ Future<void> pickAndUpload(
     anyLabel: l10n.uploadsFileTypeAny,
     formats: formats,
   );
+  // A Windows file dialog lists AppleDouble forks (`._Track.mp3`) that
+  // a Select All picks up. They are passed over unreported, as the
+  // folder and drop walks do.
+  final usable = [
+    for (final f in picked)
+      if (!isLitterName(f.name)) f,
+  ];
   // The "any file" filter lets a DRM container through; it is dropped
   // and named here, as the folder and drop walks do, rather than asked
   // its media type and refused one by one.
   final files = [
-    for (final f in picked)
+    for (final f in usable)
       if (!formats.refuses(f.name)) f,
   ];
   if (files.isNotEmpty && context.mounted) {
@@ -321,7 +328,7 @@ Future<void> pickAndUpload(
     messenger,
     l10n,
     unsupported: 0,
-    drm: picked.length - files.length,
+    drm: usable.length - files.length,
     nothingKept: files.isEmpty,
   );
 }

@@ -2,18 +2,22 @@ package service
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/colespringer/waxbin"
 	"github.com/colespringer/waxbin/model"
+
+	"github.com/colespringer/waxdeck/fixtures"
 )
 
-// heldPlaces is what uc's server delta since a cursor says of its play
+// heldStates is what uc's server delta since a cursor says of its play
 // state, by api pid: what a second device of the account follows.
-func heldPlaces(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, since string) map[string]int64 {
+func heldStates(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, since string) map[string]PlayState {
 	t.Helper()
-	out := map[string]int64{}
+	out := map[string]PlayState{}
 	for {
 		delta, err := svc.SyncServerDelta(ctx, uc, since, 500)
 		if err != nil {
@@ -21,7 +25,7 @@ func heldPlaces(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, si
 		}
 		for _, e := range delta.Events {
 			if e.Kind == eventPlayState && e.PlayState != nil {
-				out[e.PID] = e.PlayState.PositionMS
+				out[e.PID] = *e.PlayState
 			}
 		}
 		since = delta.NextSince
@@ -29,6 +33,16 @@ func heldPlaces(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, si
 			return out
 		}
 	}
+}
+
+// heldPlaces is heldStates reduced to the place each says.
+func heldPlaces(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, since string) map[string]int64 {
+	t.Helper()
+	out := map[string]int64{}
+	for pid, st := range heldStates(t, ctx, svc, uc, since) {
+		out[pid] = st.PositionMS
+	}
+	return out
 }
 
 // A book merge carries each holder's place onto the book it makes, and
@@ -130,6 +144,174 @@ func TestAPartLandingMidBookTellsEachHolderWhereTheirPlaceMoved(t *testing.T) {
 	waitFor(t, func() bool {
 		return heldPlaces(t, ctx, svc, uc, since)[api] == 8000
 	}, "the holder's delta telling the moved place")
+}
+
+// A book's last part arriving after a listener finished it clears the
+// finish in the catalog, and the listener's other devices are told the
+// book is no longer finished.
+func TestAPartLandingAfterTheFinishTellsTheListenerItIsUnfinished(t *testing.T) {
+	t.Parallel()
+	var root string
+	ctx, svc, uc := openEnrichFixture(t, func(c *Config) { root = c.Roots[0].Path })
+	dir := filepath.Join(root, "Tess Tool", "Tool Book")
+	toolBook(t, dir, 1)
+	toolBook(t, dir, 2)
+	if _, err := svc.lib.Scan(ctx, waxbin.ScanRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	book, parts := theToolBook(t, svc)
+	if parts != 2 {
+		t.Fatalf("parts = %d, want the two as one book", parts)
+	}
+	api := apiPID(PrefixBook, book)
+	done, err := svc.Playback.SetPlayed(ctx, uc, api, true, true, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !done.Finished {
+		t.Fatalf("the listener's state after finishing = %+v, want it finished", done)
+	}
+	since, err := svc.MintServerCursor(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	toolBook(t, dir, 3)
+	if _, err := svc.lib.Scan(ctx, waxbin.ScanRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, parts := theToolBook(t, svc); parts != 3 {
+		t.Fatalf("parts = %d, want the late part in the book", parts)
+	}
+	st, err := svc.lib.Playback().State(ctx, model.PID(uc.CatalogPID), book)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Finished {
+		t.Fatal("the catalog still holds the book finished after a part landed at its end")
+	}
+	waitFor(t, func() bool {
+		got, ok := heldStates(t, ctx, svc, uc, since)[api]
+		return ok && !got.Finished
+	}, "the holder's delta telling the book is no longer finished")
+}
+
+// A whole file given a cue sheet and rescanned moves each listener's place
+// onto the rip track that holds it, the opener (which keeps the whole's
+// pid) and a later track alike, and each listener's other devices are told
+// the place each track holds. A listener who finished the whole is told
+// every rip track finished, the opener included.
+func TestACueSheetAddedLaterTellsEachHolderTheirPlaceOnEveryTrack(t *testing.T) {
+	t.Parallel()
+	var root string
+	ctx, svc, uc := openEnrichFixture(t, func(c *Config) { root = c.Roots[0].Path })
+	ripDir := filepath.Join(root, "Rip Artist", "Rip Album")
+	if _, err := fixtures.Generate(ripDir, fixtures.Spec{
+		Name: "Rip Album", Codec: fixtures.CodecFLAC, Duration: 6 * time.Second, SampleRate: 44100,
+		Tags: map[string]string{"ALBUM": "Rip Album", "ARTIST": "Rip Artist", "ALBUMARTIST": "Rip Artist"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.lib.Scan(ctx, waxbin.ScanRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	wholes := tracksTitled(t, ctx, svc, "Rip Album", false)
+	if len(wholes) != 1 {
+		t.Fatalf("whole tracks titled Rip Album = %v, want one", wholes)
+	}
+	acct, err := svc.Identity.CreateAccount(ctx, AccountCreate{
+		Username: "bea", Password: "correct-horse", Roles: []string{"admin"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bea, err := svc.Grants.UserCtxFor(ctx, acct.User)
+	if err != nil {
+		t.Fatal(err)
+	}
+	acct, err = svc.Identity.CreateAccount(ctx, AccountCreate{
+		Username: "cal", Password: "correct-horse", Roles: []string{"admin"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cal, err := svc.Grants.UserCtxFor(ctx, acct.User)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One listener is in the first half of the file and the other in the
+	// second, so each of the two tracks the sheet cuts holds a place.
+	whole := apiPID(PrefixTrack, wholes[0])
+	for _, l := range []struct {
+		uc *UserCtx
+		at int64
+	}{{uc, 1500}, {bea, 4000}} {
+		if _, err := svc.Playback.Checkpoint(ctx, l.uc, whole, l.at, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A third finished the whole before the sheet came.
+	if _, err := svc.Playback.SetPlayed(ctx, cal, whole, true, true, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	since, err := svc.MintServerCursor(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sheet := "PERFORMER \"Rip Artist\"\nTITLE \"Rip Album\"\nFILE \"Rip Album.flac\" WAVE\n" +
+		"  TRACK 01 AUDIO\n    TITLE \"Rip One\"\n    INDEX 01 00:00:00\n" +
+		"  TRACK 02 AUDIO\n    TITLE \"Rip Two\"\n    INDEX 01 00:03:00\n"
+	if err := os.WriteFile(filepath.Join(ripDir, "Rip Album.cue"), []byte(sheet), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.lib.Scan(ctx, waxbin.ScanRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	one := tracksTitled(t, ctx, svc, "Rip One", true)
+	two := tracksTitled(t, ctx, svc, "Rip Two", true)
+	if len(one) != 1 || len(two) != 1 {
+		t.Fatalf("rip tracks = %v and %v, want one each", one, two)
+	}
+	if left := tracksTitled(t, ctx, svc, "Rip Album", false); len(left) != 0 {
+		t.Fatalf("whole tracks left after the conversion = %v, want none", left)
+	}
+	for _, c := range []struct {
+		who   string
+		uc    *UserCtx
+		track model.PID
+		want  int64
+	}{
+		{"the first listener", uc, one[0], 1500},
+		{"the second listener", bea, two[0], 1000},
+	} {
+		// The catalog holds the place first, so the delta is held to the
+		// server's own word and not to a number the test chose.
+		st, err := svc.lib.Playback().State(ctx, model.PID(c.uc.CatalogPID), c.track)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.PositionMS != c.want {
+			t.Fatalf("the catalog holds %s at %d on %s, want %d", c.who, st.PositionMS, c.track, c.want)
+		}
+		api := apiPID(PrefixTrack, c.track)
+		waitFor(t, func() bool {
+			got, ok := heldStates(t, ctx, svc, c.uc, since)[api]
+			return ok && got.PositionMS == c.want
+		}, c.who+"'s delta telling the place on their rip track")
+	}
+	for _, track := range []model.PID{one[0], two[0]} {
+		st, err := svc.lib.Playback().State(ctx, model.PID(cal.CatalogPID), track)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !st.Finished {
+			t.Fatalf("the catalog holds the finisher's %s unfinished", track)
+		}
+		api := apiPID(PrefixTrack, track)
+		waitFor(t, func() bool {
+			got, ok := heldStates(t, ctx, svc, cal, since)[api]
+			return ok && got.Finished
+		}, "the finisher's delta telling "+api+" finished")
+	}
 }
 
 // A listener's own checkpoint is told once, by the call that made it:

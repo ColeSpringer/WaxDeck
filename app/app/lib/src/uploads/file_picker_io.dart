@@ -119,23 +119,32 @@ Future<FolderPick> _filesUnder(Directory root, UploadFormatSets formats) async {
   final rootPath = root.path;
   final rootName = _baseName(rootPath);
   final builder = FolderPickBuilder(formats);
-  await for (final entity in root.list(recursive: true, followLinks: false)) {
-    if (entity is! File) continue;
-    final name = _baseName(entity.path);
-    if (!builder.keep(name)) continue;
-    builder.files.add(
-      PickedAudioFile(
-        name: name,
-        size: await entity.length(),
-        relativeDir: joinRelativeDir(
-          rootName,
-          _relativeDirOf(entity.path, rootPath),
+  // Walks folder by folder so a litter folder is pruned unread, with
+  // everything under it.
+  Future<void> walk(Directory dir) async {
+    await for (final entity in dir.list(followLinks: false)) {
+      final name = _baseName(entity.path);
+      if (entity is Directory) {
+        if (!isLitterName(name)) await walk(entity);
+        continue;
+      }
+      if (entity is! File || !builder.keep(name)) continue;
+      builder.files.add(
+        PickedAudioFile(
+          name: name,
+          size: await entity.length(),
+          relativeDir: joinRelativeDir(
+            rootName,
+            _relativeDirOf(entity.path, rootPath),
+          ),
+          path: entity.path,
+          openRead: ([int? start, int? end]) => entity.openRead(start, end),
         ),
-        path: entity.path,
-        openRead: ([int? start, int? end]) => entity.openRead(start, end),
-      ),
-    );
+      );
+    }
   }
+
+  await walk(root);
   return builder.build();
 }
 

@@ -516,12 +516,12 @@ abstract interface class AdminApi {
   /// spending an attempt, and the next starts over. A step the catalog refuses
   /// ends the repair as failed, and so does a third attempt that fails. It
   /// writes no file in any library, so it runs on a read-only server too. The
-  /// artist, album and release-group sort keys a repair moves, and the book
-  /// lengths it rewrites, reach no sync delta, so a repair that moved one makes
-  /// every client re-mirror the catalog once, when it ends: every catalog sync
-  /// cursor handed out before then answers 410 `sync-reset` at its next use,
-  /// and connected clients are told to pull at once. One at a time: `conflict`
-  /// while one is queued or running. Administrators only.
+  /// artist, album and release-group sort keys a repair moves reach no sync
+  /// delta, so a repair that moved one makes every client re-mirror the catalog
+  /// once, when it ends: every catalog sync cursor handed out before then
+  /// answers 410 `sync-reset` at its next use, and connected clients are told
+  /// to pull at once. One at a time: `conflict` while one is queued or running.
+  /// Administrators only.
   Future<ToolTask> repairCatalog();
 
   /// `GET /admin/enrichment-cache`: Census the enrichment response cache.

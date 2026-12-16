@@ -39,15 +39,15 @@ abstract interface class SyncApi {
   /// history it has since rolled back (a full restore of the server), even once
   /// that history has grown past the cursor again, one from a rebuilt catalog,
   /// one handed out before a catalog repair (`POST /admin/catalog/repair`) that
-  /// moved an artist, album or release-group sort key or rewrote a book's
-  /// length, since those moves reach no delta, and, for a caller granted only
-  /// some libraries, one from before the server last rebuilt its record of
-  /// which library each item sat in: drop the mirror and snapshot again. Short
-  /// of those, snapshot-minted cursors stay serviceable for at least the
-  /// server's change retention horizon. A snapshot carries no tombstones, so a
-  /// client that re-mirrors learns which of the items it holds downloads for
-  /// are gone for good from `POST /sync/catalog/removed`. The WebSocket channel
-  /// (`api/events.md`) signals when to pull deltas; polling works without it.
+  /// moved an artist, album or release-group sort key, since those moves reach
+  /// no delta, and, for a caller granted only some libraries, one from before
+  /// the server last rebuilt its record of which library each item sat in: drop
+  /// the mirror and snapshot again. Short of those, snapshot-minted cursors
+  /// stay serviceable for at least the server's change retention horizon. A
+  /// snapshot carries no tombstones, so a client that re-mirrors learns which
+  /// of the items it holds downloads for are gone for good from
+  /// `POST /sync/catalog/removed`. The WebSocket channel (`api/events.md`)
+  /// signals when to pull deltas; polling works without it.
   Future<CatalogSyncPage> syncCatalog({
     String? since,
     String? cursor,

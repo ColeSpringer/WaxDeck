@@ -90,6 +90,9 @@ func (l *Roots) refreshLibraryState(ctx context.Context) {
 	// The first build is the one the watcher starts with.
 	first := !l.rootsBuilt
 	moved := !first && !slices.EqualFunc(l.roots, roots, func(a, b Root) bool { return a.Path == b.Path })
+	// The watcher's root is a library and its folder: a restored catalog
+	// can hold a library at the same path under another pid.
+	rerooted := !first && !slices.EqualFunc(l.roots, roots, func(a, b Root) bool { return a.Path == b.Path && a.PID == b.PID })
 	changed := !first && !slices.Equal(l.roots, roots)
 	// A managed root coming into the probed set (added elsewhere, its
 	// read-only flag lifted) has no answer of its own yet; the start's
@@ -114,8 +117,10 @@ func (l *Roots) refreshLibraryState(ctx context.Context) {
 	if first || changed {
 		l.Grants.invalidateAttribution()
 	}
+	if rerooted {
+		l.refreshWatcher()
+	}
 	if moved {
-		l.nudgeWatcher()
 		// A root added elsewhere (the CLI, a restore) streams once taught.
 		l.workers.GoOnce(l.procCtx, "flow-roots", func(ctx context.Context) error {
 			l.syncFlowRoots(ctx)
@@ -348,15 +353,6 @@ func (l *Roots) libraryItemCount(ctx context.Context, libraryPID model.PID) int6
 		return 0
 	}
 	return int64(n)
-}
-
-// nudgeWatcher starts a library watcher waiting for its first root; a
-// running one follows the root table at its next tick.
-func (l *Roots) nudgeWatcher() {
-	select {
-	case l.watchNudge <- struct{}{}:
-	default:
-	}
 }
 
 // Table is the service's root table: every library root the catalog

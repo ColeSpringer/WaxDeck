@@ -131,6 +131,30 @@ void main() {
     ]);
   });
 
+  test('litter files and litter folders are passed over, uncounted', () async {
+    mockWalk('Share', [
+      [
+        entry('real.mp3', 'CD1'),
+        entry('._real.mp3', 'CD1'),
+        entry('.DS_Store', ''),
+        entry('THUMBS.db', ''),
+        entry('Icon\r', ''),
+        entry('x.mp3', '@eaDir/real.mp3'),
+        entry('y.flac', 'CD1/@__thumb'),
+        entry('z.flac', '.@__thumb'),
+        entry('w.flac', '.appledouble/deep'),
+        entry('v.flac', 'CD1/._hidden'),
+        entry('notes.txt', 'CD1'),
+      ],
+    ]);
+    final pick = await pickSafAudioFolder(const UploadFormatSets());
+    expect(pick.files.map((f) => f.name).toList(), ['real.mp3']);
+    expect(pick.files.single.relativeDir, 'Share/CD1');
+    // The skip notice counts the note and nothing the system left.
+    expect(pick.skippedUnsupported, 1);
+    expect(pick.skippedDrm, 0);
+  });
+
   test('the server-reported set is what filters', () async {
     mockWalk('Rips', [
       [entry('take.wv', ''), entry('drop.mp3', '')],

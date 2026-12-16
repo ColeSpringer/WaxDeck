@@ -163,23 +163,30 @@ Read by compose itself, not the server. Paths resolve beside
   also files each file under the names its tags state, which a plain
   scan of unchanged files does not redo (after an unfold that could not
   read some files, say). Curated edits survive it.
+  With the library watcher on, each library is also scanned once its
+  watch is armed after the start. A library the startup scan reached is
+  not scanned a second time, so a start scans each library once. A
+  console-managed install names no roots in `WAXDECK_LIBRARY_ROOTS` and
+  has no startup scan, so its libraries get that one scan instead.
+  Turned off with the watcher on, a start scans nothing but still looks
+  at each library's folder, so one that is missing is listed unreachable
+  and one that is back is listed reachable. A library added later, or
+  whose folder comes back, is scanned once it is watched, whether or not
+  the start scan is on.
 - `WAXDECK_LIBRARY_WATCH` (default `true`): watch the library roots
   and catalog files placed there by hand without waiting for a rescan.
   Network mounts (NFS, SMB, 9p) rarely deliver change events; the
   watcher's own timed rescan below covers them, so it can stay on there.
 - `WAXDECK_LIBRARY_RESCAN_MINUTES` (default `30`): while the watcher
-  runs, rescan a library whole once this many minutes have passed since
-  a whole scan of its folder last ended (the startup scan, a manual or
-  scheduled rescan, or the watcher's own), catching what change events
-  missed: a network mount, a spent inotify budget, an overflow. The
-  rescan is the incremental kind, but on a network share it still reads
-  every file's size and time. `0` turns it off; the scan schedule then
-  stands alone, though a library no scan has covered yet (a root the
-  command line added) is still scanned once. Libraries due together are
-  rescanned a minute apart, and the rescan steps aside for a change
-  someone makes to a library's files (a delete, an organize, a kind
-  change, an upload) and runs again a minute later; a manual or
-  scheduled scan still holds the catalog until it ends.
+  runs, rescan every library whole this many minutes apart, counted
+  from the watcher's start whatever scanned a library since, catching
+  what change events missed: a network mount, a spent inotify budget,
+  an overflow. The rescan is the incremental kind, but on a network
+  share it still reads every file's size and time. `0` turns it off,
+  and the scan schedule then stands alone. The rescan steps aside for
+  a change someone makes to a library's files (a delete, an organize,
+  a kind change, an upload) and runs once the change is done. A manual
+  or scheduled scan still holds the catalog until it ends.
 - `WAXDECK_UPLOAD_FORMATS`: file extensions uploads accept, comma
   separated. Replaces the default set (see
   [uploads](curation-and-metadata.md)) rather than extending it; empty

@@ -103,4 +103,85 @@ void main() {
     ], const UploadFormatSets.only({'zip'}));
     expect(drop.files.map((p) => p.name), ['backup.zip']);
   });
+
+  group('system litter', () {
+    Future<Directory> tree() async {
+      final root = await Directory.systemTemp.createTemp('waxdeck-litter-test');
+      addTearDown(() => root.delete(recursive: true));
+      return root;
+    }
+
+    Future<void> write(Directory root, String path) async {
+      final file = File('${root.path}/$path');
+      await file.parent.create(recursive: true);
+      await file.writeAsBytes(List.filled(4, 1));
+    }
+
+    test('a litter file is passed over, uncounted', () async {
+      final root = await tree();
+      await write(root, 'real.mp3');
+      await write(root, '._real.mp3');
+      await write(root, '.DS_Store');
+      await write(root, 'THUMBS.DB');
+      await write(root, 'Desktop.ini');
+      await write(root, 'Icon\r');
+      final drop = await normalizeDrop([
+        DropItemFile(root.path),
+      ], const UploadFormatSets());
+      expect(drop.files.map((p) => p.name), ['real.mp3']);
+      expect(drop.skippedUnsupported, 0, reason: 'litter is not a skip');
+      expect(drop.skippedDrm, 0);
+    });
+
+    test('a litter folder is pruned with everything under it', () async {
+      final root = await tree();
+      await write(root, 'CD1/real.mp3');
+      await write(root, '@eaDir/real.mp3/SYNOFILE_THUMB.mp3');
+      await write(root, 'CD1/@__thumb/cover.mp3');
+      await write(root, '.@__thumb/a.mp3');
+      await write(root, '.APPLEDOUBLE/deep/b.flac');
+      await write(root, 'CD1/._hidden/c.flac');
+      final drop = await normalizeDrop([
+        DropItemFile(root.path),
+      ], const UploadFormatSets());
+      expect(drop.files.map((p) => p.name), ['real.mp3']);
+      expect(drop.files.single.relativeDir, endsWith('/CD1'));
+      expect(drop.skippedUnsupported, 0);
+      expect(drop.skippedDrm, 0);
+    });
+
+    test('a litter folder inside a web-style drop is pruned too', () async {
+      DropItemFile file(String name) => DropItemFile.fromData(
+        Uint8List(4),
+        name: name,
+        length: 4,
+        path: '/drop-fake/$name',
+      );
+      final drop = await normalizeDrop([
+        DropItemDirectory('/drop-fake/Boxset', [
+          file('one.flac'),
+          file('._one.flac'),
+          DropItemDirectory('/drop-fake/@eaDir', [
+            file('thumb.flac'),
+          ], name: '@eaDir'),
+        ], name: 'Boxset'),
+      ], const UploadFormatSets());
+      expect(drop.files.map((p) => p.name), ['one.flac']);
+      expect(drop.skippedUnsupported, 0);
+    });
+
+    test('litter does not hide the real skips beside it', () async {
+      final root = await tree();
+      await write(root, 'real.mp3');
+      await write(root, 'notes.txt');
+      await write(root, 'book.aax');
+      await write(root, '.DS_Store');
+      await write(root, '@eaDir/x.txt');
+      final drop = await normalizeDrop([
+        DropItemFile(root.path),
+      ], const UploadFormatSets());
+      expect(drop.skippedUnsupported, 1);
+      expect(drop.skippedDrm, 1);
+    });
+  });
 }

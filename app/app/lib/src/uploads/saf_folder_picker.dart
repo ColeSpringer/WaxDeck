@@ -94,7 +94,8 @@ Future<FolderPick> pickSafAudioFolder(
 /// walks build is composed here.
 void _take(FolderPickBuilder builder, String root, Map<String, Object?> entry) {
   final name = entry['name']! as String;
-  if (!builder.keep(name)) return;
+  final dir = entry['relativeDir']! as String;
+  if (!builder.keep(name, folders: dir)) return;
   final size = (entry['size']! as num).toInt();
   if (size < 0) {
     // The provider reported no size, and a session must declare one
@@ -103,7 +104,6 @@ void _take(FolderPickBuilder builder, String root, Map<String, Object?> entry) {
     builder.skipUnreadable();
     return;
   }
-  final dir = entry['relativeDir']! as String;
   final uri = entry['uri']! as String;
   builder.files.add(
     PickedAudioFile(

@@ -2088,9 +2088,9 @@ paths:
         refuses ends the repair as failed, and so does a third attempt
         that fails. It writes no file in any
         library, so it runs on a read-only server too. The artist, album
-        and release-group sort keys a repair moves, and the book lengths
-        it rewrites, reach no sync delta, so a repair that moved one
-        makes every client re-mirror the catalog once, when it ends:
+        and release-group sort keys a repair moves reach no sync delta,
+        so a repair that moved one makes every client re-mirror the
+        catalog once, when it ends:
         every catalog sync cursor handed out before then answers 410
         `sync-reset` at its next use, and connected clients are told to
         pull at once. One at a time:
@@ -12318,14 +12318,14 @@ paths:
         has grown past the cursor again, one from a rebuilt catalog,
         one handed out before a catalog repair (`POST
         /admin/catalog/repair`) that moved an artist, album or
-        release-group sort key or rewrote a book's length, since those
-        moves reach no delta, and, for a caller granted only some
-        libraries, one from before the server last rebuilt its record of
-        which library each item sat in: drop the mirror and snapshot
-        again. Short of those, snapshot-minted cursors stay serviceable
-        for at least the server's change retention horizon. A snapshot
-        carries no tombstones, so a client that re-mirrors learns which
-        of the items it holds downloads for are gone for good from `POST
+        release-group sort key, since those moves reach no delta, and,
+        for a caller granted only some libraries, one from before the
+        server last rebuilt its record of which library each item sat
+        in: drop the mirror and snapshot again. Short of those,
+        snapshot-minted cursors stay serviceable for at least the
+        server's change retention horizon. A snapshot carries no
+        tombstones, so a client that re-mirrors learns which of the items
+        it holds downloads for are gone for good from `POST
         /sync/catalog/removed`. The WebSocket channel (`api/events.md`)
         signals when to pull deltas; polling works without it.
       tags: [sync]

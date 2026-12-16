@@ -11,8 +11,8 @@ github.com/chzyer/readline v0.0.0-20180603132655-2972be24d48e/go.mod h1:nSuG5e5P
 github.com/chzyer/test v0.0.0-20180213035817-a1ea475d72b1/go.mod h1:Q3SI9o4m/ZMnBNeIyt5eFwwo7qiLfzFZmjNmxjkiQlU=
 github.com/coder/websocket v1.8.15 h1:6B2JPeOGlpff2Uz6vOEH1Vzpi0iUz20A+lPVhPHtNUA=
 github.com/coder/websocket v1.8.15/go.mod h1:NX3SzP+inril6yawo5CQXx8+fk145lPDC6pumgx0mVg=
-github.com/colespringer/waxbin v0.0.0-20261213072138-1c8748bf1713 h1:XT3T2fYO5GikNotYn53OPhuMKVIDkn/h1K333LGIxAM=
-github.com/colespringer/waxbin v0.0.0-20261213072138-1c8748bf1713/go.mod h1:8oVcKrSuT47CaNy67px+xxndjjMh6gZxQ3SFSilLxjU=
+github.com/colespringer/waxbin v0.0.0-20261216052804-71068b5dc0db h1:2e0gz14Lp0KPINtp6DSeYjNBtqxAfr/xsyPhuLo/ah8=
+github.com/colespringer/waxbin v0.0.0-20261216052804-71068b5dc0db/go.mod h1:8oVcKrSuT47CaNy67px+xxndjjMh6gZxQ3SFSilLxjU=
 github.com/colespringer/waxflow v0.0.0-20261213001029-6ddab6013769 h1:xN/F4Ia7eHgj9Pp0h4gugPQlu2oJMElOeUlbzbXrWVI=
 github.com/colespringer/waxflow v0.0.0-20261213001029-6ddab6013769/go.mod h1:8mAo9F494kAckHAdJRd6xQa3xJsjOYhy+6C096s1ans=
 github.com/colespringer/waxflow/cli v0.0.0-20261213001029-6ddab6013769 h1:cNXRYG60iwOIuQWZ+xgFXchveD3BAjiTeZkzvHxbC18=

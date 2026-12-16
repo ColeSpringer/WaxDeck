@@ -66,21 +66,65 @@ func TestARepairRetiresEveryCatalogCursor(t *testing.T) {
 	}
 }
 
-// A book's length reaches mirrors only on its item, and the repair that
-// rewrites a drifted one logs no change for it, so that repair sends every
-// mirror back to a snapshot too, with no sort key moved.
-func TestARepairThatRewroteABookLengthRetiresEveryCatalogCursor(t *testing.T) {
+// bookLength is the length a catalog snapshot gives a book.
+func bookLength(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, pid string) int64 {
+	t.Helper()
+	cursor := ""
+	for {
+		page, err := svc.SyncCatalogSnapshot(ctx, uc, cursor, 500)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range page.Entries {
+			if e.Item != nil && e.Item.PID == pid {
+				return e.Item.DurationMS
+			}
+		}
+		if page.NextCursor == "" {
+			break
+		}
+		cursor = page.NextCursor
+	}
+	t.Fatalf("the snapshot holds no item %s", pid)
+	return 0
+}
+
+// A book's length reaches mirrors on its item, and the repair that rewrites
+// a drifted one logs an update for it, so a mirror takes the new length
+// from the delta feed and no cursor is retired.
+func TestARepairThatRewroteABookLengthReachesMirrorsAsAnItemDelta(t *testing.T) {
 	t.Parallel()
-	ctx, svc, uc, _, _, _ := bookToolFixture(t, false)
+	ctx, svc, uc, book, _, _ := bookToolFixture(t, false)
+	pid := "bk-" + string(book)
+	want := bookLength(t, ctx, svc, uc, pid)
 	plant(t, catalogDB(t, svc), 1, "UPDATE book SET total_duration_ms = total_duration_ms + 60000")
+	if got := bookLength(t, ctx, svc, uc, pid); got != want+60000 {
+		t.Fatalf("the planted length = %d, want %d", got, want+60000)
+	}
 	before := snapshotSince(t, ctx, svc, uc)
 	task, err := svc.StartCatalogRepair(ctx, uc)
 	if err != nil {
 		t.Fatal(err)
 	}
 	repairSummary(t, ctx, svc, uc, task.ID)
-	if !retired(t, ctx, svc, uc, before) {
-		t.Error("a cursor from before a repair that rewrote a book's length still serves")
+	delta, err := svc.SyncCatalogDelta(ctx, uc, before, 500)
+	if err != nil {
+		t.Fatalf("a cursor from before a repair that rewrote a book's length = %v, want it served", err)
+	}
+	var got *ItemSummary
+	for _, e := range delta.Entries {
+		if e.Op == syncOpUpsert && e.Item != nil && e.Item.PID == pid {
+			got = e.Item
+		}
+	}
+	if got == nil {
+		t.Fatalf("the delta carries no update of book %s: %+v", pid, delta.Entries)
+	}
+	if got.DurationMS != want {
+		t.Errorf("the delta's length = %d, want the rewritten %d", got.DurationMS, want)
+	}
+	if owed, err := svc.db.SyncStateGet(ctx, syncKeyCatalogResyncOwed); err != nil || owed != "" {
+		t.Errorf("owed reset = %q (%v), want none", owed, err)
 	}
 }
 

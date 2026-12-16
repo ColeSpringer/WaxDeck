@@ -73,6 +73,7 @@ func newServiceConfig(ctx context.Context, cfg *config, secret []byte, store *db
 		Roots:                     svcRoots,
 		UploadFormats:             splitNonEmpty(cfg.roots.uploadFormats, ","),
 		ScanOnStart:               cfg.core.scanOnStart && len(cfg.core.libraryRoots) > 0,
+		ScanOnStartOff:            !cfg.core.scanOnStart,
 		WatchLibraries:            cfg.roots.watch,
 		WatchRescan:               time.Duration(cfg.roots.rescanMinutes) * time.Minute,
 		ResetStaleCatalog:         cfg.core.resetCatalog,

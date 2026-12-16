@@ -447,11 +447,11 @@ over. A step the catalog refuses, or a third failed attempt, ends the
 repair as failed. The task's summary lists the steps each run finished.
 It writes no file in your libraries,
 so it runs on a read-only server too. The artist, album and release
-group sort keys a repair moves order what devices list, and the book
-lengths it rewrites show in those lists; neither reaches devices any
-other way, so when a repair that moved one ends, every device
-re-mirrors the catalog once: at once if it is connected, otherwise when
-it next syncs. A catalog the
+group sort keys a repair moves order what devices list and reach
+devices no other way, so when a repair that moved one ends, every
+device re-mirrors the catalog once: at once if it is connected,
+otherwise when it next syncs. The book lengths a repair rewrites reach
+devices as ordinary updates and re-mirror nothing. A catalog the
 server built fresh reads consistent and stays so, which makes a repair
 rarely needed: after an upgrade that kept the catalog, or after
 something other than the server wrote to it. The same check and repair
@@ -801,23 +801,28 @@ contents have been event-quiet for ten seconds, so a multi-file album
 copy arrives whole instead of one file at a time. Change events speed
 discovery up; they are not what it rests on. On Linux a watch is armed
 per folder, and a very large library can exhaust the kernel's inotify
-budget, in which case the log says so and the watcher starts again ten
-minutes later; it is checked again ten minutes after the first restart,
-an hour after the second and six hours after the third, and when it
-still falls short then, says so once and keeps the folders it watches
-until the server restarts, the timed rescan covering the rest. On macOS
-and the BSDs each watched folder holds a file descriptor open, and the
-watcher takes at most three quarters of the open-file limit. On Windows
-one watch covers a root whole, so folders
-inside it can still be renamed while it runs. Network mounts (NFS, SMB,
-9p) rarely deliver change events at all. What events miss, the watcher's
-timed rescan covers: it rescans a library whole once
-`WAXDECK_LIBRARY_RESCAN_MINUTES` (30 by default) have passed since a whole
-scan of its folder last ended, so a network mount needs no scan schedule
-of its own. Its scans are the ordinary incremental kind that fast-path
-unchanged files. It rescans at most one library a minute, and steps
+budget, in which case the log says which library root could not be
+watched whole and the sysctl to raise. The watcher tries that root again
+after a minute, ten minutes and an hour, then every hour with no end,
+and the timed rescan covers what it misses meanwhile, each root being
+tried on its own schedule. On macOS and the BSDs each watched folder
+holds a file descriptor open, and the watcher takes at most three
+quarters of the open-file limit. A root whose watch runs the process out
+of descriptors anyway, on any system, is tried again after a minute, ten
+minutes and an hour, and then the log says its live events stay off
+until the server restarts, the timed rescan covering it. On Windows one
+watch covers a root whole, so folders inside it can still be renamed
+while it runs. Network mounts (NFS, SMB, 9p) rarely deliver change
+events at all. What events miss, the watcher's timed rescan covers: it
+rescans every library whole every `WAXDECK_LIBRARY_RESCAN_MINUTES` (30
+by default) while it runs, counted from its start, so a network mount
+needs no scan schedule of its own, and `0` turns it off. Its scans are
+the ordinary incremental kind that fast-path unchanged files. A library
+is also scanned once its watch is armed (at a start whose own scan did
+not reach it, unless the start scan is off, when it is added, when its
+folder is back) and after filesystem events were lost. The scans step
 aside for a change someone makes to a library's files (a delete, an
-organize, a kind change, an upload), running again a minute later; a
+organize, a kind change, an upload) and run once the change is done. A
 manual or scheduled scan still holds the catalog until it ends, and such
 a change made during one is still turned away as busy.
 

@@ -181,10 +181,7 @@ func TestAnUnwritableManagedRootIsFlaggedAtBoot(t *testing.T) {
 	if w := libraryAt(t, ctx, svc, filepath.Join(dataDir, "configured")).Writable; w != nil {
 		t.Errorf("the in-place root lists writable %v, want it unsaid", *w)
 	}
-	if entries, err := os.ReadDir(open); err != nil || len(entries) != 1 || entries[0].Name() != model.TrashDirName {
-		t.Errorf("the probed root holds %v (%v), want only the trash folder the probe writes in", entries, err)
-	}
-	if entries, err := os.ReadDir(filepath.Join(open, model.TrashDirName)); err != nil || len(entries) != 0 {
-		t.Errorf("the trash folder holds %v (%v), want the probe gone", entries, err)
+	if entries, err := os.ReadDir(open); err != nil || len(entries) != 0 {
+		t.Errorf("the probed root holds %v (%v), want the probe gone", entries, err)
 	}
 }

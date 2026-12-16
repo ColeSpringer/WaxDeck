@@ -199,11 +199,11 @@ func (l *Library) runCatalogRepair(ctx context.Context, t *wdb.ToolTask) error {
 		name string
 		run  func() error
 	}{
-		// The keys these two steps move order client lists, and the book
-		// lengths the first rewrites show in them, with no delta carrying
-		// either, so each owes a reset before its writes land, and the
-		// process stopping anywhere from here to the repair's end still
-		// leaves it to give at the next start.
+		// The keys these two steps move order client lists with no delta
+		// carrying them, so each owes a reset before its writes land, and
+		// the process stopping anywhere from here to the repair's end still
+		// leaves it to give at the next start. The book lengths the first
+		// rewrites are logged as item updates and owe none.
 		{catalogRepairRollups, func() error {
 			return l.moveCatalogKeys(ctx, t.ID, func() (int, error) {
 				rep, err := l.lib.RefreshRollups(ctx)
@@ -211,7 +211,7 @@ func (l *Library) runCatalogRepair(ctx context.Context, t *wdb.ToolTask) error {
 					// Its one transaction rolled back.
 					return 0, err
 				}
-				return rep.SortSpellingKeys + rep.BookDurations, nil
+				return rep.SortSpellingKeys, nil
 			})
 		}},
 		// A step that fails partway still counts the rows it changed.
@@ -327,7 +327,7 @@ func (l *Library) runCatalogRepair(ctx context.Context, t *wdb.ToolTask) error {
 }
 
 // moveCatalogKeys runs a step that can move what clients list with no
-// delta (sort keys, book lengths), owing the reset before it runs and
+// delta (sort keys), owing the reset before it runs and
 // forgetting it once the step moved none, unless an earlier step or
 // attempt left it owed: that one may have moved some.
 func (l *Library) moveCatalogKeys(ctx context.Context, taskID string, step func() (int, error)) error {
@@ -363,11 +363,10 @@ func (l *Library) catalogRepairStop(run *catalogRepairRun, step string, err erro
 }
 
 // catalogRepairEnded records a repair's end, however it ended: who asked
-// for it and what it did. One that moved a sort key or rewrote a book's
-// length gives the reset it owes, sending every client back to a snapshot
-// of the catalog, once: the album, release-group and artist keys order
-// what clients list, and their moves emit only entity deltas, which reach
-// no client; a book's length is its item's, and its rewrite emits nothing.
+// for it and what it did. One that moved a sort key gives the reset it
+// owes, sending every client back to a snapshot of the catalog, once: the
+// album, release-group and artist keys order what clients list, and their
+// moves emit only entity deltas, which reach no client.
 // An end already on the record is not told again, so a settle the startup
 // pass redoes tells it once.
 func (l *Library) catalogRepairEnded(ctx context.Context, t *wdb.ToolTask) {

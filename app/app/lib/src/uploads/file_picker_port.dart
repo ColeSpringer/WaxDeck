@@ -64,6 +64,37 @@ bool hasAcceptedExtension(String name, Set<String> extensions) {
   return extensions.contains(name.substring(dot + 1).toLowerCase());
 }
 
+/// Names a system leaves beside media, lowercase: Finder's and
+/// Explorer's view files, a macOS custom folder icon (its name ends in a
+/// carriage return), Synology's and QNAP's thumbnail folders, and
+/// netatalk's resource forks. Mirrors WaxBin's `fsx.IsJunk` in
+/// internal/fsx/prune.go (keep in step), which the server's scans and
+/// imports pass over the same way.
+const _litterNames = {
+  '.ds_store',
+  'thumbs.db',
+  'desktop.ini',
+  'icon\r',
+  '@eadir',
+  '@__thumb',
+  '.@__thumb',
+  '.appledouble',
+};
+
+/// Whether a file or folder name is system litter: any name starting
+/// `._` (an AppleDouble fork), or one of [_litterNames] compared
+/// case-folded. A walk passes over a litter file and prunes a litter
+/// folder with everything under it, counting neither.
+bool isLitterName(String name) =>
+    name.startsWith('._') || _litterNames.contains(name.toLowerCase());
+
+/// Whether any folder in [folders], a slash-separated path below a
+/// walk's root, is litter. For the walks that receive finished paths
+/// (the browser's file list, the Android tree walk) instead of
+/// descending folder by folder.
+bool underLitterFolder(String folders) =>
+    folders.isNotEmpty && folders.split('/').any(isLitterName);
+
 /// Assembles one [FolderPick] the way every walk assembles it: [keep]
 /// filters and tallies, [build] orders and packs - so the
 /// DRM-vs-unsupported split and the stable ordering live once rather
@@ -77,8 +108,11 @@ class FolderPickBuilder {
   var _skippedDrm = 0;
 
   /// Whether [name] passes the filter; counted into its bucket when
-  /// not.
-  bool keep(String name) {
+  /// not. System litter is passed over uncounted: a litter [name], or
+  /// any litter folder in [folders], the slash-separated path below the
+  /// walk's root for a walk that cannot prune while descending.
+  bool keep(String name, {String folders = ''}) {
+    if (isLitterName(name) || underLitterFolder(folders)) return false;
     if (formats.refuses(name)) {
       _skippedDrm++;
       return false;

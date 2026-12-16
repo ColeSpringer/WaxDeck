@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 )
 
@@ -89,11 +88,8 @@ const (
 // probeToolFolders refuses a book tool when a folder it writes in will
 // not take a file, before the task is queued and again before its trash
 // runs: each folder named, or for one not made yet, the folder it would
-// be made in. A library's root is probed inside its trash folder, as the
-// roots' own probe is: a write in the root's own folder would set off a
-// whole scan of the library.
+// be made in.
 func (l *Tools) probeToolFolders(dirs ...string) error {
-	roots := rootPaths(l.Roots.libraryRoots())
 	seen := map[string]bool{}
 	for _, dir := range dirs {
 		for {
@@ -108,11 +104,7 @@ func (l *Tools) probeToolFolders(dirs ...string) error {
 		seen[dir] = true
 		// Permanent for a task that probes as it runs: a folder that will
 		// not take a file does not mend between attempts.
-		probe := probeWritable
-		if slices.ContainsFunc(roots, func(root string) bool { return samePath(root, dir) }) {
-			probe = probeRootWritable
-		}
-		if err := probe(dir); err != nil {
+		if err := probeWritable(dir); err != nil {
 			if cause := l.Roots.storageRefused(err.Error()); cause != "" {
 				e := errStorageUnwritable(cause)
 				e.Err = errToolPermanent

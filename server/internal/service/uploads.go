@@ -1460,10 +1460,9 @@ func stagedSrc(path string) string {
 }
 
 // applyByOrigin applies a unit's plan whole, or with origins (by staged
-// path) one origin at a time in plan order, each part recording its own
-// with its files: the import records one origin for a whole plan. A
-// failure stops before the next part, and what landed stays landed. The
-// report joins each part's files, holds and failures.
+// path) one origin at a time in plan order, each part's actions carrying
+// its own. A failure stops before the next part, and what landed stays
+// landed. The report joins each part's files, holds and failures.
 func (l *Ingest) applyByOrigin(ctx context.Context, plan *inbox.Plan, origins map[string]model.AcquisitionInput) (*inbox.Report, error) {
 	if origins == nil {
 		report, err := l.applyImport(ctx, plan)
@@ -1489,11 +1488,9 @@ func (l *Ingest) applyByOrigin(ctx context.Context, plan *inbox.Plan, origins ma
 		part := *plan
 		part.Actions = parts[o]
 		acq := o
-		if plan.Acquisition != nil {
-			acq = *plan.Acquisition
-			acq.SourceType, acq.SourceURL = o.SourceType, o.SourceURL
+		for i := range part.Actions {
+			part.Actions[i].Acquisition = &acq
 		}
-		part.Acquisition = &acq
 		report, err := l.applyImport(ctx, &part)
 		if report != nil {
 			joined.Files = append(joined.Files, report.Files...)
