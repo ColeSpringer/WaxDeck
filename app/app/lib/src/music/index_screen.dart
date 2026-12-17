@@ -302,7 +302,7 @@ class _MusicIndexScreenState extends ConsumerState<MusicIndexScreen> {
       child: Stack(
         children: <Widget>[
           ShellMessageMargin(
-            right: railWidth + insets.right,
+            end: railWidth + insets.right,
             child: WaxScaffold(
               title: copy.title,
               onBack: () => context.back(

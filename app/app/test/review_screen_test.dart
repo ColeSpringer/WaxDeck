@@ -35,6 +35,7 @@ Future<void> _pump(
   WidgetTester tester,
   ProviderContainer container, {
   bool routed = false,
+  Locale locale = const Locale('en'),
 }) async {
   tester.view.physicalSize = const Size(700, 1400);
   tester.view.devicePixelRatio = 1;
@@ -44,6 +45,7 @@ Future<void> _pump(
     const ReviewScreen(),
     container: container,
     routed: routed,
+    locale: locale,
   );
 }
 
@@ -67,6 +69,18 @@ Future<void> _pumpSurface(WidgetTester tester, ProviderContainer container) =>
 
 Finder _row(String id) =>
     find.bySemanticsIdentifier(SemanticsIds.reviewRow(id));
+
+/// The queue on Pending: rv-1 is pending and rv-2 decided.
+void _expectPending() {
+  expect(_row('rv-1'), findsOneWidget);
+  expect(_row('rv-2'), findsNothing);
+}
+
+/// The queue on Decided.
+void _expectDecided() {
+  expect(_row('rv-1'), findsNothing);
+  expect(_row('rv-2'), findsOneWidget);
+}
 
 /// A pending entry with a release to approve it against.
 ReviewEntryDetail _matchable(String id) => ReviewEntryDetail(
@@ -467,6 +481,256 @@ void main() {
     );
   });
 
+  for (final (locale, sign, tracks) in const [
+    ('en', '%', 'tracks'),
+    ('es', ' %', 'pistas'),
+  ]) {
+    testWidgets('a best candidate reads 100 only for an identical match, '
+        'in $locale', (tester) async {
+      CandidateSummary best(double pct) => CandidateSummary(
+        mbid: 'mb-1',
+        title: 'Neon Meridian',
+        artist: 'The Cardinal Waves',
+        similarityPct: pct,
+      );
+      final repo = FakeRepository()
+        ..reviewEntries = [
+          testReviewEntry('rv-1', best: best(100)),
+          testReviewEntry('rv-2', best: best(99.6)),
+          // 57 as a sum of weighted parts can arrive.
+          testReviewEntry('rv-3', best: best(56.99999999999999)),
+        ];
+      await _pump(tester, appContainer(repo: repo), locale: Locale(locale));
+      await tester.pumpAndSettle();
+
+      for (final (id, figure) in [
+        ('rv-1', '100'),
+        ('rv-2', '99'),
+        ('rv-3', '57'),
+      ]) {
+        expect(
+          find.descendant(
+            of: _row(id),
+            matching: find.text(
+              '10 $tracks, $figure$sign Neon Meridian, The Cardinal Waves',
+            ),
+          ),
+          findsOneWidget,
+          reason: id,
+        );
+      }
+    });
+  }
+
+  testWidgets("a decided row's status is worded in the reader's language", (
+    tester,
+  ) async {
+    final repo = FakeRepository()
+      ..reviewEntries = [testReviewEntry('rv-1', status: 'as-is')];
+    // Chosen ahead: the Spanish chips run past a phone's width.
+    final container = appContainer(repo: repo);
+    container.read(reviewFilterProvider.notifier).select(ReviewFilter.decided);
+    await _pump(tester, container, locale: const Locale('es'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.descendant(
+        of: _row('rv-1'),
+        matching: find.text('Conservada tal cual: 10 pistas, sin candidatos'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: _row('rv-1'), matching: find.textContaining('as-is')),
+      findsNothing,
+    );
+  });
+
+  group("a decided row's status fits beside its origin badge", () {
+    ProviderContainer decidedDownload() {
+      final repo = FakeRepository()
+        ..reviewEntries = [
+          testReviewEntry(
+            'rv-2',
+            kind: 'import',
+            origin: 'acquisition',
+            status: 'auto-applied',
+          ),
+        ]
+        ..reviewEntryDetails['rv-1'] = _matchable('rv-1');
+      return appContainer(repo: repo)
+        ..read(reviewFilterProvider.notifier).select(ReviewFilter.decided);
+    }
+
+    void expectStatus() => expect(
+      find.descendant(
+        of: _row('rv-2'),
+        matching: find.textContaining('Aplicada automáticamente'),
+      ),
+      findsOneWidget,
+    );
+
+    testWidgets('in the narrowest list beside an open entry', (tester) async {
+      tester.view
+        ..physicalSize = const Size(
+          ReviewSurface.listMin + WaxSplitter.hitWidth + ReviewSurface.paneMin,
+          1000,
+        )
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await mountApp(
+        tester,
+        const ReviewSurface(openEntryId: 'rv-1'),
+        container: decidedDownload(),
+        routed: false,
+        locale: const Locale('es'),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.getSize(_row('rv-2')).width,
+        lessThanOrEqualTo(ReviewSurface.listMin),
+      );
+      expectStatus();
+    });
+
+    testWidgets('on a phone with larger text', (tester) async {
+      tester.view
+        ..physicalSize = const Size(360, 800)
+        ..devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await mountApp(
+        tester,
+        const ReviewScreen(),
+        container: decidedDownload(),
+        routed: false,
+        locale: const Locale('es'),
+      );
+      await tester.pumpAndSettle();
+
+      expectStatus();
+    });
+  });
+
+  group('the filter', () {
+    /// The app's own table at [width], on the queue, signed in as an
+    /// account that can add, so home draws its review notice.
+    Future<GoRouter> openQueue(
+      WidgetTester tester,
+      ProviderContainer container, {
+      double width = 700,
+    }) async {
+      tester.view.physicalSize = Size(width, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await mountApp(tester, const Scaffold(), container: container);
+      final router = GoRouter.of(tester.element(find.byType(Scaffold).first));
+      router.go(WaxRoute.review);
+      await tester.pumpAndSettle();
+      return router;
+    }
+
+    FakeRepository seeded() =>
+        FakeRepository(
+            sessionState: const SessionState(
+              authenticated: true,
+              user: WaxDeckUser(
+                id: 'us-1',
+                username: 'admin',
+                roles: ['admin'],
+                uploadEnabled: true,
+              ),
+            ),
+          )
+          ..reviewEntries = [
+            testReviewEntry('rv-1'),
+            testReviewEntry('rv-2', status: 'applied', title: 'Second Album'),
+          ];
+
+    Future<void> pickDecided(WidgetTester tester) async {
+      await tester.tap(
+        find.bySemanticsIdentifier(
+          SemanticsIds.reviewFilter(ReviewFilter.decided.name),
+        ),
+      );
+      await tester.pumpAndSettle();
+      _expectDecided();
+    }
+
+    testWidgets("starts at Pending when home's notice opens the queue", (
+      tester,
+    ) async {
+      final router = await openQueue(tester, appContainer(repo: seeded()));
+      await pickDecided(tester);
+
+      router.go(WaxRoute.home);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.homeReviewPendingOpen),
+      );
+      await tester.pumpAndSettle();
+
+      _expectPending();
+    });
+
+    // Home is another branch of the shell, which keeps the queue's page
+    // while it shows. Tasks shares the queue's branch and replaces it.
+    for (final elsewhere in [WaxRoute.home, WaxRoute.tasks]) {
+      testWidgets('starts at Pending when the sidebar opens the queue from '
+          '$elsewhere', (tester) async {
+        final router = await openQueue(tester, appContainer(repo: seeded()));
+        await pickDecided(tester);
+
+        router.go(elsewhere);
+        await tester.pumpAndSettle();
+        // What the sidebar's review entry does.
+        router.go(WaxRoute.review);
+        await tester.pumpAndSettle();
+
+        _expectPending();
+      });
+    }
+
+    testWidgets('holds while an entry opens beside the queue, is decided '
+        'and the queue is read again', (tester) async {
+      final container = appContainer(repo: seeded());
+      final router = await openQueue(tester, container, width: 1400);
+      await pickDecided(tester);
+
+      await tester.tap(_row('rv-2'));
+      await tester.pumpAndSettle();
+      expect(
+        router.routerDelegate.currentConfiguration.uri.path,
+        WaxRoute.reviewEntry('rv-2'),
+      );
+      _expectDecided();
+
+      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewRevert));
+      await tester.pumpAndSettle();
+      _expectDecided();
+
+      container.invalidate(reviewQueueProvider);
+      await tester.pumpAndSettle();
+      _expectDecided();
+    });
+
+    testWidgets('holds while an entry takes the whole page and the queue '
+        'comes back', (tester) async {
+      final router = await openQueue(tester, appContainer(repo: seeded()));
+      await pickDecided(tester);
+
+      await tester.tap(_row('rv-2'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ReviewEntryScreen), findsOneWidget);
+      router.go(WaxRoute.review);
+      await tester.pumpAndSettle();
+
+      _expectDecided();
+    });
+  });
+
   testWidgets('a row says how many of its files the library holds', (
     tester,
   ) async {
@@ -580,7 +844,7 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
     await tester.pumpAndSettle();
     expect(repo.decideReviewCalls, isEmpty);
-    expect(raised, ['Approve is not offered for an audiobook; keep it as is.']);
+    expect(raised, ['Approve is not offered for an audiobook. Keep it as is.']);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
     await tester.pumpAndSettle();
@@ -608,7 +872,7 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
     await tester.pumpAndSettle();
     expect(repo.decideReviewCalls, isEmpty);
-    expect(raised, ['Approve is not offered for an audiobook; keep it as is.']);
+    expect(raised, ['Approve is not offered for an audiobook. Keep it as is.']);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.keyU);
     await tester.pumpAndSettle();
@@ -1241,7 +1505,7 @@ void main() {
     expect(
       shellMessageText(container.read(shellMessagesProvider)),
       'Decided 1 entry\n'
-      '2 entries hold duplicates; open each to decide',
+      '2 entries hold duplicates, so open each to decide',
     );
   });
 
@@ -1267,7 +1531,7 @@ void main() {
     expect(repo.reviewEntries.first.status, 'pending');
     expect(
       shellMessageText(container.read(shellMessagesProvider)),
-      '1 entry holds duplicates; open it to decide',
+      '1 entry holds duplicates, so open it to decide',
     );
     // Out of selection, where a tap on the row opens it.
     expect(
@@ -1331,7 +1595,7 @@ void main() {
       expect(
         shellMessageText(container.read(shellMessagesProvider)),
         'Decided 2 entries\n'
-        '1 entry is set to a medium a bulk decision does not cover; '
+        '1 entry is set to a medium a bulk decision does not cover, so '
         'open it to decide',
       );
     });
@@ -1348,7 +1612,7 @@ void main() {
       expect(
         shellMessageText(container.read(shellMessagesProvider)),
         'Decided 1 entry\n'
-        '2 entries are set to a medium a bulk decision does not cover; '
+        '2 entries are set to a medium a bulk decision does not cover, so '
         'open each to decide',
       );
     });
@@ -1378,8 +1642,8 @@ void main() {
       expect(
         shellMessageText(container.read(shellMessagesProvider)),
         'Decided 1 entry\n'
-        '1 entry holds duplicates; open it to decide\n'
-        '2 entries are set to a medium a bulk decision does not cover; '
+        '1 entry holds duplicates, so open it to decide\n'
+        '2 entries are set to a medium a bulk decision does not cover, so '
         'open each to decide',
       );
     });
@@ -1511,7 +1775,7 @@ void main() {
 
     expect(raised, [
       for (var i = 0; i < 2; i++)
-        'This entry holds duplicates; decide it with its own buttons.',
+        'This entry holds duplicates. Decide it with its own buttons.',
     ]);
     expect(repo.decideReviewCalls, isEmpty);
   });
@@ -2747,6 +3011,71 @@ void main() {
       expect(
         messageBar(tester, 'Decided 1 entry').overlaps(decisionBar(tester)),
         isFalse,
+      );
+    });
+
+    testWidgets('draw the confirmation over the pane it was decided in, off '
+        'the list, wherever the seam is', (tester) async {
+      final repo = signedIn();
+      _seedThree(repo);
+      repo.reviewEntryDetails['rv-2'] = _matchable('rv-2');
+      await openInApp(tester, repo, 'rv-1');
+      Rect pane() =>
+          tester.getRect(find.bySemanticsIdentifier(SemanticsIds.reviewPane));
+
+      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewApprove));
+      await tester.pumpAndSettle();
+      final bar = messageBar(tester, 'Decided 1 entry');
+      expect(bar.left, greaterThanOrEqualTo(pane().left));
+      expect(bar.bottom, lessThanOrEqualTo(decisionBar(tester).top));
+
+      // The list dragged wider takes room the confirmation rested in.
+      final was = pane().left;
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.byType(WaxSplitter)),
+      );
+      await gesture.moveBy(const Offset(60, 0));
+      await tester.pump();
+      await gesture.moveBy(const Offset(100, 0));
+      await tester.pump();
+      expect(pane().left, greaterThan(bar.left));
+      expect(
+        messageBar(tester, 'Decided 1 entry').left,
+        greaterThanOrEqualTo(pane().left),
+      );
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(pane().left, greaterThan(was));
+    });
+
+    testWidgets('with no entry open, lift a bulk confirmation above the bulk '
+        'bar of the next selection', (tester) async {
+      final repo = signedIn();
+      _seedThree(repo);
+      tester.view.physicalSize = const Size(1600, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final container = appContainer(repo: repo);
+      await pumpWholeApp(tester, container: container);
+      container.read(routerProvider).go(WaxRoute.review);
+      await tester.pumpAndSettle();
+      final bulkBar = find.byWidgetPredicate(
+        (widget) => widget.runtimeType.toString() == '_BulkBar',
+      );
+
+      await tester.longPress(_row('rv-1'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewBulkSkip));
+      await tester.pumpAndSettle();
+      // The decision ends the selection, and its bar with it.
+      expect(find.text('Decided 1 entry'), findsOneWidget);
+      expect(bulkBar, findsNothing);
+
+      await tester.longPress(_row('rv-2'));
+      await tester.pumpAndSettle();
+      expect(
+        messageBar(tester, 'Decided 1 entry').bottom,
+        lessThanOrEqualTo(tester.getRect(bulkBar).top),
       );
     });
 

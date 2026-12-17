@@ -399,7 +399,9 @@ class ReviewEntry {
   /// When the entry was decided.
   final DateTime? decidedAt;
 
-  /// The deciding user's pid; absent on `auto-applied` entries.
+  /// The deciding user's pid. Absent on `auto-applied` entries, and on a
+  /// `discarded` entry the server closed because its upload expired before
+  /// anyone decided it.
   final String? decidedBy;
 }
 

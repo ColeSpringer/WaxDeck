@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
@@ -39,8 +41,21 @@ String reviewOriginLabel(AppLocalizations l10n, String origin) =>
     switch (origin) {
       'upload' => l10n.reviewOriginUpload,
       'acquisition' => l10n.reviewOriginAcquisition,
+      'scan' => l10n.reviewOriginScan,
+      'rematch' => l10n.reviewOriginRematch,
       _ => origin,
     };
+
+/// A similarity in whole percent: 100 only for an identical match, which
+/// the server sends as exactly 100, and the floor of anything else, so a
+/// near miss never reads as a match. The tolerance keeps a score summed
+/// from weighted parts (57 arriving as 56.99999999999999) on its own
+/// number.
+int reviewPercent(double percent) {
+  if (percent >= 100) return 100;
+  if (percent <= 0) return 0;
+  return math.min(99, (percent + 1e-9).floor());
+}
 
 /// An entry's lifecycle state, worded; open the same way. Every server
 /// outcome is here, not only the ones this client can ask for.

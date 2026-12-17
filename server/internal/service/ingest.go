@@ -40,6 +40,9 @@ type Ingest struct {
 	// a test; an error stands in for that write's. Nothing in the server
 	// sets it.
 	appliedWriteHook func() error
+	// identifiedHook runs after an identify run wrote its result and
+	// before its job completes, in a test. Nothing in the server sets it.
+	identifiedHook func(entryID string)
 	// reviewTallyHook runs as the inbox recounts its review queue, in a
 	// test; nothing in the server sets it.
 	reviewTallyHook func()

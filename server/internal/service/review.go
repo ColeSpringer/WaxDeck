@@ -416,19 +416,15 @@ func (l *Ingest) DecideReviewEntry(ctx context.Context, uc *UserCtx, id, action,
 				}
 				warnings = append(warnings, w...)
 			}
-			e.Status = reviewUnofficial
+			markDecided(&e, reviewUnofficial, uc.ID)
 		} else {
-			e.Status = reviewAsIs
+			markDecided(&e, reviewAsIs, uc.ID)
 		}
-		e.DecidedAtNS = time.Now().UnixNano()
-		e.DecidedBy = uc.ID
 		if err := l.db.UpdateReviewEntry(ctx, e); err != nil {
 			return ReviewEntryDTO{}, warnings, &Error{Kind: KindInternal, Err: err}
 		}
 	case "skip":
-		e.Status = reviewSkipped
-		e.DecidedAtNS = time.Now().UnixNano()
-		e.DecidedBy = uc.ID
+		markDecided(&e, reviewSkipped, uc.ID)
 		if err := l.db.UpdateReviewEntry(ctx, e); err != nil {
 			return ReviewEntryDTO{}, nil, &Error{Kind: KindInternal, Err: err}
 		}
@@ -447,9 +443,7 @@ func (l *Ingest) DecideReviewEntry(ctx context.Context, uc *UserCtx, id, action,
 		if err := l.discardEntryFiles(ctx, &e); err != nil {
 			return ReviewEntryDTO{}, warnings, err
 		}
-		e.Status = reviewDiscarded
-		e.DecidedAtNS = time.Now().UnixNano()
-		e.DecidedBy = uc.ID
+		markDecided(&e, reviewDiscarded, uc.ID)
 		if err := l.db.UpdateReviewEntry(ctx, e); err != nil {
 			return ReviewEntryDTO{}, warnings, &Error{Kind: KindInternal, Err: err}
 		}
@@ -459,6 +453,17 @@ func (l *Ingest) DecideReviewEntry(ctx context.Context, uc *UserCtx, id, action,
 	decided = true
 	l.notifyReview(ctx, e.ID, e.UploadedBy, e.Origin, reviewNoJoin)
 	return reviewDTO(e), warnings, nil
+}
+
+// markDecided records a decision on e: its status, when, and who (empty
+// for the matcher or the janitor). A decided entry is no longer
+// identifying, whatever run was in flight: that run's write misses and
+// its job leaves the queue.
+func markDecided(e *wdb.ReviewEntry, status, by string) {
+	e.Status = status
+	e.Identifying = false
+	e.DecidedAtNS = time.Now().UnixNano()
+	e.DecidedBy = by
 }
 
 // singleAlbumSuffix closes the album an unmatched download is given,
@@ -727,8 +732,10 @@ func (l *Ingest) RevertReviewEntry(ctx context.Context, uc *UserCtx, id string) 
 	if err != nil {
 		return ReviewEntryDTO{}, err
 	}
-	if !uc.Admin && e.DecidedBy != uc.ID {
-		return ReviewEntryDTO{}, &Error{Kind: KindForbidden, Msg: "only administrators and the deciding user revert"}
+	// reviewEntryForCaller left a non-administrator their own uploads only,
+	// so an entry nobody decided (an auto-apply) is the caller's to revert.
+	if !uc.Admin && e.DecidedBy != uc.ID && e.DecidedBy != "" {
+		return ReviewEntryDTO{}, &Error{Kind: KindForbidden, Msg: "only administrators, the deciding user, and the uploader of an entry nobody decided revert"}
 	}
 	if err := l.revertEntry(ctx, &e, uc.ID); err != nil {
 		return ReviewEntryDTO{}, err
@@ -805,15 +812,11 @@ func (l *Ingest) ReidentifyEntry(ctx context.Context, uc *UserCtx, id string, o 
 	if err != nil {
 		return ReviewEntryDTO{}, &Error{Kind: KindInternal, Err: err}
 	}
-	// Queued before the flag is raised: every path that clears
-	// `identifying` needs a queue row, so the other order strands a
-	// spinner for good if the enqueue never lands.
-	if err := l.db.EnqueueMatch(ctx, e.ID); err != nil {
-		return ReviewEntryDTO{}, &Error{Kind: KindInternal, Err: err}
-	}
+	// The flag and the job land together: every path that clears
+	// `identifying` needs a job, and a run completing meanwhile keeps it.
 	e.Payload = string(raw)
 	e.Identifying = true
-	if err := l.db.UpdateReviewEntry(ctx, e); err != nil {
+	if err := l.db.ReidentifyReviewEntry(ctx, e); err != nil {
 		return ReviewEntryDTO{}, &Error{Kind: KindInternal, Err: err}
 	}
 	l.waitingForCatalog.Delete(e.ID)

@@ -216,8 +216,11 @@ test('a stream the server refuses stands the queue on its track and never skips'
   );
 
   // The start fails out loud, with its retry, and on Bravo: the toast
-  // the Retry stands on is named for the start that failed.
+  // the Retry stands on is named for the start that failed. Pointed at,
+  // the toast's time stands still while the checks below run and the
+  // engine comes back. On the web it leaves on its own otherwise.
   await expect(app.player.startRetry()).toBeVisible();
+  await app.player.startRetry().hover();
   await expect(app.player.startFailure()).toHaveAccessibleName("Couldn't start Bravo Song");
   await expect(app.queue.deckBar()).toHaveAccessibleName(/Bravo Song/);
   // And nothing walked the queue: no skip said, nothing after Bravo

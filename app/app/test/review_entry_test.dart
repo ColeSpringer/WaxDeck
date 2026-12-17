@@ -131,7 +131,11 @@ class _BrokenTargets extends FakeRepository {
 /// Tall enough for the diff to be laid out below the candidate list
 /// without the decision bar overrunning it. At the entry's own location,
 /// since a decision leaves the page for the queue.
-Future<void> _pump(WidgetTester tester, FakeRepository repo) async {
+Future<void> _pump(
+  WidgetTester tester,
+  FakeRepository repo, {
+  Locale locale = const Locale('en'),
+}) async {
   tester.view.physicalSize = const Size(700, 1600);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
@@ -140,6 +144,7 @@ Future<void> _pump(WidgetTester tester, FakeRepository repo) async {
     const ReviewEntryScreen(entryId: 'rv-1'),
     container: appContainer(repo: repo),
     at: WaxRoute.reviewEntry('rv-1'),
+    locale: locale,
   );
 }
 
@@ -689,6 +694,21 @@ void main() {
     });
   });
 
+  group('reviewPercent', () {
+    test('reads 100 only for an identical match', () {
+      expect(reviewPercent(100), 100);
+      expect(reviewPercent(99.6), 99);
+      expect(reviewPercent(99.99), 99);
+    });
+
+    test('floors everything else, past float noise', () {
+      expect(reviewPercent(94.9), 94);
+      expect(reviewPercent(56.99999999999999), 57);
+      expect(reviewPercent((1 - 0.34) * 100), 66);
+      expect(reviewPercent(0), 0);
+    });
+  });
+
   group('reviewMediaOffered', () {
     const both = [MediaType.music, MediaType.audiobook];
     const music = UploadTarget(
@@ -1193,6 +1213,162 @@ void main() {
       expect(find.text('1 track, Acquired'), findsOneWidget);
       expect(find.textContaining(pid), findsNothing);
     });
+  });
+
+  group('the header words where the entry came from', () {
+    ReviewEntryDetail from(String origin, {String? name}) => ReviewEntryDetail(
+      id: 'rv-1',
+      kind: 'match',
+      status: 'pending',
+      mediaType: MediaType.music,
+      origin: origin,
+      title: 'Neon Meridian',
+      trackCount: 1,
+      uploadedByName: name,
+      createdAt: DateTime.utc(2026, 7, 1),
+      candidates: const [],
+      tracks: const [
+        ReviewTrack(path: 'a.flac', title: 'a', durationMs: 200000),
+      ],
+    );
+
+    for (final (locale, scan, rematch) in const [
+      ('en', '1 track, Library scan', '1 track, Rematch by Ada Admin'),
+      (
+        'es',
+        '1 pista, Escaneo de la biblioteca',
+        '1 pista, Nuevo emparejamiento de Ada Admin',
+      ),
+    ]) {
+      testWidgets('a scan, in $locale', (tester) async {
+        await _pump(tester, _repoWith(from('scan')), locale: Locale(locale));
+
+        expect(find.text(scan), findsOneWidget);
+      });
+
+      testWidgets('a rematch by its submitter, in $locale', (tester) async {
+        await _pump(
+          tester,
+          _repoWith(from('rematch', name: 'Ada Admin')),
+          locale: Locale(locale),
+        );
+
+        expect(find.text(rematch), findsOneWidget);
+      });
+    }
+
+    testWidgets('a token this build has no word for, as it arrived', (
+      tester,
+    ) async {
+      await _pump(tester, _repoWith(from('telepathy')));
+
+      expect(find.text('1 track, telepathy'), findsOneWidget);
+    });
+  });
+
+  group('a percentage reads 100 only for an identical match', () {
+    ReviewEntryDetail scored(List<ReviewCandidate> candidates) =>
+        ReviewEntryDetail(
+          id: 'rv-1',
+          kind: 'match',
+          status: 'pending',
+          mediaType: MediaType.music,
+          origin: 'scan',
+          title: 'Neon Meridian',
+          trackCount: 1,
+          createdAt: DateTime.utc(2026, 7, 1),
+          candidates: candidates,
+          tracks: const [
+            ReviewTrack(path: 'a.flac', title: 'a', durationMs: 200000),
+          ],
+        );
+
+    for (final (locale, sign) in const [('en', '%'), ('es', ' %')]) {
+      testWidgets('on a candidate, in $locale', (tester) async {
+        await _pump(
+          tester,
+          _repoWith(
+            scored(const [
+              ReviewCandidate(
+                mbid: 'mb-1',
+                title: 'Neon Meridian',
+                artist: 'The Cardinal Waves',
+                similarityPct: 100,
+              ),
+              ReviewCandidate(
+                mbid: 'mb-2',
+                title: 'Neon Meridian (Deluxe)',
+                artist: 'The Cardinal Waves',
+                similarityPct: 99.6,
+              ),
+              ReviewCandidate(
+                mbid: 'mb-3',
+                title: 'Neon Meridian (Live)',
+                artist: 'The Cardinal Waves',
+                // 57 as a sum of weighted parts can arrive.
+                similarityPct: 56.99999999999999,
+              ),
+            ]),
+          ),
+          locale: Locale(locale),
+        );
+
+        String on(String mbid) => tester
+            .widget<Text>(
+              find
+                  .descendant(
+                    of: find.bySemanticsIdentifier(
+                      SemanticsIds.candidate(mbid),
+                    ),
+                    matching: find.byType(Text),
+                  )
+                  .first,
+            )
+            .data!;
+        expect(on('mb-1'), '100$sign');
+        expect(on('mb-2'), '99$sign');
+        expect(on('mb-3'), '57$sign');
+      });
+
+      testWidgets('on a component, in $locale', (tester) async {
+        await _pump(
+          tester,
+          _repoWith(
+            scored(const [
+              ReviewCandidate(
+                mbid: 'mb-1',
+                title: 'Neon Meridian',
+                artist: 'The Cardinal Waves',
+                similarityPct: 12,
+                components: [
+                  CandidateComponent(name: 'artist', distance: 0, weight: 3),
+                  CandidateComponent(name: 'album', distance: 0.004, weight: 3),
+                  // 1 - 0.34 is 0.6599999999999999 in a double.
+                  CandidateComponent(name: 'tracks', distance: 0.34, weight: 2),
+                ],
+              ),
+            ]),
+          ),
+          locale: Locale(locale),
+        );
+
+        for (final (name, figure) in [
+          ('artist', '100$sign'),
+          ('album', '99$sign'),
+          ('tracks', '66$sign'),
+        ]) {
+          final bar = find.ancestor(
+            of: find.text(name),
+            matching: find.byType(Row),
+          );
+          expect(
+            find.descendant(of: bar.first, matching: find.text(figure)),
+            findsOneWidget,
+            reason: name,
+          );
+        }
+      });
+    }
   });
 
   testWidgets('a unit the library already holds says so and offers a copy', (

@@ -152,7 +152,12 @@ void main() {
       });
 
       test('an entry says where it came from and how it ended', () {
-        for (final origin in <String>['upload', 'acquisition']) {
+        for (final origin in <String>[
+          'upload',
+          'acquisition',
+          'scan',
+          'rematch',
+        ]) {
           expect(reviewOriginLabel(l10n, origin), isNot(origin));
         }
         expect(reviewOriginLabel(l10n, 'telepathy'), 'telepathy');

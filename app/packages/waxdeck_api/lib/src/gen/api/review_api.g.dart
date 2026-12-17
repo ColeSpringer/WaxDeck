@@ -170,9 +170,12 @@ abstract interface class ReviewApi {
   /// acquisition's track left with a title and no album is then given the
   /// `<Title> - Single` album a download kept as it is gets: a reverted
   /// download is unmatched again. Reverts of entries the matcher applied at its
-  /// own threshold feed the calibration statistics. Only administrators and the
-  /// deciding user may revert. Reverting anything but an applied entry answers
-  /// `conflict`.
+  /// own threshold feed the calibration statistics. An administrator may revert
+  /// any entry. Another caller may revert an entry from their own uploads,
+  /// acquisitions and rematches that they decided or that nobody decided (an
+  /// `auto-applied` entry, which carries no `decidedBy`). One somebody else
+  /// decided answers `forbidden`. Reverting anything but an applied entry
+  /// answers `conflict`.
   Future<ReviewEntry> revertReviewEntry(String entryId);
 
   /// `POST /review/decide`: Decide many review entries.

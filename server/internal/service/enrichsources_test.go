@@ -589,6 +589,50 @@ func TestAnItemFetchRunsTheCatalogPassOnlyForALiveBuiltin(t *testing.T) {
 	}
 }
 
+// An item marked unofficial runs no catalog pass, the fetch's or the
+// apply of a proposal's: that pass fills by name, and would give an
+// unofficial edit the cover of the official release it is titled like.
+func TestAnUnofficialItemRunsNoCatalogPass(t *testing.T) {
+	t.Parallel()
+	p := &quietLyricist{}
+	ctx, svc, uc, pid := openLyricsFixture(t, p)
+	apiPID, _ := fixtureTrackPID(t, ctx, svc, uc, "Amber Waves")
+	// Standing in for the registration a contact brings.
+	svc.Enrichment.sources.builtins = []enrich.Provider{&lyricist{name: enrich.ProviderLRCLIB}}
+	if _, err := svc.Enrichment.PutEnrichmentSources(ctx, uc, []EnrichmentSource{{"quiet", true}, {"lrclib", true}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Ingest.setReleaseStatus(ctx, pid, true, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name     string
+		proposal *EnrichProposalDTO
+	}{{"the fetch", nil}, {"a proposal's apply", &EnrichProposalDTO{}}} {
+		p.asked.Store(0)
+		_, skipped, err := svc.Enrichment.EnrichItemFor(ctx, uc, apiPID, []string{enrichWantLyrics}, tc.proposal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := p.asked.Load(); n != 0 {
+			t.Errorf("%s asked %d times, want no catalog pass", tc.name, n)
+		}
+		if !slices.Equal(skipped, []string{"lyrics: item is marked unofficial"}) {
+			t.Errorf("%s skipped %v, want lyrics skipped as unofficial", tc.name, skipped)
+		}
+	}
+	if err := svc.Ingest.setReleaseStatus(ctx, pid, false, false); err != nil {
+		t.Fatal(err)
+	}
+	p.asked.Store(0)
+	if _, _, err := svc.Enrichment.EnrichItemFor(ctx, uc, apiPID, []string{enrichWantLyrics}, &EnrichProposalDTO{}); err != nil {
+		t.Fatal(err)
+	}
+	if n := p.asked.Load(); n != 1 {
+		t.Errorf("an official item's proposal apply asked %d times, want once by the catalog's pass", n)
+	}
+}
+
 // A built-in ranked ahead of a provider is asked first on an item too: the
 // fetch and the preview leave the want to the catalog's pass, which asks in
 // order. The health fixer, which runs no such pass, asks the providers.

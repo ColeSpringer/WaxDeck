@@ -13571,11 +13571,11 @@
   "@reviewActionUnofficial": {
     "description": "Files the entry as a release no catalogue lists: a bootleg, a rip, a demo."
   },
-  "reviewApproveNotForAudiobook": "Approve is not offered for an audiobook; keep it as is.",
+  "reviewApproveNotForAudiobook": "Approve is not offered for an audiobook. Keep it as is.",
   "@reviewApproveNotForAudiobook": {
     "description": "Snackbar when the a key is pressed on a queue row whose entry is to be imported as an audiobook: a MusicBrainz release is music, so only the entry's other decisions apply."
   },
-  "reviewBulkHeldDuplicates": "{count, plural, =1{1 entry holds duplicates; open it to decide} other{{count} entries hold duplicates; open each to decide}}",
+  "reviewBulkHeldDuplicates": "{count, plural, =1{1 entry holds duplicates, so open it to decide} other{{count} entries hold duplicates, so open each to decide}}",
   "@reviewBulkHeldDuplicates": {
     "description": "Line of a bulk Approve's snackbar for the selected entries it left undecided because they hold files the library already has: the entry's own pane says which decisions those leave open. {count} is how many were left.",
     "placeholders": {
@@ -13584,7 +13584,7 @@
       }
     }
   },
-  "reviewBulkHeldMedium": "{count, plural, =1{1 entry is set to a medium a bulk decision does not cover; open it to decide} other{{count} entries are set to a medium a bulk decision does not cover; open each to decide}}",
+  "reviewBulkHeldMedium": "{count, plural, =1{1 entry is set to a medium a bulk decision does not cover, so open it to decide} other{{count} entries are set to a medium a bulk decision does not cover, so open each to decide}}",
   "@reviewBulkHeldMedium": {
     "description": "Line of a bulk decision's snackbar for the selected entries it left undecided because their medium, as the entry's own pane has it set, is not one a bulk decision sends (it carries none, and Approve is not offered for an audiobook). {count} is how many were left.",
     "placeholders": {
@@ -13602,13 +13602,13 @@
       }
     }
   },
-  "reviewCandidateLine": "{percent}% {title}, {artist}",
+  "reviewCandidateLine": "{percent} {title}, {artist}",
   "@reviewCandidateLine": {
-    "description": "The best candidate on a queue row: how close it is, then what it is. Spanish puts a space before the percent sign.",
+    "description": "The best candidate on a queue row: how close it is, then what it is. {percent} is already worded by the caller, sign included.",
     "placeholders": {
       "percent": {
         "type": "String",
-        "example": "94"
+        "example": "94%"
       },
       "title": {
         "type": "String",
@@ -13620,13 +13620,13 @@
       }
     }
   },
-  "reviewCandidateLineYear": "{percent}% {title}, {artist} ({year})",
+  "reviewCandidateLineYear": "{percent} {title}, {artist} ({year})",
   "@reviewCandidateLineYear": {
-    "description": "The best candidate on a queue row, where the release has a year.",
+    "description": "The best candidate on a queue row, where the release has a year. {percent} is already worded by the caller, sign included.",
     "placeholders": {
       "percent": {
         "type": "String",
-        "example": "94"
+        "example": "94%"
       },
       "title": {
         "type": "String",
@@ -13674,7 +13674,7 @@
   "@reviewCandidatesTitle": {
     "description": "Heading over the ranked releases the sources offered for this entry."
   },
-  "reviewDecideHeldInPane": "This entry holds duplicates; decide it with its own buttons.",
+  "reviewDecideHeldInPane": "This entry holds duplicates. Decide it with its own buttons.",
   "@reviewDecideHeldInPane": {
     "description": "Snackbar when the a or u key is pressed on a queue row whose entry is already open beside the queue and holds files the library already has: the open entry's own buttons say which decisions those files leave open."
   },
@@ -13766,7 +13766,7 @@
       }
     }
   },
-  "reviewDuplicateHelp": "Adding keeps one item; the file becomes a copy.",
+  "reviewDuplicateHelp": "Adding keeps one item. The file becomes a copy.",
   "@reviewDuplicateHelp": {
     "description": "Explanation under the duplicate warning on a review entry, shown when a file holds the same audio as an item the library has."
   },
@@ -13891,7 +13891,7 @@
   },
   "reviewHeaderFactsBy": "{count, plural, =1{1 track, {origin} by {who}} other{{count} tracks, {origin} by {who}}}",
   "@reviewHeaderFactsBy": {
-    "description": "The same line where the submitting account has a name. {origin} is already worded by the caller; {who} is the account's display name or username.",
+    "description": "The same line where the submitting account has a name. {origin} is already worded by the caller, and {who} is the account's display name or username.",
     "placeholders": {
       "count": {
         "type": "int",
@@ -13923,7 +13923,7 @@
   "@reviewLoadError": {
     "description": "Title of the error state when the queue would not load."
   },
-  "reviewLoadMoreFailed": "Could not load more; scroll to retry",
+  "reviewLoadMoreFailed": "Could not load more. Scroll to retry.",
   "@reviewLoadMoreFailed": {
     "description": "Snackbar when the next page of the queue failed. The rows already loaded stay, so nothing else would report it."
   },
@@ -13993,6 +13993,14 @@
   "@reviewOriginAcquisition": {
     "description": "Badge on a queue row: this entry came in through a download the server ran."
   },
+  "reviewOriginRematch": "Rematch",
+  "@reviewOriginRematch": {
+    "description": "Under an entry's title, where it came from: somebody asked for an item already in the library to be identified again. Followed by \"by\" and that account's name."
+  },
+  "reviewOriginScan": "Library scan",
+  "@reviewOriginScan": {
+    "description": "Under an entry's title, where it came from: the library scan found these files. No account is named after it."
+  },
   "reviewOriginUpload": "Upload",
   "@reviewOriginUpload": {
     "description": "Badge on a queue row: this entry came in through the upload screen."
@@ -14012,6 +14020,20 @@
       "best": {
         "type": "String",
         "example": "94% Long Exposure, Field Notes (2019)"
+      }
+    }
+  },
+  "reviewRowDecided": "{status}: {summary}",
+  "@reviewRowDecided": {
+    "description": "A decided entry's second line on a queue row: how it was decided, then what a pending row's second line says. {status} and {summary} are already worded.",
+    "placeholders": {
+      "status": {
+        "type": "String",
+        "example": "Applied automatically"
+      },
+      "summary": {
+        "type": "String",
+        "example": "9 tracks, 94% Long Exposure, Field Notes (2019)"
       }
     }
   },
@@ -14059,7 +14081,7 @@
   "@reviewSkippedDecidedEmptyMessage": {
     "description": "Empty state for a skipped identification that has already been decided."
   },
-  "reviewSkippedPendingEmptyMessage": "Not added; read any warning above, then decide.",
+  "reviewSkippedPendingEmptyMessage": "Not added. Read any warning above, then decide.",
   "@reviewSkippedPendingEmptyMessage": {
     "description": "Empty state for a skipped identification that is still pending, so it needs telling what to do."
   },

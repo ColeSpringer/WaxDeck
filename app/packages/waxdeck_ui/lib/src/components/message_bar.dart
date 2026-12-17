@@ -6,6 +6,7 @@ import '../tokens/colors.dart';
 import '../tokens/radii.dart';
 import '../tokens/typography.dart';
 import 'controls.dart';
+import 'screen_reader.dart';
 
 /// A short message along the bottom of a screen, with at most one action:
 /// a floating snack bar, drawn by the design system so that where it
@@ -198,7 +199,7 @@ class _WaxMessageBarState extends State<WaxMessageBar> {
       // Read aloud, it is there at once and gone at once. Held whole
       // rather than unwrapped: a reader starting or stopping turns that on
       // or off, and must find the nodes it listed still there.
-      final whole = MediaQuery.accessibleNavigationOf(context);
+      final whole = WaxScreenReader.of(context);
       bar = FadeTransition(
         opacity: whole ? kAlwaysCompleteAnimation : fade,
         child: ValueListenableBuilder<double>(

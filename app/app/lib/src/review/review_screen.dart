@@ -27,7 +27,7 @@ import 'review_entry_screen.dart';
 /// The review surface: the queue, with one entry beside it where there
 /// is room and in place of it where there is not. Both `/review`
 /// locations land here, so an entry keeps its own URL either way.
-class ReviewSurface extends StatelessWidget {
+class ReviewSurface extends StatefulWidget {
   const ReviewSurface({super.key, this.openEntryId});
 
   final String? openEntryId;
@@ -55,7 +55,53 @@ class ReviewSurface extends StatelessWidget {
   static const _twoPaneMinWidth = listMin + WaxSplitter.hitWidth + paneMin;
 
   @override
+  State<ReviewSurface> createState() => _ReviewSurfaceState();
+}
+
+class _ReviewSurfaceState extends State<ReviewSurface> {
+  GoRouterDelegate? _delegate;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final delegate = GoRouter.maybeOf(context)?.routerDelegate;
+    if (delegate == _delegate) return;
+    _delegate?.removeListener(_moved);
+    _delegate = delegate?..addListener(_moved);
+  }
+
+  @override
+  void dispose() {
+    _delegate?.removeListener(_moved);
+    super.dispose();
+  }
+
+  /// Puts the filter back to Pending once the location leaves review, so
+  /// home's notice and the sidebar open the queue there. The shell keeps
+  /// a branch's pages while another branch shows, so this surface, and
+  /// the filter with it, would otherwise outlive the visit. A push leaves
+  /// the location as it was, so a page pushed over an entry keeps it.
+  void _moved() {
+    final configuration = _delegate!.currentConfiguration;
+    if (configuration.isEmpty) return;
+    final path = configuration.uri.path;
+    if (path == WaxRoute.review || path.startsWith('${WaxRoute.review}/')) {
+      return;
+    }
+    final container = ProviderScope.containerOf(context, listen: false);
+    // Off a microtask: the delegate notifies in the middle of resolving a
+    // route, where provider state may not change. Selecting Pending again
+    // changes nothing, so further moves elsewhere read nothing.
+    scheduleMicrotask(
+      () => container
+          .read(reviewFilterProvider.notifier)
+          .select(ReviewFilter.pending),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final openEntryId = widget.openEntryId;
     // Measured, not the window's size class: the shell sidebar and the
     // console list take ~500px before this screen starts, and the queue
     // and the entry take the window's side insets inside theirs.
@@ -63,9 +109,9 @@ class ReviewSurface extends StatelessWidget {
       builder: (context, constraints) {
         final twoPane =
             constraints.maxWidth - MediaQuery.paddingOf(context).horizontal >=
-            _twoPaneMinWidth;
+            ReviewSurface._twoPaneMinWidth;
         if (openEntryId != null && !twoPane) {
-          return ReviewEntryScreen(entryId: openEntryId!);
+          return ReviewEntryScreen(entryId: openEntryId);
         }
         return ReviewScreen(openEntryId: twoPane ? openEntryId : null);
       },
@@ -691,7 +737,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
         ref.read(shellMessengerProvider).show(l10n.reviewLoadMoreFailed);
       }
     });
-    return AppShortcuts(
+    final page = AppShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyJ): () => _move(1),
         const SingleActivator(LogicalKeyboardKey.arrowDown): () => _move(1),
@@ -726,19 +772,21 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
           ),
         ],
         // The page's own foot bar, so the fill above it is handed none of
-        // the bottom inset.
+        // the bottom inset. A message rests above it, off its buttons.
         bottom: _selecting
-            ? _BulkBar(
-                count: _checked.length,
-                // Held while any entry it would send has a decision out,
-                // its own included.
-                busy:
-                    busy ||
-                    _checked.any(
-                      (id) => pending.contains(PendingAction.reviewEntry(id)),
-                    ),
-                busyBy: (action) => busyBy(_bulkWork(action)),
-                onDecide: _decideBulk,
+            ? ShellMessageClearance(
+                child: _BulkBar(
+                  count: _checked.length,
+                  // Held while any entry it would send has a decision out,
+                  // its own included.
+                  busy:
+                      busy ||
+                      _checked.any(
+                        (id) => pending.contains(PendingAction.reviewEntry(id)),
+                      ),
+                  busyBy: (action) => busyBy(_bulkWork(action)),
+                  onDecide: _decideBulk,
+                ),
               )
             : null,
         // A fill, not a body: the list needs a bounded height and a scroll
@@ -830,6 +878,27 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
           ],
         ),
       ),
+    );
+    // With an entry beside the list, messages rest over the entry, whose
+    // decisions they mostly confirm, clear of its decision bar: drawn
+    // across both they would lie over the queue's rows. The list's width
+    // is the one the panes are drawn at, so this follows the seam.
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final insets = MediaQuery.paddingOf(context);
+        final rtl = Directionality.of(context) == TextDirection.rtl;
+        return ShellMessageMargin(
+          start: widget.openEntryId == null
+              ? 0
+              : (rtl ? insets.right : insets.left) +
+                    _listWidth(
+                      constraints.maxWidth - insets.horizontal,
+                      seamAt,
+                    ) +
+                    WaxSplitter.hitWidth,
+          child: page,
+        );
+      },
     );
   }
 
@@ -1175,8 +1244,12 @@ class _ReviewRow extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback onLongPress;
 
-  static String bestLine(AppLocalizations l10n, CandidateSummary best) {
-    final percent = '${best.similarityPct.round()}';
+  static String bestLine(
+    AppLocalizations l10n,
+    WaxLocalizations wax,
+    CandidateSummary best,
+  ) {
+    final percent = wax.percentOf(reviewPercent(best.similarityPct));
     final year = best.year;
     return year == null
         ? l10n.reviewCandidateLine(percent, best.title, best.artist)
@@ -1254,12 +1327,7 @@ class _ReviewRow extends StatelessWidget {
                     )
                   else
                     Text(
-                      best == null
-                          ? l10n.reviewRowNoCandidates(entry.trackCount)
-                          : l10n.reviewRowBest(
-                              entry.trackCount,
-                              bestLine(l10n, best),
-                            ),
+                      _summary(l10n, context.waxL10n),
                       style: WaxType.caption.copyWith(
                         color: best == null
                             ? colors.textTertiary
@@ -1286,14 +1354,25 @@ class _ReviewRow extends StatelessWidget {
                 emphasis: true,
               ),
             ],
-            if (entry.status != 'pending') ...<Widget>[
-              const SizedBox(width: WaxSpace.s4),
-              CodecChip(entry.status),
-            ],
           ],
         ),
       ),
     );
+  }
+
+  /// The row's second line: how many files and the best candidate, led
+  /// on a decided row by how it was decided. In a chip beside the origin
+  /// badge a worded status runs past the narrowest list and a phone at
+  /// larger text. At the head of the line it stays whole, and only the
+  /// line's tail gives way.
+  String _summary(AppLocalizations l10n, WaxLocalizations wax) {
+    final best = entry.best;
+    final summary = best == null
+        ? l10n.reviewRowNoCandidates(entry.trackCount)
+        : l10n.reviewRowBest(entry.trackCount, bestLine(l10n, wax, best));
+    return entry.status == 'pending'
+        ? summary
+        : l10n.reviewRowDecided(reviewStatusLabel(l10n, entry.status), summary);
   }
 
   /// Where the unit came from, in the badge that would otherwise say

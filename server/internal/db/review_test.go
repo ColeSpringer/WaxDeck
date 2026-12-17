@@ -83,3 +83,77 @@ func TestReviewStatsScopedToUploader(t *testing.T) {
 		}
 	}
 }
+
+// A finished identify job leaves the queue, unless a new search queued
+// its entry again after the run wrote its result: then the job stays,
+// lease released, so the new search runs.
+func TestCompleteMatchKeepsTheJobOfANewSearch(t *testing.T) {
+	d := openTest(t)
+	ctx := context.Background()
+	e := ReviewEntry{ID: "rv-1", Kind: "import", Status: "pending", MediaType: "music",
+		Identifying: true, Payload: "{}", CreatedAtNS: 1}
+	if err := d.InsertReviewEntryLinked(ctx, e, nil); err != nil {
+		t.Fatal(err)
+	}
+	lease := func() MatchQueueRow {
+		t.Helper()
+		row, err := d.LeaseMatch(ctx, 10, 1000, 5)
+		if err != nil {
+			t.Fatalf("leasing: %v", err)
+		}
+		return row
+	}
+	row := lease()
+	// The run writes its result, then a new search lands before the run
+	// completes.
+	e.Identifying = false
+	if ok, err := d.UpdateIdentifyResult(ctx, e, "{}"); err != nil || !ok {
+		t.Fatalf("the run's write = %v, %v", ok, err)
+	}
+	e.Identifying, e.Payload = true, `{"override":{"title":"x"}}`
+	if err := d.ReidentifyReviewEntry(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.CompleteMatch(ctx, row.ID); err != nil {
+		t.Fatal(err)
+	}
+	again := lease()
+	if again.ID != row.ID {
+		t.Fatalf("leased job %d, want the kept job %d", again.ID, row.ID)
+	}
+	e.Identifying = false
+	if ok, err := d.UpdateIdentifyResult(ctx, e, e.Payload); err != nil || !ok {
+		t.Fatalf("the new run's write = %v, %v", ok, err)
+	}
+	if err := d.CompleteMatch(ctx, again.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.LeaseMatch(ctx, 10, 1000, 5); err != ErrNotFound {
+		t.Fatalf("lease after the new run completed = %v, want an empty queue", err)
+	}
+}
+
+// A new search that cannot queue its job leaves the entry as it was:
+// an entry marked identifying with no job never stops spinning.
+func TestReidentifyReviewEntryIsAllOrNothing(t *testing.T) {
+	d := openTest(t)
+	ctx := context.Background()
+	e := ReviewEntry{ID: "rv-1", Kind: "import", Status: "pending", MediaType: "music", Payload: "{}", CreatedAtNS: 1}
+	if err := d.InsertReviewEntry(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Writer().ExecContext(ctx, `CREATE TRIGGER refuse BEFORE INSERT ON match_queue BEGIN SELECT RAISE(ABORT, 'refused'); END`); err != nil {
+		t.Fatal(err)
+	}
+	e.Identifying = true
+	if err := d.ReidentifyReviewEntry(ctx, e); err == nil {
+		t.Fatal("the new search stood with its job refused")
+	}
+	got, err := d.ReviewEntryByID(ctx, e.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Identifying {
+		t.Error("the entry is identifying with no job queued")
+	}
+}

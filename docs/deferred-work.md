@@ -423,6 +423,28 @@ Every entry carries a gate tag saying what actually blocks it:
   other route: it reverses the rule that rendering never waits on a
   font, and a slow first load still races. Deferred by the owner on
   2026-12-15.
+- `[in-repo]` **Every web visitor carries the semantics tree that browser
+  automation needs.** `holdSemanticsForAutomation`
+  (`shell/automation_semantics.dart`) turns semantics on from the first
+  frame on the web, because the e2e suite drives the app through
+  `flt-semantics-identifier`, so the engine keeps a DOM node in step with
+  every semantics node on every frame, for everyone. Measured 2026-12-17
+  on a 5,000-item tracks index in headless Chromium at 1280x720, 120
+  wheel steps, eight runs per build in alternating order on a quiet
+  machine: unthrottled, both builds hold the 60 fps cap (59.8 against
+  60.0, no long frames). With Chromium's CPU throttling at 4x, standing
+  in for a slow laptop or a phone's browser, the build holding semantics
+  drew 28.3 fps against 35.9 without it, with 23.8% of frames over 50 ms
+  against 16.4% (95th percentile 100 ms against 83 ms). Wanted: the e2e
+  harness turning semantics on for its own pages (Flutter's accessibility
+  placeholder, or a switch only test builds read) and the app holding
+  nothing. The change has to recheck what assumes the tree is always on:
+  the login's password-manager fill and the observer `web/index.html`
+  runs over its hidden form (see the autofill entry below),
+  `a11y-audit.spec.ts`, and a screen reader, which would then turn the
+  tree on through Flutter's placeholder button as on any Flutter web app.
+  Message timing needs nothing: `WaxScreenReader` reads accessible
+  navigation as a screen reader again once nothing holds the tree.
 - `[decision]` **CI runs the engine at the go.mod pin, not the image
   users pull** (2026-11-06). `deploy/compose.yaml` names WaxFlow's own
   image, which does not exist yet, so the compose job builds the stock

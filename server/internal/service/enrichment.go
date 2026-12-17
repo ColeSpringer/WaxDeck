@@ -670,6 +670,8 @@ func (l *Enrichment) enrichItemFully(ctx context.Context, reader *UserCtx, it *m
 // runs only while a want is still unmet: a met one would buy nothing but the
 // pass's other fills, such as the release group's front, a picture its album
 // and every sibling show. Who filled an artifact is read back from provenance.
+// An item marked unofficial runs none: the pass matches by name, so it would
+// give an unofficial edit the official release's cover.
 func (l *Enrichment) enrichItemCatalogPass(ctx context.Context, it *model.ItemView, wants []string, applied, skipped *[]string) {
 	var builtinWants []string
 	for _, w := range wants {
@@ -678,6 +680,17 @@ func (l *Enrichment) enrichItemCatalogPass(ctx context.Context, it *model.ItemVi
 		}
 	}
 	if len(builtinWants) == 0 {
+		return
+	}
+	unofficial, err := l.markedUnofficial(ctx, it.PID)
+	if err != nil {
+		l.log.Warn("enrich: reading an item's release status", "item", it.PID, "err", err)
+		return
+	}
+	if unofficial {
+		for _, w := range builtinWants {
+			*skipped = append(dropEntriesWithPrefix(*skipped, w+":"), w+": item is marked unofficial")
+		}
 		return
 	}
 	phases := itemPassPhases(builtinWants, l.lib.EnrichmentPhases())
@@ -691,7 +704,7 @@ func (l *Enrichment) enrichItemCatalogPass(ctx context.Context, it *model.ItemVi
 	// entities and never overwrites, so a provider only fills real gaps. It
 	// runs synchronously under the engine's shared enrich lease.
 	inline := l.Jobs.inlineCall("enrich")
-	_, err := l.lib.Enrich(ctx, waxbin.EnrichOptions{ItemPID: it.PID, Phases: phases})
+	_, err = l.lib.Enrich(ctx, waxbin.EnrichOptions{ItemPID: it.PID, Phases: phases})
 	inline()
 	if err != nil {
 		if jobs.IsLeaseHeld(err) {
@@ -855,20 +868,8 @@ func (l *Enrichment) loadEnrichItemState(ctx context.Context, pid model.PID) (en
 	if st.it, err = l.lib.Get(ctx, pid); err != nil {
 		return st, classify(err)
 	}
-	tags, err := l.lib.ItemTags(ctx, pid)
-	if err != nil {
-		return st, classify(err)
-	}
-	for _, t := range tags {
-		if t.Key != releaseStatusKey {
-			continue
-		}
-		for _, v := range t.Values {
-			if v == releaseStatusUnofficial || v == releaseStatusBootleg {
-				st.unofficial = true
-				return st, nil
-			}
-		}
+	if st.unofficial, err = l.markedUnofficial(ctx, pid); err != nil || st.unofficial {
+		return st, err
 	}
 	prov, err := l.lib.Provenance(ctx, pid)
 	if err != nil {
@@ -880,6 +881,26 @@ func (l *Enrichment) loadEnrichItemState(ctx context.Context, pid model.PID) (en
 		}
 	}
 	return st, nil
+}
+
+// markedUnofficial reports whether the item's release status marks it
+// unofficial or a bootleg.
+func (l *Enrichment) markedUnofficial(ctx context.Context, pid model.PID) (bool, error) {
+	tags, err := l.lib.ItemTags(ctx, pid)
+	if err != nil {
+		return false, classify(err)
+	}
+	for _, t := range tags {
+		if t.Key != releaseStatusKey {
+			continue
+		}
+		for _, v := range t.Values {
+			if v == releaseStatusUnofficial || v == releaseStatusBootleg {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 // enrichProposeNow runs the registered providers for the wanted

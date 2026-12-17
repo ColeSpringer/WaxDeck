@@ -421,4 +421,24 @@ void main() {
     );
     expect(find.bySemanticsLabel('Scan started'), findsOneWidget);
   });
+
+  testWidgets('rises as ever where the app holds accessible navigation on '
+      'for everyone', (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(accessibleNavigation: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    WaxScreenReader.heldForAutomation = true;
+    addTearDown(() => WaxScreenReader.heldForAutomation = false);
+    final motion = AnimationController(
+      vsync: const TestVSync(),
+      duration: const Duration(milliseconds: 250),
+    );
+    addTearDown(motion.dispose);
+    await _pump(
+      tester,
+      WaxMessageBar(message: 'Scan started', animation: motion),
+    );
+
+    expect(tester.getSize(find.byType(WaxMessageBar)).height, 0);
+  });
 }

@@ -686,9 +686,8 @@ class _ActionBar extends StatelessWidget {
                 children: <Widget>[
                   Expanded(
                     child: Text(
-                      // Worded, because the filter chips one screen back
-                      // are, and a raw token here would disagree with
-                      // them. The row's monospace chip keeps the token.
+                      // Worded, as the filter chips one screen back and
+                      // the queue's rows are.
                       l10n.reviewDecidedStatus(
                         reviewStatusLabel(l10n, detail.status),
                       ),
@@ -1119,7 +1118,9 @@ class _CandidateTile extends StatelessWidget {
               Row(
                 children: <Widget>[
                   Text(
-                    '${candidate.similarityPct.round()}%',
+                    context.waxL10n.percentOf(
+                      reviewPercent(candidate.similarityPct),
+                    ),
                     style: WaxType.monoData.copyWith(
                       color: selected
                           ? colors.onAccentContainer
@@ -1199,7 +1200,7 @@ class _ComponentBar extends StatelessWidget {
         SizedBox(width: 48, child: WaxProgressBar(value: closeness)),
         const SizedBox(width: WaxSpace.s4),
         Text(
-          '${(closeness * 100).round()}%',
+          context.waxL10n.percentOf(reviewPercent(closeness * 100)),
           style: WaxType.monoData.copyWith(color: tint),
         ),
       ],

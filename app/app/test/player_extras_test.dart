@@ -159,6 +159,43 @@ void main() {
       );
     });
 
+    // The web engine reports accessible navigation to every visitor once
+    // the app holds the semantics tree on, so there it is no reader.
+    testWidgets('but goes away as ever where accessible navigation is held '
+        'on for everyone', (tester) async {
+      _phone(tester);
+      // As the hold on the semantics tree sets it, without the handle a
+      // widget test must let go of before its teardowns run.
+      WaxScreenReader.heldForAutomation = true;
+      addTearDown(() => WaxScreenReader.heldForAutomation = false);
+      final repo = FakeRepository()..waveforms[_pid] = _measured();
+      final container = playbackContainer(
+        repo: repo,
+        engine: FakeEngine(mediaDuration: const Duration(milliseconds: 214000)),
+      );
+      PlayerHarness(container).play([testItem(_pid)]);
+      await mountHost(
+        tester,
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(400, 800),
+            accessibleNavigation: true,
+          ),
+          child: routedHost(const VisualizerScreen()),
+        ),
+        container: container,
+      );
+      await tester.pumpAndSettle();
+
+      await tester.pump(const Duration(seconds: 4));
+      expect(
+        tester
+            .widget<AnimatedOpacity>(find.byType(AnimatedOpacity).first)
+            .opacity,
+        0,
+      );
+    });
+
     testWidgets('holds the screen awake, and lets it go on the way out', (
       tester,
     ) async {

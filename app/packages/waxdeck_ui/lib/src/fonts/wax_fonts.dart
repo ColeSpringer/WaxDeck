@@ -301,9 +301,10 @@ abstract final class WaxFonts {
     // description characters, the symbol and punctuation blocks through
     // enclosed letters and CJK compatibility (track listings lean on
     // things like circled numbers and squared units), kana, the Han
-    // blocks, hangul syllables, compatibility ideographs, vertical
-    // forms, and the full/halfwidth forms: any of them means CJK text
-    // is on screen.
+    // blocks, hangul syllables, compatibility ideographs, vertical and
+    // small forms (the tortoise-shell brackets titles wrap a version
+    // in), and the full/halfwidth forms: any of them means CJK text is
+    // on screen, and no eager face draws them.
     if (rune >= 0x1100 && rune <= 0x11FF) return WaxScript.cjk;
     if (rune >= 0x2D00 && rune <= 0x2D2F) return WaxScript.georgian;
     if (rune >= 0x2D80 && rune <= 0x2DDF) return WaxScript.ethiopic;
@@ -336,7 +337,8 @@ abstract final class WaxFonts {
     if (rune >= 0xFB1D && rune <= 0xFB4F) return WaxScript.hebrew;
     if (rune >= 0xFB50 && rune <= 0xFDFF) return WaxScript.arabic;
     if (rune == 0xFE0F) return WaxScript.emoji;
-    if (rune >= 0xFE30 && rune <= 0xFE4F) return WaxScript.cjk;
+    if (rune >= 0xFE10 && rune <= 0xFE19) return WaxScript.cjk;
+    if (rune >= 0xFE30 && rune <= 0xFE6B) return WaxScript.cjk;
     // Ends at U+FEFE: U+FEFF is the byte-order mark, not an Arabic
     // presentation form, and BOMs routinely survive UTF-16 taggers into
     // ID3 text; one stray BOM must not download the Arabic face.

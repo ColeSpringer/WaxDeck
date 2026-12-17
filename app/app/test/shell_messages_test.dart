@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -1440,6 +1441,61 @@ void main() {
       expect(find.text('Saved'), findsOneWidget);
     });
 
+    testWidgets('an offer made to wait stays when what queued behind it is '
+        'taken back', (tester) async {
+      final container = await onHome(tester);
+      final messenger = container.read(shellMessengerProvider)
+        ..show(
+          'Marked finished',
+          actionLabel: 'Undo',
+          onAction: () {},
+          persist: true,
+        )
+        ..show(
+          'Download failed',
+          actionLabel: 'Retry',
+          onAction: () {},
+          channel: ShellChannel.downloads,
+          subject: 'dl-1',
+        );
+      await tester.pump(const Duration(seconds: 1));
+      messenger.withdraw(ShellChannel.downloads, 'dl-1');
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Download failed', skipOffstage: false), findsNothing);
+      expect(find.text('Marked finished'), findsOneWidget);
+    });
+
+    testWidgets('an offer made to wait stays when what queued behind it went '
+        'stale under a sheet', (tester) async {
+      final container = await onHome(tester);
+      container.read(shellMessengerProvider)
+        ..show(
+          'Marked finished',
+          actionLabel: 'Undo',
+          onAction: () {},
+          persist: true,
+        )
+        ..show('Saved');
+      await tester.pump(const Duration(seconds: 1));
+      unawaited(
+        showWaxSheet<void>(
+          context: home(tester),
+          builder: (context) => const SizedBox(height: 200),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 6));
+      Navigator.of(home(tester)).pop();
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Saved', skipOffstage: false), findsNothing);
+      expect(find.text('Marked finished'), findsOneWidget);
+    });
+
     testWidgets("is drawn on a page a dialog opens over the session's "
         'pages, and has its time there', (tester) async {
       final container = await onHome(tester);
@@ -1792,6 +1848,48 @@ void main() {
       });
     }
   });
+
+  for (final direction in TextDirection.values) {
+    testWidgets('a message on a page that keeps its start clear rests past '
+        'it, $direction', (tester) async {
+      tester.view
+        ..physicalSize = const Size(1000, 800)
+        ..devicePixelRatio = 1
+        ..padding = const FakeViewPadding(left: 40, right: 30);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        ProviderScope(
+          child: localizedHost(
+            ShellMessageHost(
+              child: Directionality(
+                textDirection: direction,
+                child: const ShellMessageMargin(
+                  start: 300,
+                  child: ShellMessageArea(child: SizedBox.expand()),
+                ),
+              ),
+            ),
+            theme: buildWaxTheme(),
+          ),
+        ),
+      );
+      ProviderScope.containerOf(tester.element(find.byType(ShellMessageHost)))
+          .read(shellMessengerProvider)
+          .show('Decided 1 entry');
+      await tester.pumpAndSettle();
+
+      // Past the margin rather than the inset under it, and inside the
+      // inset at the other side: the bar floats its own inset in.
+      final bar = barOf(tester, 'Decided 1 entry');
+      final inset = WaxMessageBar.inset;
+      expect(
+        (bar.left, bar.right),
+        direction == TextDirection.ltr
+            ? (300 + inset.left, 1000 - 30 - inset.right)
+            : (40 + inset.left, 1000 - 300 - inset.right),
+      );
+    });
+  }
 
   group('a message held through a page transition', () {
     const text = 'Marked finished';
@@ -3178,6 +3276,189 @@ void main() {
       expect(find.text('Scan started'), findsOneWidget);
       await outlast(tester);
       expect(find.text('Link copied'), findsOneWidget);
+    });
+  });
+
+  // The web engine reports accessible navigation to every visitor once
+  // the app holds the semantics tree on for automation, so there it is
+  // no screen reader.
+  group('an offer where accessible navigation is held on for everyone', () {
+    const text = 'Decided 1 entry';
+
+    /// The whole app with accessible navigation reported, the semantics
+    /// tree held on for automation unless not [held], and its messenger.
+    Future<ShellMessenger> pumpReported(
+      WidgetTester tester, {
+      bool held = true,
+    }) async {
+      if (held) {
+        // As the hold on the semantics tree sets it, without the handle a
+        // widget test must let go of before its teardowns run.
+        WaxScreenReader.heldForAutomation = true;
+        addTearDown(() => WaxScreenReader.heldForAutomation = false);
+      }
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(accessibleNavigation: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      final container = _signedInContainer();
+      await pumpWholeApp(tester, container: container);
+      return container.read(shellMessengerProvider);
+    }
+
+    void offer(ShellMessenger messenger) =>
+        messenger.show(text, actionLabel: 'Undo', onAction: () {});
+
+    Finder box(String text) => find
+        .ancestor(of: find.text(text), matching: find.byType(WaxMessageBar))
+        .first;
+
+    /// The height of the box the bar of [text] floats in at rest.
+    double whole(WidgetTester tester, String text) =>
+        tester
+            .getSize(
+              find
+                  .ancestor(
+                    of: find.text(text),
+                    matching: find.byType(Material),
+                  )
+                  .first,
+            )
+            .height +
+        WaxMessageBar.inset.vertical;
+
+    Future<TestGesture> pointAt(WidgetTester tester, Offset at) async {
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: at);
+      addTearDown(mouse.removePointer);
+      await tester.pump();
+      return mouse;
+    }
+
+    testWidgets('leaves after ten seconds, with no close control', (
+      tester,
+    ) async {
+      final messenger = await pumpReported(tester);
+      offer(messenger);
+      await tester.pumpAndSettle();
+      expect(tester.widget<WaxMessageBar>(box(text)).onClose, isNull);
+
+      await tester.pump(const Duration(seconds: 9));
+      expect(find.text(text), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.text(text), findsNothing);
+    });
+
+    testWidgets('comes and goes with its motion', (tester) async {
+      final messenger = await pumpReported(tester);
+      offer(messenger);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 125));
+      expect(tester.getSize(box(text)).height, lessThan(whole(tester, text)));
+
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text(text), findsOneWidget, reason: 'fading where it is');
+      await tester.pumpAndSettle();
+      expect(find.text(text), findsNothing);
+    });
+
+    testWidgets('stays while the pointer is over it, and has the rest of its '
+        'time once it is not', (tester) async {
+      final messenger = await pumpReported(tester);
+      offer(messenger);
+      await tester.pumpAndSettle();
+
+      final mouse = await pointAt(tester, tester.getCenter(find.text(text)));
+      await tester.pump(const Duration(seconds: 15));
+      expect(find.text(text), findsOneWidget);
+
+      await mouse.moveTo(Offset.zero);
+      await tester.pump(const Duration(seconds: 9));
+      expect(find.text(text), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.text(text), findsNothing);
+    });
+
+    testWidgets('stays while focus is inside it, and has the rest of its time '
+        'once it is not', (tester) async {
+      final messenger = await pumpReported(tester);
+      offer(messenger);
+      await tester.pumpAndSettle();
+
+      Focus.of(tester.element(find.text('Undo'))).requestFocus();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 15));
+      expect(find.text(text), findsOneWidget);
+
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 9));
+      expect(find.text(text), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.text(text), findsNothing);
+    });
+
+    testWidgets('gives way to a message waiting behind it after the usual '
+        'time', (tester) async {
+      final messenger = await pumpReported(tester);
+      offer(messenger);
+      await tester.pump();
+      messenger.show('Scan started');
+      await tester.pump(const Duration(seconds: 3));
+      expect(find.text(text), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.text(text), findsNothing);
+      expect(find.text('Scan started'), findsOneWidget);
+    });
+
+    testWidgets('gives way to nothing while the pointer is over it, and at '
+        'once as the pointer leaves, its usual time had', (tester) async {
+      final messenger = await pumpReported(tester);
+      offer(messenger);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 5));
+      final mouse = await pointAt(tester, tester.getCenter(find.text(text)));
+      messenger.show('Scan started');
+      await tester.pump(const Duration(seconds: 15));
+      expect(find.text(text), findsOneWidget);
+      expect(find.text('Scan started'), findsNothing);
+
+      await mouse.moveTo(Offset.zero);
+      await tester.pumpAndSettle();
+      expect(find.text(text), findsNothing);
+      expect(find.text('Scan started'), findsOneWidget);
+    });
+
+    testWidgets('a message with no action has its usual time', (tester) async {
+      final messenger = await pumpReported(tester);
+      messenger.show('Scan started');
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 3));
+      expect(find.text('Scan started'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.text('Scan started'), findsNothing);
+    });
+
+    testWidgets('elsewhere waits for its action, there at once', (
+      tester,
+    ) async {
+      final messenger = await pumpReported(tester, held: false);
+      offer(messenger);
+      await tester.pump();
+      expect(tester.getSize(box(text)).height, whole(tester, text));
+
+      await tester.pump(const Duration(seconds: 30));
+      expect(find.text(text), findsOneWidget);
+      expect(tester.widget<WaxMessageBar>(box(text)).onClose, isNotNull);
     });
   });
 

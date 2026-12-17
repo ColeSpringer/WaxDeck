@@ -1,9 +1,9 @@
 import 'dart:ui' as ui;
 
 import 'package:flutter/semantics.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck/src/shell/automation_semantics.dart';
+import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 void main() {
   _SpyBinding();
@@ -66,9 +66,23 @@ void main() {
     (tester) async {
       final hold = holdSemanticsForAutomation(web: true);
       final enabled = SemanticsBinding.instance.semanticsEnabled;
+      // Which makes accessible navigation no sign of a screen reader, for
+      // as long as it is held.
+      final heldForAutomation = WaxScreenReader.heldForAutomation;
       hold?.dispose();
       expect(hold, isNotNull);
       expect(enabled, isTrue);
+      expect(heldForAutomation, isTrue);
+      expect(WaxScreenReader.heldForAutomation, isFalse);
+    },
+  );
+
+  testWidgets(
+    'elsewhere nothing is held, and accessible navigation is a screen reader',
+    semanticsEnabled: false,
+    (tester) async {
+      expect(holdSemanticsForAutomation(web: false), isNull);
+      expect(WaxScreenReader.heldForAutomation, isFalse);
     },
   );
 }

@@ -1378,6 +1378,9 @@ func (l *Ingest) DrainMatchQueue(ctx context.Context) bool {
 		l.log.Warn("identify failed", "entry", entry.ID, "attempt", row.Attempts+1, "err", err)
 		return true
 	}
+	if l.identifiedHook != nil {
+		l.identifiedHook(entry.ID)
+	}
 	if err := l.db.CompleteMatch(ctx, row.ID); err != nil {
 		l.log.Warn("completing match work", "entry", entry.ID, "err", err)
 	}
@@ -2021,15 +2024,14 @@ func (l *Ingest) applyEntry(ctx context.Context, entry *wdb.ReviewEntry, payload
 	entry.Snapshot = string(rawSnap)
 	entry.AppliedMBID = cand.MBID
 	entry.Auto = auto
-	entry.Status = reviewApplied
+	status, by := reviewApplied, ""
 	if auto {
-		entry.Status = reviewAutoApplied
+		status = reviewAutoApplied
 	}
-	entry.DecidedAtNS = time.Now().UnixNano()
-	entry.DecidedBy = ""
 	if decider != nil {
-		entry.DecidedBy = decider.ID
+		by = decider.ID
 	}
+	markDecided(entry, status, by)
 	entry.BestMBID = cand.MBID
 	entry.BestTitle = cand.Title
 	entry.BestArtist = cand.Artist

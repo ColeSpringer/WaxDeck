@@ -170,7 +170,33 @@ func (d *DB) SetPendingSnapshot(ctx context.Context, id, snapshot string) error 
 
 // UpdateReviewEntry rewrites a stored entry (same id).
 func (d *DB) UpdateReviewEntry(ctx context.Context, e ReviewEntry) error {
-	res, err := d.w.ExecContext(ctx, `
+	return updateReviewEntry(ctx, d.w, e)
+}
+
+// ReidentifyReviewEntry rewrites a stored entry and queues it to
+// identify, in one transaction: an entry marked identifying always has a
+// job, and a run completing meanwhile finds the job held for the new
+// search (CompleteMatch).
+func (d *DB) ReidentifyReviewEntry(ctx context.Context, e ReviewEntry) error {
+	tx, err := d.w.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("db: queuing review entry to identify: %w", err)
+	}
+	defer tx.Rollback()
+	if err := enqueueMatch(ctx, tx, e.ID); err != nil {
+		return err
+	}
+	if err := updateReviewEntry(ctx, tx, e); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("db: queuing review entry to identify: %w", err)
+	}
+	return nil
+}
+
+func updateReviewEntry(ctx context.Context, x execer, e ReviewEntry) error {
+	res, err := x.ExecContext(ctx, `
 		UPDATE review_entries SET kind = ?, status = ?, media_type = ?, origin = ?,
 			library_pid = ?, uploaded_by = ?, title = ?, artist = ?, track_count = ?,
 			identifying = ?, best_mbid = ?, best_title = ?, best_artist = ?,
@@ -372,12 +398,8 @@ func (d *DB) PendingReviewUnits(ctx context.Context) ([]PendingReviewUnit, error
 	return out, rows.Err()
 }
 
-// EnqueueMatch queues an entry for the identify worker. Re-queueing an
-// already queued entry is a no-op.
-func (d *DB) EnqueueMatch(ctx context.Context, entryID string) error {
-	return enqueueMatch(ctx, d.w, entryID)
-}
-
+// enqueueMatch queues an entry for the identify worker. Re-queueing an
+// already queued entry keeps its row.
 func enqueueMatch(ctx context.Context, x execer, entryID string) error {
 	// A queued entry has its backoff cleared: both callers are fresh
 	// intent. The lease is left alone, so a running job is never stolen.
@@ -420,9 +442,26 @@ func (d *DB) LeaseMatch(ctx context.Context, nowNS, leaseNS int64, maxAttempts i
 	return r, nil
 }
 
-// CompleteMatch removes a finished identify job.
+// CompleteMatch removes a finished identify job, unless its entry is
+// pending and identifying: a new search queued after the run wrote its
+// result. That job is released to be leased again instead, as one
+// change, so the entry never waits on a job that is gone.
 func (d *DB) CompleteMatch(ctx context.Context, id int64) error {
-	if _, err := d.w.ExecContext(ctx, `DELETE FROM match_queue WHERE id = ?`, id); err != nil {
+	tx, err := d.w.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("db: completing match: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM match_queue WHERE id = ? AND NOT EXISTS (
+			SELECT 1 FROM review_entries r
+			WHERE r.id = match_queue.entry_id AND r.status = 'pending' AND r.identifying = 1)`, id); err != nil {
+		return fmt.Errorf("db: completing match: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE match_queue SET lease_until_ns = 0 WHERE id = ?`, id); err != nil {
+		return fmt.Errorf("db: completing match: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("db: completing match: %w", err)
 	}
 	return nil

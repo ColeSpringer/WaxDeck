@@ -532,7 +532,7 @@
   },
   "percentOf": "{percent}%",
   "@percentOf": {
-    "description": "A proportion, as a screen reader hears it from a slider or a splitter. Some languages put a space before the sign.",
+    "description": "A proportion, drawn or spoken: a slider or a splitter announces it, and a match score shows it. Some languages put a space before the sign.",
     "placeholders": {
       "percent": {
         "type": "int",

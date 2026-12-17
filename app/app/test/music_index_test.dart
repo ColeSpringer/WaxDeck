@@ -219,7 +219,7 @@ void main() {
       reason: 'the rows',
     );
     expect(
-      tester.widget<ShellMessageMargin>(find.byType(ShellMessageMargin)).right,
+      tester.widget<ShellMessageMargin>(find.byType(ShellMessageMargin)).end,
       900 - rail.left,
       reason: "the page's messages keep clear of the rail where it stands",
     );

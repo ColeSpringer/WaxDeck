@@ -11341,20 +11341,22 @@ paths:
         "400":
           description: >
             The request is malformed (code `invalid-request`). Besides a
-            body that does not parse, this answers a `mediaType` the
-            decision cannot take (see `ReviewDecision.mediaType`), and
-            `useSuggested` with `as-is` or `unofficial`, on an import as
-            music, on an entry that offers no `suggested` artist and
-            title. An already decided entry answers `conflict` before
-            any of these.
+            body that does not parse, this answers an unknown `action`,
+            a `mediaType` the decision cannot take (see
+            `ReviewDecision.mediaType`), `useSuggested` with
+            `as-is` or `unofficial`, on an import as music, on an entry
+            that offers no `suggested` artist and title, `approve` on an
+            entry with no candidates, `approve` naming a `candidateMbid`
+            that is not one of the entry's candidates, and `discard` on
+            an entry that stages no files (a `scan` or `rematch` entry).
+            An already decided entry answers `conflict` before any of
+            these.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "401":
           $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -11472,9 +11474,12 @@ paths:
         album a download kept as it is gets: a reverted download is
         unmatched again.
         Reverts of entries the matcher applied at its own threshold feed
-        the calibration statistics. Only administrators and the deciding
-        user may revert. Reverting anything but an applied entry answers
-        `conflict`.
+        the calibration statistics. An administrator may revert any
+        entry. Another caller may revert an entry from their own
+        uploads, acquisitions and rematches that they decided or that
+        nobody decided (an `auto-applied` entry, which carries no
+        `decidedBy`). One somebody else decided answers `forbidden`.
+        Reverting anything but an applied entry answers `conflict`.
       tags: [review]
       responses:
         "200":
@@ -25724,7 +25729,9 @@ components:
         decidedBy:
           type: string
           description: >
-            The deciding user's pid; absent on `auto-applied` entries.
+            The deciding user's pid. Absent on `auto-applied` entries,
+            and on a `discarded` entry the server closed because its
+            upload expired before anyone decided it.
 
     CandidateSummary:
       type: object

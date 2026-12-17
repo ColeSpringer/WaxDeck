@@ -24,6 +24,7 @@ import (
 	"github.com/colespringer/waxbin/scan"
 	"github.com/colespringer/waxdeck/fixtures"
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
+	"github.com/colespringer/waxdeck/server/internal/match"
 	"github.com/colespringer/waxflow"
 	"github.com/colespringer/waxflow/container"
 )
@@ -2332,6 +2333,146 @@ func TestAnUntargetedEntryFollowsTheStrictestOfItsLibraries(t *testing.T) {
 		}
 		if got := svc.Ingest.singlesAutoApplyFor(ctx, entry); got != tc.single {
 			t.Errorf("singles %v: singles apply themselves = %v, want %v", tc.singles, got, tc.single)
+		}
+	}
+}
+
+// queuedMatches counts the identify jobs queued, leased or not.
+func queuedMatches(t *testing.T, ctx context.Context, svc *Library) int {
+	t.Helper()
+	var n int
+	if err := svc.db.Reader().QueryRowContext(ctx, `SELECT COUNT(*) FROM match_queue`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// A decision taken while the entry's identification runs leaves it
+// decided and no longer identifying, and the run's job leaves the queue:
+// a decided row marked identifying spins on its queue row for good.
+func TestADecisionWhileIdentifyingLeavesNoSpinner(t *testing.T) {
+	for _, action := range []string{"skip", "as-is"} {
+		t.Run(action, func(t *testing.T) {
+			rel := &match.Release{MBID: "rel-spin", ReleaseGroupMBID: "rg-spin", Title: "Unit Album",
+				Artist: "Unit Band", Year: 2015, Media: 1, Tracks: []match.ReleaseTrack{{
+					RecordingMBID: "00000000-0000-4000-8000-0000000000c1", Title: "Spin Down", Position: 1, DurationSec: 2,
+				}}}
+			src := &heldRelease{rel: rel, entered: make(chan struct{}), release: make(chan struct{})}
+			ctx, svc, uc := managedUploadFixtureWith(t, func(cfg *Config) { cfg.MatchSource = src })
+			id := pendingUnit(t, ctx, svc, uc, unitTrack(t, t.TempDir(), "spin", "Spin Down", "1"))
+
+			drained := make(chan struct{})
+			go func() {
+				defer close(drained)
+				for n := 0; n < 10 && svc.Ingest.DrainMatchQueue(ctx); n++ {
+				}
+			}()
+			select {
+			case <-src.entered:
+			case <-time.After(20 * time.Second):
+				t.Fatal("identification never reached the source")
+			}
+			_, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, action, "", "", false)
+			close(src.release)
+			if err != nil {
+				t.Fatalf("%s while identifying: %v", action, err)
+			}
+			select {
+			case <-drained:
+			case <-time.After(30 * time.Second):
+				t.Fatal("identification did not finish")
+			}
+			row, err := svc.db.ReviewEntryByID(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if row.Status == reviewPending || row.Identifying {
+				t.Errorf("entry = %s, identifying %v; want it decided and not identifying", row.Status, row.Identifying)
+			}
+			if n := queuedMatches(t, ctx, svc); n != 0 {
+				t.Errorf("identify jobs left = %d, want none", n)
+			}
+		})
+	}
+}
+
+// A search again landing after a run wrote its result and before its job
+// completed keeps the job, so the new search runs and the entry stops
+// identifying.
+func TestASearchAgainAsARunCompletesStillRuns(t *testing.T) {
+	ctx, svc, uc := managedUploadFixtureWith(t, func(cfg *Config) { cfg.MatchSource = bestReleases{} })
+	id := pendingUnit(t, ctx, svc, uc, unitTrack(t, t.TempDir(), "again", "Quiet Wire", "1"))
+	runs := 0
+	svc.Ingest.identifiedHook = func(entry string) {
+		if entry != id {
+			return
+		}
+		if runs++; runs > 1 {
+			return
+		}
+		if _, err := svc.Ingest.ReidentifyEntry(ctx, uc, id, ReviewOverrideDTO{Title: "Quiet Wire"}); err != nil {
+			t.Errorf("search again: %v", err)
+		}
+	}
+	drainIdentify(t, ctx, svc)
+	if runs != 2 {
+		t.Errorf("identify runs completed = %d, want the first and the new search", runs)
+	}
+	row, err := svc.db.ReviewEntryByID(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, p := decidedEntry(t, ctx, svc, id)
+	if row.Identifying || p.Override == nil || len(p.Candidates) == 0 {
+		t.Errorf("entry identifying %v, override %+v, %d candidates; want the new search run and done",
+			row.Identifying, p.Override, len(p.Candidates))
+	}
+	if n := queuedMatches(t, ctx, svc); n != 0 {
+		t.Errorf("identify jobs left = %d, want none", n)
+	}
+}
+
+// An administrator, the person who decided, and the uploader of an entry
+// that applied itself may revert it. The uploader of an entry somebody
+// else decided may not.
+func TestWhoMayRevertAnEntry(t *testing.T) {
+	f := openApprovalFixture(t, approvalSetup{})
+	member := memberCtx(t, f.ctx, f.svc, "uploader")
+	for _, tc := range []struct {
+		name      string
+		decidedBy string
+		caller    *UserCtx
+		ok        bool
+	}{
+		{"the uploader of an auto-apply", "", member, true},
+		{"the uploader of an administrator's approval", f.uc.ID, member, false},
+		{"the decider", member.ID, member, true},
+		{"an administrator", member.ID, f.uc, true},
+	} {
+		id, _ := f.approve(t)
+		row, err := f.svc.db.ReviewEntryByID(f.ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		row.UploadedBy, row.DecidedBy = member.ID, tc.decidedBy
+		if tc.decidedBy == "" {
+			row.Status, row.Auto = reviewAutoApplied, true
+		}
+		if err := f.svc.db.UpdateReviewEntry(f.ctx, row); err != nil {
+			t.Fatal(err)
+		}
+		_, err = f.svc.Ingest.RevertReviewEntry(f.ctx, tc.caller, id)
+		switch {
+		case tc.ok && err != nil:
+			t.Errorf("%s reverting: %v, want it reverted", tc.name, err)
+		case !tc.ok && KindOf(err) != KindForbidden:
+			t.Errorf("%s reverting: %v, want forbidden", tc.name, err)
+		}
+		if !tc.ok {
+			// Cleared for the next approval of the same item.
+			if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 }

@@ -155,7 +155,7 @@ class _VisualizerState extends ConsumerState<_Visualizer> {
     _hide?.cancel();
     _hide = null;
     if (!_controls) setState(() => _controls = true);
-    if (MediaQuery.accessibleNavigationOf(context)) return;
+    if (WaxScreenReader.of(context)) return;
     _hide = Timer(_linger, () {
       if (mounted) setState(() => _controls = false);
     });

@@ -305,16 +305,30 @@ class _Bar {
   _Bar(
     this.message, {
     required this.text,
-    required this.persist,
+    required this.time,
     this.label,
     this.onAction,
   });
 
   final ShellMessage message;
   final String text;
-  final bool persist;
+
+  /// How long it is up on its own once it is in, or null while it waits
+  /// for its action.
+  final Duration? time;
   final String? label;
   final VoidCallback? onAction;
+
+  /// Whether it is up past the usual time, for its action: a message
+  /// waiting behind it takes its place once it has had the usual time.
+  bool get outstays {
+    final time = this.time;
+    return time == null || time > _ShellMessageHostState._barTime;
+  }
+
+  /// Whether its time stands still while it is pointed at or worked in:
+  /// an offer given longer to reach its action, which still leaves.
+  bool get heldWhileAttended => time != null && outstays;
 
   /// Whether its action has run or been taken off: the bar is still up
   /// while it leaves, and takes no press then.
@@ -340,33 +354,48 @@ double _keptAbove(_Insets insets) =>
     math.max(insets.keyboard, insets.viewPadding.bottom);
 
 /// [bar] where a floating snack bar rests in a Scaffold under [insets]:
-/// along its foot, inside the padding at its sides and clear of [right],
-/// [lift] higher.
-Widget _resting(Widget bar, _Insets insets, double lift, {double right = 0}) =>
-    Positioned(
-      left: insets.padding.left,
-      right: math.max(insets.padding.right, right),
-      bottom: _keptAbove(insets) + lift,
-      child: bar,
-    );
+/// along its foot, inside the padding at its sides and clear of [margin]
+/// in [direction], [lift] higher.
+Widget _resting(
+  Widget bar,
+  _Insets insets,
+  double lift, {
+  required ShellMessageMargin? margin,
+  required TextDirection direction,
+}) {
+  final padding = insets.padding;
+  final rtl = direction == TextDirection.rtl;
+  return Positioned.directional(
+    textDirection: direction,
+    start: math.max(rtl ? padding.right : padding.left, margin?.start ?? 0),
+    end: math.max(rtl ? padding.left : padding.right, margin?.end ?? 0),
+    bottom: _keptAbove(insets) + lift,
+    child: bar,
+  );
+}
 
-/// Around a page that lays something along its right edge over itself,
-/// as an index lays its letter rail: the page's messages rest clear of
-/// it rather than under it, where it would be drawn over them and take
-/// a screen reader's touch.
+/// Around a page that keeps part of itself out of its messages' way: an
+/// index lays its letter rail along its end over itself, and the review
+/// queue keeps a decision's confirmation over the entry beside the list
+/// rather than across both. The page's messages rest clear of that part
+/// rather than over or under it, where the rail would be drawn over them
+/// and take a screen reader's touch.
 class ShellMessageMargin extends InheritedWidget {
   const ShellMessageMargin({
-    required this.right,
+    this.start = 0,
+    this.end = 0,
     required super.child,
     super.key,
   });
 
-  /// How far in from the page's right edge its messages keep.
-  final double right;
+  /// How far in from the page's start and end edges, in the ambient text
+  /// direction, its messages keep.
+  final double start;
+  final double end;
 
   @override
   bool updateShouldNotify(ShellMessageMargin oldWidget) =>
-      right != oldWidget.right;
+      start != oldWidget.start || end != oldWidget.end;
 }
 
 /// [page] as a page the shell's messages are drawn on.
@@ -400,9 +429,9 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
   /// The message on the bar, while one is.
   ShellMessage? _showing;
 
-  /// Whether that bar waits for its action; the next message then takes
-  /// its place once it has been up for the usual time.
-  bool _showingPersists = false;
+  /// Whether that bar is up past the usual time, for its action. The next
+  /// message then takes its place once it has been up for the usual time.
+  bool _showingOutstays = false;
 
   /// Running while a waiting bar has not been up for the usual time.
   _Countdown? _held;
@@ -416,6 +445,19 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
   /// opened over it, a sheet, a menu or a dialog: its time stands still
   /// meanwhile, as nobody can read it or take its action.
   var _covered = false;
+
+  /// The copies of the bar the pointer is over or focus is inside.
+  final _attended = <_AttendedState>{};
+
+  /// Whether somebody points at the bar on screen or works in it, which
+  /// holds the time of a bar that waits for that
+  /// (see [_Bar.heldWhileAttended]).
+  bool get _attending =>
+      (_bar?.heldWhileAttended ?? false) &&
+      _attended.any((copy) => copy.widget.bar == _bar);
+
+  /// Whether the bar's time stands still.
+  bool get _still => _covered || _attending;
 
   /// Running while [_covered]; how long each message has waited covered,
   /// and how far into the cover one raised under it arrived.
@@ -463,6 +505,10 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
   var _watching = false;
 
   static const _barTime = Duration(seconds: 4);
+
+  /// An offer's time where a screen reader cannot be told apart: Material's
+  /// longest for a bar with an action, so a reader can reach it.
+  static const _offerTime = Duration(seconds: 10);
 
   /// Material's own, for a floating bar's entrance and exit.
   static const _motionTime = Duration(milliseconds: 250);
@@ -644,14 +690,22 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
     _waiting.add(next);
     if (_showing == null) {
       _showNext();
-    } else if (_showingPersists && !_cut) {
-      if (_held?.isActive ?? false) {
-        _yieldPending = true;
-      } else {
-        _leaving = true;
-        _hide();
-      }
+    } else if (_showingOutstays && !_cut) {
+      _yieldPending = true;
+      _yieldIfDue();
     }
+  }
+
+  /// Gives the bar on screen to the message waiting behind it, once the
+  /// bar has been up for the usual time and nobody points at it or works
+  /// in it. A queue emptied meanwhile (taken back, or gone stale under a
+  /// cover) leaves the bar its own time.
+  void _yieldIfDue() {
+    if (!_yieldPending || _waiting.isEmpty) return;
+    if (!_showingOutstays || _cut || _leaving) return;
+    if ((_held?.isActive ?? false) || _attending) return;
+    _leaving = true;
+    _hide();
   }
 
   /// Whether something to clear is declared, for a message that clears
@@ -803,13 +857,34 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
         !drawing.any((area) => area._inFront);
     if (covered == _covered) return;
     _covered = covered;
-    for (final countdown in [_held, _airing]) {
-      covered ? countdown?.pause() : countdown?.resume();
-    }
+    _runClocks();
     if (covered) {
       _cover = messageStopwatch()..start();
     } else {
       _uncovered();
+    }
+  }
+
+  /// Runs the bar's time, with what it had left, or stands it still.
+  void _runClocks() {
+    final still = _still;
+    for (final countdown in [_held, _airing]) {
+      still ? countdown?.pause() : countdown?.resume();
+    }
+  }
+
+  /// A copy of the bar is pointed at or worked in, or no longer is.
+  void _attend(_AttendedState copy, {required bool attended}) {
+    final was = _attending;
+    attended ? _attended.add(copy) : _attended.remove(copy);
+    if (!mounted || _attending == was) return;
+    _runClocks();
+    // Let go, it may give way to a message waiting behind it. Once this
+    // has returned, as a copy also lets go while it leaves the tree.
+    if (!_attending) {
+      scheduleMicrotask(() {
+        if (mounted) _yieldIfDue();
+      });
     }
   }
 
@@ -841,7 +916,7 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
   /// Whether the bar on screen has had its time, or is on its way off.
   bool get _hadItsTime =>
       _leaving ||
-      (_showingPersists
+      (_showingOutstays
           ? !(_held?.isActive ?? false)
           : !(_airing?.isActive ?? true));
 
@@ -856,7 +931,7 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
     _airing?.cancel();
     _airing = null;
     _showing = null;
-    _showingPersists = false;
+    _showingOutstays = false;
     _leaving = false;
     _cut = false;
     if (_waiting.isEmpty) {
@@ -866,11 +941,6 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
     final next = _waiting.removeAt(0);
     final action = next.onAction;
     final label = next.actionLabelIn(context.l10n);
-    // An offer read aloud needs the time to reach its button.
-    final persist =
-        action != null &&
-        label != null &&
-        (next.persist || MediaQuery.accessibleNavigationOf(context));
     // Above the screen's bottom bar as measured now, and after it while it
     // is up (see _follow).
     _place(_clearance(bars: next.clearsBar));
@@ -878,7 +948,7 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
     bar = _Bar(
       next,
       text: next.resolve(context.l10n),
-      persist: persist,
+      time: _timeOf(next, acts: action != null && label != null),
       label: label,
       onAction: action == null || label == null
           ? null
@@ -892,15 +962,13 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
     );
     final gone = _present(bar);
     _showing = next;
-    _showingPersists = persist;
+    _showingOutstays = bar.outstays;
     // Whatever already waits takes its place once it has had its time.
     _yieldPending = _waiting.isNotEmpty;
-    if (persist) {
+    if (bar.outstays) {
       _held = _Countdown(_barTime, () {
-        if (!mounted || !_yieldPending) return;
-        _leaving = true;
-        _hide();
-      }, paused: _covered);
+        if (mounted) _yieldIfDue();
+      }, paused: _still);
     }
     _checkCover();
     // Again once the frame that draws it is laid out.
@@ -912,21 +980,38 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
     );
   }
 
+  /// How long [message], with an action or not as [acts] says, is up on
+  /// its own: null while it waits for its action. The one place a
+  /// message's time is decided.
+  Duration? _timeOf(ShellMessage message, {required bool acts}) {
+    if (!acts) return _barTime;
+    // An offer made to wait waits, and one read aloud needs the time to
+    // reach its button.
+    if (message.persist || WaxScreenReader.of(context)) return null;
+    // Where a reader cannot be told apart, every offer has a reader's
+    // time to reach its button, and still leaves.
+    if (WaxScreenReader.heldForAutomation) return _offerTime;
+    return _barTime;
+  }
+
   /// Draws [bar], on its way in, and answers once it has gone.
   Future<void> _present(_Bar bar) {
     final gone = _gone = Completer<void>();
     setState(() {
       _bar = bar;
       // One bar for every page that draws it, each its own element.
-      _drawn = WaxMessageBar(
+      final drawn = WaxMessageBar(
         message: bar.text,
         actionLabel: bar.onAction == null ? null : bar.label,
         onAction: bar.onAction,
         actionSemanticsId: bar.message.actionSemanticsId,
-        onClose: bar.persist ? _hide : null,
+        onClose: bar.time == null ? _hide : null,
         onDismiss: _remove,
         animation: _motion,
       );
+      _drawn = bar.heldWhileAttended
+          ? _Attended(host: this, bar: bar, child: drawn)
+          : drawn;
     });
     _shownChanged();
     unawaited(_motion.forward(from: 0));
@@ -939,10 +1024,11 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
         // Its time starts once it is up, and a bar that waits for its
         // action has none.
         final bar = _bar;
-        if (bar != null && !bar.persist) {
-          _airing ??= _Countdown(_barTime, () {
+        final time = bar?.time;
+        if (bar != null && time != null) {
+          _airing ??= _Countdown(time, () {
             if (_bar == bar) _hide();
-          }, paused: _covered);
+          }, paused: _still);
         }
       case AnimationStatus.dismissed:
         _drop();
@@ -951,12 +1037,12 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
     }
   }
 
-  /// Takes the bar on screen off the way it came, or at once while
-  /// accessible navigation is on.
+  /// Takes the bar on screen off the way it came, or at once under a
+  /// screen reader.
   void _hide() {
     if (_bar == null || _motion.status.isDismissed) return;
     if (_motion.status == AnimationStatus.reverse) return;
-    if (MediaQuery.accessibleNavigationOf(context)) {
+    if (WaxScreenReader.of(context)) {
       _motion.value = 0;
     } else {
       unawaited(_motion.reverse());
@@ -985,6 +1071,54 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
     _shownChanged();
     gone?.complete();
   }
+}
+
+/// A copy of a bar whose time stands still while it is attended to: it
+/// tells its host while the pointer is over the bar or focus is inside
+/// it, so the bar stays for somebody reaching for its action.
+class _Attended extends StatefulWidget {
+  const _Attended({required this.host, required this.bar, required this.child});
+
+  final _ShellMessageHostState host;
+  final _Bar bar;
+  final Widget child;
+
+  @override
+  State<_Attended> createState() => _AttendedState();
+}
+
+class _AttendedState extends State<_Attended> {
+  var _pointed = false;
+  var _focused = false;
+
+  void _tell({bool? pointed, bool? focused}) {
+    _pointed = pointed ?? _pointed;
+    _focused = focused ?? _focused;
+    widget.host._attend(this, attended: _pointed || _focused);
+  }
+
+  // Its region says nothing as it leaves the tree.
+  @override
+  void dispose() {
+    widget.host._attend(this, attended: false);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => MouseRegion(
+    // Over the bar itself, not the inset around it, which a press goes
+    // through.
+    hitTestBehavior: HitTestBehavior.deferToChild,
+    onEnter: (_) => _tell(pointed: true),
+    onExit: (_) => _tell(pointed: false),
+    child: Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      includeSemantics: false,
+      onFocusChange: (focused) => _tell(focused: focused),
+      child: widget.child,
+    ),
+  );
 }
 
 /// A stopwatch for a message's time: the monotonic one, so a change of
@@ -1278,11 +1412,9 @@ class _ShellMessageAreaState extends _DeclaredState<ShellMessageArea> {
             ),
             _insets,
             drawn!.lift,
-            right:
-                context
-                    .dependOnInheritedWidgetOfExactType<ShellMessageMargin>()
-                    ?.right ??
-                0,
+            margin: context
+                .dependOnInheritedWidgetOfExactType<ShellMessageMargin>(),
+            direction: Directionality.of(context),
           ),
       ],
     );

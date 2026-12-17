@@ -165,3 +165,20 @@ note.
   part's position telling a sort place from a number. Shipped
   workaround: WaxDeck treats places from 1000 up as no part number,
   mirroring the constant.
+- **An enrichment pass cannot keep marked items out.** `EnrichOptions`
+  scopes a run to one item or entity, but an unscoped pass (WaxDeck's
+  nightly run passes only `WriteTags` and `Limit`) walks every entity,
+  and nothing in it reads an item's `RELEASESTATUS=unofficial` mark. The
+  group-art backfill asks every cover provider by the group's title and
+  artist, and a provider that matches the title exactly fills the
+  group's front, which the art walk then answers above the item's own
+  picture. Real use: an edit or remix downloaded from a URL and filed as
+  an unofficial release under the same title and artist as the official
+  single (the "<Title> - Single" album WaxDeck gives an unmatched
+  download is how such a provider names singles) takes that single's
+  cover from the nightly pass. Wanted: a run option, or a rule in the
+  pass, that leaves items marked unofficial, and the entities only such
+  items hold, out of the provider phases. Shipped workaround: none.
+  WaxDeck's own item-scoped fetch skips the catalog pass for such an
+  item, but a lock on the release group would also stop the cover of
+  any official album that shares it.

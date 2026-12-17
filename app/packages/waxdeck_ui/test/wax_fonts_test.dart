@@ -140,6 +140,19 @@ void main() {
       // The play triangle is in the eager Latin subset and stays text.
       expect(WaxFonts.scriptsIn('▶'), isEmpty);
     });
+
+    test('small and vertical forms warm CJK', () {
+      // A download titled "toronto﹝slowed + reverb﹞" drew two boxes:
+      // only the CJK face holds the small tortoise-shell brackets.
+      expect(
+        WaxFonts.scriptsIn('toronto\u{FE5D}slowed + reverb\u{FE5E}'),
+        <WaxScript>{WaxScript.cjk},
+      );
+      expect(WaxFonts.scriptsIn('\u{FE50}'), <WaxScript>{WaxScript.cjk});
+      expect(WaxFonts.scriptsIn('\u{FE6B}'), <WaxScript>{WaxScript.cjk});
+      expect(WaxFonts.scriptsIn('\u{FE10}'), <WaxScript>{WaxScript.cjk});
+      expect(WaxFonts.scriptsIn('\u{FE19}'), <WaxScript>{WaxScript.cjk});
+    });
   });
 
   // Plain tests, not widget tests: nothing here pumps a tree, and in a

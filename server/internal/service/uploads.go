@@ -2345,10 +2345,7 @@ func (l *Ingest) discardPendingEntry(ctx context.Context, reviewEntryID, decided
 	if err != nil || entry.Status != reviewPending {
 		return
 	}
-	entry.Status = reviewDiscarded
-	entry.Identifying = false
-	entry.DecidedAtNS = time.Now().UnixNano()
-	entry.DecidedBy = decidedBy
+	markDecided(&entry, reviewDiscarded, decidedBy)
 	if err := l.db.UpdateReviewEntry(ctx, entry); err == nil {
 		l.notifyReview(ctx, entry.ID, entry.UploadedBy, entry.Origin, reviewNoJoin)
 	}
