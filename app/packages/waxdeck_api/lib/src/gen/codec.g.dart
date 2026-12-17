@@ -8062,6 +8062,9 @@ ReviewCandidate decodeReviewCandidate(
     label: readOptional(json, 'label', type, wireString),
     catalogNumber: readOptional(json, 'catalogNumber', type, wireString),
     compilation: readOptional(json, 'compilation', type, wireBool),
+    format: readOptional(json, 'format', type, wireString),
+    disambiguation: readOptional(json, 'disambiguation', type, wireString),
+    status: readOptional(json, 'status', type, wireString),
     similarityPct: readRequired(json, 'similarityPct', type, wireDouble),
     components:
         readOptional(
@@ -8116,6 +8119,9 @@ Map<String, Object?> encodeReviewCandidate(ReviewCandidate value) => {
   'label': ?value.label,
   'catalogNumber': ?value.catalogNumber,
   'compilation': ?value.compilation,
+  'format': ?value.format,
+  'disambiguation': ?value.disambiguation,
+  'status': ?value.status,
   'similarityPct': value.similarityPct,
   'components': [for (final e in value.components) encodeCandidateComponent(e)],
   'pairings': [for (final e in value.pairings) encodeCandidatePairing(e)],
@@ -8201,6 +8207,7 @@ ReviewEntry decodeReviewEntry(Map<String, Object?> json, WireContext ctx) {
     createdAt: readRequired(json, 'createdAt', type, wireDateTime),
     decidedAt: readOptional(json, 'decidedAt', type, wireDateTime),
     decidedBy: readOptional(json, 'decidedBy', type, wireString),
+    revertible: readOptional(json, 'revertible', type, wireBool) ?? false,
   );
 }
 
@@ -8222,6 +8229,7 @@ Map<String, Object?> encodeReviewEntry(ReviewEntry value) => {
   'createdAt': value.createdAt.toUtc().toIso8601String(),
   if (value.decidedAt case final v?) 'decidedAt': v.toUtc().toIso8601String(),
   'decidedBy': ?value.decidedBy,
+  'revertible': value.revertible,
 };
 
 ReviewEntryDetail decodeReviewEntryDetail(
@@ -8257,6 +8265,7 @@ ReviewEntryDetail decodeReviewEntryDetail(
     createdAt: readRequired(json, 'createdAt', type, wireDateTime),
     decidedAt: readOptional(json, 'decidedAt', type, wireDateTime),
     decidedBy: readOptional(json, 'decidedBy', type, wireString),
+    revertible: readOptional(json, 'revertible', type, wireBool) ?? false,
     tracks: readRequired(
       json,
       'tracks',
@@ -8296,6 +8305,18 @@ ReviewEntryDetail decodeReviewEntryDetail(
       type,
       (v, at) => decodeReviewOverride(wireObject(v, at), ctx),
     ),
+    suggestedName: readOptional(
+      json,
+      'suggestedName',
+      type,
+      (v, at) => decodeReviewName(wireObject(v, at), ctx),
+    ),
+    filedName: readOptional(
+      json,
+      'filedName',
+      type,
+      (v, at) => decodeReviewName(wireObject(v, at), ctx),
+    ),
   );
 }
 
@@ -8317,6 +8338,7 @@ Map<String, Object?> encodeReviewEntryDetail(ReviewEntryDetail value) => {
   'createdAt': value.createdAt.toUtc().toIso8601String(),
   if (value.decidedAt case final v?) 'decidedAt': v.toUtc().toIso8601String(),
   'decidedBy': ?value.decidedBy,
+  'revertible': value.revertible,
   'tracks': [for (final e in value.tracks) encodeReviewTrack(e)],
   'candidates': [for (final e in value.candidates) encodeReviewCandidate(e)],
   'uploadedByName': ?value.uploadedByName,
@@ -8326,6 +8348,8 @@ Map<String, Object?> encodeReviewEntryDetail(ReviewEntryDetail value) => {
   if (value.identifyOverride case final v?)
     'identifyOverride': encodeReviewOverride(v),
   if (value.suggested case final v?) 'suggested': encodeReviewOverride(v),
+  if (value.suggestedName case final v?) 'suggestedName': encodeReviewName(v),
+  if (value.filedName case final v?) 'filedName': encodeReviewName(v),
 };
 
 ReviewEntryPage decodeReviewEntryPage(
@@ -8348,6 +8372,19 @@ ReviewEntryPage decodeReviewEntryPage(
 Map<String, Object?> encodeReviewEntryPage(ReviewEntryPage value) => {
   'entries': [for (final e in value.entries) encodeReviewEntry(e)],
   'nextCursor': ?value.nextCursor,
+};
+
+ReviewName decodeReviewName(Map<String, Object?> json, WireContext ctx) {
+  const type = 'ReviewName';
+  return ReviewName(
+    artist: readOptional(json, 'artist', type, wireString),
+    title: readOptional(json, 'title', type, wireString),
+  );
+}
+
+Map<String, Object?> encodeReviewName(ReviewName value) => {
+  'artist': ?value.artist,
+  'title': ?value.title,
 };
 
 ReviewOverride decodeReviewOverride(

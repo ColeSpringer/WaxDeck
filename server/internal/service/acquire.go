@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/colespringer/waxbin/identity"
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/source"
 	waxlabel "github.com/colespringer/waxlabel"
@@ -254,7 +255,9 @@ func normalizeAcquireFormat(format string) (string, bool) {
 }
 
 // runAcquire executes one leased acquire task: enumerate, fetch each
-// item into upload staging, then open review entries per album unit.
+// item into upload staging, and open review entries per album unit once
+// the item after its last track stages or the batch ends, a track with
+// no album as it stages.
 // What staged keeps its entries whatever stops the run, and is recorded,
 // so a later run fetches only what is left. A source's verdict fails the
 // task; its other failures wait, at most toolSourceWaits times.
@@ -366,9 +369,12 @@ func (l *Ingest) acquireFailure(ctx context.Context, t *wdb.ToolTask, err error)
 // checks, each fetch within its own bound, reporting task progress up to
 // progressCap percent and what it is doing as it goes, and opens review
 // entries for whatever arrived - even when a fetch failed or the run was
-// stopped. Each item staged is recorded in the task's params as it
-// stages, and skipped by a later run; the entries opened are recorded
-// too. skipItemErrors is the playlist-sync
+// stopped. A track with no album gets its entry as it stages, the tracks
+// of an album once an item that is not the album's stages or the batch
+// ends, and a listed book's parts once the batch ends. Each item staged
+// and each entry opened is recorded in the task's params as it happens,
+// and a later run skips what staged. An entry that fails to open
+// stops the batch. skipItemErrors is the playlist-sync
 // posture: one entry's failed fetch is skipped and counted rather than
 // cutting the batch, so an undeliverable video never starves the entries
 // behind it. The systemic checks (context, quota, staging room) and a
@@ -392,6 +398,15 @@ func (l *Ingest) fetchAcquireBatch(ctx context.Context, t *wdb.ToolTask, p toolT
 	)
 	if listedBook {
 		listTotal = len(items)
+	}
+	// openNow opens the entries of ds as the batch goes, whatever stops
+	// the run after.
+	openNow := func(ds []reviewTrackDoc) error {
+		keep := context.WithoutCancel(ctx)
+		ids, err := l.openAcquireEntries(keep, t, p, ds, listTitle, rowByPath, false)
+		l.recordAcquireEntries(keep, t, ids)
+		entryIDs = append(entryIDs, ids...)
+		return err
 	}
 	// What an earlier run staged is skipped below; the run's start opened
 	// its entry.
@@ -449,7 +464,6 @@ func (l *Ingest) fetchAcquireBatch(ctx context.Context, t *wdb.ToolTask, p toolT
 			break
 		}
 		lastPassing = false
-		docs = append(docs, doc)
 		rowByPath[doc.Path] = uploadID
 		if t.Type == taskTypeAcquire && len(items) == 1 {
 			// A lone video is named by what it carries once fetched.
@@ -466,8 +480,33 @@ func (l *Ingest) fetchAcquireBatch(ctx context.Context, t *wdb.ToolTask, p toolT
 			l.Tools.notifyToolTaskProgress(ctx, t.ID)
 		}
 		l.Tools.noteActivity(ctx, t.ID, func(a *ToolTaskActivity) { a.ItemsDone, a.BytesDone, a.BytesTotal = i+1, 0, 0 })
+		// A book's parts wait for the batch's end to be one book.
+		if listedBook {
+			docs = append(docs, doc)
+			continue
+		}
+		// An album's tracks run on while each names the album those before
+		// it name (a playlist lists an album's tracks together), whoever it
+		// credits, and an item that does not closes the run, which opens
+		// now, split by artist as match.Cluster splits it. A track with no
+		// album is a unit of its own (its own staging folder), so its entry
+		// opens now too.
+		if len(docs) > 0 && !joinsRun(docs, doc) {
+			run := docs
+			docs = nil
+			if entriesErr = openNow(run); entriesErr != nil {
+				break
+			}
+		}
+		if doc.Tags["ALBUM"] != "" {
+			docs = append(docs, doc)
+			continue
+		}
+		if entriesErr = openNow([]reviewTrackDoc{doc}); entriesErr != nil {
+			break
+		}
 	}
-	if len(docs) == 0 {
+	if len(rowByPath) == 0 {
 		return nil, 0, skipped, fetchErr, nil
 	}
 	// Whatever stopped the batch, what staged gets its entries.
@@ -475,9 +514,13 @@ func (l *Ingest) fetchAcquireBatch(ctx context.Context, t *wdb.ToolTask, p toolT
 	l.Tools.noteActivity(ctx, t.ID, func(a *ToolTaskActivity) {
 		*a = ToolTaskActivity{Phase: activityImporting, ItemsDone: a.ItemsDone, ItemsTotal: a.ItemsTotal, pctShare: a.pctShare}
 	})
-	// What gets no entry here gets it at the start of the next run.
-	entryIDs, entriesErr = l.openAcquireEntries(ctx, t, p, docs, listTitle, rowByPath, listedBook)
-	l.recordAcquireEntries(ctx, t, entryIDs)
+	// What gets no entry here gets it at the start of the next run, as
+	// does all that waited when an entry failed to open mid-batch.
+	if len(docs) > 0 && entriesErr == nil {
+		ids, err := l.openAcquireEntries(ctx, t, p, docs, listTitle, rowByPath, listedBook)
+		l.recordAcquireEntries(ctx, t, ids)
+		entryIDs, entriesErr = append(entryIDs, ids...), err
+	}
 	if entriesErr != nil && fetchErr != nil {
 		// Both halves failed; neither may vanish into the other.
 		l.log.Warn("acquisition batch failed twice over", "fetch", fetchErr, "entries", entriesErr)
@@ -487,7 +530,7 @@ func (l *Ingest) fetchAcquireBatch(ctx context.Context, t *wdb.ToolTask, p toolT
 	for _, up := range rowByPath {
 		batch[up] = true
 	}
-	staged = len(docs)
+	staged = len(rowByPath)
 	for _, f := range taskParamsOf(t).Fetched {
 		if f.Dropped && batch[f.Upload] {
 			staged--
@@ -809,7 +852,7 @@ func (l *Ingest) fetchAcquireItem(ctx context.Context, provider source.Provider,
 	if tags, dur, err := parseFileTags(ctx, final); err == nil {
 		doc.Tags = tags
 		doc.Title = firstNonEmpty(tags["TITLE"], doc.Title)
-		doc.Artist = tags["ARTIST"]
+		doc.Artist = stagedArtist(tags)
 		doc.TrackNo = match.ParseOrdinal(tags["TRACKNUMBER"])
 		length = dur
 	}
@@ -855,6 +898,16 @@ func (l *Ingest) fetchAcquireItem(ctx context.Context, provider source.Provider,
 	return doc, uploadID, nil
 }
 
+// stagedArtist is the artist a staged file's track shows once it lands:
+// a repeated ARTIST joined as the catalog joins a stated list, else the
+// one ARTIST as it stands.
+func stagedArtist(tags map[string]string) string {
+	if artists := stagedArtists(tags); len(artists) > 1 {
+		return identity.JoinCredits(artists)
+	}
+	return tags["ARTIST"]
+}
+
 // suggestedQueryFor reads the artist and title a loose acquisition's
 // source title is judged as (match.SuggestedQuery: upload notes dropped,
 // what names the recording kept, where the search asks for the song
@@ -882,15 +935,18 @@ func suggestedQueryFor(mediaType string, unit match.Unit) *reviewOverride {
 	return &s
 }
 
-// openAcquireEntries groups the staged files into album units and
-// opens one review entry per unit, linking the upload sessions. An
-// audiobook listed as several items (book) is one book, in list order,
-// titled by the list.
-func (l *Ingest) openAcquireEntries(ctx context.Context, t *wdb.ToolTask, p toolTaskParams, docs []reviewTrackDoc, listTitle string, rowByPath map[string]string, book bool) ([]string, error) {
+// joinsRun reports whether doc, a staged track, belongs to the album the
+// run's tracks name, read by the album alone: a download carries no album
+// artist, so the track artist Cluster would key it on changes at every
+// duet or guest credit.
+func joinsRun(run []reviewTrackDoc, doc reviewTrackDoc) bool {
+	return match.OneAlbum(acquireTracks(append(slices.Clip(run), doc)))
+}
+
+// acquireTracks is the staged docs as the matcher's tracks.
+func acquireTracks(docs []reviewTrackDoc) []match.Track {
 	tracks := make([]match.Track, 0, len(docs))
-	docByPath := make(map[string]reviewTrackDoc, len(docs))
 	for _, d := range docs {
-		docByPath[d.Path] = d
 		tags := d.Tags
 		if tags == nil {
 			tags = map[string]string{}
@@ -898,6 +954,19 @@ func (l *Ingest) openAcquireEntries(ctx context.Context, t *wdb.ToolTask, p tool
 		tracks = append(tracks, match.Track{
 			Path: d.Path, Tags: tags, DurationSec: float64(d.DurationMS) / 1000,
 		})
+	}
+	return tracks
+}
+
+// openAcquireEntries groups the staged files into album units and
+// opens one review entry per unit, linking the upload sessions. An
+// audiobook listed as several items (book) is one book, in list order,
+// titled by the list.
+func (l *Ingest) openAcquireEntries(ctx context.Context, t *wdb.ToolTask, p toolTaskParams, docs []reviewTrackDoc, listTitle string, rowByPath map[string]string, book bool) ([]string, error) {
+	tracks := acquireTracks(docs)
+	docByPath := make(map[string]reviewTrackDoc, len(docs))
+	for _, d := range docs {
+		docByPath[d.Path] = d
 	}
 	units := []match.Unit{{Tracks: tracks}}
 	if !book {

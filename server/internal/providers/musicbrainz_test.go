@@ -3,7 +3,9 @@ package providers
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +16,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/colespringer/waxdeck/server/internal/match"
 )
 
 const mbHomeworkJSON = `{
@@ -835,5 +839,417 @@ func TestMusicBrainzRecordingSearchHydratesTheNamedAlbumFirst(t *testing.T) {
 	// "Sunset Anthems" and its remaster note are one album: three searches.
 	if searches.Load() != 3 {
 		t.Fatalf("searches = %d, want one per album named", searches.Load())
+	}
+}
+
+// mbFixture reads a recorded MusicBrainz reply from testdata.
+func mbFixture(t *testing.T, name string) []byte {
+	t.Helper()
+	body, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
+// TestMusicBrainzLookupEditionFacts reads the edition facts from recorded
+// lookups (trimmed to a few tracks): OK Computer, EMI Uden CD
+// 52709206-8816-3c12-9ff6-f957f2f1eecf, and a Random Access Memories
+// bootleg c7e5cfae-3313-40d5-88c8-cea90656eb45 whose tracks credit the
+// featured artists, both fetched 2026-12-17.
+func TestMusicBrainzLookupEditionFacts(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/release/52709206-8816-3c12-9ff6-f957f2f1eecf":
+			w.Write(mbFixture(t, "musicbrainz-release-okcomputer.json"))
+		case "/release/c7e5cfae-3313-40d5-88c8-cea90656eb45":
+			w.Write(mbFixture(t, "musicbrainz-release-ram-bootleg.json"))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	mb := testMB(srv, time.Nanosecond)
+	ctx := context.Background()
+
+	okc, err := mb.ReleaseByMBID(ctx, "52709206-8816-3c12-9ff6-f957f2f1eecf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if okc.Status != "Official" || okc.Disambiguation != "EMI UDEN, made in Italy, printed in Italy" || okc.Format != "CD" {
+		t.Fatalf("status/disambiguation/format = %q/%q/%q", okc.Status, okc.Disambiguation, okc.Format)
+	}
+	radiohead := []match.ArtistCredit{{Name: "Radiohead", MBID: "a74b1b7f-71a5-4011-9441-d0b5e4122711"}}
+	if !reflect.DeepEqual(okc.Credits, radiohead) {
+		t.Fatalf("Credits = %+v, want %+v", okc.Credits, radiohead)
+	}
+	if okc.Front == nil || !*okc.Front {
+		t.Fatalf("Front = %v, want true", okc.Front)
+	}
+	for _, tr := range okc.Tracks {
+		if tr.Artist != "" || tr.Credits != nil {
+			t.Fatalf("track %q carries %q %+v, want nothing (same credit as the release)", tr.Title, tr.Artist, tr.Credits)
+		}
+	}
+
+	boot, err := mb.ReleaseByMBID(ctx, "c7e5cfae-3313-40d5-88c8-cea90656eb45")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if boot.Status != "Bootleg" || boot.Disambiguation != `1/2" 15 IPS` || boot.Format != "Digital Media" {
+		t.Fatalf("status/disambiguation/format = %q/%q/%q", boot.Status, boot.Disambiguation, boot.Format)
+	}
+	daftPunk := match.ArtistCredit{Name: "Daft Punk", MBID: "056e4f3e-d505-4dad-8ec1-d04f521cbb56"}
+	nile := match.ArtistCredit{Name: "Nile Rodgers", MBID: "c6d571dd-c0ae-4ac8-9500-780b1b9b25e5"}
+	pharrell := match.ArtistCredit{Name: "Pharrell Williams", MBID: "149f91ef-1287-46da-9a8e-87fee02f1471"}
+	want := []struct {
+		title, artist string
+		credits       []match.ArtistCredit
+	}{
+		{"Give Life Back to Music", "Daft Punk feat. Nile Rodgers", []match.ArtistCredit{daftPunk, nile}},
+		{"The Game of Love", "", nil},
+		{"Get Lucky", "Daft Punk feat. Pharrell Williams & Nile Rodgers", []match.ArtistCredit{daftPunk, pharrell, nile}},
+	}
+	if len(boot.Tracks) != len(want) {
+		t.Fatalf("len(Tracks) = %d, want %d", len(boot.Tracks), len(want))
+	}
+	for i, w := range want {
+		tr := boot.Tracks[i]
+		if tr.Title != w.title || tr.Artist != w.artist || !reflect.DeepEqual(tr.Credits, w.credits) {
+			t.Fatalf("track %d = %q %q %+v, want %q %q %+v", i, tr.Title, tr.Artist, tr.Credits, w.title, w.artist, w.credits)
+		}
+	}
+}
+
+// TestMusicBrainzFrontUnknownWithoutTheBlock: a reply with no
+// cover-art-archive block leaves Front nil, never "no front".
+func TestMusicBrainzFrontUnknownWithoutTheBlock(t *testing.T) {
+	var lookups, searches atomic.Int64
+	srv := newMBServer(t, `{"releases": []}`, &lookups, &searches)
+	defer srv.Close()
+	rel, err := testMB(srv, time.Nanosecond).ReleaseByMBID(context.Background(), "rel-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rel.Front != nil {
+		t.Fatalf("Front = %v, want nil", *rel.Front)
+	}
+}
+
+// TestMusicBrainzMediaFormat: formats as MusicBrainz names them, counted
+// in order of first appearance. A medium of unknown format is sent as
+// "format": null and drops out.
+func TestMusicBrainzMediaFormat(t *testing.T) {
+	cases := []struct {
+		media string
+		want  string
+	}{
+		{`[{"format": "CD"}]`, "CD"},
+		{`[{"format": "CD"}, {"format": "CD"}]`, "2xCD"},
+		{`[{"format": "CD"}, {"format": "DVD-Video"}]`, "CD + DVD-Video"},
+		{`[{"format": "CD"}, {"format": "DVD-Video"}, {"format": "CD"}]`, "2xCD + DVD-Video"},
+		{`[{"format": "CD"}, {"format": null}]`, "CD"},
+		{`[{"format": null}]`, ""},
+		{`[]`, ""},
+	}
+	for _, c := range cases {
+		var rel mbRelease
+		if err := json.Unmarshal([]byte(`{"id": "r", "media": `+c.media+`}`), &rel); err != nil {
+			t.Fatal(err)
+		}
+		if got := mapMBRelease(&rel, "").Format; got != c.want {
+			t.Errorf("media %s: Format = %q, want %q", c.media, got, c.want)
+		}
+	}
+}
+
+// mbGroupPages serves the recorded release-group browse pages by offset:
+// OK Computer (b1392450-e666-3926-a536-22c65f834433, browsed 2026-12-17),
+// seven of its releases over three short pages, as the 500-track cap cuts
+// a page short of the limit. It records the offsets asked.
+func mbGroupPages(t *testing.T, asked *[]string, fail map[string]int) *httptest.Server {
+	t.Helper()
+	pages := map[string][]byte{
+		"0": mbFixture(t, "musicbrainz-group-page0.json"),
+		"3": mbFixture(t, "musicbrainz-group-page1.json"),
+		"5": mbFixture(t, "musicbrainz-group-page2.json"),
+	}
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Get("limit") != "100" {
+			t.Errorf("limit = %q, want 100", q.Get("limit"))
+		}
+		off := q.Get("offset")
+		*asked = append(*asked, off)
+		if code, ok := fail[off]; ok {
+			w.WriteHeader(code)
+			return
+		}
+		body, ok := pages[off]
+		if !ok {
+			t.Errorf("offset %q asked, past the recorded pages", off)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write(body)
+	}))
+}
+
+func TestMusicBrainzGroupBrowsePagesEveryEdition(t *testing.T) {
+	var asked []string
+	srv := mbGroupPages(t, &asked, nil)
+	defer srv.Close()
+
+	rels, err := testMB(srv, time.Nanosecond).ReleasesByGroup(context.Background(), "b1392450-e666-3926-a536-22c65f834433")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"0", "3", "5"}; !slices.Equal(asked, want) {
+		t.Fatalf("offsets asked = %v, want %v (one request per page, stopping at release-count)", asked, want)
+	}
+	want := []struct {
+		mbid, format, disambiguation string
+		front                        bool
+	}{
+		{"52709206-8816-3c12-9ff6-f957f2f1eecf", "CD", "EMI UDEN, made in Italy, printed in Italy", true},
+		{"541a0976-ca45-3c0f-89e5-26bc376f58d1", `2x12" Vinyl`, "", true},
+		{"16f227a1-fa4a-4d7e-bba2-6a8ca18c33a8", "CD", "", false},
+		{"7169a92a-4dc1-42bb-9a21-c1c9223b68a8", "2xCD + DVD-Video", "", true},
+		{"30702389-5c67-4438-9ea0-2351c8de0f1d", "Digital Media", "", true},
+		{"839966ab-7612-447c-b805-2a36b3e18aa5", `3x12" Vinyl + Cassette + 2xDownload Card`, "deluxe boxed edition", true},
+		{"d4635a34-caf5-3b35-9a5b-d805f1126633", "2xCD", "special collector\u2019s edition", false},
+	}
+	if len(rels) != len(want) {
+		t.Fatalf("len = %d, want %d", len(rels), len(want))
+	}
+	for i, w := range want {
+		r := rels[i]
+		if r.MBID != w.mbid || r.Format != w.format || r.Disambiguation != w.disambiguation || r.Status != "Official" {
+			t.Fatalf("release %d = %s %q %q %q, want %s %q %q Official", i, r.MBID, r.Format, r.Disambiguation, r.Status, w.mbid, w.format, w.disambiguation)
+		}
+		if r.Front == nil || *r.Front != w.front {
+			t.Fatalf("release %d Front = %v, want %v", i, r.Front, w.front)
+		}
+		if len(r.Credits) != 1 || r.Credits[0].MBID != "a74b1b7f-71a5-4011-9441-d0b5e4122711" {
+			t.Fatalf("release %d Credits = %+v", i, r.Credits)
+		}
+		if r.ReleaseGroupMBID != "b1392450-e666-3926-a536-22c65f834433" {
+			t.Fatalf("release %d group = %q", i, r.ReleaseGroupMBID)
+		}
+	}
+}
+
+// A browse page is up to 500 tracks as MusicBrainz sends it, in the cache
+// release lookups share: it holds each page reduced to what is read from it,
+// and a second browse of the group is answered from it.
+func TestMusicBrainzGroupBrowseCachesReducedPages(t *testing.T) {
+	// The recorded pages were trimmed to a few fields when recorded: what
+	// is left of them reduces to 73%. A reply as sent carries far more
+	// that no browse reads (release events, packaging, artist sort names).
+	const maxReducedPageShare = 75
+	var asked []string
+	srv := mbGroupPages(t, &asked, nil)
+	defer srv.Close()
+
+	mb := testMB(srv, time.Nanosecond)
+	first, err := mb.ReleasesByGroup(context.Background(), "b1392450-e666-3926-a536-22c65f834433")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cached, raw int
+	for _, name := range []string{"musicbrainz-group-page0.json", "musicbrainz-group-page1.json", "musicbrainz-group-page2.json"} {
+		var b bytes.Buffer
+		if err := json.Compact(&b, mbFixture(t, name)); err != nil {
+			t.Fatal(err)
+		}
+		raw += b.Len()
+	}
+	pages := 0
+	for key, e := range mb.core.cache {
+		if !strings.Contains(key, "/release?") {
+			continue
+		}
+		pages++
+		cached += len(e.body)
+		if bytes.Contains(e.body, []byte(`"track-count"`)) || bytes.Contains(e.body, []byte(`"release-offset"`)) {
+			t.Fatalf("cached page still holds the body's own shape: %s", e.body)
+		}
+	}
+	if pages != 3 {
+		t.Fatalf("cached pages = %d, want 3", pages)
+	}
+	t.Logf("cached %d bytes for %d bytes of compact pages (%.0f%%)", cached, raw, 100*float64(cached)/float64(raw))
+	if cached*100 > raw*maxReducedPageShare {
+		t.Fatalf("cached pages are %d bytes of %d, want at most %d%%", cached, raw, maxReducedPageShare)
+	}
+	second, err := mb.ReleasesByGroup(context.Background(), "b1392450-e666-3926-a536-22c65f834433")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"0", "3", "5"}; !slices.Equal(asked, want) {
+		t.Fatalf("offsets asked = %v, want %v (the second browse answered from the cache)", asked, want)
+	}
+	if !reflect.DeepEqual(first, second) {
+		t.Fatalf("the cached pages answered differently:\nfirst  %+v\nsecond %+v", first, second)
+	}
+}
+
+// A reduced page decodes to the releases the raw one does, every field
+// mapMBRelease fills included: the recorded browse pages, and the recorded
+// lookups (the bootleg's tracks credit featured artists) as a page holds them.
+func TestMusicBrainzReducedPageReadsAsTheRaw(t *testing.T) {
+	bodies := map[string][]byte{}
+	for _, name := range []string{"musicbrainz-group-page0.json", "musicbrainz-group-page1.json", "musicbrainz-group-page2.json"} {
+		bodies[name] = mbFixture(t, name)
+	}
+	var lookups [][]byte
+	for _, name := range []string{"musicbrainz-release-okcomputer.json", "musicbrainz-release-ram-bootleg.json"} {
+		lookups = append(lookups, mbFixture(t, name))
+	}
+	bodies["lookups"] = []byte(`{"release-count": 2, "release-offset": 0, "releases": [` + string(bytes.Join(lookups, []byte(","))) + `]}`)
+	for name, raw := range bodies {
+		reduced, err := reduceReleasePage(raw)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		read := func(body []byte) (int, []*match.Release) {
+			var page mbReleasePage
+			if err := json.Unmarshal(body, &page); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			var out []*match.Release
+			for i := range page.Releases {
+				out = append(out, mapMBRelease(&page.Releases[i], "rg"))
+			}
+			return page.Count, out
+		}
+		rawCount, want := read(raw)
+		gotCount, got := read(reduced)
+		if len(want) == 0 || rawCount != gotCount || !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s: reduced reads %d %+v, raw %d %+v", name, gotCount, got, rawCount, want)
+		}
+	}
+}
+
+// TestMusicBrainzGroupBrowseStopsAtTheBound: a group larger than the bound
+// is browsed for the bound's pages and no more.
+func TestMusicBrainzGroupBrowseStopsAtTheBound(t *testing.T) {
+	var requests atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := requests.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"release-count": 5000, "release-offset": %s, "releases": [{"id": "rel-%d", "media": []}]}`, r.URL.Query().Get("offset"), n)
+	}))
+	defer srv.Close()
+
+	rels, err := testMB(srv, time.Nanosecond).ReleasesByGroup(context.Background(), "rg-big")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if requests.Load() != mbBrowseMaxPages || len(rels) != mbBrowseMaxPages {
+		t.Fatalf("requests = %d, releases = %d, want %d of each", requests.Load(), len(rels), mbBrowseMaxPages)
+	}
+}
+
+// TestMusicBrainzGroupBrowseStopsOnAnEmptyPage: a group that shrank
+// between pages (releases merged on MusicBrainz) ends at the empty page.
+func TestMusicBrainzGroupBrowseStopsOnAnEmptyPage(t *testing.T) {
+	var requests atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if requests.Add(1) == 1 {
+			w.Write([]byte(`{"release-count": 40, "release-offset": 0, "releases": [{"id": "rel-1", "media": []}]}`))
+			return
+		}
+		w.Write([]byte(`{"release-count": 1, "release-offset": 1, "releases": []}`))
+	}))
+	defer srv.Close()
+
+	rels, err := testMB(srv, time.Nanosecond).ReleasesByGroup(context.Background(), "rg-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if requests.Load() != 2 || len(rels) != 1 {
+		t.Fatalf("requests = %d, releases = %d, want 2 and 1", requests.Load(), len(rels))
+	}
+}
+
+func TestMusicBrainzGroupBrowseNotFoundIsCleanMiss(t *testing.T) {
+	var asked []string
+	srv := mbGroupPages(t, &asked, map[string]int{"0": http.StatusNotFound})
+	defer srv.Close()
+
+	rels, err := testMB(srv, time.Nanosecond).ReleasesByGroup(context.Background(), "rg-gone")
+	if err != nil || rels != nil {
+		t.Fatalf("got %v, %v, want a clean miss", rels, err)
+	}
+}
+
+// TestMusicBrainzGroupBrowseLaterPageFails: MusicBrainz answers 503 when
+// overloaded, and identification goes on with what any path found, so a
+// later page's failure keeps the pages read before it and logs the cut.
+func TestMusicBrainzGroupBrowseLaterPageFails(t *testing.T) {
+	var asked []string
+	srv := mbGroupPages(t, &asked, map[string]int{"3": http.StatusServiceUnavailable})
+	defer srv.Close()
+	var logged bytes.Buffer
+	mb := NewMusicBrainz(MusicBrainzConfig{
+		BaseURL: srv.URL, HTTPClient: srv.Client(), MinInterval: time.Nanosecond,
+		Log: slog.New(slog.NewTextHandler(&logged, nil)),
+	})
+
+	rels, err := mb.ReleasesByGroup(context.Background(), "b1392450-e666-3926-a536-22c65f834433")
+	if err != nil {
+		t.Fatalf("503 on page 2: err %v, want the first page kept", err)
+	}
+	if want := []string{"0", "3"}; !slices.Equal(asked, want) {
+		t.Fatalf("offsets asked = %v, want %v", asked, want)
+	}
+	var got []string
+	for _, r := range rels {
+		got = append(got, r.MBID)
+	}
+	want := []string{"52709206-8816-3c12-9ff6-f957f2f1eecf", "541a0976-ca45-3c0f-89e5-26bc376f58d1", "16f227a1-fa4a-4d7e-bba2-6a8ca18c33a8"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("releases = %v, want page one's %v", got, want)
+	}
+	if line := logged.String(); !strings.Contains(line, "b1392450-e666-3926-a536-22c65f834433") || !strings.Contains(line, "offset=3") {
+		t.Fatalf("log = %q, want the group and the failed page's offset", line)
+	}
+}
+
+// TestMusicBrainzGroupBrowseFirstPageFails: with nothing read, the failure
+// is the browse's error, which identification retries on when no other
+// path found a candidate.
+func TestMusicBrainzGroupBrowseFirstPageFails(t *testing.T) {
+	var asked []string
+	srv := mbGroupPages(t, &asked, map[string]int{"0": http.StatusServiceUnavailable})
+	defer srv.Close()
+
+	rels, err := testMB(srv, time.Nanosecond).ReleasesByGroup(context.Background(), "b1392450-e666-3926-a536-22c65f834433")
+	if err == nil || rels != nil {
+		t.Fatalf("503 on page 1: got %d releases, err %v, want an error and no list", len(rels), err)
+	}
+}
+
+// TestMusicBrainzGroupBrowseCancelledIsAnError: a run cancelled mid-browse
+// (shutdown, a cancelled task) is the browse's error, not a short list to
+// rank.
+func TestMusicBrainzGroupBrowseCancelledIsAnError(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	page0 := mbFixture(t, "musicbrainz-group-page0.json")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write(page0)
+		cancel()
+	}))
+	defer srv.Close()
+
+	rels, err := testMB(srv, time.Nanosecond).ReleasesByGroup(ctx, "b1392450-e666-3926-a536-22c65f834433")
+	if err == nil || rels != nil {
+		t.Fatalf("cancelled after page 1: got %d releases, err %v, want an error and no list", len(rels), err)
 	}
 }

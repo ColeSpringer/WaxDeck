@@ -268,6 +268,32 @@ func buildWorld() *corpusWorld {
 	w.add(mkRelease("rel-hollow", "rg-hollow", "Marrow and Pine", "Hollow Harbor", 2018,
 		"Driftwood", "Cartographer", "Low Tide Hymn", "The Anchorage", "Foglines",
 		"Second Winter", "Harbor Lights", "Wooden Bones", "Last Ferry Out"))
+	// The album's deluxe reissue years on, on the same recordings, its id
+	// sorting before the original's as a random UUID may.
+	reissue := mkRelease("rel-harbor-reissue", "rg-hollow", "Marrow and Pine", "Hollow Harbor (Deluxe Edition)", 2022,
+		"Driftwood", "Cartographer", "Low Tide Hymn", "The Anchorage", "Foglines",
+		"Second Winter", "Harbor Lights", "Wooden Bones", "Last Ferry Out")
+	for i := range reissue.Tracks {
+		reissue.Tracks[i].RecordingMBID = "rel-hollow-rec-" + itoa(i+1)
+	}
+	w.add(reissue)
+	// The album's promotional CD and a bootleg of it, as a group browse lists
+	// them beside the official editions: the same title and recordings, ids
+	// sorting first. MusicBrainz leaves many bootlegs undated, so this one
+	// carries the group's first-release year, as the provider gives it.
+	for _, e := range []struct{ mbid, status string }{
+		{"rel-harbor-bootleg", "Bootleg"},
+		{"rel-harbor-promo", "Promotion"},
+	} {
+		r := mkRelease(e.mbid, "rg-hollow", "Marrow and Pine", "Hollow Harbor", 2018,
+			"Driftwood", "Cartographer", "Low Tide Hymn", "The Anchorage", "Foglines",
+			"Second Winter", "Harbor Lights", "Wooden Bones", "Last Ferry Out")
+		r.Status = e.status
+		for i := range r.Tracks {
+			r.Tracks[i].RecordingMBID = "rel-hollow-rec-" + itoa(i+1)
+		}
+		w.add(r)
+	}
 	w.add(mkRelease("rel-lantern", "rg-lantern", "Marrow and Pine", "Winter Lanterns EP", 2016,
 		"Winter Lanterns", "Snowfield", "The Quiet Year", "Ember Days", "White Pines"))
 	w.add(mkRelease("rel-salt-hollow", "rg-salt-hollow", "The Salt Collective", "Hollow Harbor", 2009,
@@ -591,6 +617,8 @@ func corpusCases(w *corpusWorld) []evalCase {
 	neon := w.releases["rel-neon"]
 	deluxe := w.releases["rel-neon-dx"]
 	hollow := w.releases["rel-hollow"]
+	harborBootleg := w.releases["rel-harbor-bootleg"]
+	lantern := w.releases["rel-lantern"]
 	saltHollow := w.releases["rel-salt-hollow"]
 	va := w.releases["rel-nowthat"]
 	symphony := w.releases["rel-symphony"]
@@ -773,6 +801,38 @@ func corpusCases(w *corpusWorld) []evalCase {
 				"TRACKNUMBER": "1", "DATE": "2014",
 			}),
 			shouldAuto: true, wantTop: "rel-sunset-anthems", wantUnits: 1,
+		},
+		{
+			// A download's date is its upload's: the album it came from is
+			// older and stays the answer, and a reissue dated after the
+			// upload is not what was uploaded.
+			name: "single download of an album track beside a later reissue",
+			files: acquiredTrack("corpus-harbor", hollow.Tracks[1].DurationSec, map[string]string{
+				"ARTIST": "Marrow and Pine", "TITLE": "Cartographer", "DATE": "2020",
+			}),
+			shouldAuto: true, wantTop: "rel-hollow", wantUnits: 1,
+		},
+		{
+			// A video published before the record it is from came out.
+			name: "single download uploaded the year before its release",
+			files: acquiredTrack("corpus-lantern", lantern.Tracks[0].DurationSec, map[string]string{
+				"ARTIST": "Marrow and Pine", "TITLE": "Winter Lanterns", "DATE": "2015",
+			}),
+			shouldAuto: true, wantTop: "rel-lantern", wantUnits: 1,
+		},
+		{
+			// A Picard rip of the bootleg, tagged with its release id: it
+			// ties the official edition exactly, and the files' own id wins.
+			name: "rip tagged with the bootleg it was ripped from",
+			files: apply(ripRelease(harborBootleg, "/rip/harbor-bootleg"),
+				setTag("MUSICBRAINZ_ALBUMID", "rel-harbor-bootleg")),
+			shouldAuto: true, wantTop: "rel-harbor-bootleg", wantUnits: 1,
+		},
+		{
+			name: "single track of the tagged bootleg rip",
+			files: apply(ripRelease(harborBootleg, "/rip/harbor-bootleg"), keepTracks(1),
+				setTag("MUSICBRAINZ_ALBUMID", "rel-harbor-bootleg")),
+			shouldAuto: true, wantTop: "rel-harbor-bootleg", wantUnits: 1,
 		},
 		{
 			name: "fingerprint consensus with junk tags",

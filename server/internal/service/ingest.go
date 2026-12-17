@@ -40,6 +40,10 @@ type Ingest struct {
 	// a test; an error stands in for that write's. Nothing in the server
 	// sets it.
 	appliedWriteHook func() error
+	// decidedWriteHook runs before an as-is or unofficial decision records
+	// its entry decided, in a test. An error stands in for that write's.
+	// Nothing in the server sets it.
+	decidedWriteHook func() error
 	// identifiedHook runs after an identify run wrote its result and
 	// before its job completes, in a test. Nothing in the server sets it.
 	identifiedHook func(entryID string)

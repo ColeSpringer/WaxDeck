@@ -13,11 +13,12 @@ import (
 	"time"
 )
 
-// diedStaging is an acquisition of three whose run died once two of them
-// staged, before their entries opened.
+// diedStaging is an acquisition of three whose run died once the first
+// two, an album's tracks, staged and before their one entry opened (an
+// album's waits for the item after its last track).
 func diedStaging(t *testing.T) (context.Context, *Library, *UserCtx, string) {
 	t.Helper()
-	src := &stagingSource{}
+	src := &stagingSource{audio: pairAudio(t)}
 	src.answerThree(func(context.Context) error { panic("the run died") })
 	ctx, svc, uc := acquireFixture(t, src)
 	task, err := svc.Ingest.StartAcquisition(ctx, uc, "https://tube.example/playlist?list=PLthree", false, "music", "", "", nil, nil)
@@ -67,7 +68,7 @@ func TestARetiredAcquisitionOpensWhatItsLastRunStaged(t *testing.T) {
 	if row := storedTask(t, ctx, svc, id); row.State != taskStateFailed {
 		t.Fatalf("task = %s, want it retired", row.State)
 	}
-	listsEntries(t, ctx, svc, id, 2)
+	listsEntries(t, ctx, svc, id, 1)
 }
 
 // A cancel whose settle the process died in, after the state change and
@@ -86,12 +87,12 @@ func TestTheStartupPassOpensACanceledAcquisitionsEntries(t *testing.T) {
 	if row := storedTask(t, ctx, svc, id); row.State != taskStateCanceled {
 		t.Fatalf("task = %s, want it canceled", row.State)
 	}
-	listsEntries(t, ctx, svc, id, 2)
+	listsEntries(t, ctx, svc, id, 1)
 	// Again, as the next start would: nothing more.
 	if err := svc.Tools.finishToolTaskSettles(ctx); err != nil {
 		t.Fatal(err)
 	}
-	listsEntries(t, ctx, svc, id, 2)
+	listsEntries(t, ctx, svc, id, 1)
 }
 
 // stagedThenCanceled is a split of the chaptered fixture's book whose run
@@ -193,7 +194,7 @@ func TestTheStartupPassTellsARetiredDownloadsStarterOnce(t *testing.T) {
 		if rows := inboxOf(t, ctx, svc, uc, "tool-task-failed"); len(rows) != 1 || rows[0].TargetPID != id {
 			t.Fatalf("start %d: failure notices %+v, want the one for the retired download", pass, rows)
 		}
-		listsEntries(t, ctx, svc, id, 2)
+		listsEntries(t, ctx, svc, id, 1)
 		unsettle(t, ctx, svc, id)
 	}
 }
@@ -320,7 +321,7 @@ func TestAnAcquisitionFailingBeforeItsRunOpensWhatItStaged(t *testing.T) {
 	if row := storedTask(t, ctx, svc, id); row.State != taskStateFailed {
 		t.Fatalf("task = %s (error %q), want it failed for its account", row.State, row.Error)
 	}
-	listsEntries(t, ctx, svc, id, 2)
+	listsEntries(t, ctx, svc, id, 1)
 }
 
 // A canceled split whose settle ended without its discard recorded (the
@@ -554,7 +555,7 @@ func TestAFailureWaitsForTheCancelSettlingItsTask(t *testing.T) {
 	if row := storedTask(t, ctx, svc, id); row.State != taskStateCanceled {
 		t.Fatalf("task = %s, want it canceled", row.State)
 	}
-	listsEntries(t, ctx, svc, id, 2)
+	listsEntries(t, ctx, svc, id, 1)
 }
 
 // unfinishParkEnd marks a parked task's own end unfinished (settle_pending

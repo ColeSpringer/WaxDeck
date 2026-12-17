@@ -23,6 +23,7 @@ ReviewEntryDetail _detail({
   bool landed = false,
   bool? mediumFixed,
   ReviewOverride? suggested,
+  ReviewName? suggestedName,
 }) => ReviewEntryDetail(
   id: 'rv-1',
   kind: 'match',
@@ -35,6 +36,7 @@ ReviewEntryDetail _detail({
   artist: 'The Cardinal Waves',
   trackCount: 2,
   suggested: suggested,
+  suggestedName: suggestedName,
   createdAt: DateTime.utc(2026, 7, 1),
   candidates: const [
     ReviewCandidate(
@@ -516,15 +518,22 @@ void main() {
 
   group('the suggested artist and title', () {
     const suggestion = ReviewOverride(artist: 'Mono Tides', title: 'Long Dive');
+    const named = ReviewName(artist: 'Mono Tides', title: 'Long Dive');
     Finder control() =>
         find.bySemanticsIdentifier(SemanticsIds.reviewUseSuggested);
 
     Future<FakeRepository> pumped(
       WidgetTester tester, {
       ReviewOverride? suggested = suggestion,
+      ReviewName? name = named,
       bool on = false,
     }) async {
-      final repo = _repoWith(_detail(suggested: suggested));
+      final repo = _repoWith(
+        _detail(
+          suggested: suggested,
+          suggestedName: suggested == null ? null : name,
+        ),
+      );
       await _pump(tester, repo);
       if (on) {
         await tester.tap(control());
@@ -542,25 +551,39 @@ void main() {
       expect(find.text('Mono Tides - Long Dive'), findsOneWidget);
     });
 
+    testWidgets('show what the server says the track will read', (
+      tester,
+    ) async {
+      // The track already credits the suggested artist, so it keeps its
+      // own credit: the line follows the server, not the parse.
+      await pumped(
+        tester,
+        suggested: const ReviewOverride(
+          artist: 'mono tides',
+          title: 'Long Dive',
+        ),
+        name: const ReviewName(artist: 'Mono Tides, Guest', title: 'Long Dive'),
+      );
+      expect(find.text('Mono Tides, Guest - Long Dive'), findsOneWidget);
+      expect(find.text('mono tides - Long Dive'), findsNothing);
+    });
+
     testWidgets('show only the field that is present', (tester) async {
-      await pumped(tester, suggested: const ReviewOverride(title: 'Long Dive'));
+      await pumped(tester, name: const ReviewName(title: 'Long Dive'));
       expect(find.text('Long Dive'), findsOneWidget);
       expect(find.textContaining(' - '), findsNothing);
     });
 
     testWidgets('show an artist alone as just the artist', (tester) async {
-      await pumped(
-        tester,
-        suggested: const ReviewOverride(artist: 'Mono Tides'),
-      );
+      await pumped(tester, name: const ReviewName(artist: 'Mono Tides'));
       expect(find.text('Mono Tides'), findsWidgets);
       expect(find.textContaining(' - '), findsNothing);
     });
 
-    testWidgets('draw no line when the suggestion holds neither field', (
+    testWidgets('draw no line when the name holds neither field', (
       tester,
     ) async {
-      await pumped(tester, suggested: const ReviewOverride());
+      await pumped(tester, name: const ReviewName());
       expect(control(), findsOneWidget);
       expect(
         find.byWidgetPredicate((w) => w is Text && (w.data ?? '').isEmpty),

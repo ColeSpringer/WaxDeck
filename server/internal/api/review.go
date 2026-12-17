@@ -44,6 +44,9 @@ func reviewEntryJSON(e service.ReviewEntryDTO) ReviewEntry {
 	if e.DuplicateCount > 0 {
 		out.DuplicateCount = new(e.DuplicateCount)
 	}
+	if e.Revertible {
+		out.Revertible = new(true)
+	}
 	if e.Best != nil {
 		out.Best = &CandidateSummary{
 			Mbid: e.Best.MBID, Title: e.Best.Title, Artist: e.Best.Artist,
@@ -94,6 +97,7 @@ func reviewDetailJSON(d service.ReviewDetailDTO) ReviewEntryDetail {
 		LibraryPid: base.LibraryPid, UploadedBy: base.UploadedBy, AppliedMbid: base.AppliedMbid,
 		DecidedAt: base.DecidedAt, DecidedBy: base.DecidedBy, Best: base.Best,
 		DuplicateCount: base.DuplicateCount,
+		Revertible:     base.Revertible,
 		Tracks:         make([]ReviewTrack, 0, len(d.Tracks)),
 		Candidates:     make([]ReviewCandidate, 0, len(d.Candidates)),
 	}
@@ -111,6 +115,8 @@ func reviewDetailJSON(d service.ReviewDetailDTO) ReviewEntryDetail {
 	}
 	out.IdentifyOverride = identifyRequestJSON(d.Override)
 	out.Suggested = identifyRequestJSON(d.Suggested)
+	out.SuggestedName = reviewNameJSON(d.SuggestedName)
+	out.FiledName = reviewNameJSON(d.FiledName)
 	for _, t := range d.Tracks {
 		rt := ReviewTrack{Path: t.Path, Title: t.Title, DurationMs: t.DurationMS}
 		if t.PID != "" {
@@ -160,6 +166,15 @@ func reviewDetailJSON(d service.ReviewDetailDTO) ReviewEntryDetail {
 		if c.Compilation {
 			rc.Compilation = new(true)
 		}
+		if c.Format != "" {
+			rc.Format = new(c.Format)
+		}
+		if c.Disambiguation != "" {
+			rc.Disambiguation = new(c.Disambiguation)
+		}
+		if c.Status != "" {
+			rc.Status = new(c.Status)
+		}
 		if len(c.Components) > 0 {
 			comps := make([]CandidateComponent, 0, len(c.Components))
 			for _, comp := range c.Components {
@@ -194,6 +209,22 @@ func reviewDetailJSON(d service.ReviewDetailDTO) ReviewEntryDetail {
 			rc.ExtraTrackIndexes = new(append([]int{}, c.ExtraIndexes...))
 		}
 		out.Candidates = append(out.Candidates, rc)
+	}
+	return out
+}
+
+// reviewNameJSON maps an artist and title a track reads, dropping
+// empties.
+func reviewNameJSON(n *service.ReviewNameDTO) *ReviewName {
+	if n == nil {
+		return nil
+	}
+	out := &ReviewName{}
+	if n.Artist != "" {
+		out.Artist = new(n.Artist)
+	}
+	if n.Title != "" {
+		out.Title = new(n.Title)
 	}
 	return out
 }

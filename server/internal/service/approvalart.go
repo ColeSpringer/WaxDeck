@@ -5,11 +5,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/colespringer/waxbin"
 	"github.com/colespringer/waxbin/art"
 	"github.com/colespringer/waxbin/enrich"
+	"github.com/colespringer/waxbin/identity"
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/query"
 	"github.com/colespringer/waxbin/read"
@@ -61,10 +63,10 @@ type reviewCoverDoc struct {
 	Applied     string                 `json:"applied"`
 }
 
-// reviewEntityDoc is an album's or release group's id before an
-// approval recorded the release on it, attributed as it was. Applied is
-// the id the approval gave it: a revert leaves an id that changed since
-// alone.
+// reviewEntityDoc is an album's, release group's or artist's id before
+// an approval recorded the release's on it, attributed as it was.
+// Applied is the id the approval gave it: a revert leaves an id that
+// changed since alone.
 type reviewEntityDoc struct {
 	Type     model.MergeEntity      `json:"type"`
 	PID      string                 `json:"pid"`
@@ -99,14 +101,15 @@ func coverBudgetFor(ctx context.Context) *coverBudget {
 	return &coverBudget{left: decideCoverBudget}
 }
 
-// entityWrite is a release id an approval records on an album or
-// group. earlier says its snapshot doc is an earlier attempt's, which
-// gave the entity was.
+// entityWrite is an id an approval records on an album, group or
+// artist. name is what the warnings call it, the album's title or the
+// artist's name. earlier says its snapshot doc is an earlier attempt's,
+// which gave the entity was.
 type entityWrite struct {
-	et               model.MergeEntity
-	pid              model.PID
-	album, want, was string
-	earlier          bool
+	et              model.MergeEntity
+	pid             model.PID
+	name, want, was string
+	earlier         bool
 }
 
 // planReleaseIdentity picks the albums and groups the edited items now
@@ -126,7 +129,7 @@ func (l *Ingest) planReleaseIdentity(ctx context.Context, cand *reviewCandidateD
 			l.log.Info("an approved release is not recorded: other items share it", "entity", et, "pid", pid)
 			return
 		}
-		w := entityWrite{et: et, pid: pid, album: album, want: want}
+		w := entityWrite{et: et, pid: pid, name: album, want: want}
 		for i := range snap.Entities {
 			if e := &snap.Entities[i]; e.Type == et && e.PID == string(pid) {
 				w.was, w.earlier = e.Applied, true
@@ -153,9 +156,106 @@ func (l *Ingest) planReleaseIdentity(ctx context.Context, cand *reviewCandidateD
 	return writes
 }
 
-// writeReleaseIdentity records the planned release ids, locked, over an
-// earlier approval's, and writes them into the unit's files. An entity
-// the write misses keeps the snapshot doc it had before. An id another
+// planArtistIdentity picks the artists the edited items credit, as
+// performers and as album artist, that an approval records the release's
+// artist ids on, and keeps in the snapshot what each held for the revert.
+// An artist takes the id of the credit its name matches: the track's own
+// credit where its pairing has one, else the release's (an album artist
+// always the release's). Only an artist with no id of its own takes one,
+// so nothing is relabelled, and a person's lock on its empty id stands.
+// One an earlier attempt gave an id takes this one's. An artist named
+// for a joint credit (an album artist "A & B") matches no single credit,
+// and an artist whose name two credits share with two ids takes neither.
+func (l *Ingest) planArtistIdentity(ctx context.Context, cand *reviewCandidateDoc, trackCredits map[model.PID][]reviewCreditDoc, order []model.PID, snap *reviewSnapshot) []entityWrite {
+	// A candidate identified before releases carried their credits.
+	if len(cand.Credits) == 0 && !slices.ContainsFunc(order, func(pid model.PID) bool { return len(trackCredits[pid]) > 0 }) {
+		return nil
+	}
+	type credited struct{ name, id string }
+	found := map[model.PID]*credited{}
+	var artists []model.PID
+	note := func(pid model.PID, name string, credits []reviewCreditDoc) {
+		key := identity.MatchKey(name)
+		if pid == "" || key == "" {
+			return
+		}
+		i := slices.IndexFunc(credits, func(c reviewCreditDoc) bool { return identity.MatchKey(c.Name) == key })
+		if i < 0 || !isUUID(credits[i].MBID) {
+			return
+		}
+		switch c := found[pid]; {
+		case c == nil:
+			found[pid] = &credited{name: name, id: credits[i].MBID}
+			artists = append(artists, pid)
+		case c.id != credits[i].MBID:
+			c.id = ""
+		}
+	}
+	for _, pid := range order {
+		it, err := l.lib.Get(ctx, pid)
+		if err != nil {
+			continue
+		}
+		credits := trackCredits[pid]
+		if len(credits) == 0 {
+			credits = cand.Credits
+		}
+		if contributors, err := l.lib.Credits(ctx, pid); err == nil {
+			for _, c := range contributors {
+				if c.Role == model.RoleArtist {
+					note(c.ArtistPID, c.Name, credits)
+				}
+			}
+		}
+		if it.AlbumArtistPID != "" {
+			if info, err := l.lib.EntityByPID(ctx, read.EntityArtist, it.AlbumArtistPID); err == nil && info != nil {
+				note(it.AlbumArtistPID, info.Name, cand.Credits)
+			}
+		}
+	}
+	var writes []entityWrite
+	for _, pid := range artists {
+		c := found[pid]
+		if c.id == "" {
+			continue
+		}
+		have, ok := l.entityMBID(ctx, model.MergeArtist, pid)
+		if !ok {
+			continue
+		}
+		w := entityWrite{et: model.MergeArtist, pid: pid, name: c.name, want: c.id}
+		i := slices.IndexFunc(snap.Entities, func(e reviewEntityDoc) bool {
+			return e.Type == model.MergeArtist && e.PID == string(pid)
+		})
+		switch {
+		case i >= 0:
+			// The id an earlier attempt gave it, which it still holds.
+			if have == c.id {
+				continue
+			}
+			w.was, w.earlier = snap.Entities[i].Applied, true
+			snap.Entities[i].Applied = c.id
+		case have != "":
+			continue
+		default:
+			prior := reviewEntityDoc{Type: model.MergeArtist, PID: string(pid), Source: model.SourceTag, Applied: c.id}
+			if row := l.entityMBIDRow(ctx, model.MergeArtist, pid); row != nil {
+				if row.Locked {
+					continue
+				}
+				prior.Source, prior.Provider = row.Source, row.Provider
+			}
+			snap.Entities = append(snap.Entities, prior)
+		}
+		writes = append(writes, w)
+	}
+	return writes
+}
+
+// writeReleaseIdentity records the planned release and artist ids,
+// locked, over an earlier approval's, and writes the release ids into
+// the unit's files (an artist's is the catalog's alone). An entity the
+// write misses keeps the snapshot doc it had before. An id another
 // entity already holds, and a file the id missed, are named in the
 // warnings.
 func (l *Ingest) writeReleaseIdentity(ctx context.Context, writes []entityWrite, order []model.PID, snap *reviewSnapshot, reader *UserCtx) []string {
@@ -187,9 +287,11 @@ func (l *Ingest) writeReleaseIdentity(ctx context.Context, writes []entityWrite,
 		snap.unplanEntity(w)
 		switch {
 		case waxerr.Is(err, waxerr.CodeConflict) && w.et == model.MergeAlbum:
-			warn(w.album + ": another album in the library already holds this release, so it is not recorded on this one")
+			warn(w.name + ": another album in the library already holds this release, so it is not recorded on this one")
+		case waxerr.Is(err, waxerr.CodeConflict) && w.et == model.MergeArtist:
+			warn(w.name + ": another artist in the library already holds this artist's MusicBrainz id, so it is not recorded on this one")
 		case waxerr.Is(err, waxerr.CodeConflict):
-			warn(w.album + ": another release group in the library already holds this release's group, so it is not recorded on this album's")
+			warn(w.name + ": another release group in the library already holds this release's group, so it is not recorded on this album's")
 		default:
 			l.log.Warn("recording an approved release", "entity", w.et, "pid", w.pid, "err", err)
 		}
@@ -214,12 +316,15 @@ func (s *reviewSnapshot) unplanEntity(w entityWrite) {
 	}
 }
 
-// entityMBID is an album's or release group's id as it stands; ok is
-// false when it cannot be read.
+// entityMBID is an album's, release group's or artist's id as it
+// stands, ok false when it cannot be read.
 func (l *Ingest) entityMBID(ctx context.Context, et model.MergeEntity, pid model.PID) (string, bool) {
 	kind := read.EntityAlbum
-	if et == model.MergeReleaseGroup {
+	switch et {
+	case model.MergeReleaseGroup:
 		kind = read.EntityReleaseGroup
+	case model.MergeArtist:
+		kind = read.EntityArtist
 	}
 	info, err := l.lib.EntityByPID(ctx, kind, pid)
 	if err != nil || info == nil {
@@ -244,13 +349,23 @@ func (l *Ingest) entityMBIDRow(ctx context.Context, et model.MergeEntity, pid mo
 }
 
 // entityHoldsOthers reports whether an album or release group has
-// members besides pids, or whether that cannot be told.
+// members besides pids, or an artist is credited by items besides pids,
+// in any role a track or a book names it in, or whether that cannot be
+// told.
 func (l *Ingest) entityHoldsOthers(ctx context.Context, et model.MergeEntity, pid model.PID, pids []model.PID) bool {
-	field := "album_pid"
-	if et == model.MergeReleaseGroup {
-		field = "release_group_pid"
+	var where query.Node = query.Cond{Field: "album_pid", Op: query.OpIs, Value: string(pid)}
+	switch et {
+	case model.MergeReleaseGroup:
+		where = query.Cond{Field: "release_group_pid", Op: query.OpIs, Value: string(pid)}
+	case model.MergeArtist:
+		var roles []query.Node
+		for _, f := range []string{"artist_pid", "album_artist_pid", "credit_artist_pid", "author_pid", "narrator_pid"} {
+			roles = append(roles, query.Cond{Field: f, Op: query.OpIs, Value: string(pid)})
+		}
+		where = query.Or{Nodes: roles}
 	}
-	members, err := l.lib.Query(ctx, visibleItems().Where(field, query.OpIs, string(pid)).Build(), "")
+	// One more than pids is enough to find one that is not among them.
+	members, err := l.lib.Query(ctx, visibleItems().WhereNode(where).Limit(len(pids)+1).Build(), "")
 	if err != nil {
 		l.log.Warn("reading an approved release's members", "entity", et, "pid", pid, "err", err)
 		return true
@@ -624,11 +739,13 @@ func (l *Ingest) keptCoverPath(entryID string, pid model.PID) string {
 }
 
 // revertApprovalExtras undoes what an approval did beyond the fields:
-// the release identity it recorded, put back as it was on an entity no
-// other items have joined since, and the fronts it replaced, each put
-// back as it was, or removed where the item had none. An id or front
-// that changed since the approval is left as it is. Failures are
-// logged: the field revert already stands.
+// the release identity and the artist ids it recorded, each put back as
+// it was on an album, group or artist no other items have joined since
+// (an artist other tracks credit keeps its id, which nothing unattended
+// would give it again), and the fronts it replaced, each put back as it
+// was, or removed where the item had none. An id or front that changed
+// since the approval is left as it is. Failures are logged: the field
+// revert already stands.
 func (l *Ingest) revertApprovalExtras(ctx context.Context, entryID string, snap reviewSnapshot, pids []model.PID) {
 	for _, e := range snap.Entities {
 		if id, ok := l.entityMBID(ctx, e.Type, model.PID(e.PID)); !ok || id != e.Applied {

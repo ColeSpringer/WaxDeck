@@ -1,0 +1,95 @@
+{
+ "id": "52709206-8816-3c12-9ff6-f957f2f1eecf",
+ "title": "OK Computer",
+ "status": "Official",
+ "disambiguation": "EMI UDEN, made in Italy, printed in Italy",
+ "date": "1997-06-16",
+ "country": "XE",
+ "barcode": "724385522925",
+ "artist-credit": [
+  {
+   "name": "Radiohead",
+   "joinphrase": "",
+   "artist": {
+    "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+    "name": "Radiohead"
+   }
+  }
+ ],
+ "release-group": {
+  "id": "b1392450-e666-3926-a536-22c65f834433",
+  "title": "OK Computer",
+  "primary-type": "Album",
+  "secondary-types": [],
+  "first-release-date": "1997-05-21"
+ },
+ "label-info": [
+  {
+   "catalog-number": "8 55229 2",
+   "label": {
+    "id": "df7d1c7f-ef95-425f-8eef-445b3d7bcbd9",
+    "name": "Parlophone"
+   }
+  }
+ ],
+ "media": [
+  {
+   "position": 1,
+   "format": "CD",
+   "track-count": 12,
+   "tracks": [
+    {
+     "id": "e2a9a170-5f14-3167-9873-22cb314b45a0",
+     "position": 1,
+     "number": "1",
+     "title": "Airbag",
+     "length": 284400,
+     "artist-credit": [
+      {
+       "name": "Radiohead",
+       "joinphrase": "",
+       "artist": {
+        "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+        "name": "Radiohead"
+       }
+      }
+     ],
+     "recording": {
+      "id": "4a7fea2e-545b-4c63-bc9a-9943cc3a29d7",
+      "title": "Airbag",
+      "length": 284400
+     }
+    },
+    {
+     "id": "3744d724-821e-3b0a-97c8-c156af4ca2cf",
+     "position": 2,
+     "number": "2",
+     "title": "Paranoid Android",
+     "length": 383493,
+     "artist-credit": [
+      {
+       "name": "Radiohead",
+       "joinphrase": "",
+       "artist": {
+        "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+        "name": "Radiohead"
+       }
+      }
+     ],
+     "recording": {
+      "id": "9f9cf187-d6f9-437f-9d98-d59cdbd52757",
+      "title": "Paranoid Android",
+      "length": 384000
+     }
+    }
+   ]
+  }
+ ],
+ "cover-art-archive": {
+  "front": true,
+  "count": 27,
+  "back": true,
+  "artwork": true,
+  "darkened": false
+ }
+}

@@ -55,7 +55,7 @@ func newServiceConfig(ctx context.Context, cfg *config, secret []byte, store *db
 	// enrichment providers. Key-free providers are always registered;
 	// keyed ones only when configured. All are paced and cached, and all
 	// name this build.
-	matchSource := newMatchSource(cfg.matching, agent)
+	matchSource := newMatchSource(cfg.matching, agent, log)
 	// One Deezer client, shared: radio's artwork rung and every
 	// enrichment rung go at api.deezer.com, and more clients would be
 	// that many unpaced callers.

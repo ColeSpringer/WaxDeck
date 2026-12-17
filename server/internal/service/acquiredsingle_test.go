@@ -1,15 +1,263 @@
 package service
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/colespringer/waxbin"
 	"github.com/colespringer/waxbin/model"
+	"github.com/colespringer/waxdeck/fixtures"
 	"github.com/colespringer/waxdeck/server/internal/match"
+	"github.com/colespringer/waxlabel"
+	"github.com/colespringer/waxlabel/tag"
+
+	wdb "github.com/colespringer/waxdeck/server/internal/db"
 )
+
+// stagedSingle uploads one file tagged with title and artists, ARTIST
+// repeated for several as a download carries an Art Track's, and makes
+// its entry a music acquisition whose identification found nothing,
+// offering suggested, with override as its last search. Every one carries
+// the same audio.
+func stagedSingle(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, title string, artists []string, suggested, override *reviewOverride) string {
+	t.Helper()
+	return stagedRecording(t, ctx, svc, uc, "single", title, artists, suggested, override)
+}
+
+// stagedRecording is stagedSingle with the audio recording names, so two
+// downloads of different recordings stay two items.
+func stagedRecording(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, recording, title string, artists []string, suggested, override *reviewOverride) string {
+	t.Helper()
+	paths, err := fixtures.Generate(t.TempDir(), fixtures.Spec{
+		Name: recording, Codec: fixtures.CodecFLAC, Duration: 2 * time.Second,
+		Tags: map[string]string{"TITLE": title, "ARTIST": artists[0]},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(artists) > 1 {
+		doc, err := waxlabel.ParseFile(ctx, paths[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		ed := doc.Edit()
+		ed.Set(tag.Artist, artists...)
+		plan, err := ed.Prepare()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := plan.Execute(ctx, waxlabel.SaveBack()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := os.ReadFile(paths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	identify := true
+	up, err := svc.Ingest.CreateUpload(ctx, uc, UploadCreateParams{
+		FileName: "single.flac", SizeBytes: int64(len(data)), MediaType: "music", Identify: &identify,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Ingest.AppendUploadData(ctx, uc, up.ID, 0, bytes.NewReader(data)); err != nil {
+		t.Fatal(err)
+	}
+	done, err := svc.Ingest.CompleteUpload(ctx, uc, up.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := svc.db.ReviewEntryByID(ctx, done.ReviewEntryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p reviewPayload
+	if err := json.Unmarshal([]byte(e.Payload), &p); err != nil {
+		t.Fatal(err)
+	}
+	p.Suggested, p.Override = suggested, override
+	e.Origin, e.Identifying, e.Payload = reviewOriginAcquire, false, marshalJSON(p)
+	if err := svc.db.UpdateReviewEntry(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	return e.ID
+}
+
+// entryItem reads the item an entry's first file landed as.
+func entryItem(t *testing.T, ctx context.Context, svc *Library, id string) *model.ItemView {
+	t.Helper()
+	_, p := decidedEntry(t, ctx, svc, id)
+	if len(p.Tracks) == 0 || p.Tracks[0].PID == "" {
+		t.Fatalf("entry %s has no landed track: %+v", id, p.Tracks)
+	}
+	it, err := svc.lib.Get(ctx, model.PID(p.Tracks[0].PID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return it
+}
+
+// The name a decision files a download under is, field by field, what the
+// last search searched and otherwise the parse. An album searched for is
+// no part of it.
+func TestASearchedFieldWinsOverTheParse(t *testing.T) {
+	t.Parallel()
+	parse := &reviewOverride{Artist: "Nas", Title: "How Ya Livin'"}
+	for _, c := range []struct {
+		name          string
+		searched      *reviewOverride
+		artist, title string
+	}{
+		{"a searched artist", &reviewOverride{Artist: "Nasir Jones"}, "Nasir Jones", "How Ya Livin'"},
+		{"a searched title", &reviewOverride{Title: "How Ya Livin' (Remix)"}, "Nas", "How Ya Livin' (Remix)"},
+		{"a searched album", &reviewOverride{Album: "Nastradamus"}, "Nas", "How Ya Livin'"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, svc, uc := managedUploadFixture(t)
+			id := stagedSingle(t, ctx, svc, uc, "Nas - How Ya Livin' (Official Video)", []string{"Blue Room Records"}, parse, c.searched)
+			if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", true); err != nil {
+				t.Fatal(err)
+			}
+			if it := entryItem(t, ctx, svc, id); it.Artist != c.artist || it.Title != c.title {
+				t.Errorf("filed as %q by %q, want %q by %q", it.Title, it.Artist, c.title, c.artist)
+			}
+		})
+	}
+}
+
+// The preview runs the rule the write runs: for each way a download can
+// already credit the suggested artist, what the detail says the track will
+// read, staged and once landed, is what the decision writes.
+func TestThePreviewIsWhatTheDecisionWrites(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name      string
+		artists   []string
+		title     string
+		suggested reviewOverride
+		want      ReviewNameDTO
+	}{
+		{"joined with a comma", []string{"Artist A, Artist B"}, "Song (Official Audio)",
+			reviewOverride{Artist: "artist b", Title: "Song"}, ReviewNameDTO{Artist: "Artist A, Artist B", Title: "Song"}},
+		{"credited in a repeated artist", []string{"Artist C", "Artist D"}, "Song",
+			reviewOverride{Artist: "Artist D", Title: "Song"}, ReviewNameDTO{Artist: "Artist C, Artist D", Title: "Song"}},
+		{"an uncredited channel", []string{"Some Channel"}, "Song",
+			reviewOverride{Artist: "Someone Else", Title: "Song"}, ReviewNameDTO{Artist: "Someone Else", Title: "Song"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, svc, uc := managedUploadFixture(t)
+			id := stagedSingle(t, ctx, svc, uc, c.title, c.artists, &c.suggested, nil)
+			staged, err := svc.Ingest.GetReviewEntry(ctx, uc, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if staged.SuggestedName == nil || *staged.SuggestedName != c.want {
+				t.Errorf("staged preview = %+v, want %+v", staged.SuggestedName, c.want)
+			}
+			if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", true); err != nil {
+				t.Fatal(err)
+			}
+			if it := entryItem(t, ctx, svc, id); it.Artist != c.want.Artist || it.Title != c.want.Title {
+				t.Errorf("written = %q by %q, want %+v", it.Title, it.Artist, c.want)
+			}
+			landed, err := svc.Ingest.GetReviewEntry(ctx, uc, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if landed.SuggestedName == nil || *landed.SuggestedName != c.want {
+				t.Errorf("landed preview = %+v, want %+v", landed.SuggestedName, c.want)
+			}
+			if landed.FiledName == nil || *landed.FiledName != c.want {
+				t.Errorf("filed name = %+v, want %+v", landed.FiledName, c.want)
+			}
+		})
+	}
+}
+
+// A decision that honours the suggestion records the name it filed the
+// track under, even when nothing needed writing, so the decided entry
+// names its chosen row. One that did not use it records none, and an
+// import as an audiobook writes none and records none.
+func TestADecisionRecordsTheNameItFiledUnder(t *testing.T) {
+	t.Parallel()
+	const raw = "Nas - How Ya Livin' (Official Video)"
+	suggested := &reviewOverride{Artist: "Nas", Title: "How Ya Livin'"}
+	named := &ReviewNameDTO{Artist: "Nas", Title: "How Ya Livin'"}
+	for _, c := range []struct {
+		name, action, medium string
+		title                string
+		artist               string
+		use                  bool
+		filed                *ReviewNameDTO
+		reads                string
+	}{
+		{"as-is with the suggestion", "as-is", "", raw, "Blue Room Records", true, named, "How Ya Livin'"},
+		{"unofficial with the suggestion", "unofficial", "", raw, "Blue Room Records", true, named, "How Ya Livin'"},
+		{"as-is reading the name already", "as-is", "", "How Ya Livin'", "Nas", true, named, "How Ya Livin'"},
+		{"as-is without it", "as-is", "", raw, "Blue Room Records", false, nil, raw},
+		{"an audiobook import", "as-is", "audiobook", raw, "Blue Room Records", true, nil, raw},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, svc, uc := managedUploadFixture(t)
+			id := stagedSingle(t, ctx, svc, uc, c.title, []string{c.artist}, suggested, nil)
+			if d, err := svc.Ingest.GetReviewEntry(ctx, uc, id); err != nil || d.FiledName != nil {
+				t.Fatalf("pending filed name = %+v, %v; want none", d.FiledName, err)
+			}
+			if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, c.action, "", c.medium, c.use); err != nil {
+				t.Fatal(err)
+			}
+			d, err := svc.Ingest.GetReviewEntry(ctx, uc, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (d.FiledName == nil) != (c.filed == nil) || (c.filed != nil && *d.FiledName != *c.filed) {
+				t.Errorf("filed name = %+v, want %+v", d.FiledName, c.filed)
+			}
+			if it := entryItem(t, ctx, svc, id); it.Title != c.reads {
+				t.Errorf("track title = %q, want %q", it.Title, c.reads)
+			}
+		})
+	}
+}
+
+// A download acquired again, which the library already holds, is filed
+// under nothing: the decision leaves the held item as it is, so the entry
+// records no filed name.
+func TestADownloadTheLibraryHoldsRecordsNoFiledName(t *testing.T) {
+	t.Parallel()
+	const raw = "Nas - How Ya Livin' (Official Video)"
+	suggested := &reviewOverride{Artist: "Nas", Title: "How Ya Livin'"}
+	ctx, svc, uc := managedUploadFixture(t)
+	first := stagedSingle(t, ctx, svc, uc, raw, []string{"Blue Room Records"}, suggested, nil)
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, first, "as-is", "", "", true); err != nil {
+		t.Fatal(err)
+	}
+	again := stagedSingle(t, ctx, svc, uc, raw, []string{"Blue Room Records"}, suggested, nil)
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, again, "as-is", "", "", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, p := decidedEntry(t, ctx, svc, again); len(p.Tracks) != 1 || !p.Tracks[0].heldBefore() {
+		t.Fatalf("tracks = %+v, want the one file held before", p.Tracks)
+	}
+	d, err := svc.Ingest.GetReviewEntry(ctx, uc, again)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.FiledName != nil {
+		t.Errorf("filed name = %+v, want none", d.FiledName)
+	}
+}
 
 // A suggestion writes as the metadata editor does, without forcing: a
 // field already holding the suggested value is left as it is, lock and
@@ -240,10 +488,59 @@ func TestACreditTheArtistLineDoesNotSpellCounts(t *testing.T) {
 	}
 	// The line the artist string reads, apart from the credits behind it.
 	it.Artist = "Artist C feat. Artist D"
-	if !svc.Ingest.creditsArtist(ctx, it, "artist d") {
+	in := svc.Ingest.itemNameInputs(ctx, it)
+	if !in.credits("artist d") {
 		t.Error("a credited artist the artist line does not split out reads as uncredited")
 	}
-	if svc.Ingest.creditsArtist(ctx, it, "Artist E") {
+	if in.credits("Artist E") {
 		t.Error("an uncredited artist reads as credited")
 	}
+}
+
+// A download of audio the library already holds joins that item, which no
+// decision edits: its preview reads as the item does, for its owner,
+// before the decision and once it lands. Someone who cannot see the item
+// is shown the file's own name.
+func TestADownloadTheLibraryHoldsPreviewsItsItem(t *testing.T) {
+	t.Parallel()
+	const raw = "Nas - How Ya Livin' (Official Video)"
+	suggested := &reviewOverride{Artist: "Nas", Title: "How Ya Livin'"}
+	item := ReviewNameDTO{Artist: "Blue Room Records", Title: "How Ya Livin' (Album Version)"}
+	own := ReviewNameDTO{Artist: "Some Channel", Title: raw}
+	ctx, svc, uc := managedUploadFixture(t)
+	first := stagedSingle(t, ctx, svc, uc, item.Title, []string{item.Artist}, nil, nil)
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, first, "as-is", "", "", false); err != nil {
+		t.Fatal(err)
+	}
+	outsider := memberCtx(t, ctx, svc, "outsider")
+	again := stagedSingle(t, ctx, svc, uc, raw, []string{own.Artist}, suggested, nil)
+	preview := func(when string, reader *UserCtx, want ReviewNameDTO) {
+		t.Helper()
+		d, err := svc.Ingest.GetReviewEntry(ctx, reader, again)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.SuggestedName == nil || *d.SuggestedName != want {
+			t.Errorf("%s: preview = %+v, want %+v", when, d.SuggestedName, want)
+		}
+	}
+	if d, err := svc.Ingest.GetReviewEntry(ctx, uc, again); err != nil || d.DuplicateCount != 1 {
+		t.Fatalf("duplicates = %d (%v), want the staged file flagged", d.DuplicateCount, err)
+	}
+	asOutsider := func(when string) {
+		t.Helper()
+		changeEntry(t, ctx, svc, again, func(e *wdb.ReviewEntry, _ *reviewPayload) { e.UploadedBy = outsider.ID })
+		preview(when, outsider, own)
+		changeEntry(t, ctx, svc, again, func(e *wdb.ReviewEntry, _ *reviewPayload) { e.UploadedBy = uc.ID })
+	}
+	preview("staged", uc, item)
+	asOutsider("staged, unseen")
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, again, "as-is", "", "", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, p := decidedEntry(t, ctx, svc, again); len(p.Tracks) != 1 || !p.Tracks[0].heldBefore() {
+		t.Fatalf("tracks = %+v, want the one file held before", p.Tracks)
+	}
+	preview("landed", uc, item)
+	asOutsider("landed, unseen")
 }

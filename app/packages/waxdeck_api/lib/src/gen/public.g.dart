@@ -273,6 +273,7 @@ export 'models/review.g.dart'
         ReviewEntryDetail,
         ReviewEntryPage,
         ReviewEntryPagePaging,
+        ReviewName,
         ReviewOverride,
         ReviewStats,
         ReviewTrack;

@@ -187,10 +187,24 @@ func TestAnUnmatchedDownloadTakesTheSuggestedArtistAndTitle(t *testing.T) {
 	}
 
 	id := acquireOneAs(t, h, h.token, map[string]any{"url": suggested, "mediaType": "music"})
-	if s := getReview(t, h, id).Suggested; s == nil || deref(s.Artist) != "Nas" || deref(s.Title) != "How Ya Livin'" {
+	staged := getReview(t, h, id)
+	if s := staged.Suggested; s == nil || deref(s.Artist) != "Nas" || deref(s.Title) != "How Ya Livin'" {
 		t.Fatalf("suggestion = %+v, want Nas and How Ya Livin'", s)
 	}
-	decideAs(t, h, h.token, id, map[string]any{"action": "as-is", "useSuggested": true})
+	// The staged download's channel credits neither, so the preview reads
+	// both written, and nothing is filed yet.
+	if n := staged.SuggestedName; n == nil || deref(n.Artist) != "Nas" || deref(n.Title) != "How Ya Livin'" {
+		t.Errorf("staged suggested name = %+v, want Nas and How Ya Livin'", n)
+	}
+	if staged.FiledName != nil {
+		t.Errorf("a pending entry names a filed name: %+v", staged.FiledName)
+	}
+	if res := decideAs(t, h, h.token, id, map[string]any{"action": "as-is", "useSuggested": true}); !derefBool(res.Entry.Revertible) {
+		t.Error("a decision that filed the suggested name reads not revertible")
+	}
+	if n := getReview(t, h, id).FiledName; n == nil || deref(n.Artist) != "Nas" || deref(n.Title) != "How Ya Livin'" {
+		t.Errorf("filed name = %+v, want Nas and How Ya Livin'", n)
+	}
 	it := h.itemTitled(t, h.token, "How Ya Livin'")
 	if a := deref(it.Artist); a != "Nas" {
 		t.Errorf("artist = %q, want the suggested one", a)

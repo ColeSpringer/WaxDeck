@@ -37,8 +37,8 @@ type Track struct {
 	// for this track. Nil for everything the engine derives on its own.
 	Query *TrackQuery
 	// UploadDated says DATE is when the file was published where it was
-	// downloaded from, not a release date: accept-best judges a one-track
-	// unit without it.
+	// downloaded from, not a release date: Score charges only a release
+	// dated after it.
 	UploadDated bool
 }
 
@@ -80,8 +80,32 @@ type Release struct {
 	Barcode       string
 	// Compilation marks a various artists release.
 	Compilation bool
+	// Disambiguation is MusicBrainz's comment telling the release from
+	// its siblings ("UDEN", "deluxe boxed edition"), "" when none.
+	Disambiguation string
+	// Status is the release status as MusicBrainz names it ("Official",
+	// "Promotion", "Bootleg", "Pseudo-Release"), "" when unknown.
+	Status string
+	// Format is the media formats as MusicBrainz names them, each counted
+	// in order of first appearance and joined with " + " ("CD", "2xCD",
+	// "CD + DVD", "12\" Vinyl", "Digital Media"). A medium with no format
+	// is left out, "" when none names one.
+	Format string
+	// Credits is the release's artist credit in order.
+	Credits []ArtistCredit
+	// Front reports whether the Cover Art Archive holds a front image for
+	// the release: nil when the source did not say.
+	Front *bool
 	// Tracks is the release tracklist in order.
 	Tracks []ReleaseTrack
+}
+
+// ArtistCredit is one credited artist of a release or track.
+type ArtistCredit struct {
+	// Name is the name as credited on the release, as Artist prints it.
+	Name string
+	// MBID is the artist's MusicBrainz id.
+	MBID string
 }
 
 // ReleaseTrack is one track on a candidate release.
@@ -97,6 +121,9 @@ type ReleaseTrack struct {
 	Position int
 	// DurationSec is the track length in seconds (0 = unknown).
 	DurationSec float64
+	// Credits is the track's own artist credit, set exactly where Artist
+	// is (the track credit differs from the release's).
+	Credits []ArtistCredit
 }
 
 // Fingerprint is the pair AcoustID lookups need.

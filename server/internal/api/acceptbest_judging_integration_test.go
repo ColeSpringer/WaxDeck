@@ -11,16 +11,16 @@ import (
 )
 
 // A plain download's date is the day it was published where it came from,
-// so accept-best judges it without the year; a release date its Art Track
-// description supplied still counts.
-func TestAcceptBestJudgesADownloadWithoutItsUploadDate(t *testing.T) {
+// so accept-best charges no release dated at or before it; a release date
+// its Art Track description supplied is compared both ways.
+func TestAcceptBestJudgesADownloadByItsUploadDateAsACeiling(t *testing.T) {
 	t.Parallel()
 	h, src := acceptBestHarness(t, obviousRelease()...)
 	acquire := func(name string, art *sourcetags.ArtTrack) ReviewEntryDetail {
 		t.Helper()
 		paths, err := fixtures.Generate(t.TempDir(), fixtures.Spec{
 			Name: name, Codec: fixtures.CodecMP3, Duration: 3 * time.Second,
-			Tags: map[string]string{"TITLE": "Quiet Wire", "ARTIST": "Hold Steady State", "DATE": "2016"},
+			Tags: map[string]string{"TITLE": "Quiet Wire", "ARTIST": "Hold Steady State", "DATE": "2026"},
 		})
 		if err != nil {
 			t.Fatal(err)

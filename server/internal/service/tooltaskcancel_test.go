@@ -812,7 +812,7 @@ func TestCancelingARunningSyncKeepsWhatStaged(t *testing.T) {
 // have, and lists them.
 func TestACanceledAcquisitionOpensWhatAnEarlierRunStaged(t *testing.T) {
 	t.Parallel()
-	src := &stagingSource{}
+	src := &stagingSource{audio: pairAudio(t)}
 	src.answerThree(func(context.Context) error { panic("the run died") })
 	ctx, svc, uc := acquireFixture(t, src)
 	task, err := svc.Ingest.StartAcquisition(ctx, uc, "https://tube.example/playlist?list=PLthree", false, "music", "", "", nil, nil)
@@ -830,8 +830,8 @@ func TestACanceledAcquisitionOpensWhatAnEarlierRunStaged(t *testing.T) {
 	if n := uploadsWithoutEntry(t, ctx, svc); n != 2 {
 		t.Fatalf("%d staged downloads without an entry after the run died, want the two it staged", n)
 	}
-	if dto := cancelTask(t, ctx, svc, uc, task.ID); dto.State != taskStateCanceled || len(dto.ResultPIDs) != 2 {
-		t.Fatalf("the cancel answered %s listing %v, want it canceled listing the two entries", dto.State, dto.ResultPIDs)
+	if dto := cancelTask(t, ctx, svc, uc, task.ID); dto.State != taskStateCanceled || len(dto.ResultPIDs) != 1 {
+		t.Fatalf("the cancel answered %s listing %v, want it canceled listing the album's entry", dto.State, dto.ResultPIDs)
 	}
 	if n := uploadsWithoutEntry(t, ctx, svc); n != 0 {
 		t.Errorf("%d staged downloads still without an entry after the cancel", n)
@@ -1096,6 +1096,7 @@ func TestAFailedAcquisitionListsTheEntriesItOpened(t *testing.T) {
 func TestASyncDownloadRemovedMidRunIsDownloadedByTheNextSync(t *testing.T) {
 	t.Parallel()
 	src := &stallingLister{}
+	src.audio = pairAudio(t)
 	ctx, svc, uc := acquireFixture(t, src)
 	mapRow := func() wdb.PlaylistSourceMapRow {
 		rows, err := svc.db.PlaylistSourceMapFor(ctx, "youtube", []string{"one"})
@@ -1143,11 +1144,12 @@ func TestASyncDownloadRemovedMidRunIsDownloadedByTheNextSync(t *testing.T) {
 	}
 }
 
-// A download the person removed mid-run is not counted as staged when the
-// batch fails after it.
+// A download the person removed mid-run, before its entry opened (an
+// album's waits for the item after its last track), is not counted as
+// staged when the batch fails after it.
 func TestARemovedDownloadIsNotCountedAsStaged(t *testing.T) {
 	t.Parallel()
-	src := &stagingSource{}
+	src := &stagingSource{audio: pairAudio(t)}
 	ctx, svc, uc := acquireFixture(t, src)
 	src.answerThree(func(context.Context) error {
 		var id string

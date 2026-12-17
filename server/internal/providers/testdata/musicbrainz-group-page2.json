@@ -1,0 +1,326 @@
+{
+ "release-count": 7,
+ "release-offset": 5,
+ "releases": [
+  {
+   "id": "839966ab-7612-447c-b805-2a36b3e18aa5",
+   "title": "OK Computer: OKNOTOK 1997 2017",
+   "status": "Official",
+   "disambiguation": "deluxe boxed edition",
+   "date": "2017-06-23",
+   "country": "GB",
+   "barcode": "634904086800",
+   "artist-credit": [
+    {
+     "name": "Radiohead",
+     "joinphrase": "",
+     "artist": {
+      "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+      "name": "Radiohead"
+     }
+    }
+   ],
+   "release-group": {
+    "id": "b1392450-e666-3926-a536-22c65f834433",
+    "title": "OK Computer",
+    "primary-type": "Album",
+    "secondary-types": [],
+    "first-release-date": "1997-05-21"
+   },
+   "label-info": [
+    {
+     "catalog-number": "XLLP868",
+     "label": {
+      "id": "14221f01-8939-4ea0-b8f1-b5a21beae80a",
+      "name": "XL Recordings"
+     }
+    }
+   ],
+   "media": [
+    {
+     "position": 1,
+     "format": "12\" Vinyl",
+     "track-count": 6,
+     "tracks": [
+      {
+       "id": "b0e9a29f-0a90-4f12-9632-2f652c533551",
+       "position": 1,
+       "number": "A1",
+       "title": "Airbag",
+       "length": 284000,
+       "artist-credit": [
+        {
+         "name": "Radiohead",
+         "joinphrase": "",
+         "artist": {
+          "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+          "name": "Radiohead"
+         }
+        }
+       ],
+       "recording": {
+        "id": "4a7fea2e-545b-4c63-bc9a-9943cc3a29d7",
+        "title": "Airbag",
+        "length": 284400
+       }
+      }
+     ]
+    },
+    {
+     "position": 2,
+     "format": "12\" Vinyl",
+     "track-count": 6,
+     "tracks": [
+      {
+       "id": "59e82f21-92f4-4266-9331-e45c52c82d3c",
+       "position": 1,
+       "number": "C1",
+       "title": "Fitter Happier",
+       "length": 117000,
+       "artist-credit": [
+        {
+         "name": "Radiohead",
+         "joinphrase": "",
+         "artist": {
+          "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+          "name": "Radiohead"
+         }
+        }
+       ],
+       "recording": {
+        "id": "5838f978-0822-4e28-874f-e1511324ec3a",
+        "title": "Fitter Happier",
+        "length": 117333
+       }
+      }
+     ]
+    },
+    {
+     "position": 3,
+     "format": "12\" Vinyl",
+     "track-count": 11,
+     "tracks": [
+      {
+       "id": "682bf328-7898-4f94-9517-90ac96709ec1",
+       "position": 1,
+       "number": "E1",
+       "title": "I Promise",
+       "length": 240000,
+       "artist-credit": [
+        {
+         "name": "Radiohead",
+         "joinphrase": "",
+         "artist": {
+          "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+          "name": "Radiohead"
+         }
+        }
+       ],
+       "recording": {
+        "id": "384d9061-ca6a-4e74-a66a-f788ea0049a7",
+        "title": "I Promise",
+        "length": 239227
+       }
+      }
+     ]
+    },
+    {
+     "position": 4,
+     "format": "Cassette",
+     "track-count": 43,
+     "tracks": [
+      {
+       "id": "f199b258-ee71-4e20-b904-0aea183dcc52",
+       "position": 1,
+       "number": "A1",
+       "title": "ZX Spectrum Symphony",
+       "length": 72000,
+       "artist-credit": [
+        {
+         "name": "Radiohead",
+         "joinphrase": "",
+         "artist": {
+          "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+          "name": "Radiohead"
+         }
+        }
+       ],
+       "recording": {
+        "id": "3acc1c05-c8c1-43d4-aaac-fc9c03432c58",
+        "title": "ZX Spectrum Symphony",
+        "length": 72000
+       }
+      }
+     ]
+    },
+    {
+     "position": 5,
+     "format": "Download Card",
+     "track-count": 23,
+     "tracks": [
+      {
+       "id": "697ea3c0-adfe-47d8-82a3-e8432ead7749",
+       "position": 1,
+       "number": "1",
+       "title": "Airbag",
+       "length": 284000,
+       "artist-credit": [
+        {
+         "name": "Radiohead",
+         "joinphrase": "",
+         "artist": {
+          "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+          "name": "Radiohead"
+         }
+        }
+       ],
+       "recording": {
+        "id": "4a7fea2e-545b-4c63-bc9a-9943cc3a29d7",
+        "title": "Airbag",
+        "length": 284400
+       }
+      }
+     ]
+    },
+    {
+     "position": 6,
+     "format": "Download Card",
+     "track-count": 2,
+     "tracks": [
+      {
+       "id": "5eadfc4c-2ccc-449b-8d76-d9a93b09a01c",
+       "position": 1,
+       "number": "1",
+       "title": "Side A",
+       "length": 2329000,
+       "artist-credit": [
+        {
+         "name": "Radiohead",
+         "joinphrase": "",
+         "artist": {
+          "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+          "name": "Radiohead"
+         }
+        }
+       ],
+       "recording": {
+        "id": "88e15050-cc66-4589-8390-2cc57d2a4785",
+        "title": "Side A",
+        "length": 2329000
+       }
+      }
+     ]
+    }
+   ],
+   "cover-art-archive": {
+    "artwork": true,
+    "count": 16,
+    "darkened": false,
+    "front": true,
+    "back": true
+   }
+  },
+  {
+   "id": "d4635a34-caf5-3b35-9a5b-d805f1126633",
+   "title": "OK Computer",
+   "status": "Official",
+   "disambiguation": "special collector’s edition",
+   "date": "2009-03-24",
+   "country": "US",
+   "barcode": "5099969362323",
+   "artist-credit": [
+    {
+     "name": "Radiohead",
+     "joinphrase": "",
+     "artist": {
+      "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+      "name": "Radiohead"
+     }
+    }
+   ],
+   "release-group": {
+    "id": "b1392450-e666-3926-a536-22c65f834433",
+    "title": "OK Computer",
+    "primary-type": "Album",
+    "secondary-types": [],
+    "first-release-date": "1997-05-21"
+   },
+   "label-info": [
+    {
+     "catalog-number": "50999 6 93623 2 3",
+     "label": {
+      "id": "abea2d3e-eabf-4480-ab24-9382dd642c73",
+      "name": "Capitol Records"
+     }
+    }
+   ],
+   "media": [
+    {
+     "position": 1,
+     "format": "CD",
+     "track-count": 12,
+     "tracks": [
+      {
+       "id": "401a4d9b-7902-30d1-a21b-7eb8fb9ac1e6",
+       "position": 1,
+       "number": "1",
+       "title": "Airbag",
+       "length": 284400,
+       "artist-credit": [
+        {
+         "name": "Radiohead",
+         "joinphrase": "",
+         "artist": {
+          "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+          "name": "Radiohead"
+         }
+        }
+       ],
+       "recording": {
+        "id": "4a7fea2e-545b-4c63-bc9a-9943cc3a29d7",
+        "title": "Airbag",
+        "length": 284400
+       }
+      }
+     ]
+    },
+    {
+     "position": 2,
+     "format": "CD",
+     "track-count": 15,
+     "tracks": [
+      {
+       "id": "0cb41a14-f2c5-31ec-86d6-107f10328e39",
+       "position": 1,
+       "number": "1",
+       "title": "Polyethylene (Parts 1 & 2)",
+       "length": 263946,
+       "artist-credit": [
+        {
+         "name": "Radiohead",
+         "joinphrase": "",
+         "artist": {
+          "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+          "name": "Radiohead"
+         }
+        }
+       ],
+       "recording": {
+        "id": "785c6db0-ad42-492c-b786-6c60c85049ea",
+        "title": "Polyethylene, Parts 1 & 2",
+        "length": 262666
+       }
+      }
+     ]
+    }
+   ],
+   "cover-art-archive": {
+    "artwork": false,
+    "count": 0,
+    "back": false,
+    "darkened": false,
+    "front": false
+   }
+  }
+ ]
+}

@@ -599,11 +599,12 @@ String? _acceptBestWithheldText(AppLocalizations l10n, String reason) =>
       _ => null,
     };
 
-/// What the suggestion would write: the artist and title where both are
-/// there, otherwise whichever one is; null where neither is.
-String? _suggestedLine(AppLocalizations l10n, ReviewOverride suggested) {
-  final artist = suggested.artist ?? '';
-  final title = suggested.title ?? '';
+/// What the track reads filed under the suggested name, as the server
+/// says: the artist and title where both are there, otherwise whichever
+/// one is, and null where neither is.
+String? _suggestedLine(AppLocalizations l10n, ReviewName? name) {
+  final artist = name?.artist ?? '';
+  final title = name?.title ?? '';
   if (artist.isEmpty && title.isEmpty) return null;
   if (artist.isEmpty) return title;
   if (title.isEmpty) return artist;
@@ -720,7 +721,8 @@ class _ActionBar extends StatelessWidget {
                         onChanged: busy ? null : onUseSuggested,
                       ),
                     ),
-                    if (_suggestedLine(l10n, suggested) case final line?)
+                    if (_suggestedLine(l10n, detail.suggestedName)
+                        case final line?)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(
                           WaxSpace.s4,

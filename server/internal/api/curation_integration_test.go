@@ -128,8 +128,10 @@ func messyNightfallSpecs() []fixtures.Spec {
 // locks them.
 func TestLooseAlbumMatchesAndAutoApplies(t *testing.T) {
 	t.Parallel()
+	rel := nightfallRelease()
+	rel.Format, rel.Disambiguation, rel.Status = "CD", "deluxe edition", "Official"
 	h := newHarnessWith(t, func(cfg *service.Config) {
-		cfg.MatchSource = &cannedSource{releases: []*match.Release{nightfallRelease()}}
+		cfg.MatchSource = &cannedSource{releases: []*match.Release{rel}}
 	})
 	if _, err := fixtures.Generate(h.library, messyNightfallSpecs()...); err != nil {
 		t.Fatal(err)
@@ -171,6 +173,10 @@ func TestLooseAlbumMatchesAndAutoApplies(t *testing.T) {
 	}
 	if len(entry.Candidates) == 0 || len(entry.Candidates[0].Pairings) != 3 {
 		t.Fatalf("candidate evidence missing: %+v", entry.Candidates)
+	}
+	// The edition facts reach the reviewer.
+	if c := entry.Candidates[0]; c.Format == nil || *c.Format != "CD" || c.Disambiguation == nil || *c.Disambiguation != "deluxe edition" || c.Status == nil || *c.Status != "Official" {
+		t.Fatalf("candidate edition facts = %v %v %v, want CD, deluxe edition, Official", c.Format, c.Disambiguation, c.Status)
 	}
 	// The unit's tracks are cataloged items, and their pids carry the
 	// item prefix like every pid on this API. The stored payload keeps

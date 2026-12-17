@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -29,6 +30,9 @@ type MusicBrainzConfig struct {
 	MinInterval time.Duration
 	// CacheTTL defaults to 7 days (release data is stable).
 	CacheTTL time.Duration
+	// Log records a release-group browse cut short by a failed page (nil
+	// discards).
+	Log *slog.Logger
 }
 
 // MusicBrainz looks up releases against the MusicBrainz web service. It
@@ -38,6 +42,7 @@ type MusicBrainz struct {
 	base string
 	ttl  time.Duration
 	core *core
+	log  *slog.Logger
 }
 
 // NewMusicBrainz builds a client from cfg, applying defaults for zero
@@ -59,10 +64,15 @@ func NewMusicBrainz(cfg MusicBrainzConfig) *MusicBrainz {
 	if ttl == 0 {
 		ttl = 7 * 24 * time.Hour
 	}
+	log := cfg.Log
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
 	return &MusicBrainz{
 		base: strings.TrimRight(base, "/"),
 		ttl:  ttl,
 		core: newCore(cfg.HTTPClient, ua, interval),
+		log:  log,
 	}
 }
 
@@ -71,6 +81,9 @@ func NewMusicBrainz(cfg MusicBrainzConfig) *MusicBrainz {
 type mbArtistCredit struct {
 	Name       string `json:"name"`
 	JoinPhrase string `json:"joinphrase"`
+	Artist     *struct {
+		ID string `json:"id"`
+	} `json:"artist"`
 }
 
 type mbLabelInfo struct {
@@ -94,6 +107,8 @@ type mbTrack struct {
 }
 
 type mbMedium struct {
+	// Format is null for a medium of unknown format.
+	Format string    `json:"format"`
 	Tracks []mbTrack `json:"tracks"`
 }
 
@@ -105,15 +120,20 @@ type mbReleaseGroup struct {
 }
 
 type mbRelease struct {
-	ID           string           `json:"id"`
-	Title        string           `json:"title"`
-	Date         string           `json:"date"`
-	Country      string           `json:"country"`
-	Barcode      string           `json:"barcode"`
-	ArtistCredit []mbArtistCredit `json:"artist-credit"`
-	ReleaseGroup *mbReleaseGroup  `json:"release-group"`
-	LabelInfo    []mbLabelInfo    `json:"label-info"`
-	Media        []mbMedium       `json:"media"`
+	ID             string           `json:"id"`
+	Title          string           `json:"title"`
+	Date           string           `json:"date"`
+	Country        string           `json:"country"`
+	Barcode        string           `json:"barcode"`
+	Disambiguation string           `json:"disambiguation"`
+	Status         string           `json:"status"`
+	ArtistCredit   []mbArtistCredit `json:"artist-credit"`
+	ReleaseGroup   *mbReleaseGroup  `json:"release-group"`
+	LabelInfo      []mbLabelInfo    `json:"label-info"`
+	Media          []mbMedium       `json:"media"`
+	CoverArt       *struct {
+		Front bool `json:"front"`
+	} `json:"cover-art-archive"`
 }
 
 // mbSearchRelease is a release as a recording search lists it, its group
@@ -181,8 +201,23 @@ func (m *MusicBrainz) RecordingMBIDByISRC(ctx context.Context, isrc string) (str
 	return parsed.Recordings[0].ID, nil
 }
 
+// mbBrowsePageSize is the browse limit's documented maximum. A release
+// page holds at most 500 tracks, so it can come back shorter.
+const mbBrowsePageSize = 100
+
+// mbBrowseMaxPages bounds a release-group browse: ten 500-track pages
+// cover a group of about 100 editions even when most are long, at a
+// paced request per page.
+const mbBrowseMaxPages = 10
+
 // ReleasesByGroup fetches the releases in a release group, tracklists
-// included (the browse endpoint honors inc=recordings per release).
+// included (the browse endpoint honors inc=recordings per release), one
+// page per paced request until the group is read or the page bound is
+// reached. A failed first page fails the browse (a 404 is a clean miss).
+// A later page's failure is logged and the editions read before it are
+// returned: identification ranks whatever its paths found and retries only
+// when they found nothing, so failing the browse would drop the first page
+// too. A cancelled context is always the error.
 func (m *MusicBrainz) ReleasesByGroup(ctx context.Context, rgMBID string) ([]*match.Release, error) {
 	q := url.Values{}
 	q.Set("release-group", rgMBID)
@@ -192,30 +227,68 @@ func (m *MusicBrainz) ReleasesByGroup(ctx context.Context, rgMBID string) ([]*ma
 	// see it for what it is.
 	q.Set("inc", "recordings artist-credits labels release-groups")
 	q.Set("fmt", "json")
-	q.Set("limit", "10")
-	u := m.base + "/release?" + q.Encode()
-	body, status, err := m.core.get(ctx, u, m.ttl)
-	if err != nil {
-		return nil, err
-	}
-	switch status {
-	case http.StatusOK:
-	case http.StatusNotFound:
-		return nil, nil
-	default:
-		return nil, fmt.Errorf("providers: musicbrainz release group %s: status %d", rgMBID, status)
-	}
-	var parsed struct {
-		Releases []mbRelease `json:"releases"`
-	}
-	if err := json.Unmarshal(body, &parsed); err != nil {
-		return nil, fmt.Errorf("providers: decode musicbrainz release group %s: %w", rgMBID, err)
-	}
-	out := make([]*match.Release, 0, len(parsed.Releases))
-	for i := range parsed.Releases {
-		out = append(out, mapMBRelease(&parsed.Releases[i], rgMBID))
+	q.Set("limit", strconv.Itoa(mbBrowsePageSize))
+	var out []*match.Release
+	offset := 0
+	for page := 0; page < mbBrowseMaxPages; page++ {
+		q.Set("offset", strconv.Itoa(offset))
+		u := m.base + "/release?" + q.Encode()
+		var parsed mbReleasePage
+		body, status, err := m.core.getReduced(ctx, u, "", m.ttl, func(b []byte) ([]byte, error) {
+			r, err := reduceReleasePage(b)
+			if err != nil {
+				return nil, fmt.Errorf("providers: decode musicbrainz release group %s: %w", rgMBID, err)
+			}
+			return r, nil
+		})
+		switch {
+		case err != nil:
+		case status == http.StatusOK:
+			if derr := json.Unmarshal(body, &parsed); derr != nil {
+				err = fmt.Errorf("providers: decode musicbrainz release group %s: %w", rgMBID, derr)
+			}
+		case status == http.StatusNotFound && page == 0:
+			return nil, nil
+		default:
+			err = fmt.Errorf("providers: musicbrainz release group %s offset %d: status %d", rgMBID, offset, status)
+		}
+		if err != nil {
+			if page == 0 || ctx.Err() != nil {
+				return nil, err
+			}
+			m.log.Warn("musicbrainz release group browse cut short, ranking the editions read",
+				"group", rgMBID, "offset", offset, "read", len(out), "err", err)
+			return out, nil
+		}
+		for i := range parsed.Releases {
+			out = append(out, mapMBRelease(&parsed.Releases[i], rgMBID))
+		}
+		// The next page starts after what this one returned, not at the
+		// limit: the track cap cuts pages short.
+		offset += len(parsed.Releases)
+		if len(parsed.Releases) == 0 || offset >= parsed.Count {
+			break
+		}
 	}
 	return out, nil
+}
+
+// mbReleasePage is a release browse page as read: the group's release count
+// and each release in the shape mapMBRelease reads.
+type mbReleasePage struct {
+	Count    int         `json:"release-count"`
+	Releases []mbRelease `json:"releases"`
+}
+
+// reduceReleasePage keeps what a browse reads of a page. A page is up to
+// 500 tracks as MusicBrainz sends it, and the cache it lands in is the one
+// release lookups share.
+func reduceReleasePage(body []byte) ([]byte, error) {
+	var page mbReleasePage
+	if err := json.Unmarshal(body, &page); err != nil {
+		return nil, err
+	}
+	return json.Marshal(page)
 }
 
 // SearchReleases finds releases by album artist and title text. Search
@@ -585,6 +658,13 @@ func mapMBRelease(rel *mbRelease, groupMBID string) *match.Release {
 		Country:          rel.Country,
 		Barcode:          rel.Barcode,
 		Compilation:      strings.EqualFold(artist, "Various Artists"),
+		Disambiguation:   rel.Disambiguation,
+		Status:           rel.Status,
+		Format:           mediaFormat(rel.Media),
+		Credits:          creditIDs(rel.ArtistCredit),
+	}
+	if rel.CoverArt != nil {
+		out.Front = new(rel.CoverArt.Front)
 	}
 	if rel.ReleaseGroup != nil {
 		if out.ReleaseGroupMBID == "" {
@@ -624,6 +704,7 @@ func mapMBRelease(rel *mbRelease, groupMBID string) *match.Release {
 			// release artist; the engine treats empty as "same artist".
 			if ta := joinCredit(tr.ArtistCredit); ta != artist {
 				rt.Artist = ta
+				rt.Credits = creditIDs(tr.ArtistCredit)
 			}
 			out.Tracks = append(out.Tracks, rt)
 		}
@@ -640,6 +721,44 @@ func joinCredit(credits []mbArtistCredit) string {
 		b.WriteString(c.JoinPhrase)
 	}
 	return b.String()
+}
+
+// creditIDs lists the credited artists with their MusicBrainz ids, each
+// under the name it is credited as. A credit with no artist id is left out.
+func creditIDs(credits []mbArtistCredit) []match.ArtistCredit {
+	var out []match.ArtistCredit
+	for _, c := range credits {
+		if c.Artist != nil && c.Artist.ID != "" {
+			out = append(out, match.ArtistCredit{Name: c.Name, MBID: c.Artist.ID})
+		}
+	}
+	return out
+}
+
+// mediaFormat names a release's media as MusicBrainz does, each format
+// counted in order of first appearance ("2xCD + DVD-Video"). Media of
+// unknown format are left out.
+func mediaFormat(media []mbMedium) string {
+	var names []string
+	counts := map[string]int{}
+	for _, m := range media {
+		if m.Format == "" {
+			continue
+		}
+		if counts[m.Format] == 0 {
+			names = append(names, m.Format)
+		}
+		counts[m.Format]++
+	}
+	parts := make([]string, 0, len(names))
+	for _, n := range names {
+		if c := counts[n]; c > 1 {
+			parts = append(parts, strconv.Itoa(c)+"x"+n)
+		} else {
+			parts = append(parts, n)
+		}
+	}
+	return strings.Join(parts, " + ")
 }
 
 // yearFromDate extracts the leading four-digit year of a MusicBrainz

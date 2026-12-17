@@ -2,12 +2,14 @@ package service
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,6 +19,7 @@ import (
 	"github.com/colespringer/waxbin"
 	"github.com/colespringer/waxbin/enrich"
 	"github.com/colespringer/waxbin/model"
+	"github.com/colespringer/waxbin/read"
 	"github.com/colespringer/waxbin/source"
 	waxlabel "github.com/colespringer/waxlabel"
 	"github.com/colespringer/waxlabel/tag"
@@ -140,6 +143,7 @@ type approvalSetup struct {
 	picture   []byte           // the file's front picture; none when nil
 	covers    *fakeReleaseCovers
 	providers []enrich.Provider
+	artists   []string // the file's ARTIST, repeated for several; one when nil
 }
 
 // openApprovalFixture is one scanned track under a server with a youtube
@@ -164,6 +168,9 @@ func openApprovalFixture(t *testing.T, s approvalSetup) approvalFixture {
 		path = paths[0]
 		if s.picture != nil {
 			replacePicture(t, path, s.picture)
+		}
+		if len(s.artists) > 0 {
+			setFileTag(t, path, tag.Artist, s.artists...)
 		}
 	})
 	if _, err := svc.lib.Scan(ctx, waxbin.ScanRequest{}); err != nil {
@@ -263,6 +270,52 @@ func filePicture(t *testing.T, path string) []byte {
 		}
 	}
 	return nil
+}
+
+// fileTags is every value the file itself carries under key.
+func fileTags(t *testing.T, path string, key tag.Key) []string {
+	t.Helper()
+	doc, err := waxlabel.ParseFile(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vals, _ := doc.Get(key)
+	return vals
+}
+
+// setFileTag writes values under key into the file.
+func setFileTag(t *testing.T, path string, key tag.Key, values ...string) {
+	t.Helper()
+	doc, err := waxlabel.ParseFile(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ed := doc.Edit()
+	ed.Set(key, values...)
+	plan, err := ed.Prepare()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := plan.Execute(context.Background(), waxlabel.SaveBack()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// artistCredits is the names an item credits as its performing artists,
+// in order.
+func artistCredits(t *testing.T, ctx context.Context, svc *Library, item model.PID) []string {
+	t.Helper()
+	credits, err := svc.lib.Credits(ctx, item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, c := range credits {
+		if c.Role == model.RoleArtist {
+			names = append(names, c.Name)
+		}
+	}
+	return names
 }
 
 func hasWarning(warnings []string, part string) bool {
@@ -1418,5 +1471,648 @@ func TestARetryKeepsTheBeforeOfAValueTheCatalogTrims(t *testing.T) {
 	}
 	if it.Album != f.it.Album {
 		t.Errorf("album after the revert = %q, want %q", it.Album, f.it.Album)
+	}
+}
+
+// Artist ids the approval tests credit.
+const (
+	releaseArtistID  = "0d1e2f3a-4b5c-4d6e-8f70-8192a3b4c5d6"
+	daftPunkID       = "056e4f3e-d505-4dad-8ec1-d04f521cbb56"
+	pharrellID       = "149f91ef-1287-46da-9a8e-87fee02f1471"
+	jayZID           = "f82bcf78-5b69-4622-a5ef-73800768d9ac"
+	kanyeID          = "164f0d73-1234-4e2c-8743-d77bf2191051"
+	miguelID         = "a9c3e4f1-2b7d-4c6e-9f80-1a2b3c4d5e6f"
+	simonGarfunkelID = "5d02f264-e225-41ff-83f7-d9b1f0b1874a"
+	variousID        = "89ad4ac3-39f7-470e-963a-56509c546377"
+	trackArtistID    = "2e3f4a5b-6c7d-4e8f-9a0b-1c2d3e4f5a6c"
+)
+
+// creditedArtist is the artist entity an item credits as a performer
+// under name.
+func creditedArtist(t *testing.T, ctx context.Context, svc *Library, item model.PID, name string) model.PID {
+	t.Helper()
+	credits, err := svc.lib.Credits(ctx, item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range credits {
+		if c.Role == model.RoleArtist && c.Name == name {
+			return c.ArtistPID
+		}
+	}
+	t.Fatalf("the item credits no artist %q: %+v", name, credits)
+	return ""
+}
+
+// artistID is an artist entity's MusicBrainz id and its curation row.
+func artistID(t *testing.T, ctx context.Context, svc *Library, pid model.PID) (string, *model.EntityCuration) {
+	t.Helper()
+	info, err := svc.lib.EntityByPID(ctx, read.EntityArtist, pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.MBID, mbidCuration(t, ctx, svc, model.MergeArtist, pid)
+}
+
+// approvedArtistID reports an id the approval recorded: the credit's,
+// locked, attributed to the match.
+func approvedArtistID(id string, row *model.EntityCuration, want string) bool {
+	return id == want && row != nil && row.Value == want && row.Locked &&
+		row.Source == model.SourceEnrichment && row.Provider == reviewMatchProvider
+}
+
+// storedSnapshot is the snapshot an entry carries.
+func storedSnapshot(t *testing.T, ctx context.Context, svc *Library, id string) reviewSnapshot {
+	t.Helper()
+	e, err := svc.db.ReviewEntryByID(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snap reviewSnapshot
+	if err := json.Unmarshal([]byte(e.Snapshot), &snap); err != nil {
+		t.Fatalf("snapshot %q: %v", e.Snapshot, err)
+	}
+	return snap
+}
+
+// markUnofficialByDecision decides a first entry over the fixture's track
+// unofficial, the mark a later rematch's approval meets.
+func (f approvalFixture) markUnofficialByDecision(t *testing.T) {
+	t.Helper()
+	e := pendingMatch(t, f.ctx, f.svc, approvedCandidate(), f.it)
+	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "unofficial", "", "", false); err != nil {
+		t.Fatal(err)
+	}
+	if values, locked := releaseStatus(t, f.ctx, f.svc, f.it.PID); !slices.Equal(values, []string{releaseStatusUnofficial}) || !locked {
+		t.Fatalf("mark = %q (locked %v), want it set and locked", values, locked)
+	}
+}
+
+// A track marked unofficial, then rematched and approved against a
+// catalogue release, is that release's track: the approval clears the
+// mark, in the catalog and the file, and a revert puts it back as it was.
+// A bootleg release keeps the mark, and so does a candidate identified
+// before releases carried their status.
+func TestAnApprovalClearsTheUnofficialMarkUnlessTheReleaseIsABootleg(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		status string
+		clears bool
+	}{{"Official", true}, {"Bootleg", false}, {"", false}} {
+		t.Run(cmp.Or(c.status, "no status"), func(t *testing.T) {
+			t.Parallel()
+			f := openApprovalFixture(t, approvalSetup{covers: &fakeReleaseCovers{}})
+			f.markUnofficialByDecision(t)
+			cand := approvedCandidate()
+			cand.Status = c.status
+			id, _ := f.approveAs(t, cand)
+			values, locked := releaseStatus(t, f.ctx, f.svc, f.it.PID)
+			inFile := fileTag(t, f.path, tag.ReleaseStatus)
+			if !c.clears {
+				if !slices.Equal(values, []string{releaseStatusUnofficial}) || !locked || inFile != releaseStatusUnofficial {
+					t.Errorf("mark after the approval = %q (locked %v), file %q, want it kept", values, locked, inFile)
+				}
+				return
+			}
+			if len(values) != 0 || locked || inFile != "" {
+				t.Fatalf("mark after the approval = %q (locked %v), file %q, want it cleared", values, locked, inFile)
+			}
+			if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
+				t.Fatalf("revert: %v", err)
+			}
+			values, locked = releaseStatus(t, f.ctx, f.svc, f.it.PID)
+			if inFile = fileTag(t, f.path, tag.ReleaseStatus); !slices.Equal(values, []string{releaseStatusUnofficial}) || !locked || inFile != releaseStatusUnofficial {
+				t.Errorf("mark after the revert = %q (locked %v), file %q, want it back, locked", values, locked, inFile)
+			}
+		})
+	}
+}
+
+// A new artist the approval files the track under takes the release's
+// artist id, locked and attributed to the match, and a revert takes it
+// off again: the entity outlives the revert, and an id left on it would
+// keep the right artist from ever taking it.
+func TestAnApprovalRecordsTheReleasesArtistID(t *testing.T) {
+	t.Parallel()
+	f := openApprovalFixture(t, approvalSetup{covers: &fakeReleaseCovers{}})
+	cand := approvedCandidate()
+	cand.Credits = []reviewCreditDoc{{Name: "The Release Artist", MBID: releaseArtistID}}
+	id, warnings := f.approveAs(t, cand)
+	if hasWarning(warnings, "artist") {
+		t.Errorf("warnings = %v, want none about the artist", warnings)
+	}
+	artist := creditedArtist(t, f.ctx, f.svc, f.it.PID, "The Release Artist")
+	if got, row := artistID(t, f.ctx, f.svc, artist); !approvedArtistID(got, row, releaseArtistID) {
+		t.Fatalf("artist id = %q (%+v), want the release's, locked, from the match", got, row)
+	}
+	if it, err := f.svc.lib.Get(f.ctx, f.it.PID); err != nil || it.AlbumArtistPID != artist {
+		t.Fatalf("album artist = %v (%v), want the release's artist", it, err)
+	}
+	if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
+		t.Fatalf("revert: %v", err)
+	}
+	if got, row := artistID(t, f.ctx, f.svc, artist); got != "" || (row != nil && row.Locked) {
+		t.Errorf("artist id after the revert = %q (%+v), want none, unlocked", got, row)
+	}
+}
+
+// An artist that already holds an id keeps it, whatever the release says,
+// and so does one a person locked with no id, as they do after clearing a
+// wrong match.
+func TestAnApprovalKeepsAnArtistsOwnID(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name string
+		edit waxbin.EntityEditOptions
+		id   string
+	}{
+		{"its id", waxbin.EntityEditOptions{Source: model.SourceEnrichment, Provider: enrich.ProviderMusicBrainz, Lock: model.LockOff}, trackArtistID},
+		{"a lock on no id", waxbin.EntityEditOptions{Source: model.SourceUser, Lock: model.LockOn}, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			f := openApprovalFixture(t, approvalSetup{covers: &fakeReleaseCovers{}})
+			own := creditedArtist(t, f.ctx, f.svc, f.it.PID, "Test Ensemble")
+			if _, err := f.svc.lib.EditEntity(f.ctx, model.MergeArtist, own, map[string]string{"mbid": c.id}, c.edit); err != nil {
+				t.Fatal(err)
+			}
+			before := mbidCuration(t, f.ctx, f.svc, model.MergeArtist, own)
+			if before == nil {
+				t.Fatal("the artist's id carries no curation row")
+			}
+			cand := approvedCandidate()
+			cand.Artist = "Test Ensemble"
+			cand.Credits = []reviewCreditDoc{{Name: "Test Ensemble", MBID: releaseArtistID}}
+			f.approveAs(t, cand)
+			got, row := artistID(t, f.ctx, f.svc, own)
+			if got != c.id || row == nil || *row != *before {
+				t.Errorf("artist id = %q (%+v), want %q as it stood (%+v)", got, row, c.id, before)
+			}
+		})
+	}
+}
+
+// A credit MusicBrainz joins with "feat." names two artists, as the
+// catalog splits it, and each takes its own id under MusicBrainz's
+// display. One joined with "&" that MusicBrainz credits as two artists is
+// filed under both, each with its own id, its file naming each, while the
+// album artist stays the release's one credit. A duo MusicBrainz credits
+// as one artist stays one, with that artist's id.
+func TestAnApprovalGivesEachCreditedArtistItsOwnID(t *testing.T) {
+	t.Parallel()
+	t.Run("featuring", func(t *testing.T) {
+		t.Parallel()
+		f := openApprovalFixture(t, approvalSetup{covers: &fakeReleaseCovers{}})
+		cand := approvedCandidate()
+		cand.Artist = "Daft Punk feat. Pharrell Williams"
+		cand.Credits = []reviewCreditDoc{{Name: "Daft Punk", MBID: daftPunkID}, {Name: "Pharrell Williams", MBID: pharrellID}}
+		f.approveAs(t, cand)
+		for name, want := range map[string]string{"Daft Punk": daftPunkID, "Pharrell Williams": pharrellID} {
+			pid := creditedArtist(t, f.ctx, f.svc, f.it.PID, name)
+			if got, row := artistID(t, f.ctx, f.svc, pid); !approvedArtistID(got, row, want) {
+				t.Errorf("%s's id = %q (%+v), want %s, locked, from the match", name, got, row, want)
+			}
+		}
+		if it, err := f.svc.lib.Get(f.ctx, f.it.PID); err != nil || it.Artist != cand.Artist {
+			t.Errorf("artist = %v (%v), want MusicBrainz's %q", it, err, cand.Artist)
+		}
+		if got := fileTags(t, f.path, tag.Artist); !slices.Equal(got, []string{cand.Artist}) {
+			t.Errorf("file ARTIST = %q, want MusicBrainz's credit", got)
+		}
+	})
+	t.Run("joint", func(t *testing.T) {
+		t.Parallel()
+		f := openApprovalFixture(t, approvalSetup{covers: &fakeReleaseCovers{}})
+		cand := approvedCandidate()
+		cand.Artist = "JAY-Z & Kanye West"
+		cand.Credits = []reviewCreditDoc{{Name: "JAY-Z", MBID: jayZID}, {Name: "Kanye West", MBID: kanyeID}}
+		f.approveAs(t, cand)
+		want := []string{"JAY-Z", "Kanye West"}
+		if got := artistCredits(t, f.ctx, f.svc, f.it.PID); !slices.Equal(got, want) {
+			t.Fatalf("artists = %q, want %q", got, want)
+		}
+		for name, id := range map[string]string{"JAY-Z": jayZID, "Kanye West": kanyeID} {
+			pid := creditedArtist(t, f.ctx, f.svc, f.it.PID, name)
+			if got, row := artistID(t, f.ctx, f.svc, pid); !approvedArtistID(got, row, id) {
+				t.Errorf("%s's id = %q (%+v), want %s, locked, from the match", name, got, row, id)
+			}
+		}
+		if got := fileTags(t, f.path, tag.Artist); !slices.Equal(got, want) {
+			t.Errorf("file ARTIST = %q, want %q", got, want)
+		}
+		if it, err := f.svc.lib.Get(f.ctx, f.it.PID); err != nil || it.AlbumArtist != cand.Artist {
+			t.Errorf("album artist = %v (%v), want the release's %q", it, err, cand.Artist)
+		}
+		if !lockedFields(t, f.ctx, f.svc, f.it.PID)[model.CreditField(model.RoleArtist)] {
+			t.Error("the artists are not locked, as the approval's other values are")
+		}
+	})
+	t.Run("one artist named for two", func(t *testing.T) {
+		t.Parallel()
+		f := openApprovalFixture(t, approvalSetup{covers: &fakeReleaseCovers{}})
+		cand := approvedCandidate()
+		cand.Artist = "Simon & Garfunkel"
+		cand.Credits = []reviewCreditDoc{{Name: "Simon & Garfunkel", MBID: simonGarfunkelID}}
+		f.approveAs(t, cand)
+		if got := artistCredits(t, f.ctx, f.svc, f.it.PID); !slices.Equal(got, []string{cand.Artist}) {
+			t.Fatalf("artists = %q, want the one duo", got)
+		}
+		pid := creditedArtist(t, f.ctx, f.svc, f.it.PID, cand.Artist)
+		if got, row := artistID(t, f.ctx, f.svc, pid); !approvedArtistID(got, row, simonGarfunkelID) {
+			t.Errorf("the duo's id = %q (%+v), want its own, locked, from the match", got, row)
+		}
+	})
+}
+
+// A download stating two artists, a repeated ARTIST as an Art Track by
+// two carries, keeps both through an approval of a release credited to
+// the two, and gets both back from the revert of one credited to only
+// one of them: never one artist named for the pair.
+func TestAnApprovalKeepsADownloadsStatedArtistsApart(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name     string
+		artists  []string
+		credit   string
+		credits  []reviewCreditDoc
+		approved []string
+	}{
+		{"credited to the two", []string{"JAY-Z", "Kanye West"}, "JAY-Z & Kanye West",
+			[]reviewCreditDoc{{Name: "JAY-Z", MBID: jayZID}, {Name: "Kanye West", MBID: kanyeID}}, []string{"JAY-Z", "Kanye West"}},
+		{"credited to one of them", []string{"Miguel", "PARTYNEXTDOOR"}, "Miguel",
+			[]reviewCreditDoc{{Name: "Miguel", MBID: miguelID}}, []string{"Miguel"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			f := openApprovalFixture(t, approvalSetup{covers: &fakeReleaseCovers{}, artists: c.artists})
+			if got := artistCredits(t, f.ctx, f.svc, f.it.PID); !slices.Equal(got, c.artists) {
+				t.Fatalf("artists as scanned = %q, want %q", got, c.artists)
+			}
+			cand := approvedCandidate()
+			cand.Artist, cand.Credits = c.credit, c.credits
+			id, _ := f.approveAs(t, cand)
+			if got := artistCredits(t, f.ctx, f.svc, f.it.PID); !slices.Equal(got, c.approved) {
+				t.Errorf("artists after the approval = %q, want %q", got, c.approved)
+			}
+			if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
+				t.Fatalf("revert: %v", err)
+			}
+			if got := artistCredits(t, f.ctx, f.svc, f.it.PID); !slices.Equal(got, c.artists) {
+				t.Errorf("artists after the revert = %q, want %q", got, c.artists)
+			}
+			if got := fileTags(t, f.path, tag.Artist); !slices.Equal(got, c.artists) {
+				t.Errorf("file ARTIST after the revert = %q, want %q", got, c.artists)
+			}
+			for _, name := range c.artists {
+				if got, _ := artistID(t, f.ctx, f.svc, creditedArtist(t, f.ctx, f.svc, f.it.PID, name)); got != "" {
+					t.Errorf("%s's id after the revert = %q, want none", name, got)
+				}
+			}
+			locks := lockedFields(t, f.ctx, f.svc, f.it.PID)
+			if locks["artist"] || locks[model.CreditField(model.RoleArtist)] {
+				t.Errorf("the artists are locked after the revert: %v", locks)
+			}
+		})
+	}
+}
+
+// An approval of a collaboration whose last write failed has already
+// filed the track under the two artists: the retry keeps the one artist
+// the first attempt found, once, and the revert gives the track that
+// artist back.
+func TestARetryAfterAFailedApprovalKeepsTheArtistsBefore(t *testing.T) {
+	t.Parallel()
+	f := openApprovalFixture(t, approvalSetup{covers: &fakeReleaseCovers{}})
+	cand := approvedCandidate()
+	cand.Artist = "JAY-Z & Kanye West"
+	cand.Credits = []reviewCreditDoc{{Name: "JAY-Z", MBID: jayZID}, {Name: "Kanye West", MBID: kanyeID}}
+	e := pendingMatch(t, f.ctx, f.svc, cand, f.it)
+	var fail atomic.Bool
+	fail.Store(true)
+	f.svc.Ingest.appliedWriteHook = func() error {
+		if fail.Load() {
+			return errors.New("the database is full")
+		}
+		return nil
+	}
+	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", false); err == nil {
+		t.Fatal("the approval succeeded, want its last write to fail")
+	}
+	pair := []string{"JAY-Z", "Kanye West"}
+	if got := artistCredits(t, f.ctx, f.svc, f.it.PID); !slices.Equal(got, pair) {
+		t.Fatalf("artists after the failed attempt = %q, want %q", got, pair)
+	}
+	fail.Store(false)
+	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", false); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	own := []string{"Test Ensemble"}
+	snap := storedSnapshot(t, f.ctx, f.svc, e.ID)
+	if doc, ok := snap.Artists[string(f.it.PID)]; len(snap.Artists) != 1 || !ok || !slices.Equal(doc.Names, own) || doc.Locked {
+		t.Errorf("snapshot artists = %+v, want the track's one artist as the first attempt found it", snap.Artists)
+	}
+	if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, e.ID); err != nil {
+		t.Fatalf("revert: %v", err)
+	}
+	if got := artistCredits(t, f.ctx, f.svc, f.it.PID); !slices.Equal(got, own) {
+		t.Fatalf("artists after the revert = %q, want %q", got, own)
+	}
+	if got, _ := artistID(t, f.ctx, f.svc, creditedArtist(t, f.ctx, f.svc, f.it.PID, own[0])); got != "" {
+		t.Errorf("%s's id after the revert = %q, want none", own[0], got)
+	}
+	if it, err := f.svc.lib.Get(f.ctx, f.it.PID); err != nil || it.Artist != f.it.Artist {
+		t.Errorf("artist after the revert = %v (%v), want %q", it, err, f.it.Artist)
+	}
+	if got := fileTags(t, f.path, tag.Artist); !slices.Equal(got, own) {
+		t.Errorf("file ARTIST after the revert = %q, want %q", got, own)
+	}
+}
+
+// A compilation's track takes its own credit's id for its artist, and the
+// album artist, Various Artists, the release's.
+func TestACompilationTrackTakesItsOwnCreditsID(t *testing.T) {
+	t.Parallel()
+	f := openApprovalFixture(t, approvalSetup{covers: &fakeReleaseCovers{}})
+	cand := approvedCandidate()
+	cand.Compilation, cand.Artist = true, "Various Artists"
+	cand.Credits = []reviewCreditDoc{{Name: "Various Artists", MBID: variousID}}
+	cand.Pairings[0].Artist = "Track Artist"
+	cand.Pairings[0].Credits = []reviewCreditDoc{{Name: "Track Artist", MBID: trackArtistID}}
+	f.approveAs(t, cand)
+	track := creditedArtist(t, f.ctx, f.svc, f.it.PID, "Track Artist")
+	if got, row := artistID(t, f.ctx, f.svc, track); !approvedArtistID(got, row, trackArtistID) {
+		t.Errorf("the track artist's id = %q (%+v), want the track credit's", got, row)
+	}
+	it, err := f.svc.lib.Get(f.ctx, f.it.PID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, row := artistID(t, f.ctx, f.svc, it.AlbumArtistPID); it.AlbumArtist != "Various Artists" || !approvedArtistID(got, row, variousID) {
+		t.Errorf("album artist %q's id = %q (%+v), want the release credit's", it.AlbumArtist, got, row)
+	}
+}
+
+// An id another artist already holds, as the library's other tracks credit
+// the artist under another name, is not recorded: the decision names the
+// artist, and the snapshot holds nothing for it.
+func TestAnApprovalNamesAnArtistIDAnotherArtistHolds(t *testing.T) {
+	t.Parallel()
+	f := openApprovalTracks(t, &fakeReleaseCovers{},
+		approvalTrack{title: "Kept Cut", album: "Kept Album"}, approvalTrack{title: "New Cut", album: "New Album"})
+	holder := creditedArtist(t, f.ctx, f.svc, f.items[0].PID, "Test Ensemble")
+	if _, err := f.svc.lib.EditEntity(f.ctx, model.MergeArtist, holder, map[string]string{"mbid": releaseArtistID},
+		waxbin.EntityEditOptions{Source: model.SourceEnrichment, Provider: enrich.ProviderMusicBrainz, Lock: model.LockOff}); err != nil {
+		t.Fatal(err)
+	}
+	cand := candidateOver(approvedRelease, approvedGroup, "New Cut")
+	cand.Credits = []reviewCreditDoc{{Name: "The Release Artist", MBID: releaseArtistID}}
+	e := pendingMatch(t, f.ctx, f.svc, cand, f.items[1])
+	_, warnings, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var held []string
+	for _, w := range warnings {
+		if strings.Contains(w, "another artist") {
+			held = append(held, w)
+		}
+	}
+	if len(held) != 1 || !strings.HasPrefix(held[0], "The Release Artist: ") {
+		t.Errorf("warnings = %v, want the id another artist holds named once, by the artist", warnings)
+	}
+	artist := creditedArtist(t, f.ctx, f.svc, f.items[1].PID, "The Release Artist")
+	if got, _ := artistID(t, f.ctx, f.svc, artist); got != "" {
+		t.Errorf("the approved artist's id = %q, want none", got)
+	}
+	if got, _ := artistID(t, f.ctx, f.svc, holder); got != releaseArtistID {
+		t.Errorf("the holder's id = %q, want it kept", got)
+	}
+	for _, d := range storedSnapshot(t, f.ctx, f.svc, e.ID).Entities {
+		if d.Type == model.MergeArtist {
+			t.Errorf("snapshot records %+v, want no artist", d)
+		}
+	}
+}
+
+// An approval whose last write failed has already cleared the mark and
+// given the artist its id: the retry records each once, as it stood before
+// the first attempt, and the revert puts the mark back and takes the id
+// off.
+func TestARetryAfterAFailedApprovalKeepsTheMarkAndTheArtistBefore(t *testing.T) {
+	t.Parallel()
+	f := openApprovalFixture(t, approvalSetup{covers: &fakeReleaseCovers{}})
+	f.markUnofficialByDecision(t)
+	cand := approvedCandidate()
+	cand.Status = "Official"
+	cand.Credits = []reviewCreditDoc{{Name: "The Release Artist", MBID: releaseArtistID}}
+	e := pendingMatch(t, f.ctx, f.svc, cand, f.it)
+	var fail atomic.Bool
+	fail.Store(true)
+	f.svc.Ingest.appliedWriteHook = func() error {
+		if fail.Load() {
+			return errors.New("the database is full")
+		}
+		return nil
+	}
+	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", false); err == nil {
+		t.Fatal("the approval succeeded, want its last write to fail")
+	}
+	artist := creditedArtist(t, f.ctx, f.svc, f.it.PID, "The Release Artist")
+	if got, _ := artistID(t, f.ctx, f.svc, artist); got != releaseArtistID {
+		t.Fatalf("artist id after the failed attempt = %q, want the attempt's", got)
+	}
+	fail.Store(false)
+	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", false); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	snap := storedSnapshot(t, f.ctx, f.svc, e.ID)
+	var artists []reviewEntityDoc
+	for _, d := range snap.Entities {
+		if d.Type == model.MergeArtist {
+			artists = append(artists, d)
+		}
+	}
+	if len(artists) != 1 || artists[0].PID != string(artist) || artists[0].MBID != "" || artists[0].Applied != releaseArtistID {
+		t.Errorf("snapshot artists = %+v, want the one artist, with no id before", artists)
+	}
+	if mark := snap.Tags[string(f.it.PID)][releaseStatusKey]; !slices.Equal(mark.Values, []string{releaseStatusUnofficial}) || !mark.Locked {
+		t.Errorf("snapshot mark = %+v, want it as the first attempt found it", mark)
+	}
+	if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, e.ID); err != nil {
+		t.Fatalf("revert: %v", err)
+	}
+	if values, locked := releaseStatus(t, f.ctx, f.svc, f.it.PID); !slices.Equal(values, []string{releaseStatusUnofficial}) || !locked {
+		t.Errorf("mark after the revert = %q (locked %v), want it back, locked", values, locked)
+	}
+	if got, row := artistID(t, f.ctx, f.svc, artist); got != "" || (row != nil && row.Locked) {
+		t.Errorf("artist id after the revert = %q (%+v), want none, unlocked", got, row)
+	}
+}
+
+// Undoing the approval of one track of an artist the library holds other
+// tracks of files it under that artist again, which takes none of the
+// approved artists' ids with it: the approval's artist, left crediting
+// nothing, is folded into the one the track goes back to. As a person
+// does who approved the wrong release for one song off an album and
+// pressed Undo.
+func TestARevertGivesTheArtistBeforeNoneOfTheApprovedIDs(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, artist string
+		credits      []reviewCreditDoc
+	}{
+		{"one artist", "The Release Artist", []reviewCreditDoc{{Name: "The Release Artist", MBID: releaseArtistID}}},
+		{"a stated list", "JAY-Z & Kanye West", []reviewCreditDoc{{Name: "JAY-Z", MBID: jayZID}, {Name: "Kanye West", MBID: kanyeID}}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			f := openApprovalTracks(t, &fakeReleaseCovers{},
+				approvalTrack{title: "Kept Cut", album: "Kept Album"}, approvalTrack{title: "New Cut", album: "New Album"})
+			prior := creditedArtist(t, f.ctx, f.svc, f.items[1].PID, "Test Ensemble")
+			cand := candidateOver(approvedRelease, approvedGroup, "New Cut")
+			cand.Artist, cand.Credits = c.artist, c.credits
+			e := pendingMatch(t, f.ctx, f.svc, cand, f.items[1])
+			if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", false); err != nil {
+				t.Fatal(err)
+			}
+			for _, cr := range c.credits {
+				if got, row := artistID(t, f.ctx, f.svc, creditedArtist(t, f.ctx, f.svc, f.items[1].PID, cr.Name)); !approvedArtistID(got, row, cr.MBID) {
+					t.Fatalf("%s's id after the approval = %q (%+v), want %s", cr.Name, got, row, cr.MBID)
+				}
+			}
+			if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, e.ID); err != nil {
+				t.Fatalf("revert: %v", err)
+			}
+			for i := range f.items {
+				if got := creditedArtist(t, f.ctx, f.svc, f.items[i].PID, "Test Ensemble"); got != prior {
+					t.Errorf("track %d credits %s after the revert, want the artist it had, %s", i, got, prior)
+				}
+			}
+			if got, row := artistID(t, f.ctx, f.svc, prior); got != "" || (row != nil && row.Locked) {
+				t.Errorf("Test Ensemble's id after the revert = %q (%+v), want none, unlocked", got, row)
+			}
+		})
+	}
+}
+
+// The library's only track by an artist is filed under the release's
+// artist by renaming that artist, and the revert renames it back: an id of
+// its own it held before the approval stays on it, as for one song by an
+// artist the nightly pass already identified, approved wrongly and undone.
+func TestARevertKeepsTheOwnIDOfAnArtistTheApprovalRenamed(t *testing.T) {
+	t.Parallel()
+	f := openApprovalFixture(t, approvalSetup{covers: &fakeReleaseCovers{}})
+	own := creditedArtist(t, f.ctx, f.svc, f.it.PID, "Test Ensemble")
+	if _, err := f.svc.lib.EditEntity(f.ctx, model.MergeArtist, own, map[string]string{"mbid": trackArtistID},
+		waxbin.EntityEditOptions{Source: model.SourceEnrichment, Provider: enrich.ProviderMusicBrainz, Lock: model.LockOff}); err != nil {
+		t.Fatal(err)
+	}
+	cand := approvedCandidate()
+	cand.Credits = []reviewCreditDoc{{Name: "The Release Artist", MBID: releaseArtistID}}
+	id, _ := f.approveAs(t, cand)
+	if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
+		t.Fatalf("revert: %v", err)
+	}
+	artist := creditedArtist(t, f.ctx, f.svc, f.it.PID, "Test Ensemble")
+	if got, _ := artistID(t, f.ctx, f.svc, artist); got != trackArtistID {
+		t.Errorf("Test Ensemble's id after the revert = %q, want its own, %s", got, trackArtistID)
+	}
+}
+
+// Two singles by one artist, each its own entry, approved one after the
+// other: the first gives the artist its id, the second finds it. Undoing
+// the first leaves the id on the artist the other approved single still
+// credits, since the nightly pass would never give it one again.
+func TestARevertKeepsAnArtistIDOtherTracksStillCredit(t *testing.T) {
+	t.Parallel()
+	f := openApprovalTracks(t, &fakeReleaseCovers{},
+		approvalTrack{title: "First Single", album: "First Single"}, approvalTrack{title: "Second Single", album: "Second Single"})
+	approve := func(i int, release, group string) string {
+		t.Helper()
+		cand := candidateOver(release, group, f.items[i].Title)
+		cand.Title, cand.Artist = f.items[i].Title, "Test Ensemble"
+		cand.Credits = []reviewCreditDoc{{Name: "Test Ensemble", MBID: trackArtistID}}
+		e := pendingMatch(t, f.ctx, f.svc, cand, f.items[i])
+		if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", false); err != nil {
+			t.Fatal(err)
+		}
+		return e.ID
+	}
+	first := approve(0, approvedRelease, approvedGroup)
+	approve(1, rematchRelease, rematchGroup)
+	artist := creditedArtist(t, f.ctx, f.svc, f.items[1].PID, "Test Ensemble")
+	if got, row := artistID(t, f.ctx, f.svc, artist); !approvedArtistID(got, row, trackArtistID) {
+		t.Fatalf("the artist's id after both approvals = %q (%+v), want the first approval's", got, row)
+	}
+	if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, first); err != nil {
+		t.Fatalf("revert: %v", err)
+	}
+	if got := creditedArtist(t, f.ctx, f.svc, f.items[0].PID, "Test Ensemble"); got != artist {
+		t.Fatalf("the reverted single credits %s, want %s", got, artist)
+	}
+	if got, row := artistID(t, f.ctx, f.svc, artist); !approvedArtistID(got, row, trackArtistID) {
+		t.Errorf("the artist's id after the revert = %q (%+v), want it kept", got, row)
+	}
+}
+
+// A file whose one ARTIST string the catalog splits into several artists
+// (MusicBrainz's own "A feat. B & C", a store's "A feat. B", a rip's
+// "A / B"), approved against a release whose credit is written as a list
+// or through the field, reads and carries that one string again after the
+// revert, locked only if it was.
+func TestARevertGivesASplitCreditBackAsItRead(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, file, credit string
+		credits            []reviewCreditDoc
+		locked             bool
+	}{
+		{"featuring, written as a list", "Kanye West feat. JAY-Z", "JAY-Z & Kanye West",
+			[]reviewCreditDoc{{Name: "JAY-Z", MBID: jayZID}, {Name: "Kanye West", MBID: kanyeID}}, false},
+		{"featuring three, written as a list", "Daft Punk feat. Pharrell Williams & Nile Rodgers", "Daft Punk feat. Pharrell Williams & Nile Rodgers",
+			[]reviewCreditDoc{{Name: "Daft Punk", MBID: daftPunkID}, {Name: "Pharrell Williams", MBID: pharrellID}, {Name: "Nile Rodgers", MBID: trackArtistID}}, false},
+		{"a slash, written as a list", "JAY-Z / Kanye West", "JAY-Z & Kanye West",
+			[]reviewCreditDoc{{Name: "JAY-Z", MBID: jayZID}, {Name: "Kanye West", MBID: kanyeID}}, false},
+		{"locked, written as a list", "Kanye West feat. JAY-Z", "JAY-Z & Kanye West",
+			[]reviewCreditDoc{{Name: "JAY-Z", MBID: jayZID}, {Name: "Kanye West", MBID: kanyeID}}, true},
+		{"locked, written through the field", "Daft Punk feat. Pharrell Williams", "Daft Punk",
+			[]reviewCreditDoc{{Name: "Daft Punk", MBID: daftPunkID}}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			f := openApprovalFixture(t, approvalSetup{covers: &fakeReleaseCovers{}, artists: []string{c.file}})
+			if c.locked {
+				if err := f.svc.lib.Lock(f.ctx, f.it.PID, "artist"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := artistCredits(t, f.ctx, f.svc, f.it.PID)
+			if len(before) < 2 {
+				t.Fatalf("artists as scanned = %q, want the string split", before)
+			}
+			cand := approvedCandidate()
+			cand.Artist, cand.Credits = c.credit, c.credits
+			id, _ := f.approveAs(t, cand)
+			if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
+				t.Fatalf("revert: %v", err)
+			}
+			it, err := f.svc.lib.Get(f.ctx, f.it.PID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if it.Artist != c.file {
+				t.Errorf("artist after the revert = %q, want %q", it.Artist, c.file)
+			}
+			if got := artistCredits(t, f.ctx, f.svc, f.it.PID); !slices.Equal(got, before) {
+				t.Errorf("artists after the revert = %q, want %q", got, before)
+			}
+			if got := fileTags(t, f.path, tag.Artist); !slices.Equal(got, []string{c.file}) {
+				t.Errorf("file ARTIST after the revert = %q, want the one string %q", got, c.file)
+			}
+			locks := lockedFields(t, f.ctx, f.svc, f.it.PID)
+			if got := locks["artist"] || locks[model.CreditField(model.RoleArtist)]; got != c.locked {
+				t.Errorf("artist locked after the revert = %v, want %v (%v)", got, c.locked, locks)
+			}
+		})
 	}
 }

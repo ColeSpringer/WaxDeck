@@ -49,6 +49,14 @@ type ReviewEntryDTO struct {
 	// DuplicateCount is how many of the unit's files arrived carrying a
 	// duplicate warning.
 	DuplicateCount int
+	// Revertible says the caller may revert or reopen the entry now.
+	Revertible bool
+}
+
+// ReviewNameDTO is an artist and a title a track reads.
+type ReviewNameDTO struct {
+	Artist string
+	Title  string
 }
 
 // CandidateSummaryDTO is the ranked best in one line.
@@ -86,6 +94,12 @@ type ReviewDetailDTO struct {
 	// acquisition's source title. A suggestion, never a claim about the
 	// files; Override supersedes it.
 	Suggested *ReviewOverrideDTO
+	// SuggestedName is what the entry's track reads once filed under the
+	// suggested name, nil where the entry offers no suggestion.
+	SuggestedName *ReviewNameDTO
+	// FiledName is what a decision that filed the track under the
+	// suggested name filed it as, nil otherwise.
+	FiledName *ReviewNameDTO
 }
 
 // ReviewStatsDTO mirrors the calibration surface: entry counts by status
@@ -154,10 +168,23 @@ func (l *Ingest) ListReviewQueue(ctx context.Context, uc *UserCtx, status, curso
 	if err != nil {
 		return nil, "", &Error{Kind: KindInternal, Err: err}
 	}
+	// Whether a skipped import can reopen rests on its staged files: one
+	// read for the page.
+	var skipped []string
+	for _, r := range rows {
+		if r.Status == reviewSkipped && r.Kind == reviewKindImport {
+			skipped = append(skipped, r.ID)
+		}
+	}
+	uploads, err := l.db.ListUploadsByReviewEntries(ctx, skipped)
+	if err != nil {
+		return nil, "", &Error{Kind: KindInternal, Err: err}
+	}
 	out := make([]ReviewEntryDTO, 0, len(rows))
 	for _, r := range rows {
 		dto := reviewDTO(r)
 		dto.DuplicateCount = dups[r.ID]
+		dto.Revertible = mayUndo(uc, &r, func() bool { return l.stagedFilesGone(uploads[r.ID]) })
 		out = append(out, dto)
 	}
 	next := ""
@@ -220,23 +247,35 @@ func (l *Ingest) GetReviewEntry(ctx context.Context, uc *UserCtx, id string) (Re
 			Artist: s.Artist, Album: s.Album, Title: s.Title,
 		}
 	}
-	// Each file's upload says whether it arrived duplicating the
-	// library, matched on the staged path before the paths are cut to
-	// base names.
+	var uploads []wdb.Upload
 	if e.Origin == reviewOriginUpload || e.Origin == reviewOriginAcquire {
 		rows, err := l.db.ListUploadsByReviewEntry(ctx, e.ID)
 		if err != nil {
 			return ReviewDetailDTO{}, &Error{Kind: KindInternal, Err: err}
 		}
-		for _, r := range rows {
-			if r.DuplicatePID == "" {
-				continue
-			}
-			detail.DuplicateCount++
-			for i := range detail.Tracks {
-				if detail.Tracks[i].Path == r.StagingPath {
-					detail.Tracks[i].Duplicate = l.duplicateFor(ctx, uc, r.DuplicatePID, r.DuplicateKind)
-				}
+		uploads = rows
+	}
+	// Read before the tracks below are cut for the wire: what the track
+	// reads filed under the suggested name, off its staged tags or its
+	// item, and what a decision filed it as.
+	if name := suggestedNameFor(&payload); name != nil && len(payload.Tracks) > 0 {
+		reads := l.previewName(ctx, uc, *name, payload.Tracks[0], uploads)
+		detail.SuggestedName = &ReviewNameDTO{Artist: reads.Artist, Title: reads.Title}
+	}
+	if f := payload.Filed; f != nil {
+		detail.FiledName = &ReviewNameDTO{Artist: f.Artist, Title: f.Title}
+	}
+	// Each file's upload says whether it arrived duplicating the
+	// library, matched on the staged path before the paths are cut to
+	// base names.
+	for _, r := range uploads {
+		if r.DuplicatePID == "" {
+			continue
+		}
+		detail.DuplicateCount++
+		for i := range detail.Tracks {
+			if detail.Tracks[i].Path == r.StagingPath {
+				detail.Tracks[i].Duplicate = l.duplicateFor(ctx, uc, r.DuplicatePID, r.DuplicateKind)
 			}
 		}
 	}
@@ -273,7 +312,57 @@ func (l *Ingest) GetReviewEntry(ctx context.Context, uc *UserCtx, id string) (Re
 		tr.Tags = nil
 		tr.Fingerprint = ""
 	}
+	detail.Revertible = mayUndo(uc, &e, func() bool { return l.stagedFilesGone(uploads) })
 	return detail, nil
+}
+
+// mayUndo reports whether uc may revert or reopen e now, as
+// RevertReviewEntry would. The caller is an administrator, the entry's
+// decider, or the uploader of an entry nobody decided. An approval, or
+// an as-is or unofficial decision that wrote the suggested name or the
+// mark, reverts while it carries the snapshot a revert restores. A
+// skipped entry reopens, an import's while its staged files stand.
+// filesGone is asked only for a skipped import.
+func mayUndo(uc *UserCtx, e *wdb.ReviewEntry, filesGone func() bool) bool {
+	if uc == nil || (!uc.Admin && (e.UploadedBy != uc.ID || (e.DecidedBy != uc.ID && e.DecidedBy != ""))) {
+		return false
+	}
+	switch e.Status {
+	case reviewApplied, reviewAutoApplied, reviewAsIs, reviewUnofficial:
+		return snapshotRestorable(e.Snapshot)
+	case reviewSkipped:
+		return e.Kind != reviewKindImport || !filesGone()
+	}
+	return false
+}
+
+// stagedFilesGone reports whether an import entry's staged files are
+// gone, read off its uploads: one discarded, still receiving, or staged
+// with its folder missing. A file already moved into the library is no
+// loss.
+func (l *Ingest) stagedFilesGone(uploads []wdb.Upload) bool {
+	for _, u := range uploads {
+		switch u.State {
+		case uploadImported:
+		case uploadStaged:
+			if _, err := os.Stat(filepath.Join(l.stagingDir, u.ID)); err != nil {
+				return true
+			}
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+// entryDTO is e as uc reads it, revertible filled.
+func (l *Ingest) entryDTO(ctx context.Context, uc *UserCtx, e wdb.ReviewEntry) ReviewEntryDTO {
+	dto := reviewDTO(e)
+	dto.Revertible = mayUndo(uc, &e, func() bool {
+		rows, err := l.db.ListUploadsByReviewEntry(ctx, e.ID)
+		return err != nil || l.stagedFilesGone(rows)
+	})
+	return dto
 }
 
 // claimEntry holds an entry for one change at a time - a decision, a
@@ -391,12 +480,31 @@ func (l *Ingest) DecideReviewEntry(ctx context.Context, uc *UserCtx, id, action,
 			}
 			e.Payload = marshalJSON(payload)
 		}
-		if useSuggested {
+		// The name the tracks are filed under where the decision honours
+		// the suggestion, and what the track then reads, recorded once the
+		// entry is decided.
+		var name, filed *reviewName
+		if useSuggested && acquiredMusic(&e) {
+			name = suggestedNameFor(&payload)
+		}
+		// A file the library held before files nothing.
+		if name != nil && len(payload.Tracks) > 0 && !payload.Tracks[0].heldBefore() {
+			f := l.filedAs(ctx, *name, payload.Tracks[0])
+			filed = &f
+		}
+		// What landed is stored already (importEntryFiles), so a retry
+		// after this finds it.
+		if err := l.recordDecisionWrites(ctx, &e, &payload, name, action == "unofficial"); err != nil {
+			return ReviewEntryDTO{}, warnings, &Error{Kind: KindInternal, Err: err}
+		}
+		if name != nil {
 			warnings = append(warnings, l.writeSuggested(ctx, &e, &payload, uc)...)
 		}
 		w, failed := l.defaultSingleAlbum(ctx, &e, &payload, uc)
 		warnings = append(append(warnings, w...), failed...)
+		status := reviewAsIs
 		if action == "unofficial" {
+			status = reviewUnofficial
 			// The mark reaches the files as an approval's values do.
 			writeBack := l.unitWritable(ctx, ownLanded(&payload))
 			for _, doc := range payload.Tracks {
@@ -416,14 +524,31 @@ func (l *Ingest) DecideReviewEntry(ctx context.Context, uc *UserCtx, id, action,
 				}
 				warnings = append(warnings, w...)
 			}
-			markDecided(&e, reviewUnofficial, uc.ID)
-		} else {
-			markDecided(&e, reviewAsIs, uc.ID)
 		}
-		if err := l.db.UpdateReviewEntry(ctx, e); err != nil {
+		l.settleDecisionSnapshot(ctx, &e)
+		markDecided(&e, status, uc.ID)
+		if filed != nil {
+			decided := payload
+			decided.Filed = filed
+			e.Payload = marshalJSON(decided)
+		}
+		err = nil
+		if l.decidedWriteHook != nil {
+			err = l.decidedWriteHook()
+		}
+		if err == nil {
+			err = l.db.UpdateReviewEntry(ctx, e)
+		}
+		if err != nil {
 			return ReviewEntryDTO{}, warnings, &Error{Kind: KindInternal, Err: err}
 		}
 	case "skip":
+		// A search queued or running never lands on a decided entry, so
+		// a reopen owes the entry its search.
+		if e.Identifying {
+			payload.SearchCut = true
+			e.Payload = marshalJSON(payload)
+		}
 		markDecided(&e, reviewSkipped, uc.ID)
 		if err := l.db.UpdateReviewEntry(ctx, e); err != nil {
 			return ReviewEntryDTO{}, nil, &Error{Kind: KindInternal, Err: err}
@@ -452,7 +577,7 @@ func (l *Ingest) DecideReviewEntry(ctx context.Context, uc *UserCtx, id, action,
 	}
 	decided = true
 	l.notifyReview(ctx, e.ID, e.UploadedBy, e.Origin, reviewNoJoin)
-	return reviewDTO(e), warnings, nil
+	return l.entryDTO(ctx, uc, e), warnings, nil
 }
 
 // markDecided records a decision on e: its status, when, and who (empty
@@ -488,26 +613,159 @@ func ownLanded(payload *reviewPayload) []model.PID {
 	return out
 }
 
-// writeSuggested writes the artist and title an acquired music entry
-// suggests, those it holds, onto its own tracks as a metadata edit by
-// the decider would: locked, never forced. A title already reading the
-// value is left alone, and so is an artist the track already credits,
-// so a suggestion corrects a channel's credit and never thins a real
-// one. A lock set since keeps its value, named in the warnings. One edit
-// per field, since a lock refuses the whole edit it is named in.
-func (l *Ingest) writeSuggested(ctx context.Context, e *wdb.ReviewEntry, payload *reviewPayload, decider *UserCtx) []string {
+// suggestedNameFor is the name an acquired single is filed under when a
+// decision honours useSuggested: field by field what the last search
+// searched, else what the parse suggested. Nil where the entry offers no
+// suggestion. An album searched for is no part of it.
+func suggestedNameFor(payload *reviewPayload) *reviewName {
 	s := payload.Suggested
-	if s == nil || !acquiredMusic(e) {
+	if s == nil {
+		return nil
+	}
+	n := reviewName{Artist: strings.TrimSpace(s.Artist), Title: strings.TrimSpace(s.Title)}
+	if o := payload.Override; o != nil {
+		n.Artist = cmp.Or(strings.TrimSpace(o.Artist), n.Artist)
+		n.Title = cmp.Or(strings.TrimSpace(o.Title), n.Title)
+	}
+	return &n
+}
+
+// nameInputs is what the suggested-name rule reads of a track: its
+// artist as the catalog shows it, the names it credits as artists, and
+// its title.
+type nameInputs struct {
+	artist   string
+	credited []string
+	title    string
+}
+
+// credits reports whether the track already credits name, compared
+// folded: its artist as a whole, each name of a comma-joined artist, or
+// one of its artist credits.
+func (in nameInputs) credits(name string) bool {
+	want := identity.MatchKey(name)
+	if want == "" {
+		return false
+	}
+	names := append(strings.Split(in.artist, ","), in.artist)
+	names = append(names, in.credited...)
+	return slices.ContainsFunc(names, func(n string) bool { return identity.MatchKey(n) == want })
+}
+
+// fileUnder is the one rule for filing a track under a name, which the
+// write and the preview both run: the name's artist is written unless the
+// track already credits it, so a suggestion corrects a channel's credit
+// and never thins a real one, and its title unless the track already
+// reads it. A field the name lacks is left alone. It answers what the
+// track then reads and which of the two get written.
+func fileUnder(name reviewName, in nameInputs) (reads reviewName, writeArtist, writeTitle bool) {
+	reads = reviewName{Artist: in.artist, Title: in.title}
+	if name.Artist != "" && !in.credits(name.Artist) {
+		reads.Artist, writeArtist = name.Artist, true
+	}
+	if name.Title != "" && in.title != name.Title {
+		reads.Title, writeTitle = name.Title, true
+	}
+	return reads, writeArtist, writeTitle
+}
+
+// itemNameInputs reads the rule's inputs off a landed item.
+func (l *Ingest) itemNameInputs(ctx context.Context, it *model.ItemView) nameInputs {
+	in := nameInputs{artist: it.Artist, title: it.Title}
+	if credits, err := l.lib.Credits(ctx, it.PID); err == nil {
+		for _, c := range credits {
+			if c.Role == model.RoleArtist {
+				in.credited = append(in.credited, c.Name)
+			}
+		}
+	}
+	return in
+}
+
+// stagedNameInputs reads the rule's inputs off a staged file's tags as
+// the catalog will take them on import: a repeated ARTIST is a stated
+// list, credited as it stands and shown joined with commas, and a single
+// one is shown as it stands and credited split as a music credit is
+// (identity.SplitPerformerCredit, never on a comma or an ampersand).
+func stagedNameInputs(doc reviewTrackDoc) nameInputs {
+	in := nameInputs{title: strings.TrimSpace(firstNonEmpty(doc.Tags["TITLE"], doc.Title))}
+	artists := stagedArtists(doc.Tags)
+	if len(artists) == 0 {
+		if a := strings.TrimSpace(firstNonEmpty(doc.Tags["ARTIST"], doc.Artist)); a != "" {
+			artists = []string{a}
+		}
+	}
+	switch len(artists) {
+	case 0:
+	case 1:
+		in.artist, in.credited = artists[0], identity.SplitPerformerCredit(artists[0])
+	default:
+		in.artist, in.credited = identity.JoinCredits(artists), artists
+	}
+	return in
+}
+
+// filedAs is what one of an entry's own tracks reads once filed under
+// name: read off its item once the file is in the library, off its staged
+// tags before.
+func (l *Ingest) filedAs(ctx context.Context, name reviewName, doc reviewTrackDoc) reviewName {
+	in := stagedNameInputs(doc)
+	if doc.PID != "" {
+		if it, err := l.lib.Get(ctx, model.PID(doc.PID)); err == nil {
+			in = l.itemNameInputs(ctx, it)
+		}
+	}
+	reads, _, _ := fileUnder(name, in)
+	return reads
+}
+
+// previewName is what the track reads once filed under name, as uc is
+// shown it. A file the library already holds, landed on an item the
+// import did not create or staged with the same audio as one, joins that
+// item, which no decision edits: it reads as the item does where uc may
+// see it, else as the file's own tags do. Any other file is filedAs.
+func (l *Ingest) previewName(ctx context.Context, uc *UserCtx, name reviewName, doc reviewTrackDoc, uploads []wdb.Upload) reviewName {
+	holder := model.PID("")
+	switch {
+	case doc.Joined:
+		holder = model.PID(doc.PID)
+	case doc.Held || (doc.PID == "" && !doc.Imported):
+		for _, u := range uploads {
+			if u.StagingPath == doc.Path && u.DuplicateKind == "content" {
+				holder = model.PID(u.DuplicatePID)
+			}
+		}
+	}
+	if holder == "" && !doc.heldBefore() {
+		return l.filedAs(ctx, name, doc)
+	}
+	if holder != "" {
+		if it, ok := l.itemInReach(ctx, uc, holder); ok {
+			return reviewName{Artist: it.Artist, Title: it.Title}
+		}
+	}
+	in := stagedNameInputs(doc)
+	return reviewName{Artist: in.artist, Title: in.title}
+}
+
+// writeSuggested files an acquired music entry's own tracks under the
+// suggested name, as a metadata edit by the decider would: locked, never
+// forced, and only what fileUnder says to write. A lock set since keeps
+// its value, named in the warnings. One edit per field, since a lock
+// refuses the whole edit it is named in.
+func (l *Ingest) writeSuggested(ctx context.Context, e *wdb.ReviewEntry, payload *reviewPayload, decider *UserCtx) []string {
+	name := suggestedNameFor(payload)
+	if name == nil || !acquiredMusic(e) {
 		return nil
 	}
 	var out []string
-	write := func(field, value string, holds func(*model.ItemView) bool) {
+	write := func(field, value string, writes func(nameInputs) bool) {
 		if value == "" {
 			return
 		}
 		warnings, failed := l.editOwnTracks(ctx, payload, decider, waxbin.EditOptions{Lock: model.LockOn},
 			func(it *model.ItemView) map[string]string {
-				if holds(it) {
+				if !writes(l.itemNameInputs(ctx, it)) {
 					return nil
 				}
 				return map[string]string{field: value}
@@ -518,28 +776,102 @@ func (l *Ingest) writeSuggested(ctx context.Context, e *wdb.ReviewEntry, payload
 			}
 		}
 	}
-	write("artist", s.Artist, func(it *model.ItemView) bool { return l.creditsArtist(ctx, it, s.Artist) })
-	write("title", s.Title, func(it *model.ItemView) bool { return it.Title == s.Title })
+	write("artist", name.Artist, func(in nameInputs) bool { _, w, _ := fileUnder(*name, in); return w })
+	write("title", name.Title, func(in nameInputs) bool { _, _, w := fileUnder(*name, in); return w })
 	return out
 }
 
-// creditsArtist reports whether an item already credits name, compared
-// folded: its artist as a whole, each name of a joined "A, B", or one of
-// its artist credits.
-func (l *Ingest) creditsArtist(ctx context.Context, it *model.ItemView, name string) bool {
-	want := identity.MatchKey(name)
-	if want == "" {
-		return false
+// recordDecisionWrites records on a pending entry, ahead of an as-is or
+// unofficial decision's writes, the snapshot an approval takes: on each
+// of the entry's own items, what it holds of what the decision is about
+// to change, the artist and title the suggested name writes (name, when
+// the decision honours it) with the artists the track credited where it
+// credited several, the album and album artist of a single's album that
+// name gives, and the unofficial mark (mark). A revert restores it, and a
+// retry after a failure takes back what still holds this decision's
+// values. A plain Keep as is writes nothing of the kind and records
+// nothing.
+func (l *Ingest) recordDecisionWrites(ctx context.Context, e *wdb.ReviewEntry, payload *reviewPayload, name *reviewName, mark bool) error {
+	if name == nil && !mark {
+		return nil
 	}
-	names := append(strings.Split(it.Artist, ","), it.Artist)
-	if credits, err := l.lib.Credits(ctx, it.PID); err == nil {
-		for _, c := range credits {
-			if c.Role == model.RoleArtist {
-				names = append(names, c.Name)
+	snap := reviewSnapshot{Items: map[string]map[string]string{}}
+	for _, doc := range payload.Tracks {
+		if doc.PID == "" || doc.heldBefore() {
+			continue
+		}
+		pid := model.PID(doc.PID)
+		it, err := l.lib.Get(ctx, pid)
+		if err != nil {
+			// The write fails on it too, and says so.
+			continue
+		}
+		was := applyFields(it)
+		record := func(field, value string) {
+			if v := storedFieldValue(field, value); was[field] != v {
+				snap.record(doc.PID, field, was[field], v)
+			}
+		}
+		reads := reviewName{Artist: it.Artist, Title: it.Title}
+		var writeArtist, writeTitle bool
+		if name != nil {
+			reads, writeArtist, writeTitle = fileUnder(*name, l.itemNameInputs(ctx, it))
+			if writeArtist {
+				record("artist", reads.Artist)
+				// Several artists the field would not give back.
+				if st, err := l.artistsState(ctx, pid); err == nil && len(st.Names) > 1 {
+					st.Display = it.Artist
+					snap.recordArtists(doc.PID, st, identity.SplitPerformerCredit(reads.Artist))
+				}
+				if artists, err := l.creditedArtists(ctx, it); err == nil {
+					snap.recordCredited(doc.PID, artists)
+				}
+			}
+			if writeTitle {
+				record("title", reads.Title)
+			}
+		}
+		// As defaultSingleAlbum gives it, from the title and artist the
+		// name leaves: only where the name writes either, as Keep as is
+		// gives any other the same album. Both, or the revert's album
+		// default skips the one left standing.
+		if acquiredMusic(e) && it.Album == "" && reads.Title != "" && (writeArtist || writeTitle) {
+			record("album", reads.Title+singleAlbumSuffix)
+			if reads.Artist != "" {
+				record("album_artist", reads.Artist)
+			}
+		}
+		if mark {
+			before, err := l.tagState(ctx, pid, releaseStatusKey)
+			if err != nil {
+				return err
+			}
+			wrote := []string{releaseStatusUnofficial}
+			if !slices.Equal(before.Values, wrote) || !before.Locked {
+				snap.recordTag(doc.PID, releaseStatusKey, before, wrote)
 			}
 		}
 	}
-	return slices.ContainsFunc(names, func(n string) bool { return identity.MatchKey(n) == want })
+	if !snap.restorable() {
+		return nil
+	}
+	return l.recordApplying(ctx, e, snap)
+}
+
+// settleDecisionSnapshot keeps, of what an as-is or unofficial decision
+// recorded ahead of its writes, what the items hold now: a write a lock
+// refused, or one that failed, has nothing to restore. The entry is still
+// pending, and nothing is left in progress once it is decided.
+func (l *Ingest) settleDecisionSnapshot(ctx context.Context, e *wdb.ReviewEntry) {
+	if e.Snapshot == "" {
+		return
+	}
+	snap := l.retrySnapshot(ctx, e)
+	snap.Applying = nil
+	e.Snapshot = ""
+	if snap.restorable() {
+		e.Snapshot = marshalJSON(snap)
+	}
 }
 
 // defaultSingleAlbum gives each of an acquired music entry's own tracks
@@ -652,6 +984,14 @@ func (l *Ingest) setReleaseStatus(ctx context.Context, pid model.PID, unofficial
 	return err
 }
 
+// marksUnofficial reports release-status values that mark an item
+// unofficial: the mark a decision writes, or a file's own bootleg.
+func marksUnofficial(values []string) bool {
+	return slices.ContainsFunc(values, func(v string) bool {
+		return strings.EqualFold(v, releaseStatusUnofficial) || strings.EqualFold(v, releaseStatusBootleg)
+	})
+}
+
 // tagWriteBackWarnings splits a tag edit's error: files the write could
 // not reach are warnings beside a standing edit, those reader may see,
 // and anything else fails it.
@@ -718,8 +1058,10 @@ func (l *Ingest) discardEntryFiles(ctx context.Context, e *wdb.ReviewEntry) erro
 	return nil
 }
 
-// RevertReviewEntry restores an applied entry's snapshot, finishing as
-// a decision does once it starts.
+// RevertReviewEntry restores the snapshot a decision took, an
+// approval's, an unofficial decision's or one that filed the suggested
+// name, or takes a skipped entry back to pending, finishing as a
+// decision does once it starts.
 func (l *Ingest) RevertReviewEntry(ctx context.Context, uc *UserCtx, id string) (ReviewEntryDTO, error) {
 	release, ok := l.claimEntry(id)
 	if !ok {
@@ -737,10 +1079,57 @@ func (l *Ingest) RevertReviewEntry(ctx context.Context, uc *UserCtx, id string) 
 	if !uc.Admin && e.DecidedBy != uc.ID && e.DecidedBy != "" {
 		return ReviewEntryDTO{}, &Error{Kind: KindForbidden, Msg: "only administrators, the deciding user, and the uploader of an entry nobody decided revert"}
 	}
+	if e.Status == reviewSkipped {
+		if err := l.reopenEntry(ctx, &e); err != nil {
+			return ReviewEntryDTO{}, err
+		}
+		return l.entryDTO(ctx, uc, e), nil
+	}
 	if err := l.revertEntry(ctx, &e, uc.ID); err != nil {
 		return ReviewEntryDTO{}, err
 	}
-	return reviewDTO(e), nil
+	return l.entryDTO(ctx, uc, e), nil
+}
+
+// reopenEntry takes a skipped entry back to pending with its candidates,
+// search and evidence, as if never decided, so it waits in the queue and
+// counts in the inbox again. One skipped while it was being identified is
+// identified again with the search it was running. An import whose staged
+// files are gone has nothing left to decide.
+func (l *Ingest) reopenEntry(ctx context.Context, e *wdb.ReviewEntry) error {
+	if e.Kind == reviewKindImport {
+		rows, err := l.db.ListUploadsByReviewEntry(ctx, e.ID)
+		if err != nil {
+			return &Error{Kind: KindInternal, Err: err}
+		}
+		if l.stagedFilesGone(rows) {
+			return &Error{Kind: KindConflict, Msg: "the entry's staged files are gone, so it cannot be reopened"}
+		}
+	}
+	var payload reviewPayload
+	if err := json.Unmarshal([]byte(e.Payload), &payload); err != nil {
+		return &Error{Kind: KindInternal, Err: err}
+	}
+	e.Status, e.Identifying = reviewPending, false
+	e.DecidedAtNS, e.DecidedBy = 0, ""
+	if !payload.SearchCut {
+		if err := l.db.UpdateReviewEntry(ctx, *e); err != nil {
+			return &Error{Kind: KindInternal, Err: err}
+		}
+		l.notifyReview(ctx, e.ID, e.UploadedBy, e.Origin, reviewMayJoin)
+		return nil
+	}
+	// The flag and the job land together, as a search again does.
+	payload.SearchCut = false
+	e.Payload = marshalJSON(payload)
+	e.Identifying = true
+	if err := l.db.ReidentifyReviewEntry(ctx, *e); err != nil {
+		return &Error{Kind: KindInternal, Err: err}
+	}
+	// Identifying, the entry is out of every count until it lands.
+	l.notifyReview(ctx, e.ID, e.UploadedBy, e.Origin, reviewNoJoin)
+	l.matchWakeup()
+	return nil
 }
 
 // ReviewOverrideDTO is what a re-identify searches for in place of the
@@ -823,7 +1212,7 @@ func (l *Ingest) ReidentifyEntry(ctx context.Context, uc *UserCtx, id string, o 
 	// Identifying again, the entry is out of every count until it lands.
 	l.notifyReview(ctx, e.ID, e.UploadedBy, e.Origin, reviewNoJoin)
 	l.matchWakeup()
-	return reviewDTO(e), nil
+	return l.entryDTO(ctx, uc, e), nil
 }
 
 // BulkOutcome is one entry's outcome in a bulk decision.

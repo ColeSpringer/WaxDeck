@@ -191,13 +191,13 @@ class UploadCreate {
   /// completing the session imports it and files its review entry `as-is` in
   /// one step, so nothing waits for a decision that was already made at
   /// submission. The entry is still written, decided rather than pending, so
-  /// the import leaves the same record as a hand-decided `as-is` one; like any
-  /// `as-is` it does not revert, so undoing it means deleting the item from the
-  /// library. If the import cannot proceed - a read-only destination, a name
-  /// collision, a file the server already flagged as a duplicate - the entry is
-  /// left pending for a person instead, carrying `identifyDeclined`. A flagged
-  /// duplicate also keeps an identified entry from applying its match on its
-  /// own.
+  /// the import leaves the same record as a hand-decided `as-is` one. It writes
+  /// nothing a revert puts back, so it does not revert (its `revertible` is
+  /// false), and undoing it means deleting the item from the library. If the
+  /// import cannot proceed - a read-only destination, a name collision, a file
+  /// the server already flagged as a duplicate - the entry is left pending for
+  /// a person instead, carrying `identifyDeclined`. A flagged duplicate also
+  /// keeps an identified entry from applying its match on its own.
   ///
   /// Ignored on a batch member: the batch's own value decides for every file in
   /// it.

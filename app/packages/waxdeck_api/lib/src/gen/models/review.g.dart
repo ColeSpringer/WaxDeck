@@ -200,6 +200,9 @@ class ReviewCandidate {
     this.label,
     this.catalogNumber,
     this.compilation,
+    this.format,
+    this.disambiguation,
+    this.status,
     this.components = const [],
     this.missingTitles = const [],
     this.extraTrackIndexes = const [],
@@ -237,6 +240,21 @@ class ReviewCandidate {
 
   /// True for various-artists releases.
   final bool? compilation;
+
+  /// The release's media as MusicBrainz names them, each format counted where
+  /// it repeats and joined with ` + ` (`CD`, `2xCD`, `CD + DVD-Video`,
+  /// `12" Vinyl`, `Digital Media`). Absent when MusicBrainz names no format.
+  final String? format;
+
+  /// MusicBrainz's comment telling the release from others of the same title
+  /// (`deluxe edition`, a pressing plant). Absent when it has none.
+  final String? disambiguation;
+
+  /// The release status as MusicBrainz names it (`Official`, `Promotion`,
+  /// `Bootleg`, `Pseudo-Release`), which tells an official release from a
+  /// promotional release and a bootleg. A string, not a closed enum. Absent
+  /// when MusicBrainz gives none.
+  final String? status;
 
   /// Match quality in percent (0 to 100).
   final double similarityPct;
@@ -299,20 +317,23 @@ class ReviewDecision {
   final String? mediaType;
 
   /// With `as-is` or `unofficial`, on an import as music: once the files are in
-  /// the library, write the artist and title the entry offers as `suggested`
-  /// onto its tracks, in the catalog and the files, exactly the values
-  /// `suggested` shows and only those it holds (an empty suggested artist
-  /// leaves each track's artist as it is), as the deciding person's own edit,
-  /// the way a metadata edit is: a locked field keeps its value and `warnings`
-  /// names the file. Only what differs is written: a track's artist stays as it
-  /// is when it already credits the suggested one (as its whole artist, one of
-  /// the names it joins with commas, or one of its artist credits, compared
-  /// ignoring case, accents and punctuation), so a suggestion never drops a
-  /// co-artist, and a title already reading the suggested one is left alone. A
-  /// file keeps the place its delivered tags gave it until it is organized.
-  /// Refused with `invalid-request` on an entry that offers no suggestion; an
-  /// already decided entry answers `conflict` first, as every decide does, and
-  /// the `invalid-request` refusals come after it. A track whose file joined an
+  /// the library, file the tracks under the suggested name. Field by field, the
+  /// name's artist is the one the last search searched for (`identifyOverride`)
+  /// when it holds one, else the one `suggested` holds, and its title likewise.
+  /// An album searched for is no part of it, and a field neither holds leaves
+  /// each track's own as it is. The name is written onto the tracks, in the
+  /// catalog and the files, as the deciding person's own edit, the way a
+  /// metadata edit is: a locked field keeps its value and `warnings` names the
+  /// file. Only what differs is written: a track's artist stays as it is when
+  /// it already credits the name's (as its whole artist, one of the names it
+  /// joins with commas, or one of its artist credits, compared ignoring case,
+  /// accents and punctuation), so the name never drops a co-artist, and a title
+  /// already reading the name's is left alone. `suggestedName` shows what the
+  /// tracks then read, and `filedName` records it once decided. A file keeps
+  /// the place its delivered tags gave it until it is organized. Refused with
+  /// `invalid-request` on an entry that offers no suggestion; an already
+  /// decided entry answers `conflict` first, as every decide does, and the
+  /// `invalid-request` refusals come after it. A track whose file joined an
   /// item the library already holds keeps that item's metadata. Every other
   /// action, and a decide importing the unit as `audiobook`, ignores it (and so
   /// does not refuse it); absent or false files the tracks under the tags they
@@ -342,6 +363,7 @@ class ReviewEntry {
     this.appliedMbid,
     this.decidedAt,
     this.decidedBy,
+    this.revertible = false,
   });
 
   /// Entry pid.
@@ -400,9 +422,18 @@ class ReviewEntry {
   final DateTime? decidedAt;
 
   /// The deciding user's pid. Absent on `auto-applied` entries, and on a
-  /// `discarded` entry the server closed because its upload expired before
-  /// anyone decided it.
+  /// `discarded` entry the server closed because its upload expired while it
+  /// was `pending` or `skipped`.
   final String? decidedBy;
+
+  /// The caller may revert or reopen the entry now (`revertReviewEntry`): an
+  /// `applied`, `auto-applied` or `unofficial` entry, or an `as-is` one that
+  /// filed its tracks under the suggested name, whose decision changed its
+  /// tracks, and a `skipped` entry, an upload's or acquisition's only while its
+  /// staged files are still there. Only for a caller the revert permits: an
+  /// administrator, the person who decided the entry, or the uploader of an
+  /// entry nobody decided. False on every other entry.
+  final bool revertible;
 }
 
 /// One review entry with its full evidence.
@@ -425,6 +456,7 @@ class ReviewEntryDetail extends ReviewEntry {
     super.appliedMbid,
     super.decidedAt,
     super.decidedBy,
+    super.revertible,
     this.tracks = const [],
     this.candidates = const [],
     this.uploadedByName,
@@ -433,6 +465,8 @@ class ReviewEntryDetail extends ReviewEntry {
     this.mediumFixed = false,
     this.identifyOverride,
     this.suggested,
+    this.suggestedName,
+    this.filedName,
   });
 
   /// The unit's files in order: the disc number they carry, then, for files
@@ -497,15 +531,33 @@ class ReviewEntryDetail extends ReviewEntry {
 
   /// What the matching parse read out of the file's own title and artist,
   /// offered as a starting point for a search rather than as a claim about the
-  /// files, and what `useSuggested` files the tracks under: upload and remaster
-  /// notes dropped, a mark of another cut (a clean edit, 8D audio, a live take)
-  /// kept. Present only on music acquisitions of a single file, whose title is
-  /// usually a video title and whose artist a channel (as `createAcquisition`
-  /// says the fetch writes them); an album-shaped unit carries real tags and
-  /// needs no guess. An artist and a title, never an album: a download that has
-  /// one (an Art Track's, from its description) already carries it in its tags.
-  /// A stored `identifyOverride` supersedes it as a search's starting point.
+  /// files: upload and remaster notes dropped, a mark of another cut (a clean
+  /// edit, 8D audio, a live take) kept. Present only on music acquisitions of a
+  /// single file, whose title is usually a video title and whose artist a
+  /// channel (as `createAcquisition` says the fetch writes them); an
+  /// album-shaped unit carries real tags and needs no guess. An artist and a
+  /// title, never an album: a download that has one (an Art Track's, from its
+  /// description) already carries it in its tags. A stored `identifyOverride`
+  /// supersedes it as a search's starting point. It seeds the search. What
+  /// `useSuggested` writes is the suggested name, which `suggestedName` shows.
   final ReviewOverride? suggested;
+
+  /// What the entry's track reads once a decision files it under the suggested
+  /// name (`useSuggested`): the name's artist and title where the decision
+  /// writes them, the track's own where it does not (an artist the track
+  /// already credits, a title it already reads, a field the name lacks). Read
+  /// off the staged file's tags before it enters the library and off its item
+  /// after. A file the library already holds (a `content` duplicate before it
+  /// lands, a file that joined an existing item after) joins that item, which
+  /// no decision edits: it reads as that item does where the caller may see it,
+  /// else as the file's own tags. Present wherever `suggested` is.
+  final ReviewName? suggestedName;
+
+  /// On an entry whose decision filed the track under the suggested name
+  /// (`as-is` or `unofficial` with `useSuggested`), what the track read once
+  /// filed: the `suggestedName` the decision acted on. Kept once the entry is
+  /// reverted. Absent on every other entry.
+  final ReviewName? filedName;
 }
 
 /// One page of review entries.
@@ -523,6 +575,17 @@ class ReviewEntryPage {
 extension ReviewEntryPagePaging on ReviewEntryPage {
   /// Whether [nextCursor] names a next page.
   bool get hasMore => nextCursor != null;
+}
+
+/// An artist and a title a track reads.
+class ReviewName {
+  const ReviewName({this.artist, this.title});
+
+  /// The artist, absent when the track has none.
+  final String? artist;
+
+  /// The title, absent when the track has none.
+  final String? title;
 }
 
 /// Values to search for in place of what an entry's files claim. Every field is
@@ -591,7 +654,9 @@ class ReviewStats {
   /// Entries dismissed without action.
   final int skipped;
 
-  /// Applied entries later reverted, total.
+  /// Entries later reverted, total: approvals, `unofficial` decisions and
+  /// `as-is` decisions that filed the tracks under the suggested name. A
+  /// reopened `skipped` entry is `pending` again and counts there.
   final int reverted;
 
   /// Auto-applied entries later reverted; with `autoApplied` this is the

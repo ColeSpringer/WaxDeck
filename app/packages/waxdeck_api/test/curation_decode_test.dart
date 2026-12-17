@@ -45,6 +45,9 @@ void main() {
             'year': 2019,
             'trackCount': 2,
             'country': 'NL',
+            'format': '2xCD + DVD-Video',
+            'disambiguation': 'deluxe edition',
+            'status': 'Promotion',
             'similarityPct': 97.5,
             'components': [
               {'name': 'tracks', 'distance': 0.02, 'weight': 0.5},
@@ -85,6 +88,9 @@ void main() {
 
       final candidate = detail.candidates.single;
       expect(candidate.releaseGroupMbid, 'mb-group');
+      expect(candidate.format, '2xCD + DVD-Video');
+      expect(candidate.disambiguation, 'deluxe edition');
+      expect(candidate.status, 'Promotion');
       expect(candidate.components.single.name, 'tracks');
       expect(candidate.components.single.weight, 0.5);
       final pairing = candidate.pairings.single;
@@ -108,6 +114,9 @@ void main() {
         'similarityPct': 80,
         'pairings': <Object?>[],
       }, _ctx);
+      expect(candidate.format, isNull);
+      expect(candidate.disambiguation, isNull);
+      expect(candidate.status, isNull);
       expect(candidate.components, isEmpty);
       expect(candidate.pairings, isEmpty);
       expect(candidate.missingTitles, isEmpty);

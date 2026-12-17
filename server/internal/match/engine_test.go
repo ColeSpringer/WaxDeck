@@ -399,6 +399,206 @@ func TestIdentifySingleNearTiePrefersAlbumOverCompilation(t *testing.T) {
 	}
 }
 
+// A group browse lists every edition, so a lone download ties across the
+// album, its promotional CD, a bootleg of it and the like. The official
+// edition (or one MusicBrainz gives no status) wins the tie wherever the
+// headers agree alike, ahead of the plain-over-compilation preference, so
+// neither the preselected candidate nor an apply lands on a bootleg by its id.
+func TestIdentifySingleNearTiePrefersAnOfficialEdition(t *testing.T) {
+	type edition struct {
+		mbid, status string
+		compilation  bool
+		dur          float64
+	}
+	for _, c := range []struct {
+		name     string
+		artist   string
+		editions []edition
+		want     string
+		decision Decision
+	}{
+		{
+			name:   "a bootleg and a promo sorting before the album",
+			artist: "Band",
+			editions: []edition{
+				{"a-boot", "Bootleg", false, 200}, {"b-promo", "Promotion", false, 200}, {"z-album", "Official", false, 200},
+			},
+			want: "z-album", decision: DecisionAutoApply,
+		},
+		{
+			name:   "an edition with no status counts as official",
+			artist: "Band",
+			editions: []edition{
+				{"a-withdrawn", "Withdrawn", false, 200}, {"b-pseudo", "Pseudo-Release", false, 200}, {"z-unknown", "", false, 200},
+			},
+			want: "z-unknown", decision: DecisionAutoApply,
+		},
+		{
+			// A file naming no artist compares no artist header, so only
+			// status and the compilation preference separate these.
+			name: "an official compilation beats a bootleg",
+			editions: []edition{
+				{"a-boot", "Bootleg", false, 200}, {"z-comp", "Official", true, 200},
+			},
+			want: "z-comp", decision: DecisionAutoApply,
+		},
+		{
+			// A tape bootleg listed at the download's length, the album a few
+			// seconds off: the album is preselected but not applied unseen.
+			name:   "a strictly closer bootleg",
+			artist: "Band",
+			editions: []edition{
+				{"a-boot", "Bootleg", false, 200}, {"z-album", "Official", false, 203},
+			},
+			want: "z-album", decision: DecisionReview,
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var rels []*Release
+			for _, e := range c.editions {
+				r := songOn(e.mbid, "Band", "Song", "r1", e.dur)
+				r.Status = e.status
+				if e.compilation {
+					r.Artist, r.Compilation = "Various Artists", true
+					r.Tracks[0].Artist = "Band"
+				}
+				rels = append(rels, r)
+			}
+			src := &fakeSource{
+				fingerprints: map[string][]FingerprintHit{"fp-1": {{RecordingMBID: "r1", ReleaseGroupMBIDs: []string{"g1"}, Score: 1}}},
+				groups:       map[string][]*Release{"g1": rels},
+			}
+			u := looseSong(c.artist, "Song", 200)
+			if c.artist == "" {
+				delete(u.Tracks[0].Tags, "ARTIST")
+			}
+			p, err := NewEngine(src, Config{}).Identify(context.Background(), u)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n := len(p.Candidates); n != len(c.editions) || p.Candidates[n-1].Distance > p.Candidates[0].Distance+nearTieEpsilon {
+				t.Fatalf("case needs every edition in one near-tie, got %+v", p.Candidates)
+			}
+			if got := p.Best().Release.MBID; got != c.want {
+				t.Fatalf("top %s, want %s", got, c.want)
+			}
+			if p.Decision != c.decision {
+				t.Fatalf("decision %v, want %v", p.Decision, c.decision)
+			}
+			// Accept-best judges the same order and applies what is stored. A
+			// file naming no artist is never accepted unseen.
+			if c.artist == "" {
+				return
+			}
+			m, v := p.JudgeBest(Config{})
+			if v != BestAcceptable || m == nil || m.Release.MBID != c.want {
+				t.Fatalf("accept-best %v on %v, want %s", v, m, c.want)
+			}
+		})
+	}
+}
+
+// An album rip ties exactly across editions with one tracklist, the album's
+// promotional CD among them: the official edition is the one applied.
+func TestIdentifyExactTiePrefersAnOfficialEdition(t *testing.T) {
+	official := release("Artist", "Album", 1997, "One", "Two", "Three")
+	official.MBID = "rel-zzz"
+	official.Status = "Official"
+	promo := release("Artist", "Album", 1997, "One", "Two", "Three")
+	promo.MBID = "rel-aaa"
+	promo.Status = "Promotion"
+	src := &fakeSource{searchHits: []*Release{promo, official}}
+	p, err := NewEngine(src, Config{}).Identify(context.Background(), engineUnit())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Candidates) != 2 || p.Candidates[0].Distance != p.Candidates[1].Distance {
+		t.Fatalf("case needs an exact tie, got %+v", p.Candidates)
+	}
+	if p.Best().Release.MBID != "rel-zzz" || p.Decision != DecisionAutoApply {
+		t.Fatalf("got %s (%v), want rel-zzz applied", p.Best().Release.MBID, p.Decision)
+	}
+}
+
+// A Picard rip tagged against a bootleg that shares its tracklist with the
+// official edition ties it exactly: the release the files name stays on top.
+func TestIdentifyExactTieKeepsTheTaggedRelease(t *testing.T) {
+	for _, c := range []struct {
+		name, tagged, want string
+	}{
+		{"tagged with the bootleg", "rel-aaa", "rel-aaa"},
+		{"untagged", "", "rel-zzz"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			official := release("Artist", "Album", 1997, "One", "Two", "Three")
+			official.MBID, official.Status = "rel-zzz", "Official"
+			bootleg := release("Artist", "Album", 1997, "One", "Two", "Three")
+			bootleg.MBID, bootleg.Status = "rel-aaa", "Bootleg"
+			u := engineUnit()
+			for i := range u.Tracks {
+				u.Tracks[i].Tags["DATE"] = "1997"
+				if c.tagged != "" {
+					u.Tracks[i].Tags["MUSICBRAINZ_ALBUMID"] = c.tagged
+				}
+			}
+			src := &fakeSource{
+				releases:   map[string]*Release{bootleg.MBID: bootleg},
+				searchHits: []*Release{official, bootleg},
+			}
+			p, err := NewEngine(src, Config{}).Identify(context.Background(), u)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(p.Candidates) != 2 || p.Candidates[0].Distance != p.Candidates[1].Distance {
+				t.Fatalf("case needs an exact tie, got %+v", p.Candidates)
+			}
+			if p.Best().Release.MBID != c.want || p.Decision != DecisionAutoApply {
+				t.Fatalf("got %s (%v), want %s applied", p.Best().Release.MBID, p.Decision, c.want)
+			}
+		})
+	}
+}
+
+// One track of that rip, uploaded alone, keeps its tagged bootleg on top of
+// the near-tie, and accept-best takes the same edition.
+func TestIdentifySingleNearTieKeepsTheTaggedRelease(t *testing.T) {
+	for _, c := range []struct {
+		name, tagged, want string
+	}{
+		{"tagged with the bootleg", "a-boot", "a-boot"},
+		{"untagged", "", "z-album"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			boot := songOn("a-boot", "Band", "Song", "r1", 200)
+			boot.Status = "Bootleg"
+			album := songOn("z-album", "Band", "Song", "r1", 200)
+			album.Status = "Official"
+			src := &fakeSource{
+				releases:     map[string]*Release{boot.MBID: boot},
+				fingerprints: map[string][]FingerprintHit{"fp-1": {{RecordingMBID: "r1", ReleaseGroupMBIDs: []string{"g1"}, Score: 1}}},
+				groups:       map[string][]*Release{"g1": {boot, album}},
+			}
+			u := looseSong("Band", "Song", 200)
+			if c.tagged != "" {
+				u.Tracks[0].Tags["MUSICBRAINZ_ALBUMID"] = c.tagged
+			}
+			p, err := NewEngine(src, Config{}).Identify(context.Background(), u)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(p.Candidates) != 2 {
+				t.Fatalf("want both editions, got %+v", p.Candidates)
+			}
+			if got := p.Best().Release.MBID; got != c.want || p.Decision != DecisionAutoApply {
+				t.Fatalf("top %s (%v), want %s applied", got, p.Decision, c.want)
+			}
+			if got, _ := p.JudgeBest(Config{}); got == nil || got.Release.MBID != c.want {
+				t.Fatalf("accept-best took %+v, want %s", got, c.want)
+			}
+		})
+	}
+}
+
 func TestIdentifyDeterministicTieBreak(t *testing.T) {
 	a := release("Artist", "Album", 0, "One", "Two", "Three")
 	a.MBID = "rel-aaa"
@@ -1002,19 +1202,21 @@ func TestAcceptBestNeedsAnArtistOnBothSides(t *testing.T) {
 }
 
 // A plain download's DATE is the day it was published where it came from,
-// years after the release as a rule: accept-best judges it without the year,
-// and the matcher's own score keeps it.
-func TestAcceptBestJudgesAnUploadDatedTrackWithoutItsYear(t *testing.T) {
+// years after the release as a rule: it charges only a release dated after
+// it, in the matcher's own score and in what accept-best judges alike.
+func TestAnUploadDateChargesOnlyALaterRelease(t *testing.T) {
 	for _, c := range []struct {
 		name        string
 		title, date string
 		uploadDated bool
 		want        BestVerdict
+		year        float64 // the top's year component, -1 for none
 	}{
-		{"an upload date five years on", "Song", "2016-03-04", true, BestAcceptable},
-		{"an upload date under a split title", "The Band - Song (Official Video)", "2019", true, BestAcceptable},
-		{"a release date five years off", "Song", "2016", false, BestBelowFloor},
-		{"a release date that agrees", "Song", "2011", false, BestAcceptable},
+		{"an upload date five years on", "Song", "2016-03-04", true, BestAcceptable, -1},
+		{"an upload date under a split title", "The Band - Song (Official Video)", "2019", true, BestAcceptable, -1},
+		{"an upload date the year before the release", "Song", "2010", true, BestAcceptable, 0.2},
+		{"a release date five years off", "Song", "2016", false, BestBelowFloor, 0.5},
+		{"a release date that agrees", "Song", "2011", false, BestAcceptable, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			rel := songOn("album", "The Band", "Song", "r1", 200)
@@ -1031,12 +1233,12 @@ func TestAcceptBestJudgesAnUploadDatedTrackWithoutItsYear(t *testing.T) {
 			if v != c.want || (m != nil) != (c.want == BestAcceptable) {
 				t.Fatalf("verdict %v (match %v), want %v", v, m != nil, c.want)
 			}
-			raw := Score(u, rel, Weights{})
-			if p.Best().Distance != raw.Distance {
-				t.Fatalf("stored top at %.4f, want the raw score %.4f: the matcher's own ranking keeps the year", p.Best().Distance, raw.Distance)
+			got := -1.0
+			if yc, ok := yearComponent(*p.Best()); ok {
+				got = yc.Distance
 			}
-			if c.date != "2011" && (p.Best().Distance <= Config{}.withDefaults().SinglesAutoApplyThreshold || p.Decision == DecisionAutoApply) {
-				t.Fatalf("raw top at %.4f decision %v, want the year still counted by the matcher's own decision", p.Best().Distance, p.Decision)
+			if got != c.year {
+				t.Fatalf("top's year component %v, want %v", got, c.year)
 			}
 		})
 	}

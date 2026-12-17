@@ -1,0 +1,141 @@
+{
+ "id": "c7e5cfae-3313-40d5-88c8-cea90656eb45",
+ "title": "Random Access Memories",
+ "status": "Bootleg",
+ "disambiguation": "1/2\" 15 IPS",
+ "date": "2020-06-23",
+ "country": "XW",
+ "barcode": "",
+ "artist-credit": [
+  {
+   "name": "Daft Punk",
+   "joinphrase": "",
+   "artist": {
+    "id": "056e4f3e-d505-4dad-8ec1-d04f521cbb56",
+    "name": "Daft Punk"
+   }
+  }
+ ],
+ "release-group": {
+  "id": "aa997ea0-2936-40bd-884d-3af8a0e064dc",
+  "title": "Random Access Memories",
+  "primary-type": "Album",
+  "secondary-types": [],
+  "first-release-date": "2013-05-17"
+ },
+ "label-info": [
+  {
+   "catalog-number": "[none]",
+   "label": {
+    "id": "157afde4-4bf5-4039-8ad2-5a15acc85176",
+    "name": "[no label]"
+   }
+  }
+ ],
+ "media": [
+  {
+   "position": 1,
+   "format": "Digital Media",
+   "track-count": 15,
+   "tracks": [
+    {
+     "id": "43add25b-16c6-4a46-a892-cfe9a17131ed",
+     "position": 1,
+     "number": "1",
+     "title": "Give Life Back to Music",
+     "length": 274000,
+     "artist-credit": [
+      {
+       "name": "Daft Punk",
+       "joinphrase": " feat. ",
+       "artist": {
+        "id": "056e4f3e-d505-4dad-8ec1-d04f521cbb56",
+        "name": "Daft Punk"
+       }
+      },
+      {
+       "name": "Nile Rodgers",
+       "joinphrase": "",
+       "artist": {
+        "id": "c6d571dd-c0ae-4ac8-9500-780b1b9b25e5",
+        "name": "Nile Rodgers"
+       }
+      }
+     ],
+     "recording": {
+      "id": "0c871a4a-efdf-47f8-98c2-cc277f806d2f",
+      "title": "Give Life Back to Music",
+      "length": 274000
+     }
+    },
+    {
+     "id": "6a17805f-695b-4638-a375-fdc107c972a5",
+     "position": 2,
+     "number": "2",
+     "title": "The Game of Love",
+     "length": 321000,
+     "artist-credit": [
+      {
+       "name": "Daft Punk",
+       "joinphrase": "",
+       "artist": {
+        "id": "056e4f3e-d505-4dad-8ec1-d04f521cbb56",
+        "name": "Daft Punk"
+       }
+      }
+     ],
+     "recording": {
+      "id": "294a1b4d-ebc0-4b03-be25-6171d382cb58",
+      "title": "The Game of Love",
+      "length": 321000
+     }
+    },
+    {
+     "id": "45e34066-e054-4f78-b72c-2a28a4db3ac3",
+     "position": 8,
+     "number": "8",
+     "title": "Get Lucky",
+     "length": 367000,
+     "artist-credit": [
+      {
+       "name": "Daft Punk",
+       "joinphrase": " feat. ",
+       "artist": {
+        "id": "056e4f3e-d505-4dad-8ec1-d04f521cbb56",
+        "name": "Daft Punk"
+       }
+      },
+      {
+       "name": "Pharrell Williams",
+       "joinphrase": " & ",
+       "artist": {
+        "id": "149f91ef-1287-46da-9a8e-87fee02f1471",
+        "name": "Pharrell Williams"
+       }
+      },
+      {
+       "name": "Nile Rodgers",
+       "joinphrase": "",
+       "artist": {
+        "id": "c6d571dd-c0ae-4ac8-9500-780b1b9b25e5",
+        "name": "Nile Rodgers"
+       }
+      }
+     ],
+     "recording": {
+      "id": "833f00e1-781f-4edd-90e4-e52712618862",
+      "title": "Get Lucky",
+      "length": 369000
+     }
+    }
+   ]
+  }
+ ],
+ "cover-art-archive": {
+  "darkened": false,
+  "artwork": true,
+  "back": false,
+  "front": true,
+  "count": 1
+ }
+}

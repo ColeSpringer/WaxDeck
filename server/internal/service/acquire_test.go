@@ -24,6 +24,8 @@ import (
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/source"
 	catalogerr "github.com/colespringer/waxbin/waxerr"
+	"github.com/colespringer/waxlabel"
+	"github.com/colespringer/waxlabel/tag"
 	waxtap "github.com/colespringer/waxtap/v3"
 
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
@@ -747,6 +749,11 @@ type stagingSource struct {
 	atThree func(ctx context.Context) error
 	// cut has the listing say it stopped at the source's own cap.
 	cut bool
+	// audio, when it holds a video id, is what that video's fetch
+	// delivers in place of the few bytes.
+	audio map[string][]byte
+	// list is the videos the playlist lists, one, two and three when nil.
+	list []string
 }
 
 func (s *stagingSource) answerThree(answer func(ctx context.Context) error) {
@@ -760,7 +767,11 @@ func (s *stagingSource) EnumerateOnce(_ context.Context, _ source.Request, opts 
 		opts.OnCut()
 	}
 	feed := &model.Feed{Title: "Three"}
-	for _, id := range []string{"one", "two", "three"} {
+	list := s.list
+	if list == nil {
+		list = []string{"one", "two", "three"}
+	}
+	for _, id := range list {
 		feed.Episodes = append(feed.Episodes, model.FeedEpisode{GUID: id, Title: id, EnclosureURL: "https://tube.example/watch?v=" + id})
 	}
 	feed.Link = "https://tube.example/playlist?list=PLthree"
@@ -783,6 +794,10 @@ func (s *stagingSource) Fetch(ctx context.Context, req source.FetchRequest, w io
 		if err := atThree(ctx); err != nil {
 			return nil, err
 		}
+	}
+	if data, ok := s.audio[req.URL[strings.LastIndexByte(req.URL, '=')+1:]]; ok {
+		n, err := w.Write(data)
+		return &source.FetchResult{Bytes: int64(n), ContentType: "audio/mpeg"}, err
 	}
 	n, err := io.WriteString(w, "a few bytes of "+req.URL)
 	return &source.FetchResult{Bytes: int64(n), ContentType: "audio/mpeg"}, err
@@ -842,6 +857,342 @@ func TestAHungFetchKeepsWhatStagedAndTheRetrySkipsIt(t *testing.T) {
 	}
 }
 
+// taggedAudio is each video of tags as an MP3 carrying them, as an Art
+// Track's description or a watch page's Music card tags a download.
+func taggedAudio(t *testing.T, tags map[string]map[string]string) map[string][]byte {
+	t.Helper()
+	dir := t.TempDir()
+	out := map[string][]byte{}
+	for _, id := range slices.Sorted(maps.Keys(tags)) {
+		data, err := os.ReadFile(bookMP3(t, dir, id, id, time.Duration(2+len(out))*time.Second, 64000, tags[id]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[id] = data
+	}
+	return out
+}
+
+// albumAudio is the named videos as tracks of one album.
+func albumAudio(t *testing.T, album string, ids ...string) map[string][]byte {
+	t.Helper()
+	tags := map[string]map[string]string{}
+	for _, id := range ids {
+		tags[id] = map[string]string{"ALBUM": album, "ALBUMARTIST": "Ann Author"}
+	}
+	return taggedAudio(t, tags)
+}
+
+// pairAudio is the first two videos as tracks of the album "Pair" and the
+// third on an album of its own name, so the pair's one entry waits until
+// the third stages and the third's for the batch's end.
+func pairAudio(t *testing.T) map[string][]byte {
+	t.Helper()
+	tags := albumAudio(t, "Pair", "one", "two")
+	maps.Copy(tags, taggedAudio(t, map[string]map[string]string{"three": {"ALBUM": "three", "ALBUMARTIST": "Artist 3"}}))
+	return tags
+}
+
+// holdThird works the one queued task until src begins fetching the
+// third video, which it holds there. The call it returns lets that fetch
+// deliver and waits for the run to end.
+func holdThird(t *testing.T, ctx context.Context, svc *Library, src *eventfulSource) func() {
+	t.Helper()
+	return holdAt(t, ctx, svc, src, "three")
+}
+
+// holdAt is holdThird for the video src holds, id.
+func holdAt(t *testing.T, ctx context.Context, svc *Library, src *eventfulSource, id string) func() {
+	t.Helper()
+	var once sync.Once
+	release := func() { once.Do(func() { close(src.release) }) }
+	t.Cleanup(release)
+	done := make(chan bool, 1)
+	go func() { done <- drainShortAt(ctx, svc, time.Now().UnixNano()) }()
+	awaitFetch(t, src, id)
+	return func() {
+		t.Helper()
+		release()
+		if !<-done {
+			t.Fatal("the worker found no task to run")
+		}
+	}
+}
+
+// holdingThird sets src to hold the third video's fetch, delivering
+// audio where it names a video.
+func holdingThird(src *eventfulSource, audio map[string][]byte) {
+	src.hold, src.release, src.fetching = "three", make(chan struct{}), make(chan string, 3)
+	src.audio = audio
+}
+
+// entriesByFile is each staged download's review entry by file name, ""
+// for one that has none.
+func entriesByFile(t *testing.T, ctx context.Context, svc *Library) map[string]string {
+	t.Helper()
+	rows, err := svc.db.Reader().QueryContext(ctx, `SELECT file_name, review_entry_id FROM uploads`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var name, entry string
+		if err := rows.Scan(&name, &entry); err != nil {
+			t.Fatal(err)
+		}
+		out[name] = entry
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// startHeldPlaylist queues the three-video playlist as mediaType from a
+// source holding its third fetch, and works it until that fetch begins.
+func startHeldPlaylist(t *testing.T, mediaType string, audio map[string][]byte) (context.Context, *Library, string, func()) {
+	t.Helper()
+	return startHeldList(t, mediaType, nil, audio)
+}
+
+// startHeldList is startHeldPlaylist over the videos list names, holding
+// the last one's fetch.
+func startHeldList(t *testing.T, mediaType string, list []string, audio map[string][]byte) (context.Context, *Library, string, func()) {
+	t.Helper()
+	src := &eventfulSource{}
+	holdingThird(src, audio)
+	if len(list) > 0 {
+		src.list, src.hold = list, list[len(list)-1]
+	}
+	ctx, svc, uc := acquireFixture(t, src)
+	task, err := svc.Ingest.StartAcquisition(ctx, uc, "https://tube.example/playlist?list=PLthree", false, mediaType, "", "", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ctx, svc, task.ID, holdAt(t, ctx, svc, src, src.hold)
+}
+
+// A playlist of ordinary videos puts each in the review queue as it
+// downloads, not once the last one has: what staged has its entry, and
+// the task lists it, while a later video still downloads.
+func TestPlaylistVideosReachReviewAsEachStages(t *testing.T) {
+	t.Parallel()
+	ctx, svc, taskID, finish := startHeldPlaylist(t, "music", nil)
+	got := entriesByFile(t, ctx, svc)
+	if got["one.mp3"] == "" || got["two.mp3"] == "" || got["one.mp3"] == got["two.mp3"] {
+		t.Fatalf("entries while the third downloads = %v, want one each for the first two", got)
+	}
+	if listed := taskParamsOf(new(storedTask(t, ctx, svc, taskID))).Entries; !slices.Equal(listed, []string{got["one.mp3"], got["two.mp3"]}) {
+		t.Errorf("the task lists %v while the third downloads, want the first two's entries", listed)
+	}
+	finish()
+	row := storedTask(t, ctx, svc, taskID)
+	got = entriesByFile(t, ctx, svc)
+	want := []string{got["one.mp3"], got["two.mp3"], got["three.mp3"]}
+	if listed := taskParamsOf(&row).Entries; row.State != taskStateDone || !slices.Equal(listed, want) || slices.Contains(want, "") {
+		t.Errorf("task = %s listing %v (error %q), want it done listing %v, one entry per video, each once", row.State, listed, row.Error, want)
+	}
+}
+
+// An album playlist (Art Tracks sharing an album) still waits for its
+// last track and opens as one album entry.
+func TestAnAlbumPlaylistOpensOneEntryAfterItsLast(t *testing.T) {
+	t.Parallel()
+	ctx, svc, taskID, finish := startHeldPlaylist(t, "music", albumAudio(t, "Same Album", "one", "two", "three"))
+	if got := entriesByFile(t, ctx, svc); got["one.mp3"] != "" || got["two.mp3"] != "" {
+		t.Fatalf("entries while the third downloads = %v, want none before the album's last track", got)
+	}
+	finish()
+	row := storedTask(t, ctx, svc, taskID)
+	got := entriesByFile(t, ctx, svc)
+	listed := taskParamsOf(&row).Entries
+	if len(listed) != 1 || got["one.mp3"] != listed[0] || got["two.mp3"] != listed[0] || got["three.mp3"] != listed[0] {
+		t.Errorf("task lists %v, downloads sit in %v, want one album entry holding all three", listed, got)
+	}
+}
+
+// A playlist downloaded as an audiobook still waits for its last part and
+// opens as one book.
+func TestAListedBookOpensOneEntryAfterItsLast(t *testing.T) {
+	t.Parallel()
+	ctx, svc, taskID, finish := startHeldPlaylist(t, "audiobook", nil)
+	for name, entry := range entriesByFile(t, ctx, svc) {
+		if entry != "" {
+			t.Fatalf("%s has entry %s while the third part downloads, want none before the book's last part", name, entry)
+		}
+	}
+	finish()
+	row := storedTask(t, ctx, svc, taskID)
+	listed := taskParamsOf(&row).Entries
+	got := entriesByFile(t, ctx, svc)
+	if len(listed) != 1 || len(got) != 3 {
+		t.Fatalf("task lists %v, downloads %v, want one book of three parts", listed, got)
+	}
+	for name, entry := range got {
+		if entry != listed[0] {
+			t.Errorf("%s sits in %q, want the book's entry %s", name, entry, listed[0])
+		}
+	}
+}
+
+// A video that arrives with an album (a music video whose download read
+// the watch page's Music card) opens once the next video stages, which
+// could have been another track of its album, while the plain videos
+// around it go to review as they stage.
+func TestAVideoWithAnAlbumOpensOnceTheNextStages(t *testing.T) {
+	t.Parallel()
+	ctx, svc, taskID, finish := startHeldPlaylist(t, "music", albumAudio(t, "Card Album", "two"))
+	if got := entriesByFile(t, ctx, svc); got["one.mp3"] == "" || got["two.mp3"] != "" {
+		t.Fatalf("entries while the third downloads = %v, want the plain video's and none yet for the one with an album", got)
+	}
+	finish()
+	row := storedTask(t, ctx, svc, taskID)
+	got := entriesByFile(t, ctx, svc)
+	want := []string{got["one.mp3"], got["two.mp3"], got["three.mp3"]}
+	if listed := taskParamsOf(&row).Entries; !slices.Equal(listed, want) || slices.Contains(want, "") || got["one.mp3"] == got["two.mp3"] || got["two.mp3"] == got["three.mp3"] {
+		t.Errorf("task lists %v, downloads sit in %v, want each video its own entry, in list order", listed, got)
+	}
+}
+
+// songsAudio is each named video as a song of its own album by an artist
+// of its own, as a YouTube Music playlist's Art Tracks carry them.
+func songsAudio(t *testing.T, ids ...string) map[string][]byte {
+	t.Helper()
+	tags := map[string]map[string]string{}
+	for i, id := range ids {
+		tags[id] = map[string]string{"ALBUM": "Album of " + id, "ARTIST": fmt.Sprintf("Artist %d", i+1)}
+	}
+	return taggedAudio(t, tags)
+}
+
+// A playlist of songs from different albums (a YouTube Music playlist,
+// whose Art Tracks each carry their album) puts each song in the review
+// queue once the next one stages and shows it is not the same album's.
+func TestAPlaylistOfSongsOpensEachOnceTheNextStages(t *testing.T) {
+	t.Parallel()
+	ctx, svc, taskID, finish := startHeldPlaylist(t, "music", songsAudio(t, "one", "two", "three"))
+	got := entriesByFile(t, ctx, svc)
+	if got["one.mp3"] == "" || got["two.mp3"] != "" {
+		t.Fatalf("entries while the third downloads = %v, want the first song's, the second's waiting on the third", got)
+	}
+	if listed := taskParamsOf(new(storedTask(t, ctx, svc, taskID))).Entries; !slices.Equal(listed, []string{got["one.mp3"]}) {
+		t.Errorf("the task lists %v while the third downloads, want the first song's entry", listed)
+	}
+	finish()
+	row := storedTask(t, ctx, svc, taskID)
+	got = entriesByFile(t, ctx, svc)
+	want := []string{got["one.mp3"], got["two.mp3"], got["three.mp3"]}
+	if listed := taskParamsOf(&row).Entries; row.State != taskStateDone || !slices.Equal(listed, want) || slices.Contains(want, "") || len(slices.Compact(slices.Sorted(slices.Values(want)))) != 3 {
+		t.Errorf("task = %s listing %v (error %q), downloads in %v, want one entry per song, in list order", row.State, listed, row.Error, got)
+	}
+}
+
+// Two albums listed back to back open as two album entries, the first
+// while the second still downloads.
+func TestTwoAlbumsBackToBackOpenAsTwoEntries(t *testing.T) {
+	t.Parallel()
+	audio := albumAudio(t, "First Album", "one", "two")
+	maps.Copy(audio, albumAudio(t, "Second Album", "three", "four"))
+	ctx, svc, taskID, finish := startHeldList(t, "music", []string{"one", "two", "three", "four"}, audio)
+	got := entriesByFile(t, ctx, svc)
+	if got["one.mp3"] == "" || got["two.mp3"] != got["one.mp3"] || got["three.mp3"] != "" {
+		t.Fatalf("entries while the last track downloads = %v, want the first album's one entry and none yet for the second", got)
+	}
+	finish()
+	row := storedTask(t, ctx, svc, taskID)
+	got = entriesByFile(t, ctx, svc)
+	listed := taskParamsOf(&row).Entries
+	if row.State != taskStateDone || !slices.Equal(listed, []string{got["one.mp3"], got["three.mp3"]}) ||
+		got["two.mp3"] != got["one.mp3"] || got["four.mp3"] != got["three.mp3"] || got["one.mp3"] == got["three.mp3"] {
+		t.Errorf("task = %s listing %v (error %q), downloads in %v, want the two albums' entries in list order", row.State, listed, row.Error, got)
+	}
+}
+
+// creditedAudio is each named video as a track of album crediting the
+// artist artists names for it, as an album playlist's Art Tracks carry
+// them (no album artist).
+func creditedAudio(t *testing.T, album string, artists map[string]string) map[string][]byte {
+	t.Helper()
+	tags := map[string]map[string]string{}
+	for id, artist := range artists {
+		tags[id] = map[string]string{"ALBUM": album, "ARTIST": artist}
+	}
+	return taggedAudio(t, tags)
+}
+
+// An album playlist with a duet among its tracks is one run: the album's
+// tracks wait past the duet, and the run opens at its end as two
+// entries, the album artist's tracks and the duet.
+func TestAnAlbumPlaylistRunsOnPastADuet(t *testing.T) {
+	t.Parallel()
+	audio := creditedAudio(t, "Album", map[string]string{"one": "A", "two": "A", "three": "Guest, A", "four": "A"})
+	ctx, svc, taskID, finish := startHeldList(t, "music", []string{"one", "two", "three", "four"}, audio)
+	for name, entry := range entriesByFile(t, ctx, svc) {
+		if entry != "" {
+			t.Errorf("%s has entry %s while the album's last track downloads, want none before the album's run ends", name, entry)
+		}
+	}
+	finish()
+	row := storedTask(t, ctx, svc, taskID)
+	got := entriesByFile(t, ctx, svc)
+	listed := taskParamsOf(&row).Entries
+	if row.State != taskStateDone || len(listed) != 2 || got["one.mp3"] == "" || got["two.mp3"] != got["one.mp3"] ||
+		got["four.mp3"] != got["one.mp3"] || got["three.mp3"] == "" || got["three.mp3"] == got["one.mp3"] {
+		t.Errorf("task = %s listing %v (error %q), downloads in %v, want two entries: one, two and four, and the duet", row.State, listed, row.Error, got)
+	}
+}
+
+// A soundtrack's tracks, each crediting its own artist, are one run that
+// opens at its end as match.Cluster splits it: one entry per artist,
+// however the playlist interleaves them.
+func TestASoundtrackRunOpensPerArtistAtItsEnd(t *testing.T) {
+	t.Parallel()
+	audio := creditedAudio(t, "Soundtrack", map[string]string{"one": "X", "two": "Y", "three": "X", "four": "Z"})
+	ctx, svc, taskID, finish := startHeldList(t, "music", []string{"one", "two", "three", "four"}, audio)
+	for name, entry := range entriesByFile(t, ctx, svc) {
+		if entry != "" {
+			t.Errorf("%s has entry %s while the soundtrack's last track downloads, want none before its run ends", name, entry)
+		}
+	}
+	finish()
+	row := storedTask(t, ctx, svc, taskID)
+	got := entriesByFile(t, ctx, svc)
+	listed := taskParamsOf(&row).Entries
+	distinct := len(slices.Compact(slices.Sorted(maps.Values(got))))
+	if row.State != taskStateDone || len(listed) != 3 || distinct != 3 || got["one.mp3"] == "" || got["three.mp3"] != got["one.mp3"] || slices.Contains(slices.Collect(maps.Values(got)), "") {
+		t.Errorf("task = %s listing %v (error %q), downloads in %v, want three entries: X's two tracks, Y's and Z's", row.State, listed, row.Error, got)
+	}
+}
+
+// A playlist sync's downloads reach review as each stages too.
+func TestASyncsDownloadsReachReviewAsEachStages(t *testing.T) {
+	t.Parallel()
+	src := &stallingLister{}
+	holdingThird(&src.eventfulSource, nil)
+	ctx, svc, uc := acquireFixture(t, src)
+	pid := boundPlaylist(t, ctx, svc, uc)
+	task, err := svc.Playlists.SyncPlaylistSourceNow(ctx, uc, pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	finish := holdThird(t, ctx, svc, &src.eventfulSource)
+	got := entriesByFile(t, ctx, svc)
+	if got["one.mp3"] == "" || got["two.mp3"] == "" {
+		t.Fatalf("entries while the third downloads = %v, want the first two's", got)
+	}
+	if listed := taskParamsOf(new(storedTask(t, ctx, svc, task.ID))).Entries; !slices.Equal(listed, []string{got["one.mp3"], got["two.mp3"]}) {
+		t.Errorf("the sync lists %v while the third downloads, want the first two's entries", listed)
+	}
+	finish()
+	if sum := syncSummary(t, ctx, svc, task.ID); sum["queued"] != 3 {
+		t.Errorf("the sync reads %v, want three queued", sum)
+	}
+	if got := entriesByFile(t, ctx, svc); got["three.mp3"] == "" {
+		t.Errorf("entries after the sync = %v, want the third's too", got)
+	}
+}
+
 // A download whose source drops the connection waits to try again, and
 // once its waits run out fails as a source that could not be reached.
 func TestADroppedConnectionWaitsThenFailsUnreachable(t *testing.T) {
@@ -885,10 +1236,10 @@ func uploadsWithoutEntry(t *testing.T, ctx context.Context, svc *Library) int {
 	return n
 }
 
-// A run that dies after some items staged and before their entries open
-// (the process killed, a panic the worker recovers) loses nothing: the
-// next run opens their entries without fetching them again, and fetches
-// again what is gone since.
+// A run that dies after some items of an album staged and before their
+// entries open (the process killed, a panic the worker recovers) loses
+// nothing: the next run opens their entries without fetching them again,
+// and fetches again what is gone since.
 func TestARunThatDiesAfterStagingOpensTheirEntriesNextTime(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -901,7 +1252,7 @@ func TestARunThatDiesAfterStagingOpensTheirEntriesNextTime(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			src := &stagingSource{}
+			src := &stagingSource{audio: albumAudio(t, "Same Album", "one", "two", "three")}
 			src.answerThree(func(context.Context) error { panic("the run died") })
 			ctx, svc, uc := acquireFixture(t, src)
 			task, err := svc.Ingest.StartAcquisition(ctx, uc, "https://tube.example/playlist?list=PLthree", false, "music", "", "", nil, nil)
@@ -1114,4 +1465,66 @@ func TestASourcesRetryAfterIsCapped(t *testing.T) {
 	if lo, hi := before.Add(30*time.Minute).UnixNano(), after.Add(30*time.Minute).UnixNano(); row.WaitReason != "rate-limited" || row.LeaseUntilNS < lo || row.LeaseUntilNS > hi {
 		t.Errorf("waiting on %q until %v after the run, want rate-limited for thirty minutes", row.WaitReason, time.Unix(0, row.LeaseUntilNS).Sub(after))
 	}
+}
+
+// artistsAudio is the video id as an MP3 crediting each of artists in a
+// repeated ARTIST, as a download of an Art Track with several artists
+// carries them.
+func artistsAudio(t *testing.T, id string, artists ...string) map[string][]byte {
+	t.Helper()
+	ctx := context.Background()
+	path := bookMP3(t, t.TempDir(), id, id, 2*time.Second, 64000, nil)
+	doc, err := waxlabel.ParseFile(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ed := doc.Edit()
+	ed.Set(tag.Artist, artists...)
+	plan, err := ed.Prepare()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := plan.Execute(ctx, waxlabel.SaveBack()); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return map[string][]byte{id: data}
+}
+
+// A staged track credited to several artists (a YouTube Music song by two,
+// an upload tagged with each) reads in review as the catalog will show it
+// once it lands: every artist, joined.
+func TestAStagedTrackReadsEveryArtistItCredits(t *testing.T) {
+	t.Parallel()
+	t.Run("a download", func(t *testing.T) {
+		t.Parallel()
+		src := &stagingSource{audio: artistsAudio(t, "one", "Artist A", "Artist B")}
+		ctx, svc, uc := acquireFixture(t, src)
+		if _, err := svc.Ingest.StartAcquisition(ctx, uc, "https://tube.example/playlist?list=PLthree", false, "music", "", "", nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		drainOnce(t, ctx, svc)
+		d, err := svc.Ingest.GetReviewEntry(ctx, uc, entriesByFile(t, ctx, svc)["one.mp3"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(d.Tracks) != 1 || d.Tracks[0].Artist != "Artist A, Artist B" {
+			t.Errorf("tracks = %+v, want one by %q", d.Tracks, "Artist A, Artist B")
+		}
+	})
+	t.Run("an upload", func(t *testing.T) {
+		t.Parallel()
+		ctx, svc, uc := managedUploadFixture(t)
+		id := stagedSingle(t, ctx, svc, uc, "Song", []string{"Artist C", "Artist D"}, nil, nil)
+		d, err := svc.Ingest.GetReviewEntry(ctx, uc, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(d.Tracks) != 1 || d.Tracks[0].Artist != "Artist C, Artist D" {
+			t.Errorf("tracks = %+v, want one by %q", d.Tracks, "Artist C, Artist D")
+		}
+	})
 }

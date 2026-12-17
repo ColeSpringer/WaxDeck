@@ -103,8 +103,15 @@ func Score(unit Unit, release *Release, w Weights) Match {
 	if ua := unitAlbum(unit); ua != "" && release.Title != "" {
 		component("album", albumDist(ua, release.Title), w.Album)
 	}
-	if unitYear := unitYear(unit); unitYear > 0 && release.Year > 0 {
-		component("year", yearDist(unitYear, release.Year), w.Year)
+	// An upload date only says the recording existed by then: a release
+	// dated later (a reissue, a compilation) is charged as that far off, one
+	// dated then or earlier is not compared at all.
+	if release.Year > 0 {
+		if y := unitYear(unit, false); y > 0 {
+			component("year", yearDist(y, release.Year), w.Year)
+		} else if y := unitYear(unit, true); y > 0 && release.Year > y {
+			component("year", yearDist(y, release.Year), w.Year)
+		}
 	}
 
 	// Track evidence: the assigned pairs, then unmatched penalties.
@@ -266,13 +273,14 @@ func unitAlbumArtist(u Unit) string {
 	return majorityTag(u, "ARTIST")
 }
 
-// unitYear is the unit's majority release year parsed from DATE.
-func unitYear(u Unit) int {
+// unitYear is the majority year parsed from DATE across the unit's tracks
+// whose UploadDated is uploaded.
+func unitYear(u Unit, uploaded bool) int {
 	counts := make(map[int]int)
 	best, bestCount := 0, 0
 	for _, t := range u.Tracks {
 		y := parseYear(t.Tags["DATE"])
-		if y == 0 {
+		if y == 0 || t.UploadDated != uploaded {
 			continue
 		}
 		counts[y]++

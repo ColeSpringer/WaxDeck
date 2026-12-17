@@ -50,7 +50,8 @@ var ErrPostCommit = errors.New("source tags written; a step after the write fail
 // Stamp writes the provenance tags and, from src, ARTIST without YouTube's
 // " - Topic" suffix; for music also the title without upload notes and,
 // for an Art Track, its title, artists, album and release date (no date
-// when it states none). The
+// when it states none). A music video carrying a Music card's album loses
+// the embed's date, its upload's. The
 // "Artist - Track" split is never written. A tag already holding what it
 // would get is left alone.
 func Stamp(ctx context.Context, path string, src Source) error {
@@ -72,6 +73,11 @@ func Stamp(ctx context.Context, path string, src Source) error {
 	}
 	set(tag.AcquisitionDate, time.Now().UTC().Format(time.RFC3339))
 	c := clean(src)
+	if album, _ := doc.Get(tag.Album); src.Music && src.ArtTrack == nil && len(album) > 0 {
+		// An album without an Art Track is the watch page's Music card,
+		// which states no date, so the embed dated the file by its upload.
+		c.dropDate = true
+	}
 	if len(c.artists) > 0 {
 		// Several artists are a repeated ARTIST, which the catalog reads as
 		// a stated credit list rather than a joined name it must guess at.

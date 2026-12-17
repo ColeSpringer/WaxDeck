@@ -282,6 +282,23 @@ func albumOf(t Track, shared map[string]bool) string {
 	return album
 }
 
+// OneAlbum reports whether every track names one album, read as Cluster
+// reads albums (normalized, a store single's "<title> - Single" a release
+// only when another track carries it under a title of its own), whoever
+// each track credits.
+func OneAlbum(tracks []Track) bool {
+	shared := sharedAlbums(tracks)
+	album := ""
+	for i, t := range tracks {
+		a := albumOf(t, shared)
+		if a == "" || (i > 0 && a != album) {
+			return false
+		}
+		album = a
+	}
+	return album != ""
+}
+
 // ownSingle reports whether the normalized album is "<t's title> - Single".
 func ownSingle(t Track, album string) bool {
 	title := normalize(t.Tags["TITLE"])

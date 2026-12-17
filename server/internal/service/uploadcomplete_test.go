@@ -332,6 +332,38 @@ func TestTheJanitorLeavesAnEntryADecisionHolds(t *testing.T) {
 	stagedStill(t, ctx, svc, up.ID)
 }
 
+// A skipped upload whose staged file expires reads discarded once the
+// janitor reclaims it, as an undecided one does: nothing is left to
+// reopen.
+func TestTheJanitorDiscardsASkippedEntryItReclaims(t *testing.T) {
+	ctx, svc, uc := managedUploadFixture(t)
+	up, id := pendingUploadEntry(t, ctx, svc, uc)
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "skip", "", "", false); err != nil {
+		t.Fatal(err)
+	}
+	row, err := svc.db.UploadByID(ctx, up.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.ExpiresAtNS = 1
+	if err := svc.db.UpdateUpload(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	if !svc.Ingest.drainExpiredUpload(ctx, row) {
+		t.Fatal("the janitor did not reclaim the expired session")
+	}
+	e, err := svc.db.ReviewEntryByID(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Status != reviewDiscarded || e.DecidedBy != "" {
+		t.Fatalf("entry = %s decided by %q, want discarded by nobody", e.Status, e.DecidedBy)
+	}
+	if _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); KindOf(err) != KindConflict {
+		t.Errorf("reopening a discarded entry = %v, want a conflict", err)
+	}
+}
+
 // Only bytes that do not read as audio end a session; a request that
 // went away or a disk that did not answer says nothing about them.
 func TestOnlyUnreadableBytesEndASession(t *testing.T) {

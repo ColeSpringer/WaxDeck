@@ -182,3 +182,32 @@ note.
   WaxDeck's own item-scoped fetch skips the catalog pass for such an
   item, but a lock on the release group would also stop the cover of
   any official album that shares it.
+- **Re-crediting an artist's last track hands its MusicBrainz id to the
+  artist the track goes to.** When an edit moves every track of an
+  artist onto a name another artist already holds, the rename pre-pass
+  merges the two, and the merge copies the moved artist's id onto the
+  survivor where it holds none (`unionMBID` in `store/sqlite/merge.go`).
+  When no artist holds the name, the entity is renamed in place and keeps
+  its id under the new name. A re-credit says who a track is by, not that
+  two artists are one. Real use: undoing a review decision that filed a
+  download under a new artist after the nightly pass gave that artist its
+  id puts the id on the channel's artist the download goes back to, and a
+  person re-crediting a track in the metadata editor to an artist the
+  library holds does the same. Wanted: an edit-driven merge or rename
+  that carries no MusicBrainz id onto an artist that did not hold it.
+  Shipped workaround: a review revert takes the id off each artist it is
+  about to leave with no tracks before it re-credits them; none for an
+  edit in the metadata editor.
+- **Clearing an artist's MusicBrainz id keeps its identity marker.**
+  Clearing an album's or a release group's `mbid` drops its identity
+  marker, "or leaving it would mean the undo silently prevented the
+  entity from ever being re-decided" (`store/sqlite/entityedit.go`), but
+  an artist's clear drops only its art-backfill marker
+  (`artistMBIDLandedTx`), so a matched marker stays and every non-forced
+  pass passes the artist over (`notEnriched`). Real use: a person
+  clearing a wrong artist id in the metadata editor, and a review revert
+  taking off an id an approval gave after the nightly pass looked the
+  artist up by it: the artist never gets an id again unattended. Wanted:
+  an artist's id clear drops its identity marker as an album's and a
+  group's do. Shipped workaround: an administrator's forced identity run
+  (`runEnrichment` with `forcePhases: [identity]`).

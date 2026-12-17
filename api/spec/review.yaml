@@ -101,9 +101,25 @@ paths:
         release and its release group on the album, over what an
         earlier approval recorded, and writes both ids into the files
         with the rest; a release another album already
-        holds is not recorded and is named in `warnings`. It fetches a
-        cover: the release's front cover, else its release group's,
-        else a cover provider's answer for the release. That cover
+        holds is not recorded and is named in `warnings`. It records
+        each credited artist's MusicBrainz id (a track's own credit where
+        it differs from the release's) on the artist the tracks credit
+        under that name (compared ignoring case, accents and
+        punctuation), the album artist included, where that artist holds
+        no id and no lock on it: locked, in the catalog alone. A track
+        whose credit names several artists the catalog would otherwise
+        keep as one (`A & B`, `A x B`) is credited to each of them, its
+        files carrying one `ARTIST` value for each, so each takes its
+        own id. A credit the catalog splits itself (`A feat. B`) is
+        written as MusicBrainz shows it. The album artist stays the
+        release's credit as one value, and one naming artists the catalog
+        keeps as one (`A & B`) takes no id. An id another artist already
+        holds is not recorded and is named in `warnings`. A track marked
+        unofficial (`RELEASESTATUS` of `unofficial` or `bootleg`) loses
+        the mark, in the catalog and
+        the files, unless the release's `status` is `Bootleg` or absent.
+        It fetches a cover: the release's front cover, else its release
+        group's, else a cover provider's answer for the release. That cover
         replaces a cover that came with a download (`ArtSource.source`
         `acquisition`) and fills a missing one; the release's own front
         also replaces a provider's cover found by name or by release
@@ -125,11 +141,12 @@ paths:
         files too, which excludes the items from future match retries
         and from health penalties (content with no canonical release is
         a terminal state, not an error). With `useSuggested`, once the
-        files are in the library, both first write the artist and title
-        the entry offers as `suggested` onto its tracks, in the catalog
-        and the files, as the deciding person's own edit, the way a
-        metadata edit is; an artist a track already credits stays as it
-        is. After either, an acquired music track that has
+        files are in the library, both first file its tracks under the
+        suggested name (see `useSuggested`, and `suggestedName` for what
+        the tracks then read), in the catalog and the files, as the
+        deciding person's own edit, the way a metadata edit is. An
+        artist a track already credits stays as it is. After either, an
+        acquired music track that has
         a title and no album once it lands is given the album
         `<Title> - Single` (its title, then ` - Single`), with that
         track's artist as the album artist, unlocked and attributed to
@@ -151,7 +168,9 @@ paths:
         because its submission asked to (`acceptBestMatch`), writes
         the files and the cover the same way.
         `skip` dismisses the entry
-        without touching anything (staged files stay staged).
+        without touching anything: staged files stay staged until their
+        upload expires, which marks the entry `discarded`, and until
+        then a revert reopens it.
         `discard` deletes staged files and exists only for entries
         that carry them. Deciding an already-decided entry answers
         `conflict`, as does any decision, revert or new search of an
@@ -321,7 +340,7 @@ paths:
       - $ref: "#/components/parameters/ReviewEntryId"
     post:
       operationId: revertReviewEntry
-      summary: Revert an applied match
+      summary: Revert a decision or reopen a skipped entry
       description: >
         Restores the metadata snapshot taken before an `applied` or
         `auto-applied` entry was applied, in the catalog and the files'
@@ -331,22 +350,54 @@ paths:
         had where the apply replaced it and removes one the apply added
         to an item that had none, puts back the album's and release
         group's ids where the album or group holds no other items, in
-        the catalog and the files' tags, and marks the entry
-        `reverted`. A music acquisition's track left
-        with a title and no album is then given the `<Title> - Single`
+        the catalog and the files' tags, takes the artist ids it
+        recorded off again where nothing else in the library credits the
+        artist now, puts back an unofficial mark it took off, locked only
+        if it was, and marks the entry `reverted`. An `unofficial` decision, and an
+        `as-is` one that filed the tracks under the suggested name
+        (`useSuggested`),
+        revert the same way to what the tracks read before it: the
+        artist, title, album and album artist it wrote, unlocked, and
+        the unofficial mark (`RELEASESTATUS`) as it was, locked only if
+        it was, and the entry reads `reverted`. A music acquisition's track
+        left with a title and no album is then given the `<Title> - Single`
         album a download kept as it is gets: a reverted download is
-        unmatched again.
+        unmatched again. A track that credited several artists before
+        the decision credits each of them again, and it and its files
+        read as they did: one `ARTIST` value naming them all where the
+        file had one (`A feat. B`), one for each where it had several.
+        An artist the decision filed the tracks under that nothing in the
+        library credits once they go back loses its MusicBrainz id first,
+        whoever gave it (the approval, a later enrichment), so the artist
+        a track goes back to never takes it on. Where the decision
+        renamed the artist the tracks credited, as it does when it
+        re-files every track that artist has, the revert names it back,
+        keeping an id it held before the decision.
+
+
+        A `skipped` entry goes back to `pending` instead, with its
+        candidates, search and evidence, `decidedAt` and `decidedBy`
+        cleared, and counts in the queue again. One skipped while it was
+        `identifying` is identified again with the search it was
+        running: it reads `identifying` until that search ends, and
+        counts in the queue from then. An upload's or acquisition's
+        entry whose staged files are gone answers `conflict`.
+
+
         Reverts of entries the matcher applied at its own threshold feed
         the calibration statistics. An administrator may revert any
         entry. Another caller may revert an entry from their own
         uploads, acquisitions and rematches that they decided or that
         nobody decided (an `auto-applied` entry, which carries no
         `decidedBy`). One somebody else decided answers `forbidden`.
-        Reverting anything but an applied entry answers `conflict`.
+        Any other entry answers `conflict`: a `pending`, `discarded` or
+        `reverted` one, and a decided one whose decision changed nothing
+        a revert puts back, such as `as-is` without `useSuggested`. The
+        entry's `revertible` says beforehand whether the caller may.
       tags: [review]
       responses:
         "200":
-          description: The reverted entry.
+          description: The entry, reverted or pending again.
           content:
             application/json:
               schema:
@@ -590,7 +641,20 @@ components:
           description: >
             The deciding user's pid. Absent on `auto-applied` entries,
             and on a `discarded` entry the server closed because its
-            upload expired before anyone decided it.
+            upload expired while it was `pending` or `skipped`.
+        revertible:
+          type: boolean
+          default: false
+          description: >
+            The caller may revert or reopen the entry now
+            (`revertReviewEntry`): an `applied`, `auto-applied` or
+            `unofficial` entry, or an `as-is` one that filed its tracks
+            under the suggested name, whose decision changed its tracks,
+            and a `skipped` entry, an upload's or acquisition's only
+            while its staged files are still there. Only for a caller the
+            revert permits: an administrator, the person who decided the
+            entry, or the uploader of an entry nobody decided. False on
+            every other entry.
 
     CandidateSummary:
       type: object
@@ -769,6 +833,27 @@ components:
         compilation:
           type: boolean
           description: True for various-artists releases.
+        format:
+          type: string
+          description: >
+            The release's media as MusicBrainz names them, each format
+            counted where it repeats and joined with ` + ` (`CD`,
+            `2xCD`, `CD + DVD-Video`, `12" Vinyl`, `Digital Media`).
+            Absent when MusicBrainz names no format.
+        disambiguation:
+          type: string
+          description: >
+            MusicBrainz's comment telling the release from others of the
+            same title (`deluxe edition`, a pressing plant). Absent when
+            it has none.
+        status:
+          type: string
+          description: >
+            The release status as MusicBrainz names it (`Official`,
+            `Promotion`, `Bootleg`, `Pseudo-Release`), which tells an
+            official release from a promotional release and a bootleg.
+            A string, not a closed enum. Absent when MusicBrainz gives
+            none.
         similarityPct:
           type: number
           format: double
@@ -905,8 +990,7 @@ components:
               description: >
                 What the matching parse read out of the file's own
                 title and artist, offered as a starting point for a
-                search rather than as a claim about the files, and what
-                `useSuggested` files the tracks under: upload and
+                search rather than as a claim about the files: upload and
                 remaster notes dropped, a mark of another cut (a clean
                 edit, 8D audio, a live take) kept. Present only on
                 music acquisitions of a single file, whose title is
@@ -916,8 +1000,46 @@ components:
                 An artist and a title, never an album: a download that
                 has one (an Art Track's, from its description) already
                 carries it in its tags. A stored `identifyOverride`
-                supersedes it as a search's starting point.
+                supersedes it as a search's starting point. It seeds the
+                search. What `useSuggested` writes is the suggested name,
+                which `suggestedName` shows.
+            suggestedName:
+              allOf:
+                - $ref: "#/components/schemas/ReviewName"
+              description: >
+                What the entry's track reads once a decision files it
+                under the suggested name (`useSuggested`): the name's
+                artist and title where the decision writes them, the
+                track's own where it does not (an artist the track
+                already credits, a title it already reads, a field the
+                name lacks). Read off the staged file's tags before it
+                enters the library and off its item after. A file the
+                library already holds (a `content` duplicate before it
+                lands, a file that joined an existing item after) joins
+                that item, which no decision edits: it reads as that
+                item does where the caller may see it, else as the
+                file's own tags. Present wherever `suggested` is.
+            filedName:
+              allOf:
+                - $ref: "#/components/schemas/ReviewName"
+              description: >
+                On an entry whose decision filed the track under the
+                suggested name (`as-is` or `unofficial` with
+                `useSuggested`), what the track read once filed: the
+                `suggestedName` the decision acted on. Kept once the
+                entry is reverted. Absent on every other entry.
       description: One review entry with its full evidence.
+
+    ReviewName:
+      type: object
+      description: An artist and a title a track reads.
+      properties:
+        artist:
+          type: string
+          description: The artist, absent when the track has none.
+        title:
+          type: string
+          description: The title, absent when the track has none.
 
     ReviewIdentifyRequest:
       type: object
@@ -992,20 +1114,24 @@ components:
           type: boolean
           description: >
             With `as-is` or `unofficial`, on an import as music: once
-            the files are in the library, write the artist and title the
-            entry offers as `suggested` onto its tracks, in the catalog
-            and the files, exactly the values `suggested` shows and only
-            those it holds (an empty suggested artist leaves each
-            track's artist as it is), as the deciding person's own edit,
-            the way a metadata edit is: a locked field keeps its value
-            and `warnings` names the file. Only what differs is written:
-            a track's artist stays as it is when it already credits the
-            suggested one (as its whole artist, one of the names it
-            joins with commas, or one of its artist credits, compared
-            ignoring case, accents and punctuation), so a suggestion
-            never drops a co-artist, and a title already reading the
-            suggested one is left alone. A file keeps the place its
-            delivered tags gave it until it is organized.
+            the files are in the library, file the tracks under the
+            suggested name. Field by field, the name's artist is the
+            one the last search searched for (`identifyOverride`) when
+            it holds one, else the one `suggested` holds, and its title
+            likewise. An album searched for is no part of it, and a
+            field neither holds leaves each track's own as it is. The
+            name is written onto the tracks, in the catalog and the
+            files, as the deciding person's own edit, the way a metadata
+            edit is: a locked field keeps its value and `warnings` names
+            the file. Only what differs is written: a track's artist
+            stays as it is when it already credits the name's (as its
+            whole artist, one of the names it joins with commas, or one
+            of its artist credits, compared ignoring case, accents and
+            punctuation), so the name never drops a co-artist, and a
+            title already reading the name's is left alone.
+            `suggestedName` shows what the tracks then read, and
+            `filedName` records it once decided. A file keeps the place
+            its delivered tags gave it until it is organized.
             Refused with `invalid-request` on an entry that offers no
             suggestion; an already decided entry answers `conflict`
             first, as every decide does, and the `invalid-request`
@@ -1136,7 +1262,11 @@ components:
           description: Entries dismissed without action.
         reverted:
           type: integer
-          description: Applied entries later reverted, total.
+          description: >
+            Entries later reverted, total: approvals, `unofficial`
+            decisions and `as-is` decisions that filed the tracks under
+            the suggested name. A reopened `skipped` entry is `pending`
+            again and counts there.
         revertedAutoApplied:
           type: integer
           description: >

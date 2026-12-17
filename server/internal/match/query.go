@@ -120,26 +120,18 @@ func judgedTitle(title string, tails []string) string {
 	return title
 }
 
-// judgedTrack is t with judgedQuery's artist and title and without a DATE
-// that is only its upload's (UploadDated: no evidence of a release), for
-// judging a one-track unit. ok is false when that changes nothing.
+// judgedTrack is t with judgedQuery's artist and title, for judging a
+// one-track unit. ok is false when that changes nothing.
 func judgedTrack(t Track) (Track, bool) {
 	artist, title := judgedQuery(t)
-	retitled := title != "" &&
-		(title != strings.TrimSpace(t.Tags["TITLE"]) || artist != strings.TrimSpace(t.Tags["ARTIST"]))
-	undated := t.UploadDated && t.Tags["DATE"] != ""
-	if !retitled && !undated {
+	if title == "" ||
+		(title == strings.TrimSpace(t.Tags["TITLE"]) && artist == strings.TrimSpace(t.Tags["ARTIST"])) {
 		return t, false
 	}
 	tags := maps.Clone(t.Tags)
-	if retitled {
-		tags["TITLE"] = title
-		if artist != "" {
-			tags["ARTIST"] = artist
-		}
-	}
-	if undated {
-		delete(tags, "DATE")
+	tags["TITLE"] = title
+	if artist != "" {
+		tags["ARTIST"] = artist
 	}
 	t.Tags = tags
 	return t, true

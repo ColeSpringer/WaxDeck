@@ -2,8 +2,6 @@
 
 List of current bugs or correctness issues. Also an area for me to keep my rambling where what I want to add is not clear.
 
-[11-26-26] When downloading a youtube playlist, the tracks are not sent to the review queue until the entire playlist/task is finished. These should be sent to the queue as ready.
-
 [11-26-26] A notification that pops up and goes away on its own leaves no trace. Users should still be able to see there are unread notications from the notification bell.
 
 [11-26-26] I was able to break the navigation. I can't find out how to reproduce the problem though. I was on one albums page, clicked the home button, and was brought to a different albums page instead of the home page. This was saved through the browsers back and forward buttons. Clicking home again brought me back to the home page but no idea why it originally happened.
@@ -15,8 +13,6 @@ List of current bugs or correctness issues. Also an area for me to keep my rambl
 [11-26-26] Need to replace ";" throughout text with just normal punctuation. Seems to be the new em dash that AI agents will overuse. Stinky.
 
 [11-26-26] When you try to edit an artist, you are given the ability to change artwork for an album? There are even options to pin the cover? Seems like mostly a copy and paste from the album editing page. Needs work (rework?). We should be able to edit the artist picture if desired.
-
-[11-26-26] When you approve a new track for a new artist, the musicbrainz artist id is not automatically filled out for the artist. We should also have an ability to have this queued so you can try to automatically have these filled out.
 
 [11-26-26] The listen log under listening stats doesnt user their artwork and instead just uses the initials glyph.
 

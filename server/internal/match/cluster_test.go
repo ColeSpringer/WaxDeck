@@ -373,3 +373,28 @@ func TestClusterStoreSingleOfSeveralTracksIsOneUnit(t *testing.T) {
 		t.Errorf("a lone track's placeholder: %d units, unitAlbum %q, want one unit naming no album", len(lone), unitAlbum(lone[0]))
 	}
 }
+
+// OneAlbum reads albums as Cluster does, whoever each track credits.
+func TestOneAlbumReadsTheAlbumAlone(t *testing.T) {
+	tr := func(dir, artist, title, album string) Track {
+		return Track{Path: "/staging/" + dir + "/" + title + ".opus", Tags: map[string]string{"ARTIST": artist, "TITLE": title, "ALBUM": album}}
+	}
+	for _, c := range []struct {
+		name   string
+		tracks []Track
+		want   bool
+	}{
+		{"an album's track and a duet on it", []Track{tr("a", "A", "One", "Album"), tr("b", "Guest, A", "Two", "Album")}, true},
+		{"the album spelled two ways", []Track{tr("a", "A", "One", "The Album!"), tr("b", "A", "Two", "the album")}, true},
+		{"two albums", []Track{tr("a", "A", "One", "Album"), tr("b", "A", "Two", "Other")}, false},
+		{"a store single's song and its acoustic take", []Track{tr("a", "A", "Song", "Song - Single"), tr("b", "A", "Song (Acoustic)", "Song - Single")}, true},
+		{"the same single's placeholder twice", []Track{tr("a", "A", "Song", "Song - Single"), tr("b", "A", "Song", "Song - Single")}, false},
+		{"a placeholder and the album it is not", []Track{tr("a", "A", "Song", "Song - Single"), tr("b", "A", "One", "Album")}, false},
+		{"an album of punctuation", []Track{tr("a", "A", "One", "???"), tr("b", "A", "Two", "???")}, false},
+		{"a track with no album", []Track{tr("a", "A", "One", "Album"), tr("b", "A", "Two", "")}, false},
+	} {
+		if got := OneAlbum(c.tracks); got != c.want {
+			t.Errorf("%s: OneAlbum = %v, want %v", c.name, got, c.want)
+		}
+	}
+}

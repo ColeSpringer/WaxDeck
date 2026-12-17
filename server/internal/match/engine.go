@@ -105,8 +105,9 @@ func (e *Engine) Identify(ctx context.Context, unit Unit) (*Proposal, error) {
 	}
 
 	// Tagged release id first: it is the strongest claim the files make.
-	if mbid := majorityTag(unit, "MUSICBRAINZ_ALBUMID"); mbid != "" {
-		r, err := e.source.ReleaseByMBID(ctx, mbid)
+	tagged := majorityTag(unit, "MUSICBRAINZ_ALBUMID")
+	if tagged != "" {
+		r, err := e.source.ReleaseByMBID(ctx, tagged)
 		if err != nil {
 			firstErr = err
 		}
@@ -186,17 +187,17 @@ func (e *Engine) Identify(ctx context.Context, unit Unit) (*Proposal, error) {
 	for _, r := range candidates {
 		proposal.Candidates = append(proposal.Candidates, Score(unit, r, e.cfg.Weights))
 	}
-	rankMatches(proposal.Candidates)
+	rankMatches(proposal.Candidates, tagged)
 	minDist := 0.0
 	if len(proposal.Candidates) > 0 {
 		minDist = proposal.Candidates[0].Distance
 	}
 	if len(unit.Tracks) == 1 {
-		reorderNearTies(proposal.Candidates)
+		reorderNearTies(proposal.Candidates, tagged)
 	}
 	rejudged := false
 	proposal.judgedUnit, rejudged = judgedUnit(unit)
-	proposal.judged = e.judgedRanking(proposal.judgedUnit, rejudged, proposal.Candidates)
+	proposal.judged = e.judgedRanking(proposal.judgedUnit, rejudged, proposal.Candidates, tagged)
 	// Accept-best reads the whole ranking; what is stored stops at the cut.
 	proposal.found = proposal.Candidates
 	if limit := e.cfg.MaxCandidates; len(proposal.Candidates) > limit {
@@ -226,20 +227,42 @@ func (e *Engine) Identify(ctx context.Context, unit Unit) (*Proposal, error) {
 	return proposal, nil
 }
 
-func rankMatches(ms []Match) {
+// rankMatches orders by distance. An exact tie (editions sharing one
+// tracklist) puts the release the files are tagged with (tagged, their
+// majority MUSICBRAINZ_ALBUMID) first, then an official release, then falls
+// to MBID order.
+func rankMatches(ms []Match, tagged string) {
 	sort.SliceStable(ms, func(i, j int) bool {
 		a, b := ms[i], ms[j]
 		if a.Distance != b.Distance {
 			return a.Distance < b.Distance
 		}
+		if ta, tb := isTagged(a, tagged), isTagged(b, tagged); ta != tb {
+			return ta
+		}
+		if oa, ob := official(a.Release), official(b.Release); oa != ob {
+			return oa
+		}
 		return a.Release.MBID < b.Release.MBID
 	})
 }
 
+// isTagged reports whether m is the release the files name.
+func isTagged(m Match, tagged string) bool {
+	return tagged != "" && m.Release.MBID == tagged
+}
+
+// official reports whether MusicBrainz names the release Official or gives
+// no status. Promotional, bootleg, pseudo, withdrawn and cancelled releases
+// are not.
+func official(r *Release) bool {
+	return r.Status == "" || r.Status == "Official"
+}
+
 // judgedUnit is the unit accept-best judges: a one-track unit re-read as
 // judgedTrack derives it (an upload titled "Artist - Title" under a channel's
-// name reads far from every release as tagged, and a download's date is its
-// upload's), any other as it is. changed says the re-reading differs.
+// name reads far from every release as tagged), any other as it is. changed
+// says the re-reading differs.
 func judgedUnit(unit Unit) (judged Unit, changed bool) {
 	if len(unit.Tracks) != 1 {
 		return unit, false
@@ -253,7 +276,7 @@ func judgedUnit(unit Unit) (judged Unit, changed bool) {
 // judgedRanking is the whole ranking accept-best judges, re-scored on judged
 // where that differs from the unit (rejudged). The stored ranking and the
 // matcher's own decision stay on the tags as read.
-func (e *Engine) judgedRanking(judged Unit, rejudged bool, ranked []Match) []Match {
+func (e *Engine) judgedRanking(judged Unit, rejudged bool, ranked []Match, tagged string) []Match {
 	if !rejudged {
 		return slices.Clone(ranked)
 	}
@@ -261,8 +284,8 @@ func (e *Engine) judgedRanking(judged Unit, rejudged bool, ranked []Match) []Mat
 	for i, m := range ranked {
 		out[i] = Score(judged, m.Release, e.cfg.Weights)
 	}
-	rankMatches(out)
-	reorderNearTies(out)
+	rankMatches(out, tagged)
+	reorderNearTies(out, tagged)
 	return out
 }
 
@@ -279,12 +302,14 @@ const (
 )
 
 // reorderNearTies stable-sorts the candidates within epsilon of the
-// best by preference: header agreement with the file's tags first,
-// then a plain release over a compilation. Sorting the prefix keeps
-// the comparison transitive where epsilon-tolerant comparator keys
-// would not, and stability preserves the distance-then-MBID order
-// wherever the preferences do not separate two candidates.
-func reorderNearTies(cs []Match) {
+// best by preference: the release the file is tagged with (tagged)
+// first, then header agreement with the file's tags, then an official
+// release over any other status, then a plain release over a
+// compilation. Sorting the prefix keeps the comparison transitive where
+// epsilon-tolerant comparator keys would not, and stability preserves
+// the distance-then-MBID order wherever the preferences do not separate
+// two candidates.
+func reorderNearTies(cs []Match, tagged string) {
 	n := 1
 	for n < len(cs) && cs[n].Distance <= cs[0].Distance+nearTieEpsilon {
 		n++
@@ -294,8 +319,14 @@ func reorderNearTies(cs []Match) {
 	}
 	prefix := cs[:n]
 	sort.SliceStable(prefix, func(i, j int) bool {
+		if a, b := isTagged(prefix[i], tagged), isTagged(prefix[j], tagged); a != b {
+			return a
+		}
 		if a, b := headerAgreement(prefix[i]), headerAgreement(prefix[j]); a != b {
 			return a > b
+		}
+		if a, b := official(prefix[i].Release), official(prefix[j].Release); a != b {
+			return a
 		}
 		return !prefix[i].Release.Compilation && prefix[j].Release.Compilation
 	})

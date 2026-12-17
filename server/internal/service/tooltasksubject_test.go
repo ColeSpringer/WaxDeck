@@ -563,6 +563,7 @@ func TestAFailedOpeningOfStrandedEntriesSaysSo(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()
 			src := &stallingLister{}
+			src.audio = pairAudio(t)
 			src.answerThree(func(context.Context) error { panic("the run died") })
 			ctx, svc, uc := acquireFixture(t, src)
 			var task ToolTaskDTO
@@ -600,15 +601,16 @@ func TestAFailedOpeningOfStrandedEntriesSaysSo(t *testing.T) {
 	}
 }
 
-// A download the person removed while the run went on is left out of the
-// entries, and the run carries on with the rest; a later run of the task
-// does not fetch it again.
+// A download the person removed while the run went on, before its entry
+// opened (an album's waits for the item after its last track), is left
+// out of the entries, and the run carries on with the rest. A later run
+// of the task does not fetch it again.
 func TestADownloadRemovedMidRunIsSkipped(t *testing.T) {
 	t.Parallel()
 	for name, hiccup := range map[string]bool{"in the run": false, "in a later run": true} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			src := &stagingSource{}
+			src := &stagingSource{audio: pairAudio(t)}
 			ctx, svc, uc := acquireFixture(t, src)
 			src.answerThree(func(context.Context) error {
 				var id string
@@ -633,7 +635,7 @@ func TestADownloadRemovedMidRunIsSkipped(t *testing.T) {
 				drainTaskAt(t, ctx, svc, time.Now().Add(time.Hour))
 			}
 			row := storedTask(t, ctx, svc, task.ID)
-			if got := entryTitles(t, ctx, svc, row); row.State != taskStateDone || !slices.Equal(got, []string{"two", "three"}) {
+			if got := entryTitles(t, ctx, svc, row); row.State != taskStateDone || !slices.Equal(got, []string{"Pair", "three"}) {
 				t.Fatalf("task = %s with entries %q (error %q, code %q), want it done with the two still staged",
 					row.State, got, row.Error, row.ErrorCode)
 			}

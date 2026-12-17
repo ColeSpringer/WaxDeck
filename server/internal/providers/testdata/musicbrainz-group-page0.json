@@ -1,0 +1,254 @@
+{
+ "release-count": 7,
+ "release-offset": 0,
+ "releases": [
+  {
+   "id": "52709206-8816-3c12-9ff6-f957f2f1eecf",
+   "title": "OK Computer",
+   "status": "Official",
+   "disambiguation": "EMI UDEN, made in Italy, printed in Italy",
+   "date": "1997-06-16",
+   "country": "XE",
+   "barcode": "724385522925",
+   "artist-credit": [
+    {
+     "name": "Radiohead",
+     "joinphrase": "",
+     "artist": {
+      "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+      "name": "Radiohead"
+     }
+    }
+   ],
+   "release-group": {
+    "id": "b1392450-e666-3926-a536-22c65f834433",
+    "title": "OK Computer",
+    "primary-type": "Album",
+    "secondary-types": [],
+    "first-release-date": "1997-05-21"
+   },
+   "label-info": [
+    {
+     "catalog-number": "8 55229 2",
+     "label": {
+      "id": "df7d1c7f-ef95-425f-8eef-445b3d7bcbd9",
+      "name": "Parlophone"
+     }
+    }
+   ],
+   "media": [
+    {
+     "position": 1,
+     "format": "CD",
+     "track-count": 12,
+     "tracks": [
+      {
+       "id": "e2a9a170-5f14-3167-9873-22cb314b45a0",
+       "position": 1,
+       "number": "1",
+       "title": "Airbag",
+       "length": 284400,
+       "artist-credit": [
+        {
+         "name": "Radiohead",
+         "joinphrase": "",
+         "artist": {
+          "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+          "name": "Radiohead"
+         }
+        }
+       ],
+       "recording": {
+        "id": "4a7fea2e-545b-4c63-bc9a-9943cc3a29d7",
+        "title": "Airbag",
+        "length": 284400
+       }
+      }
+     ]
+    }
+   ],
+   "cover-art-archive": {
+    "darkened": false,
+    "front": true,
+    "artwork": true,
+    "back": true,
+    "count": 27
+   }
+  },
+  {
+   "id": "541a0976-ca45-3c0f-89e5-26bc376f58d1",
+   "title": "OK Computer",
+   "status": "Official",
+   "disambiguation": "",
+   "date": "1997-06-16",
+   "country": "GB",
+   "barcode": "724385522918",
+   "artist-credit": [
+    {
+     "name": "Radiohead",
+     "joinphrase": "",
+     "artist": {
+      "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+      "name": "Radiohead"
+     }
+    }
+   ],
+   "release-group": {
+    "id": "b1392450-e666-3926-a536-22c65f834433",
+    "title": "OK Computer",
+    "primary-type": "Album",
+    "secondary-types": [],
+    "first-release-date": "1997-05-21"
+   },
+   "label-info": [
+    {
+     "catalog-number": "NODATA 02",
+     "label": {
+      "id": "df7d1c7f-ef95-425f-8eef-445b3d7bcbd9",
+      "name": "Parlophone"
+     }
+    }
+   ],
+   "media": [
+    {
+     "position": 1,
+     "format": "12\" Vinyl",
+     "track-count": 6,
+     "tracks": [
+      {
+       "id": "5eb84a52-3528-3189-8145-e31b1f1baacf",
+       "position": 1,
+       "number": "A1",
+       "title": "Airbag",
+       "length": 284000,
+       "artist-credit": [
+        {
+         "name": "Radiohead",
+         "joinphrase": "",
+         "artist": {
+          "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+          "name": "Radiohead"
+         }
+        }
+       ],
+       "recording": {
+        "id": "4a7fea2e-545b-4c63-bc9a-9943cc3a29d7",
+        "title": "Airbag",
+        "length": 284400
+       }
+      }
+     ]
+    },
+    {
+     "position": 2,
+     "format": "12\" Vinyl",
+     "track-count": 6,
+     "tracks": [
+      {
+       "id": "7c61de96-2e1d-371f-8f04-4f8420511383",
+       "position": 1,
+       "number": "C1",
+       "title": "Fitter Happier",
+       "length": 117000,
+       "artist-credit": [
+        {
+         "name": "Radiohead",
+         "joinphrase": "",
+         "artist": {
+          "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+          "name": "Radiohead"
+         }
+        }
+       ],
+       "recording": {
+        "id": "5838f978-0822-4e28-874f-e1511324ec3a",
+        "title": "Fitter Happier",
+        "length": 117333
+       }
+      }
+     ]
+    }
+   ],
+   "cover-art-archive": {
+    "darkened": false,
+    "front": true,
+    "artwork": true,
+    "back": true,
+    "count": 12
+   }
+  },
+  {
+   "id": "16f227a1-fa4a-4d7e-bba2-6a8ca18c33a8",
+   "title": "OK Computer",
+   "status": "Official",
+   "disambiguation": "",
+   "date": "1997",
+   "country": null,
+   "barcode": "724385522925",
+   "artist-credit": [
+    {
+     "name": "Radiohead",
+     "joinphrase": "",
+     "artist": {
+      "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+      "name": "Radiohead"
+     }
+    }
+   ],
+   "release-group": {
+    "id": "b1392450-e666-3926-a536-22c65f834433",
+    "title": "OK Computer",
+    "primary-type": "Album",
+    "secondary-types": [],
+    "first-release-date": "1997-05-21"
+   },
+   "label-info": [
+    {
+     "catalog-number": "PRL2-552294",
+     "label": {
+      "id": "df7d1c7f-ef95-425f-8eef-445b3d7bcbd9",
+      "name": "Parlophone"
+     }
+    }
+   ],
+   "media": [
+    {
+     "position": 1,
+     "format": "CD",
+     "track-count": 12,
+     "tracks": [
+      {
+       "id": "1b7b30f5-a5dc-4956-9708-e4a7aa364b71",
+       "position": 1,
+       "number": "1",
+       "title": "Airbag",
+       "length": 284400,
+       "artist-credit": [
+        {
+         "name": "Radiohead",
+         "joinphrase": "",
+         "artist": {
+          "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+          "name": "Radiohead"
+         }
+        }
+       ],
+       "recording": {
+        "id": "4a7fea2e-545b-4c63-bc9a-9943cc3a29d7",
+        "title": "Airbag",
+        "length": 284400
+       }
+      }
+     ]
+    }
+   ],
+   "cover-art-archive": {
+    "back": false,
+    "front": false,
+    "count": 0,
+    "darkened": false,
+    "artwork": false
+   }
+  }
+ ]
+}

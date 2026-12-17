@@ -1051,7 +1051,7 @@ func (l *Ingest) CompleteUpload(ctx context.Context, uc *UserCtx, id string) (Up
 	track := reviewTrackDoc{
 		Path:        final,
 		Title:       firstNonEmpty(tags["TITLE"], strings.TrimSuffix(u.FileName, filepath.Ext(u.FileName))),
-		Artist:      tags["ARTIST"],
+		Artist:      stagedArtist(tags),
 		TrackNo:     match.ParseOrdinal(tags["TRACKNUMBER"]),
 		DiscNo:      match.ParseOrdinal(tags["DISCNUMBER"]),
 		DurationMS:  durMS,
@@ -1144,7 +1144,7 @@ func (l *Ingest) DeleteUpload(ctx context.Context, uc *UserCtx, id string) error
 	if err := os.RemoveAll(filepath.Join(l.stagingDir, u.ID)); err != nil {
 		return &Error{Kind: KindInternal, Err: err}
 	}
-	l.discardPendingEntry(ctx, u.ReviewEntryID, uc.ID)
+	l.discardStagedEntry(ctx, u.ReviewEntryID, uc.ID)
 	if err := l.db.DeleteUpload(ctx, id); err != nil && !errors.Is(err, wdb.ErrNotFound) {
 		return &Error{Kind: KindInternal, Err: err}
 	}
@@ -2333,16 +2333,17 @@ func (l *Ingest) resolveImportedItem(ctx context.Context, essence string) (strin
 	return string(it.PID), nil
 }
 
-// discardPendingEntry closes an upload's linked review entry when it is still
-// pending, so an abandoned or reclaimed upload never leaves an undecidable
-// entry pointing at a staged file that is now gone. decidedBy is the acting
-// user, or empty for the janitor.
-func (l *Ingest) discardPendingEntry(ctx context.Context, reviewEntryID, decidedBy string) {
+// discardStagedEntry marks an upload's linked review entry discarded when
+// its staged file goes while the entry is pending or skipped, so an
+// abandoned or reclaimed upload never leaves an entry to decide, or to
+// reopen, pointing at a file that is gone. decidedBy is the acting user,
+// or empty for the janitor.
+func (l *Ingest) discardStagedEntry(ctx context.Context, reviewEntryID, decidedBy string) {
 	if reviewEntryID == "" {
 		return
 	}
 	entry, err := l.db.ReviewEntryByID(ctx, reviewEntryID)
-	if err != nil || entry.Status != reviewPending {
+	if err != nil || (entry.Status != reviewPending && entry.Status != reviewSkipped) {
 		return
 	}
 	markDecided(&entry, reviewDiscarded, decidedBy)
@@ -2417,11 +2418,37 @@ func (l *Ingest) drainExpiredUpload(ctx context.Context, listed wdb.Upload) bool
 		l.log.Warn("marking upload expired", "upload", u.ID, "err", err)
 		return false
 	}
-	// A completed-but-undecided upload has a pending entry pointing at the
-	// file just removed; close it so it cannot later import a missing path.
-	l.discardPendingEntry(ctx, u.ReviewEntryID, "")
+	// A completed upload's pending or skipped entry points at the file
+	// just removed, so it is closed and cannot later import a missing path.
+	l.discardStagedEntry(ctx, u.ReviewEntryID, "")
 	l.emitUserEvent(ctx, u.UserID, eventUpload, u.ID)
 	return true
+}
+
+// stagedArtistsKey keeps every value of a repeated ARTIST in a staged
+// file's tag map, joined by stagedArtistsSep, beside the first value
+// ARTIST holds: the catalog credits a repeated ARTIST as a stated list,
+// which the suggested name's preview has to see before the file lands.
+// Nothing the engine reads.
+const (
+	stagedArtistsKey = "ARTISTS"
+	stagedArtistsSep = "\x1f"
+)
+
+// stagedArtists is every value of a staged file's repeated ARTIST, none
+// when it carries one value or none.
+func stagedArtists(tags map[string]string) []string {
+	raw := tags[stagedArtistsKey]
+	if raw == "" {
+		return nil
+	}
+	var out []string
+	for v := range strings.SplitSeq(raw, stagedArtistsSep) {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // flatTags flattens a parsed document's typed tag projection into the
@@ -2437,6 +2464,15 @@ func flatTags(doc *waxlabel.Document) map[string]string {
 	set("TITLE", t.Title)
 	if len(t.Artists) > 0 {
 		set("ARTIST", t.Artists[0])
+	}
+	var artists []string
+	for _, a := range t.Artists {
+		if a = strings.TrimSpace(a); a != "" {
+			artists = append(artists, a)
+		}
+	}
+	if len(artists) > 1 {
+		set(stagedArtistsKey, strings.Join(artists, stagedArtistsSep))
 	}
 	set("ALBUM", t.Album)
 	set("ALBUMARTIST", t.AlbumArtist)

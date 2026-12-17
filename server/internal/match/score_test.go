@@ -215,3 +215,62 @@ func TestScorePlaceholderAlbumAddsNoAlbumComponent(t *testing.T) {
 		}
 	}
 }
+
+// yearComponent is the match's year component, ok false when it has none.
+func yearComponent(m Match) (Component, bool) {
+	for _, c := range m.Components {
+		if c.Name == "year" {
+			return c, true
+		}
+	}
+	return Component{}, false
+}
+
+// A download's DATE is when it was published where it came from: the
+// recording existed by then, so a release dated after it (a later reissue or
+// compilation) is charged as a year that far off, and one dated then or
+// earlier is not charged at all, scoring as if the file were undated.
+func TestScoreUploadYearIsACeiling(t *testing.T) {
+	undated := unitFor("Artist", "", "One")
+	uploaded := unitFor("Artist", "", "One")
+	uploaded.Tracks[0].Tags["DATE"] = "2016-03-04"
+	uploaded.Tracks[0].UploadDated = true
+	for _, c := range []struct {
+		name    string
+		year    int
+		charged bool
+		want    float64
+	}{
+		{"a release years before the upload", 1997, false, 0},
+		{"a release the year of the upload", 2016, false, 0},
+		{"a release the year after the upload", 2017, true, 0.2},
+		{"a release a few years after the upload", 2020, true, 0.5},
+		{"a release long after the upload", 2030, true, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := release("Artist", "Album", c.year, "One")
+			m := Score(uploaded, r, Weights{})
+			yc, ok := yearComponent(m)
+			if ok != c.charged || (ok && yc.Distance != c.want) {
+				t.Fatalf("year component %+v (present %v), want present %v at %v", yc, ok, c.charged, c.want)
+			}
+			if !c.charged {
+				if base := Score(undated, r, Weights{}); m.Distance != base.Distance {
+					t.Fatalf("distance %v, want the undated file's %v", m.Distance, base.Distance)
+				}
+			}
+		})
+	}
+}
+
+// A release date on a file is still compared both ways.
+func TestScoreReleaseDateComparedBothWays(t *testing.T) {
+	u := unitFor("Artist", "", "One")
+	u.Tracks[0].Tags["DATE"] = "2016"
+	for year, want := range map[int]float64{1997: 1, 2015: 0.2, 2016: 0, 2017: 0.2, 2030: 1} {
+		yc, ok := yearComponent(Score(u, release("Artist", "Album", year, "One"), Weights{}))
+		if !ok || yc.Distance != want {
+			t.Fatalf("release %d: year component %+v (present %v), want %v", year, yc, ok, want)
+		}
+	}
+}

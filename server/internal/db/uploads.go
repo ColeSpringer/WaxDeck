@@ -239,6 +239,38 @@ func (d *DB) ListUploadsByReviewEntry(ctx context.Context, entryID string) ([]Up
 	return out, rows.Err()
 }
 
+// ListUploadsByReviewEntries is ListUploadsByReviewEntry for many entries
+// in one read per 500, keyed by entry. An entry with none is absent.
+func (d *DB) ListUploadsByReviewEntries(ctx context.Context, entryIDs []string) (map[string][]Upload, error) {
+	out := map[string][]Upload{}
+	const chunkSize = 500
+	for start := 0; start < len(entryIDs); start += chunkSize {
+		chunk := entryIDs[start:min(start+chunkSize, len(entryIDs))]
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+		rows, err := d.r.QueryContext(ctx, `SELECT `+uploadCols+` FROM uploads
+			WHERE review_entry_id IN (`+strings.Repeat("?,", len(chunk)-1)+`?) AND review_entry_id != ''
+			ORDER BY created_at_ns, id`, args...)
+		if err != nil {
+			return nil, fmt.Errorf("db: listing entries' uploads: %w", err)
+		}
+		for rows.Next() {
+			u, err := scanUpload(rows)
+			if err != nil {
+				rows.Close()
+				return nil, fmt.Errorf("db: scanning upload: %w", err)
+			}
+			out[u.ReviewEntryID] = append(out[u.ReviewEntryID], u)
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return nil, fmt.Errorf("db: listing entries' uploads: %w", err)
+		}
+	}
+	return out, nil
+}
+
 // DuplicateCountsByEntry counts, per review entry, the sessions that
 // arrived carrying a duplicate warning; an entry with none is absent.
 func (d *DB) DuplicateCountsByEntry(ctx context.Context, entryIDs []string) (map[string]int, error) {

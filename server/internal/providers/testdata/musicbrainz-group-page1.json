@@ -1,0 +1,210 @@
+{
+ "release-count": 7,
+ "release-offset": 3,
+ "releases": [
+  {
+   "id": "7169a92a-4dc1-42bb-9a21-c1c9223b68a8",
+   "title": "OK Computer",
+   "status": "Official",
+   "disambiguation": "",
+   "date": "2009-03-24",
+   "country": "CA",
+   "barcode": "5099969362927",
+   "artist-credit": [
+    {
+     "name": "Radiohead",
+     "joinphrase": "",
+     "artist": {
+      "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+      "name": "Radiohead"
+     }
+    }
+   ],
+   "release-group": {
+    "id": "b1392450-e666-3926-a536-22c65f834433",
+    "title": "OK Computer",
+    "primary-type": "Album",
+    "secondary-types": [],
+    "first-release-date": "1997-05-21"
+   },
+   "label-info": [
+    {
+     "catalog-number": "50999 6 93629 2 7",
+     "label": {
+      "id": "c029628b-6633-439e-bcee-ed02e8a338f7",
+      "name": "EMI"
+     }
+    }
+   ],
+   "media": [
+    {
+     "position": 1,
+     "format": "CD",
+     "track-count": 12,
+     "tracks": [
+      {
+       "id": "150a58b2-ee90-4d09-a3ff-c663585062ae",
+       "position": 1,
+       "number": "1",
+       "title": "Airbag",
+       "length": 284400,
+       "artist-credit": [
+        {
+         "name": "Radiohead",
+         "joinphrase": "",
+         "artist": {
+          "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+          "name": "Radiohead"
+         }
+        }
+       ],
+       "recording": {
+        "id": "4a7fea2e-545b-4c63-bc9a-9943cc3a29d7",
+        "title": "Airbag",
+        "length": 284400
+       }
+      }
+     ]
+    },
+    {
+     "position": 2,
+     "format": "CD",
+     "track-count": 15,
+     "tracks": [
+      {
+       "id": "9fcb36a1-6bbe-425a-88a4-693d79a18838",
+       "position": 1,
+       "number": "1",
+       "title": "Polyethylene, Parts 1 & 2",
+       "length": 263946,
+       "artist-credit": [
+        {
+         "name": "Radiohead",
+         "joinphrase": "",
+         "artist": {
+          "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+          "name": "Radiohead"
+         }
+        }
+       ],
+       "recording": {
+        "id": "785c6db0-ad42-492c-b786-6c60c85049ea",
+        "title": "Polyethylene, Parts 1 & 2",
+        "length": 262666
+       }
+      }
+     ]
+    },
+    {
+     "position": 3,
+     "format": "DVD-Video",
+     "track-count": 6,
+     "tracks": [
+      {
+       "id": "3b34cb01-cd44-485d-9b5a-d8827754d088",
+       "position": 1,
+       "number": "1",
+       "title": "Paranoid Android",
+       "length": 394000,
+       "artist-credit": [
+        {
+         "name": "Radiohead",
+         "joinphrase": "",
+         "artist": {
+          "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+          "name": "Radiohead"
+         }
+        }
+       ],
+       "recording": {
+        "id": "2b3dae6c-a7f3-407a-a0a9-7325aeacfc75",
+        "title": "Paranoid Android",
+        "length": 394000
+       }
+      }
+     ]
+    }
+   ],
+   "cover-art-archive": {
+    "artwork": true,
+    "count": 1,
+    "back": false,
+    "darkened": false,
+    "front": true
+   }
+  },
+  {
+   "id": "30702389-5c67-4438-9ea0-2351c8de0f1d",
+   "title": "OK Computer",
+   "status": "Official",
+   "disambiguation": "",
+   "date": "2016-04-01",
+   "country": "XW",
+   "barcode": "634904078164",
+   "artist-credit": [
+    {
+     "name": "Radiohead",
+     "joinphrase": "",
+     "artist": {
+      "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+      "name": "Radiohead"
+     }
+    }
+   ],
+   "release-group": {
+    "id": "b1392450-e666-3926-a536-22c65f834433",
+    "title": "OK Computer",
+    "primary-type": "Album",
+    "secondary-types": [],
+    "first-release-date": "1997-05-21"
+   },
+   "label-info": [
+    {
+     "catalog-number": "XLDA781",
+     "label": {
+      "id": "14221f01-8939-4ea0-b8f1-b5a21beae80a",
+      "name": "XL Recordings"
+     }
+    }
+   ],
+   "media": [
+    {
+     "position": 1,
+     "format": "Digital Media",
+     "track-count": 12,
+     "tracks": [
+      {
+       "id": "64701220-0bc6-4e30-a6d8-6ad1f3950c3f",
+       "position": 1,
+       "number": "1",
+       "title": "Airbag",
+       "length": 287000,
+       "artist-credit": [
+        {
+         "name": "Radiohead",
+         "joinphrase": "",
+         "artist": {
+          "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+          "name": "Radiohead"
+         }
+        }
+       ],
+       "recording": {
+        "id": "4a7fea2e-545b-4c63-bc9a-9943cc3a29d7",
+        "title": "Airbag",
+        "length": 284400
+       }
+      }
+     ]
+    }
+   ],
+   "cover-art-archive": {
+    "front": true,
+    "back": false,
+    "darkened": false,
+    "count": 2,
+    "artwork": true
+   }
+  }
+ ]
+}

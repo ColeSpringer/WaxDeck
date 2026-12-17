@@ -69,11 +69,11 @@ func sidecarProbe(cfg acquisitionConfig) service.SidecarProbe {
 
 // newMatchSource is the matching engine's candidate source; nil when
 // matching is off.
-func newMatchSource(cfg matchingConfig, agent string) *waxproviders.Source {
+func newMatchSource(cfg matchingConfig, agent string, log *slog.Logger) *waxproviders.Source {
 	var matchSource *waxproviders.Source
 	if cfg.on {
 		matchSource = &waxproviders.Source{
-			MB: waxproviders.NewMusicBrainz(waxproviders.MusicBrainzConfig{BaseURL: cfg.musicBrainzBase, UserAgent: agent}),
+			MB: waxproviders.NewMusicBrainz(waxproviders.MusicBrainzConfig{BaseURL: cfg.musicBrainzBase, UserAgent: agent, Log: log}),
 			Acoust: waxproviders.NewAcoustID(waxproviders.AcoustIDConfig{
 				APIKey: cfg.acoustIDKey, UserAgent: agent,
 			}),
