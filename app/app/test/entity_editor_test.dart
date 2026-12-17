@@ -95,6 +95,7 @@ Future<void> _pump(
   FakeRepository repo, {
   required EditableEntity entity,
   required String pid,
+  Locale locale = const Locale('en'),
 }) async {
   tester.view.physicalSize = const Size(800, 2400);
   tester.view.devicePixelRatio = 1;
@@ -103,6 +104,7 @@ Future<void> _pump(
     tester,
     EntityEditorScreen(entity: entity, pid: pid),
     container: appContainer(repo: repo),
+    locale: locale,
   );
 }
 
@@ -260,6 +262,7 @@ Future<(GoRouter, ProviderContainer)> _openInApp(
   WidgetTester tester,
   FakeRepository repo, {
   String from = WaxRoute.music,
+  String pid = _artist,
 }) async {
   tester.view.physicalSize = const Size(1600, 1200);
   tester.view.devicePixelRatio = 1;
@@ -268,7 +271,7 @@ Future<(GoRouter, ProviderContainer)> _openInApp(
   await pumpWholeApp(tester, container: container);
   final router = container.read(routerProvider)..go(from);
   await tester.pumpAndSettle();
-  unawaited(router.push<void>(WaxRoute.metadata(_artist)));
+  unawaited(router.push<void>(WaxRoute.metadata(pid)));
   await tester.pumpAndSettle();
   return (router, container);
 }
@@ -1170,6 +1173,269 @@ void main() {
       expect(indexReads(), before + 1);
     });
   }
+
+  group('files still naming a cleared MusicBrainz ID', () {
+    const oldId = 'b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d';
+
+    /// A release group holding [oldId], whose edit answers [result].
+    FakeRepository grouped([MetadataEditResult? result]) {
+      final repo = _repo()..entityEditResult = result;
+      repo.entityCurationByKey['release-group/$_group'] = const [
+        EntityCuratedField(
+          field: 'mbid',
+          value: oldId,
+          source: 'user',
+          locked: false,
+        ),
+      ];
+      return repo;
+    }
+
+    Future<void> flip(WidgetTester tester, String id) async {
+      final control = find.bySemanticsIdentifier(id);
+      await tester.ensureVisible(control);
+      await tester.pumpAndSettle();
+      await tester.tap(control);
+      await tester.pump();
+    }
+
+    const twoOwed = MetadataEditResult(applied: true, stripsOwed: 2);
+
+    testWidgets('a clear that left write-back off counts them and offers to '
+        'write, repeating only the clear with the first lock', (tester) async {
+      final repo = grouped(twoOwed);
+      await _pump(
+        tester,
+        repo,
+        entity: EditableEntity.releaseGroup,
+        pid: _group,
+      );
+      final raised = _raised(tester);
+      await flip(tester, SemanticsIds.metadataLock);
+      await _clearMbid(tester);
+
+      final offer = raised.single;
+      expect(
+        shellMessageText(offer),
+        '2 files may still name the old MusicBrainz ID',
+      );
+      expect(offer.actionLabel, 'Write to files');
+      expect(offer.actionSemanticsId, SemanticsIds.entityStripsWrite);
+      expect(offer.persist, isTrue);
+
+      repo.entityEditResult = const MetadataEditResult(applied: true);
+      offer.onAction!();
+      await tester.pumpAndSettle();
+
+      expect(repo.entityEdits, hasLength(2));
+      final first = repo.entityEdits.first;
+      expect(first.edits, {'mbid': ''});
+      expect(first.writeBack, isFalse);
+      expect(first.lock, isFalse);
+      final repeat = repo.entityEdits.last;
+      expect(repeat.entityType, 'release-group');
+      expect(repeat.entityPid, _group);
+      expect(repeat.edits, {'mbid': ''});
+      expect(repeat.writeBack, isTrue);
+      expect(repeat.force, isTrue);
+      expect(repeat.lock, isFalse);
+      expect(raised.map(shellMessageText).last, 'Saved');
+    });
+
+    testWidgets('a first save with the lock on repeats with the lock on, and '
+        'the repeat sweeps the catalog reads', (tester) async {
+      final repo = grouped(twoOwed);
+      await _pump(
+        tester,
+        repo,
+        entity: EditableEntity.releaseGroup,
+        pid: _group,
+      );
+      final raised = _raised(tester);
+      await _clearMbid(tester);
+      final key = 'release-group/$_group';
+      final before = repo.entityCurationReads[key];
+      repo.entityEditResult = const MetadataEditResult(applied: true);
+
+      raised.single.onAction!();
+      await tester.pumpAndSettle();
+
+      expect(repo.entityEdits.first.lock, isTrue);
+      expect(repo.entityEdits.last.lock, isTrue);
+      expect(repo.entityCurationReads[key], greaterThan(before!));
+    });
+
+    testWidgets('the write still reaches the server once the editor was '
+        'left', (tester) async {
+      final repo = grouped(twoOwed);
+      final (router, _) = await _openInApp(tester, repo, pid: _group);
+      final raised = _raised(tester);
+      await _clearMbid(tester);
+      final offer = raised.single;
+
+      router.go(WaxRoute.music);
+      await tester.pumpAndSettle();
+      repo.entityEditResult = const MetadataEditResult(applied: true);
+      offer.onAction!();
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(repo.entityEdits.last.writeBack, isTrue);
+      expect(raised.map(shellMessageText).last, 'Saved');
+    });
+
+    testWidgets('a write that leaves some owed points at Health, which '
+        'opens the rule', (tester) async {
+      final repo = grouped(twoOwed);
+      final (router, _) = await _openInApp(tester, repo, pid: _group);
+      final raised = _raised(tester);
+      await _clearMbid(tester);
+
+      raised.single.onAction!();
+      await tester.pumpAndSettle();
+
+      final health = raised.last;
+      expect(raised, hasLength(2));
+      expect(
+        shellMessageText(health),
+        '2 files may still name the old MusicBrainz ID. Library health lists '
+        'them under "File tags out of sync with the catalog"',
+      );
+      expect(health.actionLabel, 'Open');
+      expect(health.actionSemanticsId, SemanticsIds.entityStripsOpen);
+      expect(health.persist, isTrue);
+      health.onAction!();
+      await tester.pumpAndSettle();
+      expect(_top(router), WaxRoute.healthRule('write-unsynced'));
+    });
+
+    // The write repeats a fixed request, nothing the person typed, so a
+    // failure reads in the client's own words, in the locale it draws in.
+    for (final (locale, l10n) in [
+      (const Locale('en'), AppLocalizationsEn()),
+      (const Locale('es'), AppLocalizationsEs()),
+    ]) {
+      testWidgets('a refused write says why in ${locale.languageCode}', (
+        tester,
+      ) async {
+        final repo = grouped(twoOwed);
+        await _pump(
+          tester,
+          repo,
+          entity: EditableEntity.releaseGroup,
+          pid: _group,
+          locale: locale,
+        );
+        final raised = _raised(tester);
+        await _clearMbid(tester);
+        const refusal = WaxDeckApiException(
+          code: 'conflict',
+          message: 'the release group changed while the write waited',
+          statusCode: 409,
+        );
+        repo.metadataError = refusal;
+
+        raised.single.onAction!();
+        await tester.pumpAndSettle();
+
+        expect(shellMessageText(raised.last), l10n.errorConflict);
+        expect(shellMessageText(raised.last), explainError(l10n, refusal));
+      });
+    }
+
+    testWidgets('a clear that wrote back and was refused by files points at '
+        'Health, not at another write', (tester) async {
+      final repo = grouped(twoOwed);
+      await _pump(
+        tester,
+        repo,
+        entity: EditableEntity.releaseGroup,
+        pid: _group,
+      );
+      final raised = _raised(tester);
+      await flip(tester, SemanticsIds.metadataWriteback);
+      await _clearMbid(tester);
+
+      final health = raised.single;
+      expect(shellMessageText(health), contains('Library health lists them'));
+      expect(health.actionLabel, 'Open');
+      expect(health.actionSemanticsId, SemanticsIds.entityStripsOpen);
+      expect(repo.entityEdits, hasLength(1));
+    });
+
+    testWidgets('albums that left the group point at Health', (tester) async {
+      final repo = grouped(
+        const MetadataEditResult(
+          applied: true,
+          stripsOwed: 1,
+          movedAlbums: ['al-01HZX5N8QW3F4V9T2B7KDMOVED'],
+        ),
+      );
+      await _pump(
+        tester,
+        repo,
+        entity: EditableEntity.releaseGroup,
+        pid: _group,
+      );
+      final raised = _raised(tester);
+      await _clearMbid(tester);
+
+      expect(
+        shellMessageText(raised.single),
+        '1 file may still name the old MusicBrainz ID. Library health lists it '
+        'under "File tags out of sync with the catalog"',
+      );
+      expect(raised.single.actionSemanticsId, SemanticsIds.entityStripsOpen);
+    });
+
+    testWidgets('a merge says so, then points at Health', (tester) async {
+      const survivor = 'rg-01HZX5N8QW3F4V9T2B7KDSURVV';
+      final repo = grouped(
+        const MetadataEditResult(
+          applied: true,
+          mergedInto: survivor,
+          stripsOwed: 3,
+        ),
+      );
+      repo.entityCards[survivor] = const EntityCard(
+        pid: survivor,
+        kind: EntityCardKind.releaseGroup,
+        title: 'Long Exposure',
+      );
+      await _pump(
+        tester,
+        repo,
+        entity: EditableEntity.releaseGroup,
+        pid: _group,
+      );
+      final raised = _raised(tester);
+      await _clearMbid(tester);
+
+      expect(raised.map(shellMessageText), [
+        'Saved',
+        '3 files may still name the old MusicBrainz ID. Library health lists '
+            'them under "File tags out of sync with the catalog"',
+      ]);
+      expect(raised.last.actionSemanticsId, SemanticsIds.entityStripsOpen);
+    });
+
+    testWidgets('a clear that left nothing owed just says Saved', (
+      tester,
+    ) async {
+      final repo = grouped();
+      await _pump(
+        tester,
+        repo,
+        entity: EditableEntity.releaseGroup,
+        pid: _group,
+      );
+      final raised = _raised(tester);
+      await _clearMbid(tester);
+
+      expect(raised.map(shellMessageText), ['Saved']);
+      expect(raised.single.onAction, isNull);
+    });
+  });
 
   // A save can dissolve a release group whether or not it merged the
   // artist: the group's page goes the way a merged record's does.

@@ -165,6 +165,9 @@ extension WaxFormats on AppLocalizations {
   /// An audio bitrate: "320 kbps".
   String formatBitrate(int kbps) => unitKbps(kbps);
 
+  /// The bits per sample of a lossless file: "24-bit".
+  String formatBitDepth(int bits) => unitBitDepth(bits);
+
   /// A tempo: "128 BPM".
   String formatTempo(int bpm) => unitBpm(bpm);
 

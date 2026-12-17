@@ -272,11 +272,11 @@ func (l *Ingest) runAcquire(ctx context.Context, t *wdb.ToolTask, p toolTaskPara
 		return nil, finalFailure(KindForbidden, "upload rights were revoked", nil)
 	}
 
-	provider, items, listTitle, cut, err := l.acquireList(ctx, t.ID, p)
+	provider, items, list, cut, err := l.acquireList(ctx, t.ID, p)
 	if err != nil {
 		return nil, l.acquireFailure(ctx, t, err)
 	}
-	l.Tools.nameToolTask(ctx, t, listTitle)
+	l.Tools.nameToolTask(ctx, t, list.title)
 	if len(items) == 0 {
 		return nil, finalFailure(KindRefused, "the source lists no downloadable audio", map[string]string{"reason": reasonPlaylistEmpty})
 	}
@@ -292,7 +292,8 @@ func (l *Ingest) runAcquire(ctx context.Context, t *wdb.ToolTask, p toolTaskPara
 		}
 	}
 
-	_, _, _, fetchErr, entriesErr := l.fetchAcquireBatch(ctx, t, p, provider, items, listTitle, uc, 90, false)
+	p.ListURL, p.ListID = list.url, list.id
+	_, _, _, fetchErr, entriesErr := l.fetchAcquireBatch(ctx, t, p, provider, items, list.title, uc, 90, false)
 	if entriesErr != nil {
 		// The files staged; opening their review entries did not. Plain:
 		// a database that would not answer clears without the caller
@@ -454,9 +455,9 @@ func (l *Ingest) fetchAcquireBatch(ctx context.Context, t *wdb.ToolTask, p toolT
 			// A lone video is named by what it carries once fetched.
 			l.Tools.nameToolTask(ctx, t, firstNonEmpty(doc.Tags["TITLE"], item.Title))
 		}
-		if err := l.Tools.editTaskParams(ctx, t, func(p *toolTaskParams) {
-			p.Fetched = append(p.Fetched, fetchedItem{Key: key, Upload: uploadID})
-			p.ListTitle = listTitle
+		if err := l.Tools.editTaskParams(ctx, t, func(q *toolTaskParams) {
+			q.Fetched = append(q.Fetched, fetchedItem{Key: key, Upload: uploadID})
+			q.ListTitle, q.ListURL, q.ListID = listTitle, p.ListURL, p.ListID
 		}); err != nil {
 			l.log.Warn("recording a staged acquisition item", "task", t.ID, "item", key, "err", err)
 		}
@@ -570,7 +571,8 @@ func (l *Ingest) openStrandedEntries(ctx context.Context, t *wdb.ToolTask) error
 			continue
 		}
 		if len(docs) == 0 {
-			entry = toolTaskParams{MediaType: row.MediaType, LibraryPID: row.LibraryPID, IdentifyDeclined: !row.Identify, AcceptBest: row.AcceptBest}
+			entry = toolTaskParams{MediaType: row.MediaType, LibraryPID: row.LibraryPID, IdentifyDeclined: !row.Identify, AcceptBest: row.AcceptBest,
+				ListURL: p.ListURL, ListID: p.ListID}
 		}
 		docs = append(docs, doc)
 		rowByPath[doc.Path] = row.ID
@@ -691,19 +693,22 @@ func kindIsPermanent(k ErrorKind) bool {
 	}
 }
 
+// acquireListing is the list an acquisition reads: its title, and the
+// list's own address and id as its source gives them.
+type acquireListing struct{ title, url, id string }
+
 // acquireList resolves the task's link to the source that reads it, its
-// download list, the list's own title and whether the source stopped
-// listing at its own cap. A video is one item; a playlist or channel
-// enumerates within the enumeration bound, reporting as it reads, and a
-// failed listing is the answer. A source failure comes back as a
-// sourceFault.
-func (l *Ingest) acquireList(ctx context.Context, taskID string, p toolTaskParams) (provider source.Provider, items []acquireItem, title string, cut bool, err error) {
+// download list, the list itself and whether the source stopped listing
+// at its own cap. A video is one item; a playlist or channel enumerates
+// within the enumeration bound, reporting as it reads, and a failed
+// listing is the answer. A source failure comes back as a sourceFault.
+func (l *Ingest) acquireList(ctx context.Context, taskID string, p toolTaskParams) (provider source.Provider, items []acquireItem, list acquireListing, cut bool, err error) {
 	provider, _, shape, err := l.acquireOwner(p.URL, p.Playlist)
 	if err != nil {
-		return nil, nil, "", false, &sourceFault{err}
+		return nil, nil, list, false, &sourceFault{err}
 	}
 	if cmp.Or(p.Shape, shape) == syncsource.ShapeVideo {
-		return provider, []acquireItem{{URL: p.URL}}, "", false, nil
+		return provider, []acquireItem{{URL: p.URL}}, list, false, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, toolRunTimeout)
 	defer cancel()
@@ -716,10 +721,10 @@ func (l *Ingest) acquireList(ctx context.Context, taskID string, p toolTaskParam
 	}
 	en, err := enumerate(ctx, source.Request{URL: p.URL})
 	if err != nil {
-		return nil, nil, "", false, &sourceFault{err}
+		return nil, nil, list, false, &sourceFault{err}
 	}
 	if en.Feed == nil {
-		return provider, nil, "", false, nil
+		return provider, nil, list, false, nil
 	}
 	items = make([]acquireItem, 0, len(en.Feed.Episodes))
 	for _, ep := range en.Feed.Episodes {
@@ -728,7 +733,8 @@ func (l *Ingest) acquireList(ctx context.Context, taskID string, p toolTaskParam
 		}
 		items = append(items, acquireItem{Title: ep.Title, URL: ep.EnclosureURL, GUID: ep.GUID})
 	}
-	return provider, items, strings.TrimSpace(en.Feed.Title), cut, nil
+	list = acquireListing{title: strings.TrimSpace(en.Feed.Title), url: en.Feed.Link, id: en.SourceID}
+	return provider, items, list, cut, nil
 }
 
 // fetchAcquireItem downloads one item into upload staging with the
@@ -939,14 +945,16 @@ func (l *Ingest) openAcquireUnit(ctx context.Context, t *wdb.ToolTask, p toolTas
 			Title:      firstNonEmpty(first.Tags["ALBUM"], first.Title),
 			Artist:     firstNonEmpty(first.Tags["ALBUMARTIST"], first.Artist),
 		}
+		payload := reviewPayload{
+			Tracks: unitDocs, Suggested: suggestedQueryFor(p.MediaType, unit), List: listTitle,
+			AcceptBest: p.AcceptBest,
+		}
 		if book {
 			entry.ID = newReviewID()
 			entry.Title = bookUnitTitle(nil, unitDocs, listTitle, entry.ID)
+			payload.ListURL, payload.ListID = p.ListURL, p.ListID
 		}
-		id, err := l.openLinkedReviewEntry(ctx, entry, reviewPayload{
-			Tracks: unitDocs, Suggested: suggestedQueryFor(p.MediaType, unit), List: listTitle,
-			AcceptBest: p.AcceptBest,
-		}, !p.IdentifyDeclined, uploadIDs)
+		id, err := l.openLinkedReviewEntry(ctx, entry, payload, !p.IdentifyDeclined, uploadIDs)
 		var gone *wdb.UnlinkableUploadError
 		if !errors.As(err, &gone) {
 			return id, err

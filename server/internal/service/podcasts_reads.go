@@ -260,6 +260,9 @@ func (l *Podcasts) showDTO(ctx context.Context, uc *UserCtx, pod *model.Podcast,
 		out.FeedURL = own
 	case !l.showIsPrivate(ctx, pod):
 		out.FeedURL = pod.FeedURL
+	case pod.SourceType == model.SourceYouTube:
+		// A YouTube show's link is its list's address, withheld with it.
+		out.Link = ""
 	}
 	st, err := l.db.FeedStateFor(ctx, string(pod.PID))
 	if err == nil {

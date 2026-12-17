@@ -10,6 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/colespringer/waxbin/model"
+	"github.com/colespringer/waxbin/source"
 )
 
 // openOwnURLFixture is a service with podcasts on, its admin, two more
@@ -215,6 +218,65 @@ func TestAPrivateShowIsGivenToItsFollowersByTheirOwnAddress(t *testing.T) {
 	}
 	if detail.Show.FeedURL != "" {
 		t.Errorf("someone who does not follow the private show is shown %q, want no address", detail.Show.FeedURL)
+	}
+}
+
+// A private YouTube show's link is its list's address, the show's feed
+// address in substance, so someone who does not follow it is shown
+// neither. A private feed's link names its website and stays.
+func TestAPrivateYouTubeShowsLinkGoesToItsFollowersAlone(t *testing.T) {
+	list := "https://www.youtube.com/playlist?list=PLsecret"
+	tube := &source.Mock{Type: model.SourceYouTube, IdentityKey: "youtube:PLsecret", SourceID: "PLsecret", Feed: &model.Feed{
+		Title: "Unlisted List", Link: list,
+		Episodes: []model.FeedEpisode{{GUID: "v1", Title: "One", EnclosureURL: "https://www.youtube.com/watch?v=v1", EnclosureType: "video/mp4"}}}}
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/rss+xml")
+		fmt.Fprintf(w, `<?xml version="1.0"?><rss version="2.0"><channel><title>Site Show</title><link>https://show.example/</link>
+<item><title>One</title><guid>site-1</guid><enclosure url="http://%s/one.mp3" type="audio/mpeg" length="1"/></item></channel></rss>`, r.Host)
+	}))
+	t.Cleanup(site.Close)
+	dir := t.TempDir()
+	ctx, svc, admin, _ := openServiceAt(t, dir, func(cfg *Config) {
+		cfg.PodcastDir = filepath.Join(dir, "podcasts")
+		cfg.PodcastRootName = "podcasts"
+		cfg.AllowPrivateFeedHosts = true
+		cfg.SourceProviders = []source.Provider{tube}
+	})
+	carol := otherAccount(t, ctx, svc, "carol")
+	for _, tc := range []struct {
+		name     string
+		req      SubscribeRequest
+		link     string
+		withheld bool
+	}{
+		{"a YouTube list", SubscribeRequest{URL: list, SourceType: "youtube"}, list, true},
+		{"a feed", SubscribeRequest{URL: site.URL + "/feed.xml"}, "https://show.example/", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sub, _, err := svc.Podcasts.Subscribe(ctx, admin, tc.req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := svc.Podcasts.PutSubscriptionSettings(ctx, admin, sub.Show.PID, SubscriptionSettings{Private: true}); err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range []struct {
+				who  string
+				uc   *UserCtx
+				want string
+			}{{"its follower", admin, tc.link}, {"someone who does not follow it", carol, tc.link}} {
+				if r.uc == carol && tc.withheld {
+					r.want = ""
+				}
+				detail, err := svc.Podcasts.DetailFor(ctx, r.uc, sub.Show.PID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if detail.Show.Link != r.want {
+					t.Errorf("%s is shown link %q, want %q", r.who, detail.Show.Link, r.want)
+				}
+			}
+		})
 	}
 }
 

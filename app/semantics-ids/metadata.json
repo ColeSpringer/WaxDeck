@@ -33,6 +33,8 @@
     "entityRenameConfirm": "entity-rename-confirm",
     "entityRenameField": "entity-rename-field-{name}",
     "entityRenameWriteBack": "entity-rename-writeback",
+    "entityStripsOpen": "entity-strips-open",
+    "entityStripsWrite": "entity-strips-write",
     "fieldLock": "field-lock-{name}",
     "lyricsField": "lyrics-field",
     "lyricsPreview": "lyrics-preview",

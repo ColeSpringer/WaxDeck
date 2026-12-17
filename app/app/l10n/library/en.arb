@@ -343,6 +343,38 @@
   "@libraryFileDeleteCopy": {
     "description": "Accessible label of the button that deletes one copy from an item's file list, leaving the item on its own file."
   },
+  "libraryFileDeleteFile": "Delete this file",
+  "@libraryFileDeleteFile": {
+    "description": "Accessible label of the button that deletes one file of a book in parts from the item's file list, which removes that part's audio from the book."
+  },
+  "libraryFileDeleteOtherEncodings": "Delete other encodings",
+  "@libraryFileDeleteOtherEncodings": {
+    "description": "Button under the Details sheet's Files row that deletes every other encoding of a book at once, leaving the book on its own files."
+  },
+  "libraryFilePlace": "Part {part}",
+  "@libraryFilePlace": {
+    "description": "Caption under a file of a book in the Details sheet's file list: the part of the book the file stands at.",
+    "placeholders": {
+      "part": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "libraryFilePlaceOnDisc": "Disc {disc}, part {part}",
+  "@libraryFilePlaceOnDisc": {
+    "description": "Caption under a file of a book in the Details sheet's file list: the disc and the part on it the file stands at, for a book whose parts are numbered by disc.",
+    "placeholders": {
+      "disc": {
+        "type": "int",
+        "example": "2"
+      },
+      "part": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
   "libraryFileRoleCopy": "Copy",
   "@libraryFileRoleCopy": {
     "description": "What one file in an item's file list is: another file holding the same audio, kept beside the item rather than made an item of its own."

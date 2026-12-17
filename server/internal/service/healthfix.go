@@ -317,6 +317,9 @@ type healthFixSummary struct {
 	JobPIDs []string       `json:"jobPids,omitempty"`
 	// Scoped is how many items a fix queued for chosen items names.
 	Scoped int `json:"scoped,omitempty"`
+	// paidEntities is the albums and release groups whose ids a write
+	// fix wrote again this run, which pays every member file at once.
+	paidEntities map[model.PID]bool
 }
 
 // runHealthFixTask works a health-fix task's items, then re-checks the

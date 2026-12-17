@@ -19,6 +19,7 @@ import '../shell/shell_messages.dart';
 import '../sync/catalog_writes.dart';
 import 'artwork_manager.dart';
 import 'rename_section.dart';
+import 'strips_owed.dart';
 
 /// The two catalog entities editable at their own location beside the
 /// release: an artist and a release group. One screen, because their
@@ -258,6 +259,13 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
     final l10n = context.l10n;
     final follow = EditFollow.of(context, pid: widget.pid);
     final writes = ref.read(catalogWritesProvider);
+    final owed = StripsOwed.of(
+      context,
+      entityType: widget.entity.wire,
+      pid: widget.pid,
+      writeBack: _writeBack,
+      lock: _lock,
+    );
     try {
       final result = await ref
           .read(repositoryProvider)
@@ -292,15 +300,17 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
       // not the screen is still up.
       if (result.mergedInto case final survivor?) {
         unawaited(
-          follow.merged(
-            survivor,
-            said: (l10n) => l10n.musicAlbumEditorSaved,
-            folded: result.folded,
-          ),
+          follow
+              .merged(
+                survivor,
+                said: (l10n) => l10n.musicAlbumEditorSaved,
+                folded: result.folded,
+              )
+              .then((_) => owed.say(result)),
         );
       } else {
         unawaited(follow.folded(result.folded));
-        messenger.show(l10n.musicAlbumEditorSaved);
+        if (!owed.say(result)) messenger.show(l10n.musicAlbumEditorSaved);
       }
     } on WaxDeckApiException catch (e) {
       messenger.show(

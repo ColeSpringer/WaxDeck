@@ -7,10 +7,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -19,6 +21,7 @@ import (
 	"github.com/colespringer/waxbin"
 	"github.com/colespringer/waxbin/inbox"
 	"github.com/colespringer/waxbin/model"
+	"github.com/colespringer/waxbin/scan"
 	"github.com/colespringer/waxdeck/fixtures"
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
 	"github.com/colespringer/waxflow"
@@ -985,8 +988,8 @@ func wantOrigin(t *testing.T, ctx context.Context, svc *Library, pid, url string
 }
 
 // Tracks downloaded together as music each keep the address they were
-// downloaded from, though their unit is planned as one import, and none
-// owes a tag write for it.
+// downloaded from, though their unit lands in one import, and none owes
+// a tag write for it.
 func TestDownloadedTracksEachKeepTheirAddress(t *testing.T) {
 	ctx, svc, uc := managedUploadFixture(t)
 	dir := t.TempDir()
@@ -994,8 +997,16 @@ func TestDownloadedTracksEachKeepTheirAddress(t *testing.T) {
 		unitTrack(t, dir, "one", "Listed one", "1"): "https://tube.example/watch?v=one",
 		unitTrack(t, dir, "two", "Listed two", "2"): "https://tube.example/watch?v=two",
 	})
+	applies := 0
+	svc.Ingest.applyImportHook = func(ctx context.Context, plan *inbox.Plan) (*inbox.Report, error) {
+		applies++
+		return svc.lib.ApplyImport(ctx, plan)
+	}
 	if _, err := svc.Ingest.importEntryFiles(ctx, uc, &entry, &payload); err != nil {
 		t.Fatal(err)
+	}
+	if applies != 1 {
+		t.Errorf("the album landed in %d imports, want one", applies)
 	}
 	for _, doc := range payload.Tracks {
 		if doc.PID == "" || doc.Joined {
@@ -1108,14 +1119,61 @@ func TestABooksLaterPartsLandAfterThePartsItHolds(t *testing.T) {
 			later := pendingUnitIn(t, ctx, svc, uc, "audiobook", folder,
 				chapterPartOf(t, dir, "chapter-03", "Chapter 03", 4*time.Second),
 				chapterPartOf(t, dir, "chapter-04", "Chapter 04", 5*time.Second))
-			if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, later, "as-is", "", "", false); err != nil {
+			_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, later, "as-is", "", "", false)
+			if err != nil {
 				t.Fatalf("deciding the later parts: %v", err)
 			}
-			if book, got := landedBook(t, ctx, svc, first).PID, landedBook(t, ctx, svc, later).PID; got != book {
-				t.Fatalf("the later parts landed on %s, want the book %s", got, book)
+			book := landedBook(t, ctx, svc, first)
+			if got := landedBook(t, ctx, svc, later).PID; got != book.PID {
+				t.Fatalf("the later parts landed on %s, want the book %s", got, book.PID)
+			}
+			want := []string{`chapter-03.flac: added to "` + book.Title + `" as part 3`, `chapter-04.flac: added to "` + book.Title + `" as part 4`}
+			if !slices.Equal(warnings, want) {
+				t.Errorf("warnings = %q, want %q", warnings, want)
 			}
 			wantCatalogPlaces(t, ctx, svc, first, map[string]int{"Chapter 01": 1, "Chapter 02": 2, "Chapter 03": 3, "Chapter 04": 4})
 		})
+	}
+}
+
+// An epilogue sent later with the book's last chapter sorts after it,
+// but is told and stamped as no part number, not its sort place.
+func TestABooksLaterEpilogueTakesNoPartNumber(t *testing.T) {
+	ctx, svc, uc := managedUploadFixture(t)
+	dir := t.TempDir()
+	first := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Ann Author/Unit Book",
+		chapterPartOf(t, dir, "chapter-01", "Chapter 01", 2*time.Second),
+		chapterPartOf(t, dir, "chapter-02", "Chapter 02", 3*time.Second))
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, first, "as-is", "", "", false); err != nil {
+		t.Fatal(err)
+	}
+	later := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Ann Author/Unit Book",
+		chapterPartOf(t, dir, "chapter-03", "Chapter 03", 4*time.Second),
+		chapterPartOf(t, dir, "epilogue", "Epilogue", 5*time.Second))
+	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, later, "as-is", "", "", false)
+	if err != nil {
+		t.Fatalf("deciding the later parts: %v", err)
+	}
+	book := landedBook(t, ctx, svc, first)
+	want := []string{`chapter-03.flac: added to "` + book.Title + `" as part 3`, `epilogue.flac: added to "` + book.Title + `"`}
+	if !slices.Equal(warnings, want) {
+		t.Errorf("warnings = %q, want %q", warnings, want)
+	}
+	refs, err := svc.lib.ItemFiles(ctx, book.PID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range refs {
+		tags, _, err := parseFileTags(ctx, string(r.Path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tags["TITLE"] != "Epilogue" {
+			continue
+		}
+		if tags["TRACKNUMBER"] != "" || r.Position <= 3 {
+			t.Errorf("the epilogue is stamped track %q at place %d, want none and after chapter 3", tags["TRACKNUMBER"], r.Position)
+		}
 	}
 }
 
@@ -1127,7 +1185,7 @@ func TestABookSentAgainInAnotherEncodingPairsEachPart(t *testing.T) {
 		name, title string
 		length      time.Duration
 	}{{"harbour", "The Harbour", 2 * time.Second}, {"storm", "The Storm", 3 * time.Second}, {"return", "The Return", 4 * time.Second}}
-	send := func(codec fixtures.Codec) string {
+	send := func(codec fixtures.Codec) (string, []string) {
 		dir := t.TempDir()
 		var paths []string
 		for _, p := range parts {
@@ -1141,13 +1199,14 @@ func TestABookSentAgainInAnotherEncodingPairsEachPart(t *testing.T) {
 			paths = append(paths, got[0])
 		}
 		id := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Ann Author/Unit Book", paths...)
-		if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false); err != nil {
+		_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
+		if err != nil {
 			t.Fatalf("deciding the %s parts: %v", codec, err)
 		}
-		return id
+		return id, warnings
 	}
-	first := send(fixtures.CodecVorbis)
-	again := send(fixtures.CodecFLAC)
+	first, _ := send(fixtures.CodecVorbis)
+	again, warnings := send(fixtures.CodecFLAC)
 
 	book := landedBook(t, ctx, svc, first).PID
 	if got := landedBook(t, ctx, svc, again).PID; got != book {
@@ -1177,53 +1236,296 @@ func TestABookSentAgainInAnotherEncodingPairsEachPart(t *testing.T) {
 			t.Errorf("place %d holds %v, want one part and its other encoding", place, files)
 		}
 	}
+	wantWarnings(t, warnings, "plays", 1, 2, 3)
 }
 
-// A book whose parts number nothing, sent again in its own codec at
-// another bit rate, is refused: the import does not pair the two, and
-// appending them would double the book. Nothing lands.
-func TestABookSentAgainInItsCodecAtAnotherRateIsRefused(t *testing.T) {
-	ctx, svc, uc := managedUploadFixture(t)
-	lengths := []time.Duration{2 * time.Second, 3 * time.Second, 4 * time.Second}
-	titles := []string{"The Harbour", "The Storm", "The Return"}
-	send := func(bitrate int) (string, error) {
-		dir := t.TempDir()
-		var paths []string
-		for i, title := range titles {
-			paths = append(paths, bookMP3(t, dir, []string{"harbour", "storm", "return"}[i], title, lengths[i], bitrate))
+// unitChapters are a book's three chapters in the order their names
+// sort, each running a length no other comes within a second of.
+var unitChapters = []struct {
+	name, title string
+	length      time.Duration
+}{{"harbour", "The Harbour", 2 * time.Second}, {"island", "The Island", 4 * time.Second}, {"jetty", "The Jetty", 6 * time.Second}}
+
+// sendBookMP3s uploads the first n of unitChapters as one audiobook at
+// bitrate, each part tagged with extra and, when numbered, its own
+// TRACKNUMBER, decides it as-is and answers the entry with the decide's
+// warnings.
+func sendBookMP3s(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, n, bitrate int, numbered bool) (string, []string) {
+	t.Helper()
+	dir := t.TempDir()
+	var paths []string
+	for i, c := range unitChapters[:n] {
+		var extra map[string]string
+		if numbered {
+			extra = map[string]string{"TRACKNUMBER": strconv.Itoa(i + 1)}
 		}
-		id := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Ann Author/Unit Book", paths...)
-		_, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
-		return id, err
+		paths = append(paths, bookMP3(t, dir, c.name, c.title, c.length, bitrate, extra))
 	}
-	first, err := send(64000)
+	id := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Ann Author/Unit Book", paths...)
+	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
+	if err != nil {
+		t.Fatalf("deciding the %d kb/s parts: %v", bitrate/1000, err)
+	}
+	return id, warnings
+}
+
+// bookRates reads a book's files by place, each as "plays" or
+// "alternate" with its bit rate in kb/s, the playing file first.
+func bookRates(t *testing.T, ctx context.Context, svc *Library, book model.PID) map[int][]string {
+	t.Helper()
+	refs, err := svc.lib.ItemFiles(ctx, book)
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, err := send(128000)
-	if KindOf(err) != KindConflict || !strings.Contains(err.Error(), "held by part") {
-		t.Fatalf("deciding the 128 kb/s parts = %v, want a conflict naming the part holding a place", err)
+	out := map[int][]string{}
+	for _, r := range refs {
+		role := "plays"
+		if r.Role == fileRoleAlternate {
+			role = "alternate"
+		}
+		out[r.Position] = append(out[r.Position], fmt.Sprintf("%s %d", role, r.Bitrate))
 	}
-	if _, p := decidedEntry(t, ctx, svc, again); anyLanded(p.Tracks) {
-		t.Errorf("tracks = %+v, want none landed", p.Tracks)
+	for _, files := range out {
+		slices.SortFunc(files, func(a, b string) int { return strings.Compare(b, a) })
 	}
+	return out
+}
+
+// wantRates compares a book's files by place with want.
+func wantRates(t *testing.T, ctx context.Context, svc *Library, book model.PID, want map[int][]string) {
+	t.Helper()
+	got := bookRates(t, ctx, svc, book)
+	if !maps.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("the book holds %v, want %v", got, want)
+	}
+}
+
+// wantWarnings checks one warning per file, each naming its part of the
+// book and saying what it does there.
+func wantWarnings(t *testing.T, warnings []string, says string, parts ...int) {
+	t.Helper()
+	if len(warnings) != len(parts) {
+		t.Fatalf("warnings = %q, want one for each of parts %v", warnings, parts)
+	}
+	for i, part := range parts {
+		name := fmt.Sprintf("part %d of \"Unit Book\"", part)
+		if !strings.Contains(warnings[i], name) || !strings.Contains(warnings[i], says) ||
+			!strings.Contains(warnings[i], "book's details") || strings.Contains(warnings[i], ";") {
+			t.Errorf("warning %q, want it to name %s, say %q and point at the book's details", warnings[i], name, says)
+		}
+	}
+}
+
+// A book whose parts number nothing, sent again in its own codec at a
+// better bit rate, pairs each part with its new encoding: the better
+// file plays at each place and the old one stays beside it.
+func TestABookSentAgainInItsCodecAtAnotherRatePairsEachPart(t *testing.T) {
+	ctx, svc, uc := managedUploadFixture(t)
+	first, _ := sendBookMP3s(t, ctx, svc, uc, 3, 64000, false)
+	again, warnings := sendBookMP3s(t, ctx, svc, uc, 3, 128000, false)
+	book := landedBook(t, ctx, svc, first).PID
+	if got := landedBook(t, ctx, svc, again).PID; got != book {
+		t.Fatalf("the 128 kb/s parts landed on %s, want the book %s", got, book)
+	}
+	wantRates(t, ctx, svc, book, map[int][]string{
+		1: {"plays 128", "alternate 64"}, 2: {"plays 128", "alternate 64"}, 3: {"plays 128", "alternate 64"}})
+	wantWarnings(t, warnings, "plays", 1, 2, 3)
+}
+
+// A better download that brings the part the old one lacked pairs the
+// parts the book holds and adds the one it did not.
+func TestABookSentAgainWithAPartItLackedPairsAndAddsIt(t *testing.T) {
+	ctx, svc, uc := managedUploadFixture(t)
+	first, _ := sendBookMP3s(t, ctx, svc, uc, 2, 64000, false)
+	again, warnings := sendBookMP3s(t, ctx, svc, uc, 3, 128000, false)
+	book := landedBook(t, ctx, svc, first).PID
+	if got := landedBook(t, ctx, svc, again).PID; got != book {
+		t.Fatalf("the 128 kb/s parts landed on %s, want the book %s", got, book)
+	}
+	wantRates(t, ctx, svc, book, map[int][]string{
+		1: {"plays 128", "alternate 64"}, 2: {"plays 128", "alternate 64"}, 3: {"plays 128"}})
+	if len(warnings) != 3 {
+		t.Fatalf("warnings = %q, want one for each part", warnings)
+	}
+	wantWarnings(t, warnings[:2], "plays", 1, 2)
+	if want := `jetty.mp3: added to "Unit Book" as part 3`; warnings[2] != want {
+		t.Errorf("the new part's warning = %q, want %q", warnings[2], want)
+	}
+}
+
+// Some of a book's parts sent again in a better encoding name the count
+// of parts the book holds, not how many were sent.
+func TestABooksFirstPartsSentAgainNameTheBooksCount(t *testing.T) {
+	ctx, svc, uc := managedUploadFixture(t)
+	first, _ := sendBookMP3s(t, ctx, svc, uc, 3, 64000, false)
+	sendBookMP3s(t, ctx, svc, uc, 2, 128000, false)
 	refs, err := svc.lib.ItemFiles(ctx, landedBook(t, ctx, svc, first).PID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var places []int
+	playing := 0
 	for _, r := range refs {
-		places = append(places, r.Position)
+		if r.Role == fileRoleAlternate || r.Bitrate != 128 {
+			continue
+		}
+		playing++
+		tags, _, err := parseFileTags(ctx, string(r.Path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tags["TRACKTOTAL"] != "3" {
+			t.Errorf("part %d's new file names %q parts, want the book's 3", r.Position, tags["TRACKTOTAL"])
+		}
 	}
-	slices.Sort(places)
-	if !slices.Equal(places, []int{1, 2, 3}) {
-		t.Errorf("the book holds files at %v, want its three parts alone", places)
+	if playing != 2 {
+		t.Fatalf("the book plays %d of the new files, want 2", playing)
+	}
+}
+
+// A book sent again at a lower bit rate keeps its own files playing: the
+// new ones wait beside them.
+func TestABookSentAgainAtALowerRateKeepsItsPartsPlaying(t *testing.T) {
+	ctx, svc, uc := managedUploadFixture(t)
+	first, _ := sendBookMP3s(t, ctx, svc, uc, 3, 128000, false)
+	_, warnings := sendBookMP3s(t, ctx, svc, uc, 3, 64000, false)
+	wantRates(t, ctx, svc, landedBook(t, ctx, svc, first).PID, map[int][]string{
+		1: {"plays 128", "alternate 64"}, 2: {"plays 128", "alternate 64"}, 3: {"plays 128", "alternate 64"}})
+	wantWarnings(t, warnings, "kept beside", 1, 2, 3)
+}
+
+// A book cut at fixed times runs every part as long, so new chapters
+// sent later at the book's own rate run as long as the parts at the
+// places their batch gives them: they are refused for those places,
+// never paired with the parts as other encodings.
+func TestABooksLaterChaptersAsLongAsItsPartsAreRefused(t *testing.T) {
+	ctx, svc, uc := managedUploadFixture(t)
+	first, _ := sendBookMP3s(t, ctx, svc, uc, 3, 64000, false)
+	dir := t.TempDir()
+	var paths []string
+	for i, name := range []string{"kelp", "lagoon", "marsh"} {
+		// Other audio, within the length a re-encode may drift by.
+		paths = append(paths, bookMP3(t, dir, name, "Chapter "+name, unitChapters[i].length+300*time.Millisecond, 64000, nil))
+	}
+	id := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Ann Author/Unit Book", paths...)
+	_, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
+	if err == nil || !strings.Contains(err.Error(), "its assigned place is held by part") || !strings.Contains(err.Error(), `"Unit Book"`) {
+		t.Fatalf("deciding the later chapters: %v, want them refused for the places \"Unit Book\" holds", err)
+	}
+	wantRates(t, ctx, svc, landedBook(t, ctx, svc, first).PID, map[int][]string{1: {"plays 64"}, 2: {"plays 64"}, 3: {"plays 64"}})
+}
+
+// Two average rates are two encodings at the steps a re-encode takes,
+// not at the few percent chapters cut from one VBR file differ by.
+func TestRatesApartAtAReEncodesStepsOnly(t *testing.T) {
+	for _, c := range []struct {
+		a, b int
+		want bool
+	}{{64, 128, true}, {128, 96, true}, {128, 160, true}, {160, 192, true},
+		{64, 64, false}, {61, 66, false}, {58, 64, false}, {0, 128, false}, {128, 0, false}} {
+		if got := ratesApart(c.a, c.b); got != c.want {
+			t.Errorf("ratesApart(%d, %d) = %v, want %v", c.a, c.b, got, c.want)
+		}
+	}
+}
+
+// A book whose parts number themselves, as an MP3 audiobook's tags do,
+// sent again at a better bit rate pairs each part with its new encoding
+// rather than being refused for the names its parts stand at.
+func TestANumberedBookSentAgainInItsCodecPairsEachPart(t *testing.T) {
+	ctx, svc, uc := managedUploadFixture(t)
+	first, _ := sendBookMP3s(t, ctx, svc, uc, 3, 64000, true)
+	again, warnings := sendBookMP3s(t, ctx, svc, uc, 3, 128000, true)
+	book := landedBook(t, ctx, svc, first).PID
+	if got := landedBook(t, ctx, svc, again).PID; got != book {
+		t.Fatalf("the 128 kb/s parts landed on %s, want the book %s", got, book)
+	}
+	wantRates(t, ctx, svc, book, map[int][]string{
+		1: {"plays 128", "alternate 64"}, 2: {"plays 128", "alternate 64"}, 3: {"plays 128", "alternate 64"}})
+	wantWarnings(t, warnings, "plays", 1, 2, 3)
+}
+
+// A book sent again with its own audio under new tags, as a tagger's
+// fix makes it, lands as copies of its parts, not as other encodings.
+func TestABookSentAgainWithItsOwnAudioIsACopyOfEachPart(t *testing.T) {
+	ctx, svc, uc := managedUploadFixture(t)
+	first, _ := sendBookMP3s(t, ctx, svc, uc, 3, 64000, false)
+	dir := t.TempDir()
+	var paths []string
+	for _, c := range unitChapters {
+		paths = append(paths, bookMP3(t, dir, c.name, c.title, c.length, 64000, map[string]string{"GENRE": "Audiobook"}))
+	}
+	id := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Ann Author/Unit Book", paths...)
+	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRates(t, ctx, svc, landedBook(t, ctx, svc, first).PID, map[int][]string{
+		1: {"plays 64", "alternate 64"}, 2: {"plays 64", "alternate 64"}, 3: {"plays 64", "alternate 64"}})
+	want := []string{
+		"harbour.mp3: already in the library; added to the item that holds it, which keeps its details",
+		"island.mp3: already in the library; added to the item that holds it, which keeps its details",
+		"jetty.mp3: already in the library; added to the item that holds it, which keeps its details",
+	}
+	if !slices.Equal(warnings, want) {
+		t.Errorf("warnings = %q, want %q", warnings, want)
+	}
+}
+
+// A one-file book, whose file stands at no part number, sent again with
+// its own audio under new tags is a copy, and its warning names no part.
+func TestAOneFileBookSentAgainWithItsOwnAudioNamesNoPart(t *testing.T) {
+	ctx, svc, uc := managedUploadFixture(t)
+	first, _ := sendBookMP3s(t, ctx, svc, uc, 1, 64000, false)
+	c := unitChapters[0]
+	id := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Ann Author/Unit Book",
+		bookMP3(t, t.TempDir(), c.name, c.title, c.length, 64000, map[string]string{"GENRE": "Audiobook"}))
+	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRates(t, ctx, svc, landedBook(t, ctx, svc, first).PID, map[int][]string{0: {"plays 64", "alternate 64"}})
+	want := "harbour.mp3: already in the library; added to the item that holds it, which keeps its details"
+	if len(warnings) != 1 || warnings[0] != want {
+		t.Errorf("warnings = %q, want %q", warnings, want)
+	}
+}
+
+// Another encoding of a book's file at no part number names the book
+// alone.
+func TestAnEncodingAtNoPartNamesTheBookAlone(t *testing.T) {
+	ctx, svc, _ := managedUploadFixture(t)
+	for _, v := range []scan.Verdict{scan.VerdictCopy, scan.VerdictJoined} {
+		got := svc.Ingest.encodingWords(ctx, nil, "book.m4b", v, 0, "")
+		if strings.Contains(got, "part 0") || !strings.Contains(got, "the book") {
+			t.Errorf("%v: %q, want it to name the book and no part", v, got)
+		}
+	}
+}
+
+// A book's title is named in an import's words only to someone who may
+// see the book: anyone else, and an import nobody decides, reads "the
+// book".
+func TestAnImportNamesABookOnlyToWhoMaySeeIt(t *testing.T) {
+	ctx, svc, uc := managedUploadFixture(t)
+	first, _ := sendBookMP3s(t, ctx, svc, uc, 2, 64000, false)
+	book := landedBook(t, ctx, svc, first).PID
+	if title, at := svc.Ingest.bookPlaceWords(ctx, uc, 2, book); title != `"Unit Book"` || at != "part 2" {
+		t.Errorf("to the uploader: %s, %s, want \"Unit Book\", part 2", title, at)
+	}
+	ungranted := &UserCtx{ID: uc.ID, CatalogPID: uc.CatalogPID, Libraries: map[string]bool{}, Explicit: true}
+	for name, who := range map[string]*UserCtx{"no grant": ungranted, "nobody": nil} {
+		if title, _ := svc.Ingest.bookPlaceWords(ctx, who, 2, book); title != "the book" {
+			t.Errorf("to %s: %s, want the book", name, title)
+		}
+		if got := svc.Ingest.encodingWords(ctx, who, "harbour.mp3", scan.VerdictCopy, 1, book); strings.Contains(got, "Unit Book") {
+			t.Errorf("to %s: %q names the book", name, got)
+		}
 	}
 }
 
 // bookMP3 is a book part as an MP3 at bitrate (bits per second), naming
-// only its chapter.
-func bookMP3(t *testing.T, dir, name, title string, length time.Duration, bitrate int) string {
+// its chapter and any extra tags.
+func bookMP3(t *testing.T, dir, name, title string, length time.Duration, bitrate int, extra map[string]string) string {
 	t.Helper()
 	data, err := os.ReadFile(chapterPartOf(t, t.TempDir(), name, title, length))
 	if err != nil {
@@ -1235,9 +1537,12 @@ func bookMP3(t *testing.T, dir, name, title string, length time.Duration, bitrat
 		t.Fatal(err)
 	}
 	defer f.Close()
+	tags := []container.Tag{{Key: "ARTIST", Value: "Ann Author"}, {Key: "TITLE", Value: title}}
+	for _, k := range slices.Sorted(maps.Keys(extra)) {
+		tags = append(tags, container.Tag{Key: k, Value: extra[k]})
+	}
 	if _, err := waxflow.New().Transcode(context.Background(), container.BytesSource(data), "flac", f,
-		waxflow.TranscodeOptions{Format: "mp3", Bitrate: bitrate},
-		waxflow.WithTags([]container.Tag{{Key: "ARTIST", Value: "Ann Author"}, {Key: "TITLE", Value: title}})); err != nil {
+		waxflow.TranscodeOptions{Format: "mp3", Bitrate: bitrate}, waxflow.WithTags(tags)); err != nil {
 		t.Fatal(err)
 	}
 	return out

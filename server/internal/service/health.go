@@ -673,24 +673,13 @@ func (l *Health) itemFindings(ctx context.Context, it *model.ItemView, findings 
 }
 
 // owedToFiles drops the owed keys no file is to be written: a track's
-// recording id another track holds, read in held, and owedClears. A
-// clean-up pass's values are left out where the rows are read.
+// recording id another track holds, read in held. A clean-up pass's
+// values are left out where the rows are read.
 func owedToFiles(it *model.ItemView, keys []string, held recordingHolders) []string {
-	keys = owedClears(it, keys)
 	if it.Kind != model.KindTrack || !slices.Contains(keys, recordingIDField) || !held.heldElsewhere(it.PID, it.MBID) {
 		return keys
 	}
 	return slices.DeleteFunc(slices.Clone(keys), func(k string) bool { return k == recordingIDField })
-}
-
-// owedClears drops an owed album or release-group id the item's album or
-// release group no longer holds: a clear in the catalog alone, which
-// nothing can strip from the files later, so a fix could never pay it.
-func owedClears(it *model.ItemView, keys []string) []string {
-	return slices.DeleteFunc(slices.Clone(keys), func(k string) bool {
-		return (k == model.OwedAlbumMBID && it.AlbumMBID == "") ||
-			(k == model.OwedReleaseGroupMBID && it.ReleaseGroupMBID == "")
-	})
 }
 
 // heldRecordings reads in one query which tracks hold the recording ids
@@ -707,7 +696,6 @@ func (l *Health) heldRecordings(ctx context.Context, items []*model.ItemView, fi
 			continue
 		}
 		rules, _, owed := l.itemFindings(ctx, it, findings)
-		owed = owedClears(it, owed)
 		if !slices.Contains(rules, ruleWriteUnsynced) && slices.Contains(owed, recordingIDField) &&
 			!slices.ContainsFunc(owed, func(k string) bool { return k != recordingIDField }) {
 			ids = append(ids, it.MBID)
@@ -1135,14 +1123,21 @@ func decodeHealthCursor(s string) (count int, title, pid string, ok bool) {
 
 // QueueHealthSweep flags an off-schedule full sweep. The 202 answers
 // immediately; the main-registered health worker sees the flag on its
-// next tick and runs RunHealthSweep. The flag names who asked and when,
-// so a request made while a sweep runs outlives that sweep.
+// next tick and runs RunHealthSweep.
 func (l *Health) QueueHealthSweep(ctx context.Context, uc *UserCtx) error {
 	if !uc.Admin {
 		return &Error{Kind: KindForbidden, Msg: "administrators only"}
 	}
+	return l.requestHealthSweep(ctx, uc.ID)
+}
+
+// requestHealthSweep sets the sweep request flag, naming who asked and
+// when, so a request made while a sweep runs outlives that sweep. One flag
+// holds every request, so requests made before the worker's next tick
+// make one sweep.
+func (l *Health) requestHealthSweep(ctx context.Context, who string) error {
 	now := time.Now().UnixNano()
-	if err := l.db.SettingSet(ctx, healthSweepReqKey, uc.ID+"@"+strconv.FormatInt(now, 10), now); err != nil {
+	if err := l.db.SettingSet(ctx, healthSweepReqKey, who+"@"+strconv.FormatInt(now, 10), now); err != nil {
 		return &Error{Kind: KindInternal, Err: err}
 	}
 	l.Jobs.emitEveryoneEvent(ctx, eventHealth)

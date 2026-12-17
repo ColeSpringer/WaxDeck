@@ -154,7 +154,7 @@ func (p *Provider) Enumerate(ctx context.Context, req source.Request) (*source.E
 	if err != nil {
 		return nil, waxerr.Wrap(waxerr.CodeIO, "stubsource.Enumerate", err)
 	}
-	feed := &model.Feed{Title: m.Title}
+	feed := &model.Feed{Title: m.Title, Link: req.URL}
 	for _, e := range m.Entries {
 		feed.Episodes = append(feed.Episodes, model.FeedEpisode{
 			GUID:          e.ID,

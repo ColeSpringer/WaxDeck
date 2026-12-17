@@ -424,8 +424,12 @@ mixin FakeLibrary on FakeRepositoryState implements LibraryApi {
     return ItemResolution(items: items, departed: departed);
   }
 
+  /// How many times each album's detail has been read.
+  final Map<String, int> albumDetailReads = {};
+
   @override
   Future<AlbumDetail> getAlbum(String pid) async {
+    albumDetailReads[pid] = (albumDetailReads[pid] ?? 0) + 1;
     final album = albums[pid];
     if (album == null) {
       throw WaxDeckApiException(

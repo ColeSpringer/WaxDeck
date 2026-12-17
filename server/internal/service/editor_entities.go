@@ -57,7 +57,17 @@ func (l *Editor) EditEntity(ctx context.Context, entityType, apiEntityPID string
 			out.MovedAlbums = append(out.MovedAlbums, apiPID(PrefixAlbum, moved))
 		}
 		out.Folded = foldedOf(rep.Merges, pid)
+		out.StripsOwed = rep.StripsOwed
 		l.repointMerged(ctx, rep.Merges)
+	}
+	// Files left owing a strip are listed by the write rule, which reads
+	// the health index only a sweep writes. A clear written to the files
+	// asks too: it pays the strips an earlier one left, which the index
+	// lists until a sweep.
+	if mbid, ok := edits["mbid"]; out.StripsOwed > 0 || p.WriteBack && ok && mbid == "" {
+		if err := l.Health.requestHealthSweep(ctx, "entity-edit"); err != nil {
+			l.log.Warn("editor: asking for a sweep after a clear", "entity", apiEntityPID, "err", err)
+		}
 	}
 	return out, nil
 }
@@ -184,7 +194,9 @@ type DetachOutcomeDTO struct {
 // the heuristic one its own tags imply. Every refusal is upstream's -
 // a non-track, a track on no album, a chain with no MusicBrainz id, an
 // album's last member - and each arrives as a sentence worth passing
-// through, so nothing is re-checked here.
+// through, so nothing is re-checked here. With write-back, a track whose
+// file still names an id the catalog gave up only has it stripped, and
+// the outcome names no album left.
 func (l *Editor) DetachItem(ctx context.Context, uc *UserCtx, apiPID string, writeBack bool) (DetachOutcomeDTO, error) {
 	it, err := l.Grants.getVisibleItem(ctx, uc, apiPID)
 	if err != nil {

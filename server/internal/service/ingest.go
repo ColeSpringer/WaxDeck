@@ -43,10 +43,6 @@ type Ingest struct {
 	// reviewTallyHook runs as the inbox recounts its review queue, in a
 	// test; nothing in the server sets it.
 	reviewTallyHook func()
-	// entityIDPinHook runs once a write fix has pinned an entity's fetched
-	// art and before it writes the entity's id, in a test; nothing in the
-	// server sets it.
-	entityIDPinHook func()
 	// batchFinalizeMu serializes upload-batch finalization (the flip,
 	// entry opening, and member linking as one unit): two concurrent
 	// finalizes of one batch would otherwise both gather the same

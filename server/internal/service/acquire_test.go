@@ -763,7 +763,8 @@ func (s *stagingSource) EnumerateOnce(_ context.Context, _ source.Request, opts 
 	for _, id := range []string{"one", "two", "three"} {
 		feed.Episodes = append(feed.Episodes, model.FeedEpisode{GUID: id, Title: id, EnclosureURL: "https://tube.example/watch?v=" + id})
 	}
-	return &source.Enumeration{Feed: feed}, nil
+	feed.Link = "https://tube.example/playlist?list=PLthree"
+	return &source.Enumeration{Feed: feed, SourceID: "PLthree"}, nil
 }
 
 func (s *stagingSource) Fetch(ctx context.Context, req source.FetchRequest, w io.Writer) (*source.FetchResult, error) {

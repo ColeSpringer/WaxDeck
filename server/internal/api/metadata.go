@@ -51,6 +51,9 @@ func (s *Server) editResultJSON(ctx context.Context, uc *service.UserCtx, o serv
 		moved := append([]string{}, o.MovedAlbums...)
 		out.MovedAlbums = &moved
 	}
+	if o.StripsOwed > 0 {
+		out.StripsOwed = new(o.StripsOwed)
+	}
 	out.Folded = foldedJSON(o.Folded)
 	return out
 }
@@ -861,7 +864,10 @@ func (s *Server) DetachItem(ctx context.Context, req DetachItemRequestObject) (D
 	if err != nil {
 		return nil, err
 	}
-	res := DetachResult{ItemPid: out.ItemPID, OldAlbumPid: out.OldAlbumPID}
+	res := DetachResult{ItemPid: out.ItemPID}
+	if out.OldAlbumPID != "" {
+		res.OldAlbumPid = new(out.OldAlbumPID)
+	}
 	if out.NewAlbumPID != "" {
 		res.NewAlbumPid = new(out.NewAlbumPID)
 	}

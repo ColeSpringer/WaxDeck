@@ -640,6 +640,8 @@ class ItemFile {
     required this.filePid,
     required this.role,
     required this.name,
+    this.part,
+    this.disc,
     this.path,
     this.sizeBytes,
     this.codec,
@@ -661,6 +663,17 @@ class ItemFile {
 
   /// The file's name, without its folder.
   final String name;
+
+  /// A book's file only: the part of the book it stands at, which a copy shares
+  /// with the part it sits beside. Absent for a file at no part number, as an
+  /// untagged book of one file holds it, for a back-matter file with no number
+  /// ("Epilogue", "Credits"), which sorts after the numbered parts, and for the
+  /// files of an item that is not a book.
+  final int? part;
+
+  /// The disc of `part`, for a book whose parts are numbered by disc. Absent
+  /// otherwise.
+  final int? disc;
 
   /// The file's path on the server. Administrators only.
   final String? path;

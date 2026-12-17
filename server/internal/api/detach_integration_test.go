@@ -1,10 +1,14 @@
 package api
 
 import (
+	"context"
 	"io"
 	"strings"
 	"testing"
 	"time"
+
+	waxlabel "github.com/colespringer/waxlabel"
+	"github.com/colespringer/waxlabel/tag"
 
 	"github.com/colespringer/waxdeck/fixtures"
 	"github.com/colespringer/waxdeck/server/internal/service"
@@ -63,8 +67,8 @@ func TestDetachItemLeavesThePinnedRelease(t *testing.T) {
 	if out.ItemPid != pid {
 		t.Fatalf("itemPid = %s, want %s", out.ItemPid, pid)
 	}
-	if out.OldAlbumPid != album {
-		t.Fatalf("oldAlbumPid = %s, want the release it left (%s)", out.OldAlbumPid, album)
+	if out.OldAlbumPid == nil || *out.OldAlbumPid != album {
+		t.Fatalf("oldAlbumPid = %v, want the release it left (%s)", out.OldAlbumPid, album)
 	}
 	if out.NewAlbumPid == nil || *out.NewAlbumPid == album {
 		t.Fatalf("newAlbumPid = %v, want an album of its own", out.NewAlbumPid)
@@ -126,4 +130,109 @@ func TestDetachItemRefusals(t *testing.T) {
 
 	wantStatus(t, h.postJSON(t, "/api/v1/items/tr-01JZX5N8QW3F4V9T2B7KD3M9R6/detach", map[string]any{}),
 		404, "detaching an unknown item")
+}
+
+// pinnedHarness serves the three pinned members and answers the album
+// they share, the pid of "Pin One" and the path of its file.
+func pinnedHarness(t *testing.T) (*harness, string, string, string) {
+	t.Helper()
+	pinned := t.TempDir()
+	paths, err := fixtures.Generate(pinned, detachSpecs()...)
+	if err != nil {
+		t.Fatalf("generating the pinned fixtures: %v", err)
+	}
+	h := newHarness(t, service.Root{Name: "pinned", Path: pinned})
+	for _, it := range h.items(t, "?limit=100").Items {
+		if it.Title == "Pin One" && it.AlbumPid != nil {
+			return h, *it.AlbumPid, it.Pid, paths[0]
+		}
+	}
+	t.Fatal("the pinned fixture did not scan")
+	return nil, "", "", ""
+}
+
+// releaseIDOf reads the release id a file names, "" for none.
+func releaseIDOf(t *testing.T, path string) string {
+	t.Helper()
+	doc, err := waxlabel.ParseFile(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := doc.Get(tag.MBReleaseID); ok && len(v) > 0 {
+		return v[0]
+	}
+	return ""
+}
+
+// An album's release id cleared in the catalog alone, the album form's
+// default, answers how many member files still name it.
+func TestEditEntityAnswersTheStripsAClearOwes(t *testing.T) {
+	t.Parallel()
+	h, album, _, path := pinnedHarness(t)
+	resp := h.patchJSON(t, "/api/v1/entities/album/"+album, map[string]any{"edits": map[string]string{"mbid": ""}})
+	if resp.StatusCode != 200 {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("clear status = %d: %s", resp.StatusCode, body)
+	}
+	out := decode[MetadataEditResult](t, resp)
+	if out.StripsOwed == nil || *out.StripsOwed != 3 {
+		t.Fatalf("stripsOwed = %v, want the three member files", out.StripsOwed)
+	}
+	if releaseIDOf(t, path) == "" {
+		t.Fatal("a catalog-only clear wrote the file")
+	}
+	resp = h.patchJSON(t, "/api/v1/entities/album/"+album, map[string]any{
+		"edits": map[string]string{"mbid": ""}, "writeBack": true, "force": true,
+	})
+	if resp.StatusCode != 200 {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("repeated clear status = %d: %s", resp.StatusCode, body)
+	}
+	if out := decode[MetadataEditResult](t, resp); out.StripsOwed != nil {
+		t.Fatalf("stripsOwed = %d after the strips were paid, want it absent", *out.StripsOwed)
+	}
+	if got := releaseIDOf(t, path); got != "" {
+		t.Fatalf("file release id = %q, want it stripped", got)
+	}
+}
+
+// A track detached in the catalog alone still names the release. Detaching
+// it again is refused without write-back, and with it only strips the
+// file: no album is left, and the track stays where it sits.
+func TestDetachWithWriteBackStripsWhatACatalogOnlyDetachLeft(t *testing.T) {
+	t.Parallel()
+	h, album, pid, path := pinnedHarness(t)
+	first := h.postJSON(t, "/api/v1/items/"+pid+"/detach", map[string]any{})
+	if first.StatusCode != 200 {
+		body, _ := io.ReadAll(first.Body)
+		t.Fatalf("detach status = %d: %s", first.StatusCode, body)
+	}
+	moved := decode[DetachResult](t, first)
+	if moved.OldAlbumPid == nil || *moved.OldAlbumPid != album || moved.NewAlbumPid == nil {
+		t.Fatalf("detach = %+v, want it off %s onto an album of its own", moved, album)
+	}
+	if releaseIDOf(t, path) == "" {
+		t.Fatal("a catalog-only detach wrote the file")
+	}
+	wantStatus(t, h.postJSON(t, "/api/v1/items/"+pid+"/detach", map[string]any{}),
+		400, "detaching again without write-back")
+
+	resp := h.postJSON(t, "/api/v1/items/"+pid+"/detach", map[string]any{"writeBack": true})
+	if resp.StatusCode != 200 {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("strip status = %d: %s", resp.StatusCode, body)
+	}
+	out := decode[DetachResult](t, resp)
+	if out.OldAlbumPid != nil {
+		t.Fatalf("oldAlbumPid = %s, want none for a call that only stripped", *out.OldAlbumPid)
+	}
+	if out.NewAlbumPid == nil || *out.NewAlbumPid != *moved.NewAlbumPid {
+		t.Fatalf("newAlbumPid = %v, want the album it sits on (%s)", out.NewAlbumPid, *moved.NewAlbumPid)
+	}
+	if out.Failures != nil && len(*out.Failures) > 0 {
+		t.Fatalf("failures = %+v, want the file written", *out.Failures)
+	}
+	if got := releaseIDOf(t, path); got != "" {
+		t.Fatalf("file release id = %q, want it stripped", got)
+	}
 }

@@ -484,6 +484,7 @@ abstract interface class MetadataApi {
   /// Edits an entity's own fields, normalizing `barcode` and `country`.
   /// Clearing an `mbid` re-keys the entity, which may merge it into a twin
   /// (`mergedInto`) or move albums out of a release group (`movedAlbums`).
+  /// `stripsOwed` counts member files that may still name a cleared id.
   Future<MetadataEditResult> editEntity(
     String entityType,
     String entityPid, {
@@ -547,9 +548,14 @@ abstract interface class MetadataApi {
   /// mis-scanned track sitting on the wrong release needs.
   ///
   /// Refused with `invalid-request` for an item that is not a track, one on no
-  /// album, one whose chain carries no MusicBrainz id, and an album's last
-  /// member - that last one has nothing to detach onto, so clear the album's
-  /// `mbid` instead.
+  /// album, and an album's last member - that last one has nothing to detach
+  /// onto, so clear the album's `mbid` instead. A track whose chain carries no
+  /// MusicBrainz id is refused too, unless `writeBack` is set and its file
+  /// still names an id the catalog gave up, by a detach or an `mbid` clear
+  /// whose strip never reached the file. Such a call only strips, so an album's
+  /// last member is not refused: nothing in the catalog moves, the file loses
+  /// those ids, `oldAlbumPid` is absent and `newAlbumPid` names the album the
+  /// track sits on.
   ///
   /// `writeBack` also strips `MUSICBRAINZ_ALBUMID` and
   /// `MUSICBRAINZ_RELEASEGROUPID` from the track's file, which is what stops

@@ -68,12 +68,15 @@ type WriteBackFailureDTO struct {
 // clear re-keys an entity, so only that edit can leave the caller's pid
 // gone (merged into a heuristic twin) or shed differently titled albums
 // out of a release group; every other edit leaves both empty.
+// StripsOwed counts, for an album's or a release group's mbid clear, the
+// member files still naming an id the catalog gave up.
 type EditOutcomeDTO struct {
 	Failures    []WriteBackFailureDTO
 	Warnings    []string
 	MergedInto  string
 	MovedAlbums []string
 	Folded      []FoldedDTO
+	StripsOwed  int
 }
 
 // FoldedDTO is an album or release group a write dissolved, and the one

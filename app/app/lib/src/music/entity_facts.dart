@@ -23,9 +23,9 @@ final itemDetailProvider = FutureProvider.autoDispose
     );
 
 /// The files behind one item, its own then its copies, which the Details
-/// sheet lists for an item holding copies. A refusal is final, on
-/// [retryUnlessRefused]'s reasoning: an account without the download
-/// right is refused every time.
+/// sheet lists for an item holding copies and for a book. A refusal is
+/// final, on [retryUnlessRefused]'s reasoning: an account without the
+/// download right is refused every time.
 final itemFilesProvider = FutureProvider.autoDispose
     .family<List<ItemFile>, String>(
       (ref, pid) => ref.watch(repositoryProvider).getItemFiles(pid),

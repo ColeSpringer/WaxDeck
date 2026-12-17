@@ -1003,6 +1003,205 @@ void main() {
     expect(raised.single.onAction, isNull);
   });
 
+  group('files still naming a cleared MusicBrainz ID', () {
+    const twoOwed = MetadataEditResult(applied: true, stripsOwed: 2);
+
+    FakeRepository holding(MetadataEditResult? result) {
+      final repo = _repo()..entityEditResult = result;
+      repo.albums[_album] = const AlbumDetail(
+        pid: _album,
+        title: 'Long Exposure',
+        mbid: 'b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d',
+        itemCount: 2,
+      );
+      return repo;
+    }
+
+    Future<void> flip(WidgetTester tester, String id) async {
+      final control = _byId(id);
+      await tester.ensureVisible(control);
+      await tester.pumpAndSettle();
+      await tester.tap(control);
+      await tester.pump();
+    }
+
+    testWidgets('a clear that left write-back off counts them and offers to '
+        'write, repeating only the clear with the first lock', (tester) async {
+      final repo = holding(twoOwed);
+      await _pump(tester, repo);
+      final raised = _raised(tester);
+      await flip(tester, SemanticsIds.metadataLock);
+      await clearMbid(tester);
+      await tester.pumpAndSettle();
+
+      final offer = raised.single;
+      expect(
+        shellMessageText(offer),
+        '2 files may still name the old MusicBrainz ID',
+      );
+      expect(offer.actionLabel, 'Write to files');
+      expect(offer.actionSemanticsId, SemanticsIds.entityStripsWrite);
+      expect(offer.persist, isTrue);
+
+      repo.entityEditResult = const MetadataEditResult(applied: true);
+      offer.onAction!();
+      await tester.pumpAndSettle();
+
+      expect(repo.entityEdits, hasLength(2));
+      expect(repo.entityEdits.first.writeBack, isFalse);
+      expect(repo.entityEdits.first.lock, isFalse);
+      final repeat = repo.entityEdits.last;
+      expect(repeat.entityType, 'album');
+      expect(repeat.entityPid, _album);
+      expect(repeat.edits, {'mbid': ''});
+      expect(repeat.writeBack, isTrue);
+      expect(repeat.force, isTrue);
+      expect(repeat.lock, isFalse);
+      expect(raised.map(shellMessageText).last, 'Saved');
+    });
+
+    testWidgets('a first save with the lock on repeats with the lock on, and '
+        'the repeat sweeps the catalog reads', (tester) async {
+      final repo = holding(twoOwed);
+      await _pump(tester, repo);
+      final album = _watchedAlbum(tester);
+      final raised = _raised(tester);
+      await clearMbid(tester);
+      await tester.pumpAndSettle();
+      expect(album(), isNotNull);
+      final before = repo.albumDetailReads[_album];
+      repo.entityEditResult = const MetadataEditResult(applied: true);
+
+      raised.single.onAction!();
+      await tester.pumpAndSettle();
+
+      expect(repo.entityEdits.first.lock, isTrue);
+      expect(repo.entityEdits.last.lock, isTrue);
+      expect(repo.albumDetailReads[_album], greaterThan(before!));
+    });
+
+    testWidgets('the write still reaches the server once the workbench was '
+        'left', (tester) async {
+      final repo = holding(twoOwed);
+      await _pump(tester, repo, pushed: true);
+      final router = GoRouter.of(tester.element(find.byType(ReleaseWorkbench)));
+      final raised = _raised(tester);
+      await clearMbid(tester);
+      await tester.pumpAndSettle();
+      final offer = raised.single;
+
+      router.pop();
+      await tester.pumpAndSettle();
+      repo.entityEditResult = const MetadataEditResult(applied: true);
+      offer.onAction!();
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(repo.entityEdits.last.writeBack, isTrue);
+      expect(raised.map(shellMessageText).last, 'Saved');
+    });
+
+    testWidgets('a write that leaves some owed points at Health, which '
+        'opens the rule', (tester) async {
+      final repo = holding(twoOwed);
+      final router = await _openInApp(tester, repo);
+      final raised = _raised(tester);
+      await clearMbid(tester);
+      await tester.pumpAndSettle();
+
+      raised.single.onAction!();
+      await tester.pumpAndSettle();
+
+      final health = raised.last;
+      expect(raised, hasLength(2));
+      expect(
+        shellMessageText(health),
+        '2 files may still name the old MusicBrainz ID. Library health lists '
+        'them under "File tags out of sync with the catalog"',
+      );
+      expect(health.actionLabel, 'Open');
+      expect(health.actionSemanticsId, SemanticsIds.entityStripsOpen);
+      expect(health.persist, isTrue);
+      health.onAction!();
+      await tester.pumpAndSettle();
+      expect(_top(router), WaxRoute.healthRule('write-unsynced'));
+    });
+
+    testWidgets('a refused write says why', (tester) async {
+      final repo = holding(twoOwed);
+      await _pump(tester, repo);
+      final raised = _raised(tester);
+      await clearMbid(tester);
+      await tester.pumpAndSettle();
+      const refusal = WaxDeckApiException(
+        code: 'conflict',
+        message: 'the album changed while the write waited',
+        statusCode: 409,
+      );
+      repo.metadataError = refusal;
+
+      raised.single.onAction!();
+      await tester.pumpAndSettle();
+
+      expect(shellMessageText(raised.last), AppLocalizationsEn().errorConflict);
+    });
+
+    testWidgets('a clear that wrote back and was refused by files points at '
+        'Health, not at another write', (tester) async {
+      final repo = holding(twoOwed);
+      await _pump(tester, repo);
+      final raised = _raised(tester);
+      await flip(tester, SemanticsIds.metadataWriteback);
+      await clearMbid(tester);
+      await tester.pumpAndSettle();
+
+      final health = raised.single;
+      expect(shellMessageText(health), contains('Library health lists them'));
+      expect(health.actionLabel, 'Open');
+      expect(health.actionSemanticsId, SemanticsIds.entityStripsOpen);
+      expect(repo.entityEdits, hasLength(1));
+    });
+
+    testWidgets('a merge says so, then points at Health', (tester) async {
+      final repo = _merging()
+        ..entityEditResult = const MetadataEditResult(
+          applied: true,
+          mergedInto: _regrouped,
+          stripsOwed: 3,
+        );
+      repo.albums[_album] = const AlbumDetail(
+        pid: _album,
+        title: 'Long Exposure',
+        mbid: 'b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d',
+        itemCount: 2,
+      );
+      await _pump(tester, repo);
+      final raised = _raised(tester);
+      await clearMbid(tester);
+      await tester.pumpAndSettle();
+
+      expect(raised.map(shellMessageText), [
+        'Merged into the existing release.',
+        '3 files may still name the old MusicBrainz ID. Library health lists '
+            'them under "File tags out of sync with the catalog"',
+      ]);
+      expect(raised.last.actionSemanticsId, SemanticsIds.entityStripsOpen);
+    });
+
+    testWidgets('a clear that left nothing owed just says Saved', (
+      tester,
+    ) async {
+      final repo = holding(null);
+      await _pump(tester, repo);
+      final raised = _raised(tester);
+      await clearMbid(tester);
+      await tester.pumpAndSettle();
+
+      expect(raised.map(shellMessageText), ['Saved']);
+      expect(raised.single.onAction, isNull);
+    });
+  });
+
   /// The whole app at a phone's width on the workbench gone to as a link
   /// is (the player's Edit metadata goes there the same way).
   Future<GoRouter> goneToAtPhoneWidth(

@@ -5956,6 +5956,7 @@ paths:
         Edits an entity's own fields, normalizing `barcode` and `country`.
         Clearing an `mbid` re-keys the entity, which may merge it into a twin
         (`mergedInto`) or move albums out of a release group (`movedAlbums`).
+        `stripsOwed` counts member files that may still name a cleared id.
       tags: [metadata]
       requestBody:
         required: true
@@ -6104,9 +6105,15 @@ paths:
 
 
         Refused with `invalid-request` for an item that is not a track,
-        one on no album, one whose chain carries no MusicBrainz id, and
-        an album's last member - that last one has nothing to detach
-        onto, so clear the album's `mbid` instead.
+        one on no album, and an album's last member - that last one has
+        nothing to detach onto, so clear the album's `mbid` instead. A
+        track whose chain carries no MusicBrainz id is refused too,
+        unless `writeBack` is set and its file still names an id the
+        catalog gave up, by a detach or an `mbid` clear whose strip never
+        reached the file. Such a call only strips, so an album's last
+        member is not refused: nothing in the catalog moves, the file
+        loses those ids, `oldAlbumPid` is absent and `newAlbumPid` names
+        the album the track sits on.
 
 
         `writeBack` also strips `MUSICBRAINZ_ALBUMID` and
@@ -19543,6 +19550,24 @@ components:
           type: string
           description: The file's name, without its folder.
           example: 01 - Hell Shell.flac
+        part:
+          type: integer
+          minimum: 1
+          description: >
+            A book's file only: the part of the book it stands at, which a
+            copy shares with the part it sits beside. Absent for a file at
+            no part number, as an untagged book of one file holds it, for a
+            back-matter file with no number ("Epilogue", "Credits"), which
+            sorts after the numbered parts, and for the files of an item
+            that is not a book.
+          example: 3
+        disc:
+          type: integer
+          minimum: 1
+          description: >
+            The disc of `part`, for a book whose parts are numbered by
+            disc. Absent otherwise.
+          example: 2
         path:
           type: string
           description: The file's path on the server. Administrators only.
@@ -20420,6 +20445,25 @@ components:
             edited group.
           items:
             type: string
+        stripsOwed:
+          type: integer
+          minimum: 1
+          description: >
+            For an album's or a release group's `mbid` clear: how many
+            member files the clear left owing the strip of an id the
+            catalog gave up, this clear's or an earlier one's, once the
+            call is done. The clear owes it on each member file it
+            reaches, whatever the file's tags name, so these are files
+            that may still name the id. Absent when none. The same clear
+            made again with `writeBack`, and `force` while the field is
+            locked, settles the files still under the entity and writes
+            to those that still name the id. A file in a read-only
+            library keeps the id until the library takes writes and the
+            clear is made again or the `write-unsynced` health rule's fix
+            runs. Files the clear moved under another entity
+            (`mergedInto`, `movedAlbums`) are settled by that fix. An
+            edit that leaves strips owed queues a health sweep, which
+            lists their items under that rule.
         folded:
           type: array
           default: []
@@ -20888,7 +20932,12 @@ components:
           description: >
             Push tag-formed values into member files, an album's or release
             group's `mbid` included, which is written only when every member
-            file can take it; an `mbid` clear strips the id from them.
+            file can take it. An `mbid` clear strips the id from them, along
+            with any id an earlier clear or detach left in that tag. An edit
+            to the value the entity already holds leaves the catalog as it
+            was, apart from the field's lock and provenance, so the same edit
+            made again with `writeBack` writes a value an earlier edit left
+            in the catalog alone.
         lock:
           type: boolean
           default: true
@@ -20943,21 +20992,24 @@ components:
     DetachResult:
       type: object
       description: >
-        Where a detached track came from and where it landed. The
-        catalog write succeeded whenever this shape returns; write-back
-        trouble rides along in `failures`.
-      required: [itemPid, oldAlbumPid]
+        Where a detached track came from and where it landed. Any
+        catalog change committed whenever this shape returns, and
+        write-back trouble rides along in `failures`.
+      required: [itemPid]
       properties:
         itemPid:
           type: string
           description: The detached track.
         oldAlbumPid:
           type: string
-          description: The album it left.
+          description: >
+            The album it left, absent when the call only stripped what
+            the file still named.
         newAlbumPid:
           type: string
           description: >
-            The album it landed on. Absent when the track's own tags
+            The album it landed on, or sits on when the call only
+            stripped. Absent when the track's own tags
             carry no grouping evidence beyond the release id, which
             leaves it ungrouped exactly as a scan of those tags would.
         newReleaseGroupPid:

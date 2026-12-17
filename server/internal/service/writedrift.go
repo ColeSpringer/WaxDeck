@@ -61,7 +61,9 @@ func (l *Ingest) itemWriteDrift(ctx context.Context, it *model.ItemView) (writeD
 // skipped as refused, and a value left owed (a cover or an origin,
 // which their own editors write) as still out of sync. A refusal from a
 // file the item is not graded by, a copy in a read-only library, does
-// not hold back a fill.
+// not hold back a fill. An item already in sync whose album or release
+// group id this run wrote again was settled by that write, and counts
+// as filled.
 func (l *Ingest) fixWriteDrift(ctx context.Context, it *model.ItemView, sum *healthFixSummary) {
 	drift, err := l.itemWriteDrift(ctx, it)
 	if err != nil {
@@ -69,8 +71,27 @@ func (l *Ingest) fixWriteDrift(ctx context.Context, it *model.ItemView, sum *hea
 		return
 	}
 	if !drift.any() {
-		sum.Skipped["already in sync"]++
+		if sum.paidEntities[it.AlbumPID] || sum.paidEntities[it.ReleaseGroupPID] {
+			sum.Filled++
+		} else {
+			sum.Skipped["already in sync"]++
+		}
 		return
+	}
+	for _, key := range drift.owed {
+		var pid model.PID
+		switch key {
+		case model.OwedAlbumMBID:
+			pid = it.AlbumPID
+		case model.OwedReleaseGroupMBID:
+			pid = it.ReleaseGroupPID
+		}
+		if pid != "" {
+			if sum.paidEntities == nil {
+				sum.paidEntities = map[model.PID]bool{}
+			}
+			sum.paidEntities[pid] = true
+		}
 	}
 	paid := l.payWriteDrift(ctx, it, drift)
 	if paid != nil && !writeBackRefusedOnly(paid) {
@@ -252,10 +273,13 @@ func (l *Ingest) payWriteDrift(ctx context.Context, it *model.ItemView, drift wr
 	return errors.Join(errs...)
 }
 
-// payOwedEntityID writes the id of the item's album or release group into
-// every member file again, as the entity's own edit does, under the
-// attribution the id carries. An id cleared in the catalog has nothing to
-// write and stays owed.
+// payOwedEntityID pays what the member files owe of the item's album's or
+// release group's id by making that entity's id edit again, with
+// write-back, under the attribution the id carries. An entity holding an
+// id has it set again, which writes it whole. One holding none has it
+// cleared again, which moves nothing in the catalog and strips what an
+// earlier clear or detach left in the files. An item on no such entity
+// has nothing to pay through, and stays owed.
 func (l *Ingest) payOwedEntityID(ctx context.Context, it *model.ItemView, et model.MergeEntity) error {
 	pid := it.AlbumPID
 	if et == model.MergeReleaseGroup {
@@ -265,50 +289,16 @@ func (l *Ingest) payOwedEntityID(ctx context.Context, it *model.ItemView, et mod
 		return nil
 	}
 	id, ok := l.entityMBID(ctx, et, pid)
-	if !ok || id == "" {
+	if !ok {
 		return nil
 	}
 	a := model.Attribution{Source: model.SourceTag}
 	if row := l.entityMBIDRow(ctx, et, pid); row != nil {
 		a = model.Attribution{Source: row.Source, Provider: row.Provider}
 	}
-	// An mbid edit drops the entity's unlocked fetched art even when the
-	// id is unchanged, and writing a cover back would owe an album's
-	// front to every member file. So its fetched rows are pinned across
-	// the write and released after it, even when the fix is cancelled
-	// mid-write: the same pictures, under the same labels.
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	ref := model.EntityRef{Type: model.ArtAlbum, PID: pid}
-	if et == model.MergeReleaseGroup {
-		ref.Type = model.ArtReleaseGroup
-	}
-	var pinned []model.ArtRole
-	if roles, err := l.lib.ArtRoles(ctx, ref); err == nil {
-		for _, r := range roles {
-			if r.Source != model.SourceEnrichment || r.Locked || r.SourceHash == "" {
-				continue
-			}
-			if _, err := l.lib.SetArtLock(ctx, ref.Type, pid, r.Role, true); err != nil {
-				l.log.Warn("health: keeping a fetched cover", "entity", et, "pid", pid, "role", r.Role, "err", err)
-				continue
-			}
-			pinned = append(pinned, r.Role)
-		}
-	}
-	if l.entityIDPinHook != nil {
-		l.entityIDPinHook()
-	}
 	_, err := l.lib.EditEntity(ctx, et, pid, map[string]string{"mbid": id}, waxbin.EntityEditOptions{
 		WriteBack: true, Force: true, Lock: model.LockUnchanged, Source: a.Source, Provider: a.Provider,
 	})
-	release := context.WithoutCancel(ctx)
-	for _, role := range pinned {
-		if _, e := l.lib.SetArtLock(release, ref.Type, pid, role, false); e != nil {
-			l.log.Warn("health: releasing a fetched cover", "entity", et, "pid", pid, "role", role, "err", e)
-		}
-	}
 	return err
 }
 

@@ -14,6 +14,7 @@
     "itemFactsSheet": "item-facts-sheet-{pid}",
     "itemFileDelete": "item-file-delete-{filePid}",
     "itemFileRow": "item-file-{filePid}",
+    "itemFilesDeleteOtherEncodings": "item-files-delete-other-encodings",
     "itemMenuDelete": "item-menu-delete",
     "itemMenuDetach": "item-menu-detach",
     "itemMenuDetachConfirm": "item-menu-detach-confirm",

@@ -6855,6 +6855,38 @@
   "@libraryFileDeleteCopy": {
     "description": "Accessible label of the button that deletes one copy from an item's file list, leaving the item on its own file."
   },
+  "libraryFileDeleteFile": "Delete this file",
+  "@libraryFileDeleteFile": {
+    "description": "Accessible label of the button that deletes one file of a book in parts from the item's file list, which removes that part's audio from the book."
+  },
+  "libraryFileDeleteOtherEncodings": "Delete other encodings",
+  "@libraryFileDeleteOtherEncodings": {
+    "description": "Button under the Details sheet's Files row that deletes every other encoding of a book at once, leaving the book on its own files."
+  },
+  "libraryFilePlace": "Part {part}",
+  "@libraryFilePlace": {
+    "description": "Caption under a file of a book in the Details sheet's file list: the part of the book the file stands at.",
+    "placeholders": {
+      "part": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "libraryFilePlaceOnDisc": "Disc {disc}, part {part}",
+  "@libraryFilePlaceOnDisc": {
+    "description": "Caption under a file of a book in the Details sheet's file list: the disc and the part on it the file stands at, for a book whose parts are numbered by disc.",
+    "placeholders": {
+      "disc": {
+        "type": "int",
+        "example": "2"
+      },
+      "part": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
   "libraryFileRoleCopy": "Copy",
   "@libraryFileRoleCopy": {
     "description": "What one file in an item's file list is: another file holding the same audio, kept beside the item rather than made an item of its own."
@@ -8259,6 +8291,32 @@
   "musicEntityRenameWriteBackHelp": "Also rewrites these tags inside each member's file",
   "@musicEntityRenameWriteBackHelp": {
     "description": "Info tip on the rename section's write-back switch: how far it reaches, the tags in every member's file (each track of an artist, a release group or an album)."
+  },
+  "musicEntityStripsOwedCount": "{count, plural, =1{1 file may still name the old MusicBrainz ID} other{{count} files may still name the old MusicBrainz ID}}",
+  "@musicEntityStripsOwedCount": {
+    "description": "Message after an album's or release group's MusicBrainz ID was cleared without writing to the files: how many member files may still carry the old ID (the count is the files the clear reached, whatever their tags named).",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "musicEntityStripsOwedHealth": "{count, plural, =1{1 file may still name the old MusicBrainz ID. Library health lists it under \"{rule}\"} other{{count} files may still name the old MusicBrainz ID. Library health lists them under \"{rule}\"}}",
+  "@musicEntityStripsOwedHealth": {
+    "description": "Message after a MusicBrainz ID clear whose old ID cannot be stripped from here (the files refused it, or sit under another album or group): how many files may still carry it, and the Health rule that lists the files.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "rule": {
+        "type": "String",
+        "example": "File tags out of sync with the catalog"
+      }
+    }
+  },
+  "musicEntityStripsOwedWrite": "Write to files",
+  "@musicEntityStripsOwedWrite": {
+    "description": "Action on the message counting files that may still name a cleared MusicBrainz ID: repeats the clear with write-back so the files lose it."
   },
   "musicFieldArtistMbid": "MusicBrainz artist ID",
   "@musicFieldArtistMbid": {
@@ -17741,6 +17799,16 @@
   "toolsWaitTryingNow": "Trying again now",
   "@toolsWaitTryingNow": {
     "description": "A waiting task whose next try has come: the worker takes it up within moments."
+  },
+  "unitBitDepth": "{bits}-bit",
+  "@unitBitDepth": {
+    "description": "The bits per sample of a lossless file, as in 16-bit or 24-bit.",
+    "placeholders": {
+      "bits": {
+        "type": "int",
+        "example": "24"
+      }
+    }
   },
   "unitBpm": "{bpm} BPM",
   "@unitBpm": {

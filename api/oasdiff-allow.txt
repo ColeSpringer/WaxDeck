@@ -17,3 +17,5 @@ POST /organize/undo added the new `linked-folder` enum value to the `holds/items
 # An unfold runs as a job that reads the folds' files again, answered at
 # once with the job.
 POST /library/folds/unfold removed the success response with the status `204`
+# A detach that only strips what a file still names leaves no album.
+POST /items/{pid}/detach the response property `oldAlbumPid` became optional for the status `200`

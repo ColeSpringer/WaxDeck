@@ -285,6 +285,32 @@
   "@musicEntityRenameWriteBackHelp": {
     "description": "Info tip on the rename section's write-back switch: how far it reaches, the tags in every member's file (each track of an artist, a release group or an album)."
   },
+  "musicEntityStripsOwedCount": "{count, plural, =1{1 file may still name the old MusicBrainz ID} other{{count} files may still name the old MusicBrainz ID}}",
+  "@musicEntityStripsOwedCount": {
+    "description": "Message after an album's or release group's MusicBrainz ID was cleared without writing to the files: how many member files may still carry the old ID (the count is the files the clear reached, whatever their tags named).",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "musicEntityStripsOwedHealth": "{count, plural, =1{1 file may still name the old MusicBrainz ID. Library health lists it under \"{rule}\"} other{{count} files may still name the old MusicBrainz ID. Library health lists them under \"{rule}\"}}",
+  "@musicEntityStripsOwedHealth": {
+    "description": "Message after a MusicBrainz ID clear whose old ID cannot be stripped from here (the files refused it, or sit under another album or group): how many files may still carry it, and the Health rule that lists the files.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "rule": {
+        "type": "String",
+        "example": "File tags out of sync with the catalog"
+      }
+    }
+  },
+  "musicEntityStripsOwedWrite": "Write to files",
+  "@musicEntityStripsOwedWrite": {
+    "description": "Action on the message counting files that may still name a cleared MusicBrainz ID: repeats the clear with write-back so the files lose it."
+  },
   "musicFieldArtistMbid": "MusicBrainz artist ID",
   "@musicFieldArtistMbid": {
     "description": "The artist's identifier at MusicBrainz, on the artist editor."

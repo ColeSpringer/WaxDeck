@@ -193,13 +193,13 @@ class DetachRequest {
   final bool writeBack;
 }
 
-/// Where a detached track came from and where it landed. The catalog write
-/// succeeded whenever this shape returns; write-back trouble rides along in
+/// Where a detached track came from and where it landed. Any catalog change
+/// committed whenever this shape returns, and write-back trouble rides along in
 /// `failures`.
 class DetachResult {
   const DetachResult({
     required this.itemPid,
-    required this.oldAlbumPid,
+    this.oldAlbumPid,
     this.newAlbumPid,
     this.newReleaseGroupPid,
     this.writeBackFailures = const [],
@@ -208,12 +208,13 @@ class DetachResult {
   /// The detached track.
   final String itemPid;
 
-  /// The album it left.
-  final String oldAlbumPid;
+  /// The album it left, absent when the call only stripped what the file still
+  /// named.
+  final String? oldAlbumPid;
 
-  /// The album it landed on. Absent when the track's own tags carry no grouping
-  /// evidence beyond the release id, which leaves it ungrouped exactly as a
-  /// scan of those tags would.
+  /// The album it landed on, or sits on when the call only stripped. Absent
+  /// when the track's own tags carry no grouping evidence beyond the release
+  /// id, which leaves it ungrouped exactly as a scan of those tags would.
   final String? newAlbumPid;
 
   /// The release group above that album, when there is one.
@@ -399,8 +400,12 @@ class EntityEdit {
   final Map<String, String> edits;
 
   /// Push tag-formed values into member files, an album's or release group's
-  /// `mbid` included, which is written only when every member file can take it;
-  /// an `mbid` clear strips the id from them.
+  /// `mbid` included, which is written only when every member file can take it.
+  /// An `mbid` clear strips the id from them, along with any id an earlier
+  /// clear or detach left in that tag. An edit to the value the entity already
+  /// holds leaves the catalog as it was, apart from the field's lock and
+  /// provenance, so the same edit made again with `writeBack` writes a value an
+  /// earlier edit left in the catalog alone.
   final bool writeBack;
 
   /// Lock the edited entity fields.
@@ -1069,6 +1074,7 @@ class MetadataEditResult {
     this.warnings = const [],
     this.mergedInto,
     this.movedAlbums = const [],
+    this.stripsOwed,
     this.folded = const [],
   });
 
@@ -1092,6 +1098,20 @@ class MetadataEditResult {
   /// and their titles put them in a group of their own. Their members are no
   /// longer reachable through the edited group.
   final List<String> movedAlbums;
+
+  /// For an album's or a release group's `mbid` clear: how many member files
+  /// the clear left owing the strip of an id the catalog gave up, this clear's
+  /// or an earlier one's, once the call is done. The clear owes it on each
+  /// member file it reaches, whatever the file's tags name, so these are files
+  /// that may still name the id. Absent when none. The same clear made again
+  /// with `writeBack`, and `force` while the field is locked, settles the files
+  /// still under the entity and writes to those that still name the id. A file
+  /// in a read-only library keeps the id until the library takes writes and the
+  /// clear is made again or the `write-unsynced` health rule's fix runs. Files
+  /// the clear moved under another entity (`mergedInto`, `movedAlbums`) are
+  /// settled by that fix. An edit that leaves strips owed queues a health
+  /// sweep, which lists their items under that rule.
+  final int? stripsOwed;
 
   /// The other albums and release groups an entity edit dissolved by re-keying
   /// the entity, which only an `mbid` clear does, each with the one its members

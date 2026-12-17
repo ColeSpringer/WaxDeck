@@ -286,13 +286,15 @@ type toolTaskParams struct {
 	SourceTitle string `json:"sourceTitle,omitempty"`
 	// SourceWaits counts the waits on the source an acquisition or a sync
 	// took; Fetched is what its runs staged, which a later run skips;
-	// Entries are the review entries they opened, and ListTitle the title
-	// of the list they fetched from. Truncated says an acquisition's
-	// listing ran past the cap.
+	// Entries are the review entries they opened, and ListTitle, ListURL
+	// and ListID the title, address and id of the list they fetched
+	// from. Truncated says an acquisition's listing ran past the cap.
 	SourceWaits int           `json:"sourceWaits,omitempty"`
 	Fetched     []fetchedItem `json:"fetched,omitempty"`
 	Entries     []string      `json:"entries,omitempty"`
 	ListTitle   string        `json:"listTitle,omitempty"`
+	ListURL     string        `json:"listUrl,omitempty"`
+	ListID      string        `json:"listId,omitempty"`
 	Truncated   bool          `json:"truncated,omitempty"`
 	// Playlist-sync field: the API pid of the bound playlist to sync.
 	PlaylistPID string `json:"playlistPid,omitempty"`

@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"math"
 	"math/rand/v2"
+	"net/url"
 	"os"
 	"slices"
 	"strconv"
@@ -209,6 +210,12 @@ func identityKey(playlistID string) string { return "youtube:" + playlistID }
 // watchURL is the canonical enclosure URL for one video.
 func watchURL(videoID string) string { return "https://www.youtube.com/watch?v=" + videoID }
 
+// playlistURL is a list's own address, which a channel's uploads list has
+// too.
+func playlistURL(playlistID string) string {
+	return "https://www.youtube.com/playlist?list=" + url.QueryEscape(playlistID)
+}
+
 // Resolve probes the channel/playlist identity with a one-item enumeration.
 func (p *Provider) Resolve(ctx context.Context, req source.Request) (*source.Resolved, error) {
 	pl, err := p.tap.Enumerate(ctx, req.URL, waxtap.EnumerateOptions{MaxItems: 1})
@@ -261,7 +268,7 @@ func (p *Provider) enumerate(ctx context.Context, req source.Request, pending Pe
 		eo.OnCut()
 	}
 
-	feed := &model.Feed{Title: pl.Title, Author: pl.Author}
+	feed := &model.Feed{Title: pl.Title, Author: pl.Author, Link: playlistURL(pl.ID)}
 	// The newest entry with a video lends the feed its image, which a live
 	// one at the top is not.
 	lend := func(v *waxtap.Video) {

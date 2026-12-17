@@ -1,6 +1,16 @@
 {
   "@@locale": "en",
   "@@x-template": "en.arb",
+  "unitBitDepth": "{bits}-bit",
+  "@unitBitDepth": {
+    "description": "The bits per sample of a lossless file, as in 16-bit or 24-bit.",
+    "placeholders": {
+      "bits": {
+        "type": "int",
+        "example": "24"
+      }
+    }
+  },
   "unitBpm": "{bpm} BPM",
   "@unitBpm": {
     "description": "A track's tempo. BPM is beats per minute, which is written the same way in most languages.",

@@ -1710,7 +1710,7 @@ DetachResult decodeDetachResult(Map<String, Object?> json, WireContext ctx) {
   const type = 'DetachResult';
   return DetachResult(
     itemPid: readRequired(json, 'itemPid', type, wireString),
-    oldAlbumPid: readRequired(json, 'oldAlbumPid', type, wireString),
+    oldAlbumPid: readOptional(json, 'oldAlbumPid', type, wireString),
     newAlbumPid: readOptional(json, 'newAlbumPid', type, wireString),
     newReleaseGroupPid: readOptional(
       json,
@@ -1735,7 +1735,7 @@ DetachResult decodeDetachResult(Map<String, Object?> json, WireContext ctx) {
 
 Map<String, Object?> encodeDetachResult(DetachResult value) => {
   'itemPid': value.itemPid,
-  'oldAlbumPid': value.oldAlbumPid,
+  'oldAlbumPid': ?value.oldAlbumPid,
   'newAlbumPid': ?value.newAlbumPid,
   'newReleaseGroupPid': ?value.newReleaseGroupPid,
   'failures': [
@@ -3990,6 +3990,8 @@ ItemFile decodeItemFile(Map<String, Object?> json, WireContext ctx) {
     filePid: readRequired(json, 'filePid', type, wireString),
     role: readRequired(json, 'role', type, wireString),
     name: readRequired(json, 'name', type, wireString),
+    part: readOptional(json, 'part', type, wireInt),
+    disc: readOptional(json, 'disc', type, wireInt),
     path: readOptional(json, 'path', type, wireString),
     sizeBytes: readOptional(json, 'sizeBytes', type, wireInt),
     codec: readOptional(json, 'codec', type, wireString),
@@ -4007,6 +4009,8 @@ Map<String, Object?> encodeItemFile(ItemFile value) => {
   'filePid': value.filePid,
   'role': value.role,
   'name': value.name,
+  'part': ?value.part,
+  'disc': ?value.disc,
   'path': ?value.path,
   'sizeBytes': ?value.sizeBytes,
   'codec': ?value.codec,
@@ -5305,6 +5309,7 @@ MetadataEditResult decodeMetadataEditResult(
           (v, at) => wireList(v, at, wireString),
         ) ??
         const [],
+    stripsOwed: readOptional(json, 'stripsOwed', type, wireInt),
     folded:
         readOptional(
           json,
@@ -5328,6 +5333,7 @@ Map<String, Object?> encodeMetadataEditResult(MetadataEditResult value) => {
   'warnings': value.warnings,
   'mergedInto': ?value.mergedInto,
   'movedAlbums': value.movedAlbums,
+  'stripsOwed': ?value.stripsOwed,
   'folded': [for (final e in value.folded) encodeFoldedEntity(e)],
 };
 

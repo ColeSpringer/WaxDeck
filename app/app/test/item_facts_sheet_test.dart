@@ -429,6 +429,146 @@ void main() {
     );
   });
 
+  group('the other encodings of a book', () {
+    const curator = SessionState(
+      authenticated: true,
+      user: WaxDeckUser(id: 'us-1', username: 'curator', canDelete: true),
+    );
+    const reader = SessionState(
+      authenticated: true,
+      user: WaxDeckUser(id: 'us-2', username: 'reader'),
+    );
+    Finder action() =>
+        find.bySemanticsIdentifier(SemanticsIds.itemFilesDeleteOtherEncodings);
+
+    ItemFile file(String pid, {String role = 'part', String? reason}) =>
+        ItemFile(
+          filePid: pid,
+          role: role,
+          name: '$pid.mp3',
+          sizeBytes: 1048576,
+          reason: reason,
+        );
+
+    FakeRepository book(List<ItemFile> files, {SessionState? session}) =>
+        FakeRepository(
+            sessionState: session ?? curator,
+            items: [testItem('bk-1', mediaType: MediaType.audiobook)],
+          )
+          ..itemDetailCopies['bk-1'] = files.length
+          ..itemFilesByPid['bk-1'] = files;
+
+    Future<void> pumpBook(WidgetTester tester, FakeRepository repository) =>
+        _pump(tester, repository, pid: 'bk-1', mediaType: MediaType.audiobook);
+
+    testWidgets('go in one action naming every one of them', (tester) async {
+      final repository = book([
+        file('p-1'),
+        file('p-2'),
+        file('e-1', role: 'alternate', reason: 'other-encoding'),
+        file('e-2', role: 'alternate', reason: 'other-encoding'),
+        file('e-3', role: 'alternate', reason: 'other-encoding'),
+        // A copy of another kind is not an encoding and stays.
+        file('c-1', role: 'alternate', reason: 'same-audio'),
+      ]);
+      await pumpBook(tester, repository);
+
+      expect(find.text('Delete other encodings'), findsOneWidget);
+      await tester.tap(action());
+      await tester.pumpAndSettle();
+      expect(repository.deleteItemFilesCalls.single.dryRun, isTrue);
+      expect(repository.deleteItemFilesCalls.single.filePids, [
+        'e-1',
+        'e-2',
+        'e-3',
+      ]);
+
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.itemDeleteConfirm),
+      );
+      await tester.pumpAndSettle();
+
+      final applied = repository.deleteItemFilesCalls.last;
+      expect(repository.deleteItemFilesCalls, hasLength(2));
+      expect(applied.dryRun, isFalse);
+      expect(applied.filePids, ['e-1', 'e-2', 'e-3']);
+      expect(action(), findsNothing, reason: 'none are left to remove');
+      expect(
+        find.bySemanticsIdentifier(SemanticsIds.itemFileRow('c-1')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('are named a hundred at a time, and the rest follow', (
+      tester,
+    ) async {
+      final repository = book([
+        file('p-1'),
+        for (var i = 0; i < 101; i++)
+          file(
+            'e-${i.toString().padLeft(3, '0')}',
+            role: 'alternate',
+            reason: 'other-encoding',
+          ),
+      ]);
+      await pumpBook(tester, repository);
+
+      await tester.ensureVisible(action());
+      await tester.tap(action());
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.itemDeleteConfirm),
+      );
+      await tester.pumpAndSettle();
+
+      expect(repository.deleteItemFilesCalls.last.filePids, hasLength(100));
+      // One is left, which the row's own button handles.
+      expect(action(), findsNothing);
+      expect(
+        find.bySemanticsIdentifier(SemanticsIds.itemFileDelete('e-100')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('draw no action for one, or for plain copies', (tester) async {
+      final repository = book([
+        file('p-1'),
+        file('e-1', role: 'alternate', reason: 'other-encoding'),
+        file('c-1', role: 'alternate', reason: 'same-audio'),
+        file('c-2', role: 'alternate', reason: 'same-audio'),
+      ]);
+      await pumpBook(tester, repository);
+
+      expect(action(), findsNothing);
+      expect(
+        find.bySemanticsIdentifier(SemanticsIds.itemFileDelete('e-1')),
+        findsOneWidget,
+        reason: 'a lone encoding keeps its own delete',
+      );
+    });
+
+    testWidgets('draw no action for a caller without the delete right', (
+      tester,
+    ) async {
+      final repository = book([
+        file('p-1'),
+        file('e-1', role: 'alternate', reason: 'other-encoding'),
+        file('e-2', role: 'alternate', reason: 'other-encoding'),
+      ], session: reader);
+      await pumpBook(tester, repository);
+
+      expect(find.text('Other encoding'), findsNWidgets(2));
+      expect(action(), findsNothing);
+    });
+
+    test('read the same in Spanish', () {
+      expect(
+        AppLocalizationsEs().libraryFileDeleteOtherEncodings,
+        'Eliminar otras codificaciones',
+      );
+    });
+  });
+
   testWidgets('an item without copies asks for no file list', (tester) async {
     final repository = FakeRepository(items: [_item('tr-1', MediaType.music)])
       ..itemFilesError = WaxDeckApiException(
@@ -480,5 +620,215 @@ void main() {
       find.bySemanticsIdentifier(SemanticsIds.itemFactsSheet('tr-1')),
       findsOneWidget,
     );
+  });
+
+  group('the files of a book in parts', () {
+    const curator = SessionState(
+      authenticated: true,
+      user: WaxDeckUser(id: 'us-1', username: 'curator', canDelete: true),
+    );
+    const reader = SessionState(
+      authenticated: true,
+      user: WaxDeckUser(id: 'us-2', username: 'reader'),
+    );
+
+    ItemFile mp3(
+      String pid, {
+      String role = 'part',
+      int? part,
+      int? disc,
+      int? bitrate = 128,
+    }) => ItemFile(
+      filePid: pid,
+      role: role,
+      name: '$pid.mp3',
+      sizeBytes: 1048576,
+      part: part,
+      disc: disc,
+      codec: 'mp3',
+      bitrate: bitrate,
+    );
+
+    /// A book with no copies at all: the files are the parts alone.
+    FakeRepository book(List<ItemFile> files, {SessionState? session}) =>
+        FakeRepository(
+          sessionState: session ?? curator,
+          items: [testItem('bk-1', mediaType: MediaType.audiobook)],
+        )..itemFilesByPid['bk-1'] = files;
+
+    Future<void> pumpBook(WidgetTester tester, FakeRepository repository) =>
+        _pump(tester, repository, pid: 'bk-1', mediaType: MediaType.audiobook);
+
+    Finder del(String pid) =>
+        find.bySemanticsIdentifier(SemanticsIds.itemFileDelete(pid));
+
+    Finder inRow(String pid, String text) => find.descendant(
+      of: find.bySemanticsIdentifier(SemanticsIds.itemFileRow(pid)),
+      matching: find.text(text),
+    );
+
+    testWidgets('each part says its place and encoding and can be deleted', (
+      tester,
+    ) async {
+      final repository = book([
+        mp3('p-1', role: 'primary', part: 1),
+        mp3('p-2', part: 2, bitrate: 64),
+        const ItemFile(
+          filePid: 'p-3',
+          role: 'part',
+          name: 'p-3.flac',
+          part: 3,
+          codec: 'flac',
+          bitDepth: 24,
+          sampleRate: 44100,
+        ),
+      ]);
+      await pumpBook(tester, repository);
+
+      expect(inRow('p-1', 'Part 1'), findsOneWidget);
+      expect(inRow('p-1', 'MP3, 128 kbps'), findsOneWidget);
+      expect(inRow('p-2', 'Part 2'), findsOneWidget);
+      expect(inRow('p-2', 'MP3, 64 kbps'), findsOneWidget);
+      expect(inRow('p-3', 'FLAC, 24-bit, 44.1 kHz'), findsOneWidget);
+      for (final pid in ['p-1', 'p-2', 'p-3']) {
+        expect(del(pid), findsOneWidget, reason: pid);
+      }
+
+      await tester.tap(del('p-2'));
+      await tester.pumpAndSettle();
+      expect(repository.deleteItemFilesCalls.single.dryRun, isTrue);
+      expect(repository.deleteItemFilesCalls.single.filePids, ['p-2']);
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.itemDeleteConfirm),
+      );
+      await tester.pumpAndSettle();
+
+      final applied = repository.deleteItemFilesCalls.last;
+      expect(applied.dryRun, isFalse);
+      expect(applied.filePids, ['p-2']);
+      expect(
+        find.bySemanticsIdentifier(SemanticsIds.itemFileRow('p-2')),
+        findsNothing,
+      );
+      expect(del('p-1'), findsOneWidget);
+    });
+
+    testWidgets('a part at no number beside part 1 can be deleted from '
+        'either', (tester) async {
+      final repository = book([
+        mp3('p-a', role: 'primary'),
+        mp3('p-b', part: 1, bitrate: 64),
+      ]);
+      await pumpBook(tester, repository);
+
+      expect(inRow('p-a', 'MP3, 128 kbps'), findsOneWidget);
+      expect(inRow('p-b', 'Part 1'), findsOneWidget);
+      expect(inRow('p-b', 'MP3, 64 kbps'), findsOneWidget);
+      expect(del('p-a'), findsOneWidget);
+      expect(del('p-b'), findsOneWidget);
+    });
+
+    testWidgets('an M4B sent again at another bit rate tells its two files '
+        'apart by rate', (tester) async {
+      ItemFile aac(String pid, String role, int bitrate) => ItemFile(
+        filePid: pid,
+        role: role,
+        name: '$pid.m4b',
+        codec: 'aac',
+        bitrate: bitrate,
+        sampleRate: 44100,
+      );
+      final repository = book([
+        aac('p-a', 'primary', 128),
+        aac('p-b', 'alternate', 64),
+      ]);
+      await pumpBook(tester, repository);
+
+      expect(inRow('p-a', 'AAC, 128 kbps'), findsOneWidget);
+      expect(inRow('p-b', 'AAC, 64 kbps'), findsOneWidget);
+    });
+
+    testWidgets('a part on a disc says both', (tester) async {
+      final repository = book([
+        mp3('p-1', role: 'primary', part: 3, disc: 2),
+        mp3('p-2', part: 1, disc: 2),
+      ]);
+      await pumpBook(tester, repository);
+
+      expect(inRow('p-1', 'Disc 2, part 3'), findsOneWidget);
+      expect(inRow('p-2', 'Disc 2, part 1'), findsOneWidget);
+    });
+
+    testWidgets('a copy beside its part keeps its own delete', (tester) async {
+      final repository = book([
+        mp3('p-1', role: 'primary', part: 1),
+        mp3('p-2', part: 2),
+        mp3('c-2', role: 'alternate', part: 2),
+      ]);
+      await pumpBook(tester, repository);
+
+      expect(inRow('c-2', 'Part 2'), findsOneWidget);
+      String labelOf(String pid) => tester
+          .widget<WaxIconButton>(
+            find.descendant(
+              of: find.bySemanticsIdentifier(SemanticsIds.itemFileRow(pid)),
+              matching: find.byType(WaxIconButton),
+            ),
+          )
+          .label;
+      expect(labelOf('c-2'), 'Delete this copy');
+      expect(labelOf('p-2'), 'Delete this file');
+    });
+
+    testWidgets('a caller without the right sees no delete', (tester) async {
+      final repository = book([
+        mp3('p-1', role: 'primary', part: 1),
+        mp3('p-2', part: 2),
+      ], session: reader);
+      await pumpBook(tester, repository);
+
+      expect(inRow('p-2', 'Part 2'), findsOneWidget);
+      expect(del('p-1'), findsNothing);
+      expect(del('p-2'), findsNothing);
+    });
+
+    testWidgets('a book of one file keeps no delete on it', (tester) async {
+      final repository = book([mp3('p-1', role: 'primary')]);
+      await pumpBook(tester, repository);
+
+      expect(
+        find.bySemanticsIdentifier(SemanticsIds.itemFileRow('p-1')),
+        findsOneWidget,
+      );
+      expect(del('p-1'), findsNothing);
+    });
+
+    testWidgets('a track and its copy keep the copy\'s delete alone', (
+      tester,
+    ) async {
+      final repository =
+          FakeRepository(
+              sessionState: curator,
+              items: [_item('tr-1', MediaType.music)],
+            )
+            ..itemDetailCopies['tr-1'] = 1
+            ..itemFilesByPid['tr-1'] = [
+              mp3('f-own', role: 'primary'),
+              mp3('f-copy', role: 'alternate'),
+            ];
+      await _pump(tester, repository);
+
+      expect(del('f-own'), findsNothing);
+      expect(del('f-copy'), findsOneWidget);
+      expect(inRow('f-own', 'MP3, 128 kbps'), findsOneWidget);
+      expect(find.textContaining('Part'), findsNothing);
+    });
+
+    test('read the same in Spanish', () {
+      final es = AppLocalizationsEs();
+      expect(es.libraryFilePlace(3), 'Parte 3');
+      expect(es.libraryFilePlaceOnDisc(2, 3), 'Disco 2, parte 3');
+      expect(es.libraryFileDeleteFile, 'Eliminar este archivo');
+    });
   });
 }

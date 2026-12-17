@@ -10,18 +10,6 @@ note.
 
 ## WaxBin
 
-- **A unit plan records one origin for all its files.**
-  `ImportAcquiredUnit` takes the origin on `AcquiredMeta`, and
-  `ApplyImport` records that one `Plan.Acquisition` on every file it
-  lands, so a YouTube playlist downloaded as an album, each track from
-  its own video's address, cannot record each track's address with its
-  file; setting it afterwards with `SetAcquisition` notes an owed
-  acquisition tag write on every track. Wanted: an origin per
-  `AcquiredFile` (or per action) that the apply records with that file.
-  Shipped workaround: WaxDeck plans the unit once, then applies it as
-  one plan per address in plan order, each carrying that address as its
-  `Acquisition`; a failure in a later one leaves the earlier ones
-  landed, for the retry to resume.
 - **A system recycle bin under a library root is cataloged.** Scans and
   inbox plans pass over only WaxBin's own trash and its litter list
   (`fsx.IsJunk`), so a Synology `#recycle`, a QNAP `@Recycle`, a Windows
@@ -111,42 +99,69 @@ note.
   workaround: none, the gate keeps the rows and the library lists
   reachable until the volume is mounted, since WaxDeck cannot list it
   without re-implementing the gate.
-- **A book part re-encoded in its own codec does not pair with its
-  part.** The import pairs a staged part with the part at its place as
-  that part's other encoding only through `model.OtherEncoding`, which
-  needs another codec, sample rate or bit depth (so a splitter's parts,
-  alike in all three, never fold into one), so a part sent again in the
-  same codec at another bit rate reads as a new part. Real use:
-  replacing a 64 kb/s MP3 audiobook with a 128 kb/s MP3 of the same
-  edition. Wanted: a way for the host to say an import re-encodes the
-  book's parts, so a staged part at a place the host gives pairs with
-  the part there when their lengths match (`EncodingLengthsMatch`).
-  Shipped workaround: WaxDeck refuses such a batch, naming the parts
-  that hold the places, so the person removes the old parts first.
-- **A catalog-only release id clear can never reach the files.**
-  `EditEntity` clearing an album's or a release group's `mbid` without
-  `WriteBack` leaves `album.mbid` (or `release_group.mbid`) owed on
-  every member file, and nothing strips it later: a later clear strips
-  only the ids it takes back itself (`entityMBIDStripEdits`,
-  `ClearedIDs`), and the entity holds none by then. Real use: the
-  album form clears a wrong release id with its write-back switch off,
-  its default. Wanted: an owed id clear that a later write-back (or a
-  dedicated call) strips from the member files still naming the
-  cleared id. Shipped workaround: WaxDeck leaves an owed clear out of
-  the write-drift rule, so the files keep the old id until a person
-  sets it and clears it again with write-back on.
-- **An unchanged id still resets an entity's fetched art.** Every
-  `EditEntity` naming `mbid` clears the album's or release group's
-  unlocked enrichment art and deletes its art backfill marker, even
-  when the id equals the stored one, so re-asserting an owed album or
-  release-group id to write it into the files wipes fetched covers;
-  setting a cover back through `SetEntityArt` is no answer, since an
-  album front set over an empty slot is owed to every member file.
-  Real use: a track joining an album whose id a person set owes
-  `album.mbid`, and so does an approval made while the library was
-  read-only; Health's tags fix writes the id once the files take it.
-  Wanted: an edit whose id equals the stored one is no id change (no
-  art clear, no marker delete), or a write-back-only call for an owed
-  entity id. Shipped workaround: WaxDeck's drift fix pins the entity's
-  unlocked fetched art across the re-assert and releases it after, so
-  the pictures and their labels stand.
+- **A plan names no standing book for a book part it files by its
+  tags.** `AcquiredBook.Encodings` pairs a re-encode with its part only
+  under the book's PID, and a host learns that PID before the apply only
+  from a refusal's `Occupant`. A one-file book, or parts numbered by
+  their own tags whose organized names do not collide with the standing
+  parts' files, plan as ordinary imports: no `inbox.Action` or
+  `AcquiredFileResult` field names the book the file will join. Parts
+  miss the collision when they sit at names of their own, and when a
+  book of 50 to 99 parts is sent again whole: `organize.NumberParts`
+  numbers the standing parts and the batch together, so the last number
+  passes 99 and the new parts take three-digit names beside the
+  standing two-digit ones. Real use: a 64 kb/s M4B, an MP3 audiobook
+  whose parts carry track numbers and sit in the library at names of
+  their own, or an MP3 audiobook numbered straight through in 50 to 99
+  tracks, downloaded again at 128 kb/s. Wanted: a plan's book part
+  naming the standing book it joins, so a host can plan it again with
+  `Encodings`. Shipped workaround: none. The M4B lands as a second part
+  at place 1 beside the part at no number and the book plays twice. The
+  numbered parts land as a second part at each place and the book plays
+  doubled. Both decides succeed, each new file's warning reading `added
+  to "<book>" as part N`. The doubled files are listed on the book's
+  Details sheet as parts, each with its place and encoding, where the
+  per-file delete removes the extra one.
+- **A part's other encoding in its own codec is known to the catalog
+  alone.** `AcquiredBook.Encodings` records a host's word that a file
+  re-encodes a part in `assigned_part.encoding`, and no tag carries it.
+  A scan pairs two files at one place of a book by
+  `model.OtherEncoding`, which without that word wants another codec,
+  sample rate or bit depth, so a catalog reset or a catalog rebuilt from
+  disk reads a part and its re-encode in one codec as two parts at that
+  place, and the book plays doubled. Real use: a 64 kb/s MP3 audiobook
+  replaced by a 128 kb/s MP3 of the same edition, then a catalog reset
+  (`WAXDECK_RESET_CATALOG` on an upgrade that moves the catalog
+  baseline, routine before 1.0). Wanted: the pairing recoverable from
+  the files, by a tag the import writes and the scan reads, or by a scan
+  rule that pairs files of one book at one place that run as long.
+  Shipped workaround: the docs advise deleting the other encodings on
+  the book's Details sheet (each row's delete, or **Delete other
+  encodings** for two or more) before such an upgrade. A book already
+  doubled has its extra files deleted on the same sheet, one file at a
+  time.
+- **A clear owes its strip on every member file, whatever the file's
+  tags named.** An album's or a release group's `mbid` clear notes the
+  strip of the ids it took back on each owable member file
+  (`owableMemberFilesTx`, `noteOwedStripTx`) without asking which files
+  can name them, and `EntityEditReport.StripsOwed` counts those rows. An
+  id enrichment set while its tag writes are off lives in the catalog
+  alone, so its clear reports every member file as owing a strip none of
+  them needs, and the health rule for tags lagging the catalog lists
+  them all. Real use: undoing a wrong enrichment match from the album
+  form with enrichment tag writes off, the default. Wanted: a strip owed
+  only on the files that can name the id, the ones a key is anchored on
+  or a write of it landed on. Shipped workaround: WaxDeck's form says
+  the files may still name it, and Health lists them until its fix
+  settles each with a write that changes nothing.
+- **The sort place a back-matter part takes is not exported.** A book
+  part named or titled as back matter ("Epilogue", "Credits") with no
+  track number takes the place 1000 (`scan/partname.go`, `backMatter`,
+  unexported), and `model.SplitPartPosition` returns it as a place, so
+  a host reads it as a part number. Real use: an MP3 audiobook folder of
+  untagged files named "Chapter 01.mp3" to "Epilogue.mp3", whose
+  epilogue a host's file list shows as part 1000 and whose partial
+  re-send stamps a track count of 1000. Wanted: the bound exported, or a
+  part's position telling a sort place from a number. Shipped
+  workaround: WaxDeck treats places from 1000 up as no part number,
+  mirroring the constant.

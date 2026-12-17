@@ -56,6 +56,12 @@ func itemFileJSON(f service.ItemFileDTO) ItemFile {
 	if f.Reason != "" {
 		row.Reason = new(f.Reason)
 	}
+	if f.Part > 0 {
+		row.Part = new(f.Part)
+	}
+	if f.Disc > 0 {
+		row.Disc = new(f.Disc)
+	}
 	return row
 }
 

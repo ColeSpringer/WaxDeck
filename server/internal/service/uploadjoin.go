@@ -105,19 +105,7 @@ func (l *Ingest) occupantItem(ctx context.Context, uc *UserCtx, occ *inbox.Occup
 	if uc == nil {
 		return nil
 	}
-	pid := occ.ItemPID
-	if pid == "" && occ.FilePID != "" {
-		// A book's part names its file only; its audio finds the book.
-		f, err := l.lib.File(ctx, occ.FilePID)
-		if err != nil || f.EssenceHash == "" {
-			return nil
-		}
-		it, _, err := l.lib.ResolveRef(ctx, model.PortableRef{Essence: f.EssenceHash})
-		if err != nil || it == nil {
-			return nil
-		}
-		pid = it.PID
-	}
+	pid := l.occupantItemPID(ctx, occ)
 	if pid == "" {
 		return nil
 	}
@@ -126,4 +114,22 @@ func (l *Ingest) occupantItem(ctx context.Context, uc *UserCtx, occ *inbox.Occup
 		return nil
 	}
 	return it
+}
+
+// occupantItemPID is the item whose file holds a refused file's place,
+// "" when none resolves.
+func (l *Ingest) occupantItemPID(ctx context.Context, occ *inbox.Occupant) model.PID {
+	if occ.ItemPID != "" || occ.FilePID == "" {
+		return occ.ItemPID
+	}
+	// A book's part names its file only; its audio finds the book.
+	f, err := l.lib.File(ctx, occ.FilePID)
+	if err != nil || f.EssenceHash == "" {
+		return ""
+	}
+	it, _, err := l.lib.ResolveRef(ctx, model.PortableRef{Essence: f.EssenceHash})
+	if err != nil || it == nil {
+		return ""
+	}
+	return it.PID
 }

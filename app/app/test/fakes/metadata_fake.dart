@@ -940,12 +940,17 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
     );
   }
 
+  /// How many times each entity's curation has been read, by
+  /// `type/pid`.
+  final Map<String, int> entityCurationReads = {};
+
   @override
   Future<List<EntityCuratedField>> getEntityCuration(
     String entityType,
     String entityPid,
   ) async {
     final key = '$entityType/$entityPid';
+    entityCurationReads[key] = (entityCurationReads[key] ?? 0) + 1;
     final canned = entityCurationByKey[key];
     if (canned != null) return canned;
     return [

@@ -438,6 +438,8 @@ abstract final class SemanticsIds {
   static String itemFactsSheet(Object pid) => 'item-facts-sheet-$pid';
   static String itemFileDelete(Object filePid) => 'item-file-delete-$filePid';
   static String itemFileRow(Object filePid) => 'item-file-$filePid';
+  static const String itemFilesDeleteOtherEncodings =
+      'item-files-delete-other-encodings';
   static const String itemMenuDelete = 'item-menu-delete';
   static const String itemMenuDetach = 'item-menu-detach';
   static const String itemMenuDetachConfirm = 'item-menu-detach-confirm';
@@ -494,6 +496,8 @@ abstract final class SemanticsIds {
   static const String entityRenameConfirm = 'entity-rename-confirm';
   static String entityRenameField(Object name) => 'entity-rename-field-$name';
   static const String entityRenameWriteBack = 'entity-rename-writeback';
+  static const String entityStripsOpen = 'entity-strips-open';
+  static const String entityStripsWrite = 'entity-strips-write';
   static String fieldLock(Object name) => 'field-lock-$name';
   static const String lyricsField = 'lyrics-field';
   static const String lyricsPreview = 'lyrics-preview';

@@ -18,6 +18,7 @@ import '../shell/shell_messages.dart';
 import '../sync/catalog_writes.dart';
 import 'artwork_manager.dart';
 import 'rename_section.dart';
+import 'strips_owed.dart';
 
 /// The fields whose values key a release. Editing any of them moves the
 /// members to a new release identity, and where they land depends on
@@ -374,6 +375,13 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
     // The answer outlives this pane when the visitor leaves meanwhile; the
     // page Back lands on may draw the same release.
     final writes = ref.read(catalogWritesProvider);
+    final owed = StripsOwed.of(
+      context,
+      entityType: 'album',
+      pid: widget.pid,
+      writeBack: _writeBack,
+      lock: _lock,
+    );
     try {
       final result = await ref
           .read(repositoryProvider)
@@ -413,19 +421,22 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
       if (result.mergedInto case final survivor?) {
         if (follow != null) {
           unawaited(
-            follow.merged(
-              survivor,
-              said: (l10n) => l10n.musicAlbumRewriteMerged,
-              folded: result.folded,
-            ),
+            follow
+                .merged(
+                  survivor,
+                  said: (l10n) => l10n.musicAlbumRewriteMerged,
+                  folded: result.folded,
+                )
+                .then((_) => owed.say(result)),
           );
         } else {
           messenger.show(l10n.musicAlbumRewriteMerged);
+          owed.say(result);
         }
         return;
       }
       unawaited(follow?.folded(result.folded));
-      messenger.show(l10n.musicAlbumEditorSaved);
+      if (!owed.say(result)) messenger.show(l10n.musicAlbumEditorSaved);
     } on WaxDeckApiException catch (e) {
       // A locked field keeps the server's sentence, which names the
       // field, and gains the half the server cannot know: the switch on

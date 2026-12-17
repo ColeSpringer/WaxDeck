@@ -298,6 +298,19 @@ func TestEnumerateFirstSync(t *testing.T) {
 	}
 }
 
+// A list read through a video's link names the list's own address, which
+// a book downloaded from it records as its origin.
+func TestEnumerateNamesTheListsOwnAddress(t *testing.T) {
+	p := testProvider(t, channelFake(2), nil)
+	enum, err := p.EnumerateOnce(context.Background(), source.Request{URL: "https://www.youtube.com/watch?v=" + vid(1) + "&list=UUexample0123456789abcd"}, syncsource.EnumerateOptions{})
+	if err != nil {
+		t.Fatalf("EnumerateOnce: %v", err)
+	}
+	if want := "https://www.youtube.com/playlist?list=UUexample0123456789abcd"; enum.Feed.Link != want {
+		t.Errorf("feed link = %q, want %q", enum.Feed.Link, want)
+	}
+}
+
 func TestEnumerateNotModified(t *testing.T) {
 	f := channelFake(5)
 	p := testProvider(t, f, nil)

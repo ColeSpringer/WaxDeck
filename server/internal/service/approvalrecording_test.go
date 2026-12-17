@@ -661,31 +661,209 @@ func TestAWriteFixPaysOwedReleaseIDs(t *testing.T) {
 	}
 }
 
-// An album's or a release group's id cleared in the catalog alone stays
-// owed to the member files, which nothing can strip later; the files keep
-// the old id, and the tracks are not listed as out of sync for it.
-func TestAnOwedReleaseIDClearIsNotListedOutOfSync(t *testing.T) {
+// releaseTags are the two release ids a pinned fixture's files carry.
+var releaseTags = map[string]string{"MUSICBRAINZ_ALBUMID": approvedRelease, "MUSICBRAINZ_RELEASEGROUPID": approvedGroup}
+
+// withPinnedTrack adds another track of the album whose file carries both
+// release ids, and answers its file's path and its item.
+func (f recordingFixture) withPinnedTrack(t *testing.T, name, title string, number int) (string, *model.ItemView) {
+	t.Helper()
+	tags := map[string]string{"TITLE": title, "ARTIST": "Nomad", "ALBUM": "Wander", "TRACKNUMBER": strconv.Itoa(number)}
+	maps.Copy(tags, releaseTags)
+	paths, err := fixtures.Generate(f.root, fixtures.Spec{Name: name, Codec: fixtures.CodecFLAC, Duration: 2 * time.Second, Tags: tags})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.lib.Scan(f.ctx, waxbin.ScanRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	_, bare := fixtureTrackPID(t, f.ctx, f.svc, f.uc, title)
+	it, err := f.svc.lib.Get(f.ctx, bare)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return paths[0], it
+}
+
+// writeFix runs the write fix over the fixture's track and answers its
+// summary.
+func (f recordingFixture) writeFix(t *testing.T) healthFixSummary {
+	t.Helper()
+	start, err := f.svc.Health.StartHealthFix(f.ctx, f.uc, ruleWriteUnsynced, []string{f.pid})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fixSummary(t, f.ctx, f.svc, f.uc, start.TaskID)
+}
+
+// An album's or a release group's id cleared in the catalog alone, the
+// album form's default, is listed out of sync, and the write fix strips
+// that id from the file and keeps the other. A cover fetched for the
+// cleared entity after the clear stands.
+func TestACatalogOnlyReleaseIDClearIsStrippedByTheWriteFix(t *testing.T) {
 	t.Parallel()
-	for et, entity := range map[string]func(it *model.ItemView) string{
-		"album":         func(it *model.ItemView) string { return apiPID(PrefixAlbum, it.AlbumPID) },
-		"release-group": func(it *model.ItemView) string { return apiPID(PrefixReleaseGroup, it.ReleaseGroupPID) },
+	for et, c := range map[string]struct {
+		entity     func(it *model.ItemView) string
+		art        func(it *model.ItemView) model.EntityRef
+		gone, kept tag.Key
+		keptID     string
+	}{
+		"album": {func(it *model.ItemView) string { return apiPID(PrefixAlbum, it.AlbumPID) },
+			func(it *model.ItemView) model.EntityRef {
+				return model.EntityRef{Type: model.ArtAlbum, PID: it.AlbumPID}
+			},
+			tag.MBReleaseID, tag.MBReleaseGroupID, approvedGroup},
+		"release-group": {func(it *model.ItemView) string { return apiPID(PrefixReleaseGroup, it.ReleaseGroupPID) },
+			func(it *model.ItemView) model.EntityRef {
+				return model.EntityRef{Type: model.ArtReleaseGroup, PID: it.ReleaseGroupPID}
+			},
+			tag.MBReleaseGroupID, tag.MBReleaseID, approvedRelease},
 	} {
 		t.Run(et, func(t *testing.T) {
 			t.Parallel()
-			f := openRecordingFixture(t, map[string]string{
-				"MUSICBRAINZ_ALBUMID": approvedRelease, "MUSICBRAINZ_RELEASEGROUPID": approvedGroup,
-			})
-			if _, err := f.svc.Editor.EditEntity(f.ctx, et, entity(f.item(t)),
-				map[string]string{"mbid": ""}, MetadataEditParams{Lock: true}); err != nil {
+			f := openRecordingFixture(t, releaseTags)
+			out, err := f.svc.Editor.EditEntity(f.ctx, et, c.entity(f.item(t)), map[string]string{"mbid": ""}, MetadataEditParams{Lock: true})
+			if err != nil {
 				t.Fatal(err)
 			}
-			if got := writeUnsyncedIssues(t, f.ctx, f.svc, f.uc); len(got) != 0 {
-				t.Fatalf("tags out of sync = %v, want none for a cleared id", got)
+			if out.StripsOwed != 1 {
+				t.Fatalf("strips owed = %d, want the track's file", out.StripsOwed)
 			}
-			if fileTag(t, f.path, tag.MBReleaseID) != approvedRelease || fileTag(t, f.path, tag.MBReleaseGroupID) != approvedGroup {
-				t.Fatal("the file lost a release id the catalog cleared alone")
+			ref := c.art(f.item(t))
+			if err := f.svc.lib.SetEntityArt(f.ctx, ref.Type, ref.PID, model.ArtRoleBack, coverPNG(t, 90), waxbin.ArtEditOptions{
+				Source: model.SourceEnrichment, Provider: "fixturecovers", SourceURL: "https://covers.test/back",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			before := f.fetchedArt(t, ref)
+			if len(before) == 0 {
+				t.Fatalf("%s holds no fetched art", ref.Type)
+			}
+			if got := writeUnsyncedIssues(t, f.ctx, f.svc, f.uc); len(got) != 1 || got[0] != f.pid {
+				t.Fatalf("tags out of sync = %v, want the track", got)
+			}
+			if sum := f.writeFix(t); sum.Filled != 1 {
+				t.Fatalf("write fix %+v, want the track filled", sum)
+			}
+			if got := fileTag(t, f.path, c.gone); got != "" {
+				t.Errorf("file %s = %q, want the cleared id stripped", c.gone, got)
+			}
+			if got := fileTag(t, f.path, c.kept); got != c.keptID {
+				t.Errorf("file %s = %q, want %q kept", c.kept, got, c.keptID)
+			}
+			if got := writeUnsyncedIssues(t, f.ctx, f.svc, f.uc); len(got) != 0 {
+				t.Fatalf("tags out of sync after the fix = %v, want none", got)
+			}
+			if got := f.fetchedArt(t, ref); !maps.Equal(got, before) {
+				t.Errorf("%s art after the fix = %+v, want %+v", ref.Type, got, before)
 			}
 		})
+	}
+}
+
+// A release id clear written back while the library was read-only leaves
+// the id in the files. It is listed, the fix holds it back while the
+// library stays read-only, and strips it once the library takes writes.
+func TestAReleaseIDClearAReadOnlyLibraryRefusedIsStrippedOnceItTakesWrites(t *testing.T) {
+	t.Parallel()
+	f := openRecordingFixture(t, releaseTags)
+	setLibrariesReadOnly(t, f.ctx, f.svc, f.uc, true)
+	out, err := f.svc.Editor.EditEntity(f.ctx, "album", apiPID(PrefixAlbum, f.item(t).AlbumPID), map[string]string{"mbid": ""},
+		MetadataEditParams{WriteBack: true, Lock: true})
+	if err != nil || len(out.Failures) == 0 {
+		t.Fatalf("album clear = %+v (%v), want its write refused", out.Failures, err)
+	}
+	if out.StripsOwed != 1 {
+		t.Fatalf("strips owed = %d, want the refused file", out.StripsOwed)
+	}
+	if got := writeUnsyncedIssues(t, f.ctx, f.svc, f.uc); len(got) != 1 || got[0] != f.pid {
+		t.Fatalf("tags out of sync = %v, want the track", got)
+	}
+	if sum := f.writeFix(t); sum.Filled != 0 || sum.Skipped[readOnlyReason] != 1 {
+		t.Fatalf("write fix %+v, want the track held back as read-only", sum)
+	}
+	if got := fileTag(t, f.path, tag.MBReleaseID); got != approvedRelease {
+		t.Fatalf("file release id = %q, want it kept while read-only", got)
+	}
+	setLibrariesReadOnly(t, f.ctx, f.svc, f.uc, false)
+	if sum := f.writeFix(t); sum.Filled != 1 {
+		t.Fatalf("write fix %+v, want the track filled", sum)
+	}
+	if got := fileTag(t, f.path, tag.MBReleaseID); got != "" {
+		t.Errorf("file release id = %q, want it stripped", got)
+	}
+}
+
+// A track detached in the catalog alone, the detach dialog's write switch
+// off, still names both release ids. It is listed, and the fix strips both
+// through the album and release group it sits on now, leaving it there.
+func TestACatalogOnlyDetachIsStrippedByTheWriteFix(t *testing.T) {
+	t.Parallel()
+	f := openRecordingFixture(t, releaseTags)
+	otherPath, other := f.withPinnedTrack(t, "second", "Second", 2)
+	if other.AlbumPID != f.item(t).AlbumPID {
+		t.Fatal("the two tracks do not share the pinned album")
+	}
+	out, err := f.svc.Editor.DetachItem(f.ctx, f.uc, f.pid, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.OldAlbumPID == "" || out.NewAlbumPID == "" || out.NewAlbumPID == out.OldAlbumPID {
+		t.Fatalf("detach = %+v, want the track moved to an album of its own", out)
+	}
+	landed := f.item(t).AlbumPID
+	if got := writeUnsyncedIssues(t, f.ctx, f.svc, f.uc); len(got) != 1 || got[0] != f.pid {
+		t.Fatalf("tags out of sync = %v, want the detached track", got)
+	}
+	if sum := f.writeFix(t); sum.Filled != 1 {
+		t.Fatalf("write fix %+v, want the track filled", sum)
+	}
+	for _, k := range []tag.Key{tag.MBReleaseID, tag.MBReleaseGroupID} {
+		if got := fileTag(t, f.path, k); got != "" {
+			t.Errorf("file %s = %q, want it stripped", k, got)
+		}
+	}
+	if got := f.item(t).AlbumPID; got != landed {
+		t.Errorf("album after the fix = %s, want %s kept", got, landed)
+	}
+	if fileTag(t, otherPath, tag.MBReleaseID) != approvedRelease {
+		t.Error("the member left behind lost its release id")
+	}
+	if got := writeUnsyncedIssues(t, f.ctx, f.svc, f.uc); len(got) != 0 {
+		t.Fatalf("tags out of sync after the fix = %v, want none", got)
+	}
+}
+
+// An album's id cleared in the catalog alone reports every member file
+// that still names it, and the same clear made again with write-back
+// strips them and reports none.
+func TestAnAlbumClearReportsTheStripsItOwes(t *testing.T) {
+	t.Parallel()
+	f := openRecordingFixture(t, releaseTags)
+	otherPath, _ := f.withPinnedTrack(t, "second", "Second", 2)
+	album := apiPID(PrefixAlbum, f.item(t).AlbumPID)
+	out, err := f.svc.Editor.EditEntity(f.ctx, "album", album, map[string]string{"mbid": ""}, MetadataEditParams{Lock: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.StripsOwed != 2 {
+		t.Fatalf("strips owed = %d, want both member files", out.StripsOwed)
+	}
+	if out.MergedInto != "" {
+		t.Fatalf("the clear merged into %s, want the album kept", out.MergedInto)
+	}
+	out, err = f.svc.Editor.EditEntity(f.ctx, "album", album, map[string]string{"mbid": ""},
+		MetadataEditParams{WriteBack: true, Lock: true, Force: true})
+	if err != nil || len(out.Failures) != 0 {
+		t.Fatalf("repeated clear = %+v (%v), want it written", out.Failures, err)
+	}
+	if out.StripsOwed != 0 {
+		t.Fatalf("strips owed after the repeat = %d, want none", out.StripsOwed)
+	}
+	for _, p := range []string{f.path, otherPath} {
+		if got := fileTag(t, p, tag.MBReleaseID); got != "" {
+			t.Errorf("file release id = %q, want it stripped", got)
+		}
 	}
 }
 
@@ -750,44 +928,6 @@ func TestAWriteFixPayingReleaseIDsKeepsTheFetchedCovers(t *testing.T) {
 	for _, ref := range refs {
 		if got := f.fetchedArt(t, ref); !maps.Equal(got, before[ref]) {
 			t.Errorf("%s art after the fix = %+v, want %+v", ref.Type, got, before[ref])
-		}
-	}
-}
-
-// A write fix cancelled while it pays an owed album id (an admin cancels
-// it, the server restarts) leaves the album's fetched covers unpinned.
-func TestACancelledWriteFixLeavesNoCoverPinned(t *testing.T) {
-	t.Parallel()
-	f := openRecordingFixture(t, nil)
-	album := f.item(t).AlbumPID
-	if _, err := f.svc.Editor.EditEntity(f.ctx, "album", apiPID(PrefixAlbum, album),
-		map[string]string{"mbid": approvedRelease}, MetadataEditParams{Lock: true}); err != nil {
-		t.Fatal(err)
-	}
-	ref := model.EntityRef{Type: model.ArtAlbum, PID: album}
-	for role, shade := range map[model.ArtRole]uint8{model.ArtRoleFront: 40, model.ArtRoleBack: 120} {
-		if err := f.svc.lib.SetEntityArt(f.ctx, ref.Type, ref.PID, role, coverPNG(t, shade), waxbin.ArtEditOptions{
-			Source: model.SourceEnrichment, Provider: "fixturecovers", SourceURL: "https://covers.test/" + string(role),
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	ctx, cancel := context.WithCancel(f.ctx)
-	defer cancel()
-	pinned := false
-	f.svc.Ingest.entityIDPinHook = func() {
-		pinned = true
-		cancel()
-	}
-	if err := f.svc.Ingest.payOwedEntityID(ctx, f.item(t), model.MergeAlbum); err == nil {
-		t.Fatal("a cancelled fix wrote the id")
-	}
-	if !pinned {
-		t.Fatal("the fix pinned nothing")
-	}
-	for role, r := range f.fetchedArt(t, ref) {
-		if r.Locked {
-			t.Errorf("album %s still pinned after a cancelled fix", role)
 		}
 	}
 }

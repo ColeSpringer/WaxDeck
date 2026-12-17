@@ -1945,6 +1945,24 @@ components:
           type: string
           description: The file's name, without its folder.
           example: 01 - Hell Shell.flac
+        part:
+          type: integer
+          minimum: 1
+          description: >
+            A book's file only: the part of the book it stands at, which a
+            copy shares with the part it sits beside. Absent for a file at
+            no part number, as an untagged book of one file holds it, for a
+            back-matter file with no number ("Epilogue", "Credits"), which
+            sorts after the numbered parts, and for the files of an item
+            that is not a book.
+          example: 3
+        disc:
+          type: integer
+          minimum: 1
+          description: >
+            The disc of `part`, for a book whose parts are numbered by
+            disc. Absent otherwise.
+          example: 2
         path:
           type: string
           description: The file's path on the server. Administrators only.

@@ -1269,29 +1269,38 @@ func (l *Ingest) importEntryFiles(ctx context.Context, uc *UserCtx, entry *wdb.R
 	files := make([]waxbin.AcquiredFile, len(rest))
 	for j, i := range rest {
 		// A download's picture stands in for a cover; an upload's is the
-		// file's own.
-		files[j].Path, files[j].PlaceholderCover = payload.Tracks[i].Path, payload.Tracks[i].SourceType != ""
+		// file's own. Each file records the address it was downloaded
+		// from, its id coming from its own tags.
+		doc := &payload.Tracks[i]
+		files[j].Path, files[j].PlaceholderCover, files[j].SourceURL = doc.Path, doc.SourceType != "", doc.SourceURL
 	}
-	meta := waxbin.AcquiredMeta{Copy: false, DupPolicy: model.DupAllow}
-	// Files downloaded from addresses of their own (a list downloaded
-	// as an album) land one address at a time, each recording its own.
-	var origins map[string]model.AcquisitionInput
+	// An entry's files all came one way: uploaded, or from one source.
+	meta := waxbin.AcquiredMeta{SourceType: payload.Tracks[rest[0]].SourceType, Copy: false, DupPolicy: model.DupAllow}
 	var book *bookUnit
 	if kind == model.KindBook {
+		// A book downloaded from a list records the list, whose id
+		// rides with its address so the row never pairs the list with
+		// a chapter's id.
+		meta.SourceURL, meta.SourceID = payload.ListURL, payload.ListID
 		book = l.fileBookUnit(ctx, entry, payload, rest, files, &meta)
-	} else if o, shared := sharedOrigin(payload.Tracks, rest); shared {
-		meta.SourceType, meta.SourceURL = o.SourceType, o.SourceURL
-	} else {
-		origins = make(map[string]model.AcquisitionInput, len(rest))
-		for _, i := range rest {
-			doc := &payload.Tracks[i]
-			origins[stagedSrc(doc.Path)] = model.AcquisitionInput{SourceType: doc.SourceType, SourceURL: doc.SourceURL}
-		}
 	}
 	res, err := l.planUnit(ctx, files, kind, meta)
-	if err == nil && book != nil && book.given && l.newPartsAtTakenPlaces(ctx, res.Plan, payload.Tracks, rest) {
-		book.unplace(files, &meta)
-		res, err = l.planUnit(ctx, files, kind, meta)
+	if err == nil && kind == model.KindBook {
+		switch pid, later := l.resentBook(ctx, res.Plan, payload.Tracks, rest); {
+		case pid != "":
+			// Each file keeps its place, one its tags number the place the
+			// plan read from them, and the book keeps its count.
+			placeByPlan(files, res.Plan)
+			meta.Book = &waxbin.AcquiredBook{PID: pid, Encodings: true}
+			if book != nil {
+				// The files name the count the book holds, not the batch's.
+				book.total = max(book.total, l.lastPart(ctx, pid))
+			}
+			res, err = l.planUnit(ctx, files, kind, meta)
+		case later && book != nil && book.given:
+			book.unplace(files, &meta)
+			res, err = l.planUnit(ctx, files, kind, meta)
+		}
 	}
 	if err != nil {
 		// A file the planner refuses is this unit's failure; anything
@@ -1349,7 +1358,10 @@ func (l *Ingest) importEntryFiles(ctx context.Context, uc *UserCtx, entry *wdb.R
 			l.stampBookUnit(ctx, payload, rest, book, actionOf)
 		}
 		defer l.Roots.holdWatcher()()
-		report, applyErr := l.applyByOrigin(ctx, res.Plan, origins)
+		report, applyErr := l.applyImport(ctx, res.Plan)
+		if report == nil {
+			report = &inbox.Report{}
+		}
 		landed := make(map[string]*inbox.FileOutcome, len(report.Files))
 		for k := range report.Files {
 			f := &report.Files[k]
@@ -1405,7 +1417,21 @@ func (l *Ingest) importEntryFiles(ctx context.Context, uc *UserCtx, entry *wdb.R
 			doc.PID, doc.Joined = out.pid, out.joined
 			imported[doc.Path] = out
 			if out.joined {
-				warnings = append(warnings, name+": already in the library; added to the item that holds it, which keeps its details")
+				switch {
+				case kind == model.KindBook && a.Alternate && !l.copiesItsPart(ctx, a, f.Verdict, model.PID(out.pid)):
+					// Another encoding of a book's part, whichever codec.
+					warnings = append(warnings, l.encodingWords(ctx, uc, name, f.Verdict, a.Position, model.PID(out.pid)))
+				case kind == model.KindBook && !a.Alternate && f.Verdict == scan.VerdictJoined:
+					// A part of its own, added to a book the library held.
+					title, at := l.bookPlaceWords(ctx, uc, a.Position, model.PID(out.pid))
+					if at == "" {
+						warnings = append(warnings, name+": added to "+title)
+					} else {
+						warnings = append(warnings, name+": added to "+title+" as "+at)
+					}
+				default:
+					warnings = append(warnings, name+": already in the library; added to the item that holds it, which keeps its details")
+				}
 				continue
 			}
 			owned[out.pid] = true
@@ -1438,70 +1464,12 @@ func (l *Ingest) importEntryFiles(ctx context.Context, uc *UserCtx, entry *wdb.R
 	return warnings, nil
 }
 
-// sharedOrigin is the origin every remaining file of a unit records,
-// and whether they share one, as uploads (no origin) and a single
-// download do.
-func sharedOrigin(docs []reviewTrackDoc, rest []int) (model.AcquisitionInput, bool) {
-	first := docs[rest[0]]
-	for _, i := range rest[1:] {
-		if docs[i].SourceType != first.SourceType || docs[i].SourceURL != first.SourceURL {
-			return model.AcquisitionInput{}, false
-		}
-	}
-	return model.AcquisitionInput{SourceType: first.SourceType, SourceURL: first.SourceURL}, true
-}
-
 // stagedSrc is a staged file's path as a plan's actions name it.
 func stagedSrc(path string) string {
 	if abs, err := filepath.Abs(path); err == nil {
 		return abs
 	}
 	return path
-}
-
-// applyByOrigin applies a unit's plan whole, or with origins (by staged
-// path) one origin at a time in plan order, each part's actions carrying
-// its own. A failure stops before the next part, and what landed stays
-// landed. The report joins each part's files, holds and failures.
-func (l *Ingest) applyByOrigin(ctx context.Context, plan *inbox.Plan, origins map[string]model.AcquisitionInput) (*inbox.Report, error) {
-	if origins == nil {
-		report, err := l.applyImport(ctx, plan)
-		if report == nil {
-			report = &inbox.Report{}
-		}
-		return report, err
-	}
-	var order []model.AcquisitionInput
-	parts := map[model.AcquisitionInput][]inbox.Action{}
-	for _, a := range plan.Actions {
-		if a.Outcome != inbox.OutcomeImport {
-			continue
-		}
-		o := origins[a.Src]
-		if _, seen := parts[o]; !seen {
-			order = append(order, o)
-		}
-		parts[o] = append(parts[o], a)
-	}
-	joined := &inbox.Report{}
-	for _, o := range order {
-		part := *plan
-		part.Actions = parts[o]
-		acq := o
-		for i := range part.Actions {
-			part.Actions[i].Acquisition = &acq
-		}
-		report, err := l.applyImport(ctx, &part)
-		if report != nil {
-			joined.Files = append(joined.Files, report.Files...)
-			joined.Holds = append(joined.Holds, report.Holds...)
-			joined.Failures = append(joined.Failures, report.Failures...)
-		}
-		if err != nil {
-			return joined, err
-		}
-	}
-	return joined, nil
 }
 
 // persistDecideProgress records how far a stopped decision got: the
@@ -1566,23 +1534,21 @@ type bookUnit struct {
 	title, artist, albumArtist string
 	places                     []int
 	total                      int
-	// given says the places are the unit's own order, which a book
-	// holding those places already refuses; renumbered says the final
-	// plan numbered the parts instead.
+	// given says the places are the unit's own order, which parts the
+	// book holds there of other lengths refuse. renumbered says the
+	// final plan numbered the parts instead.
 	given, renumbered bool
 }
 
 // fileBookUnit names the book a book's remaining parts are filed into,
-// with each part's place and the count of parts, and the origin its
-// first remaining part records on it. A book in parts is named for the
-// unit, never after a part, and a part lands in it whatever its tags
-// say; one part alone is left to its own tags unless a list numbers it,
-// and is answered nil. A retry names the book an earlier attempt made,
-// so a title edited since cannot split it.
+// with each part's place and the count of parts. A book in parts is
+// named for the unit, never after a part, and a part lands in it
+// whatever its tags say; one part alone is left to its own tags unless a
+// list numbers it, and is answered nil. A retry names the book an
+// earlier attempt made, so a title edited since cannot split it.
 func (l *Ingest) fileBookUnit(ctx context.Context, entry *wdb.ReviewEntry, payload *reviewPayload,
 	rest []int, files []waxbin.AcquiredFile, meta *waxbin.AcquiredMeta) *bookUnit {
 	docs := payload.Tracks
-	meta.SourceType, meta.SourceURL = docs[rest[0]].SourceType, docs[rest[0]].SourceURL
 	listed := len(docs) > 0 && !slices.ContainsFunc(docs, func(d reviewTrackDoc) bool { return d.ListPosition == 0 })
 	if len(docs) < 2 && !listed {
 		return nil
@@ -1618,27 +1584,203 @@ func (b *bookUnit) unplace(files []waxbin.AcquiredFile, meta *waxbin.AcquiredMet
 	b.total, b.given, b.renumbered = 0, false, true
 }
 
-// newPartsAtTakenPlaces reports whether a plan refuses a part the place
-// it was given, held by a part its length does not match: a part sent
-// after the book's first. A part as long as the one at its place is
-// that part sent again, which the refusal names.
-func (l *Ingest) newPartsAtTakenPlaces(ctx context.Context, plan *inbox.Plan, docs []reviewTrackDoc, rest []int) bool {
+// resentBook reads a book's first plan for parts sent again: when every
+// place the plan refuses a file for is held by a part of one standing
+// book that runs as long as the file, and at a given place is at another
+// bit rate, the files are other encodings of those parts and it answers
+// that book. A place is a file's given one, or for a file its tags
+// number, the place its tags give in the book whose file holds the name
+// it would take (numbered beside the part there, it takes a name another
+// part may hold). later says a part at
+// a given place runs another length, so the files are the book's later
+// parts. Anything else answers neither.
+func (l *Ingest) resentBook(ctx context.Context, plan *inbox.Plan, docs []reviewTrackDoc, rest []int) (book model.PID, later bool) {
 	if plan == nil {
-		return false
+		return "", false
 	}
 	length := make(map[string]int64, len(rest))
 	for _, i := range rest {
 		length[stagedSrc(docs[i].Path)] = docs[i].DurationMS
 	}
-	for _, a := range plan.Actions {
-		if a.Code != inbox.HoldPlaceTaken || a.Occupant == nil {
+	other := false
+	for i := range plan.Actions {
+		a := &plan.Actions[i]
+		given := a.Code == inbox.HoldPlaceTaken && a.Occupant != nil
+		if !given && takenPlace(a) == nil {
 			continue
 		}
-		if f, err := l.lib.File(ctx, a.Occupant.FilePID); err != nil || !model.EncodingLengthsMatch(length[a.Src], f.DurationMS) {
+		f, err := l.lib.File(ctx, a.Occupant.FilePID)
+		if err != nil {
+			later, other = later || given, true
+			continue
+		}
+		if !given && f.EssenceHash == a.Essence {
+			// Its own audio, which adds nothing.
+			continue
+		}
+		pid := l.occupantItemPID(ctx, a.Occupant)
+		partMS := f.DurationMS
+		if !given {
+			partMS = l.partLength(ctx, pid, a.Position)
+		}
+		if !model.EncodingLengthsMatch(length[a.Src], partMS) {
+			later, other = later || given, true
+			continue
+		}
+		if given && !rateDiffers(ctx, a.Src, f.Bitrate) {
+			// A book cut at fixed times runs every part as long: at the
+			// part's own rate the file is another chapter, which the
+			// place refuses.
+			other = true
+			continue
+		}
+		if pid == "" || (book != "" && pid != book) {
+			other = true
+			continue
+		}
+		book = pid
+	}
+	if other || book == "" {
+		return "", later
+	}
+	if it, err := l.lib.Get(ctx, book); err != nil || it.Kind != model.KindBook {
+		return "", false
+	}
+	return book, false
+}
+
+// rateDiffers says a staged file is at another bit rate than a part's
+// file (kilobits per second). At a place the batch gives, that alone
+// tells a re-encode in the part's codec from another chapter as long:
+// another codec, sample rate or bit depth pairs on the first plan. A
+// rate either side cannot read is no other rate.
+func rateDiffers(ctx context.Context, src string, partKbps int) bool {
+	doc, err := waxlabel.ParseFile(ctx, src)
+	if err != nil {
+		return false
+	}
+	return ratesApart(doc.Properties().First().Bitrate/1000, partKbps)
+}
+
+// ratesApart says two average bit rates are two encodings: the higher
+// above the lower by more than a sixth. Chapters cut from one VBR file
+// average a few percent apart, and the steps a re-encode usually takes
+// (64, 96, 128, 160, 192 kb/s) a fifth or more.
+func ratesApart(a, b int) bool {
+	if a <= 0 || b <= 0 {
+		return false
+	}
+	return max(a, b)*6 > min(a, b)*7
+}
+
+// lastPart is the highest place a part of an item stands at, 0 for a
+// book on discs, whose places a count of parts does not give.
+func (l *Ingest) lastPart(ctx context.Context, item model.PID) int {
+	refs, err := l.lib.ItemFiles(ctx, item)
+	if err != nil {
+		return 0
+	}
+	last := 0
+	for _, r := range refs {
+		if r.Role == fileRoleAlternate {
+			continue
+		}
+		disc, place := bookPartNumber(r.Position)
+		if disc > 0 {
+			return 0
+		}
+		last = max(last, place)
+	}
+	return last
+}
+
+// partLength is how long the part at position in an item runs, 0 when
+// no part stands there.
+func (l *Ingest) partLength(ctx context.Context, item model.PID, position int) int64 {
+	if item == "" || position == 0 {
+		return 0
+	}
+	refs, err := l.lib.ItemFiles(ctx, item)
+	if err != nil {
+		return 0
+	}
+	for _, r := range refs {
+		if r.Position == position && r.Role != fileRoleAlternate {
+			return r.DurationMS
+		}
+	}
+	return 0
+}
+
+// placeByPlan gives each file with no place in its book the place a
+// plan read from its tags.
+func placeByPlan(files []waxbin.AcquiredFile, plan *inbox.Plan) {
+	pos := make(map[string]int, len(plan.Actions))
+	for _, a := range plan.Actions {
+		pos[a.Src] = a.Position
+	}
+	for j := range files {
+		if files[j].Disc == 0 && files[j].Part == 0 {
+			files[j].Disc, files[j].Part = model.SplitPartPosition(pos[stagedSrc(files[j].Path)])
+		}
+	}
+}
+
+// copiesItsPart says a file kept beside a book's part is that part's own
+// audio, as the Details sheet tells a same-audio copy from another
+// encoding.
+func (l *Ingest) copiesItsPart(ctx context.Context, a *inbox.Action, v scan.Verdict, book model.PID) bool {
+	if v != scan.VerdictCopy || a.Essence == "" {
+		return false
+	}
+	refs, err := l.lib.ItemFiles(ctx, book)
+	if err != nil {
+		return false
+	}
+	for _, r := range refs {
+		if r.Role == fileRoleAlternate || r.Position != a.Position {
+			continue
+		}
+		if f, err := l.lib.File(ctx, r.FilePID); err == nil && f.EssenceHash == a.Essence {
 			return true
 		}
 	}
 	return false
+}
+
+// bookPlaceWords are a book's quoted title and a place in it, for the
+// person deciding, the place "" for a file at no part number. The title
+// is named only to someone who may see the book.
+func (l *Ingest) bookPlaceWords(ctx context.Context, uc *UserCtx, position int, book model.PID) (title, at string) {
+	title = "the book"
+	if uc != nil {
+		if it, ok := l.itemInReach(ctx, uc, book); ok && it.Title != "" {
+			title = `"` + it.Title + `"`
+		}
+	}
+	disc, part := bookPartNumber(position)
+	if part == 0 {
+		return title, ""
+	}
+	if disc > 0 {
+		return title, fmt.Sprintf("part %d of disc %d", part, disc)
+	}
+	return title, fmt.Sprintf("part %d", part)
+}
+
+// encodingWords says what a file landed as another encoding of a book's
+// part does there: plays in the part's place, the other file kept beside
+// it, or waits beside the part, which goes on playing.
+func (l *Ingest) encodingWords(ctx context.Context, uc *UserCtx, name string, v scan.Verdict, position int, book model.PID) string {
+	title, part := l.bookPlaceWords(ctx, uc, position, book)
+	at := title
+	if part != "" {
+		at = part + " of " + title
+	}
+	if v == scan.VerdictCopy {
+		return name + ": kept beside " + at + " as another encoding, and the part's own file plays. It can be deleted from the book's details"
+	}
+	return name + ": plays as " + at + ", and the file it was sent again for stays beside it as another encoding, which can be deleted from the book's details"
 }
 
 // bookPlaces is each part's place in its book, 0 where the part's own
@@ -1710,7 +1852,7 @@ func (l *Ingest) stampBookUnit(ctx context.Context, payload *reviewPayload, rest
 			position = 0
 			if a := actionOf(doc); a != nil {
 				// A place on a disc past the first is left to the catalog.
-				if disc, place := model.SplitPartPosition(a.Position); disc == 0 {
+				if disc, place := bookPartNumber(a.Position); disc == 0 {
 					position = place
 				}
 			}

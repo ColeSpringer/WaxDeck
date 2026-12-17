@@ -316,18 +316,22 @@ which would drop the accounts as well.
 What a reset discards is everything the catalog holds that is not on
 disk: play positions, ratings, stars, playlists, curation edits, kind
 locks, podcast subscriptions, and trash. Media files are untouched, and
-the startup scan re-indexes them. Accounts live in WaxDeck's own database
-and carry over, each given a user in the new catalog at startup.
-Library roots added at runtime rather than through configuration are
-the part startup will not put back. The reset says so three times:
-a WARN in the server log and a `catalog.reset` entry in the audit log,
-both naming the roots to add again, and a `catalog-reset`
-notification to every administrator that counts them (it can reach a
-chat service, so it leaves the folders to the audit log). A root named
-in `WAXDECK_LIBRARY_ROOTS` comes back as Mixed unless
-`WAXDECK_AUDIOBOOK_ROOTS` names it, so an audiobook folder that was a
-Books library is added again as one, in the console or by naming it
-there.
+the startup scan re-indexes them. A book part's other encoding in its
+own codec (a book sent again at another bit rate) comes back as a
+second part at its place, so delete the other encodings on the book's
+Details sheet (each row's delete, or **Delete other encodings** for two
+or more) before such an upgrade.
+Accounts live in WaxDeck's own database and carry over, each given a
+user in the new catalog at startup. Library roots added at runtime
+rather than through configuration are the part startup will not put
+back. The reset says so three times: a WARN in the server log and a
+`catalog.reset` entry in the audit log, both naming the roots to add
+again, and a `catalog-reset` notification to every administrator that
+counts them (it can reach a chat service, so it leaves the folders to
+the audit log). A root named in `WAXDECK_LIBRARY_ROOTS` comes back as
+Mixed unless `WAXDECK_AUDIOBOOK_ROOTS` names it, so an audiobook folder
+that was a Books library is added again as one, in the console or by
+naming it there.
 
 Things worth knowing before you take the upgrade this note is
 attached to:
@@ -409,6 +413,11 @@ attached to:
   it misses, which on a network share stats every file;
   `WAXDECK_LIBRARY_RESCAN_MINUTES` sets the interval and 0 turns it
   off.
+- **Resource forks and thumbnail folders no longer count.** The first
+  scan skips the system litter a Mac or a file server leaves in a
+  folder (`._` forks, `.DS_Store`, `@eaDir` and the rest), so the
+  files Health listed as corrupt audio for being `._` forks of a
+  track are not cataloged and its list shrinks by them.
 - **A root that reaches another root's folder through a link is
   refused** when it is registered, as one that overlaps it by path
   always was; a configured one is left out at startup, with a warning
@@ -549,11 +558,17 @@ A file holding the same audio as one already cataloged, or another
 encoding of its recording, does not become an item of its own: the
 scan attaches it to that item as a copy, and the item's Details sheet
 lists its files with each copy marked. A copy can be deleted there on
-its own, leaving the item on its file; deleting the item's own file
-when it has a copy gives the copy its place. Deleting a whole item
-takes its copies too, except one in a read-only library or in a
-library the deleting account cannot see, which stays and keeps the
-item.
+its own, leaving the item on its file, and two or more files that are
+other encodings go together with **Delete other encodings**. A book's
+sheet always lists its files, each with its place in the book (its part,
+and its disc where the parts are numbered by disc) and its encoding (the
+codec, and the bit rate or the bit depth and sample rate). A book
+holding two or more files of its own can delete each of them one at a
+time, which is how a book that holds a part twice loses the extra file.
+Deleting the item's own file when it has a copy gives the copy its place.
+Deleting a whole item takes its copies too, except one in a read-only
+library or in a library the deleting account cannot see, which stays
+and keeps the item.
 
 ## Upload oversight
 
@@ -753,7 +768,8 @@ typed back, then runs as a job you can follow in Tasks. Its files stay
 on disk. An item with a copy in another library carries on from that
 copy; an item with no other copy is archived with its play state and
 playlist entries, and comes back when the folder is added again and
-scanned. The library's trash entries go, their files staying in its
+scanned, a book made one by its kind lock alone coming back as that
+book. The library's trash entries go, their files staying in its
 trash folder. Once the job has taken the library out of the catalog, the
 server drops the library's name, the grants naming it, from accounts and
 from invites, and its matching settings, and records the removal as
@@ -825,6 +841,13 @@ aside for a change someone makes to a library's files (a delete, an
 organize, a kind change, an upload) and run once the change is done. A
 manual or scheduled scan still holds the catalog until it ends, and such
 a change made during one is still turned away as busy.
+
+Scans, imports and the live watcher pass over the litter operating
+systems and file servers leave in a folder: names starting `._` (macOS
+resource forks), `.DS_Store`, `Thumbs.db`, `desktop.ini`, `Icon` with a
+carriage return, `.AppleDouble`, and the `@eaDir`, `@__thumb` and
+`.@__thumb` folders of Synology and QNAP. They are never cataloged, and
+a write to one wakes no rescan.
 
 Dropped files are cataloged as-is immediately; browsing and playback
 never wait on identification. What a file becomes follows its library's

@@ -201,8 +201,12 @@ type reviewPayload struct {
 	WaitingAsked      bool   `json:"waitingAsked,omitempty"`
 	WaitingDigest     string `json:"waitingDigest,omitempty"`
 	// List is the title of the list an acquisition fetched the unit from,
-	// which names a book in parts where a folder would.
-	List string `json:"list,omitempty"`
+	// which names a book in parts where a folder would. ListURL and
+	// ListID are a listed book's: the list's own address and id, which
+	// the book records as its origin.
+	List    string `json:"list,omitempty"`
+	ListURL string `json:"listUrl,omitempty"`
+	ListID  string `json:"listId,omitempty"`
 }
 
 // waitDigest digests the payload apart from its wait for the catalog.

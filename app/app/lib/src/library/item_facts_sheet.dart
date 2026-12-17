@@ -9,6 +9,9 @@ import '../shell/async_box_face.dart';
 import '../shell/semantics_ids.dart';
 import 'item_delete.dart';
 
+/// The most files one files delete may name, the request's own limit.
+const _maxFilesPerDelete = 100;
+
 /// Everything the catalog knows about one item, as a sheet.
 ///
 /// The read surface for the facts no screen had room for: how often the
@@ -89,8 +92,11 @@ class ItemFactsSheet extends ConsumerWidget {
                       children: <Widget>[
                         _Rows(rows: _fileFacts(l10n, value)),
                         // A plain item's one file is the rows above; an
-                        // item holding copies says which files it has.
-                        if (value.copies > 0) _ItemFiles(pid: pid),
+                        // item holding copies says which files it has,
+                        // and so does a book, whose parts are files.
+                        if (value.copies > 0 ||
+                            mediaType == MediaType.audiobook)
+                          _ItemFiles(pid: pid),
                       ],
                     ),
                     AsyncValue(hasError: true) => Padding(
@@ -258,11 +264,13 @@ class _Rows extends StatelessWidget {
   );
 }
 
-/// The files behind an item holding copies: how many, then each with
-/// what it is, and a copy's delete for a caller holding the right. A
-/// refusal draws nothing: the list takes the download right, which the
-/// session does not report, and the rows above already describe the
-/// item's own file.
+/// The files behind an item holding copies or parts: how many, then each
+/// with what it is, and for a caller holding the right, a copy's delete,
+/// a delete on each file of a book in parts and, where two or more files
+/// are other encodings, one action deleting them together. A refusal
+/// draws nothing: the list takes the download right, which the session
+/// does not report, and the rows above already describe the item's own
+/// file.
 class _ItemFiles extends ConsumerWidget {
   const _ItemFiles({required this.pid});
 
@@ -273,6 +281,20 @@ class _ItemFiles extends ConsumerWidget {
     final l10n = context.l10n;
     final canDelete = canDeleteItems(ref);
     final files = ref.watch(itemFilesProvider(pid));
+    // A book in parts can hold a part twice, which only its files tell
+    // apart, so each of its own files can be deleted. A single file is
+    // the item's, which the item's delete removes.
+    final ownFiles = [
+      for (final file in files.value ?? const <ItemFile>[])
+        if (!file.isCopy) file,
+    ];
+    final partsDeletable = ownFiles.length >= 2;
+    // The files of another encoding, which one tap removes together.
+    final encodings = [
+      for (final file in files.value ?? const <ItemFile>[])
+        if (file.role == 'alternate' && file.reason == 'other-encoding')
+          file.filePid,
+    ];
     return switch (files) {
       AsyncData(:final value) when value.isNotEmpty => Column(
         mainAxisSize: MainAxisSize.min,
@@ -283,12 +305,27 @@ class _ItemFiles extends ConsumerWidget {
             value: l10n.libraryFilesCount(value.length),
             semanticsId: SemanticsIds.itemFactsRow('files'),
           ),
+          if (canDelete && encodings.length >= 2)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: WaxButton(
+                label: l10n.libraryFileDeleteOtherEncodings,
+                kind: WaxButtonKind.destructive,
+                icon: WaxIcons.delete,
+                semanticsId: SemanticsIds.itemFilesDeleteOtherEncodings,
+                onPressed: () => confirmDeleteItem(
+                  context,
+                  pid: pid,
+                  filePids: encodings.take(_maxFilesPerDelete).toList(),
+                ),
+              ),
+            ),
           for (final file in value)
             _FileRow(
               key: ValueKey(file.filePid),
               pid: pid,
               file: file,
-              canDelete: canDelete && file.isCopy,
+              canDelete: canDelete && (file.isCopy || partsDeletable),
             ),
         ],
       ),
@@ -306,8 +343,9 @@ class _ItemFiles extends ConsumerWidget {
   }
 }
 
-/// One file of an item: its name, what it is to the item, its size, and
-/// for a copy the caller may delete, the delete.
+/// One file of an item: its name, what it is to the item, where it
+/// stands in a book, how it is encoded, its size, and for a file the
+/// caller may delete, the delete.
 class _FileRow extends StatelessWidget {
   const _FileRow({
     super.key,
@@ -329,11 +367,41 @@ class _FileRow extends StatelessWidget {
     final other => other,
   };
 
+  /// The place in its book, when the file has one.
+  String? _place(AppLocalizations l10n) {
+    final part = file.part;
+    if (part == null) return null;
+    final disc = file.disc;
+    return disc == null
+        ? l10n.libraryFilePlace(part)
+        : l10n.libraryFilePlaceOnDisc(disc, part);
+  }
+
+  /// How the file is encoded: the codec, then the bit depth and sample
+  /// rate of a lossless file or the bit rate of a lossy one. Null when
+  /// nothing is known.
+  String? _encoding(AppLocalizations l10n) {
+    final depth = file.bitDepth ?? 0;
+    final rate = file.sampleRate ?? 0;
+    final kbps = file.bitrate ?? 0;
+    final parts = <String>[
+      if ((file.codec ?? '').isNotEmpty) file.codec!.toUpperCase(),
+      if (depth > 0) ...<String>[
+        l10n.formatBitDepth(depth),
+        if (rate > 0) l10n.formatSampleRate(rate),
+      ] else if (kbps > 0)
+        l10n.formatBitrate(kbps),
+    ];
+    return parts.isEmpty ? null : parts.join(', ');
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final colors = WaxColors.of(context);
     final size = file.sizeBytes;
+    final place = _place(l10n);
+    final encoding = _encoding(l10n);
     return Semantics(
       identifier: SemanticsIds.itemFileRow(file.filePid),
       container: true,
@@ -356,6 +424,20 @@ class _FileRow extends StatelessWidget {
                     _role(l10n),
                     style: WaxType.caption.copyWith(color: colors.textTertiary),
                   ),
+                  if (place != null)
+                    Text(
+                      place,
+                      style: WaxType.caption.copyWith(
+                        color: colors.textTertiary,
+                      ),
+                    ),
+                  if (encoding != null)
+                    Text(
+                      encoding,
+                      style: WaxType.caption.copyWith(
+                        color: colors.textTertiary,
+                      ),
+                    ),
                   if (size != null && size > 0)
                     Text(
                       l10n.formatBytes(size),
@@ -369,7 +451,9 @@ class _FileRow extends StatelessWidget {
             if (canDelete)
               WaxIconButton(
                 glyph: WaxIcons.delete,
-                label: l10n.libraryFileDeleteCopy,
+                label: file.isCopy
+                    ? l10n.libraryFileDeleteCopy
+                    : l10n.libraryFileDeleteFile,
                 semanticsId: SemanticsIds.itemFileDelete(file.filePid),
                 onPressed: () => confirmDeleteItem(
                   context,

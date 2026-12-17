@@ -240,27 +240,53 @@ picked from, else what its file names share at their start (less
 numbering and words such as "Chapter" or "Part"), else "Untitled
 audiobook". Its review entry shows that title, and the import files
 every part into that book at its place, whatever the part's own tags
-say, keeping it there through later scans. A part whose place the
-book already holds in another encoding joins that part as its other
+say, keeping it there through later scans. A part whose place the book
+already holds in another encoding joins that part as its other
 encoding; parts sent after the book's first, whose places it holds,
 are numbered after its last part (by their names where those number
 them). Parts that each run as long as the part at their place are the
-book sent again: where the import cannot pair them (the same codec at
-another bit rate) the batch is refused, naming the book that holds the
-places, so the old parts go first. Once the import is planned, and before anything moves, the
-staged files are also given that title, its author and each part's
-place wherever a tag is missing or disagrees across them, so the files
+book sent again: each pairs with its part whatever the codec, the
+better encoding playing and the other kept beside it as its other
+encoding, listed on the book's Details sheet, where it can be deleted,
+or with the others at once by **Delete other encodings** once there
+are two or more. In the part's own codec, parts placed by the batch's
+order or a list's rather than by their own tags pair only at another
+bit rate: as long as the parts at their places at the same rate, they
+are taken as other chapters of a book cut at fixed times, and the
+batch is refused, naming the book that holds the places. Better files
+of the part's own file type sent after their parts land under copy
+names (` (2)` after the part's own name) and keep them once the other
+encodings are deleted, until the Organizer gives them the plain names
+(the Health dashboard lists them as paths off the organize template
+meanwhile). A part's other encoding in its own codec (a book sent
+again at another bit rate) is paired by the catalog alone, so a
+catalog reset brings it back as a second part at its place: delete the
+other encodings before an [upgrade that resets the
+catalog](admin-and-ops.md#upgrades-that-reset-the-catalog). Parts
+numbered by their own tags are known for the book sent again only when
+they would take the names the files of the book's parts hold. A book
+whose parts sit at names of their own, one of 50 to 99 parts sent
+again whole (numbered together past 99, the new parts take three-digit
+names) and a one-file book sent again land as more parts beside the
+ones they repeat, and the extra files are deleted from the book's
+Details sheet, told apart by place and bit rate. Parts of such a batch
+at places the book lacks join it as new parts. An upload where a part
+at a held place runs another length is taken as later parts, and a
+list's download where one does is refused. Once the import is
+planned, and before anything moves, the staged files are also given
+that title, its author and each part's place wherever a tag is missing
+or disagrees across them, so the files
 name their book on their own; a part whose file will not take them (a
-download delivered as a fragmented MP4) lands in its book all the same,
-and a decision the plan refuses leaves the files as they were uploaded. An
-audiobook acquired from a playlist or channel is one book, the list's
-title standing in for the folder and the list's order giving each
-part's place. An audiobook opens on **One book**
-when its files sit in one folder (or in disc or part subfolders such
-as `CD1` and `Part 2` of one folder) and are not several `.m4b` files,
-each of which is normally a whole book; loose files and a folder of
-book folders open on **Auto-detect**. Either holds until the person
-picks a grouping. The grouping rides an upload batch: members upload
+download delivered as a fragmented MP4) lands in its book all the
+same, and a decision the plan refuses leaves the files as they were
+uploaded. An audiobook acquired from a playlist or channel is one
+book, the list's title standing in for the folder and the list's order
+giving each part's place. An audiobook opens on **One book** when its
+files sit in one folder (or in disc or part subfolders such as `CD1`
+and `Part 2` of one folder) and are not several `.m4b` files, each of
+which is normally a whole book; loose files and a folder of book
+folders open on **Auto-detect**. Either holds until the person picks a
+grouping. The grouping rides an upload batch: members upload
 individually (per-file failures never sink the rest), and the batch
 finalizes into review entries when the transfer finishes - or within a
 day, with whatever arrived, if the client vanished. Files shared to
@@ -286,7 +312,10 @@ through the dialogs' "All files" group. The server-side format check
 at session create is the real gate either way. A folder pick or a
 drop reports DRM files it filtered out by name, and explains itself
 when nothing survived the filter at all; the cover images and logs an
-album folder is expected to shed are left behind without commentary.
+album folder is expected to shed are left behind without commentary, and
+so is the litter a system leaves among them (macOS `._` forks and
+`.DS_Store`, `Thumbs.db`, `desktop.ini`, a Synology's `@eaDir`), which
+is not counted as skipped either.
 
 Three ceilings sit on a session before a byte moves, alongside the
 per-account pending-upload limit: one file may declare at most 16 GiB,
@@ -517,7 +546,13 @@ ID**), and its edition columns (barcode, label, catalog number, media,
 country), each showing where its current value came from and whether
 it is locked. Behind the write-back switch the sort name, the release
 ID and every edition column but media reach the member files' tags,
-the release ID only when every file can take it. Only the fields that
+the release ID only when every file can take it. Clearing the release
+ID with write-back off leaves it in the member files: the form counts
+the files that may still name it and offers to write the clear now.
+When the clear merged the album into another, or the files refused the
+write, the form points to Health's **File tags out of sync with the
+catalog** rule instead. A clear that leaves files owing the strip
+queues a health sweep, so that rule lists them. Only the fields that
 changed are sent, so a one-word correction does not lock the other
 six. Total tracks appears among them as a derived number, not a
 field: the release stores none - it is its membership counted - so
@@ -561,12 +596,14 @@ write-back switch - and the MusicBrainz artist ID. A release group's
 holds its sort name, its MusicBrainz ID, and its type (album, EP,
 single, compilation, audiobook). Behind its own write-back switch the
 ID reaches every file of its releases, only when every file can take
-it; the sort name and type are database-only overrides. Its picture
-is its releases' and is not managed here. Both are
-administrators-only, like every entity edit, and both seed from the
-curation rows: a field nobody has set opens honestly empty rather
-than echoing a derived value it would then offer to write back. The
-doors are the artist screen's overflow and, for the release group,
+it; the sort name and type are database-only overrides. Clearing the
+ID with write-back off leaves it in those files, and the editor counts
+the files that may still name it and offers to write the clear, as the
+album form does. Its picture is its releases' and is not managed here.
+Both are administrators-only, like every entity edit, and both seed
+from the curation rows: a field nobody has set opens honestly empty
+rather than echoing a derived value it would then offer to write back.
+The doors are the artist screen's overflow and, for the release group,
 the workbench's album pane; only the fields that changed are sent.
 
 ## The genre vocabulary
@@ -628,9 +665,18 @@ that owns it (fields, credits, custom tags, the item's own cover, its
 release's and release group's MusicBrainz ids), keeping who set it,
 and counts an item only once nothing is left owed; an album's other
 values and an origin are written by their own editors. A release or
-release group id cleared in the catalog alone does not count: no fix
-can take it out of the files, which keep the old id until it is set
-and cleared again with write-back on.
+release group id cleared in the catalog alone, or a track detached
+without writing its file, counts too: the fix strips the old id
+through the album or release group the files sit under now, clearing
+its id again with write-back, which changes nothing in the catalog, or
+setting the id that entity holds. One payment settles every file
+under the entity, so the fix counts each track it settled as filled. A
+clear owes the strip on every file under the entity, whatever the
+file's tags name, so files that never named the id are listed too until
+the fix runs, which settles each of them with a write that changes
+nothing in the file. An entity edit that leaves strips owed queues a
+sweep, so the rule lists them without waiting for the next scheduled
+one.
 Items marked unofficial are exempt from the rules that assume a
 canonical release.
 An administrator can fix a rule in bulk where this install has what

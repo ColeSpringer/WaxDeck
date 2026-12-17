@@ -41,6 +41,11 @@ type ItemFileDTO struct {
 	// Reason says why an alternate is one, empty for the item's own files
 	// or when its row could not be read.
 	Reason string
+	// Part is the place a book's file stands at, which a copy shares with
+	// the part it sits beside, and Disc that place's disc for a book
+	// numbered by disc. Both are 0 for a file at no part number and for
+	// the files of an item that is not a book.
+	Part, Disc int
 }
 
 // itemFile is one file behind an item, with its catalog row when the item
@@ -124,12 +129,28 @@ func (l *Reads) ItemFiles(ctx context.Context, uc *UserCtx, apiItemPID string) (
 	if err != nil {
 		return nil, err
 	}
-	return itemFileDTOs(files, uc.Admin), nil
+	return itemFileDTOs(files, uc.Admin, it.Kind == model.KindBook), nil
+}
+
+// backMatterPlace is the sort place WaxBin gives a back-matter part with
+// no number ("Epilogue", "Credits"), after any place a three-digit
+// number can name. It mirrors the scan package's unexported constant.
+const backMatterPlace = 1000
+
+// bookPartNumber is the disc and part number a book part's position
+// holds, no part for back matter, whose place only sorts it last.
+func bookPartNumber(position int) (disc, part int) {
+	disc, part = model.SplitPartPosition(position)
+	if part >= backMatterPlace {
+		part = 0
+	}
+	return disc, part
 }
 
 // itemFileDTOs maps an item's files, naming each copy's reason by
-// whether its audio is one of the item's own files'.
-func itemFileDTOs(files []itemFile, admin bool) []ItemFileDTO {
+// whether its audio is one of the item's own files' and, for a book,
+// each file's place.
+func itemFileDTOs(files []itemFile, admin, book bool) []ItemFileDTO {
 	own := map[string]bool{}
 	for _, f := range files {
 		if f.ref.Role != fileRoleAlternate && f.file != nil && f.file.EssenceHash != "" {
@@ -147,7 +168,14 @@ func itemFileDTOs(files []itemFile, admin bool) []ItemFileDTO {
 		}
 		r := f.ref
 		d.SizeBytes, d.Codec, d.Container = r.Size, r.Codec, r.Container
-		d.Bitrate, d.SampleRate, d.BitDepth, d.DurationMS = r.Bitrate, r.SampleRate, r.BitDepth, r.DurationMS
+		d.Bitrate, d.SampleRate, d.DurationMS = r.Bitrate, r.SampleRate, r.DurationMS
+		if model.LosslessCodec(r.Codec) {
+			// A lossy file's is its container's fixed sample size.
+			d.BitDepth = r.BitDepth
+		}
+		if book {
+			d.Disc, d.Part = bookPartNumber(r.Position)
+		}
 		if r.Role == fileRoleAlternate && f.file != nil {
 			d.Reason = copyReasonOtherEncoding
 			if own[f.file.EssenceHash] {

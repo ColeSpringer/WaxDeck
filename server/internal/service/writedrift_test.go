@@ -464,3 +464,98 @@ func TestAWriteDriftFixRewritesAnUnsyncedFileThatOwesOnlyItsAlbum(t *testing.T) 
 		t.Fatal("the fix left the file unsynced")
 	}
 }
+
+// A catalog-only release id clear owes every member file its strip, and
+// the rule-wide fix pays them all through the album's first listed track:
+// each later track reads in sync because the fix paid its album, so it
+// counts as filled rather than already in sync.
+func TestAWriteFixCountsTracksItsAlbumPaymentSettledAsFilled(t *testing.T) {
+	t.Parallel()
+	f := openRecordingFixture(t, releaseTags)
+	second, _ := f.withPinnedTrack(t, "second", "Second", 2)
+	third, _ := f.withPinnedTrack(t, "third", "Third", 3)
+	album := apiPID(PrefixAlbum, f.item(t).AlbumPID)
+	out, err := f.svc.Editor.EditEntity(f.ctx, "album", album, map[string]string{"mbid": ""}, MetadataEditParams{Lock: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.StripsOwed != 3 {
+		t.Fatalf("strips owed = %d, want the three member files", out.StripsOwed)
+	}
+	if got := writeUnsyncedIssues(t, f.ctx, f.svc, f.uc); len(got) != 3 {
+		t.Fatalf("tags out of sync = %v, want the three tracks", got)
+	}
+	start, err := f.svc.Health.StartHealthFix(f.ctx, f.uc, ruleWriteUnsynced, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := fixSummary(t, f.ctx, f.svc, f.uc, start.TaskID)
+	if sum.Attempted != 3 || sum.Filled != 3 || sum.Failed != 0 {
+		t.Fatalf("write fix %+v, want all three tracks filled", sum)
+	}
+	for _, p := range []string{f.path, second, third} {
+		if got := fileTag(t, p, tag.MBReleaseID); got != "" {
+			t.Errorf("%s release id = %q, want it stripped", filepath.Base(p), got)
+		}
+	}
+}
+
+// An album clear that leaves strips owed asks for a health sweep, so the
+// rule the client points at lists the files without waiting for the
+// daily one. An edit that owes no strip asks for none.
+func TestAnEntityClearOwingStripsQueuesAHealthSweep(t *testing.T) {
+	t.Parallel()
+	f := openRecordingFixture(t, releaseTags)
+	album := apiPID(PrefixAlbum, f.item(t).AlbumPID)
+	if _, err := f.svc.Editor.EditEntity(f.ctx, "album", album, map[string]string{"label": "Night Shift"}, MetadataEditParams{Lock: true}); err != nil {
+		t.Fatal(err)
+	}
+	if f.svc.Health.SweepRequested(f.ctx) {
+		t.Fatal("an edit owing no strip asked for a sweep")
+	}
+	out, err := f.svc.Editor.EditEntity(f.ctx, "album", album, map[string]string{"mbid": ""}, MetadataEditParams{Lock: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.StripsOwed != 1 {
+		t.Fatalf("strips owed = %d, want the track's file", out.StripsOwed)
+	}
+	if !f.svc.Health.SweepRequested(f.ctx) {
+		t.Fatal("the clear left strips owed and asked for no sweep")
+	}
+}
+
+// Writing a catalog-only clear to the files repeats it with write-back,
+// which owes no strip: it asks for a sweep too, so the files the last
+// sweep listed as out of sync leave the list without waiting for the
+// daily one.
+func TestAClearWrittenToTheFilesQueuesAHealthSweep(t *testing.T) {
+	t.Parallel()
+	f := openRecordingFixture(t, releaseTags)
+	album := apiPID(PrefixAlbum, f.item(t).AlbumPID)
+	if _, err := f.svc.Editor.EditEntity(f.ctx, "album", album, map[string]string{"mbid": ""}, MetadataEditParams{Lock: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.Health.RunHealthSweep(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := writeUnsyncedIssues(t, f.ctx, f.svc, f.uc); len(got) != 1 {
+		t.Fatalf("tags out of sync = %v, want the track", got)
+	}
+	out, err := f.svc.Editor.EditEntity(f.ctx, "album", album, map[string]string{"mbid": ""}, MetadataEditParams{WriteBack: true, Lock: true, Force: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.StripsOwed != 0 {
+		t.Fatalf("strips owed = %d, want none once written", out.StripsOwed)
+	}
+	if !f.svc.Health.SweepRequested(f.ctx) {
+		t.Fatal("the clear written to the files asked for no sweep")
+	}
+	if err := f.svc.Health.RunHealthSweep(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := writeUnsyncedIssues(t, f.ctx, f.svc, f.uc); len(got) != 0 {
+		t.Errorf("tags out of sync = %v after the sweep, want none", got)
+	}
+}
