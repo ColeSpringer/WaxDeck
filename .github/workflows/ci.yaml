@@ -420,6 +420,9 @@ jobs:
             echo "WAXDECK_SONIC_ANALYSIS=false"
             echo "WAXDECK_WORKER_TOKENS=$(openssl rand -hex 24)"
           } >> deploy/.env
+      # Before `up`, whose own pull fails outright on one reset mid-layer.
+      - name: Pull WaxSeal
+        run: tools/ci/compose-pull.sh deploy/compose.yaml waxseal
       # All three started, as an operator's `up -d` starts them. --wait
       # then blocks until the two this job drives report healthy (their
       # images bake HEALTHCHECKs), so "up" already means answering;
@@ -573,7 +576,10 @@ jobs:
           WAXDECK_UID=$(id -u) WAXDECK_GID=$(id -g) \
             docker compose -f deploy/compose.yaml up -d --wait --no-build waxdeck
       - name: Serve Feishin beside the stack
-        run: docker compose -f e2e/clients/compose.yaml up -d --wait
+        run: |
+          set -euo pipefail
+          tools/ci/compose-pull.sh e2e/clients/compose.yaml
+          docker compose -f e2e/clients/compose.yaml up -d --wait
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}

@@ -285,6 +285,15 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
         _leaving == entry.id) {
       return;
     }
+    if (action == 'approve' && widget.openEntryId == entry.id) {
+      // `a` on the entry the pane shows is the pane's Approve: it applies
+      // the answer the pane has picked, and does nothing while that
+      // Approve is disabled, or the two controls decide different things.
+      // The pane already holds back what duplicates rule out.
+      if (reviewPaneAnswer(ref, entry.id) == null) return;
+      await _decide(entry, action, paneAnswer: true);
+      return;
+    }
     // Opened, for the decision to be made where the duplicates can be
     // seen. Where they already are, opening it again would do nothing,
     // so the key says what decides it instead.
@@ -296,14 +305,6 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
       } else {
         _open(entry);
       }
-      return;
-    }
-    if (action == 'approve' && widget.openEntryId == entry.id) {
-      // `a` on the entry the pane shows is the pane's Approve: it applies
-      // the answer the pane has picked, and does nothing while that
-      // Approve is disabled, or the two controls decide different things.
-      if (reviewPaneAnswer(ref, entry.id) == null) return;
-      await _decide(entry, action, paneAnswer: true);
       return;
     }
     // Elsewhere `a` approves the best candidate, which an audiobook cannot
@@ -406,8 +407,8 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
   );
 
   /// Whether the list leaves [action] on [entry] to its pane: the pane
-  /// holds approving and marking unofficial back from a unit whose files
-  /// the library already has, and a row only knows that some matched.
+  /// offers no answer to pick where every file is a copy of the library's
+  /// own audio, and a row only knows that some matched.
   static bool _heldBack(ReviewEntry entry, String action) =>
       entry.status == 'pending' &&
       entry.duplicateCount > 0 &&
@@ -415,7 +416,8 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
 
   /// Whether a bulk [action] leaves [entry] to its pane for its medium: a
   /// bulk call carries none, so an entry the pane switched away from its
-  /// own is decided there, and the pane offers no approve for an audiobook.
+  /// own is decided there, and a bulk approve sends a release, which an
+  /// audiobook cannot take.
   bool _bulkMediumHeld(ReviewEntry entry, String action) {
     if (entry.status != 'pending') return false;
     final medium = reviewDecisionMedium(

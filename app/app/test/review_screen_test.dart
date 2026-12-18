@@ -1758,7 +1758,7 @@ void main() {
     });
   }
 
-  testWidgets('a and u on the entry its pane already shows say where it is '
+  testWidgets('u on the entry its pane already shows says where it is '
       'decided', (tester) async {
     // Opening it again would land where the reviewer already is.
     final repo = FakeRepository()
@@ -1777,16 +1777,60 @@ void main() {
       (_, next) => raised.add(shellMessageText(next)),
     );
 
-    for (final key in [LogicalKeyboardKey.keyA, LogicalKeyboardKey.keyU]) {
-      await tester.sendKeyEvent(key);
-      await tester.pumpAndSettle();
-    }
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyU);
+    await tester.pumpAndSettle();
 
     expect(raised, [
-      for (var i = 0; i < 2; i++)
-        'This entry holds duplicates. Decide it with its own buttons.',
+      'This entry holds duplicates. Decide it with its own buttons.',
     ]);
     expect(repo.decideReviewCalls, isEmpty);
+  });
+
+  testWidgets('a on the entry its pane shows is its Approve, duplicates '
+      'or not', (tester) async {
+    // The pane tells a file that may match from a copy, which leaves no
+    // answer to pick; the row only knows that something matched.
+    final repo = FakeRepository()
+      ..reviewEntries = [
+        testReviewEntry('rv-1', origin: 'upload', duplicateCount: 1),
+      ]
+      ..reviewEntryDetails['rv-1'] = ReviewEntryDetail(
+        id: 'rv-1',
+        kind: 'match',
+        status: 'pending',
+        mediaType: MediaType.music,
+        origin: 'upload',
+        trackCount: 1,
+        duplicateCount: 1,
+        createdAt: DateTime.utc(2026, 7, 1),
+        candidates: const [
+          ReviewCandidate(
+            mbid: 'mb-1',
+            title: 'Neon Meridian',
+            artist: 'The Cardinal Waves',
+            similarityPct: 94,
+          ),
+        ],
+        tracks: const [
+          ReviewTrack(
+            path: 'a.flac',
+            title: 'opening tide',
+            durationMs: 200000,
+            duplicate: DuplicateWarning(kind: 'name'),
+          ),
+        ],
+      );
+    final container = appContainer(repo: repo);
+    tester.view.physicalSize = const Size(1400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await _pumpOpenEntry(tester, container);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+    await tester.pumpAndSettle();
+
+    expect(repo.decideReviewCalls.single.action, 'approve');
+    expect(repo.decideReviewCalls.single.candidateMbid, 'mb-1');
   });
 
   testWidgets('a failing queue shows the error with a retry', (tester) async {
