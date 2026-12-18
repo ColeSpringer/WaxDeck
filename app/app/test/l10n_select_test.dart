@@ -10,6 +10,8 @@ import 'package:waxdeck/src/review/review_controller.dart';
 import 'package:waxdeck/src/stats/share_cards.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 
+import 'fakes.dart';
+
 /// The messages that select on a token - a Dart enum's `name`, or a
 /// word the server sent. Nothing references those case strings, so
 /// renaming one falls to the fallback silently. This is the gate.
@@ -171,9 +173,18 @@ void main() {
           'discarded',
           'reverted',
         ]) {
-          expect(reviewStatusLabel(l10n, status), isNot(status));
+          expect(
+            reviewStatusLabel(l10n, testReviewEntry('rv-1', status: status)),
+            isNot(status),
+          );
         }
-        expect(reviewStatusLabel(l10n, 'sublimated'), 'sublimated');
+        expect(
+          reviewStatusLabel(
+            l10n,
+            testReviewEntry('rv-1', status: 'sublimated'),
+          ),
+          'sublimated',
+        );
       });
 
       test('a listening span never spells a unit in one language', () {

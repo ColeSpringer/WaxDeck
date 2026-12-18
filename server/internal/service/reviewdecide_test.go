@@ -633,6 +633,77 @@ func TestAnImportNoticeSaysAHeldFileAddedNothing(t *testing.T) {
 	t.Fatalf("no import notice among %+v", page.Notifications)
 }
 
+// A declined import's notice words each file as it landed: added with
+// the tags it arrived with only where a file made a new item, and a file
+// that brought back a deleted item, joined or taken back, as bringing it
+// back with its details, since a declined import writes nothing to
+// either. A unit all brought back reads so in one sentence.
+func TestAnImportNoticeWordsEachFileAsItLanded(t *testing.T) {
+	t.Parallel()
+	ctx, svc, _ := newAdminFixture(t)
+	const (
+		takenBack = "brought back an item whose file was gone, which keeps its details"
+		arrived   = "was added to the library with the tags it arrived with"
+	)
+	for i, tc := range []struct {
+		name   string
+		tracks []reviewTrackDoc
+		want   []string
+		not    []string
+	}{{
+		name:   "one taken back",
+		tracks: []reviewTrackDoc{{PID: "a", Revived: true}},
+		want:   []string{"Quiet Wire " + takenBack + "."},
+		not:    []string{arrived},
+	}, {
+		name:   "all brought back",
+		tracks: []reviewTrackDoc{{PID: "a", Revived: true}, {PID: "b", Revived: true}, {PID: "c", Revived: true, Joined: true}},
+		want:   []string{"Quiet Wire brought back items whose files were gone, which keep their details."},
+		not:    []string{arrived, "already in the library"},
+	}, {
+		name:   "held, joined and brought back",
+		tracks: []reviewTrackDoc{{Held: true}, {PID: "b", Joined: true}, {PID: "c", Revived: true}},
+		want: []string{
+			"Quiet Wire added no new item to the library.",
+			"One of its files was already in the library, so nothing was added for it.",
+			"One of its files was already in the library and was added to what it holds.",
+			"One of its files " + takenBack + ".",
+		},
+		not: []string{arrived},
+	}, {
+		name:   "new and taken back",
+		tracks: []reviewTrackDoc{{PID: "a"}, {PID: "b", Revived: true}},
+		want:   []string{"Quiet Wire " + arrived + ".", "One of its files " + takenBack + "."},
+	}} {
+		t.Run(tc.name, func(t *testing.T) {
+			user := otherAccount(t, ctx, svc, fmt.Sprintf("uploader%d", i))
+			e := wdb.ReviewEntry{
+				ID: newReviewID(), Kind: reviewKindImport, Status: reviewAsIs, MediaType: "music",
+				Origin: reviewOriginUpload, UploadedBy: user.ID, Title: "Quiet Wire", TrackCount: len(tc.tracks),
+				Payload: marshalJSON(reviewPayload{Tracks: tc.tracks}), CreatedAtNS: time.Now().UnixNano(),
+			}
+			if err := svc.db.InsertReviewEntry(ctx, e); err != nil {
+				t.Fatal(err)
+			}
+			svc.Ingest.notifyImported(ctx, &e)
+			rows := eventRows(t, ctx, svc, user, "import-completed")
+			if len(rows) != 1 {
+				t.Fatalf("import notices = %+v, want one", rows)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(rows[0].Body, w) {
+					t.Errorf("notice = %q, want it to say %q", rows[0].Body, w)
+				}
+			}
+			for _, w := range tc.not {
+				if strings.Contains(rows[0].Body, w) {
+					t.Errorf("notice = %q, want nothing saying %q", rows[0].Body, w)
+				}
+			}
+		})
+	}
+}
+
 // An entry stopped part-way says how many of its files landed, not that
 // it could not be imported: the move fails once the first file is in.
 func TestAReviewNoticeCountsTheFilesThatLanded(t *testing.T) {

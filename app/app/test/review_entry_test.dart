@@ -1892,6 +1892,27 @@ void main() {
     expect(shellMessageText(raisedMessage(tester)), 'Decision undone');
   });
 
+  testWidgets('a Keep as is filed under the suggested name says so on the '
+      'decided bar, and a plain one keeps its words', (tester) async {
+    await pumpReviewEntry(
+      tester,
+      reviewRepoWith(
+        reviewDetail(
+          status: 'as-is',
+          filedName: const ReviewName(artist: 'Mono Tides', title: 'Long Dive'),
+        ),
+      ),
+    );
+    expect(find.text('Decided: Suggested name'), findsOneWidget);
+    expect(find.text('Decided: Kept as it was'), findsNothing);
+
+    await pumpReviewEntry(
+      tester,
+      reviewRepoWith(reviewDetail(status: 'as-is')),
+    );
+    expect(find.text('Decided: Kept as it was'), findsOneWidget);
+  });
+
   testWidgets('applied entries show status and revert', (tester) async {
     final repo = reviewRepoWith(
       reviewDetail(status: 'applied', revertible: true),

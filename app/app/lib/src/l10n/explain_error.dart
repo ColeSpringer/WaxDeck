@@ -1,6 +1,6 @@
 import 'package:waxdeck_api/waxdeck_api.dart';
 
-import '../shell/shell_messages.dart' show ShellMessenger;
+import '../shell/shell_messages.dart' show ShellChannel, ShellMessenger;
 import 'gen/app_localizations.dart';
 
 /// One sentence for an error surface.
@@ -121,6 +121,12 @@ String explainRefusal(AppLocalizations l10n, Object error) {
     return explainError(l10n, error);
   }
   if (_invalidRequest(l10n, error) case final refined?) return refined;
+  // An entry someone already decided, or one another decision still
+  // holds: the sentence names nothing, so the table words it.
+  if (error.code == 'conflict' &&
+      const {'decided', 'busy'}.contains(error.params?['reason'])) {
+    return _conflict(l10n, error)!;
+  }
   if (const {
     'invalid-request',
     'conflict',
@@ -149,7 +155,8 @@ String explainRefusal(AppLocalizations l10n, Object error) {
 /// ends, so those are offered again rather than left to be redone.
 /// [retry] gets their keys and runs only while [mounted] holds, since
 /// what it sends again was started from the caller's own state. With
-/// none of them, the message stands alone.
+/// none of them, the message stands alone. [channel] and [interrupts]
+/// are [ShellMessenger.show]'s.
 void showRefusal<K>(
   ShellMessenger messenger,
   AppLocalizations l10n,
@@ -157,6 +164,8 @@ void showRefusal<K>(
   required Map<K, String?> refused,
   required bool Function() mounted,
   required void Function(List<K> again) retry,
+  ShellChannel? channel,
+  bool interrupts = false,
 }) {
   final again = <K>[
     for (final MapEntry(:key, :value) in refused.entries)
@@ -170,6 +179,8 @@ void showRefusal<K>(
         : () {
             if (mounted()) retry(again);
           },
+    channel: channel,
+    interrupts: interrupts,
   );
 }
 
@@ -186,9 +197,10 @@ String? _invalidRequest(AppLocalizations l, WaxDeckApiException e) =>
       };
 
 /// The sentence for a `conflict` whose params say which refusal it is: a
-/// file tool refused before it was queued, or a cancel the server cannot
-/// give. Null for any other, which the table's `conflict` sentence
-/// answers.
+/// file tool refused before it was queued, a cancel the server cannot
+/// give, or a review entry someone already decided or another decision
+/// still holds. Null for any other, which the table's `conflict`
+/// sentence answers.
 String? _conflict(AppLocalizations l, WaxDeckApiException e) {
   final p = e.params ?? const <String, String>{};
   return switch (p['reason']) {
@@ -213,6 +225,8 @@ String? _conflict(AppLocalizations l, WaxDeckApiException e) {
     'task-committed' => l.errorToolTaskCommitted,
     'job-runs-to-end' => l.errorJobRunsToEnd,
     'job-not-held' => l.errorJobNotHeld,
+    'decided' => l.errorReviewDecided,
+    'busy' => l.errorReviewBusy,
     'task-running' => l.errorToolTaskRunning,
     'task-parked' => l.errorToolTaskParked,
     'parts-in-trash' => l.errorBookToolPartsInTrash(

@@ -1,0 +1,213 @@
+import { test, expect, Response } from './fixtures';
+import { App, J, T } from './driver';
+import {
+  archiveHits,
+  matchingDownload,
+  matchingReleases,
+} from './support/matching-stub';
+
+// The review entry with a catalogue behind it. The matching stack
+// (run-matching-stack.sh) identifies downloads against a stub MusicBrainz
+// and fetches candidates' covers from a stub Cover Art Archive, so the
+// rows, the covers and the decisions the main stack never offers run end
+// to end. Each test downloads audio of its own and holds its entry by id:
+// the queue is shared with the scan's entries and the other test. A retry
+// on the same stack clears what its first attempt left and downloads
+// another take of the same video, so it starts where the first attempt
+// did, and the archive is read per release, so the other test's fetches
+// never move these numbers.
+
+/// The entry once identification has settled, undefined while it runs.
+async function settled(app: App, entryId: string) {
+  const entry = await app.api.tryGet('/review/queue/{entryId}', { path: { entryId } });
+  return entry === undefined || entry.identifying ? undefined : entry;
+}
+
+/// Open one entry from the queue. A row that slides under the click as
+/// an entry arrives opens its neighbour, so the round repeats until the
+/// location names this one.
+async function openEntry(app: App, entryId: string) {
+  await expect(async () => {
+    await app.review.open(entryId);
+    expect(app.nav.location(), 'this row is what opened').toContain(entryId);
+  }).toPass({ timeout: T.fetch });
+}
+
+/// A response to the origin-relative art URL the server handed out,
+/// whatever the query.
+const servesArt = (artUrl: string) => {
+  const path = new URL(artUrl, 'http://localhost').pathname;
+  return (res: Response) => URL.parse(res.url())?.pathname === path;
+};
+
+test('a download is offered its releases with covers, comes back from a skip, and approves without asking the archive again', async ({
+  app,
+  page,
+}) => {
+  test.setTimeout(J.journey);
+  await app.seed.clearOwnDownloads();
+  const entryId = await app.seed.downloadForReview(matchingDownload('longDive', test.info().retry));
+
+  // Both releases carrying the recording are offered, and the cover
+  // worker fetches each one's front on its own.
+  const offered = [matchingReleases.longDive.release, matchingReleases.longDiveRemixes.release].sort();
+  await expect
+    .poll(
+      async () => {
+        const entry = await settled(app, entryId);
+        if (entry === undefined) return 'identifying';
+        return {
+          status: entry.status,
+          candidates: entry.candidates.map((c) => c.mbid).sort(),
+          covered: entry.candidates.filter((c) => c.artUrl !== undefined).map((c) => c.mbid).sort(),
+        };
+      },
+      { timeout: T.fetch, message: 'the download should wait with both releases, each with its cover' },
+    )
+    .toEqual({ status: 'pending', candidates: offered, covered: offered });
+  const detail = await app.api.get('/review/queue/{entryId}', { path: { entryId } });
+
+  // Every answer is a row, and each release's row draws the cover the
+  // server holds.
+  const drawn = detail.candidates.map((c) =>
+    page.waitForResponse(servesArt(c.artUrl!), { timeout: T.nav }),
+  );
+  await app.nav.enter('review');
+  await openEntry(app, entryId);
+  for (const c of detail.candidates) {
+    await expect(app.review.candidate(c.mbid)).toBeVisible();
+  }
+  await expect(app.review.suggestedAnswer()).toBeVisible();
+  await expect(app.review.unofficialAnswer()).toBeVisible();
+  for (const res of await Promise.all(drawn)) {
+    expect(res.status(), `the cover at ${res.url()}`).toBe(200);
+  }
+
+  // A skip is taken back from its confirmation: the entry waits again
+  // and its row is back in the queue.
+  await app.review.skip(entryId);
+  await expect
+    .poll(async () => (await settled(app, entryId))?.status, { message: 'the entry should be skipped' })
+    .toBe('skipped');
+  await app.review.undo(entryId, app.shell.snackAction('Undo'));
+  await expect
+    .poll(async () => (await settled(app, entryId))?.status, { message: 'the undo should reopen the entry' })
+    .toBe('pending');
+  await expect(app.review.row(entryId), 'the entry is back in the queue').toBeVisible();
+
+  // Approving the release ranked second, which takes a tap on its row
+  // (the pane picks the first by default), files it with the cover the
+  // worker fetched: the archive is not asked for it again.
+  await openEntry(app, entryId);
+  const picked = detail.candidates[1];
+  await app.review.pick(app.review.candidate(picked.mbid));
+  const before = await archiveHits();
+  expect(before.release(picked.mbid), 'the worker fetched the front itself').toBeGreaterThan(0);
+  await app.review.approve(entryId);
+  await expect
+    .poll(
+      async () => {
+        const entry = await settled(app, entryId);
+        return entry === undefined ? undefined : { status: entry.status, appliedMbid: entry.appliedMbid };
+      },
+      { timeout: T.fetch, message: 'the entry should be applied as the release picked' },
+    )
+    .toEqual({ status: 'applied', appliedMbid: picked.mbid });
+  const after = await archiveHits();
+  expect(after.release(picked.mbid), "the release's front is not fetched again").toBe(
+    before.release(picked.mbid),
+  );
+  expect(after.group(picked.releaseGroupMbid!), "nor the group's").toBe(
+    before.group(picked.releaseGroupMbid!),
+  );
+  // Yet the approval took the release's cover: the track now shows it,
+  // attributed to the archive, from the server's own store.
+  const filed = (await app.api.get('/review/queue/{entryId}', { path: { entryId } })).tracks[0].pid;
+  expect(filed, 'the file is in the library').toMatch(/^tr-/);
+  await expect
+    .poll(
+      async () =>
+        (await app.api.tryGet('/items/{pid}/art-roles', { path: { pid: filed! } }))?.artSource?.sourceUrl,
+      { message: "the track should show the release's cover" },
+    )
+    .toContain(`/release/${picked.mbid}/`);
+});
+
+test("an unofficial release files a download under its suggested name until undone, and a release with no front shows its group's cover", async ({
+  app,
+  page,
+}) => {
+  test.setTimeout(J.journey);
+  await app.seed.clearOwnDownloads();
+  const entryId = await app.seed.downloadForReview(matchingDownload('undertow', test.info().retry));
+  const undertow = matchingReleases.undertow;
+
+  // The one release offered has no front, so its row's cover is its
+  // group's, and the release's own was never asked for.
+  await expect
+    .poll(
+      async () => {
+        const entry = await settled(app, entryId);
+        if (entry === undefined) return 'identifying';
+        return {
+          status: entry.status,
+          covered: entry.candidates.filter((c) => c.artUrl !== undefined).map((c) => c.mbid),
+        };
+      },
+      { timeout: T.fetch, message: 'the download should wait with its release and a cover for it' },
+    )
+    .toEqual({ status: 'pending', covered: [undertow.release] });
+  const hits = await archiveHits();
+  expect(hits.release(undertow.release), 'a release with no front is never asked for').toBe(0);
+  expect(hits.group(undertow.group), "the group's front is").toBeGreaterThan(0);
+
+  // What the file reads as delivered, and what the server says it reads
+  // filed under the suggested name.
+  const detail = await app.api.get('/review/queue/{entryId}', { path: { entryId } });
+  const suggested = detail.suggestedName;
+  expect(suggested, 'a download offers a suggested name').toBeDefined();
+  const delivered = { title: detail.tracks[0].title, artist: detail.tracks[0].artist };
+  // The track table's proposed line, "{title} ({artist})": what no other
+  // answer and nothing the file reads draws.
+  const filedLine = `${suggested!.title} (${suggested!.artist})`;
+
+  const drawn = page.waitForResponse(servesArt(detail.candidates[0].artUrl!), { timeout: T.nav });
+  await app.nav.enter('review');
+  await openEntry(app, entryId);
+  await expect(app.review.candidate(undertow.release)).toBeVisible();
+  expect((await drawn).status(), "the group's cover is drawn").toBe(200);
+
+  // Picking the Unofficial row shows what the track will read before
+  // anything is pressed.
+  await expect(app.review.trackRow(0)).not.toContainText(filedLine);
+  await app.review.pick(app.review.unofficialAnswer());
+  await expect(app.review.trackRow(0)).toContainText(filedLine);
+
+  await app.review.approve(entryId);
+  await expect
+    .poll(
+      async () => {
+        const entry = await settled(app, entryId);
+        return entry === undefined ? undefined : { status: entry.status, filedName: entry.filedName };
+      },
+      { timeout: T.fetch, message: 'the entry should be filed as an unofficial release under the suggested name' },
+    )
+    .toEqual({ status: 'unofficial', filedName: suggested });
+  const pid = (await app.api.get('/review/queue/{entryId}', { path: { entryId } })).tracks[0].pid;
+  expect(pid, 'the file is in the library').toMatch(/^tr-/);
+  const reads = async () => {
+    const item = await app.api.tryGet('/items/{pid}', { path: { pid: pid! } });
+    return item === undefined ? undefined : { title: item.title, artist: item.artist };
+  };
+  // Read at once: the confirmation holds its Undo for ten seconds.
+  await expect
+    .poll(reads, { timeout: T.step, message: 'the track should read the suggested name' })
+    .toEqual(suggested);
+
+  // The confirmation's Undo takes the name back.
+  await app.review.undo(entryId, app.shell.snackAction('Undo'));
+  await expect
+    .poll(async () => (await settled(app, entryId))?.status, { message: 'the undo should revert the entry' })
+    .toBe('reverted');
+  await expect.poll(reads, { message: 'the track should read as delivered again' }).toEqual(delivered);
+});

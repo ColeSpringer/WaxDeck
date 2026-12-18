@@ -8003,6 +8003,12 @@ ReviewBulkOutcome decodeReviewBulkOutcome(
     ok: readRequired(json, 'ok', type, wireBool),
     code: readOptional(json, 'code', type, wireString),
     error: readOptional(json, 'error', type, wireString),
+    params: readOptional(
+      json,
+      'params',
+      type,
+      (v, at) => wireMap(v, at, wireString),
+    ),
     warnings:
         readOptional(
           json,
@@ -8019,6 +8025,7 @@ Map<String, Object?> encodeReviewBulkOutcome(ReviewBulkOutcome value) => {
   'ok': value.ok,
   'code': ?value.code,
   'error': ?value.error,
+  'params': ?value.params,
   'warnings': value.warnings,
 };
 
@@ -8215,6 +8222,12 @@ ReviewEntry decodeReviewEntry(Map<String, Object?> json, WireContext ctx) {
     decidedAt: readOptional(json, 'decidedAt', type, wireDateTime),
     decidedBy: readOptional(json, 'decidedBy', type, wireString),
     revertible: readOptional(json, 'revertible', type, wireBool) ?? false,
+    filedName: readOptional(
+      json,
+      'filedName',
+      type,
+      (v, at) => decodeReviewName(wireObject(v, at), ctx),
+    ),
     artUrl: readOptional(
       json,
       'artUrl',
@@ -8243,6 +8256,7 @@ Map<String, Object?> encodeReviewEntry(ReviewEntry value) => {
   if (value.decidedAt case final v?) 'decidedAt': v.toUtc().toIso8601String(),
   'decidedBy': ?value.decidedBy,
   'revertible': value.revertible,
+  if (value.filedName case final v?) 'filedName': encodeReviewName(v),
   'artUrl': ?value.artUrl,
 };
 
@@ -8280,6 +8294,12 @@ ReviewEntryDetail decodeReviewEntryDetail(
     decidedAt: readOptional(json, 'decidedAt', type, wireDateTime),
     decidedBy: readOptional(json, 'decidedBy', type, wireString),
     revertible: readOptional(json, 'revertible', type, wireBool) ?? false,
+    filedName: readOptional(
+      json,
+      'filedName',
+      type,
+      (v, at) => decodeReviewName(wireObject(v, at), ctx),
+    ),
     artUrl: readOptional(
       json,
       'artUrl',
@@ -8331,12 +8351,6 @@ ReviewEntryDetail decodeReviewEntryDetail(
       type,
       (v, at) => decodeReviewName(wireObject(v, at), ctx),
     ),
-    filedName: readOptional(
-      json,
-      'filedName',
-      type,
-      (v, at) => decodeReviewName(wireObject(v, at), ctx),
-    ),
   );
 }
 
@@ -8359,6 +8373,7 @@ Map<String, Object?> encodeReviewEntryDetail(ReviewEntryDetail value) => {
   if (value.decidedAt case final v?) 'decidedAt': v.toUtc().toIso8601String(),
   'decidedBy': ?value.decidedBy,
   'revertible': value.revertible,
+  if (value.filedName case final v?) 'filedName': encodeReviewName(v),
   'artUrl': ?value.artUrl,
   'tracks': [for (final e in value.tracks) encodeReviewTrack(e)],
   'candidates': [for (final e in value.candidates) encodeReviewCandidate(e)],
@@ -8370,7 +8385,6 @@ Map<String, Object?> encodeReviewEntryDetail(ReviewEntryDetail value) => {
     'identifyOverride': encodeReviewOverride(v),
   if (value.suggested case final v?) 'suggested': encodeReviewOverride(v),
   if (value.suggestedName case final v?) 'suggestedName': encodeReviewName(v),
-  if (value.filedName case final v?) 'filedName': encodeReviewName(v),
 };
 
 ReviewEntryPage decodeReviewEntryPage(

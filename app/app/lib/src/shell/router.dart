@@ -236,6 +236,29 @@ String? _reviewEntryOf(String location) {
   return location.startsWith(prefix) ? location.substring(prefix.length) : null;
 }
 
+/// A review location's page in the review shell's own navigator, which
+/// draws nothing (the surface draws it).
+Page<void> _reviewPlace(BuildContext context, GoRouterState state) =>
+    _ReviewPlace(key: state.pageKey);
+
+/// Changed at once, with no transition to run out of sight, and taking no
+/// focus as it comes: a route that does gives the scope around its
+/// navigator, the surface's, a focused child of its own, which keeps the
+/// surface's keys from taking focus.
+class _ReviewPlace extends Page<void> {
+  const _ReviewPlace({super.key});
+
+  @override
+  Route<void> createRoute(BuildContext context) => PageRouteBuilder<void>(
+    settings: this,
+    requestFocus: false,
+    transitionDuration: Duration.zero,
+    reverseTransitionDuration: Duration.zero,
+    pageBuilder: (context, animation, secondaryAnimation) =>
+        const SizedBox.shrink(),
+  );
+}
+
 /// Whether [location] is somewhere this app can send a visitor. A `from`
 /// parameter arrives in the URL, so it is treated as input: only in-app
 /// absolute paths pass, never a scheme, and never a second leading
@@ -815,18 +838,28 @@ List<RouteBase> shellRoutes() => <RouteBase>[
           // entry opens beside it, and comes back to them where the entry
           // took its place. Nested routes would stack a second surface
           // over the first.
+          //
+          // The surface draws both locations, so the shell's own navigator
+          // holds empty pages, but it is mounted: go_router's back walks
+          // the navigator of every shell in the location, and one never
+          // built throws there, which Flutter answers by leaving the app
+          // (a back press with a menu open over the surface). Out of
+          // sight, and out of focus: a navigator asks for focus as it
+          // mounts, which would leave the surface's own keys none.
           ShellRoute(
             observers: <NavigatorObserver>[PageRoutes()],
-            builder: (context, state, child) =>
+            builder: (context, state, child) => Stack(
+              fit: StackFit.passthrough,
+              children: <Widget>[
                 ReviewSurface(openEntryId: _reviewEntryOf(state.uri.path)),
+                Offstage(child: ExcludeFocus(child: child)),
+              ],
+            ),
             routes: <RouteBase>[
-              GoRoute(
-                path: WaxRoute.review,
-                builder: (context, state) => const SizedBox.shrink(),
-              ),
+              GoRoute(path: WaxRoute.review, pageBuilder: _reviewPlace),
               GoRoute(
                 path: '${WaxRoute.review}/:entryId',
-                builder: (context, state) => const SizedBox.shrink(),
+                pageBuilder: _reviewPlace,
               ),
             ],
           ),

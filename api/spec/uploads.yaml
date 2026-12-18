@@ -134,7 +134,9 @@ paths:
         lives in the library now; delete it there); that answers
         `conflict`, as does a staged file whose review unit already
         landed part of itself (retry the decision or discard the entry,
-        or delete the imported items first).
+        or delete the imported items first), and one whose review entry
+        a decision, new search or revert is still running on
+        (`params.reason` `busy`).
       tags: [uploads]
       responses:
         "204":

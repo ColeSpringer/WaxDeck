@@ -359,6 +359,15 @@ Every entry carries a gate tag saying what actually blocks it:
   owner left it out of the review overhaul as its natural next step, to
   be built when the owner says.
 
+- `[in-repo]` **A download titled "Artist - Title" scores low until
+  searched.** Its candidates are scored on the tags as delivered, so
+  when the title spells "Artist - Title" (often under a VEVO or label
+  channel's name) the right release can read about 45% until a search
+  names the performer, and 100% after. A small change closes it: score
+  the one file as its title reads, as accept-best already does
+  (`judgedUnit` in `server/internal/match/engine.go`). Waiting for the
+  owner's word, since scoring stayed out of the review queue work.
+
 ## Localization
 
 - `[in-repo]` **RTL is uncertified.** It rides the first Arabic or
@@ -387,6 +396,14 @@ Every entry carries a gate tag saying what actually blocks it:
   though one instance-wide notification locale is probably the honest
   size of the feature. Waits for someone to ask; recorded so the asker
   is not told it is a client gap.
+- `[in-repo]` **A review decision's warnings read in English.** The
+  server writes them as sentences with the file's name in them ("a.flac:
+  the tags could not be written", "already in the library; added to the
+  item that holds it"), and so are the refusals that name a file, so the
+  Spanish app shows those lines as the server wrote them. Wording them
+  in the app's language means the server sending each as a code with
+  the names it carries, a few dozen sentences across the decision path,
+  and the app keeping a line for each. Built when the owner says.
 
 ## Infrastructure
 

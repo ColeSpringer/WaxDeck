@@ -494,4 +494,78 @@ export class Seed {
       .toBe(true);
     return { pid: hit!.pid, title: hit!.title };
   }
+
+  /// Download one link as this account, identified and never taking its
+  /// best match unasked, and answer the review entry it opened once the
+  /// download is done: the entry then waits for a person.
+  async downloadForReview(url: string): Promise<string> {
+    const task = await this.api.post('/acquisitions', {
+      data: { url, mediaType: 'music', identify: true, acceptBestMatch: false },
+    });
+    let entryId = '';
+    await expect
+      .poll(
+        async () => {
+          const got = await this.api.tryGet('/tools/tasks/{taskId}', { path: { taskId: task.id } });
+          // Thrown rather than returned, so a failed download ends the
+          // poll with its reason instead of waiting the budget out.
+          if (got?.state === 'failed') throw new Error(`downloading ${url} failed: ${got.error}`);
+          entryId = got?.resultPids?.[0] ?? '';
+          return got?.state;
+        },
+        { timeout: T.fetch, message: `downloading ${url}` },
+      )
+      .toBe('done');
+    expect(entryId, `the download of ${url} should open a review entry`).toMatch(/^rv-/);
+    return entryId;
+  }
+
+  /// What this account's earlier downloads left, cleared, for a test that
+  /// downloads the same video again (a retry on the same stack): an entry
+  /// still waiting goes with its staged file, a skipped one reopened
+  /// first, and what a decided one filed is deleted for good, so nothing
+  /// the library holds reads as the new download does. The account is the
+  /// test's own, so every download it made is an earlier attempt of the
+  /// same test.
+  async clearOwnDownloads(): Promise<void> {
+    const me = (await this.api.get('/auth/session')).user?.id;
+    expect(me, 'the session names its account').toBeTruthy();
+    const mine = async (status: string) => {
+      const found: string[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await this.api.get('/review/queue', {
+          query: { status, limit: 200, ...(cursor === undefined ? {} : { cursor }) },
+        });
+        for (const e of page.entries) {
+          if (e.uploadedBy === me && e.origin === 'acquisition') found.push(e.id);
+        }
+        cursor = page.nextCursor;
+      } while (cursor !== undefined);
+      return found;
+    };
+    // Only a pending entry is decided, so a skipped one is reopened first.
+    for (const entryId of await mine('skipped')) {
+      await this.api.post('/review/queue/{entryId}/revert', { path: { entryId } });
+    }
+    for (const entryId of await mine('pending')) {
+      await retryCatalogBusy(() =>
+        this.api.post('/review/queue/{entryId}/decide', { path: { entryId }, data: { action: 'discard' } }),
+      );
+    }
+    const filed = new Set<string>();
+    for (const entryId of await mine('decided')) {
+      const entry = await this.api.get('/review/queue/{entryId}', { path: { entryId } });
+      for (const track of entry.tracks) {
+        if (track.pid !== undefined && !track.joined) filed.add(track.pid);
+      }
+    }
+    if (filed.size > 0) {
+      await retryCatalogBusy(() =>
+        this.api.post('/library/items/delete', {
+          data: { pids: [...filed], mode: 'permanent', dryRun: false },
+        }),
+      );
+    }
+  }
 }

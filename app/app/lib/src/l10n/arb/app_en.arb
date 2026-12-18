@@ -5389,6 +5389,14 @@
   "@errorReadOnly": {
     "description": "Error sentence for the spec code `read-only`: reads and playback keep working."
   },
+  "errorReviewBusy": "This entry is being decided. Try again shortly.",
+  "@errorReviewBusy": {
+    "description": "Error sentence for a review decision, new search, revert or upload delete refused with `conflict` and the params' reason busy: another decision of the entry, on another device or an automatic apply importing it, is still running."
+  },
+  "errorReviewDecided": "This entry was already decided.",
+  "@errorReviewDecided": {
+    "description": "Error sentence for a review decision or new search refused with `conflict` and the params' reason decided: another administrator or another device decided the entry first, and the screen then shows how it was decided."
+  },
   "errorServiceUnreachable": "An outside service this needs did not answer. Try again later.",
   "@errorServiceUnreachable": {
     "description": "Error sentence for the spec code `service-unreachable`, such as a scrobbling provider."
@@ -14073,7 +14081,7 @@
   },
   "reviewOriginAcquisition": "Acquired",
   "@reviewOriginAcquisition": {
-    "description": "Badge on a queue row: this entry came in through a download the server ran."
+    "description": "Where an entry came from: a download the server ran. A queue row's badge, and under the entry's title, where \"by\" and the account's name may follow."
   },
   "reviewOriginRematch": "Rematch",
   "@reviewOriginRematch": {
@@ -14228,6 +14236,10 @@
   "reviewStatusSkipped": "Skipped",
   "@reviewStatusSkipped": {
     "description": "Review lifecycle state: dismissed without a decision."
+  },
+  "reviewStatusSuggested": "Suggested name",
+  "@reviewStatusSuggested": {
+    "description": "Review lifecycle state: kept as is, with the tracks filed under the artist and title the entry suggested."
   },
   "reviewStatusUnofficial": "Unofficial release",
   "@reviewStatusUnofficial": {

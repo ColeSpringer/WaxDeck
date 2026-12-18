@@ -2,13 +2,23 @@
 // end-to-end harness: a playlist manifest at /playlist, a private one the
 // bridge refuses at /playlist-private, a slow one at /playlist-slow whose
 // entries each take about slowServe to download, and the entry audio at
-// /audio/<id>, synthesized at startup with -generate. It is
+// /audio/<id>, synthesized at startup with -generate, the two matching
+// downloads (/audio/vid-match-1 and /audio/vid-match-2, each with a second
+// take at /audio/vid-match-N-take-2) among it. It is
 // what the server's -source-stub-url bridge enumerates and fetches, so
 // the playlist-sync scenarios run against a stubbed source instead of a
 // real platform. Under /lyrics it is also a custom enrichment provider
 // (docs/custom-provider-api) answering lyrics for one fixture title, so
-// a health fix has a source to run against. It holds no state and must
-// never face a real network.
+// a health fix has a source to run against.
+//
+// For the matching stack it is MusicBrainz and the Cover Art Archive as
+// well, answering a fixed table of releases (matching.go). Under /ws/2: a
+// recording search (/ws/2/recording?query=...), a release search
+// (/ws/2/release?query=...) and a release lookup (/ws/2/release/<mbid>).
+// Under /coverart: the table's fronts (/coverart/release/<mbid>/front-500,
+// /coverart/release-group/<mbid>/front-500), 404 for anything else, with
+// every request counted by path and the counts at /coverart/hits. The
+// counts are its only state. It must never face a real network.
 //
 //	sourceserv -dir /tmp/source -generate
 package main
@@ -66,8 +76,12 @@ func main() {
 			filepath.Join(*dir, privateManifest), filepath.Join(*dir, slowManifest))
 	}
 
+	covers, err := newArchive()
+	if err != nil {
+		log.Fatalf("sourceserv: drawing the covers: %v", err)
+	}
 	log.Printf("sourceserv serving %s on %s", *dir, *addr)
-	srv := &http.Server{Addr: *addr, Handler: &server{dir: *dir}, ReadHeaderTimeout: 5 * time.Second}
+	srv := &http.Server{Addr: *addr, Handler: &server{dir: *dir, archive: covers}, ReadHeaderTimeout: 5 * time.Second}
 	log.Fatal(srv.ListenAndServe())
 }
 
@@ -84,9 +98,12 @@ const (
 
 // generateDefault synthesizes three single-track releases and the
 // manifest listing them in order, a private list of one entry with audio
-// of its own, and a slow list of three more.
+// of its own, a slow list of three more, and the matching downloads.
 func generateDefault(dir string) error {
 	if err := generatePrivate(dir); err != nil {
+		return err
+	}
+	if err := generateMatching(dir); err != nil {
 		return err
 	}
 	if err := generateSlow(dir); err != nil {
@@ -219,10 +236,17 @@ func serveSlowly(w http.ResponseWriter, r *http.Request, path string) {
 	}
 }
 
-type server struct{ dir string }
+type server struct {
+	dir     string
+	archive *archive
+}
 
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
+	case strings.HasPrefix(r.URL.Path, "/ws/2/"):
+		serveMusicBrainz(w, r)
+	case strings.HasPrefix(r.URL.Path, "/coverart/"):
+		s.archive.ServeHTTP(w, r)
 	case r.URL.Path == "/playlist":
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		http.ServeFile(w, r, filepath.Join(s.dir, "playlist.json"))

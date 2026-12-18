@@ -45,6 +45,7 @@ const ADMIN_SHAPES = [
   'navigation',
   'notifications',
   'playlist-sync',
+  'review-matching',
   'review-queue',
   'signup-ui',
   'uploads',

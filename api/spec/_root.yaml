@@ -220,7 +220,12 @@ info:
       stop carries `reason: job-runs-to-end` (a job that always runs to
       its end: one of a kind that does, or a library's rescan after its
       media changed) or `reason: job-not-held` (a scan or enrichment
-      run inside a request or another task). Under `source-refused`,
+      run inside a request or another task). Also under `conflict`, a
+      review decide or a new search of an entry already decided carries
+      `reason: decided`, and a review decide, new search or revert of an
+      entry, or a delete of its upload, while another of these still
+      runs on it carries `reason: busy`, as does that entry's outcome in
+      a bulk decision either way. Under `source-refused`,
       `reason` says why, one of
       `playlist-private`, `playlist-not-found` (the source reports no
       such playlist: it does not exist or was deleted),

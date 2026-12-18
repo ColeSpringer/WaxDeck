@@ -287,7 +287,11 @@ Future<void> _revertDecided(
     try {
       await entry.read().revert();
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainError(l10n, e));
+      messenger.show(
+        explainError(l10n, e),
+        channel: ShellChannel.review,
+        interrupts: true,
+      );
       return;
     } finally {
       entry.close();
@@ -380,7 +384,8 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
           );
     } on WaxDeckApiException catch (e) {
       // A `conflict` names the file the library cannot take, which the
-      // table's "something changed first" would hide.
+      // table's "something changed first" would hide. It takes the bar at
+      // once, a standing warning back after it.
       showRefusal(
         messenger,
         l10n,
@@ -388,6 +393,8 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
         refused: {widget.entryId: e.code},
         mounted: () => mounted,
         retry: (_) => retry(),
+        channel: ShellChannel.review,
+        interrupts: true,
       );
       return;
     }
@@ -432,7 +439,11 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
                 .read(reviewEntryProvider(widget.entryId).notifier)
                 .revert();
           } on WaxDeckApiException catch (e) {
-            messenger.show(explainError(l10n, e));
+            messenger.show(
+              explainError(l10n, e),
+              channel: ShellChannel.review,
+              interrupts: true,
+            );
           }
         });
 
@@ -848,9 +859,7 @@ class _ActionBar extends StatelessWidget {
                     child: Text(
                       // Worded, as the filter chips one screen back and
                       // the queue's rows are.
-                      l10n.reviewDecidedStatus(
-                        reviewStatusLabel(l10n, detail.status),
-                      ),
+                      l10n.reviewDecidedStatus(reviewStatusLabel(l10n, detail)),
                       style: WaxType.label.copyWith(
                         color: colors.textSecondary,
                       ),

@@ -672,11 +672,114 @@ void main() {
       );
       expect(tester.getRect(picture).size, const Size.square(56));
     }
-    // The picture is decoration: the row says its name and nothing more.
+    // The picture is decoration: the row says its text and nothing more.
     expect(
       tester.getSemantics(_row('rv-1')).label,
-      'Neon Meridian by The Cardinal Waves',
+      'Neon Meridian by The Cardinal Waves, 10 tracks, no candidates, Music',
     );
+  });
+
+  group('a row speaks what it shows', () {
+    String label(WidgetTester tester, String id) =>
+        tester.getSemantics(_row(id)).label;
+
+    testWidgets('its name, its best candidate with the percentage, and its '
+        'origin', (tester) async {
+      final repo = FakeRepository()
+        ..reviewEntries = [
+          testReviewEntry(
+            'rv-1',
+            best: const CandidateSummary(
+              mbid: 'mb-1',
+              title: 'Long Dive',
+              artist: 'Mono Tides',
+              year: 2019,
+              similarityPct: 45.6,
+            ),
+          ),
+          testReviewEntry('rv-2', title: 'Night Ferries', trackCount: 1),
+        ];
+      await _pump(tester, appContainer(repo: repo));
+      await tester.pumpAndSettle();
+
+      expect(
+        label(tester, 'rv-1'),
+        'Neon Meridian by The Cardinal Waves, '
+        '10 tracks, 45% Long Dive, Mono Tides (2019), Music',
+      );
+      expect(
+        label(tester, 'rv-2'),
+        'Night Ferries by The Cardinal Waves, 1 track, no candidates, Music',
+      );
+    });
+
+    testWidgets('an upload with duplicates says the origin and the chip, and '
+        'one identifying says so', (tester) async {
+      final repo = FakeRepository()
+        ..reviewEntries = [
+          testReviewEntry('rv-1', origin: 'upload', duplicateCount: 2),
+          testReviewEntry(
+            'rv-2',
+            title: 'Mystery Tape',
+            artist: null,
+            identifying: true,
+            origin: 'acquisition',
+          ),
+        ];
+      await _pump(tester, appContainer(repo: repo));
+      // No pumpAndSettle: the identifying row's spinner animates forever.
+      await tester.pump();
+      await tester.pump();
+
+      expect(
+        label(tester, 'rv-1'),
+        'Neon Meridian by The Cardinal Waves, '
+        '10 tracks, no candidates, Upload, 2 duplicates',
+      );
+      expect(label(tester, 'rv-2'), 'Mystery Tape, Identifying, Acquired');
+    });
+
+    testWidgets('a decided row leads its second line with how it was decided', (
+      tester,
+    ) async {
+      final repo = FakeRepository()
+        ..reviewEntries = [
+          testReviewEntry(
+            'rv-1',
+            status: 'skipped',
+            origin: 'upload',
+            duplicateCount: 1,
+          ),
+        ];
+      final container = appContainer(repo: repo);
+      container
+          .read(reviewFilterProvider.notifier)
+          .select(ReviewFilter.decided);
+      await _pump(tester, container);
+      await tester.pumpAndSettle();
+
+      // A decided row draws no duplicates chip, and says none.
+      expect(
+        label(tester, 'rv-1'),
+        'Neon Meridian by The Cardinal Waves, '
+        'Skipped: 10 tracks, no candidates, Upload',
+      );
+    });
+
+    testWidgets('in Spanish, from the Spanish row', (tester) async {
+      final repo = FakeRepository()
+        ..reviewEntries = [
+          testReviewEntry('rv-1', origin: 'upload', duplicateCount: 1),
+        ];
+      await _pump(tester, appContainer(repo: repo), locale: const Locale('es'));
+      await tester.pumpAndSettle();
+
+      expect(
+        label(tester, 'rv-1'),
+        'Neon Meridian de The Cardinal Waves, '
+        '10 pistas, sin candidatos, Subida, 1 duplicado',
+      );
+    });
   });
 
   for (final (locale, sign, tracks) in const [
@@ -741,6 +844,38 @@ void main() {
     expect(
       find.descendant(of: _row('rv-1'), matching: find.textContaining('as-is')),
       findsNothing,
+    );
+  });
+
+  testWidgets('a Keep as is filed under the suggested name reads so on its '
+      'row, and a plain one keeps its words', (tester) async {
+    final repo = FakeRepository()
+      ..reviewEntries = [
+        testReviewEntry(
+          'rv-1',
+          status: 'as-is',
+          filedName: const ReviewName(artist: 'Mono Tides', title: 'Long Dive'),
+        ),
+        testReviewEntry('rv-2', status: 'as-is'),
+      ];
+    final container = appContainer(repo: repo);
+    container.read(reviewFilterProvider.notifier).select(ReviewFilter.decided);
+    await _pump(tester, container);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.descendant(
+        of: _row('rv-1'),
+        matching: find.text('Suggested name: 10 tracks, no candidates'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: _row('rv-2'),
+        matching: find.text('Kept as it was: 10 tracks, no candidates'),
+      ),
+      findsOneWidget,
     );
   });
 
@@ -2441,6 +2576,110 @@ void main() {
     expect(message.actionLabel, isNull, reason: 'trying again changes nothing');
   });
 
+  testWidgets('in Spanish, an entry someone already decided reads in Spanish '
+      "and a refusal naming a file keeps the server's words", (tester) async {
+    final repo = FakeRepository();
+    repo.reviewEntries = [testReviewEntry('rv-1', origin: 'upload')];
+    final container = appContainer(repo: repo);
+    await _pump(tester, container, locale: const Locale('es'));
+    await tester.pumpAndSettle();
+
+    repo.reviewError = const WaxDeckApiException(
+      code: 'conflict',
+      message: 'the entry is already decided',
+      statusCode: 409,
+      params: {'reason': 'decided'},
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyJ);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+    await tester.pumpAndSettle();
+    expect(
+      shellMessageText(container.read(shellMessagesProvider)!),
+      'Esta entrada ya estaba decidida.',
+    );
+
+    repo.reviewError = const WaxDeckApiException(
+      code: 'conflict',
+      message: 'a.flac: destination already exists in the library',
+      statusCode: 409,
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+    await tester.pumpAndSettle();
+    expect(
+      shellMessageText(container.read(shellMessagesProvider)!),
+      'a.flac: destination already exists in the library',
+    );
+  });
+
+  testWidgets('in Spanish, a bulk decision meeting an entry someone already '
+      'decided says so in Spanish', (tester) async {
+    final repo = FakeRepository();
+    repo.reviewEntries = [testReviewEntry('rv-1')];
+    repo.bulkOutcomes['rv-1'] = const ReviewBulkOutcome(
+      entryId: 'rv-1',
+      ok: false,
+      code: 'conflict',
+      error: 'the entry is already decided',
+      params: {'reason': 'decided'},
+    );
+    final container = appContainer(repo: repo);
+    await _pump(tester, container, locale: const Locale('es'));
+    await tester.pumpAndSettle();
+
+    await tester.longPress(_row('rv-1'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewBulkSkip));
+    await tester.pumpAndSettle();
+
+    expect(
+      shellMessageText(container.read(shellMessagesProvider)!),
+      '0 entradas decididas, 1 con error\nEsta entrada ya estaba decidida.',
+    );
+  });
+
+  testWidgets('in Spanish, an entry another decision still holds reads in '
+      'Spanish, by its key and in a bulk decision', (tester) async {
+    final repo = FakeRepository();
+    repo.reviewEntries = [testReviewEntry('rv-1', origin: 'upload')];
+    repo.bulkOutcomes['rv-1'] = const ReviewBulkOutcome(
+      entryId: 'rv-1',
+      ok: false,
+      code: 'conflict',
+      error: 'the entry is being decided; ask again shortly',
+      params: {'reason': 'busy'},
+    );
+    final container = appContainer(repo: repo);
+    await _pump(tester, container, locale: const Locale('es'));
+    await tester.pumpAndSettle();
+
+    repo.reviewError = const WaxDeckApiException(
+      code: 'conflict',
+      message: 'the entry is being decided; ask again shortly',
+      statusCode: 409,
+      params: {'reason': 'busy'},
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyJ);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+    await tester.pumpAndSettle();
+    expect(
+      shellMessageText(container.read(shellMessagesProvider)!),
+      'Esta entrada se está decidiendo. Inténtalo de nuevo en un momento.',
+    );
+
+    repo.reviewError = null;
+    await tester.longPress(_row('rv-1'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewBulkSkip));
+    await tester.pumpAndSettle();
+    expect(
+      shellMessageText(container.read(shellMessagesProvider)!),
+      '0 entradas decididas, 1 con error\n'
+      'Esta entrada se está decidiendo. Inténtalo de nuevo en un momento.',
+    );
+  });
+
   testWidgets('a bulk decision names the one refusal it met', (tester) async {
     final repo = FakeRepository();
     repo.reviewEntries = [
@@ -3728,7 +3967,8 @@ void main() {
         entryId: 'rv-1',
         ok: false,
         code: 'conflict',
-        error: 'the entry is being decided',
+        error: 'the entry is being decided; ask again shortly',
+        params: {'reason': 'busy'},
       );
       final container = await pumpBoth(tester, repo);
       final raised = <String>[];
@@ -5080,6 +5320,110 @@ void main() {
       expect(find.text(warning), findsOneWidget);
     });
 
+    for (final viaKey in [false, true]) {
+      testWidgets("draw a refusal at once over an earlier decision's warning, "
+          'which comes back after it (${viaKey ? 'a' : 'Approve'})', (
+        tester,
+      ) async {
+        const warning =
+            'lantern-one.mp3: already in the library; nothing was '
+            'added';
+        const refusal = 'a.flac: destination already exists in the library';
+        final repo = _Warns(
+          sessionState: const SessionState(authenticated: true, user: _admin),
+        );
+        _seedThree(repo);
+        repo.reviewEntryDetails['rv-2'] = _matchable('rv-2');
+        repo.warnings['rv-1'] = [warning];
+        final router = await openInApp(tester, repo, 'rv-1');
+        await tester.tap(
+          find.bySemanticsIdentifier(SemanticsIds.reviewApprove),
+        );
+        await tester.pumpAndSettle();
+        expect(location(router), WaxRoute.reviewEntry('rv-2'));
+        // The confirmation has had its time: the warning is on the bar.
+        await outlast(tester);
+        expect(find.text(warning), findsOneWidget);
+
+        repo.reviewError = const WaxDeckApiException(
+          code: 'conflict',
+          message: refusal,
+          statusCode: 409,
+        );
+        if (viaKey) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+        } else {
+          await tester.tap(
+            find.bySemanticsIdentifier(SemanticsIds.reviewApprove),
+          );
+        }
+        await tester.pumpAndSettle();
+        expect(repo.decideReviewCalls.last.entryId, 'rv-2');
+        expect(find.text(refusal), findsOneWidget);
+        expect(find.text(warning), findsNothing);
+
+        // A warning is what a person must read: it comes back whole.
+        await outlast(tester);
+        expect(find.text(refusal), findsNothing);
+        expect(find.text(warning), findsOneWidget);
+      });
+    }
+
+    for (final viaKey in [false, true]) {
+      testWidgets("draw a refusal at once over an earlier decision's "
+          'confirmation, which goes for good with its Undo '
+          '(${viaKey ? 'a' : 'Approve'})', (tester) async {
+        const refusal = 'a.flac: destination already exists in the library';
+        final repo = signedIn();
+        _seedThree(repo);
+        repo.reviewEntryDetails['rv-2'] = _matchable('rv-2');
+        final router = await openInApp(tester, repo, 'rv-1');
+        await tester.tap(
+          find.bySemanticsIdentifier(SemanticsIds.reviewApprove),
+        );
+        await tester.pumpAndSettle();
+        expect(location(router), WaxRoute.reviewEntry('rv-2'));
+        expect(find.text('Decided 1 entry'), findsOneWidget);
+        expect(find.text('Undo'), findsOneWidget);
+
+        repo.reviewError = const WaxDeckApiException(
+          code: 'conflict',
+          message: refusal,
+          statusCode: 409,
+        );
+        if (viaKey) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+        } else {
+          await tester.tap(
+            find.bySemanticsIdentifier(SemanticsIds.reviewApprove),
+          );
+        }
+        await tester.pumpAndSettle();
+        expect(repo.decideReviewCalls.last.entryId, 'rv-2');
+        expect(find.text(refusal), findsOneWidget);
+        expect(find.text('Decided 1 entry'), findsNothing);
+        expect(find.text('Undo'), findsNothing);
+
+        // A confirmation names no entry: its Undo drawn again would read
+        // as the latest press's.
+        await outlast(tester);
+        expect(find.text(refusal), findsNothing);
+        expect(find.text('Decided 1 entry'), findsNothing);
+        expect(find.text('Undo'), findsNothing);
+
+        // The decided entry's own bar still takes it back.
+        repo
+          ..reviewError = null
+          ..reviewEntryDetails.remove('rv-1');
+        router.go(WaxRoute.reviewEntry('rv-1'));
+        await tester.pumpAndSettle();
+        expect(
+          find.bySemanticsIdentifier(SemanticsIds.reviewRevert),
+          findsOneWidget,
+        );
+      });
+    }
+
     /// The whole app on the entry's page of its own: too narrow to hold
     /// the queue beside it, and wide enough for the sidebar, so no tab bar
     /// stands under a message.
@@ -5733,7 +6077,8 @@ void main() {
         entryId: 'rv-1',
         ok: false,
         code: 'conflict',
-        error: 'the entry is being decided',
+        error: 'the entry is being decided; ask again shortly',
+        params: {'reason': 'busy'},
       );
       final router = await openOnTable(
         tester,

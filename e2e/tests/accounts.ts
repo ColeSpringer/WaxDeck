@@ -111,6 +111,9 @@ export const accountShapes: Record<string, AccountShape> = {
   // is for an account that may upload.
   navigation: { role: 'admin' },
   'review-queue': { role: 'admin' },
+  // The review queue again, on the matching stack, fed by downloads,
+  // which need the upload right.
+  'review-matching': { role: 'admin' },
   'signup-ui': { role: 'admin' },
   uploads: { role: 'admin' },
   // The metadata editor is administrators and the uploader; the cover

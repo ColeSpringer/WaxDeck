@@ -294,9 +294,17 @@ void main() {
         ('task-parked', en.errorToolTaskParked),
         ('job-runs-to-end', en.errorJobRunsToEnd),
         ('job-not-held', en.errorJobNotHeld),
+        ('decided', en.errorReviewDecided),
+        ('busy', en.errorReviewBusy),
       ]) {
         expect(explainError(en, refusal({'reason': reason})), sentence);
       }
+      // A review entry another decision holds: the server's sentence names
+      // nothing, so the table words it, in a refusal of a press too.
+      expect(
+        explainRefusal(es, refusal({'reason': 'busy'})),
+        'Esta entrada se está decidiendo. Inténtalo de nuevo en un momento.',
+      );
       // A parked task holds the book until it is dismissed, which is the
       // word its row's button carries.
       expect(

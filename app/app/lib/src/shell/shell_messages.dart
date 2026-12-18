@@ -115,10 +115,11 @@ class ShellMessage {
   /// until the next message takes its place. For an undo worth the wait.
   final bool persist;
 
-  /// Whether the message is drawn clear of a [ShellMessageClearance] in
-  /// sight. False for one raised for what shows next, as the bar it would
-  /// clear leaves with the screen it is raised from. A page's floating
-  /// button it rests above either way.
+  /// Whether the message is drawn clear of the [ShellMessageClearance]s in
+  /// sight as it is raised. False for one raised for what shows next, as
+  /// the bar it would clear leaves with the screen it is raised from. A bar
+  /// that comes after it, the next screen's, it clears either way, and a
+  /// page's floating button it rests above.
   final bool clearsBar;
 
   /// Whether the message takes the bar at once from the one on it, which
@@ -498,6 +499,10 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
   /// How far the bar on screen is lifted, clear of what it clears.
   double _lift = 0;
 
+  /// For a message that declines the bars of the screen it is raised from
+  /// ([ShellMessage.clearsBar] false), those bars, in sight as it came.
+  final _raisedOver = Expando<Set<_ShellMessageClearanceState>>();
+
   /// A lift measured once and waiting for the next frame to agree, so a
   /// bar on its way out and its successor on the way in move nothing.
   double? _settling;
@@ -662,6 +667,12 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
   /// Takes [next] into the queue, or onto the bar.
   void _heard(ShellMessage next) {
     if (_cover case final cover?) _coveredOnArrival[next] = cover.elapsed;
+    if (!next.clearsBar) {
+      _raisedOver[next] = {
+        for (final bar in _counted.whereType<_ShellMessageClearanceState>())
+          if (bar._declares) bar,
+      };
+    }
     final run = next.run;
     if (run != null) {
       final at = _waiting.indexWhere((m) => m.run == run);
@@ -713,23 +724,26 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
     _hide();
   }
 
-  /// Whether something to clear is declared, for a message that clears
-  /// [bars] or not.
-  bool _clears({required bool bars}) => _counted.any(
-    (declared) =>
-        declared is _ShellMessageClearanceState && declared._asks(bars: bars),
-  );
+  /// Whether [message] is lifted clear of [bar]: not of a page's floating
+  /// button, which places every message above itself as it is laid out
+  /// (see [_AboveFloating]), nor of a bar the message declined as it came.
+  bool _lifts(ShellMessage message, _ShellMessageClearanceState bar) =>
+      !bar.widget._floating && !(_raisedOver[message]?.contains(bar) ?? false);
 
-  /// How far to lift the bar to clear what is declared now, for a message
-  /// that clears [bars] or not: above the highest in sight; where it is
-  /// while a bar is still to be drawn, a screen between one and the next;
-  /// else not at all.
-  double _clearance({required bool bars}) {
+  /// Whether something [message] clears is declared.
+  bool _clears(ShellMessage message) => _counted
+      .whereType<_ShellMessageClearanceState>()
+      .any((bar) => _lifts(message, bar));
+
+  /// How far to lift [message] to clear what is declared now: above the
+  /// highest in sight; where it is while a bar is still to be drawn, a
+  /// screen between one and the next; else not at all.
+  double _clearance(ShellMessage message) {
     var most = 0.0;
     var measured = false;
     var coming = false;
     for (final bar in _counted.whereType<_ShellMessageClearanceState>()) {
-      if (!bar._declares || !bar._asks(bars: bars)) continue;
+      if (!bar._declares || !_lifts(message, bar)) continue;
       final rise = bar._rise();
       if (rise == null) {
         coming = true;
@@ -835,8 +849,7 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
       _settling = null;
       return;
     }
-    final bars = showing.clearsBar;
-    final want = _clearance(bars: bars);
+    final want = _clearance(showing);
     if (want == _lift) {
       _settling = null;
     } else if (want == _settling) {
@@ -846,7 +859,7 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
       // The frame that confirms it, which nothing else may ask for.
       WidgetsBinding.instance.scheduleFrame();
     }
-    if (_clears(bars: bars) || _lift > 0 || _settling != null) _watch();
+    if (_clears(showing) || _lift > 0 || _settling != null) _watch();
   }
 
   /// Pauses the bar's time while every page in sight that draws it is
@@ -948,7 +961,7 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
     final label = next.actionLabelIn(context.l10n);
     // Above the screen's bottom bar as measured now, and after it while it
     // is up (see _follow).
-    _place(_clearance(bars: next.clearsBar));
+    _place(_clearance(next));
     late final _Bar bar;
     bar = _Bar(
       next,
@@ -1889,11 +1902,6 @@ class _ShellMessageClearanceState
 
   /// Whether this asks anything of a message now.
   bool get _declares => _inSight && (!widget._standsIn || widget.pending);
-
-  /// Whether this asks the host to lift a message that clears [bars] or
-  /// not: a bar only one that does. A floating button asks its page, which
-  /// places every message above it as it is laid out (see [_AboveFloating]).
-  bool _asks({required bool bars}) => bars && !widget._floating;
 
   @override
   void didChangeDependencies() {

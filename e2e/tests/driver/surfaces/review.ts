@@ -1,6 +1,6 @@
 // The review queue: the keyboard-first curation surface.
 
-import { Locator } from '@playwright/test';
+import { Locator, Request } from '@playwright/test';
 import {
   SEMANTICS_ATTRIBUTE,
   SemanticsIds,
@@ -10,7 +10,11 @@ import {
 } from '../../semantics-ids';
 import { Surface } from '../context';
 import { T } from '../budgets';
-import { clickThrough, typeInto } from '../gestures';
+import { clickThrough, clickUntilRequested, typeInto } from '../gestures';
+
+/// A request the page sends about one entry: `decide` or `revert`.
+const entryCall = (entryId: string, verb: 'decide' | 'revert') => (req: Request) =>
+  req.method() === 'POST' && new URL(req.url()).pathname.endsWith(`/review/queue/${entryId}/${verb}`);
 
 export class Review extends Surface {
   row(entryId: string): Locator {
@@ -62,9 +66,59 @@ export class Review extends Surface {
     await this.addCopy().click({ force: true });
   }
 
-  /// The empty state a declined entry draws in place of candidates.
-  skippedIdentification(): Locator {
-    return this.ctx.page.locator(sem(SemanticsIds.reviewIdentifySkipped));
+  /// A catalogue release's row among the open entry's answers, by its
+  /// MusicBrainz id.
+  candidate(mbid: string): Locator {
+    return this.ctx.page.locator(sem(SemanticsIds.candidate(mbid)));
+  }
+
+  /// The answer that files the entry under its suggested name.
+  suggestedAnswer(): Locator {
+    return this.ctx.page.locator(sem(SemanticsIds.reviewAnswerSuggested));
+  }
+
+  /// The answer that files the entry as an unofficial release.
+  unofficialAnswer(): Locator {
+    return this.ctx.page.locator(sem(SemanticsIds.reviewAnswerUnofficial));
+  }
+
+  /// Pick one of the open entry's answers and wait for it to read picked.
+  /// A row already picked is left alone.
+  async pick(answer: Locator): Promise<void> {
+    await clickThrough(answer, answer.and(this.ctx.page.getByRole('radio', { checked: true })));
+  }
+
+  /// The open entry's track table row for its file at `index`, current
+  /// values beside what the picked answer proposes.
+  trackRow(index: number): Locator {
+    return this.ctx.page.locator(sem(SemanticsIds.diffRow(index)));
+  }
+
+  /// Approve the open entry, `entryId`, with the answer it has picked.
+  /// Pressed until the decision is sent and no more: the pane moves to the
+  /// next entry once it is, so a second press would decide that one.
+  async approve(entryId: string): Promise<void> {
+    await clickUntilRequested(
+      this.ctx.page,
+      this.ctx.page.locator(sem(SemanticsIds.reviewApprove)),
+      entryCall(entryId, 'decide'),
+    );
+  }
+
+  /// Skip the open entry, `entryId`, pressed as Approve is.
+  async skip(entryId: string): Promise<void> {
+    await clickUntilRequested(
+      this.ctx.page,
+      this.ctx.page.locator(sem(SemanticsIds.reviewSkip)),
+      entryCall(entryId, 'decide'),
+    );
+  }
+
+  /// Take back the decision just made on `entryId` from its confirmation.
+  /// Snack actions carry no identifier, so the spec hands over the action
+  /// it names (`shell.snackAction`), pressed until the revert is sent.
+  async undo(entryId: string, action: Locator): Promise<void> {
+    await clickUntilRequested(this.ctx.page, action, entryCall(entryId, 'revert'));
   }
 
   /// Type what to search for instead of what an entry's files claim,

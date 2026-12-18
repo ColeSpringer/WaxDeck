@@ -2,20 +2,25 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/colespringer/waxbin/inbox"
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/scan"
+
+	wdb "github.com/colespringer/waxdeck/server/internal/db"
 )
 
 // landedItem names the item an applied import's staged file now backs,
 // with the audio essence the import recorded, and whether the file
 // joined an item the import did not make: a copy of one the library
-// held, a further part of its book, an encoding taking it over. owned
-// holds the items this entry's files made, in an earlier attempt or this
-// one, which a book's later parts land on.
+// held, a further part of its book, an encoding taking it over, an item
+// it brought back that the import may not take back (takesBack). owned
+// holds the items this entry's files made or took back, in an earlier
+// attempt or this one, which a book's later parts land on.
 func (l *Ingest) landedItem(ctx context.Context, a *inbox.Action, f *inbox.FileOutcome, owned map[string]bool) (importedFile, error) {
 	out := importedFile{pid: string(f.ItemPID), essence: a.Essence}
 	if out.pid == "" {
@@ -28,6 +33,87 @@ func (l *Ingest) landedItem(ctx context.Context, a *inbox.Action, f *inbox.FileO
 	}
 	out.joined = f.Verdict != scan.VerdictCreated && !owned[out.pid]
 	return out, nil
+}
+
+// importCurator is who an import decides for: the person deciding, else
+// the account whose upload or download the entry is, for an import nobody
+// decides (one declined at submission, an automatic apply), as the import
+// grants that account what it makes. Nil when that account cannot be read.
+func (l *Ingest) importCurator(ctx context.Context, uc *UserCtx, entry *wdb.ReviewEntry) *UserCtx {
+	if uc != nil || entry.UploadedBy == "" {
+		return uc
+	}
+	c, err := l.Grants.UserCtxByID(ctx, entry.UploadedBy)
+	if err != nil {
+		l.log.Warn("reading the account an import decides for", "entry", entry.ID, "err", err)
+		return nil
+	}
+	return c
+}
+
+// takesBack reports whether an item an import brought back, one whose file
+// was gone, is the entry's own item again: where the one the import
+// decides for may edit it, as an administrator or the uploader whose
+// upload brought it in. Its decision then writes it as an item the import
+// made. Otherwise the file joins it, which keeps its details.
+func (l *Ingest) takesBack(ctx context.Context, curator *UserCtx, kind model.Kind, pid model.PID) bool {
+	return curator != nil && l.CanCurateItem(ctx, curator, apiPID(prefixForKind(kind), pid))
+}
+
+// takenBack is the items payload's files took back from an earlier life
+// that snap records a write over.
+func takenBack(payload *reviewPayload, snap reviewSnapshot) []string {
+	var out []string
+	for _, doc := range payload.Tracks {
+		if doc.PID != "" && doc.Revived && !doc.heldBefore() && snap.names(doc.PID) && !slices.Contains(out, doc.PID) {
+			out = append(out, doc.PID)
+		}
+	}
+	return out
+}
+
+// releaseTakenBack lets go of the items entryID's decision took back, as
+// it stores the snapshot of what it writes over them, from every other
+// entry a revert would undo: such an item is the later entry's alone, so
+// an earlier decision's revert no longer touches it, and one left with
+// nothing to restore no longer reverts. A decision that writes nothing
+// over it, Keep as is or a declined import, leaves the earlier entry its
+// revert. Settled here, once, so a listing and a revert read the
+// snapshot as stored. The fronts those entries kept for the items go
+// with it.
+func (l *Ingest) releaseTakenBack(ctx context.Context, entryID string, pids []string) {
+	if len(pids) == 0 {
+		return
+	}
+	released, err := l.db.RewriteRevertSnapshots(ctx, entryID, pids, func(raw string) (string, bool) {
+		var snap reviewSnapshot
+		if json.Unmarshal([]byte(raw), &snap) != nil {
+			return "", false
+		}
+		named := false
+		for _, pid := range pids {
+			named = snap.letGo(pid) || named
+		}
+		return marshalJSON(snap), named
+	})
+	if err != nil {
+		l.log.Warn("letting earlier decisions go of items an import took back", "entry", entryID, "err", err)
+		return
+	}
+	for id, uploader := range released {
+		for _, pid := range pids {
+			l.dropKeptCover(id, model.PID(pid))
+		}
+		for _, to := range distinctIDs(l.reviewRecipients(ctx, uploader)) {
+			l.emitUserEvent(ctx, to, eventReview, id)
+		}
+	}
+}
+
+// revivedWords names a file that brought back an item its decision may
+// not edit.
+func revivedWords(name string) string {
+	return name + ": brought back an item whose file was gone, which this decision leaves as it was"
 }
 
 // heldWhereItGoes names the item whose file already stands where an

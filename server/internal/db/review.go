@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // reviewStatusDecided is a query-only pseudo-status: it is never stored, but a
@@ -170,6 +171,63 @@ func (d *DB) SetPendingSnapshot(ctx context.Context, id, snapshot string) error 
 		return ErrNotFound
 	}
 	return nil
+}
+
+// RewriteRevertSnapshots rewrites, in one transaction, the snapshots a
+// revert would restore that hold any of needles as text: those of the
+// applied, auto-applied, as-is and unofficial entries but except. rewrite
+// answers an entry's snapshot as it is to stand, and false to leave it.
+// It answers the uploader of each entry it rewrote, by entry.
+func (d *DB) RewriteRevertSnapshots(ctx context.Context, except string, needles []string, rewrite func(snapshot string) (string, bool)) (map[string]string, error) {
+	if len(needles) == 0 {
+		return nil, nil
+	}
+	fail := func(err error) (map[string]string, error) {
+		return nil, fmt.Errorf("db: rewriting review snapshots: %w", err)
+	}
+	holds := make([]string, len(needles))
+	args := []any{except}
+	for i, n := range needles {
+		holds[i] = "instr(snapshot, ?) > 0"
+		args = append(args, n)
+	}
+	tx, err := d.w.BeginTx(ctx, nil)
+	if err != nil {
+		return fail(err)
+	}
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, `SELECT id, uploaded_by, snapshot FROM review_entries
+		WHERE status IN ('applied', 'auto-applied', 'as-is', 'unofficial') AND id != ?
+			AND (`+strings.Join(holds, " OR ")+`)`, args...)
+	if err != nil {
+		return fail(err)
+	}
+	type rewritten struct{ id, snapshot string }
+	var changed []rewritten
+	uploaders := map[string]string{}
+	for rows.Next() {
+		var id, uploader, snapshot string
+		if err := rows.Scan(&id, &uploader, &snapshot); err != nil {
+			rows.Close()
+			return fail(err)
+		}
+		if now, ok := rewrite(snapshot); ok {
+			changed = append(changed, rewritten{id, now})
+			uploaders[id] = uploader
+		}
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return fail(err)
+	}
+	for _, c := range changed {
+		if _, err := tx.ExecContext(ctx, `UPDATE review_entries SET snapshot = ? WHERE id = ?`, c.snapshot, c.id); err != nil {
+			return fail(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fail(err)
+	}
+	return uploaders, nil
 }
 
 // UpdateReviewEntry rewrites a stored entry (same id), all but its

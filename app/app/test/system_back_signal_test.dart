@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:waxdeck/src/admin/dashboard_screen.dart';
 import 'package:waxdeck/src/auth/auth_controller.dart';
 import 'package:waxdeck/src/auth/login_screen.dart';
 import 'package:waxdeck/src/books/books_screen.dart';
@@ -14,6 +15,8 @@ import 'package:waxdeck/src/music/music_controllers.dart';
 import 'package:waxdeck/src/music/music_hub_screen.dart';
 import 'package:waxdeck/src/notifications/notifications_screen.dart';
 import 'package:waxdeck/src/providers.dart';
+import 'package:waxdeck/src/review/review_entry_screen.dart';
+import 'package:waxdeck/src/review/review_screen.dart';
 import 'package:waxdeck/src/shell/adaptive_shell.dart';
 import 'package:waxdeck/src/shell/router.dart';
 import 'package:waxdeck/src/shell/routes.dart';
@@ -24,6 +27,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import 'app_host.dart';
 import 'fakes.dart';
+import 'review_entry_harness.dart';
 
 const _showPid = 'pc-01JZX5N8QW3F4V9T2B7KDSHOW01';
 const _albumPid = 'al-01JZX5N8QW3F4V9T2B7KDALBUM1';
@@ -80,6 +84,7 @@ Future<void> _lifecycle(WidgetTester tester, AppLifecycleState state) async {
 Future<(ProviderContainer, _Told)> _pumpPhone(
   WidgetTester tester, {
   bool resumed = true,
+  void Function(FakeRepository repo)? seed,
 }) async {
   tester.view.physicalSize = const Size(400, 800);
   tester.view.devicePixelRatio = 1;
@@ -108,6 +113,7 @@ Future<(ProviderContainer, _Told)> _pumpPhone(
           pid: _albumPid,
           title: 'Gullwing',
         );
+  seed?.call(repo);
   final container = await pumpWholeApp(
     tester,
     container: appContainer(repo: repo),
@@ -386,5 +392,83 @@ void main() {
       await press('climbing out');
     }
     expect(seen, SystemBackAnswer.values.toSet());
+  });
+
+  testWidgets('a menu open on the review queue, a review entry or the admin '
+      'console closes on back, the page under it kept', (tester) async {
+    // Each is a shell nested in a branch, whose navigator back walks.
+    final (container, told) = await _pumpPhone(
+      tester,
+      seed: (repo) {
+        repo
+          ..libraries.add(const LibraryInfo(pid: 'lb-1', name: 'Music'))
+          ..reviewEntries = [testReviewEntry('rv-1')]
+          ..reviewEntryDetails['rv-1'] = reviewDetail(landed: true);
+      },
+    );
+    final signal = container.read(systemBackSignalProvider)!;
+
+    Future<void> closesOnBack(String row, Type page) async {
+      expect(find.text(row), findsOneWidget);
+      expect(signal.answer, SystemBackAnswer.closeOverlay, reason: row);
+      expect(told.last, isTrue, reason: row);
+      await _systemBack(tester);
+      expect(tester.takeException(), isNull, reason: row);
+      expect(told.left, isFalse, reason: row);
+      expect(find.text(row), findsNothing, reason: row);
+      expect(find.byType(page), findsOneWidget, reason: row);
+    }
+
+    await _go(tester, container, WaxRoute.review);
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.matchingMenu));
+    await tester.pumpAndSettle();
+    await closesOnBack('Music: Review everything', ReviewScreen);
+
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.reviewRow('rv-1')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(ReviewEntryScreen), findsOneWidget);
+    // Below the fold on a phone.
+    final trackMenu = find.byWidgetPredicate(
+      (widget) =>
+          widget is WaxMenuButton &&
+          widget.semanticsId == SemanticsIds.trackMenu('tr-1'),
+    );
+    await tester.scrollUntilVisible(
+      trackMenu,
+      200,
+      scrollable: find
+          .descendant(
+            of: find.byType(ReviewEntryScreen),
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  widget is Scrollable &&
+                  widget.axisDirection == AxisDirection.down,
+            ),
+          )
+          .first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(trackMenu);
+    await tester.pumpAndSettle();
+    await closesOnBack('Edit metadata', ReviewEntryScreen);
+
+    // Back as ever: the entry for the queue, the queue for home.
+    await _systemBack(tester);
+    expect(find.byType(ReviewScreen), findsOneWidget);
+    expect(find.byType(ReviewEntryScreen), findsNothing);
+    await _systemBack(tester);
+    expect(find.byType(HomeScreen), findsOneWidget);
+    expect(told.left, isFalse);
+
+    await _go(tester, container, WaxRoute.admin);
+    unawaited(
+      showWaxMenu<int>(tester.element(find.byType(AdminDashboardScreen)), [
+        const WaxMenuItem<int>(value: 1, label: 'Rescan'),
+      ]),
+    );
+    await tester.pumpAndSettle();
+    await closesOnBack('Rescan', AdminDashboardScreen);
   });
 }

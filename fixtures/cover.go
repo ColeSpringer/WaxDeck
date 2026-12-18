@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 
@@ -56,4 +57,45 @@ func GenerateExoticCover(dir string) (string, error) {
 		return "", fmt.Errorf("fixtures: writing cover: %w", err)
 	}
 	return path, nil
+}
+
+// RasterCoverSize is the side of the square cover RasterCover draws: the
+// Cover Art Archive's 500 px rendition, which is the one WaxDeck asks it
+// for.
+const RasterCoverSize = 500
+
+// RasterCover encodes a square PNG cover for seed, the picture an archive
+// stub serves for a release: a field and a diagonal band in two colours
+// the seed picks, the band's slope turning with it, so each seed draws a
+// cover of its own and the same seed draws the same bytes.
+func RasterCover(seed int) ([]byte, error) {
+	field, band := coverColour(seed), coverColour(seed+7)
+	slope := seed%3 + 1
+	img := image.NewRGBA(image.Rect(0, 0, RasterCoverSize, RasterCoverSize))
+	for y := range RasterCoverSize {
+		for x := range RasterCoverSize {
+			c := field
+			if (x+y*slope)%160 < 48 {
+				c = band
+			}
+			img.SetRGBA(x, y, c)
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return nil, fmt.Errorf("fixtures: encoding cover: %w", err)
+	}
+	return buf.Bytes(), nil
+}
+
+// coverColour is an opaque colour for n, its channels stepped apart by
+// different primes so neighbouring n read as different colours.
+func coverColour(n int) color.RGBA {
+	n = max(n, 0)
+	return color.RGBA{
+		R: uint8(40 + n*83%200),
+		G: uint8(40 + n*151%200),
+		B: uint8(40 + n*211%200),
+		A: 255,
+	}
 }

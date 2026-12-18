@@ -584,6 +584,8 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
           refused: {entryId: e.code},
           mounted: () => mounted,
           retry: (_) => _send(entryId, action, args, mediaType),
+          channel: ShellChannel.review,
+          interrupts: true,
         );
       }
     },
@@ -703,7 +705,11 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
         for (final o in failed)
           explainRefusal(
             l10n,
-            WaxDeckApiException(code: o.code ?? '', message: o.error ?? ''),
+            WaxDeckApiException(
+              code: o.code ?? '',
+              message: o.error ?? '',
+              params: o.params,
+            ),
           ),
       }..remove('');
       final warnings = [for (final o in outcomes) ...o.warnings];
@@ -1704,7 +1710,7 @@ class _ReviewRow extends StatelessWidget {
         : l10n.reviewEntryLine(name, entry.artist!);
     final surface = selected || open ? colors.accentContainer : colors.canvas;
     return WaxInkTappable(
-      label: title,
+      label: _spoken(l10n, context.waxL10n, title),
       semanticsId: SemanticsIds.reviewRow(entry.id),
       // The tick is inside this control and reports nothing of its own,
       // so the row says it. As its value, not as checked, which makes the
@@ -1793,8 +1799,7 @@ class _ReviewRow extends StatelessWidget {
                         ),
                         // The pane drops its warning once decided, and so
                         // does the row, whose status then leads this line.
-                        if (entry.status == 'pending' &&
-                            entry.duplicateCount > 0) ...<Widget>[
+                        if (_showsDuplicates) ...<Widget>[
                           const SizedBox(width: WaxSpace.s8),
                           // At the largest text in the narrowest list the
                           // chip is wider than the whole line: there it
@@ -1862,6 +1867,21 @@ class _ReviewRow extends StatelessWidget {
     );
   }
 
+  /// Whether the row draws its duplicates chip.
+  bool get _showsDuplicates =>
+      entry.status == 'pending' && entry.duplicateCount > 0;
+
+  /// What the row says to a screen reader: its name line, its second line
+  /// as drawn, the origin badge and the duplicates chip. The picture is
+  /// decoration, and select mode's tick is the row's value.
+  String _spoken(AppLocalizations l10n, WaxLocalizations wax, String title) =>
+      <String>[
+        title,
+        entry.identifying ? l10n.reviewIdentifying : _summary(l10n, wax),
+        _originLabel(l10n, wax, entry),
+        if (_showsDuplicates) l10n.reviewDuplicateCount(entry.duplicateCount),
+      ].join(', ');
+
   /// The row's second line: how many files and the best candidate, led
   /// on a decided row by how it was decided. In a chip beside the origin
   /// badge a worded status runs past the narrowest list and a phone at
@@ -1874,7 +1894,7 @@ class _ReviewRow extends StatelessWidget {
         : l10n.reviewRowBest(entry.trackCount, bestLine(l10n, wax, best));
     return entry.status == 'pending'
         ? summary
-        : l10n.reviewRowDecided(reviewStatusLabel(l10n, entry.status), summary);
+        : l10n.reviewRowDecided(reviewStatusLabel(l10n, entry), summary);
   }
 
   /// Where the unit came from, in the badge that would otherwise say

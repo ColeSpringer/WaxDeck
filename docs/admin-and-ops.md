@@ -37,7 +37,7 @@ sidecar's log are where that shows.
 The **review queue** is not in the console. It has its own row and its
 own location at `/review`: it is the surface an administrator opens
 daily, and an uploader sees their own entries there, the counts on its
-filter chips included.
+filter chips and the one on its sidebar row included.
 
 ## Accounts, roles, and permissions
 
@@ -234,7 +234,13 @@ A backup is one zip archive holding both databases (the catalog via
 its own backup facility, the server database as a consistent
 snapshot). Media files are never included, nor are generated
 thumbnails: they live in `waxbin.db.thumbs` beside the catalog and are
-made again as covers are viewed. The encryption keyfile is
+made again as covers are viewed. Nor are the review queue's picture
+folders in the data directory. Losing `candidate-covers` costs the
+candidates' covers, which the server fetches again for the entries
+still pending, and the pictures of entries whose files are still
+staged, which their rows go without until the files land. Losing
+`review-covers` costs the covers approvals replaced: reverting such an
+approval then leaves its cover in place. The encryption keyfile is
 excluded by design: an archive holding both the database and the key
 would be plaintext-equivalent for stored credentials, so keep the
 keyfile safe separately.
@@ -578,20 +584,22 @@ live on the data volume and are not part of backups (which hold only
 the databases). The uploads screen lists an uploader's own sessions;
 administrators see every account's, with who owns each. Any
 unfinished or undecided session can be deleted there, freeing
-its staged bytes and closing its pending review entry, except one whose
-review entry already landed part of its unit, which stays until that
-entry is decided (its Discard drops what is still staged); a file that
-already entered the library is deleted in the library instead, like
+its staged bytes and discarding its pending or skipped review entry,
+except one whose review entry already landed part of its unit, which
+stays until that entry is decided (its Discard drops what is still
+staged). A file that already entered the library is deleted in the
+library instead, like
 any other item, and it stopped counting against the pending upload
 limit the moment it was imported. A file that arrives whole but does
 not read as audio, or does not match the checksum its client declared,
 ends its session on the spot, so it never holds a place in the limit.
 Staging never needs manual sweeping: stalled
 transfers and staged files nobody decides on are reclaimed a week
-after the session opened, their pending review entries closed with
-them (a partly landed unit's are kept for its decision). Granting upload rights and setting quotas is covered above;
-the upload flow itself, grouping, and the review pipeline are in the
-[curation guide](curation-and-metadata.md).
+after the session opened, their pending or skipped review entries
+discarded with them (a partly landed unit's are kept for its
+decision). Granting upload rights and setting quotas is covered above,
+and the upload flow itself, grouping, and the review pipeline are in
+the [curation guide](curation-and-metadata.md).
 
 Three bounds apply whatever the per-account quota says, and none of
 them is configurable: one upload may declare at most 16 GiB, one

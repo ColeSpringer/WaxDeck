@@ -120,6 +120,7 @@ ReviewEntry testReviewEntry(
   int duplicateCount = 0,
   bool revertible = false,
   String? artUrl,
+  ReviewName? filedName,
 }) => ReviewEntry(
   id: id,
   kind: kind,
@@ -136,6 +137,7 @@ ReviewEntry testReviewEntry(
   duplicateCount: duplicateCount,
   revertible: revertible,
   artUrl: artUrl,
+  filedName: filedName,
 );
 
 /// Handy upload-session factory for tests. [idle] defaults to a day: a

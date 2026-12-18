@@ -154,6 +154,7 @@ class ReviewBulkOutcome {
     required this.ok,
     this.code,
     this.error,
+    this.params,
     this.warnings = const [],
   });
 
@@ -170,6 +171,13 @@ class ReviewBulkOutcome {
 
   /// Why it did not, when `ok` is false.
   final String? error;
+
+  /// The detail the single-entry decide's refusal carries under `params`, when
+  /// `ok` is false and it carries some: `reason` `decided` under `conflict` for
+  /// an entry already decided, and `busy` for one another decision, new search
+  /// or revert of it still holds. Values are strings, best-effort, and a client
+  /// ignores keys it does not know.
+  final Map<String, String>? params;
 
   /// What the single-entry decide reports under `warnings`, when `ok` is true:
   /// the decision stood, with these problems.
@@ -334,7 +342,8 @@ class ReviewDecision {
   /// is no part of it, and a field neither holds leaves each track's own as it
   /// is. The name is written onto the tracks, in the catalog and the files, as
   /// the deciding person's own edit, the way a metadata edit is: a locked field
-  /// keeps its value and `warnings` names the file. Only what differs is
+  /// keeps its value and `warnings` names the file (an item a file brought back
+  /// is written over the locks it came back with). Only what differs is
   /// written: a track's artist stays as it is when it already credits the
   /// name's (as its whole artist, one of the names it joins with commas, or one
   /// of its artist credits, compared ignoring case, accents and punctuation),
@@ -375,6 +384,7 @@ class ReviewEntry {
     this.decidedAt,
     this.decidedBy,
     this.revertible = false,
+    this.filedName,
     this.artUrl,
   });
 
@@ -441,11 +451,18 @@ class ReviewEntry {
   /// The caller may revert or reopen the entry now (`revertReviewEntry`): an
   /// `applied`, `auto-applied` or `unofficial` entry, or an `as-is` one that
   /// filed its tracks under the suggested name, whose decision changed its
-  /// tracks, and a `skipped` entry, an upload's or acquisition's only while its
-  /// staged files are still there. Only for a caller the revert permits: an
-  /// administrator, the person who decided the entry, or the uploader of an
-  /// entry nobody decided. False on every other entry.
+  /// tracks and left one no later decision wrote as its own, and a `skipped`
+  /// entry, an upload's or acquisition's only while its staged files are still
+  /// there. Only for a caller the revert permits: an administrator, the person
+  /// who decided the entry, or the uploader of an entry nobody decided. False
+  /// on every other entry.
   final bool revertible;
+
+  /// On an entry whose decision filed its track under the suggested name
+  /// (`unofficial`, or `as-is` with `useSuggested`), what the track read once
+  /// filed: the `suggestedName` the entry's detail showed as the decision acted
+  /// on it. Kept once the entry is reverted. Absent on every other entry.
+  final ReviewName? filedName;
 
   /// Origin-relative URL of the unit's picture, carrying its version in `v`.
   /// While the files wait in staging it is the picture they carry, as
@@ -483,6 +500,7 @@ class ReviewEntryDetail extends ReviewEntry {
     super.decidedAt,
     super.decidedBy,
     super.revertible,
+    super.filedName,
     super.artUrl,
     this.tracks = const [],
     this.candidates = const [],
@@ -493,7 +511,6 @@ class ReviewEntryDetail extends ReviewEntry {
     this.identifyOverride,
     this.suggested,
     this.suggestedName,
-    this.filedName,
   });
 
   /// The unit's files in order: the disc number they carry, then, for files
@@ -581,12 +598,6 @@ class ReviewEntryDetail extends ReviewEntry {
   /// does where the caller may see it, else as the file's own tags. Present
   /// wherever `suggested` is.
   final ReviewName? suggestedName;
-
-  /// On an entry whose decision filed the track under the suggested name
-  /// (`unofficial`, or `as-is` with `useSuggested`), what the track read once
-  /// filed: the `suggestedName` the decision acted on. Kept once the entry is
-  /// reverted. Absent on every other entry.
-  final ReviewName? filedName;
 }
 
 /// One page of review entries.
@@ -737,7 +748,8 @@ class ReviewTrack {
   final DuplicateWarning? duplicate;
 
   /// The file entered the library as a copy of, or a further part of, an item
-  /// that already existed; that item's metadata and who may edit it were not
+  /// that already existed, or brought back an item whose file was gone that the
+  /// decision may not edit; that item's metadata and who may edit it were not
   /// touched.
   final bool joined;
 }

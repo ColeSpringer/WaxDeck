@@ -1364,13 +1364,27 @@ func (l *Ingest) importEntryFiles(ctx context.Context, uc *UserCtx, entry *wdb.R
 			report = &inbox.Report{}
 		}
 		landed := make(map[string]*inbox.FileOutcome, len(report.Files))
+		var curator *UserCtx
+		curatorRead := false
 		for k := range report.Files {
 			f := &report.Files[k]
 			landed[f.Path] = f
 			// What this import made is the entry's own too, so a book's
-			// later parts that join it join nothing the library held.
-			if f.Verdict == scan.VerdictCreated && f.ItemPID != "" {
+			// later parts that join it join nothing the library held, and
+			// so is an item it brought back that it takes back.
+			if f.ItemPID == "" {
+				continue
+			}
+			switch f.Verdict {
+			case scan.VerdictCreated:
 				owned[string(f.ItemPID)] = true
+			case scan.VerdictRevived:
+				if !curatorRead {
+					curator, curatorRead = l.importCurator(ctx, uc, entry), true
+				}
+				if !owned[string(f.ItemPID)] && l.takesBack(ctx, curator, kind, f.ItemPID) {
+					owned[string(f.ItemPID)] = true
+				}
 			}
 		}
 		holds := make(map[string]*inbox.Held, len(report.Holds))
@@ -1415,10 +1429,12 @@ func (l *Ingest) importEntryFiles(ctx context.Context, uc *UserCtx, entry *wdb.R
 				warnings = append(warnings, fmt.Sprintf("%s: imported but not yet resolvable: %v", name, err))
 				continue
 			}
-			doc.PID, doc.Joined = out.pid, out.joined
+			doc.PID, doc.Joined, doc.Revived = out.pid, out.joined, f.Verdict == scan.VerdictRevived
 			imported[doc.Path] = out
 			if out.joined {
 				switch {
+				case doc.Revived:
+					warnings = append(warnings, revivedWords(name))
 				case kind == model.KindBook && a.Alternate && !l.copiesItsPart(ctx, a, f.Verdict, model.PID(out.pid)):
 					// Another encoding of a book's part, whichever codec.
 					warnings = append(warnings, l.encodingWords(ctx, uc, name, f.Verdict, a.Position, model.PID(out.pid)))
@@ -2133,8 +2149,8 @@ func failuresMessage(failures []string) string {
 
 // importedFile is what settling needs to know about one landed file:
 // the item it resolved to, the audio essence the resolution rode, and
-// whether the file joined an item the import did not create, which
-// grants nothing.
+// whether the file joined an item the import did not create or take
+// back, which grants nothing.
 type importedFile struct {
 	pid     string
 	essence string
@@ -2146,8 +2162,8 @@ type importedFile struct {
 // session stays staged so its bytes survive for a retry. The recorded
 // item pid is what grants the uploader item-scoped editing rights
 // afterward, so a file that joined an item the import did not create
-// records none: another account's item, or one the library held before,
-// stays theirs.
+// or take back records none: another account's item, or one the library
+// held before, stays theirs.
 func (l *Ingest) settleImportedUploads(ctx context.Context, entry *wdb.ReviewEntry, imported map[string]importedFile) {
 	if entry.Origin != reviewOriginUpload && entry.Origin != reviewOriginAcquire {
 		return

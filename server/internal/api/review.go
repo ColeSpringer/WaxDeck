@@ -47,6 +47,7 @@ func reviewEntryJSON(e service.ReviewEntryDTO) ReviewEntry {
 	if e.Revertible {
 		out.Revertible = new(true)
 	}
+	out.FiledName = reviewNameJSON(e.FiledName)
 	// The item's or album's cover once the files are in the library,
 	// else the entry's own rendition of what its staged files carry.
 	if e.ArtPID != "" {
@@ -105,6 +106,7 @@ func reviewDetailJSON(d service.ReviewDetailDTO) ReviewEntryDetail {
 		DecidedAt: base.DecidedAt, DecidedBy: base.DecidedBy, Best: base.Best,
 		DuplicateCount: base.DuplicateCount,
 		Revertible:     base.Revertible,
+		FiledName:      base.FiledName,
 		ArtUrl:         base.ArtUrl,
 		Tracks:         make([]ReviewTrack, 0, len(d.Tracks)),
 		Candidates:     make([]ReviewCandidate, 0, len(d.Candidates)),
@@ -124,7 +126,6 @@ func reviewDetailJSON(d service.ReviewDetailDTO) ReviewEntryDetail {
 	out.IdentifyOverride = identifyRequestJSON(d.Override)
 	out.Suggested = identifyRequestJSON(d.Suggested)
 	out.SuggestedName = reviewNameJSON(d.SuggestedName)
-	out.FiledName = reviewNameJSON(d.FiledName)
 	for _, t := range d.Tracks {
 		rt := ReviewTrack{Path: t.Path, Title: t.Title, DurationMs: t.DurationMS}
 		if t.PID != "" {
@@ -324,6 +325,9 @@ func (s *Server) DecideReviewBulk(ctx context.Context, req DecideReviewBulkReque
 		ro := ReviewBulkOutcome{EntryId: o.EntryID, Ok: o.OK}
 		if o.Error != "" {
 			ro.Code, ro.Error = new(o.Code), new(o.Error)
+			if len(o.Params) > 0 {
+				ro.Params = new(o.Params)
+			}
 		}
 		if len(o.Warnings) > 0 {
 			ro.Warnings = new(o.Warnings)

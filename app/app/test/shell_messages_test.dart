@@ -1074,20 +1074,82 @@ void main() {
       expect(drawn, everyElement(placed));
     });
 
-    testWidgets('declining the lift, stays put as it comes and goes', (
-      tester,
-    ) async {
-      final shown = ValueNotifier(false);
+    testWidgets('declining the lift of the bar it came over, rises above '
+        'one that comes after it and back down as that goes', (tester) async {
+      final shown = ValueNotifier(true);
       addTearDown(shown.dispose);
       final messenger = await pumpBar(tester, shown: shown);
 
       messenger.show('Scan started', clearsBar: false);
       await tester.pumpAndSettle();
+      expect(gapUnder(tester, 'Scan started'), 10);
+
+      // That bar goes with its screen, and the next screen brings one.
+      shown.value = false;
+      await tester.pumpAndSettle();
+      expect(gapUnder(tester, 'Scan started'), 10);
       shown.value = true;
       await tester.pumpAndSettle();
+      expect(gapUnder(tester, 'Scan started'), greaterThanOrEqualTo(bar));
 
+      shown.value = false;
+      await tester.pumpAndSettle();
       expect(gapUnder(tester, 'Scan started'), 10);
     });
+  });
+
+  testWidgets('a review confirmation still up as the next entry opens on a '
+      "phone is lifted above that page's decision bar at once, and back down "
+      'on the queue', (tester) async {
+    // Working down the queue a page at a time: decided, the page goes and
+    // its confirmation shows over the queue, where the next row is tapped
+    // within its time.
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final repo =
+        FakeRepository(
+            sessionState: const SessionState(authenticated: true, user: _user),
+          )
+          ..reviewEntries = [
+            testReviewEntry('rv-1', origin: 'acquisition'),
+            testReviewEntry('rv-2', origin: 'acquisition', title: 'Others'),
+          ];
+    final container = appContainer(repo: repo);
+    await pumpWholeApp(tester, container: container);
+    final router = container.read(routerProvider)
+      ..go(WaxRoute.reviewEntry('rv-1'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewSkip));
+    await tester.pumpAndSettle();
+    expect(router.state.uri.path, WaxRoute.review);
+    final resting = barOf(tester, 'Decided 1 entry').bottom;
+
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.reviewRow('rv-2')),
+    );
+    final decisionBar = find.ancestor(
+      of: find.bySemanticsIdentifier(SemanticsIds.reviewDiscard),
+      matching: find.byType(ShellMessageClearance),
+    );
+    for (var i = 0; i < 30 && decisionBar.evaluate().isEmpty; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(decisionBar, findsWidgets, reason: "the next entry's page");
+    // From the frames that lay its bar out, not at the next message.
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(find.text('Decided 1 entry'), findsOneWidget);
+    expect(
+      barOf(tester, 'Decided 1 entry').bottom,
+      lessThanOrEqualTo(tester.getRect(decisionBar.first).top),
+    );
+
+    router.go(WaxRoute.review);
+    await tester.pumpAndSettle();
+    expect(find.text('Decided 1 entry'), findsOneWidget);
+    expect(barOf(tester, 'Decided 1 entry').bottom, resting);
   });
 
   testWidgets('a message is drawn over a lone overlay', (tester) async {

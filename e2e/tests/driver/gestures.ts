@@ -54,6 +54,15 @@ async function enterOnce(
   // lost editing session, and flutter may have rebuilt the node.
   const inner = field.locator('input, textarea');
   const input = (await inner.count()) > 0 ? inner.first() : field;
+  // A field that does not show whole is wheeled into reach first: the
+  // scroll Playwright makes before a click moves only the semantics
+  // overlay, so the press lands on whatever the canvas still draws there
+  // (on the review pane, an answer row, which the press then picks).
+  // Short and best effort: a field the wheel cannot bring is pressed as
+  // before.
+  if (!(await showsWhole(input))) {
+    await wheelIntoReach(page, input, { appear: T.step, within: T.step }).catch(() => {});
+  }
   // Bounded, so a missing field fails the attempt by name.
   await input.click({ timeout: T.step });
   await expect(input).toBeFocused({ timeout: T.step });
@@ -63,6 +72,24 @@ async function enterOnce(
   // A value flutter never received is gone by the second read.
   await new Promise((resolve) => setTimeout(resolve, 400));
   expect(await input.inputValue()).toBe(text);
+}
+
+// Whether all of the target shows: inside the window and clipped by no
+// scroller, which is when Playwright's click scrolls nothing first.
+async function showsWhole(target: Locator): Promise<boolean> {
+  return target.evaluate(
+    (node) =>
+      new Promise<boolean>((resolve) => {
+        const observer = new IntersectionObserver(([entry]) => {
+          observer.disconnect();
+          resolve(entry.intersectionRatio >= 0.99);
+        });
+        observer.observe(node);
+        requestAnimationFrame(() => {});
+      }),
+    undefined,
+    { timeout: T.step },
+  );
 }
 
 // Submit a flutter text field and wait for what Enter opens, as one
@@ -459,12 +486,13 @@ export async function wheelIntoView(
 export async function wheelIntoReach(
   page: Page,
   target: Locator,
-  options: { over?: Locator; appear?: number } = {},
+  options: { over?: Locator; appear?: number; within?: number } = {},
 ) {
   // `appear` bounds the wait for the target to exist: a caller whose own
   // loop wheels a target back into being gives a short one, or a target
   // pushed away after it was found spends that loop's whole budget here.
-  const { over, appear = T.nav } = options;
+  // `within` bounds the wheeling, for a caller that presses anyway.
+  const { over, appear = T.nav, within = T.action } = options;
   const view = page.viewportSize();
   const width = view?.width ?? (await page.evaluate(() => window.innerWidth));
   const height = view?.height ?? (await page.evaluate(() => window.innerHeight));
@@ -482,7 +510,7 @@ export async function wheelIntoReach(
   // fresh read matching it means that wheel moved nothing.
   let spent: Box | null = null;
   let aimed = false;
-  const deadline = Date.now() + T.action;
+  const deadline = Date.now() + within;
   await expect(async () => {
     const seen = await target.boundingBox();
     expect(seen, 'the target reports a box to scroll toward').toBeTruthy();
@@ -523,7 +551,7 @@ export async function wheelIntoReach(
       moved !== null && inBand(moved) && inWindow(moved),
       'the target is where a click reaches it',
     ).toBe(true);
-  }).toPass({ timeout: T.action });
+  }).toPass({ timeout: within });
 }
 
 // Press and hold, which is how a canvas list starts a multi-select.

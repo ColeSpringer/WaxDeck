@@ -77,7 +77,10 @@ Read by compose itself, not the server. Paths resolve beside
   port 4420 directly.
 - `WAXDECK_DATA_DIR` (default `./data`): data directory (waxbin.db +
   waxdeck.db, the secret keyfile, and by default the podcast
-  downloads).
+  downloads). It also holds the review queue's pictures:
+  `candidate-covers` keeps the covers fetched for review candidates and
+  the pictures of entries' staged files, and `review-covers` the covers
+  an approval replaced, which its revert puts back.
 - `WAXDECK_SECRET_KEY`: hex-encoded server secret (at least 16
   bytes). Unset, the server generates a keyfile in the data dir on
   first run, which is right for almost everyone; set it only to inject
@@ -351,8 +354,9 @@ deployment whose only way out is a proxy loses those.
   mirror) for matching, the ISRC upgrade and radio artwork. The
   catalog's enrichment pass always asks the public service.
 - `WAXDECK_COVERART_BASE`: Cover Art Archive base override (a mirror)
-  for radio artwork and the cover a review approval fetches; both only
-  ask the archive when matching is on.
+  for radio artwork, review candidates' covers and the cover a review
+  approval fetches. All three ask the archive only when matching is
+  on.
   The enrichment pass's Cover Art Archive source always uses the public
   host.
 - `WAXDECK_ENRICHMENT_CONTACT`: MusicBrainz contact (an email or a

@@ -1,7 +1,17 @@
 package api
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"sync"
 	"testing"
+	"time"
+
+	"github.com/colespringer/waxdeck/server/internal/match"
+	"github.com/colespringer/waxdeck/server/internal/service"
 )
 
 // The queue and the entry say, for each caller, whether a revert would
@@ -54,4 +64,155 @@ func TestRevertibleFollowsTheCallerThroughTheAPI(t *testing.T) {
 	}
 	revertible("the uploader, reopened", bob, own, false)
 	decideAs(t, h, bob, own, map[string]any{"action": "as-is"})
+}
+
+// A second decision on an entry someone else already decided is refused
+// with a reason the client words itself, since the sentence names nothing
+// of the entry: the single decide, a bulk decision and a new search alike.
+func TestADecisionOnADecidedEntryCarriesItsReason(t *testing.T) {
+	t.Parallel()
+	h, bob := joinHarness(t)
+	id := *uploadFile(t, h, bob, quietTrack(t, "Decided Twice"), "music", "").ReviewEntryId
+	drainMatches(t, h)
+	decideAs(t, h, h.token, id, map[string]any{"action": "skip"})
+
+	wantDecided := func(what, code string, params *map[string]string) {
+		t.Helper()
+		if code != "conflict" || params == nil || (*params)["reason"] != "decided" {
+			t.Errorf("%s: code %q params %v, want conflict with reason decided", what, code, params)
+		}
+	}
+	resp := postJSONAs(t, h, bob, "/api/v1/review/queue/"+id+"/decide", map[string]any{"action": "as-is"})
+	if resp.StatusCode != 409 {
+		resp.Body.Close()
+		t.Fatalf("a second decide = %d, want 409", resp.StatusCode)
+	}
+	e := decode[Error](t, resp)
+	wantDecided("decide", e.Code, e.Params)
+
+	resp = postJSONAs(t, h, bob, "/api/v1/review/queue/"+id+"/identify", map[string]any{"title": "Other"})
+	if resp.StatusCode != 409 {
+		resp.Body.Close()
+		t.Fatalf("a new search = %d, want 409", resp.StatusCode)
+	}
+	e = decode[Error](t, resp)
+	wantDecided("new search", e.Code, e.Params)
+
+	bulk := decodeStatus[ReviewBulkResult](t, postJSONAs(t, h, bob, "/api/v1/review/decide",
+		map[string]any{"entryIds": []string{id}, "action": "as-is"}), 200, "bulk decide")
+	if len(bulk.Results) != 1 || bulk.Results[0].Ok || bulk.Results[0].Code == nil {
+		t.Fatalf("bulk = %+v, want one refused outcome", bulk.Results)
+	}
+	wantDecided("bulk", *bulk.Results[0].Code, bulk.Results[0].Params)
+}
+
+// stalledCovers holds every cover ask until the test lets go, as a slow
+// archive holds an approval asking for its release's front: the decision
+// runs, holding its entry, meanwhile. entered closes at the first ask.
+type stalledCovers struct {
+	countingCovers
+	once    sync.Once
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (c *stalledCovers) FrontCover(ctx context.Context, _ string) ([]byte, string, error) {
+	c.once.Do(func() { close(c.entered) })
+	select {
+	case <-c.release:
+	case <-ctx.Done():
+	}
+	return nil, "", errors.New("no cover")
+}
+
+func (c *stalledCovers) GroupFrontCover(ctx context.Context, id string) ([]byte, string, error) {
+	return c.FrontCover(ctx, id)
+}
+
+// A change to an entry another decision still holds, from a second
+// device or while an automatic apply imports it, is refused with a reason
+// the client words itself: a decision, a new search, a revert, a bulk
+// decision's outcome, and deleting the entry's upload.
+func TestAChangeToAnEntryBeingDecidedCarriesItsReason(t *testing.T) {
+	t.Parallel()
+	release := &match.Release{
+		MBID: "00000000-0000-4000-8000-0000000000e1", ReleaseGroupMBID: "00000000-0000-4000-8000-0000000000e2",
+		Title: "Quiet Wire", Artist: "Hold Steady State", Year: 2021, Media: 1,
+		Tracks: []match.ReleaseTrack{{
+			RecordingMBID: "00000000-0000-4000-8000-0000000000e3",
+			Title:         "Quiet Wire", Position: 1, DurationSec: 3,
+		}},
+	}
+	covers := &stalledCovers{entered: make(chan struct{}), release: make(chan struct{})}
+	h := newHarnessWith(t, func(cfg *service.Config) {
+		cfg.MatchSource = &cannedSource{releases: []*match.Release{release}}
+		for i := range cfg.Roots {
+			cfg.Roots[i].Managed = true
+		}
+		cfg.ReleaseCovers = covers
+	})
+	up := uploadFile(t, h, h.token, quietTrack(t, "Quiet Wire"), "music", "")
+	id := *up.ReviewEntryId
+	drainMatches(t, h)
+
+	// The approval runs on a goroutine of its own and parks asking for
+	// its front. No t.Fatal in there: that is the test goroutine's alone.
+	approved := make(chan int, 1)
+	go func() {
+		body, _ := json.Marshal(map[string]any{"action": "approve", "candidateMbid": release.MBID})
+		req, err := http.NewRequest("POST", h.ts.URL+"/api/v1/review/queue/"+id+"/decide", bytes.NewReader(body))
+		if err != nil {
+			approved <- 0
+			return
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+h.token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			approved <- 0
+			return
+		}
+		resp.Body.Close()
+		approved <- resp.StatusCode
+	}()
+	letGo := sync.OnceFunc(func() { close(covers.release) })
+	defer letGo()
+	select {
+	case <-covers.entered:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the approval never asked for its release's front")
+	}
+
+	wantBusy := func(what string, resp *http.Response) {
+		t.Helper()
+		if resp.StatusCode != 409 {
+			resp.Body.Close()
+			t.Errorf("%s = %d, want 409", what, resp.StatusCode)
+			return
+		}
+		e := decode[Error](t, resp)
+		if e.Code != "conflict" || e.Params == nil || (*e.Params)["reason"] != "busy" {
+			t.Errorf("%s: code %q params %v, want conflict with reason busy", what, e.Code, e.Params)
+		}
+	}
+	wantBusy("a decision", h.postJSON(t, "/api/v1/review/queue/"+id+"/decide", map[string]any{"action": "skip"}))
+	wantBusy("a new search", h.postJSON(t, "/api/v1/review/queue/"+id+"/identify", map[string]any{"title": "Other"}))
+	wantBusy("a revert", h.postJSON(t, "/api/v1/review/queue/"+id+"/revert", nil))
+	wantBusy("deleting its upload", reqAs(t, h, "DELETE", "/api/v1/uploads/"+up.Id, h.token, nil))
+	bulk := decodeStatus[ReviewBulkResult](t, h.postJSON(t, "/api/v1/review/decide",
+		map[string]any{"entryIds": []string{id}, "action": "skip"}), 200, "bulk decide")
+	if len(bulk.Results) != 1 || bulk.Results[0].Ok || bulk.Results[0].Code == nil {
+		t.Fatalf("bulk = %+v, want one refused outcome", bulk.Results)
+	}
+	if p := bulk.Results[0].Params; *bulk.Results[0].Code != "conflict" || p == nil || (*p)["reason"] != "busy" {
+		t.Errorf("bulk: code %q params %v, want conflict with reason busy", *bulk.Results[0].Code, p)
+	}
+
+	letGo()
+	if code := <-approved; code != 200 {
+		t.Fatalf("the approval = %d, want 200", code)
+	}
+	if e := getReview(t, h, id); e.Status != "applied" {
+		t.Errorf("entry after the approval = %s, want applied: nothing else changed it meanwhile", e.Status)
+	}
 }

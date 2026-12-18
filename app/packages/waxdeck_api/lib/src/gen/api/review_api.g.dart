@@ -115,9 +115,20 @@ abstract interface class ReviewApi {
   /// parts: the item keeps its metadata and its cover, `approve`, `unofficial`,
   /// `useSuggested` and the album default leave it alone, and the uploader
   /// gains no right to edit it. `warnings` names such files, and the entry's
-  /// tracks mark them `joined`. A file whose audio the library holds at the
-  /// very place its tags would put it adds nothing; its staged copy is removed
-  /// and `warnings` says so.
+  /// tracks mark them `joined`. A file that brings back an item whose file was
+  /// gone (deleted, to the trash or for good, or missing from disk) lands on
+  /// that item, which keeps its pid, plays and stars. Where the caller may edit
+  /// the item (an administrator, or the uploader whose upload brought it in),
+  /// it is the entry's own: `approve`, `unofficial` and `useSuggested` write it
+  /// as an item the import made, over the locks it came back with, and a revert
+  /// puts them back, while a plain `as-is`, and the import of a submission that
+  /// declined identification, leave it as it came back, so an earlier decision
+  /// that wrote it still reverts. Otherwise it joins the item as above, and
+  /// `warnings` says the file brought it back. Where nobody decides (an
+  /// automatic apply, or a submission that declined identification), the
+  /// entry's uploader stands as the caller. A file whose audio the library
+  /// holds at the very place its tags would put it adds nothing; its staged
+  /// copy is removed and `warnings` says so.
   ///
   /// Staged files enter the library together or not at all where the library
   /// can say in advance: the unit's files are planned as one before any moves,
@@ -183,27 +194,28 @@ abstract interface class ReviewApi {
   /// Restores the metadata snapshot taken before an `applied` or `auto-applied`
   /// entry was applied, in the catalog and the files' tags (catalog alone for a
   /// file in a read-only library, and for a restored recording id another track
-  /// holds, which stays locked), unlocks the fields the apply locked, puts back
-  /// the front cover the item had where the apply replaced it and removes one
-  /// the apply added to an item that had none, puts back the album's and
-  /// release group's ids where the album or group holds no other items, in the
-  /// catalog and the files' tags, takes the artist ids it recorded off again
-  /// where nothing else in the library credits the artist now, puts back an
-  /// unofficial mark it took off, locked only if it was, and marks the entry
-  /// `reverted`. An `unofficial` decision (which files an acquisition imported
-  /// as music that offers a suggestion under the suggested name), and an
-  /// `as-is` one that filed the tracks under the suggested name
-  /// (`useSuggested`), revert the same way to what the tracks read before it:
-  /// the artist, title, album and album artist it wrote, unlocked, and the
-  /// unofficial mark (`RELEASESTATUS`) as it was, locked only if it was, and
-  /// the entry reads `reverted`. A music acquisition's track left with a title
-  /// and no album is then given the `<Title> - Single` album a download kept as
-  /// it is gets: a reverted download is unmatched again. A track that credited
-  /// several artists before the decision credits each of them again, and it and
-  /// its files read as they did: one `ARTIST` value naming them all where the
-  /// file had one (`A feat. B`), one for each where it had several. An artist
-  /// the decision filed the tracks under that nothing in the library credits
-  /// once they go back loses its MusicBrainz id first, whoever gave it (the
+  /// holds, which stays locked), unlocks the fields the apply locked, locking
+  /// again those that were locked before it, puts back the front cover the item
+  /// had where the apply replaced it and removes one the apply added to an item
+  /// that had none, puts back the album's and release group's ids where the
+  /// album or group holds no other items, in the catalog and the files' tags,
+  /// takes the artist ids it recorded off again where nothing else in the
+  /// library credits the artist now, puts back an unofficial mark it took off,
+  /// locked only if it was, and marks the entry `reverted`. An `unofficial`
+  /// decision (which files an acquisition imported as music that offers a
+  /// suggestion under the suggested name), and an `as-is` one that filed the
+  /// tracks under the suggested name (`useSuggested`), revert the same way to
+  /// what the tracks read before it: the artist, title, album and album artist
+  /// it wrote, locked only if they were, and the unofficial mark
+  /// (`RELEASESTATUS`) as it was, locked only if it was, and the entry reads
+  /// `reverted`. A music acquisition's track left with a title and no album is
+  /// then given the `<Title> - Single` album a download kept as it is gets: a
+  /// reverted download is unmatched again. A track that credited several
+  /// artists before the decision credits each of them again, and it and its
+  /// files read as they did: one `ARTIST` value naming them all where the file
+  /// had one (`A feat. B`), one for each where it had several. An artist the
+  /// decision filed the tracks under that nothing in the library credits once
+  /// they go back loses its MusicBrainz id first, whoever gave it (the
   /// approval, a later enrichment), so the artist a track goes back to never
   /// takes it on. Where the decision renamed the artist the tracks credited, as
   /// it does when it re-files every track that artist has, the revert names it
@@ -223,8 +235,14 @@ abstract interface class ReviewApi {
   /// entry, which carries no `decidedBy`). One somebody else decided answers
   /// `forbidden`. Any other entry answers `conflict`: a `pending`, `discarded`
   /// or `reverted` one, and a decided one whose decision changed nothing a
-  /// revert puts back, such as `as-is` without `useSuggested`. The entry's
-  /// `revertible` says beforehand whether the caller may.
+  /// revert puts back, such as `as-is` without `useSuggested`, or whose every
+  /// track a later decision wrote as its own. An item deleted since that a
+  /// later entry's file brought back as that entry's own (`decideReviewEntry`)
+  /// is the later entry's alone once its decision writes it (`approve`,
+  /// `unofficial`, `useSuggested`): an earlier entry's revert then leaves it as
+  /// it is. A plain `as-is`, or a submission that declined identification,
+  /// writes nothing over it, so an earlier decision on it still reverts it. The
+  /// entry's `revertible` says beforehand whether the caller may.
   Future<ReviewEntry> revertReviewEntry(String entryId);
 
   /// `POST /review/decide`: Decide many review entries.

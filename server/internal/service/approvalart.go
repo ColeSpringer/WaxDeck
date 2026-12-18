@@ -858,6 +858,17 @@ func (l *Ingest) dropKeptCovers(entryID string) {
 	}
 }
 
+// dropKeptCover removes the front an entry's approval kept for one item,
+// which its revert no longer reaches. A front it never kept is no loss.
+func (l *Ingest) dropKeptCover(entryID string, pid model.PID) {
+	if l.reviewCoverDir == "" || entryID == "" {
+		return
+	}
+	if err := os.Remove(l.keptCoverPath(entryID, pid)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		l.log.Warn("dropping an entry's kept cover", "entry", entryID, "item", pid, "err", err)
+	}
+}
+
 // sweepReviewCovers removes the kept fronts of entries no revert can
 // reach any more: reverted, decided otherwise, or gone (a restored
 // database holds other entries than the folder). A pending entry keeps

@@ -445,7 +445,20 @@ paths:
         cover, `approve`, `unofficial`, `useSuggested` and the album
         default leave it alone, and the uploader gains no right to
         edit it. `warnings` names such files, and the
-        entry's tracks mark them `joined`. A file whose audio the
+        entry's tracks mark them `joined`. A file that brings back an
+        item whose file was gone (deleted, to the trash or for good, or
+        missing from disk) lands on that item, which keeps its pid,
+        plays and stars. Where the caller may edit the item (an
+        administrator, or the uploader whose upload brought it in), it
+        is the entry's own: `approve`, `unofficial` and `useSuggested`
+        write it as an item the import made, over the locks it came back
+        with, and a revert puts them back, while a plain `as-is`, and the
+        import of a submission that declined identification, leave it as
+        it came back, so an earlier decision that wrote it still reverts.
+        Otherwise it joins the item as above, and `warnings` says the file
+        brought it back. Where nobody decides (an automatic apply, or a
+        submission that declined identification), the entry's uploader
+        stands as the caller. A file whose audio the
         library holds at the very place its tags would put it adds
         nothing; its staged copy is removed and `warnings` says so.
 
@@ -502,10 +515,12 @@ paths:
         "409":
           description: >
             The decision was refused. `conflict`: the entry is already
-            decided, part of its unit cannot enter the library (the
-            message says why), or the decision names a `mediaType` other
-            than the entry's own once part of the unit is in the library
-            (`mediumFixed`).
+            decided (`params.reason` `decided`), another decision, new
+            search or revert of it is still running (`params.reason`
+            `busy`), part of its unit cannot
+            enter the library (the message says why), or the decision
+            names a `mediaType` other than the entry's own once part of
+            the unit is in the library (`mediumFixed`).
             `read-only`: the server is in read-only mode, or the library
             an upload or acquisition was staged for is read-only.
             `catalog-busy`: another job holds the catalog's shared
@@ -589,7 +604,15 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          $ref: "#/components/responses/Conflict"
+          description: >
+            The search was refused (code `conflict`): the entry is already
+            decided (`params.reason` `decided`), or a decision, revert or
+            other new search of it is still running (`params.reason`
+            `busy`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "503":
           $ref: "#/components/responses/CatalogMaintenance"
 
@@ -604,7 +627,8 @@ paths:
         `auto-applied` entry was applied, in the catalog and the files'
         tags (catalog alone for a file in a read-only library, and for
         a restored recording id another track holds, which stays
-        locked), unlocks the fields the apply locked, puts back the front cover the item
+        locked), unlocks the fields the apply locked, locking again
+        those that were locked before it, puts back the front cover the item
         had where the apply replaced it and removes one the apply added
         to an item that had none, puts back the album's and release
         group's ids where the album or group holds no other items, in
@@ -616,7 +640,8 @@ paths:
         suggestion under the suggested name), and an `as-is` one that
         filed the tracks under the suggested name (`useSuggested`),
         revert the same way to what the tracks read before it: the
-        artist, title, album and album artist it wrote, unlocked, and
+        artist, title, album and album artist it wrote, locked only if
+        they were, and
         the unofficial mark (`RELEASESTATUS`) as it was, locked only if
         it was, and the entry reads `reverted`. A music acquisition's track
         left with a title and no album is then given the `<Title> - Single`
@@ -651,7 +676,14 @@ paths:
         `decidedBy`). One somebody else decided answers `forbidden`.
         Any other entry answers `conflict`: a `pending`, `discarded` or
         `reverted` one, and a decided one whose decision changed nothing
-        a revert puts back, such as `as-is` without `useSuggested`. The
+        a revert puts back, such as `as-is` without `useSuggested`, or
+        whose every track a later decision wrote as its own. An item
+        deleted since that a later entry's file brought back as that
+        entry's own (`decideReviewEntry`) is the later entry's alone once
+        its decision writes it (`approve`, `unofficial`, `useSuggested`):
+        an earlier entry's revert then leaves it as it is. A plain `as-is`,
+        or a submission that declined identification, writes nothing over
+        it, so an earlier decision on it still reverts it. The
         entry's `revertible` says beforehand whether the caller may.
       tags: [review]
       responses:
@@ -668,7 +700,14 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          $ref: "#/components/responses/Conflict"
+          description: >
+            The revert was refused (code `conflict`): the entry cannot be
+            reverted or reopened (see above), or a decision, new search or
+            other revert of it is still running (`params.reason` `busy`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "503":
           $ref: "#/components/responses/CatalogMaintenance"
 
@@ -910,11 +949,22 @@ components:
             The caller may revert or reopen the entry now
             (`revertReviewEntry`): an `applied`, `auto-applied` or
             `unofficial` entry, or an `as-is` one that filed its tracks
-            under the suggested name, whose decision changed its tracks,
-            and a `skipped` entry, an upload's or acquisition's only
+            under the suggested name, whose decision changed its tracks
+            and left one no later decision wrote as its own, and a
+            `skipped` entry, an upload's or acquisition's only
             while its staged files are still there. Only for a caller the
             revert permits: an administrator, the person who decided the
             entry, or the uploader of an entry nobody decided. False on
+            every other entry.
+        filedName:
+          allOf:
+            - $ref: "#/components/schemas/ReviewName"
+          description: >
+            On an entry whose decision filed its track under the
+            suggested name (`unofficial`, or `as-is` with
+            `useSuggested`), what the track read once filed: the
+            `suggestedName` the entry's detail showed as the decision
+            acted on it. Kept once the entry is reverted. Absent on
             every other entry.
         artUrl:
           type: string
@@ -1012,8 +1062,9 @@ components:
           default: false
           description: >
             The file entered the library as a copy of, or a further
-            part of, an item that already existed; that item's
-            metadata and who may edit it were not touched.
+            part of, an item that already existed, or brought back an
+            item whose file was gone that the decision may not edit;
+            that item's metadata and who may edit it were not touched.
 
     CandidateComponent:
       type: object
@@ -1311,15 +1362,6 @@ components:
                 that item, which no decision edits: it reads as that
                 item does where the caller may see it, else as the
                 file's own tags. Present wherever `suggested` is.
-            filedName:
-              allOf:
-                - $ref: "#/components/schemas/ReviewName"
-              description: >
-                On an entry whose decision filed the track under the
-                suggested name (`unofficial`, or `as-is` with
-                `useSuggested`), what the track read once filed: the
-                `suggestedName` the decision acted on. Kept once the
-                entry is reverted. Absent on every other entry.
       description: One review entry with its full evidence.
 
     ReviewName:
@@ -1417,7 +1459,8 @@ components:
             name is written onto the tracks, in the catalog and the
             files, as the deciding person's own edit, the way a metadata
             edit is: a locked field keeps its value and `warnings` names
-            the file. Only what differs is written: a track's artist
+            the file (an item a file brought back is written over the
+            locks it came back with). Only what differs is written: a track's artist
             stays as it is when it already credits the name's (as its
             whole artist, one of the names it joins with commas, or one
             of its artist credits, compared ignoring case, accents and
@@ -1507,6 +1550,18 @@ components:
         error:
           type: string
           description: Why it did not, when `ok` is false.
+        params:
+          type: object
+          additionalProperties:
+            type: string
+          description: >
+            The detail the single-entry decide's refusal carries under
+            `params`, when `ok` is false and it carries some: `reason`
+            `decided` under `conflict` for an entry already decided, and
+            `busy` for one another decision, new search or revert of it
+            still holds.
+            Values are strings, best-effort, and a client ignores keys it
+            does not know.
         warnings:
           type: array
           default: []

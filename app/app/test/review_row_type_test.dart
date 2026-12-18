@@ -18,26 +18,31 @@ import 'fakes.dart';
 Finder _row(String id) =>
     find.bySemanticsIdentifier(SemanticsIds.reviewRow(id));
 
-/// Every decided status, in a download's row with a picture.
-const _statuses = <(String, String)>[
-  ('applied', 'Aplicada'),
-  ('auto-applied', 'Aplicada automáticamente'),
-  ('as-is', 'Conservada tal cual'),
-  ('unofficial', 'Lanzamiento no oficial'),
-  ('skipped', 'Omitida'),
-  ('discarded', 'Descartada'),
-  ('reverted', 'Revertida'),
+/// Every decided status, in a download's row with a picture, by row: a
+/// Keep as is filed under the suggested name has words of its own.
+const _statuses = <(String, String, String)>[
+  ('applied', 'applied', 'Aplicada'),
+  ('auto-applied', 'auto-applied', 'Aplicada automáticamente'),
+  ('as-is', 'as-is', 'Conservada tal cual'),
+  ('suggested', 'as-is', 'Nombre sugerido'),
+  ('unofficial', 'unofficial', 'Lanzamiento no oficial'),
+  ('skipped', 'skipped', 'Omitida'),
+  ('discarded', 'discarded', 'Descartada'),
+  ('reverted', 'reverted', 'Revertida'),
 ];
 
 ProviderContainer _decided() {
   final repo = FakeRepository()
     ..reviewEntries = [
-      for (final (status, _) in _statuses)
+      for (final (row, status, _) in _statuses)
         testReviewEntry(
-          'rv-$status',
+          'rv-$row',
           kind: 'import',
           origin: 'acquisition',
           status: status,
+          filedName: row == 'suggested'
+              ? const ReviewName(artist: 'Mono Tides', title: 'Long Dive')
+              : null,
           artUrl: '/api/v1/items/al-1/art?v=1',
         ),
     ]
@@ -110,15 +115,15 @@ void main() {
         tester.getSize(_row('rv-applied')).width,
         lessThanOrEqualTo(ReviewSurface.listMin),
       );
-      for (final (status, label) in _statuses) {
-        _expectWhole(tester, 'rv-$status', label);
+      for (final (row, _, label) in _statuses) {
+        _expectWhole(tester, 'rv-$row', label);
       }
 
       // Selecting puts a tick on each row, which takes none of the width.
       await tester.longPress(_row('rv-applied'));
       await tester.pumpAndSettle();
-      for (final (status, label) in _statuses) {
-        _expectWhole(tester, 'rv-$status', label);
+      for (final (row, _, label) in _statuses) {
+        _expectWhole(tester, 'rv-$row', label);
       }
     });
 
@@ -138,8 +143,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      for (final (status, label) in _statuses) {
-        _expectWhole(tester, 'rv-$status', label);
+      for (final (row, _, label) in _statuses) {
+        _expectWhole(tester, 'rv-$row', label);
       }
     });
   });

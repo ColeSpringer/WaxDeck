@@ -145,6 +145,7 @@ type approvalSetup struct {
 	archive   ReleaseCovers // in place of covers, a real archive client
 	providers []enrich.Provider
 	artists   []string // the file's ARTIST, repeated for several; one when nil
+	managed   bool     // the root takes imports
 }
 
 // openApprovalFixture is one scanned track under a server with a youtube
@@ -161,6 +162,7 @@ func openApprovalFixture(t *testing.T, s approvalSetup) approvalFixture {
 			c.ReleaseCovers = s.archive
 		}
 		c.EnrichmentProviders = s.providers
+		c.Roots[0].Managed = s.managed
 		root = c.Roots[0].Path
 		paths, err := fixtures.Generate(root, fixtures.Spec{
 			Name: "approved", Codec: fixtures.CodecFLAC, Duration: 2 * time.Second,
@@ -836,6 +838,66 @@ func TestKeptFrontsOfSettledEntriesAreSwept(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(f.svc.Ingest.reviewCoverDir, id)); err != nil {
 		t.Errorf("an applied entry's kept front was swept: %v", err)
+	}
+}
+
+// An approval keeps the front it replaced for its revert. Once the item
+// is deleted and a later entry takes it back, through a copy of the file
+// carrying the recording id the approval gave it, that revert no longer
+// reaches the item, so the front it kept goes: the later approval's own
+// kept front stays.
+func TestATakenBackItemDropsTheFrontAnEarlierApprovalKept(t *testing.T) {
+	t.Parallel()
+	f := openApprovalFixture(t, approvalSetup{
+		origin: model.SourceYouTube, picture: thumbnailPNG(t, 200), managed: true,
+		covers: &fakeReleaseCovers{front: map[string][]byte{approvedRelease: thumbnailPNG(t, 30), priorRelease: thumbnailPNG(t, 90)}},
+	})
+	older, _ := f.approve(t)
+	kept := f.svc.Ingest.keptCoverPath(older, f.it.PID)
+	if _, err := os.Stat(kept); err != nil {
+		t.Fatalf("the approval kept no front: %v", err)
+	}
+	it, err := f.svc.lib.Get(f.ctx, f.it.PID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(string(it.Path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := filepath.Join(t.TempDir(), "approved.flac")
+	if err := os.WriteFile(again, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Tools.DeleteItems(f.ctx, f.uc, []string{itemAPIPID(it)}, "trash", false); err != nil {
+		t.Fatal(err)
+	}
+
+	entry, _ := downloadedEntry(t, f.ctx, f.svc, f.uc, newReviewID(), map[string]string{again: "https://www.youtube.test/watch?v=abc123"})
+	cand := approvedCandidate()
+	cand.MBID = priorRelease
+	changeEntry(t, f.ctx, f.svc, entry.ID, func(_ *wdb.ReviewEntry, p *reviewPayload) {
+		p.Candidates = []reviewCandidateDoc{cand}
+	})
+	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, entry.ID, "approve", priorRelease, "", false); err != nil {
+		t.Fatalf("approving the file sent again: %v", err)
+	}
+	row, err := f.svc.db.ReviewEntryByID(f.ctx, entry.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload reviewPayload
+	if err := json.Unmarshal([]byte(row.Payload), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if tr := payload.Tracks; len(tr) != 1 || tr[0].PID != string(f.it.PID) || tr[0].Joined {
+		t.Fatalf("the file sent again landed as %+v, want the item it brought back, %s, as the entry's own", tr, f.it.PID)
+	}
+	if _, err := os.Stat(kept); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the earlier approval's kept front outlived the takeback: %v", err)
+	}
+	if _, err := os.Stat(f.svc.Ingest.keptCoverPath(entry.ID, f.it.PID)); err != nil {
+		t.Errorf("the later approval's own kept front: %v, want it kept", err)
 	}
 }
 

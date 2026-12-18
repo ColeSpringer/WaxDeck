@@ -57,19 +57,22 @@ int reviewPercent(double percent) {
   return math.min(99, (percent + 1e-9).floor());
 }
 
-/// An entry's lifecycle state, worded; open the same way. Every server
-/// outcome is here, not only the ones this client can ask for.
-String reviewStatusLabel(AppLocalizations l10n, String status) =>
-    switch (status) {
+/// [entry]'s lifecycle state, worded; open the same way. Every server
+/// outcome is here, not only the ones this client can ask for. A Keep as
+/// is that filed the tracks under the suggested name says so: its status
+/// alone reads as the tags kept unchanged.
+String reviewStatusLabel(AppLocalizations l10n, ReviewEntry entry) =>
+    switch (entry.status) {
       'pending' => l10n.reviewStatusPending,
       'applied' => l10n.reviewStatusApplied,
       'auto-applied' => l10n.reviewStatusAutoApplied,
+      'as-is' when entry.filedName != null => l10n.reviewStatusSuggested,
       'as-is' => l10n.reviewStatusAsIs,
       'unofficial' => l10n.reviewStatusUnofficial,
       'skipped' => l10n.reviewStatusSkipped,
       'discarded' => l10n.reviewStatusDiscarded,
       'reverted' => l10n.reviewStatusReverted,
-      _ => status,
+      final status => status,
     };
 
 class ReviewFilterController extends Notifier<ReviewFilter> {

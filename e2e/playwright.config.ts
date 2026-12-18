@@ -27,6 +27,10 @@ const bash = (() => {
 // never hold there.
 const wizardBaseURL = 'http://localhost:4430';
 
+// The server with matching on, for the review journeys that need
+// candidates: the main stack identifies nothing.
+const matchingBaseURL = 'http://localhost:4432';
+
 // E2E_RETRIES=0 is the flake-hunting runs' setting; CI keeps one retry.
 // Validated as an integer because Playwright reads '' and NaN as "no
 // retries", which would silently disarm CI's retry.
@@ -156,6 +160,7 @@ export default defineConfig({
         /a11y-audit\.spec\.ts/,
         /feishin\.spec\.ts/,
         /identity-dex\.spec\.ts/,
+        /review-matching\.spec\.ts/,
       ],
       dependencies: ['setup'],
       ...motion('reduce'),
@@ -169,6 +174,14 @@ export default defineConfig({
             testMatch: /admin-wizard\.spec\.ts/,
             metadata: { motion: 'reduce' as const },
             use: { ...motion('reduce').use, baseURL: wizardBaseURL },
+          },
+          // Its own server too, with no setup to wait for: the fixtures
+          // open its bootstrap door on first use, as on a fresh stack.
+          {
+            name: 'matching',
+            testMatch: /review-matching\.spec\.ts/,
+            metadata: { motion: 'reduce' as const },
+            use: { ...motion('reduce').use, baseURL: matchingBaseURL },
           },
         ]),
     // Catalog mutators, which per-test accounts cannot divide. Uploads
@@ -336,6 +349,18 @@ export default defineConfig({
             url: `${wizardBaseURL}/api/v1/health`,
             reuseExistingServer: false,
             timeout: 120_000,
+          },
+          // The matching server and its stub. Never reused either: its
+          // spec counts the archive's requests, which a leftover stub has
+          // been counting since some earlier run. Dropped for the dex run
+          // for the wizard's reason. Stopped with SIGTERM, which the script
+          // traps to take the stub down with the server.
+          {
+            command: `"${bash}" run-matching-stack.sh`,
+            url: `${matchingBaseURL}/api/v1/health`,
+            reuseExistingServer: false,
+            timeout: 120_000,
+            gracefulShutdown: { signal: 'SIGTERM' as const, timeout: 10_000 },
           },
         ]),
   ],

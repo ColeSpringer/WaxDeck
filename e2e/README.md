@@ -233,6 +233,16 @@ administrator whose server has no libraries - can never hold on the
 main stack, whose fixture root is configured at boot. External runs
 skip the wizard project, since one URL names one server.
 
+A third, `run-matching-stack.sh` (port 4432, no sidecar), backs the
+`matching` project alone, for the review journeys that need candidates:
+the main stack runs with matching off, so no entry there ever has one.
+Its own `sourceserv` on 4433 is the acquisition source, MusicBrainz and
+the Cover Art Archive at once, answering a fixed table of releases
+(`fixtures/cmd/sourceserv/matching.go`); the archive counts every request
+it is sent, which `tests/support/matching-stub.ts` reads. Like the
+wizard's, it is built fresh every run and never reused, so the counts
+start at zero, and external runs skip it.
+
 Specs run against the full Chromium in its new headless mode
 (`channel: 'chromium'`), not the `chrome-headless-shell` Playwright
 reaches for by default. The web build is wasm, and skwasm rasterizes in a

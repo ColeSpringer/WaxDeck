@@ -110,7 +110,7 @@ const reviewDetailCandidates = <ReviewCandidate>[
 ];
 
 /// A fake server holding [detail] as its one entry, listed with the
-/// detail's status, origin and whether it can be reverted.
+/// detail's status, origin, filed name and whether it can be reverted.
 FakeRepository reviewRepoWith(ReviewEntryDetail detail) {
   final repo = FakeRepository();
   repo.reviewEntries = [
@@ -119,6 +119,7 @@ FakeRepository reviewRepoWith(ReviewEntryDetail detail) {
       status: detail.status,
       origin: detail.origin,
       revertible: detail.revertible,
+      filedName: detail.filedName,
     ),
   ];
   repo.reviewEntryDetails[detail.id] = detail;

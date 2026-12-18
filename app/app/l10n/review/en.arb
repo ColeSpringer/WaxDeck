@@ -543,7 +543,7 @@
   },
   "reviewOriginAcquisition": "Acquired",
   "@reviewOriginAcquisition": {
-    "description": "Badge on a queue row: this entry came in through a download the server ran."
+    "description": "Where an entry came from: a download the server ran. A queue row's badge, and under the entry's title, where \"by\" and the account's name may follow."
   },
   "reviewOriginRematch": "Rematch",
   "@reviewOriginRematch": {
@@ -698,6 +698,10 @@
   "reviewStatusSkipped": "Skipped",
   "@reviewStatusSkipped": {
     "description": "Review lifecycle state: dismissed without a decision."
+  },
+  "reviewStatusSuggested": "Suggested name",
+  "@reviewStatusSuggested": {
+    "description": "Review lifecycle state: kept as is, with the tracks filed under the artist and title the entry suggested."
   },
   "reviewStatusUnofficial": "Unofficial release",
   "@reviewStatusUnofficial": {

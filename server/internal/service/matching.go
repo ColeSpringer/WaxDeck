@@ -78,11 +78,15 @@ const (
 // copy was moved), and a discard must count it as landed. Joined records
 // that it landed on an item the import did not create, which no decision
 // on this entry edits; Held that its audio was already where it would
-// have gone, so nothing of it entered.
+// have gone, so nothing of it entered. Revived records that it brought
+// back an item whose file was gone: joined, one the decision may not
+// edit, else the entry's own again, which the decision writes over the
+// locks it returned with.
 type reviewTrackDoc struct {
 	PID         string            `json:"pid,omitempty"`
 	Imported    bool              `json:"imported,omitempty"`
 	Joined      bool              `json:"joined,omitempty"`
+	Revived     bool              `json:"revived,omitempty"`
 	Held        bool              `json:"held,omitempty"`
 	Path        string            `json:"path"`
 	Title       string            `json:"title"`
@@ -250,17 +254,18 @@ func (p reviewPayload) waitDigest() string {
 }
 
 // reviewSnapshot preserves pre-decision values for revert: per catalog
-// item, the scalar fields the decision overwrote, the custom tags it set
-// or cleared, the artists it credited where the artist field would not
-// give them back, where its recording id came from, the front it replaced,
-// and the release ids it recorded, as they were. Credited is, per item
-// whose artist the decision writes, the artist entities it credited
-// before and the MusicBrainz id each held then. It is recorded on the
-// entry ahead of the writes, while the entry is still pending, and
-// Applying is then what the decision writes over each field, so a retry
-// knows which before-values still stand.
+// item, the scalar fields the decision overwrote and which of them were
+// locked, the custom tags it set or cleared, the artists it credited
+// where the artist field would not give them back, where its recording
+// id came from, the front it replaced, and the release ids it recorded,
+// as they were. Credited is, per item whose artist the decision writes,
+// the artist entities it credited before and the MusicBrainz id each
+// held then. It is recorded on the entry ahead of the writes, while the
+// entry is still pending, and Applying is then what the decision writes
+// over each field, so a retry knows which before-values still stand.
 type reviewSnapshot struct {
 	Items      map[string]map[string]string       `json:"items"`
+	Locked     map[string][]string                `json:"locked,omitempty"`
 	Tags       map[string]map[string]reviewTagDoc `json:"tags,omitempty"`
 	Artists    map[string]reviewArtistsDoc        `json:"artists,omitempty"`
 	Credited   map[string]map[string]string       `json:"credited,omitempty"`
@@ -268,6 +273,10 @@ type reviewSnapshot struct {
 	Covers     map[string]reviewCoverDoc          `json:"covers,omitempty"`
 	Entities   []reviewEntityDoc                  `json:"entities,omitempty"`
 	Applying   map[string]map[string]string       `json:"applying,omitempty"`
+	// lockedBefore is, per item, the fields locked as the decision began,
+	// read ahead of its writes (noteLocks), which record keeps with the
+	// values it records.
+	lockedBefore map[string]map[string]bool
 }
 
 // reviewTagDoc is one custom tag of an item as it stood before a decision
@@ -311,6 +320,35 @@ func (s reviewSnapshot) restorable() bool {
 func snapshotRestorable(raw string) bool {
 	var s reviewSnapshot
 	return raw != "" && json.Unmarshal([]byte(raw), &s) == nil && s.restorable()
+}
+
+// names reports whether the snapshot records a write over an item.
+func (s reviewSnapshot) names(pid string) bool {
+	_, field := s.Items[pid]
+	_, tag := s.Tags[pid]
+	_, artists := s.Artists[pid]
+	return field || tag || artists
+}
+
+// letGo forgets an item a later entry took back, which is that entry's
+// alone: a revert no longer touches it. It reports whether the snapshot
+// held anything of the item.
+func (s *reviewSnapshot) letGo(pid string) bool {
+	named := false
+	for _, held := range []bool{
+		forget(s.Items, pid), forget(s.Locked, pid), forget(s.Tags, pid), forget(s.Artists, pid),
+		forget(s.Credited, pid), forget(s.Recordings, pid), forget(s.Covers, pid), forget(s.Applying, pid),
+	} {
+		named = named || held
+	}
+	return named
+}
+
+// forget deletes key from m, reporting whether m held it.
+func forget[V any](m map[string]V, key string) bool {
+	_, held := m[key]
+	delete(m, key)
+	return held
 }
 
 // recordTag notes that a decision leaves an item's custom tag key holding
@@ -473,13 +511,17 @@ func (l *Ingest) tagState(ctx context.Context, pid model.PID, key string) (revie
 }
 
 // record notes that an apply writes value over an item's field: its
-// before-value is kept unless an earlier attempt's already is.
+// before-value, and its lock, are kept unless an earlier attempt's
+// already are.
 func (s *reviewSnapshot) record(pid, field, before, value string) {
 	if s.Items[pid] == nil {
 		s.Items[pid] = map[string]string{}
 	}
 	if _, held := s.Items[pid][field]; !held {
 		s.Items[pid][field] = before
+		if s.lockedBefore[pid][field] {
+			s.lock(pid, field)
+		}
 	}
 	if s.Applying == nil {
 		s.Applying = map[string]map[string]string{}
@@ -488,6 +530,37 @@ func (s *reviewSnapshot) record(pid, field, before, value string) {
 		s.Applying[pid] = map[string]string{}
 	}
 	s.Applying[pid][field] = storedFieldValue(field, value)
+}
+
+// lock notes that an item's field was locked before the decision.
+func (s *reviewSnapshot) lock(pid, field string) {
+	if s.Locked == nil {
+		s.Locked = map[string][]string{}
+	}
+	if !slices.Contains(s.Locked[pid], field) {
+		s.Locked[pid] = append(s.Locked[pid], field)
+	}
+}
+
+// noteLocks reads which of an item's fields are locked before a decision
+// writes any of them, for record to keep with their values, so a revert
+// puts back the locks an item had, as one a file brought back returns
+// with them. An unreadable item notes none.
+func (l *Ingest) noteLocks(ctx context.Context, s *reviewSnapshot, pid model.PID) {
+	prov, err := l.lib.Provenance(ctx, pid)
+	if err != nil {
+		return
+	}
+	locked := map[string]bool{}
+	for _, p := range prov {
+		if p.Locked {
+			locked[p.Field] = true
+		}
+	}
+	if s.lockedBefore == nil {
+		s.lockedBefore = map[string]map[string]bool{}
+	}
+	s.lockedBefore[string(pid)] = locked
 }
 
 // storedFieldValue is value as the catalog stores an edit of field and
@@ -544,6 +617,9 @@ func (l *Ingest) retrySnapshot(ctx context.Context, entry *wdb.ReviewEntry) revi
 				continue
 			}
 			snap.record(pid, f, before, wrote)
+			if slices.Contains(was.Locked[pid], f) {
+				snap.lock(pid, f)
+			}
 			if a, ok := was.Recordings[pid]; ok && f == recordingIDField {
 				if snap.Recordings == nil {
 					snap.Recordings = map[string]reviewAttribution{}
@@ -1154,20 +1230,24 @@ func (l *Ingest) reviewReadyBody(ctx context.Context, entry *wdb.ReviewEntry) st
 }
 
 // notifyImported announces files that reached the library with no
-// decision asked for, saying so of those that joined items the library
-// already had, and of those it already held where they would go, which
-// added nothing.
+// decision asked for: added with the tags they arrived with where they
+// made new items, and saying so of those that joined items the library
+// already had, of those it already held where they would go, which
+// added nothing, and of those that brought back deleted items, joined or
+// taken back, which the import writes nothing to.
 func (l *Ingest) notifyImported(ctx context.Context, entry *wdb.ReviewEntry) {
 	recipients := l.reviewRecipients(ctx, entry.UploadedBy)
 	what := entryWhat(entry.Artist, entry.Title, entry.TrackCount)
 	body := what + " was added to the library with the tags it arrived with."
 	var payload reviewPayload
 	if json.Unmarshal([]byte(entry.Payload), &payload) == nil {
-		held, joined := 0, 0
+		held, joined, revived := 0, 0, 0
 		for _, doc := range payload.Tracks {
 			switch {
 			case doc.Held:
 				held++
+			case doc.Revived:
+				revived++
 			case doc.Joined:
 				joined++
 			}
@@ -1177,9 +1257,23 @@ func (l *Ingest) notifyImported(ctx context.Context, entry *wdb.ReviewEntry) {
 			body = what + " was already in the library, so nothing was added."
 		case joined > 0 && joined == n:
 			body = what + " was already in the library and was added to what it holds, which keeps its details."
+		case revived == 1 && n == 1:
+			body = what + " brought back an item whose file was gone, which keeps its details."
+		case revived > 1 && revived == n:
+			body = what + " brought back items whose files were gone, which keep their details."
 		default:
+			if n > 0 && held+joined+revived == n {
+				// None of its files made a new item.
+				body = what + " added no new item to the library."
+			}
 			body += filesAlready(joined, " and was added to what it holds", " and were added to what it holds")
 			body += filesAlready(held, ", so nothing was added for it", ", so nothing was added for them")
+			switch {
+			case revived == 1:
+				body += " One of its files brought back an item whose file was gone, which keeps its details."
+			case revived > 1:
+				body += fmt.Sprintf(" %d of its files brought back items whose files were gone, which keep their details.", revived)
+			}
 		}
 	}
 	l.Integrations.EmitNotificationFor(ctx, "import-completed", "Import finished", body, entry.ID, recipients,
@@ -2143,7 +2237,12 @@ func (l *Ingest) applyEntry(ctx context.Context, entry *wdb.ReviewEntry, payload
 		if doc.heldBefore() {
 			// Its item was the library's before this entry: the match
 			// is for what the entry brings in.
-			warnings = append(warnings, filepath.Base(doc.Path)+": already in the library; its metadata was left alone")
+			// One it brought back says so once, as the import did.
+			if !doc.Revived {
+				warnings = append(warnings, filepath.Base(doc.Path)+": already in the library; its metadata was left alone")
+			} else if w := revivedWords(filepath.Base(doc.Path)); !slices.Contains(warnings, w) {
+				warnings = append(warnings, w)
+			}
 			continue
 		}
 		if doc.PID == "" {
@@ -2212,6 +2311,7 @@ func (l *Ingest) applyEntry(ctx context.Context, entry *wdb.ReviewEntry, payload
 	// would otherwise refuse to change.
 	for _, pid := range order {
 		it, edits := before[pid], editByPID[pid]
+		l.noteLocks(ctx, &snapshot, pid)
 		// The fields the apply may change, as they were: the item's own
 		// recording id included.
 		was := applyFields(it)
@@ -2312,6 +2412,9 @@ func (l *Ingest) applyEntry(ctx context.Context, entry *wdb.ReviewEntry, payload
 		if err := l.recordApplying(ctx, entry, snapshot); err != nil {
 			return stop(&Error{Kind: KindInternal, Err: err})
 		}
+		// Recorded, an item it took back is this decision's to write and
+		// to revert, a stop after this included.
+		l.releaseTakenBack(context.WithoutCancel(ctx), entry.ID, takenBack(payload, snapshot))
 		res, err := edit(ctx, batch, opts)
 		if err != nil && (res == nil || len(res.Edited) == 0) {
 			return stop(classify(err))
@@ -2511,10 +2614,10 @@ func (l *Ingest) undoFailedApply(ctx context.Context, entry *wdb.ReviewEntry) er
 }
 
 // restoreSnapshot puts back what a decision replaced, as its snapshot
-// recorded it, and unlocks the fields the decision locked, then the
-// custom tags it set, and the release ids and fronts an approval
-// replaced. The ids of the artists it is about to leave crediting
-// nothing come off first.
+// recorded it, and unlocks the fields the decision locked, those locked
+// before it locked again, then the custom tags it set, and the release
+// ids and fronts an approval replaced. The ids of the artists it is
+// about to leave crediting nothing come off first.
 func (l *Ingest) restoreSnapshot(ctx context.Context, entryID string, snap reviewSnapshot) error {
 	pids := make([]model.PID, 0, len(snap.Items))
 	add := func(pid string) {
@@ -2617,8 +2720,14 @@ func (l *Ingest) restoreSnapshot(ctx context.Context, entryID string, snap revie
 		if kept[pid] {
 			names = slices.DeleteFunc(names, func(n string) bool { return n == recordingIDField })
 		}
+		// A field locked before the decision is locked again, as it was.
+		relock := slices.DeleteFunc(slices.Clone(names), func(n string) bool { return !slices.Contains(snap.Locked[pid], n) })
+		names = slices.DeleteFunc(names, func(n string) bool { return slices.Contains(relock, n) })
 		if err := l.lib.Unlock(ctx, model.PID(pid), names...); err != nil {
 			l.log.Warn("unlocking reverted fields", "item", pid, "err", err)
+		}
+		if err := l.lib.Lock(ctx, model.PID(pid), relock...); err != nil {
+			l.log.Warn("locking reverted fields again", "item", pid, "err", err)
 		}
 	}
 	// The artists an item credited go back as that list where it does not

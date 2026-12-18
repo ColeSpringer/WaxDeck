@@ -314,6 +314,47 @@ func TestAnUnofficialDownloadTakesTheSuggestedName(t *testing.T) {
 	}
 }
 
+// A Keep as is that filed the download under its suggested name says so
+// on its list row and in the decide answer, so the decided list can word
+// it, and a plain Keep as is does not.
+func TestAListRowNamesWhatAsIsFiled(t *testing.T) {
+	t.Parallel()
+	const (
+		named = "https://tube.example/watch?v=named"
+		plain = "https://tube.example/watch?v=plain"
+	)
+	src := &fakeAcquireSource{files: map[string]string{}}
+	topic := func(title string) map[string]string {
+		return map[string]string{"TITLE": title, "ARTIST": "Blue Room Records - Topic"}
+	}
+	cannedFiles(t, src, map[string]map[string]string{
+		named: topic("Nas - How Ya Livin' (Official Video)"),
+		plain: topic("Nas - One Mic (Official Video)"),
+	})
+	h := acquiringHarness(t, src, func(cfg *service.Config) { cfg.MatchSource = &recordingSource{} })
+
+	namedID := acquireOneAs(t, h, h.token, map[string]any{"url": named, "mediaType": "music"})
+	plainID := acquireOneAs(t, h, h.token, map[string]any{"url": plain, "mediaType": "music"})
+	res := decideAs(t, h, h.token, namedID, map[string]any{"action": "as-is", "useSuggested": true})
+	if n := res.Entry.FiledName; n == nil || deref(n.Artist) != "Nas" || deref(n.Title) != "How Ya Livin'" {
+		t.Errorf("decide answer filed name = %+v, want Nas and How Ya Livin'", n)
+	}
+	decideAs(t, h, h.token, plainID, map[string]any{"action": "as-is"})
+
+	page := decodeStatus[ReviewEntryPage](t, reqAs(t, h, "GET", "/api/v1/review/queue?status=decided", h.token, nil), 200, "decided queue")
+	rows := map[string]ReviewEntry{}
+	for _, e := range page.Entries {
+		rows[e.Id] = e
+	}
+	if e, ok := rows[namedID]; !ok || e.Status != "as-is" || e.FiledName == nil ||
+		deref(e.FiledName.Artist) != "Nas" || deref(e.FiledName.Title) != "How Ya Livin'" {
+		t.Errorf("suggested-name row = %+v (listed %v), want as-is filed as Nas and How Ya Livin'", e, ok)
+	}
+	if e, ok := rows[plainID]; !ok || e.Status != "as-is" || e.FiledName != nil {
+		t.Errorf("plain as-is row = %+v (listed %v), want as-is with no filed name", e, ok)
+	}
+}
+
 // The default is a placeholder: a later identification and approval
 // replaces it with the release.
 func TestAReidentifiedSingleTakesTheApprovedAlbum(t *testing.T) {

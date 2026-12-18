@@ -33,17 +33,40 @@ never touched at all.
 
 Confident matches apply themselves and appear in the queue as
 auto-applied, with a revert button. Everything else waits for review,
-where an entry lists its answers as rows: the ranked candidates, each
-with its cover, a match percentage and its edition facts (a release
-MusicBrainz lists as unofficial or promotional says so first) and, on
-the one picked, a per-field breakdown of the score, then the name
-suggested for a download where one is offered, then an unofficial
-release. Picking a row previews it in a side-by-side table of current
-against proposed track metadata. The percentage reflects what the unit asked for: an album
-rip is charged for every release track it is missing, while a single
-file (one acquired video, one uploaded track) is scored on its own
-evidence and the rest of the release is shown as context, not counted
-against it. Decisions:
+where an entry lists its answers as rows: the ranked candidates, then
+the name suggested for a download where one is offered, then an
+unofficial release. A candidate row shows the release's cover, a match
+percentage and its edition facts: a release MusicBrainz lists as
+unofficial or promotional says so first, then come its year, label,
+country, format as MusicBrainz names it ("2xCD"), track count and
+MusicBrainz's own comment, so two editions of one album can be told
+apart. Where fingerprints point at a release group, identification
+reads every edition in it (a hundred to a paced request, up to ten
+requests) so that the right edition can rank among the five candidates
+an entry keeps, and among editions that score alike the one the files
+are already tagged with ranks first and an official release ranks
+ahead of the others. Picking a row previews it in
+a side-by-side table of current against proposed track metadata, the
+values it would change standing out from those it keeps. Under the
+rows, **Search for something else** searches again for a typed artist
+and album, and for a single file a title. A decided entry shows the row
+it was decided with, picked and read-only.
+
+The percentage reflects what the unit asked for: an album rip is
+charged for every release track it is missing, while a single file
+(one acquired video, one uploaded track) is scored on its own evidence
+and the rest of the release is shown as context, not counted against
+it. It rounds down, so only an identical match reads 100%. The
+picked candidate shows what the score is made of as labelled bars
+(Artist, Album, Year, and Track or Tracks by how many files the unit
+holds), and its detail line ends with counts: the release's tracks no
+file matched, where the score counts them ("2 tracks missing"), and
+the files the release has no track for ("1 extra file"). A download's
+upload date only says the recording existed by then: a release dated
+later is charged for the gap, and one dated that year or earlier is
+not compared on year at all, which keeps an original ahead of a later
+reissue without charging it for an upload made years after its
+release. Decisions:
 
 - **Approve** applies the picked row. A candidate, the ranked best
   unless another is picked, is written into the files' tags, and the
@@ -64,13 +87,19 @@ against it. Decisions:
   locked. The release's own front also replaces a provider's cover
   found by name or by release group, a looser match; a cover someone
   set or locked and a file's own art stay. An item left without a
-  better cover is named in the decision's warnings.
+  better cover is named in the decision's warnings. The release's
+  artist ids go onto the artists the tracks credit, as performers and
+  as album artist, wherever such an artist holds no id of its own: an
+  id already there is never replaced. A track marked unofficial loses
+  the mark, unless MusicBrainz lists the approved release as
+  unofficial too.
 - **The suggested name**, a row offered for a single song downloaded
   as music, files the track under the artist and title parsed from its
   source title, field by field replaced by what the reviewer last
-  searched for. Approved, it is written onto the track as the
-  reviewer's own edit, and the row and the table show what the track
-  will read.
+  searched for (typed text not yet searched is no part of it), and its
+  detail line says which of the two it came from. Approved, it is
+  written onto the track as the reviewer's own edit, and the row and
+  the table show what the track will read.
 - **Unofficial release**, the last row, files the tracks with the tags
   they carry plus a locked `RELEASESTATUS` custom tag, written into the
   files too: edits, remixes, mixes and personal recordings that no
@@ -86,18 +115,41 @@ against it. Decisions:
   URL. Where every file is already in the library it reads **Add as
   another copy**.
 - **Skip** sets the entry aside without touching anything. **Reopen**
-  brings it back to pending, an upload's or a download's while its
-  staged files are still there.
+  brings it back to pending with its candidates and search, and an
+  entry skipped while it was being identified is searched again. An
+  upload's or a download's entry reopens while its staged files are
+  still there: once the server reclaims them, or the upload is
+  deleted, the skipped entry reads Discarded.
+- **Discard**, on an upload's or a download's entry, deletes its
+  staged files and closes the entry. Files a decision that stopped
+  partway had already moved into the library stay there, and the
+  discard says how many.
 - **Revert** undoes an approval, or a decision that filed the tracks
   under the suggested name or as an unofficial release: it restores
   what they read before it, in the files as well, the recording id and
-  the release ids included, and unlocks the fields. It puts back the cover the approval
-  replaced, or removes one it added. A reverted download is unmatched
-  again, so one left without an album gets the "<Title> - Single"
-  album. Reverts of entries the matcher applied at its own threshold
+  the release ids included, and the locks the fields had. It puts back the cover the approval
+  replaced, or removes one it added, and takes off an artist id the
+  approval gave wherever no other track credits that artist. A track
+  deleted, then brought back by a later upload or download whose
+  decision wrote it as its own (an approval, the suggested name or the
+  unofficial release), is that decision's alone: Revert on an earlier
+  entry leaves it as it is, and an earlier entry left with nothing else
+  to undo has no Revert. A later Keep as is, or a download that
+  declined identification, leaves the track it brought back as it came
+  back, so the earlier entry still reverts it. A plain
+  **Keep as is** has no Revert: the "<Title> - Single" album it gives a
+  download stays until a match or an edit replaces it. A reverted
+  download is unmatched again, so one left without an album gets the
+  "<Title> - Single" album. Reverts of entries the matcher applied at its own threshold
   feed the calibration statistic the queue shows, so trust in
   auto-apply is measured, not asserted; an accept-the-best-match
   apply, which also reads auto-applied, does not count.
+
+Revert and Reopen are an administrator's, and an uploader's on their
+own entry where they made the decision themselves or it applied
+itself. The confirmation of a decision offers **Undo** wherever the
+decided entry can be reverted or reopened: a decided entry leaves the
+list and the screen at once, so that is where it is taken back.
 
 An uploaded or downloaded entry whose files are not yet in the library
 says what it imports as, Music or Audiobook, and the reviewer can switch
@@ -116,6 +168,76 @@ sync lists as owed, while the unit's other files are written; a unit
 with no file that may be written changes only the catalog. A file that
 cannot be written leaves the decision standing and is named in its
 warnings.
+
+The suggested-name and unofficial rows show the picture the entry's own
+files carry, which is what the tracks show once filed that way, and so
+does the entry's row in the queue. While the files are staged it is
+read once, when the entry opens, from the first file of the unit that
+embeds one, and kept as a small rendition until the files land. After
+that it is the first filed track's cover, where that is the track's
+own, its album's or its release group's (an artist's photo or a genre's
+picture is not the unit's). No outside service is asked for it. A unit
+with no picture shows a glyph, and so does a candidate whose cover has
+not arrived.
+
+Candidate covers come from the Cover Art Archive, fetched by the server
+in the background while matching is on, so that they are there when
+someone opens the entry. One worker asks for one cover at a time,
+through the same client radio artwork and approvals use, at its pace
+of one request every 1.1 seconds: first the entries people have just
+opened, then those an identification just named, then every other
+pending entry, newest first. For each candidate it asks for
+the release's front, and for the release group's where the release has
+none. The release data identification already read says whether the
+archive holds a front for the release, so a release without one costs
+no request and goes straight to its group. Each cover is fetched once
+per release and kept, as fetched beside a small rendition for the rows,
+in the data directory's `candidate-covers` folder, where every entry
+and every search naming the release finds it again, across restarts. A
+release the archive has no front for is remembered as well, and asked
+about again only when an identification names it a day or more later.
+The folder holds at most 128 MiB of covers, about 2,000: at that cap
+the worker stops fetching in the background, rather than evict a cover
+a pending entry shows, until covers no pending entry names any more
+have aged out, while an entry a person opens is still fetched,
+displacing the covers named least recently. A cover no pending entry
+has named for a day is dropped, so a Reopen or a search again within
+the day costs no request. When the
+archive answers anything but a cover or a plain miss (a server error, a
+throttle, an error page, no answer at all) the whole worker pauses, for
+a minute and then twice as long after each failure in a row, up to 30
+minutes, and a cover that has failed three times is passed over until
+an identification names it again. Once every cover an entry's
+candidates name is stored, known to be missing or passed over, the
+server tells the entry's readers, and an open entry reads itself again
+and shows them, keeping the row picked. An approval takes the release's
+cover from that folder where the worker has fetched it, which asks the
+archive nothing, and otherwise asks ahead of the worker's next request,
+so a large import's background fetching does not hold an approval up.
+
+The queue works from the keyboard, though never while a text field has
+focus. `j` and `k`, or the arrow keys, move down and up the list, and
+with an entry open beside it they open the next or previous entry in
+its place, so the keys always act on the entry on screen. `a` approves,
+`s` skips and `u` files as an unofficial release. On the open entry
+each is the button it stands for, `a` applying the picked row and doing
+nothing while Approve is unavailable. On a row of the list `a` approves
+the ranked best, and answers in words instead where the entry is still
+being identified, is an audiobook or has no candidate. A row with
+possible duplicates opens instead of taking `a` or `u`, so the decision
+is made where they show. `1` to `9` pick a row of the open entry, `e`
+opens the row under the cursor, `x` checks it for a bulk decision,
+Ctrl+A or Cmd+A checks every loaded row while selecting, and Escape
+leaves select mode or closes the open entry. An entry on a page of its
+own takes `a`, `s`, `u` and `1` to `9` the same way. Checked entries take
+**Approve**, **Keep as is** or **Skip** together, a bulk approve taking
+each entry's ranked best. What a bulk decision cannot settle is left
+for its own screen and counted by reason: an entry switched to another
+medium than its own, and for an approve an audiobook, an entry with
+possible duplicates, one still being identified and one with no
+candidate. Entries whose decision failed stay checked. The sidebar's
+review row counts the entries waiting for the account, up to "99+",
+and shows nothing when none is.
 
 Per-library matching modes: `auto` (the default), `review` (nothing
 applies itself), and `off` for libraries the engine must never touch.
@@ -196,7 +318,15 @@ blocking it, and name the item only to someone who can see it. Importing
 a file whose audio the library holds adds it to that item as another
 copy: it changes nothing about the item and gives the uploader no right
 to edit it, and the same goes for a further part of a book the library
-already has. A unit that duplicates something waits for a decision
+already has. Uploading or downloading again the audio of an item
+deleted since can bring that item back, with its plays and stars. A
+decision by an administrator, or by the uploader whose upload first
+brought it in (an automatic one is the uploader's), takes it as the
+entry's own: an approval, the suggested name and the unofficial
+release write it as they would a new item, over the locks it came back
+with, while Keep as is, and a submission that declines identification,
+leave it as it came back, an earlier decision on it still revertible.
+Anyone else's decision leaves it as it was. A unit that duplicates something waits for a decision
 even where matching applies on its own. A submission that declines
 identification is imported as it arrived (once another catalog job
 holding the library ends, a restart in between included), unless it
@@ -369,7 +499,12 @@ from its title and takes its artists, album and release date from an
 auto-generated Art Track description; the "Artist - Title" a video
 title may spell is only offered in review, never written unasked. The
 files then stage exactly like uploads and flow through the same
-identify and review pipeline, grouped into album units.
+identify and review pipeline, grouped into album units. A playlist or
+channel reaches the queue as it downloads rather than at its end: a
+track that names no album opens its entry as soon as it is staged, the
+tracks naming one album open theirs together once an item that does
+not name that album (another album, or none) is staged, or the
+download ends, and an audiobook's parts wait for the download to end.
 
 This is where the honest-metadata story matters most: an album's
 playlist with clean titles will often match its release and arrive
@@ -382,9 +517,12 @@ land, as a metadata edit would (the suggestion drops upload and
 remaster notes but keeps what marks another cut, so a clean edit or a
 live take is not filed as the plain song, and an artist the track
 already credits, alone or beside others, stays as it is), and so does
-an unofficial release of a download that offers one. The person who
-acquired the content keeps item-scoped editing rights over it
-afterward, so hand-naming a remix does not require an administrator. A downloaded
+an unofficial release of a download that offers one. Approved to a
+release instead, a download's artist takes the release's MusicBrainz
+id where it holds none and its name matches the release's credit. The
+person who acquired the content keeps item-scoped editing rights over
+it afterward, so hand-naming a remix does not require an
+administrator. A downloaded
 track still without an album once it is kept, or once its
 identification was declined, is given the album "<Title> - Single" by
 its artist: a placeholder the matcher ignores, which any later match,
@@ -1069,8 +1207,10 @@ field locked or filled since the preview is skipped, never
 overwritten. The catalog's key-free built-ins cannot be previewed -
 their fetch and write are one engine pass - so they run fill-when-empty
 when the apply lands, and the sheet says so; an empty preview offers the
-fetch for exactly that reason. The fetch keeps the source order: a want
-that a switched-on built-in ranks ahead of this server's providers for
-is left to that pass, which asks the built-in first and the rest after
-it. The bodyless `enrichItem` stays as the blind
-one-shot for older clients.
+fetch for exactly that reason. An item marked unofficial is left out of
+that pass, and the fetch's answer says so: the pass matches by name,
+and would give an edit the official release's cover. The fetch keeps
+the source order: a want that a switched-on built-in ranks ahead of
+this server's providers for is left to that pass, which asks the
+built-in first and the rest after it. The bodyless `enrichItem` stays
+as the blind one-shot for older clients.
