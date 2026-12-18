@@ -184,12 +184,15 @@ plus two cursorless topics:
 - `user` (`serverSeq`): the calling user's own WaxDeck-side state (playback
   state, preferences, podcast subscriptions and their settings, per-book
   playback settings), from the `event_log` table. Curation surfaces ride
-  this stream as marker kinds (`review`, `upload`, `task`,
-  `task-progress`, `job`) carrying only the pid to refetch by: the review
-  queue, upload sessions, tool tasks and catalog jobs are live reads, not
-  mirrored state, so the markers hydrate nothing. Review markers fan out
-  to every administrator plus the entry's uploader; upload markers go to
-  their owner alone; task markers go to their owner and the
+  this stream as marker kinds (`review`, `review-covers`, `upload`,
+  `task`, `task-progress`, `job`) carrying only the pid to refetch by: the
+  review queue, upload sessions, tool tasks and catalog jobs are live
+  reads, not mirrored state, so the markers hydrate nothing. Review
+  markers fan out to every administrator plus the entry's uploader,
+  `review-covers` among them, which the server sends once it has settled
+  the candidates' covers of the entry (each fetched, known to have none,
+  or given up on) so a client refetches that entry alone; upload markers
+  go to their owner alone; task markers go to their owner and the
   administrators when a task is queued, starts or ends, and
   `task-progress` markers to the same accounts as its progress moves,
   which is not news; job markers go to the administrators once when a job

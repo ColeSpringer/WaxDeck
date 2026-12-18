@@ -122,6 +122,36 @@ var ErrNoCover = errors.New("providers: no front cover for this release")
 // that as ErrNoCover files a release that has a cover as bare.
 var errNotAnImage = errors.New("providers: the archive answered with something that is not an image")
 
+type urgentKey struct{}
+
+type fetchCheckKey struct{}
+
+// WithUrgency marks ctx urgent for the Cover Art Archive client. A
+// FrontCover or GroupFrontCover made under it takes the next free slot on
+// the archive's host, ahead of any waiter that is not urgent, so a fetch a
+// person is waiting on does not queue behind background ones. It changes
+// only the order of waiting, never the archive's pace. Other clients
+// ignore it.
+func WithUrgency(ctx context.Context) context.Context {
+	return context.WithValue(ctx, urgentKey{}, true)
+}
+
+func isUrgent(ctx context.Context) bool {
+	urgent, _ := ctx.Value(urgentKey{}).(bool)
+	return urgent
+}
+
+// WithFetchCheck attaches check to ctx for the Cover Art Archive client.
+// FrontCover and GroupFrontCover run it after their pacing wait and before
+// the request: a non-nil error from it is returned as is and no request is
+// made (the slot waited for is spent). It lets a caller that waited ask
+// again whether the fetch is still wanted, since another caller may have
+// fetched the same cover meanwhile. A fetch answered from the miss memory
+// neither waits nor runs it.
+func WithFetchCheck(ctx context.Context, check func(context.Context) error) context.Context {
+	return context.WithValue(ctx, fetchCheckKey{}, check)
+}
+
 // FrontCoverURL is the address FrontCover fetches a release's front
 // cover from. Exposed so a caller that reports where a picture came
 // from names the same URL the fetch used, rather than rebuilding it.
@@ -177,8 +207,13 @@ func (c *CoverArt) fetchFront(ctx context.Context, key, raw string) ([]byte, str
 	if err != nil {
 		return nil, "", err
 	}
-	if err := c.core.pace(ctx, u.Host); err != nil {
+	if err := c.core.paceFor(ctx, u.Host, isUrgent(ctx)); err != nil {
 		return nil, "", err
+	}
+	if check, _ := ctx.Value(fetchCheckKey{}).(func(context.Context) error); check != nil {
+		if err := check(ctx); err != nil {
+			return nil, "", err
+		}
 	}
 	// After the pacer, so queueing is not charged as request time. One
 	// unresponsive release must not spend the whole walk's budget.
@@ -201,6 +236,8 @@ func (c *CoverArt) fetchFront(ctx context.Context, key, raw string) ([]byte, str
 		// the archive's afternoon, so the only one remembered.
 		c.rememberBare(key)
 		return nil, "", ErrNoCover
+	case http.StatusTooManyRequests, http.StatusServiceUnavailable:
+		return nil, "", fmt.Errorf("providers: cover art archive: status %d: %w", resp.StatusCode, ErrThrottled)
 	default:
 		return nil, "", fmt.Errorf("providers: cover art archive: status %d", resp.StatusCode)
 	}
@@ -364,6 +401,11 @@ func (r RecordingCover) FrontCover(ctx context.Context, artist, title string) (T
 			}, nil
 		case errors.Is(err, ErrNoCover):
 			continue
+		case errors.Is(err, ErrThrottled):
+			// A throttle is the archive refusing every release, not this
+			// one, so asking the next would only add another refused
+			// request. It ends the walk.
+			return TitleCoverResult{}, errors.Join(reachErr, err)
 		default:
 			// Held rather than returned: a release the archive could not
 			// be asked about says nothing about the next one, and the

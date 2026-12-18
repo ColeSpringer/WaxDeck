@@ -11218,6 +11218,261 @@ paths:
         "503":
           $ref: "#/components/responses/CatalogMaintenance"
 
+  /review/queue/{entryId}/art:
+    parameters:
+      - $ref: "#/components/parameters/ReviewEntryId"
+    get:
+      operationId: getReviewEntryArt
+      summary: Get a review entry's picture
+      description: >
+        The picture the entry's staged files carry, as the small
+        rendition the server stored when the entry opened, or for an
+        upload batch's entry just after: answering opens no staged
+        file, so a page of the queue costs one stored picture per row.
+        The entry's `artUrl` names this endpoint while its files are
+        staged. An entry whose files are in the library names the cover
+        its first file's item shows (`getItemArt`) instead.
+        Readable by whoever may read the entry, as `getReviewEntry` is:
+        administrators, and the caller whose upload, acquisition or
+        rematch produced it.
+
+
+        A response whose `v` names the version of the picture it serves
+        is immutable and cacheable for a year. Any other is `no-cache`
+        and revalidates through its `ETag`. The bytes depend on who
+        asks, so the directive is `private` and the response varies by
+        the credential presented, as item artwork does.
+      tags: [review]
+      parameters:
+        - name: size
+          in: query
+          description: >
+            Accepted, so the sized request a client builds for covers
+            reaches this endpoint unchanged, and answered with the one
+            small rendition the server keeps, whatever size it names.
+            The rendition is never larger than the picture it was made
+            from.
+          schema:
+            type: integer
+            minimum: 16
+            maximum: 2048
+        - name: v
+          in: query
+          description: >
+            The picture's version, as the `artUrl` naming this endpoint
+            carries it. It never selects a picture: the response is the
+            picture the server holds now. When it names that picture's
+            version the response is immutable, otherwise `no-cache`.
+          schema:
+            type: string
+        - name: If-None-Match
+          in: header
+          description: >
+            Previously returned `ETag`. A match answers 304 with no body.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: >
+            The small rendition: JPEG for a JPEG picture, PNG for any
+            other.
+          headers:
+            ETag:
+              description: Content-addressed validator for the returned bytes.
+              schema:
+                type: string
+            Cache-Control:
+              description: >
+                `private, max-age=31536000, immutable` when `v` names the
+                version of the picture served, `private, no-cache`
+                otherwise.
+              schema:
+                type: string
+            Vary:
+              description: >
+                `Cookie, Authorization`: the credential decides whether
+                the entry is the caller's to read, so a cached copy is
+                never reused across sessions on a shared browser or
+                across tokens on a shared cache.
+              schema:
+                type: string
+            X-Content-Type-Options:
+              description: "`nosniff`, as on item artwork."
+              schema:
+                type: string
+            Content-Security-Policy:
+              description: >
+                `default-src 'none'; sandbox; style-src 'unsafe-inline'`,
+                as on item artwork, neutralizing script and navigation for
+                a document opened straight from this URL.
+              schema:
+                type: string
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+        "304":
+          description: >
+            The cached copy is still current, with the same validator and
+            freshness the body would have carried.
+          headers:
+            ETag:
+              description: Content-addressed validator for the cached bytes.
+              schema:
+                type: string
+            Cache-Control:
+              description: The same directive the 200 carries.
+              schema:
+                type: string
+            Vary:
+              description: The same credentials the 200 varies by.
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: >
+            There is no picture to draw (code `not-found`): the entry is
+            not the caller's to read, or the server holds no picture for
+            it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /review/queue/{entryId}/candidates/{mbid}/art:
+    parameters:
+      - $ref: "#/components/parameters/ReviewEntryId"
+      - name: mbid
+        in: path
+        required: true
+        description: >
+          The candidate's MusicBrainz release id, its `mbid` among the
+          entry's `candidates`.
+        schema:
+          type: string
+    get:
+      operationId: getReviewCandidateArt
+      summary: Get a review candidate's cover
+      description: >
+        The candidate release's front cover, or its release group's when
+        the release has none, as a small rendition of the cover the
+        server fetched from the Cover Art Archive. The server fetches the
+        covers of an entry's candidates in the background once an
+        identification names them. A candidate's `artUrl` names this
+        endpoint once its cover is held, and the entry's `review-covers`
+        marker says when every candidate's cover is settled. Readable by
+        whoever may read the entry, as `getReviewEntry` is, and only for
+        a release among the entry's candidates.
+
+
+        Cached as `getReviewEntryArt` is: immutable when `v` names the
+        version served, `no-cache` otherwise, `private` and varying by
+        the credential presented.
+      tags: [review]
+      parameters:
+        - name: size
+          in: query
+          description: >
+            Accepted, so the sized request a client builds for covers
+            reaches this endpoint unchanged, and answered with the one
+            small rendition the server keeps, whatever size it names.
+            The rendition is never larger than the cover it was made
+            from.
+          schema:
+            type: integer
+            minimum: 16
+            maximum: 2048
+        - name: v
+          in: query
+          description: >
+            The cover's version, as the candidate's `artUrl` carries it.
+            It never selects a picture: the response is the cover the
+            server holds now. When it names that cover's version the
+            response is immutable, otherwise `no-cache`.
+          schema:
+            type: string
+        - name: If-None-Match
+          in: header
+          description: >
+            Previously returned `ETag`. A match answers 304 with no body.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: >
+            The small rendition: JPEG for a JPEG cover, PNG for any
+            other.
+          headers:
+            ETag:
+              description: Content-addressed validator for the returned bytes.
+              schema:
+                type: string
+            Cache-Control:
+              description: The same directive `getReviewEntryArt` answers.
+              schema:
+                type: string
+            Vary:
+              description: >
+                `Cookie, Authorization`, as `getReviewEntryArt` answers
+                and for the same reason.
+              schema:
+                type: string
+            X-Content-Type-Options:
+              description: "`nosniff`, as on item artwork."
+              schema:
+                type: string
+            Content-Security-Policy:
+              description: The item artwork policy, for the same reason.
+              schema:
+                type: string
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+        "304":
+          description: >
+            The cached copy is still current, with the same validator and
+            freshness the body would have carried.
+          headers:
+            ETag:
+              description: Content-addressed validator for the cached bytes.
+              schema:
+                type: string
+            Cache-Control:
+              description: The same directive the 200 carries.
+              schema:
+                type: string
+            Vary:
+              description: The same credentials the 200 varies by.
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: >
+            There is no cover to draw (code `not-found`): the entry is
+            not the caller's to read, has no candidate with that id, or
+            the server holds no cover for it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /review/queue/{entryId}/decide:
     parameters:
       - $ref: "#/components/parameters/ReviewEntryId"
@@ -25796,6 +26051,24 @@ components:
             revert permits: an administrator, the person who decided the
             entry, or the uploader of an entry nobody decided. False on
             every other entry.
+        artUrl:
+          type: string
+          format: uri-reference
+          description: >
+            Origin-relative URL of the unit's picture, carrying its
+            version in `v`. While the files wait in staging it is the
+            picture they carry, as `getReviewEntryArt` serves it. Once
+            they are in the library it is the cover the item of its
+            first file shows, for one file or several, as `getItemArt`
+            serves it: the file's own, else its album's or its release
+            group's. Absent while staged files carry no picture, and for
+            an upload batch's entries until the server has read their
+            files' pictures, which a `review` marker announces. Absent
+            once they are in the library when every file landed on an
+            item the library already held, and when that item shows none
+            of those covers (an artist's photo or a genre's picture is
+            not the unit's).
+          example: /api/v1/review/queue/rv-01JZX5N8QW3F4V9T2B7KD3M9R6/art?v=9f2c4e1ab07d
 
     CandidateSummary:
       type: object
@@ -25995,6 +26268,17 @@ components:
             official release from a promotional release and a bootleg.
             A string, not a closed enum. Absent when MusicBrainz gives
             none.
+        artUrl:
+          type: string
+          format: uri-reference
+          description: >
+            Origin-relative URL of the release's front cover, or its
+            release group's when the release has none, carrying its
+            version in `v`, as `getReviewCandidateArt` serves it. Absent
+            until the server holds one: it fetches candidates' covers in
+            the background, and the entry's `review-covers` marker says
+            when they are settled.
+          example: /api/v1/review/queue/rv-01JZX5N8QW3F4V9T2B7KD3M9R6/candidates/8a6e1a5c-3f0b-4e2d-9c71-5b4d2e8f0a13/art?v=9f2c4e1ab07d
         similarityPct:
           type: number
           format: double
@@ -27428,7 +27712,10 @@ components:
             `playlist` absent when deleted or replaced under a new pid).
 
 
-            Markers carry only `pid` and hydrate nothing: `review`, `upload`,
+            Markers carry only `pid` and hydrate nothing: `review`,
+            `review-covers` (the server has settled the candidates' covers
+            of the review entry `pid` names, each fetched, known to have
+            none, or given up on, so refetch that entry), `upload`,
             `task` (a task was queued, started, asked to cancel or ended;
             refetch that surface), `task-progress` (a task's progress
             moved, or its `activity`, which marks it about once every two
@@ -27441,7 +27728,9 @@ components:
             message marked at most every fifteen seconds; refetch
             `GET /jobs` or `GET /jobs/{pid}`). `job`
             reaches administrators; a targeted job's, while it runs, only
-            whoever started it.
+            whoever started it. `review-covers` reaches the accounts a
+            `review` marker for that entry does: every administrator and
+            the entry's uploader.
 
 
             `health` carries no `pid`: the library's health moved (a sweep

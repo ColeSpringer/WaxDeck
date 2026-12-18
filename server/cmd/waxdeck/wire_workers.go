@@ -137,8 +137,9 @@ func startJanitor(ctx context.Context, group *supervise.Group, store *db.DB, svc
 }
 
 // startCurationWorkers starts the curation workers and the sweeps that
-// follow the catalog's change log.
-func startCurationWorkers(ctx context.Context, group *supervise.Group, svc *service.Library, log *slog.Logger) {
+// follow the catalog's change log. covers says matching is on, with an
+// archive client for candidates' covers.
+func startCurationWorkers(ctx context.Context, group *supervise.Group, svc *service.Library, covers bool, log *slog.Logger) {
 	// Curation background work: the identify worker (woken by new review
 	// entries, ticker as backstop), the health fix drainer, the tool
 	// task runner, the upload janitor, and the health sweep scheduler.
@@ -159,6 +160,13 @@ func startCurationWorkers(ctx context.Context, group *supervise.Group, svc *serv
 			}
 		}
 	})
+	// Review candidates' covers, fetched one at a time at the archive's
+	// pace, an opened entry's first and then the newest: woken by an
+	// identification or an opened entry, a slow ticker as backstop, and
+	// paused while the archive is unwell.
+	if covers {
+		group.Go(ctx, "candidate-covers", svc.Ingest.RunCandidateCovers)
+	}
 	for name, drain := range map[string]func(context.Context) bool{
 		"tool-worker": svc.Tools.DrainToolTasks,
 		// Health fixes and catalog repairs run for hours, and a download

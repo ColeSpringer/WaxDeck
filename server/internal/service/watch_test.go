@@ -950,19 +950,27 @@ func writeBulk(t *testing.T, dir string) {
 // awaitTimedRescan asks the timed rescan of the library pid, as WaxBin
 // does at each interval, of a service whose start scan is off, once the
 // start's own ask (which that drops) came, and waits until the rescan
-// runs, answering its job. The library's files are new to the catalog,
-// so the rescan runs long enough to meet a person's change.
+// runs, answering its job: the running scan job the library did not
+// already have, so a scan of a folder a test started first is not taken
+// for it. The library's files are new to the catalog, so the rescan runs
+// long enough to meet a person's change.
 func awaitTimedRescan(t *testing.T, ctx context.Context, svc *Library, rec *watchRecord, pid string) model.PID {
 	t.Helper()
 	rec.awaitAsked(t, pid, 1)
+	earlier := map[model.PID]bool{}
+	for _, j := range scanJobsOf(t, ctx, svc, pid) {
+		earlier[j.PID] = true
+	}
 	if _, err := (watchEngine{svc.Roots}).Rescan(ctx, model.PID(pid), "", false); err != nil {
 		t.Fatal(err)
 	}
 	var rescan model.PID
 	waitForWatch(t, func() bool {
-		jobs := scanJobsOf(t, ctx, svc, pid)
-		if len(jobs) > 0 && jobs[0].State == model.JobRunning {
-			rescan = jobs[0].PID
+		for _, j := range scanJobsOf(t, ctx, svc, pid) {
+			if !earlier[j.PID] && j.State == model.JobRunning {
+				rescan = j.PID
+				break
+			}
 		}
 		return rescan != ""
 	}, "the timed rescan to start")

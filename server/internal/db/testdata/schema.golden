@@ -547,6 +547,7 @@ table retention_queue
 table review_entries
   column accepted_best|INTEGER|notnull=1|default=0|pk=0
   column applied_mbid|TEXT|notnull=1|default=''|pk=0
+  column art_ref|TEXT|notnull=1|default=''|pk=0
   column artist|TEXT|notnull=1|default=''|pk=0
   column auto|INTEGER|notnull=1|default=0|pk=0
   column best_artist|TEXT|notnull=1|default=''|pk=0

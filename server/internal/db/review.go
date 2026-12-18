@@ -41,19 +41,23 @@ type ReviewEntry struct {
 	CreatedAtNS  int64
 	DecidedAtNS  int64
 	DecidedBy    string
+	// ArtRef names the unit's picture, a reference the service layer
+	// owns: empty for none. Only the insert, UpdateReviewEntryArt and
+	// SwapReviewEntryArt write it.
+	ArtRef string
 }
 
 const reviewCols = `id, kind, status, media_type, origin, library_pid, uploaded_by,
 	title, artist, track_count, identifying, best_mbid, best_title, best_artist,
 	best_year, best_similarity, applied_mbid, auto, accepted_best, payload, snapshot,
-	created_at_ns, decided_at_ns, decided_by`
+	created_at_ns, decided_at_ns, decided_by, art_ref`
 
 func scanReview(row interface{ Scan(...any) error }) (ReviewEntry, error) {
 	var e ReviewEntry
 	err := row.Scan(&e.ID, &e.Kind, &e.Status, &e.MediaType, &e.Origin, &e.LibraryPID,
 		&e.UploadedBy, &e.Title, &e.Artist, &e.TrackCount, &e.Identifying, &e.BestMBID,
 		&e.BestTitle, &e.BestArtist, &e.BestYear, &e.BestSimilarity, &e.AppliedMBID,
-		&e.Auto, &e.AcceptedBest, &e.Payload, &e.Snapshot, &e.CreatedAtNS, &e.DecidedAtNS, &e.DecidedBy)
+		&e.Auto, &e.AcceptedBest, &e.Payload, &e.Snapshot, &e.CreatedAtNS, &e.DecidedAtNS, &e.DecidedBy, &e.ArtRef)
 	return e, err
 }
 
@@ -70,11 +74,11 @@ type execer interface {
 func insertReviewEntry(ctx context.Context, x execer, e ReviewEntry) error {
 	_, err := x.ExecContext(ctx, `
 		INSERT INTO review_entries (`+reviewCols+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		e.ID, e.Kind, e.Status, e.MediaType, e.Origin, e.LibraryPID, e.UploadedBy,
 		e.Title, e.Artist, e.TrackCount, e.Identifying, e.BestMBID, e.BestTitle,
 		e.BestArtist, e.BestYear, e.BestSimilarity, e.AppliedMBID, e.Auto, e.AcceptedBest, e.Payload,
-		e.Snapshot, e.CreatedAtNS, e.DecidedAtNS, e.DecidedBy)
+		e.Snapshot, e.CreatedAtNS, e.DecidedAtNS, e.DecidedBy, e.ArtRef)
 	if err != nil {
 		return fmt.Errorf("db: inserting review entry: %w", err)
 	}
@@ -168,9 +172,38 @@ func (d *DB) SetPendingSnapshot(ctx context.Context, id, snapshot string) error 
 	return nil
 }
 
-// UpdateReviewEntry rewrites a stored entry (same id).
+// UpdateReviewEntry rewrites a stored entry (same id), all but its
+// picture reference: a writer holding an earlier read, as the identify
+// worker does, would put back a reference written since.
 func (d *DB) UpdateReviewEntry(ctx context.Context, e ReviewEntry) error {
-	return updateReviewEntry(ctx, d.w, e)
+	return updateReviewEntry(ctx, d.w, e, false)
+}
+
+// UpdateReviewEntryArt is UpdateReviewEntry writing the picture
+// reference too, in the one statement, for the writes that own it: an
+// import's files landing and a discard.
+func (d *DB) UpdateReviewEntryArt(ctx context.Context, e ReviewEntry) error {
+	return updateReviewEntry(ctx, d.w, e, true)
+}
+
+// SwapReviewEntryArt sets an entry's picture reference to now where it
+// still is was, touching nothing else. ok is false when it was not.
+func (d *DB) SwapReviewEntryArt(ctx context.Context, id, was, now string) (bool, error) {
+	res, err := d.w.ExecContext(ctx, `UPDATE review_entries SET art_ref = ? WHERE id = ? AND art_ref = ?`,
+		now, id, was)
+	if err != nil {
+		return false, fmt.Errorf("db: setting a review entry's picture: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+// ReviewEntriesWithArt lists, oldest first, the pending and skipped
+// import entries whose picture reference is ref.
+func (d *DB) ReviewEntriesWithArt(ctx context.Context, ref string) ([]string, error) {
+	return d.reviewEntryIDs(ctx, "entries by picture", `SELECT id FROM review_entries
+		WHERE status IN ('pending', 'skipped') AND kind = 'import' AND art_ref = ?
+		ORDER BY created_at_ns, id`, ref)
 }
 
 // ReidentifyReviewEntry rewrites a stored entry and queues it to
@@ -186,7 +219,7 @@ func (d *DB) ReidentifyReviewEntry(ctx context.Context, e ReviewEntry) error {
 	if err := enqueueMatch(ctx, tx, e.ID); err != nil {
 		return err
 	}
-	if err := updateReviewEntry(ctx, tx, e); err != nil {
+	if err := updateReviewEntry(ctx, tx, e, false); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -195,18 +228,23 @@ func (d *DB) ReidentifyReviewEntry(ctx context.Context, e ReviewEntry) error {
 	return nil
 }
 
-func updateReviewEntry(ctx context.Context, x execer, e ReviewEntry) error {
-	res, err := x.ExecContext(ctx, `
-		UPDATE review_entries SET kind = ?, status = ?, media_type = ?, origin = ?,
+// updateReviewEntry rewrites an entry's row, its picture reference only
+// withArt.
+func updateReviewEntry(ctx context.Context, x execer, e ReviewEntry, withArt bool) error {
+	set := `kind = ?, status = ?, media_type = ?, origin = ?,
 			library_pid = ?, uploaded_by = ?, title = ?, artist = ?, track_count = ?,
 			identifying = ?, best_mbid = ?, best_title = ?, best_artist = ?,
 			best_year = ?, best_similarity = ?, applied_mbid = ?, auto = ?,
-			accepted_best = ?, payload = ?, snapshot = ?, decided_at_ns = ?, decided_by = ?
-		WHERE id = ?`,
-		e.Kind, e.Status, e.MediaType, e.Origin, e.LibraryPID, e.UploadedBy, e.Title,
+			accepted_best = ?, payload = ?, snapshot = ?, decided_at_ns = ?, decided_by = ?`
+	args := []any{e.Kind, e.Status, e.MediaType, e.Origin, e.LibraryPID, e.UploadedBy, e.Title,
 		e.Artist, e.TrackCount, e.Identifying, e.BestMBID, e.BestTitle, e.BestArtist,
 		e.BestYear, e.BestSimilarity, e.AppliedMBID, e.Auto, e.AcceptedBest, e.Payload, e.Snapshot,
-		e.DecidedAtNS, e.DecidedBy, e.ID)
+		e.DecidedAtNS, e.DecidedBy}
+	if withArt {
+		set += `, art_ref = ?`
+		args = append(args, e.ArtRef)
+	}
+	res, err := x.ExecContext(ctx, `UPDATE review_entries SET `+set+` WHERE id = ?`, append(args, e.ID)...)
 	if err != nil {
 		return fmt.Errorf("db: updating review entry: %w", err)
 	}
@@ -254,6 +292,70 @@ func (d *DB) ListReviewEntries(ctx context.Context, status, uploader string, bef
 			return nil, fmt.Errorf("db: scanning review entry: %w", err)
 		}
 		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// PendingCandidates is a pending entry and the candidates its payload
+// offers, as the candidate cover store reads them.
+type PendingCandidates struct {
+	ID          string
+	UploadedBy  string
+	Identifying bool
+	CreatedAtNS int64
+	Candidates  []CandidateRef
+}
+
+// CandidateRef is one candidate's release id, release group id, and the
+// Cover Art Archive's word on a front, nil when it said none.
+type CandidateRef struct {
+	MBID             string
+	ReleaseGroupMBID string
+	Front            *bool
+}
+
+// ListPendingCandidates pages pending entries newest first with the ids
+// each one's candidates name, read out of the payloads. The cursor is the
+// previous page's last (created_at_ns, id), and an empty beforeID starts
+// at the newest. A payload that does not parse names nothing.
+func (d *DB) ListPendingCandidates(ctx context.Context, beforeNS int64, beforeID string, limit int) ([]PendingCandidates, error) {
+	page := `SELECT id, uploaded_by, identifying, created_at_ns, payload FROM review_entries WHERE status = 'pending'`
+	args := []any{}
+	if beforeID != "" {
+		page += ` AND (created_at_ns < ? OR (created_at_ns = ? AND id < ?))`
+		args = append(args, beforeNS, beforeNS, beforeID)
+	}
+	page += ` ORDER BY created_at_ns DESC, id DESC LIMIT ?`
+	args = append(args, limit)
+	rows, err := d.r.QueryContext(ctx, `WITH page AS (`+page+`)
+		SELECT p.id, p.uploaded_by, p.identifying, p.created_at_ns,
+			json_extract(c.value, '$.mbid'), json_extract(c.value, '$.releaseGroupMbid'), json_extract(c.value, '$.front')
+		FROM page p
+		LEFT JOIN json_each(CASE WHEN json_valid(p.payload) THEN p.payload ELSE '{}' END, '$.candidates') c
+		ORDER BY p.created_at_ns DESC, p.id DESC, c.key`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("db: listing pending candidates: %w", err)
+	}
+	defer rows.Close()
+	var out []PendingCandidates
+	for rows.Next() {
+		var e PendingCandidates
+		var mbid, group sql.NullString
+		var front sql.NullInt64
+		if err := rows.Scan(&e.ID, &e.UploadedBy, &e.Identifying, &e.CreatedAtNS, &mbid, &group, &front); err != nil {
+			return nil, fmt.Errorf("db: scanning pending candidates: %w", err)
+		}
+		if n := len(out); n == 0 || out[n-1].ID != e.ID {
+			out = append(out, e)
+		}
+		if mbid.Valid || group.Valid {
+			ref := CandidateRef{MBID: mbid.String, ReleaseGroupMBID: group.String}
+			if front.Valid {
+				ref.Front = new(front.Int64 != 0)
+			}
+			last := &out[len(out)-1]
+			last.Candidates = append(last.Candidates, ref)
+		}
 	}
 	return out, rows.Err()
 }

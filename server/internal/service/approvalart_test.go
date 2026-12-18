@@ -142,6 +142,7 @@ type approvalSetup struct {
 	origin    model.SourceType // its picture marked as a download's when not manual
 	picture   []byte           // the file's front picture; none when nil
 	covers    *fakeReleaseCovers
+	archive   ReleaseCovers // in place of covers, a real archive client
 	providers []enrich.Provider
 	artists   []string // the file's ARTIST, repeated for several; one when nil
 }
@@ -155,6 +156,9 @@ func openApprovalFixture(t *testing.T, s approvalSetup) approvalFixture {
 		c.SourceProviders = []source.Provider{registeredSource{typ: model.SourceYouTube}}
 		if s.covers != nil {
 			c.ReleaseCovers = s.covers
+		}
+		if s.archive != nil {
+			c.ReleaseCovers = s.archive
 		}
 		c.EnrichmentProviders = s.providers
 		root = c.Roots[0].Path
@@ -637,6 +641,55 @@ func TestAutoApplyAppliesTheReleaseCover(t *testing.T) {
 	}
 }
 
+// At the cover store's cap an auto-apply's cover is a background write:
+// the archive is asked and the item takes the cover, but the store evicts
+// nothing a pending entry names and keeps no copy. A person's approval in
+// the same state displaces the cover named least recently.
+func TestAnAutoApplyAtTheCoverCapEvictsNothing(t *testing.T) {
+	t.Parallel()
+	for name, auto := range map[string]bool{"auto-apply": true, "person": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			release := thumbnailPNG(t, 30)
+			f := openApprovalFixture(t, approvalSetup{
+				origin: model.SourceYouTube, picture: thumbnailPNG(t, 200),
+				covers: &fakeReleaseCovers{front: map[string][]byte{approvedRelease: release}},
+			})
+			s := f.svc.Ingest.candidateCovers
+			named := mustKey(releaseCoverKey(coverRelease1))
+			pendingCovers(t, f.ctx, f.svc, "rv-01NAMED", "", time.Now().UnixNano(), coverCand(coverRelease1, ""))
+			putCoverOK(t, s, named, thumbnailPNG(t, 10), coverBackground)
+			s.mu.Lock()
+			s.capBytes = s.used
+			s.mu.Unlock()
+
+			e := pendingMatch(t, f.ctx, f.svc, approvedCandidate(), f.it)
+			if auto {
+				var payload reviewPayload
+				if err := json.Unmarshal([]byte(e.Payload), &payload); err != nil {
+					t.Fatal(err)
+				}
+				f.svc.Ingest.autoApplyEntry(f.ctx, &e, &payload, e.BestMBID, false)
+			} else if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", false); err != nil {
+				t.Fatal(err)
+			}
+			if status, _ := decidedEntry(t, f.ctx, f.svc, e.ID); status == reviewPending {
+				t.Fatal("the entry is still pending")
+			}
+			if _, asked := f.covers.spentAsking(); !slices.Equal(asked, []string{"release/" + approvedRelease}) {
+				t.Errorf("the approval asked %v, want the release's front", asked)
+			}
+			if !bytes.Equal(filePicture(t, f.path), release) {
+				t.Error("the file's picture is not the release's front")
+			}
+			kept := s.state(mustKey(releaseCoverKey(approvedRelease))).stored
+			if stays := s.state(named).stored; stays != auto || kept == auto {
+				t.Errorf("the named cover stays %v and the release's is kept %v, want %v and %v", stays, kept, auto, !auto)
+			}
+		})
+	}
+}
+
 // In a read-only library the cover reaches the catalog alone: the file
 // keeps its picture, owing the new one, and the approval stands.
 func TestApprovalInAReadOnlyLibraryKeepsTheFile(t *testing.T) {
@@ -662,7 +715,8 @@ func TestApprovalInAReadOnlyLibraryKeepsTheFile(t *testing.T) {
 // returns inside it, and the entries it did not reach carry the warning
 // and keep what they had.
 func TestBulkApprovalStaysInsideItsCoverBudget(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it bounds the call's wall-clock time, which sibling
+	// tests sharing the process would eat into.
 	const n = 20
 	covers := &fakeReleaseCovers{delay: 3 * time.Second}
 	ctx, svc, uc := openEnrichFixture(t, func(c *Config) {
@@ -686,7 +740,10 @@ func TestBulkApprovalStaysInsideItsCoverBudget(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// A release and group each, so no decision finds the archive's
+		// answer to an earlier one kept.
 		cand := approvedCandidate()
+		cand.MBID, cand.ReleaseGroupMBID = backlogRelease(300+i), backlogRelease(400+i)
 		cand.Pairings[0].Title = it.Title
 		ids = append(ids, pendingMatch(t, ctx, svc, cand, it).ID)
 	}
@@ -783,19 +840,21 @@ func TestKeptFrontsOfSettledEntriesAreSwept(t *testing.T) {
 }
 
 // bulkDecisionWork is what a test's bulk call may take past the cover
-// bound for each decision in it, its catalog work: tens of milliseconds
-// under the race detector, a few hundred with the package's other tests
-// sharing the runner. Twenty of them add up to the bound itself, so a
-// call that waited out the bound twice still fails.
+// bound for each decision in it, its catalog work: about two hundred
+// milliseconds under the race detector alone, the rest of the allowance
+// for other packages' tests sharing the machine. Twenty of them add up
+// to the bound itself, so a call that waited out the bound twice still
+// fails.
 const bulkDecisionWork = 500 * time.Millisecond
 
 const priorRelease = "1f2e3d4c-5b6a-4789-8a7b-6c5d4e3f2a1b"
 
 // approvalTrack is one file of a multi-track fixture; other places it in
-// a second library.
+// a second library, and picture is its front picture, none when nil.
 type approvalTrack struct {
 	title, album string
 	other        bool
+	picture      []byte
 }
 
 type tracksFixture struct {
@@ -811,10 +870,20 @@ type tracksFixture struct {
 // covers.
 func openApprovalTracks(t *testing.T, covers *fakeReleaseCovers, tracks ...approvalTrack) tracksFixture {
 	t.Helper()
+	return openApprovalTracksWith(t, covers, nil, tracks...)
+}
+
+// openApprovalTracksWith is openApprovalTracks with the configuration
+// adjusted by with.
+func openApprovalTracksWith(t *testing.T, covers *fakeReleaseCovers, with func(*Config), tracks ...approvalTrack) tracksFixture {
+	t.Helper()
 	var f tracksFixture
 	f.ctx, f.svc, f.uc = openEnrichFixture(t, func(c *Config) {
 		if covers != nil {
 			c.ReleaseCovers = covers
+		}
+		if with != nil {
+			with(c)
 		}
 		f.other = t.TempDir()
 		c.Roots = append(c.Roots, Root{Name: "other", Path: f.other})
@@ -829,6 +898,9 @@ func openApprovalTracks(t *testing.T, covers *fakeReleaseCovers, tracks ...appro
 			})
 			if err != nil {
 				t.Fatal(err)
+			}
+			if tr.picture != nil {
+				replacePicture(t, paths[0], tr.picture)
 			}
 			f.paths = append(f.paths, paths[0])
 		}

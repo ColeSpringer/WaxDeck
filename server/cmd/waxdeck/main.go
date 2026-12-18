@@ -162,7 +162,7 @@ func run(fs *flag.FlagSet, args []string, lookupEnv func(string) (string, bool))
 	sessions := auth.NewSessions(store)
 	sessions.LimitPerAccount(cfg.core.sessionCap)
 	startJanitor(ctx, group, store, svc, log)
-	startCurationWorkers(ctx, group, svc, log)
+	startCurationWorkers(ctx, group, svc, svcCfg.ReleaseCovers != nil, log)
 
 	connectSvc, bases, err := startConnect(ctx, group, cfg.casting, cfg.core.addr, cfg.core.publicBase,
 		store, svc, bridge, media, hub, log)

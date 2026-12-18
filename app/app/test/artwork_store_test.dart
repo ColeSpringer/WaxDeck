@@ -92,6 +92,27 @@ void main() {
       expect(sizedArtUrl(logo, null), logo);
     });
 
+    // The review picture endpoints return one 256 px picture whatever
+    // `size` says, so a queue row and its entry pane share one URL.
+    test('the review pictures are one rendition, asked for without a size', () {
+      const entry = '/api/v1/review/queue/rv-01JZX5N8QW3F4V9T2B7KD3M9R6/art';
+      const candidate =
+          '/api/v1/review/queue/rv-01JZX5N8QW3F4V9T2B7KD3M9R6'
+          '/candidates/8a6e1a5c-3f0b-4e2d-9c71-5b4d2e8f0a13/art';
+      for (final url in [entry, candidate]) {
+        expect(isUnsizedArtUrl(url), isTrue, reason: url);
+        expect(isUnsizedArtUrl('$url?v=9f2c4e1ab07d'), isTrue, reason: url);
+        expect(sizedArtUrl(url, null), url);
+        // A new version is the same slot with a new picture.
+        expect(
+          artworkCoverName('$url?v=aaaa'),
+          artworkCoverName('$url?v=bbbb'),
+        );
+      }
+      expect(isUnsizedArtUrl(_art), isFalse);
+      expect(sizedArtUrl(_art, 256), '$_art?size=256');
+    });
+
     test('a URL keeps its own version beside the size', () {
       // The server mints a cover's version into its art URL, and a
       // station's now-playing cover is named by a key in the same

@@ -526,9 +526,24 @@ func Open(ctx context.Context, cfg Config, store *wdb.DB, group *supervise.Group
 	l.Enrichment.musicbrainzConfigured = cfg.EnrichmentContact != ""
 	l.Ingest.sourceProviders = cfg.SourceProviders
 	l.Ingest.sidecar.probe = cfg.SidecarProbe
-	l.Ingest.releaseCovers = cfg.ReleaseCovers
 	l.Ingest.reviewCoverDir = filepath.Join(cfg.DataDir, reviewCoverDirName)
 	l.Ingest.sweepReviewCovers(ctx)
+	covers, err := openCandidateCovers(filepath.Join(cfg.DataDir, candidateCoverDirName), log)
+	if err != nil {
+		paths.Close()
+		lib.Close()
+		return nil, fmt.Errorf("service: candidate covers: %w", err)
+	}
+	l.Ingest.candidateCovers = covers
+	// An approval reads the store first and keeps what it fetches, so a
+	// cover the worker fetched costs it no request.
+	if cfg.ReleaseCovers != nil {
+		l.Ingest.coverArchive = newCoverArchive(cfg.ReleaseCovers, covers)
+		l.Ingest.releaseCovers = storedReleaseCovers{l.Ingest.coverArchive}
+	}
+	l.Ingest.sweepCandidateCovers(ctx)
+	l.Ingest.coverWork.swept = covers.now()
+	l.Ingest.fillLeftPictures()
 	if err := l.initSync(ctx); err != nil {
 		paths.Close()
 		lib.Close()

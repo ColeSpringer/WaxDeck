@@ -1286,6 +1286,25 @@ func artURL(pid, hash string) *string {
 	return roleArtURL(pid, "", hash)
 }
 
+// reviewCandidateArtURL is the versioned URL of the cover a review
+// entry's candidate shows, nil when none is held.
+func reviewCandidateArtURL(entryID, mbid, hash string) *string {
+	if hash == "" {
+		return nil
+	}
+	return new("/api/v1/review/queue/" + url.PathEscape(entryID) + "/candidates/" + url.PathEscape(mbid) +
+		"/art?" + url.Values{"v": {hash}}.Encode())
+}
+
+// reviewEntryArtURL is the versioned URL of the picture a review entry's
+// staged files carry, nil when none is held.
+func reviewEntryArtURL(entryID, hash string) *string {
+	if hash == "" {
+		return nil
+	}
+	return new("/api/v1/review/queue/" + url.PathEscape(entryID) + "/art?" + url.Values{"v": {hash}}.Encode())
+}
+
 // roleArtURL is artURL for one artwork slot; the front is the default
 // and goes unnamed.
 func roleArtURL(pid, role, hash string) *string {

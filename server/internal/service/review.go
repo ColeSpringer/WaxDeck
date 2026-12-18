@@ -51,6 +51,11 @@ type ReviewEntryDTO struct {
 	DuplicateCount int
 	// Revertible says the caller may revert or reopen the entry now.
 	Revertible bool
+	// ArtHash is the version of the unit's picture, empty for none.
+	// ArtPID is the item or album whose cover it is, empty for the
+	// entry's own rendition of the picture its staged files carry.
+	ArtPID  string
+	ArtHash string
 }
 
 // ReviewNameDTO is an artist and a title a track reads.
@@ -76,6 +81,10 @@ type ReviewDetailDTO struct {
 	UploadedByName string
 	Tracks         []reviewTrackDoc
 	Candidates     []reviewCandidateDoc
+	// CandidateArt is the hash of the cover each candidate shows, its
+	// release's else its release group's, by index, "" where none is
+	// held.
+	CandidateArt []string
 	// IdentifyDeclined says the submission asked not to be identified,
 	// which is what tells an empty candidate list apart from a search
 	// that came back empty.
@@ -183,6 +192,7 @@ func (l *Ingest) ListReviewQueue(ctx context.Context, uc *UserCtx, status, curso
 	out := make([]ReviewEntryDTO, 0, len(rows))
 	for _, r := range rows {
 		dto := reviewDTO(r)
+		dto.ArtPID, dto.ArtHash = l.entryArt(ctx, &r)
 		dto.DuplicateCount = dups[r.ID]
 		dto.Revertible = mayUndo(uc, &r, func() bool { return l.stagedFilesGone(uploads[r.ID]) })
 		out = append(out, dto)
@@ -220,12 +230,17 @@ func (l *Ingest) GetReviewEntry(ctx context.Context, uc *UserCtx, id string) (Re
 	if err := json.Unmarshal([]byte(e.Payload), &payload); err != nil {
 		return ReviewDetailDTO{}, &Error{Kind: KindInternal, Err: err}
 	}
+	// Someone is looking: its covers go ahead of the worker's other work.
+	l.coversOpened(&e, payload.Candidates)
 	detail := ReviewDetailDTO{
 		ReviewEntryDTO:   reviewDTO(e),
 		Tracks:           payload.Tracks,
 		Candidates:       payload.Candidates,
 		IdentifyDeclined: payload.IdentifyDeclined,
 		MediumFixed:      anyLanded(payload.Tracks),
+		// Decorated here, never written to the payload: identification
+		// and auto-apply compare its text.
+		CandidateArt: l.candidateArt(payload.Candidates),
 	}
 	// The caller passed reviewEntryForCaller, so it is the entry's
 	// submitter or an administrator: the name goes to no one else.
@@ -313,6 +328,7 @@ func (l *Ingest) GetReviewEntry(ctx context.Context, uc *UserCtx, id string) (Re
 		tr.Fingerprint = ""
 	}
 	detail.Revertible = mayUndo(uc, &e, func() bool { return l.stagedFilesGone(uploads) })
+	detail.ArtPID, detail.ArtHash = l.entryArt(ctx, &e)
 	return detail, nil
 }
 
@@ -355,9 +371,10 @@ func (l *Ingest) stagedFilesGone(uploads []wdb.Upload) bool {
 	return false
 }
 
-// entryDTO is e as uc reads it, revertible filled.
+// entryDTO is e as uc reads it, revertible and art filled.
 func (l *Ingest) entryDTO(ctx context.Context, uc *UserCtx, e wdb.ReviewEntry) ReviewEntryDTO {
 	dto := reviewDTO(e)
+	dto.ArtPID, dto.ArtHash = l.entryArt(ctx, &e)
 	dto.Revertible = mayUndo(uc, &e, func() bool {
 		rows, err := l.db.ListUploadsByReviewEntry(ctx, e.ID)
 		return err != nil || l.stagedFilesGone(rows)
@@ -395,29 +412,39 @@ func errEntryBusy() error {
 // metadata edit does; the files keep the place their delivered tags gave
 // them until organized.
 func (l *Ingest) DecideReviewEntry(ctx context.Context, uc *UserCtx, id, action, candidateMBID, mediaType string, useSuggested bool) (ReviewEntryDTO, []string, error) {
+	e, warnings, err := l.decideReviewEntry(ctx, uc, id, action, candidateMBID, mediaType, useSuggested)
+	if err != nil {
+		return ReviewEntryDTO{}, warnings, err
+	}
+	return l.entryDTO(ctx, uc, e), warnings, nil
+}
+
+// decideReviewEntry is DecideReviewEntry answering the decided row, which
+// a bulk decision reads nothing of.
+func (l *Ingest) decideReviewEntry(ctx context.Context, uc *UserCtx, id, action, candidateMBID, mediaType string, useSuggested bool) (wdb.ReviewEntry, []string, error) {
 	release, ok := l.claimEntry(id)
 	if !ok {
-		return ReviewEntryDTO{}, nil, errEntryBusy()
+		return wdb.ReviewEntry{}, nil, errEntryBusy()
 	}
 	defer release()
 	ctx, cancel := l.untilShutdown(ctx)
 	defer cancel()
 	e, err := l.reviewEntryForCaller(ctx, uc, id)
 	if err != nil {
-		return ReviewEntryDTO{}, nil, err
+		return wdb.ReviewEntry{}, nil, err
 	}
 	if e.Status != reviewPending {
-		return ReviewEntryDTO{}, nil, &Error{Kind: KindConflict, Msg: "the entry is already decided"}
+		return wdb.ReviewEntry{}, nil, &Error{Kind: KindConflict, Msg: "the entry is already decided"}
 	}
 	var payload reviewPayload
 	if err := json.Unmarshal([]byte(e.Payload), &payload); err != nil {
-		return ReviewEntryDTO{}, nil, &Error{Kind: KindInternal, Err: err}
+		return wdb.ReviewEntry{}, nil, &Error{Kind: KindInternal, Err: err}
 	}
 	// A person deciding takes the entry from an auto-apply waiting for
 	// the catalog, whether their decision stands or fails.
 	dropsWait := payload.WaitingApply != ""
 	if err := l.writeDroppedWait(ctx, &e, &payload); err != nil {
-		return ReviewEntryDTO{}, nil, &Error{Kind: KindInternal, Err: err}
+		return wdb.ReviewEntry{}, nil, &Error{Kind: KindInternal, Err: err}
 	}
 	decided := false
 	if dropsWait {
@@ -432,21 +459,21 @@ func (l *Ingest) DecideReviewEntry(ctx context.Context, uc *UserCtx, id, action,
 	// Ahead of the medium's own refusals, as nothing has landed yet.
 	if useSuggested && (action == "as-is" || action == "unofficial") &&
 		cmp.Or(mediaType, e.MediaType) == "music" && payload.Suggested == nil {
-		return ReviewEntryDTO{}, nil, errInvalid("the entry offers no suggested artist and title")
+		return wdb.ReviewEntry{}, nil, errInvalid("the entry offers no suggested artist and title")
 	}
 
 	// Skips and discards touch no files; every other decision can write
 	// into the entry's target library.
 	if action != "skip" && action != "discard" {
 		if err := l.chooseMedium(ctx, &e, &payload, action, mediaType); err != nil {
-			return ReviewEntryDTO{}, nil, err
+			return wdb.ReviewEntry{}, nil, err
 		}
 		bareLib := ""
 		if prefix, pid, ok := parseAPIPID(e.LibraryPID); ok && prefix == PrefixLibrary {
 			bareLib = string(pid)
 		}
 		if err := l.Settings.CheckWritable(ctx, bareLib); err != nil {
-			return ReviewEntryDTO{}, nil, err
+			return wdb.ReviewEntry{}, nil, err
 		}
 	}
 
@@ -454,7 +481,7 @@ func (l *Ingest) DecideReviewEntry(ctx context.Context, uc *UserCtx, id, action,
 	// the files it landed too before a discard leaves them standing.
 	if action == "as-is" || action == "unofficial" || action == "skip" || (action == "discard" && e.Kind == reviewKindImport) {
 		if err := l.undoFailedApply(ctx, &e); err != nil {
-			return ReviewEntryDTO{}, nil, err
+			return wdb.ReviewEntry{}, nil, err
 		}
 	}
 
@@ -465,18 +492,18 @@ func (l *Ingest) DecideReviewEntry(ctx context.Context, uc *UserCtx, id, action,
 			candidateMBID = e.BestMBID
 		}
 		if candidateMBID == "" {
-			return ReviewEntryDTO{}, nil, errInvalid("the entry has no candidates to approve")
+			return wdb.ReviewEntry{}, nil, errInvalid("the entry has no candidates to approve")
 		}
 		warnings, err = l.applyEntry(ctx, &e, &payload, candidateMBID, uc, false)
 		if err != nil {
-			return ReviewEntryDTO{}, warnings, err
+			return wdb.ReviewEntry{}, warnings, err
 		}
 	case "as-is", "unofficial":
 		if e.Kind == reviewKindImport {
 			w, ierr := l.importEntryFiles(ctx, uc, &e, &payload)
 			warnings = append(warnings, w...)
 			if ierr != nil {
-				return ReviewEntryDTO{}, warnings, ierr
+				return wdb.ReviewEntry{}, warnings, ierr
 			}
 			e.Payload = marshalJSON(payload)
 		}
@@ -495,7 +522,7 @@ func (l *Ingest) DecideReviewEntry(ctx context.Context, uc *UserCtx, id, action,
 		// What landed is stored already (importEntryFiles), so a retry
 		// after this finds it.
 		if err := l.recordDecisionWrites(ctx, &e, &payload, name, action == "unofficial"); err != nil {
-			return ReviewEntryDTO{}, warnings, &Error{Kind: KindInternal, Err: err}
+			return wdb.ReviewEntry{}, warnings, &Error{Kind: KindInternal, Err: err}
 		}
 		if name != nil {
 			warnings = append(warnings, l.writeSuggested(ctx, &e, &payload, uc)...)
@@ -540,7 +567,7 @@ func (l *Ingest) DecideReviewEntry(ctx context.Context, uc *UserCtx, id, action,
 			err = l.db.UpdateReviewEntry(ctx, e)
 		}
 		if err != nil {
-			return ReviewEntryDTO{}, warnings, &Error{Kind: KindInternal, Err: err}
+			return wdb.ReviewEntry{}, warnings, &Error{Kind: KindInternal, Err: err}
 		}
 	case "skip":
 		// A search queued or running never lands on a decided entry, so
@@ -551,11 +578,11 @@ func (l *Ingest) DecideReviewEntry(ctx context.Context, uc *UserCtx, id, action,
 		}
 		markDecided(&e, reviewSkipped, uc.ID)
 		if err := l.db.UpdateReviewEntry(ctx, e); err != nil {
-			return ReviewEntryDTO{}, nil, &Error{Kind: KindInternal, Err: err}
+			return wdb.ReviewEntry{}, nil, &Error{Kind: KindInternal, Err: err}
 		}
 	case "discard":
 		if e.Kind != reviewKindImport {
-			return ReviewEntryDTO{}, nil, errInvalid("only entries staging new files can discard them")
+			return wdb.ReviewEntry{}, nil, errInvalid("only entries staging new files can discard them")
 		}
 		// A failed decide may have moved part of the unit into the
 		// library already. Those files stay where they landed, as their
@@ -566,18 +593,20 @@ func (l *Ingest) DecideReviewEntry(ctx context.Context, uc *UserCtx, id, action,
 				"%d of the files already entered the library and stay there", landed))
 		}
 		if err := l.discardEntryFiles(ctx, &e); err != nil {
-			return ReviewEntryDTO{}, warnings, err
+			return wdb.ReviewEntry{}, warnings, err
 		}
 		markDecided(&e, reviewDiscarded, uc.ID)
-		if err := l.db.UpdateReviewEntry(ctx, e); err != nil {
-			return ReviewEntryDTO{}, warnings, &Error{Kind: KindInternal, Err: err}
+		e.ArtRef = ""
+		if err := l.db.UpdateReviewEntryArt(ctx, e); err != nil {
+			return wdb.ReviewEntry{}, warnings, &Error{Kind: KindInternal, Err: err}
 		}
+		l.dropRendition(e.ID)
 	default:
-		return ReviewEntryDTO{}, nil, errInvalid("unknown decision")
+		return wdb.ReviewEntry{}, nil, errInvalid("unknown decision")
 	}
 	decided = true
 	l.notifyReview(ctx, e.ID, e.UploadedBy, e.Origin, reviewNoJoin)
-	return l.entryDTO(ctx, uc, e), warnings, nil
+	return e, warnings, nil
 }
 
 // markDecided records a decision on e: its status, when, and who (empty
@@ -1233,7 +1262,7 @@ func (l *Ingest) DecideReviewBulk(ctx context.Context, uc *UserCtx, entryIDs []s
 	ctx = withCoverBudget(ctx, bulkCoverBudget)
 	out := make([]BulkOutcome, 0, len(entryIDs))
 	for _, id := range entryIDs {
-		_, warnings, err := l.DecideReviewEntry(ctx, uc, id, action, "", "", false)
+		_, warnings, err := l.decideReviewEntry(ctx, uc, id, action, "", "", false)
 		o := BulkOutcome{EntryID: id, OK: err == nil}
 		if err == nil {
 			o.Warnings = warnings

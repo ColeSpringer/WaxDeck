@@ -1262,6 +1262,7 @@ func (l *Ingest) importEntryFiles(ctx context.Context, uc *UserCtx, entry *wdb.R
 		imported[doc.Path] = importedFile{pid: doc.PID, joined: doc.heldBefore()}
 	}
 	if len(rest) == 0 {
+		l.landArt(record, entry, payload, false)
 		l.settleImportedUploads(ctx, entry, imported)
 		return warnings, nil
 	}
@@ -1459,9 +1460,24 @@ func (l *Ingest) importEntryFiles(ctx context.Context, uc *UserCtx, entry *wdb.R
 		return fail(&Error{Kind: KindConflict, Msg: failuresMessage(words)})
 	}
 	// The caller records the decision, which a stop can cut short too.
-	l.storeLanded(record, entry, payload)
+	l.landArt(record, entry, payload, true)
 	l.settleImportedUploads(record, entry, imported)
 	return warnings, nil
+}
+
+// landArt points an import's art at what its whole unit landed as and
+// records it with the landed files, letting the staged picture go once
+// the row no longer names it. With nothing newly moved, a reference
+// already right writes nothing.
+func (l *Ingest) landArt(ctx context.Context, entry *wdb.ReviewEntry, payload *reviewPayload, moved bool) {
+	was := entry.ArtRef
+	entry.ArtRef = landedArtRef(entry, payload)
+	if !moved && entry.ArtRef == was {
+		return
+	}
+	if l.storeLanded(ctx, entry, payload) {
+		l.dropRendition(entry.ID)
+	}
 }
 
 // stagedSrc is a staged file's path as a plan's actions name it.
@@ -1500,11 +1516,11 @@ func (l *Ingest) persistDecideProgress(ctx context.Context, entry *wdb.ReviewEnt
 }
 
 // storeLanded records on the stored entry what a decision that goes on
-// moved, and the medium it landed as, leaving the caller's entry and
-// payload to the decision it records next: a stop that cuts that short
-// leaves an entry a retry finishes, not one naming staged files that
-// have moved.
-func (l *Ingest) storeLanded(ctx context.Context, entry *wdb.ReviewEntry, payload *reviewPayload) {
+// moved, the medium it landed as and the art it now shows, leaving the
+// caller's entry and payload to the decision it records next: a stop
+// that cuts that short leaves an entry a retry finishes, not one naming
+// staged files that have moved. It reports whether the record stands.
+func (l *Ingest) storeLanded(ctx context.Context, entry *wdb.ReviewEntry, payload *reviewPayload) bool {
 	row, stored := *entry, *payload
 	if fresh, err := l.db.ReviewEntryByID(ctx, entry.ID); err == nil {
 		var fp reviewPayload
@@ -1514,11 +1530,13 @@ func (l *Ingest) storeLanded(ctx context.Context, entry *wdb.ReviewEntry, payloa
 		}
 		row = fresh
 	}
-	row.MediaType, row.Title = entry.MediaType, entry.Title
+	row.MediaType, row.Title, row.ArtRef = entry.MediaType, entry.Title, entry.ArtRef
 	row.Payload = marshalJSON(stored)
-	if err := l.db.UpdateReviewEntry(ctx, row); err != nil {
+	if err := l.db.UpdateReviewEntryArt(ctx, row); err != nil {
 		l.log.Warn("recording an import's landed files", "entry", entry.ID, "err", err)
+		return false
 	}
+	return true
 }
 
 // isBookMedia reports whether an API media type selects books.
@@ -2347,7 +2365,9 @@ func (l *Ingest) discardStagedEntry(ctx context.Context, reviewEntryID, decidedB
 		return
 	}
 	markDecided(&entry, reviewDiscarded, decidedBy)
-	if err := l.db.UpdateReviewEntry(ctx, entry); err == nil {
+	entry.ArtRef = ""
+	if err := l.db.UpdateReviewEntryArt(ctx, entry); err == nil {
+		l.dropRendition(entry.ID)
 		l.notifyReview(ctx, entry.ID, entry.UploadedBy, entry.Origin, reviewNoJoin)
 	}
 }

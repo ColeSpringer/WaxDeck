@@ -654,6 +654,8 @@ operations:
   getRadioSavedSongArt: {skip: true}
   getRadioStation: {skip: true}
   getRadioStationLogo: {skip: true}
+  getReviewCandidateArt: {skip: true}
+  getReviewEntryArt: {skip: true}
   getSession: {hand: true}
   # No staged restore is a state, not an error, for callers.
   getStagedRestore: {nullOn: [404]}

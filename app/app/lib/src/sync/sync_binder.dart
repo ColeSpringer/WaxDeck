@@ -447,6 +447,41 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
     fanOut: tasksFanOut.sweep,
     retry: tasksFanOut.retry,
   );
+  // An entry's candidate covers settled: that entry alone is read again,
+  // and only where it is held, so an entry nobody has open costs nothing.
+  // A background fetch settles entry after entry, which the user fan-out
+  // on each would turn into a full pass per entry per administrator.
+  const coversPace = Duration(seconds: 1);
+  final coversHeard = <String>{};
+  // Refetched this window: another marker for one of them inside it asks
+  // nothing the refetch under way does not already read.
+  final coversRead = <String>{};
+  Timer? coversWindow;
+  final covers = PacedRefresh(
+    fanOut: () {
+      coversHeard.removeWhere((pid) {
+        final entry = reviewEntryProvider(pid);
+        if (!container.exists(entry)) return true;
+        // A first build still reading is left to land, and read again after.
+        if (firstBuilds?.inFirstBuild(entry) ?? false) return false;
+        container.invalidate(entry);
+        coversRead.add(pid);
+        coversWindow ??= Timer(coversPace, () {
+          coversWindow = null;
+          coversRead.clear();
+        });
+        return true;
+      });
+      return coversHeard.isEmpty;
+    },
+    window: coversPace,
+  );
+  void coversSettled(String pid) {
+    if (coversRead.contains(pid)) return;
+    coversHeard.add(pid);
+    covers.hint();
+  }
+
   final listens = PacedRefresh(
     fanOut: () => listensFanOut.sweep(CatalogRefresh.loaded),
     retry: listensFanOut.retry,
@@ -481,6 +516,7 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
       jobs,
       health,
       tasks,
+      covers,
       listens,
       playlists,
       libraries,
@@ -488,6 +524,7 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
     ]) {
       pacer.dispose();
     }
+    coversWindow?.cancel();
     probeOnceQuiet.dispose();
     countsOnceQuiet.dispose();
     queueOnceQuiet.dispose();
@@ -624,6 +661,8 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
         health.hint();
       case 'task-progress':
         tasks.hint();
+      case 'review-covers':
+        if (event.pid case final pid?) coversSettled(pid);
       case 'listens':
         listens.hint();
       case 'libraries':

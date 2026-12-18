@@ -123,6 +123,56 @@ void main() {
       expect(candidate.extraTrackIndexes, isEmpty);
     });
 
+    test('cover URLs resolve against the base, and are absent until the '
+        'server holds one', () {
+      const host = WireContext(baseUrl: 'http://host:4420');
+      const entryArt = '/api/v1/review/queue/rv-1/art?v=9f2c4e1ab07d';
+      const candidateArt =
+          '/api/v1/review/queue/rv-1/candidates/mb-best/art?v=9f2c4e1ab07d';
+      Map<String, Object?> candidate({String? artUrl}) => {
+        'mbid': 'mb-best',
+        'title': 'Inn Sessions',
+        'artist': 'The Bree Trio',
+        'similarityPct': 97.5,
+        'pairings': <Object?>[],
+        'artUrl': ?artUrl,
+      };
+      Map<String, Object?> entry({String? artUrl, String? candidateArt}) => {
+        'id': 'rv-1',
+        'kind': 'import',
+        'status': 'pending',
+        'mediaType': 'music',
+        'origin': 'upload',
+        'title': 'Inn Sessions',
+        'artist': 'The Bree Trio',
+        'trackCount': 2,
+        'identifying': false,
+        'createdAt': '2026-07-01T00:00:00Z',
+        'artUrl': ?artUrl,
+        'candidates': [candidate(artUrl: candidateArt)],
+        'tracks': <Object?>[],
+      };
+
+      final held = decodeReviewEntryDetail(
+        entry(artUrl: entryArt, candidateArt: candidateArt),
+        host,
+      );
+      expect(held.artUrl, 'http://host:4420$entryArt');
+      expect(held.candidates.single.artUrl, 'http://host:4420$candidateArt');
+      expect(
+        decodeReviewEntry(entry(artUrl: entryArt), host).artUrl,
+        'http://host:4420$entryArt',
+      );
+      expect(
+        decodeReviewCandidate(candidate(artUrl: candidateArt), host).artUrl,
+        'http://host:4420$candidateArt',
+      );
+
+      final bare = decodeReviewEntryDetail(entry(), host);
+      expect(bare.artUrl, isNull);
+      expect(bare.candidates.single.artUrl, isNull);
+    });
+
     test('decision actions go out by wire name, including as-is', () async {
       final adapter = RecordingAdapter.refusing();
       final client = clientOn(adapter);

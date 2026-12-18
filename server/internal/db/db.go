@@ -842,7 +842,11 @@ const baselineSchema = `
 		snapshot       TEXT    NOT NULL DEFAULT '',
 		created_at_ns  INTEGER NOT NULL,
 		decided_at_ns  INTEGER NOT NULL DEFAULT 0,
-		decided_by     TEXT    NOT NULL DEFAULT ''
+		decided_by     TEXT    NOT NULL DEFAULT '',
+		-- The unit's picture: empty for none, pending while its opener
+		-- reads it, the rendition the cover store keeps for the entry,
+		-- or its first file's item once the files are in the library.
+		art_ref        TEXT    NOT NULL DEFAULT ''
 	);
 	CREATE INDEX review_entries_status ON review_entries (status, created_at_ns DESC, id);
 	CREATE INDEX review_entries_uploader ON review_entries (uploaded_by, created_at_ns DESC, id);

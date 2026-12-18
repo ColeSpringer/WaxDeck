@@ -8065,6 +8065,12 @@ ReviewCandidate decodeReviewCandidate(
     format: readOptional(json, 'format', type, wireString),
     disambiguation: readOptional(json, 'disambiguation', type, wireString),
     status: readOptional(json, 'status', type, wireString),
+    artUrl: readOptional(
+      json,
+      'artUrl',
+      type,
+      (v, at) => resolveMediaUrl(ctx.baseUrl, wireString(v, at)),
+    ),
     similarityPct: readRequired(json, 'similarityPct', type, wireDouble),
     components:
         readOptional(
@@ -8122,6 +8128,7 @@ Map<String, Object?> encodeReviewCandidate(ReviewCandidate value) => {
   'format': ?value.format,
   'disambiguation': ?value.disambiguation,
   'status': ?value.status,
+  'artUrl': ?value.artUrl,
   'similarityPct': value.similarityPct,
   'components': [for (final e in value.components) encodeCandidateComponent(e)],
   'pairings': [for (final e in value.pairings) encodeCandidatePairing(e)],
@@ -8208,6 +8215,12 @@ ReviewEntry decodeReviewEntry(Map<String, Object?> json, WireContext ctx) {
     decidedAt: readOptional(json, 'decidedAt', type, wireDateTime),
     decidedBy: readOptional(json, 'decidedBy', type, wireString),
     revertible: readOptional(json, 'revertible', type, wireBool) ?? false,
+    artUrl: readOptional(
+      json,
+      'artUrl',
+      type,
+      (v, at) => resolveMediaUrl(ctx.baseUrl, wireString(v, at)),
+    ),
   );
 }
 
@@ -8230,6 +8243,7 @@ Map<String, Object?> encodeReviewEntry(ReviewEntry value) => {
   if (value.decidedAt case final v?) 'decidedAt': v.toUtc().toIso8601String(),
   'decidedBy': ?value.decidedBy,
   'revertible': value.revertible,
+  'artUrl': ?value.artUrl,
 };
 
 ReviewEntryDetail decodeReviewEntryDetail(
@@ -8266,6 +8280,12 @@ ReviewEntryDetail decodeReviewEntryDetail(
     decidedAt: readOptional(json, 'decidedAt', type, wireDateTime),
     decidedBy: readOptional(json, 'decidedBy', type, wireString),
     revertible: readOptional(json, 'revertible', type, wireBool) ?? false,
+    artUrl: readOptional(
+      json,
+      'artUrl',
+      type,
+      (v, at) => resolveMediaUrl(ctx.baseUrl, wireString(v, at)),
+    ),
     tracks: readRequired(
       json,
       'tracks',
@@ -8339,6 +8359,7 @@ Map<String, Object?> encodeReviewEntryDetail(ReviewEntryDetail value) => {
   if (value.decidedAt case final v?) 'decidedAt': v.toUtc().toIso8601String(),
   'decidedBy': ?value.decidedBy,
   'revertible': value.revertible,
+  'artUrl': ?value.artUrl,
   'tracks': [for (final e in value.tracks) encodeReviewTrack(e)],
   'candidates': [for (final e in value.candidates) encodeReviewCandidate(e)],
   'uploadedByName': ?value.uploadedByName,

@@ -200,11 +200,25 @@ func pendingUnitOf(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx,
 	return pendingUnitIn(t, ctx, svc, uc, media, "", paths...)
 }
 
-// pendingUnitIn is pendingUnitOf for files sent from one folder.
+// pendingUnitIn is pendingUnitOf for files sent from one folder. The
+// entry's picture is read before it answers.
 func pendingUnitIn(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, media, folder string, paths ...string) string {
 	t.Helper()
+	done := completedBatch(t, ctx, svc, uc, groupingAlbum, media, folder, paths...)
+	if len(done.ReviewEntryIDs) != 1 {
+		t.Fatalf("the album opened %d entries, want one", len(done.ReviewEntryIDs))
+	}
+	svc.Ingest.fillEntryPictures(ctx, done.ReviewEntryIDs)
+	return done.ReviewEntryIDs[0]
+}
+
+// completedBatch sends files from one folder as a batch grouped as
+// grouping that asks to be identified, and completes it. The entries'
+// pictures are read off the call.
+func completedBatch(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, grouping, media, folder string, paths ...string) UploadBatchDTO {
+	t.Helper()
 	yes := true
-	b, err := svc.Ingest.CreateUploadBatch(ctx, uc, UploadBatchCreateParams{Grouping: groupingAlbum, MediaType: media, Identify: &yes})
+	b, err := svc.Ingest.CreateUploadBatch(ctx, uc, UploadBatchCreateParams{Grouping: grouping, MediaType: media, Identify: &yes})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,10 +229,7 @@ func pendingUnitIn(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx,
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(done.ReviewEntryIDs) != 1 {
-		t.Fatalf("the album opened %d entries, want one", len(done.ReviewEntryIDs))
-	}
-	return done.ReviewEntryIDs[0]
+	return done
 }
 
 // failingPlan makes an import's plan fail.

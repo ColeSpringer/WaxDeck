@@ -376,7 +376,10 @@ components:
             `playlist` absent when deleted or replaced under a new pid).
 
 
-            Markers carry only `pid` and hydrate nothing: `review`, `upload`,
+            Markers carry only `pid` and hydrate nothing: `review`,
+            `review-covers` (the server has settled the candidates' covers
+            of the review entry `pid` names, each fetched, known to have
+            none, or given up on, so refetch that entry), `upload`,
             `task` (a task was queued, started, asked to cancel or ended;
             refetch that surface), `task-progress` (a task's progress
             moved, or its `activity`, which marks it about once every two
@@ -389,7 +392,9 @@ components:
             message marked at most every fifteen seconds; refetch
             `GET /jobs` or `GET /jobs/{pid}`). `job`
             reaches administrators; a targeted job's, while it runs, only
-            whoever started it.
+            whoever started it. `review-covers` reaches the accounts a
+            `review` marker for that entry does: every administrator and
+            the entry's uploader.
 
 
             `health` carries no `pid`: the library's health moved (a sweep

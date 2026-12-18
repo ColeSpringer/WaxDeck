@@ -50,6 +50,9 @@ type Ingest struct {
 	// reviewTallyHook runs as the inbox recounts its review queue, in a
 	// test; nothing in the server sets it.
 	reviewTallyHook func()
+	// pictureFillHook runs as a fill has stored an entry's picture and
+	// before it records it, in a test. Nothing in the server sets it.
+	pictureFillHook func(entryID string)
 	// batchFinalizeMu serializes upload-batch finalization (the flip,
 	// entry opening, and member linking as one unit): two concurrent
 	// finalizes of one batch would otherwise both gather the same
@@ -59,6 +62,8 @@ type Ingest struct {
 	// reviewInboxMu serializes syncReviewInbox's read of the queue and
 	// write of the rows, so an older count never lands over a newer one.
 	reviewInboxMu sync.Mutex
+	// pictureFillMu runs one picture fill at a time (fillEntryPictures).
+	pictureFillMu sync.Mutex
 	// engine is the release matching engine; nil when no candidate
 	// source is configured (review entries then hold no candidates).
 	engine *match.Engine
@@ -120,6 +125,14 @@ type Ingest struct {
 	// entry, for its revert.
 	releaseCovers  ReleaseCovers
 	reviewCoverDir string
+	// candidateCovers keeps candidates' covers and review entries' own
+	// pictures under the data dir, nil only on a core never opened.
+	candidateCovers *candidateCoverStore
+	// coverArchive asks the archive for candidates' covers, for the
+	// worker and approvals, nil when matching is off. coverWork is the
+	// candidate cover worker's state.
+	coverArchive *coverArchive
+	coverWork    coverWork
 	// sidecar is the attestation sidecar's probe and its last answer.
 	sidecar sidecarWatch
 }
@@ -128,6 +141,7 @@ func newIngest(c *core, cfg Config) *Ingest {
 	return &Ingest{
 		core:            c,
 		matchWake:       make(chan struct{}, 1),
+		coverWork:       coverWork{wake: make(chan struct{}, 1), fails: map[coverKey]int{}},
 		uploadRetention: cmp.Or(cfg.UploadRetention, 7*24*time.Hour),
 		openedNS:        time.Now().UnixNano(),
 	}

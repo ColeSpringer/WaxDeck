@@ -816,7 +816,13 @@ func (l *Ingest) openLinkedReviewEntry(ctx context.Context, e wdb.ReviewEntry, p
 	e.Payload = string(raw)
 	e.TrackCount = len(payload.Tracks)
 	e.CreatedAtNS = time.Now().UnixNano()
+	// Stored ahead of the row that names it, unless the opener reads it
+	// after (a pending reference).
+	if e.ArtRef != artRefPending {
+		e.ArtRef = l.openingArtRef(ctx, &e, payload.Tracks)
+	}
 	if err := l.db.InsertReviewEntryLinked(ctx, e, uploadIDs); err != nil {
+		l.dropRendition(e.ID)
 		return "", &Error{Kind: KindInternal, Err: err}
 	}
 	if identify {
@@ -1830,6 +1836,9 @@ func (l *Ingest) identifyEntry(ctx context.Context, entry *wdb.ReviewEntry) erro
 	case acceptBest:
 		l.autoApplyEntry(ctx, entry, &payload, acceptMBID, true)
 	}
+	// A day-old miss this run names is asked again, and the cover worker
+	// looks at what it named.
+	l.coversNamed(entry.ID, payload.Candidates)
 	l.notifyReview(ctx, entry.ID, entry.UploadedBy, entry.Origin, reviewMayJoin)
 	l.notifyIdentified(ctx, entry.ID)
 	return nil
@@ -2359,7 +2368,13 @@ func (l *Ingest) applyEntry(ctx context.Context, entry *wdb.ReviewEntry, payload
 		// artists are the approved ones once the batch committed.
 		ids := l.planReleaseIdentity(ctx, cand, order, &snapshot)
 		ids = append(ids, l.planArtistIdentity(ctx, cand, trackCredits, order, &snapshot)...)
-		covers, w := l.planApprovalArt(ctx, entry.ID, cand, order, before, &snapshot)
+		// The cover store keeps an auto-apply's covers as background
+		// writes, which never evict what pending entries show.
+		artCtx := ctx
+		if auto {
+			artCtx = withAutoApply(ctx)
+		}
+		covers, w := l.planApprovalArt(artCtx, entry.ID, cand, order, before, &snapshot)
 		warnings = append(warnings, w...)
 		if err := l.recordApplying(ctx, entry, snapshot); err != nil {
 			l.dropUnrecordedCovers(covers)

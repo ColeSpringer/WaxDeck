@@ -137,6 +137,42 @@ func (f *fakeReleaseLookup) ReleaseMBIDsForRecording(_ context.Context, _, _ str
 // what the composer's NoCover field exists to carry.
 var errUpstream = errors.New("test: nothing upstream")
 
+// A throttle is the archive refusing every release, not one: the walk
+// stops there rather than spend more paced asks on an archive that said
+// slow down, and the caller hears the throttle.
+func TestRecordingCoverStopsAtAThrottle(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/release/"), "/")
+		mu.Lock()
+		asked = append(asked, id)
+		mu.Unlock()
+		if id == "refused" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "image/png")
+		w.Write(pngBytes())
+	}))
+	defer srv.Close()
+
+	rc := RecordingCover{
+		MB:      &fakeReleaseLookup{ids: []string{"refused", "next", "last"}},
+		CAA:     testCAA(srv, 0),
+		NoCover: errUpstream,
+	}
+	if _, err := rc.FrontCover(context.Background(), "a-ha", "Take On Me"); !errors.Is(err, ErrThrottled) {
+		t.Fatalf("err = %v, want ErrThrottled", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"refused"}; !slices.Equal(asked, want) {
+		t.Fatalf("asked %q, want %q", asked, want)
+	}
+}
+
 func TestRecordingCoverWalksUntilOneReleaseHasArt(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
@@ -1022,5 +1058,92 @@ func TestCoverArtGroupFront(t *testing.T) {
 	want := []string{"/release-group/rg-1/front-500", "/release-group/bare/front-500", "/release/bare/front-500"}
 	if !slices.Equal(paths, want) {
 		t.Errorf("asked %v, want %v (one ask per bare id)", paths, want)
+	}
+}
+
+// The archive's own etiquette: one request per 1.1 s unless configured.
+func TestCoverArtDefaultPace(t *testing.T) {
+	if got := NewCoverArt(CoverArtConfig{}).core.minInterval; got != 1100*time.Millisecond {
+		t.Fatalf("default interval = %v, want 1.1s", got)
+	}
+}
+
+// A throttle is the archive asking for a slower pace, not a release
+// without a cover: it is the throttle error and it is asked again.
+func TestCoverArtThrottleIsNotAMiss(t *testing.T) {
+	t.Parallel()
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable} {
+		var hits atomic.Int64
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			hits.Add(1)
+			w.WriteHeader(status)
+		}))
+		caa := testCAA(srv, 0)
+		for _, fetch := range []func(context.Context, string) ([]byte, string, error){caa.FrontCover, caa.GroupFrontCover} {
+			for range 2 {
+				if _, _, err := fetch(context.Background(), "rel-1"); !errors.Is(err, ErrThrottled) || errors.Is(err, ErrNoCover) {
+					t.Errorf("%d: err = %v, want ErrThrottled", status, err)
+				}
+			}
+		}
+		if got := hits.Load(); got != 4 {
+			t.Errorf("%d: asked %d times, want 4 (a throttle is never remembered)", status, got)
+		}
+		srv.Close()
+	}
+}
+
+// A fetch that waited for its slot asks its caller once more before
+// asking the archive: the cover may have arrived another way meanwhile.
+func TestCoverArtFetchCheckRunsAfterTheWait(t *testing.T) {
+	t.Parallel()
+	const interval = 100 * time.Millisecond
+	var hits atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "image/png")
+		w.Write(pngBytes())
+	}))
+	defer srv.Close()
+	caa := NewCoverArt(CoverArtConfig{BaseURL: srv.URL, HTTPClient: srv.Client(), MinInterval: interval})
+	if _, _, err := caa.FrontCover(context.Background(), "rel-0"); err != nil {
+		t.Fatal(err)
+	}
+	slotOf := func() time.Time {
+		caa.core.mu.Lock()
+		defer caa.core.mu.Unlock()
+		return caa.core.hosts[strings.TrimPrefix(srv.URL, "http://")].next
+	}
+
+	errStored := errors.New("stored meanwhile")
+	slot := slotOf()
+	var checks int
+	var checkedAt time.Time
+	ctx := WithFetchCheck(context.Background(), func(context.Context) error {
+		checks++
+		checkedAt = time.Now()
+		return errStored
+	})
+	if _, _, err := caa.GroupFrontCover(ctx, "rg-1"); err != errStored {
+		t.Fatalf("err = %v, want the check's own error", err)
+	}
+	if checks != 1 || checkedAt.Before(slot) {
+		t.Fatalf("checked %d times, %v before the slot, want once after it", checks, slot.Sub(checkedAt))
+	}
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("the archive was asked %d times, want once (no request after a refusing check)", got)
+	}
+
+	// A check that lets the fetch go runs before the request.
+	var hitsAtCheck int64 = -1
+	ctx = WithFetchCheck(context.Background(), func(context.Context) error {
+		hitsAtCheck = hits.Load()
+		return nil
+	})
+	if data, _, err := caa.FrontCover(ctx, "rel-1"); err != nil || len(data) == 0 {
+		t.Fatalf("fetch = (%d bytes, %v), want the cover", len(data), err)
+	}
+	if hitsAtCheck != 1 || hits.Load() != 2 {
+		t.Fatalf("check saw %d requests, archive saw %d, want 1 then 2", hitsAtCheck, hits.Load())
 	}
 }

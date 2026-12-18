@@ -331,17 +331,21 @@ class ServerSyncEvent {
   /// mark missing from it was deleted); or `playlist` (`pid`; `playlist` absent
   /// when deleted or replaced under a new pid).
   ///
-  /// Markers carry only `pid` and hydrate nothing: `review`, `upload`, `task`
-  /// (a task was queued, started, asked to cancel or ended; refetch that
-  /// surface), `task-progress` (a task's progress moved, or its `activity`,
-  /// which marks it about once every two seconds a task and on every change of
-  /// phase; refetch it, though it is not news), `entity-state` (an artist or
-  /// album was starred or rated), and `job` (the `jb-` catalog job ended, or,
-  /// for a scan, analysis, enrichment, organize run, organize undo, library
-  /// removal or emptying the trash, was first seen, crossed another five
-  /// percent of progress or changed its message, a message marked at most every
-  /// fifteen seconds; refetch `GET /jobs` or `GET /jobs/{pid}`). `job` reaches
-  /// administrators; a targeted job's, while it runs, only whoever started it.
+  /// Markers carry only `pid` and hydrate nothing: `review`, `review-covers`
+  /// (the server has settled the candidates' covers of the review entry `pid`
+  /// names, each fetched, known to have none, or given up on, so refetch that
+  /// entry), `upload`, `task` (a task was queued, started, asked to cancel or
+  /// ended; refetch that surface), `task-progress` (a task's progress moved, or
+  /// its `activity`, which marks it about once every two seconds a task and on
+  /// every change of phase; refetch it, though it is not news), `entity-state`
+  /// (an artist or album was starred or rated), and `job` (the `jb-` catalog
+  /// job ended, or, for a scan, analysis, enrichment, organize run, organize
+  /// undo, library removal or emptying the trash, was first seen, crossed
+  /// another five percent of progress or changed its message, a message marked
+  /// at most every fifteen seconds; refetch `GET /jobs` or `GET /jobs/{pid}`).
+  /// `job` reaches administrators; a targeted job's, while it runs, only
+  /// whoever started it. `review-covers` reaches the accounts a `review` marker
+  /// for that entry does: every administrator and the entry's uploader.
   ///
   /// `health` carries no `pid`: the library's health moved (a sweep was queued,
   /// finished or failed, or a fix started or finished), so re-read

@@ -64,8 +64,8 @@ type core struct {
 	// empty.
 	authorization string
 
-	mu   sync.Mutex
-	next map[string]time.Time
+	mu    sync.Mutex
+	hosts map[string]*hostPace
 
 	cacheMu sync.Mutex
 	cache   map[string]cacheEntry
@@ -106,7 +106,7 @@ func newBoundedCore(client *http.Client, userAgent string, minInterval time.Dura
 		httpClient:  client,
 		userAgent:   userAgent,
 		minInterval: minInterval,
-		next:        make(map[string]time.Time),
+		hosts:       make(map[string]*hostPace),
 		cache:       make(map[string]cacheEntry),
 		maxEntries:  maxEntries,
 		maxBytes:    maxCacheBytes,
@@ -208,27 +208,78 @@ func (c *core) do(ctx context.Context, method, rawURL, contentType string, reqBo
 	return body, resp.StatusCode, nil
 }
 
+// hostPace is one host's pacing state, guarded by core.mu.
+type hostPace struct {
+	// next is when the host's following request may start.
+	next time.Time
+	// urgent counts the urgent waiters, and changed is closed when that
+	// count falls to zero so the waiters yielding to them look again.
+	urgent  int
+	changed chan struct{}
+}
+
 // pace blocks until the host's next-allowed time, honoring context
 // cancellation while waiting, then reserves the following slot.
 func (c *core) pace(ctx context.Context, host string) error {
+	return c.paceFor(ctx, host, false)
+}
+
+// paceFor is pace with a priority: an urgent waiter takes the first slot
+// that frees, and a waiter that is not urgent yields while one is waiting
+// for the same host.
+func (c *core) paceFor(ctx context.Context, host string, urgent bool) error {
+	c.mu.Lock()
+	h := c.hosts[host]
+	if h == nil {
+		h = &hostPace{}
+		c.hosts[host] = h
+	}
+	if urgent {
+		h.urgent++
+		// Taken or given up, the waiter leaves no count behind.
+		defer func() {
+			c.mu.Lock()
+			h.urgent--
+			if h.urgent == 0 && h.changed != nil {
+				close(h.changed)
+				h.changed = nil
+			}
+			c.mu.Unlock()
+		}()
+	}
 	for {
-		c.mu.Lock()
 		now := time.Now()
-		next, ok := c.next[host]
-		if !ok || !now.Before(next) {
-			c.next[host] = now.Add(c.minInterval)
+		free := !now.Before(h.next)
+		if free && (urgent || h.urgent == 0) {
+			h.next = now.Add(c.minInterval)
 			c.mu.Unlock()
 			return nil
 		}
-		delay := next.Sub(now)
+		var wake <-chan struct{}
+		var timer *time.Timer
+		var fired <-chan time.Time
+		if free {
+			// Yield to the urgent waiter: wake when it has gone, and
+			// look at the slot it left again.
+			if h.changed == nil {
+				h.changed = make(chan struct{})
+			}
+			wake = h.changed
+		} else {
+			timer = time.NewTimer(h.next.Sub(now))
+			fired = timer.C
+		}
 		c.mu.Unlock()
-		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
-			timer.Stop()
+			if timer != nil {
+				timer.Stop()
+			}
 			return ctx.Err()
-		case <-timer.C:
+		case <-wake:
+		case <-fired:
 		}
+		c.mu.Lock()
 	}
 }
 

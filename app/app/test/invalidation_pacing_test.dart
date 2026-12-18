@@ -403,6 +403,18 @@ class _ReviewQueue extends FakeRepository {
   }
 }
 
+/// Counts the review queue's page reads and each entry's detail reads.
+class _ReviewEntries extends _ReviewQueue {
+  /// The entry each detail read asked for, in call order.
+  final entryReads = <String>[];
+
+  @override
+  Future<ReviewEntryDetail> getReviewEntry(String entryId) {
+    entryReads.add(entryId);
+    return super.getReviewEntry(entryId);
+  }
+}
+
 /// Holds every facet read from the head of a dimension while [headGate]
 /// is set; a read from a letter answers at once.
 class _HeldHead extends FakeRepository {
@@ -2004,6 +2016,91 @@ void main() {
         reason: 'and once more when the run goes quiet',
       );
       expect(repo.widest, 1, reason: 'a pass waits for the walk before it');
+      await _unbind(tester, s.container);
+    });
+  });
+
+  group("an entry's covers settling", () {
+    /// A bound administrator session over two review entries, its user
+    /// stream's cursor minted and its first reads landed.
+    Future<(_Session, _ReviewEntries)> session(WidgetTester tester) async {
+      final repo = _ReviewEntries()
+        ..sessionState = const SessionState(
+          authenticated: true,
+          user: WaxDeckUser(id: 'us-1', username: 'admin'),
+        )
+        ..reviewEntries = [testReviewEntry('rv-1'), testReviewEntry('rv-2')];
+      final s = _bound(repo);
+      s.container.listen(prefsControllerProvider, (_, _) {});
+      await s.container.read(prefsControllerProvider.future);
+      await tester.pump();
+      await s.sync.pullServer();
+      await tester.pump(kUserRefreshWindow * 2);
+      return (s, repo);
+    }
+
+    var since = 0;
+    Future<void> markers(_Session s, _ReviewEntries repo, List<String> ids) {
+      repo.serverPages.add(
+        ServerSyncPage(
+          userId: 'us-1',
+          events: [
+            for (final id in ids)
+              ServerSyncEvent(kind: 'review-covers', pid: id),
+          ],
+          nextSince: 'scur-${++since}',
+        ),
+      );
+      return s.sync.pullServer();
+    }
+
+    testWidgets('refetches an open entry once a window, however many '
+        'markers name it', (tester) async {
+      final (s, repo) = await session(tester);
+      s.container.listen(reviewEntryProvider('rv-1'), (_, _) {});
+      await tester.pump(_tick);
+      repo.entryReads.clear();
+
+      await markers(s, repo, ['rv-1', 'rv-1']);
+      await tester.pump(_tick);
+      expect(repo.entryReads, ['rv-1'], reason: 'at once');
+      await markers(s, repo, ['rv-1']);
+      await tester.pump(kUserRefreshWindow * 2);
+      expect(repo.entryReads, ['rv-1'], reason: 'its refetch already ran');
+
+      // A window later the entry's covers can have moved again.
+      await markers(s, repo, ['rv-1']);
+      await tester.pump(_tick);
+      expect(repo.entryReads, ['rv-1', 'rv-1']);
+      await _unbind(tester, s.container);
+    });
+
+    testWidgets('leaves an entry nobody has open alone', (tester) async {
+      final (s, repo) = await session(tester);
+      s.container.listen(reviewEntryProvider('rv-1'), (_, _) {});
+      await tester.pump(_tick);
+      repo.entryReads.clear();
+
+      await markers(s, repo, ['rv-2']);
+      await tester.pump(kUserRefreshWindow * 2);
+      expect(repo.entryReads, isEmpty);
+      expect(s.container.exists(reviewEntryProvider('rv-2')), isFalse);
+      await _unbind(tester, s.container);
+    });
+
+    testWidgets('reads nothing else the user stream feeds', (tester) async {
+      final (s, repo) = await session(tester);
+      s.container.listen(reviewQueueProvider, (_, _) {});
+      s.container.listen(reviewEntryProvider('rv-1'), (_, _) {});
+      s.container.listen(reviewEntryProvider('rv-2'), (_, _) {});
+      await tester.pump(_tick);
+      repo.entryReads.clear();
+      repo.cursors.clear();
+
+      await markers(s, repo, ['rv-1']);
+      await tester.pump(kUserRefreshWindow * 3);
+      expect(repo.entryReads, ['rv-1']);
+      expect(repo.cursors, isEmpty, reason: 'the queue is not read again');
       await _unbind(tester, s.container);
     });
   });

@@ -73,13 +73,19 @@ func uploadBatchDTO(b wdb.UploadBatch) UploadBatchDTO {
 		CreatedAt:  time.Unix(0, b.CreatedAtNS).UTC(),
 		ExpiresAt:  time.Unix(0, b.ExpiresAtNS).UTC(),
 	}
-	// A malformed document (impossible through this code) reads as no
-	// entries rather than failing the whole view.
-	var ids []string
-	if err := json.Unmarshal([]byte(b.ReviewEntryIDs), &ids); err == nil {
-		dto.ReviewEntryIDs = ids
-	}
+	dto.ReviewEntryIDs = batchEntryIDs(b)
 	return dto
+}
+
+// batchEntryIDs are the entries a batch row records. A malformed list
+// (impossible through this code) reads as none rather than failing the
+// whole view.
+func batchEntryIDs(b wdb.UploadBatch) []string {
+	var ids []string
+	if json.Unmarshal([]byte(b.ReviewEntryIDs), &ids) != nil {
+		return nil
+	}
+	return ids
 }
 
 // CreateUploadBatch opens a batch for grouped sessions, mirroring
@@ -221,22 +227,41 @@ func (l *Ingest) CompleteUploadBatch(ctx context.Context, uc *UserCtx, id string
 		defer l.batchFinalizeMu.Unlock()
 		b, members, flipped, err := l.db.FinalizeUploadBatch(ctx, id, batchFinalized)
 		if errors.Is(err, wdb.ErrNotFound) {
-			return b, nil, errNotFound("no such upload batch")
+			return wdb.UploadBatch{}, nil, errNotFound("no such upload batch")
 		}
 		if err != nil {
-			return b, nil, &Error{Kind: KindInternal, Err: err}
+			return wdb.UploadBatch{}, nil, &Error{Kind: KindInternal, Err: err}
 		}
 		if !flipped && b.State == batchExpired {
-			return b, nil, &Error{Kind: KindConflict,
+			return wdb.UploadBatch{}, nil, &Error{Kind: KindConflict,
 				Msg: "the batch expired; the files that arrived were already sent to review"}
 		}
 		return l.openBatchEntries(ctx, b, members)
 	}()
 	if err != nil {
+		// The entries opened before the failure have their pictures read
+		// all the same.
+		l.fillBatchPictures(b)
 		return UploadBatchDTO{}, err
 	}
 	l.importDeclinedEntries(declined)
+	l.fillBatchPictures(b)
 	return uploadBatchDTO(b), nil
+}
+
+// fillBatchPictures reads, off the caller, the pictures of the entries a
+// batch records. The entries open with their pictures pending, so a large
+// batch holds the finalize lock for its rows alone. A declined entry
+// whose import landed first is passed over.
+func (l *Ingest) fillBatchPictures(b wdb.UploadBatch) {
+	ids := batchEntryIDs(b)
+	if len(ids) == 0 {
+		return
+	}
+	l.workers.GoOnce(l.procCtx, "entry-pictures", func(ctx context.Context) error {
+		l.fillEntryPictures(ctx, ids)
+		return nil
+	})
 }
 
 // importDeclinedEntries lands what a finalize opened for a submission
@@ -276,28 +301,29 @@ func (l *Ingest) DrainExpiredUploadBatches(ctx context.Context) bool {
 }
 
 // expireBatch finalizes one overdue or half-repaired batch. Only the
-// entry opening takes the finalize lock.
+// entry opening takes the finalize lock. The entries' pictures are read
+// after it, before the next batch.
 func (l *Ingest) expireBatch(ctx context.Context, id string) bool {
-	declined, ok := func() ([]string, bool) {
+	fb, declined, ok := func() (wdb.UploadBatch, []string, bool) {
 		l.batchFinalizeMu.Lock()
 		defer l.batchFinalizeMu.Unlock()
 		fb, members, _, err := l.db.FinalizeUploadBatch(ctx, id, batchExpired)
 		if err != nil {
 			l.log.Warn("expiring upload batch", "batch", id, "err", err)
-			return nil, false
+			return wdb.UploadBatch{}, nil, false
 		}
-		_, declined, err := l.openBatchEntries(ctx, fb, members)
+		fb, declined, err := l.openBatchEntries(ctx, fb, members)
 		if err != nil {
 			l.log.Warn("opening entries for expired batch", "batch", id, "err", err)
-			return nil, false
+			return fb, nil, false
 		}
-		return declined, true
+		return fb, declined, true
 	}()
-	if !ok {
-		return false
+	if ok {
+		l.importDeclinedEntries(declined)
 	}
-	l.importDeclinedEntries(declined)
-	return true
+	l.fillEntryPictures(ctx, batchEntryIDs(fb))
+	return ok
 }
 
 // openBatchEntries groups a closed batch's gathered members per its
@@ -440,6 +466,7 @@ func (l *Ingest) openBatchEntries(ctx context.Context, b wdb.UploadBatch, member
 			unitDocs = append(unitDocs, d.doc)
 		}
 		first := unitDocs[0]
+		// The picture is read after the finalize lock (fillBatchPictures).
 		entry := wdb.ReviewEntry{
 			Kind:       reviewKindImport,
 			MediaType:  b.MediaType,
@@ -448,6 +475,7 @@ func (l *Ingest) openBatchEntries(ctx context.Context, b wdb.UploadBatch, member
 			UploadedBy: b.UserID,
 			Title:      firstNonEmpty(first.Tags["ALBUM"], first.Title),
 			Artist:     firstNonEmpty(first.Tags["ALBUMARTIST"], first.Artist),
+			ArtRef:     artRefPending,
 		}
 		if isBookMedia(b.MediaType) && len(unit) > 1 {
 			dirs := make([]string, 0, len(unit))

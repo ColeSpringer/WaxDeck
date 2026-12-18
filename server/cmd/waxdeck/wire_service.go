@@ -111,9 +111,10 @@ func newServiceConfig(ctx context.Context, cfg *config, secret []byte, store *db
 	}
 	if matchSource != nil {
 		svcCfg.MatchSource = matchSource
-		// One archive client for radio artwork and approval covers: a
-		// second would be an unpaced caller against a service that allows
-		// one request a second.
+		// One archive client for radio artwork, candidates' covers and
+		// approval covers, so all of them share its pace: one request every
+		// 1.1 s, a floor WaxDeck keeps of its own accord, not a limit the
+		// archive sets. A second client would keep a second pace beside it.
 		coverArt := waxproviders.NewCoverArt(waxproviders.CoverArtConfig{BaseURL: cfg.matching.coverArtBase, UserAgent: agent})
 		svcCfg.ReleaseCovers = coverArt
 		// The ISRC upgrade and the archive half of the rung above ride the

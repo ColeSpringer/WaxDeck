@@ -211,3 +211,33 @@ note.
   an artist's id clear drops its identity marker as an album's and a
   group's do. Shipped workaround: an administrator's forced identity run
   (`runEnrichment` with `forcePhases: [identity]`).
+- **The front a set of files not yet cataloged would give their unit
+  cannot be asked.** A file's half is exported (`meta.NewReader().Inspect`
+  gives `FileMeta.CoverArt`, `scan.NewCovers().Stated` the scan's
+  embedded-or-folder rule), but the unit's lives only in the catalog: an
+  album takes the cover of its earliest-cataloged member that has a real
+  one, else of its earliest member with a placeholder
+  (`store/sqlite/artwalk.go`), and a book its
+  primary part's, else the first part after it that states one
+  (`model/repo.go`). `ImportAcquiredUnit` reads every file of the unit
+  and answers no cover (`AcquiredUnitResult`, `AcquiredFileResult`).
+  Real use: an uploaded album folder, a playlist downloaded as an album,
+  and an audiobook uploaded or downloaded in parts, each waiting in the
+  review queue, whose row and entry show the picture the files carry.
+  Wanted: a side-effect-free call over `[]AcquiredFile` and a kind that
+  answers the front the unit would draw once filed (the picture, and
+  whether it is a placeholder) by the same rules, without hashing the
+  audio. Shipped workaround: the first file in plan order whose picture
+  `Inspect` reads, which equals WaxBin's answer for the units hosts
+  send (an album's tracks carry one cover, a playlist album is all
+  placeholders, a book's primary part is its first).
+- **A cover's hash and the level that answered it are two calls.**
+  `ArtHashes` answers many references' cover hashes in one call but not
+  the level of the walk that answered, and `ArtProvenance` answers the
+  level for one reference. Real use: the review queue shows a filed
+  entry's art only where its first item's own cover, its album's or its
+  release group's answers, since an untagged rip with no cover file
+  walks to its artist's photo or its genre's picture, which is not the
+  unit's. Wanted: `ArtHashes` with the answering level (or a batch
+  `ArtProvenance`). Shipped workaround: one `ArtProvenance` per filed
+  entry on each queue page.

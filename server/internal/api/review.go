@@ -47,6 +47,13 @@ func reviewEntryJSON(e service.ReviewEntryDTO) ReviewEntry {
 	if e.Revertible {
 		out.Revertible = new(true)
 	}
+	// The item's or album's cover once the files are in the library,
+	// else the entry's own rendition of what its staged files carry.
+	if e.ArtPID != "" {
+		out.ArtUrl = artURL(e.ArtPID, e.ArtHash)
+	} else {
+		out.ArtUrl = reviewEntryArtURL(e.ID, e.ArtHash)
+	}
 	if e.Best != nil {
 		out.Best = &CandidateSummary{
 			Mbid: e.Best.MBID, Title: e.Best.Title, Artist: e.Best.Artist,
@@ -98,6 +105,7 @@ func reviewDetailJSON(d service.ReviewDetailDTO) ReviewEntryDetail {
 		DecidedAt: base.DecidedAt, DecidedBy: base.DecidedBy, Best: base.Best,
 		DuplicateCount: base.DuplicateCount,
 		Revertible:     base.Revertible,
+		ArtUrl:         base.ArtUrl,
 		Tracks:         make([]ReviewTrack, 0, len(d.Tracks)),
 		Candidates:     make([]ReviewCandidate, 0, len(d.Candidates)),
 	}
@@ -137,10 +145,13 @@ func reviewDetailJSON(d service.ReviewDetailDTO) ReviewEntryDetail {
 		}
 		out.Tracks = append(out.Tracks, rt)
 	}
-	for _, c := range d.Candidates {
+	for i, c := range d.Candidates {
 		rc := ReviewCandidate{
 			Mbid: c.MBID, Title: c.Title, Artist: c.Artist, SimilarityPct: c.SimilarityPct,
 			Pairings: make([]CandidatePairing, 0, len(c.Pairings)),
+		}
+		if i < len(d.CandidateArt) {
+			rc.ArtUrl = reviewCandidateArtURL(d.ID, c.MBID, d.CandidateArt[i])
 		}
 		if c.ReleaseGroupMBID != "" {
 			rc.ReleaseGroupMbid = new(c.ReleaseGroupMBID)

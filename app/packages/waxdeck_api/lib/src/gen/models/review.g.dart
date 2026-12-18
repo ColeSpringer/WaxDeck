@@ -203,6 +203,7 @@ class ReviewCandidate {
     this.format,
     this.disambiguation,
     this.status,
+    this.artUrl,
     this.components = const [],
     this.missingTitles = const [],
     this.extraTrackIndexes = const [],
@@ -255,6 +256,14 @@ class ReviewCandidate {
   /// promotional release and a bootleg. A string, not a closed enum. Absent
   /// when MusicBrainz gives none.
   final String? status;
+
+  /// Origin-relative URL of the release's front cover, or its release group's
+  /// when the release has none, carrying its version in `v`, as
+  /// `getReviewCandidateArt` serves it. Absent until the server holds one: it
+  /// fetches candidates' covers in the background, and the entry's
+  /// `review-covers` marker says when they are settled.
+  /// Arrives resolved against the client's base URL.
+  final String? artUrl;
 
   /// Match quality in percent (0 to 100).
   final double similarityPct;
@@ -364,6 +373,7 @@ class ReviewEntry {
     this.decidedAt,
     this.decidedBy,
     this.revertible = false,
+    this.artUrl,
   });
 
   /// Entry pid.
@@ -434,6 +444,20 @@ class ReviewEntry {
   /// administrator, the person who decided the entry, or the uploader of an
   /// entry nobody decided. False on every other entry.
   final bool revertible;
+
+  /// Origin-relative URL of the unit's picture, carrying its version in `v`.
+  /// While the files wait in staging it is the picture they carry, as
+  /// `getReviewEntryArt` serves it. Once they are in the library it is the
+  /// cover the item of its first file shows, for one file or several, as
+  /// `getItemArt` serves it: the file's own, else its album's or its release
+  /// group's. Absent while staged files carry no picture, and for an upload
+  /// batch's entries until the server has read their files' pictures, which a
+  /// `review` marker announces. Absent once they are in the library when every
+  /// file landed on an item the library already held, and when that item shows
+  /// none of those covers (an artist's photo or a genre's picture is not the
+  /// unit's).
+  /// Arrives resolved against the client's base URL.
+  final String? artUrl;
 }
 
 /// One review entry with its full evidence.
@@ -457,6 +481,7 @@ class ReviewEntryDetail extends ReviewEntry {
     super.decidedAt,
     super.decidedBy,
     super.revertible,
+    super.artUrl,
     this.tracks = const [],
     this.candidates = const [],
     this.uploadedByName,

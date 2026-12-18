@@ -291,10 +291,10 @@ Every entry carries a gate tag saying what actually blocks it:
 
 - `[in-repo]` **The MusicBrainz and Cover Art Archive base overrides
   stop short of enrichment.** `WAXDECK_MUSICBRAINZ_BASE` and
-  `WAXDECK_COVERART_BASE` reach matching, radio artwork and the cover
-  a review approval fetches (the Cover Art Archive one those two
-  only), while the catalog's enrichment pass always asks the public
-  services:
+  `WAXDECK_COVERART_BASE` reach matching, radio artwork, review
+  candidates' covers and the cover a review approval fetches (the
+  Cover Art Archive one those three only), while the catalog's
+  enrichment pass always asks the public services:
   `library.go` never hands WaxBin `MusicBrainzBaseURL` or
   `CoverArtBaseURL`. The wiring is a few lines, but the pass's
   private-address guard refuses a mirror on a private address unless

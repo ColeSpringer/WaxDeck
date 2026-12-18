@@ -256,6 +256,9 @@ const (
 	eventBookmarks    = "bookmarks"
 	eventPlaylist     = "playlist"
 	eventReview       = "review"
+	// eventReviewCovers marks the candidates' covers of one review entry
+	// settled, so a client refetches that entry alone.
+	eventReviewCovers = "review-covers"
 	eventUpload       = "upload"
 	eventTask         = "task"
 	// eventTaskProgress marks a task's progress moving: task lists
@@ -1591,7 +1594,7 @@ func (l *Library) SyncServerDelta(ctx context.Context, uc *UserCtx, since string
 	seenPrefs := false
 	for _, e := range events {
 		switch e.Kind {
-		case eventReview, eventUpload, eventTask, eventTaskProgress, eventEntityState,
+		case eventReview, eventReviewCovers, eventUpload, eventTask, eventTaskProgress, eventEntityState,
 			eventFeedDisabled, eventImportCompleted, eventEpisodeDownloaded,
 			eventPlaylistSynced, eventAccount, eventNotification,
 			eventJob, eventHealth, eventLibraries, eventServer, eventListens:

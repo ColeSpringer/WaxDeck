@@ -74,6 +74,106 @@ func TestCorePaceRespectsContext(t *testing.T) {
 	}
 }
 
+// urgentWaiting waits until host has n urgent waiters and reports whether
+// that happened before the host's slot freed, which is what makes the
+// orderings below hold by construction rather than by timing.
+func urgentWaiting(t *testing.T, c *core, host string, n int) {
+	t.Helper()
+	for {
+		c.mu.Lock()
+		h := c.hosts[host]
+		got, beforeSlot := 0, false
+		if h != nil {
+			got, beforeSlot = h.urgent, time.Now().Before(h.next)
+		}
+		c.mu.Unlock()
+		if got == n {
+			if !beforeSlot {
+				t.Fatal("the slot freed before the urgent waiter arrived: interval too short for this machine")
+			}
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// An approval must not lose the archive's next slot to a background
+// fetch that was already waiting for it.
+func TestCorePaceUrgentTakesTheNextSlot(t *testing.T) {
+	const interval = 300 * time.Millisecond
+	c := newCore(nil, "test-agent", interval)
+	if err := c.pace(context.Background(), "h"); err != nil {
+		t.Fatal(err)
+	}
+	order := make(chan string, 2)
+	go func() {
+		if err := c.paceFor(context.Background(), "h", false); err != nil {
+			t.Error(err)
+		}
+		order <- "background"
+	}()
+	time.Sleep(20 * time.Millisecond)
+	go func() {
+		if err := c.paceFor(context.Background(), "h", true); err != nil {
+			t.Error(err)
+		}
+		order <- "urgent"
+	}()
+	urgentWaiting(t, c, "h", 1)
+	if first := <-order; first != "urgent" {
+		t.Fatalf("%s took the next slot, want the urgent waiter", first)
+	}
+	<-order
+}
+
+// An urgent waiter that gives up leaves nothing behind: the waiter it
+// held back takes the slot it would have had.
+func TestCorePaceUrgentGivingUpReleasesTheSlot(t *testing.T) {
+	const interval = 300 * time.Millisecond
+	c := newCore(nil, "test-agent", interval)
+	if err := c.pace(context.Background(), "h"); err != nil {
+		t.Fatal(err)
+	}
+	c.mu.Lock()
+	slot := c.hosts["h"].next
+	c.mu.Unlock()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	gaveUp := make(chan error, 1)
+	go func() { gaveUp <- c.paceFor(ctx, "h", true) }()
+	urgentWaiting(t, c, "h", 1)
+
+	took := make(chan time.Time, 1)
+	go func() {
+		if err := c.paceFor(context.Background(), "h", false); err != nil {
+			t.Error(err)
+		}
+		took <- time.Now()
+	}()
+	cancel()
+	if err := <-gaveUp; !errors.Is(err, context.Canceled) {
+		t.Fatalf("the urgent waiter = %v, want Canceled", err)
+	}
+	c.mu.Lock()
+	left, beforeSlot := c.hosts["h"].urgent, time.Now().Before(slot)
+	c.mu.Unlock()
+	if left != 0 {
+		t.Fatalf("%d urgent waiters left behind", left)
+	}
+	if !beforeSlot {
+		t.Fatal("the urgent waiter gave up after the slot freed: interval too short for this machine")
+	}
+	select {
+	case at := <-took:
+		if !at.Before(slot.Add(interval)) {
+			t.Fatalf("the background waiter took a slot %v after the one it was owed", at.Sub(slot))
+		}
+	case <-time.After(10 * interval):
+		t.Fatal("the background waiter is still held back")
+	}
+}
+
 func TestFetchImageRequiresHTTPS(t *testing.T) {
 	c := newCore(nil, "test-agent", time.Nanosecond)
 	_, _, err := fetchImage(context.Background(), c, "http://example.com/cover.jpg")
