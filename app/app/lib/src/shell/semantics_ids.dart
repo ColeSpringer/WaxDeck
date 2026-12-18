@@ -915,6 +915,9 @@ abstract final class SemanticsIds {
       'matching-singles-$libraryPid';
   static const String reviewAcceptBestWithheld = 'review-accept-best-withheld';
   static const String reviewAddCopy = 'review-add-copy';
+  static const String reviewAnswerSuggested = 'review-answer-suggested';
+  static const String reviewAnswerUnofficial = 'review-answer-unofficial';
+  static const String reviewAnswers = 'review-answers';
   static const String reviewApprove = 'review-approve';
   static const String reviewAsIs = 'review-as-is';
   static const String reviewBulkApprove = 'review-bulk-approve';
@@ -935,13 +938,12 @@ abstract final class SemanticsIds {
   static const String reviewOpenUploads = 'review-open-uploads';
   static const String reviewPane = 'review-pane';
   static const String reviewPaneClose = 'review-pane-close';
+  static const String reviewReopen = 'review-reopen';
   static const String reviewRevert = 'review-revert';
   static String reviewRow(Object id) => 'review-row-$id';
   static const String reviewSelectToggle = 'review-select-toggle';
   static const String reviewSkip = 'review-skip';
   static const String reviewSplitter = 'review-splitter';
-  static const String reviewUnofficial = 'review-unofficial';
-  static const String reviewUseSuggested = 'review-use-suggested';
   static String trackMenu(Object pid) => 'track-menu-$pid';
 
   // search: The search screen, its filters, and the chrome that opens it.

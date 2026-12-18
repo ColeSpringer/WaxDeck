@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -184,10 +185,11 @@ func TestThePreviewIsWhatTheDecisionWrites(t *testing.T) {
 	}
 }
 
-// A decision that honours the suggestion records the name it filed the
+// A decision that files under the suggestion records the name it filed the
 // track under, even when nothing needed writing, so the decided entry
-// names its chosen row. One that did not use it records none, and an
-// import as an audiobook writes none and records none.
+// names its chosen row. An unofficial one files under it with or without
+// the flag. One that did not use it records none, and an import as an
+// audiobook writes none and records none.
 func TestADecisionRecordsTheNameItFiledUnder(t *testing.T) {
 	t.Parallel()
 	const raw = "Nas - How Ya Livin' (Official Video)"
@@ -203,9 +205,11 @@ func TestADecisionRecordsTheNameItFiledUnder(t *testing.T) {
 	}{
 		{"as-is with the suggestion", "as-is", "", raw, "Blue Room Records", true, named, "How Ya Livin'"},
 		{"unofficial with the suggestion", "unofficial", "", raw, "Blue Room Records", true, named, "How Ya Livin'"},
+		{"unofficial without the flag", "unofficial", "", raw, "Blue Room Records", false, named, "How Ya Livin'"},
 		{"as-is reading the name already", "as-is", "", "How Ya Livin'", "Nas", true, named, "How Ya Livin'"},
 		{"as-is without it", "as-is", "", raw, "Blue Room Records", false, nil, raw},
 		{"an audiobook import", "as-is", "audiobook", raw, "Blue Room Records", true, nil, raw},
+		{"an audiobook import marked unofficial", "unofficial", "audiobook", raw, "Blue Room Records", false, nil, raw},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -228,6 +232,75 @@ func TestADecisionRecordsTheNameItFiledUnder(t *testing.T) {
 				t.Errorf("track title = %q, want %q", it.Title, c.reads)
 			}
 		})
+	}
+}
+
+// An unofficial decision on a download that offers a suggestion files it
+// under the suggested name whether or not the flag is sent, a searched
+// field winning, and marks it: the queue's own unofficial sends no flag.
+func TestUnofficialFilesADownloadUnderItsSuggestedName(t *testing.T) {
+	t.Parallel()
+	const raw = "Nas - How Ya Livin' (Official Video)"
+	want := ReviewNameDTO{Artist: "Nasir Jones", Title: "How Ya Livin'"}
+	for _, use := range []bool{false, true} {
+		name := "without the flag"
+		if use {
+			name = "with the flag"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx, svc, uc := managedUploadFixture(t)
+			id := stagedSingle(t, ctx, svc, uc, raw, []string{"Blue Room Records"},
+				&reviewOverride{Artist: "Nas", Title: "How Ya Livin'"}, &reviewOverride{Artist: "Nasir Jones"})
+			got, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "unofficial", "", "", use)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Status != reviewUnofficial || !got.Revertible {
+				t.Errorf("decided entry = %s (revertible %v), want unofficial and revertible", got.Status, got.Revertible)
+			}
+			it := entryItem(t, ctx, svc, id)
+			if it.Artist != want.Artist || it.Title != want.Title {
+				t.Errorf("filed as %q by %q, want %+v", it.Title, it.Artist, want)
+			}
+			if values, locked := releaseStatus(t, ctx, svc, it.PID); !slices.Equal(values, []string{releaseStatusUnofficial}) || !locked {
+				t.Errorf("mark = %q (locked %v), want it set and locked", values, locked)
+			}
+			d, err := svc.Ingest.GetReviewEntry(ctx, uc, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d.FiledName == nil || *d.FiledName != want {
+				t.Errorf("filed name = %+v, want %+v", d.FiledName, want)
+			}
+		})
+	}
+}
+
+// A bulk unofficial decision, which carries no flag, files each download
+// under its own suggested name.
+func TestABulkUnofficialFilesEachDownloadUnderItsSuggestion(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc := managedUploadFixture(t)
+	wants := map[string]ReviewNameDTO{}
+	for _, c := range []struct{ recording, raw, artist, title string }{
+		{"first", "Nas - How Ya Livin' (Official Video)", "Nas", "How Ya Livin'"},
+		{"second", "Mobb Deep - Shook Ones (Official Video)", "Mobb Deep", "Shook Ones"},
+	} {
+		id := stagedRecording(t, ctx, svc, uc, c.recording, c.raw, []string{"Blue Room Records"},
+			&reviewOverride{Artist: c.artist, Title: c.title}, nil)
+		wants[id] = ReviewNameDTO{Artist: c.artist, Title: c.title}
+	}
+	ids := slices.Sorted(maps.Keys(wants))
+	for _, o := range svc.Ingest.DecideReviewBulk(ctx, uc, ids, "unofficial") {
+		if !o.OK {
+			t.Fatalf("bulk outcome = %+v, want it decided", o)
+		}
+	}
+	for _, id := range ids {
+		if it := entryItem(t, ctx, svc, id); it.Artist != wants[id].Artist || it.Title != wants[id].Title {
+			t.Errorf("filed as %q by %q, want %+v", it.Title, it.Artist, wants[id])
+		}
 	}
 }
 

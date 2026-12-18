@@ -237,6 +237,11 @@ func TestTheNewDecisionsRevertToKeepAsIs(t *testing.T) {
 			if !got.Revertible {
 				t.Error("the decision reads not revertible")
 			}
+			// Each files the download under the suggested name, flag or no
+			// flag on an unofficial decision.
+			if it := entryItem(t, ctx, svc, id); it.Title != "How Ya Livin'" || it.Artist != "Nas" {
+				t.Errorf("decided = %q by %q, want the suggested name", it.Title, it.Artist)
+			}
 			reverted, err := svc.Ingest.RevertReviewEntry(ctx, uc, id)
 			if err != nil {
 				t.Fatalf("revert: %v", err)

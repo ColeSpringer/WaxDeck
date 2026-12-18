@@ -705,6 +705,37 @@ final List<_Scenario> _scenarios = <_Scenario>[
     ),
   ),
   _scenario(
+    'a pick group',
+    () => SizedBox(
+      width: 460,
+      child: WaxPickGroup<String>(
+        value: 'first',
+        onChanged: (_) {},
+        label: 'Answers',
+        children: <Widget>[
+          const WaxPickRow<String>(
+            value: 'first',
+            leading: ArtworkImage(size: 48, monogram: ''),
+            figure: '96%',
+            name: 'Salt Harbour, Nightjar',
+            detail: '2019, CD',
+            note: '2 tracks missing',
+            footer: Text('Artist'),
+            semanticLabel: '96%, Salt Harbour by Nightjar',
+          ),
+          const SizedBox(height: WaxSpace.s8),
+          const WaxPickRow<String>(
+            value: 'second',
+            leading: ArtworkImage(size: 48, monogram: ''),
+            name: 'Salt Harbour, Nightjar',
+            detail: 'From the source title',
+            semanticLabel: 'Salt Harbour by Nightjar, from the source title',
+          ),
+        ],
+      ),
+    ),
+  ),
+  _scenario(
     'empty and error states',
     () => Row(
       children: <Widget>[

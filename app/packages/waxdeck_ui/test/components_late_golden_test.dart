@@ -1,8 +1,9 @@
 /// Goldens for the components that landed after the design system's own
 /// phase: the player's transport and seek clusters, settings rows, the
 /// console table, the entity header and its action bar, the palette and
-/// its shortcut sheet, the station dial, the mini player, and the
-/// controls the later phases added (the volume slider, segmented, pills).
+/// its shortcut sheet, the station dial, the mini player, the controls
+/// the later phases added (the volume slider, segmented, pills), and the
+/// pick group's rows.
 ///
 /// Both passes run here, like every other golden suite. This file was
 /// CI-only for a while because the readable baselines are rendered on
@@ -10,6 +11,9 @@
 /// one; `make goldens-linux` renders them in a container now, so the
 /// host somebody develops on no longer decides which gates they can run.
 library;
+
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:alchemist/alchemist.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -128,7 +132,119 @@ Widget _radioFace(BuildContext context) => PlayerScaffold(
   ),
 );
 
+/// A cover for the pick rows, as a decoded picture of one colour.
+late final Uint8List _cover;
+
+Future<Uint8List> _solidPng(Color color) async {
+  final recorder = ui.PictureRecorder();
+  Canvas(recorder).drawColor(color, BlendMode.src);
+  final image = await recorder.endRecording().toImage(4, 4);
+  final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+  image.dispose();
+  return bytes!.buffer.asUint8List();
+}
+
+/// A candidate's similarity bars: a label and a bar each, no figure.
+Widget _bars() => Wrap(
+  spacing: WaxSpace.s16,
+  runSpacing: WaxSpace.s4,
+  children: <Widget>[
+    for (final (label, value) in const <(String, double)>[
+      ('Artist', 0.96),
+      ('Album', 0.9),
+      ('Year', 1),
+      ('Track', 0.62),
+    ])
+      Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Text(label),
+          const SizedBox(width: WaxSpace.s4),
+          SizedBox(width: 48, child: WaxProgressBar(value: value)),
+        ],
+      ),
+  ],
+);
+
+/// One answer of the review entry's list. No picture is the slot the
+/// artwork manager set: the domain glyph, no monogram.
+Widget _pickRow(
+  String value, {
+  required String name,
+  String? figure,
+  String? detail,
+  String? note,
+  bool bars = false,
+  bool picture = true,
+  bool enabled = true,
+}) => WaxPickRow<String>(
+  value: value,
+  leading: ArtworkImage(
+    size: 48,
+    artwork: picture ? fixedArtwork(MemoryImage(_cover)) : null,
+    monogram: '',
+  ),
+  figure: figure,
+  name: name,
+  detail: detail,
+  note: note,
+  footer: bars ? _bars() : null,
+  enabled: enabled,
+  semanticLabel: name,
+);
+
+/// The catalogue's two candidates.
+List<Widget> _candidates({
+  bool pictures = true,
+  bool enabled = true,
+  String figure = '96%',
+  String name = 'Long Dive, Mono Tides',
+}) => <Widget>[
+  _pickRow(
+    'first',
+    figure: figure,
+    name: name,
+    detail: '2019, Tidal Works, GB, CD, 1 track',
+    note: '2 tracks missing',
+    bars: true,
+    picture: pictures,
+    enabled: enabled,
+  ),
+  const SizedBox(height: WaxSpace.s8),
+  _pickRow(
+    'second',
+    figure: '71%',
+    name: 'Long Dive (Remixes), Mono Tides',
+    detail: '2020, Tidal Works, US, Digital Media, 6 tracks',
+    bars: true,
+    picture: pictures,
+    enabled: enabled,
+  ),
+];
+
+/// The suggested name and the unofficial release, after a wider gap.
+List<Widget> _ownAnswers({bool pictures = true}) => <Widget>[
+  const SizedBox(height: WaxSpace.s16),
+  _pickRow(
+    'suggested',
+    name: 'Long Dive, Mono Tides',
+    detail: 'From the source title',
+    picture: pictures,
+  ),
+  const SizedBox(height: WaxSpace.s8),
+  _pickRow(
+    'unofficial',
+    name: 'Long Dive, Mono Tides',
+    detail: 'Unofficial release: edit, remix or mix',
+    picture: pictures,
+  ),
+];
+
 void main() {
+  setUpAll(() async {
+    _cover = await _solidPng(const Color(0xFF7A8F6B));
+  });
+
   group('later components', () {
     goldenTest(
       'the transport holds every medium it drives',
@@ -1546,6 +1662,111 @@ void main() {
               GoldenTestScenario(
                 name: '${variant.name} $name',
                 child: _themed(variant, SizedBox(width: 320, child: footer)),
+              ),
+        ],
+      ),
+    );
+
+    goldenTest(
+      'a pick group: picture-led rows, one picked with its footer, the '
+      'rest where they were',
+      fileName: 'pick_rows',
+      // Decoded first, so the covers are drawn rather than mid-load.
+      pumpBeforeTest: (tester) async {
+        await precacheImages(tester);
+        await _pumpAnimated(tester);
+      },
+      builder: () => GoldenTestGroup(
+        columns: 2,
+        children: <Widget>[
+          for (final (name, width, group)
+              in <(String, double, Widget Function())>[
+                (
+                  'unpicked',
+                  460,
+                  () => WaxPickGroup<String>(
+                    value: null,
+                    onChanged: (_) {},
+                    children: _candidates(),
+                  ),
+                ),
+                (
+                  'picked with footer',
+                  460,
+                  () => WaxPickGroup<String>(
+                    value: 'first',
+                    onChanged: (_) {},
+                    children: _candidates(),
+                  ),
+                ),
+                (
+                  'no picture',
+                  460,
+                  () => WaxPickGroup<String>(
+                    value: 'suggested',
+                    onChanged: (_) {},
+                    children: <Widget>[
+                      ..._candidates(pictures: false),
+                      ..._ownAnswers(pictures: false),
+                    ],
+                  ),
+                ),
+                (
+                  'read-only',
+                  460,
+                  () => WaxPickGroup<String>(
+                    value: 'second',
+                    onChanged: null,
+                    children: <Widget>[..._candidates(), ..._ownAnswers()],
+                  ),
+                ),
+                (
+                  'two-line name',
+                  460,
+                  () => WaxPickGroup<String>(
+                    value: 'first',
+                    onChanged: (_) {},
+                    // An identical match beside a near one: the names
+                    // still start in one column.
+                    children: _candidates(
+                      figure: '100%',
+                      name:
+                          'Long Dive (Extended Remixes and Rarities from '
+                          'the Harbour Sessions), Mono Tides',
+                    ),
+                  ),
+                ),
+                (
+                  're-identifying',
+                  460,
+                  // The catalogue rows belong to the search being
+                  // replaced: drawn, dimmed and out of reach, while the
+                  // unofficial release stays picked.
+                  () => WaxPickGroup<String>(
+                    value: 'unofficial',
+                    onChanged: (_) {},
+                    children: <Widget>[
+                      ..._candidates(enabled: false),
+                      ..._ownAnswers(),
+                    ],
+                  ),
+                ),
+                (
+                  'phone width',
+                  360,
+                  // The second row's edition facts take their second line
+                  // rather than losing the track count.
+                  () => WaxPickGroup<String>(
+                    value: 'first',
+                    onChanged: (_) {},
+                    children: <Widget>[..._candidates(), ..._ownAnswers()],
+                  ),
+                ),
+              ])
+            for (final variant in _lightAndDark)
+              GoldenTestScenario(
+                name: '${variant.name} $name',
+                child: _themed(variant, SizedBox(width: width, child: group())),
               ),
         ],
       ),

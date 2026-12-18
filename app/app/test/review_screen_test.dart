@@ -22,6 +22,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import 'app_host.dart';
 import 'fakes.dart';
 import 'localized_host.dart';
+import 'review_entry_harness.dart';
 import 'wax_finders.dart';
 
 /// Narrow enough that the queue is the whole page: the detail pane is
@@ -646,7 +647,12 @@ void main() {
           )
           ..reviewEntries = [
             testReviewEntry('rv-1'),
-            testReviewEntry('rv-2', status: 'applied', title: 'Second Album'),
+            testReviewEntry(
+              'rv-2',
+              status: 'applied',
+              title: 'Second Album',
+              revertible: true,
+            ),
           ];
 
     Future<void> pickDecided(WidgetTester tester) async {
@@ -844,7 +850,10 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
     await tester.pumpAndSettle();
     expect(repo.decideReviewCalls, isEmpty);
-    expect(raised, ['Approve is not offered for an audiobook. Keep it as is.']);
+    expect(raised, [
+      'An audiobook cannot be matched to a release. Open it to file it as an '
+          'unofficial release or keep it as is.',
+    ]);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
     await tester.pumpAndSettle();
@@ -869,10 +878,12 @@ void main() {
       (_, next) => raised.add(shellMessageText(next)),
     );
 
+    // The pane's Approve takes no release for an audiobook, so `a` on it
+    // does nothing until an unofficial release is picked there.
     await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
     await tester.pumpAndSettle();
     expect(repo.decideReviewCalls, isEmpty);
-    expect(raised, ['Approve is not offered for an audiobook. Keep it as is.']);
+    expect(raised, isEmpty);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.keyU);
     await tester.pumpAndSettle();
@@ -880,10 +891,15 @@ void main() {
     expect(repo.decideReviewCalls.single.mediaType, 'audiobook');
   });
 
-  group('u with the suggested artist and title', () {
+  group('the keys and the answer the pane picked', () {
     const suggestion = ReviewOverride(artist: 'Mono Tides', title: 'Long Dive');
 
-    Future<FakeRepository> open(WidgetTester tester, {bool on = false}) async {
+    /// An acquisition offering the suggested name and no candidate, open
+    /// in the pane, with [pick] picked there.
+    Future<FakeRepository> open(
+      WidgetTester tester, {
+      ReviewAnswer? pick,
+    }) async {
       final repo = FakeRepository()
         ..reviewEntries = [testReviewEntry('rv-1', origin: 'acquisition')]
         ..reviewEntryDetails['rv-1'] = ReviewEntryDetail(
@@ -894,39 +910,84 @@ void main() {
           origin: 'acquisition',
           trackCount: 1,
           suggested: suggestion,
+          suggestedName: const ReviewName(
+            artist: 'Mono Tides',
+            title: 'Long Dive',
+          ),
           createdAt: DateTime.utc(2026, 7, 1),
         );
       tester.view.physicalSize = const Size(1400, 1000);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       await _pumpOpenEntry(tester, appContainer(repo: repo));
-      if (on) {
-        await tester.tap(
-          find.bySemanticsIdentifier(SemanticsIds.reviewUseSuggested),
-        );
-        await tester.pumpAndSettle();
-      }
+      if (pick != null) await pickReviewAnswer(tester, pick);
       return repo;
     }
 
-    testWidgets('follows the pane\'s control when on', (tester) async {
-      final repo = await open(tester, on: true);
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyU);
+    for (final (pick, action, flag) in const [
+      (ReviewSuggestedAnswer(), 'as-is', true),
+      (ReviewUnofficialAnswer(), 'unofficial', null),
+    ]) {
+      testWidgets('a on the open entry sends its $action answer', (
+        tester,
+      ) async {
+        final repo = await open(tester, pick: pick);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+        await tester.pumpAndSettle();
+        expect(repo.decideReviewCalls.single.action, action);
+        expect(repo.decideReviewCalls.single.useSuggested, flag);
+        expect(repo.decideReviewCalls.single.candidateMbid, isNull);
+      });
+    }
+
+    testWidgets('a sends nothing while the pane approves nothing', (
+      tester,
+    ) async {
+      final repo = await open(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
       await tester.pumpAndSettle();
-      expect(repo.decideReviewCalls.single.action, 'unofficial');
-      expect(repo.decideReviewCalls.single.useSuggested, isTrue);
+      expect(repo.decideReviewCalls, isEmpty);
     });
 
-    testWidgets('sends nothing extra when off', (tester) async {
-      final repo = await open(tester);
+    testWidgets('a sends nothing once the pane reads the entry decided', (
+      tester,
+    ) async {
+      final repo = await open(tester, pick: const ReviewUnofficialAnswer());
+      // Decided elsewhere: the pane reads it again before the queue does,
+      // so its row still says pending.
+      repo.reviewEntryDetails['rv-1'] = ReviewEntryDetail(
+        id: 'rv-1',
+        kind: 'match',
+        status: 'unofficial',
+        mediaType: MediaType.music,
+        origin: 'acquisition',
+        trackCount: 1,
+        createdAt: DateTime.utc(2026, 7, 1),
+      );
+      ProviderScope.containerOf(tester.element(find.byType(ReviewEntryView)))
+          .invalidate(reviewEntryProvider('rv-1'));
+      await tester.pumpAndSettle();
+      expect(repo.reviewEntries.single.status, 'pending');
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await tester.pumpAndSettle();
+      expect(repo.decideReviewCalls, isEmpty);
+    });
+
+    testWidgets('u sends an unofficial release alone, whatever is picked', (
+      tester,
+    ) async {
+      final repo = await open(tester, pick: const ReviewSuggestedAnswer());
       await tester.sendKeyEvent(LogicalKeyboardKey.keyU);
       await tester.pumpAndSettle();
       expect(repo.decideReviewCalls.single.action, 'unofficial');
       expect(repo.decideReviewCalls.single.useSuggested, isNull);
     });
 
-    testWidgets('u never sends it for an audiobook', (tester) async {
-      final repo = await open(tester, on: true);
+    testWidgets('u for an audiobook sends its medium and no flag', (
+      tester,
+    ) async {
+      final repo = await open(tester, pick: const ReviewSuggestedAnswer());
       await tester.tap(
         find.bySemanticsIdentifier(
           SemanticsIds.reviewMediumOption('audiobook'),
@@ -940,22 +1001,11 @@ void main() {
       expect(repo.decideReviewCalls.single.useSuggested, isNull);
     });
 
-    testWidgets('a never sends it', (tester) async {
-      final repo = await open(tester, on: true);
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
-      await tester.pumpAndSettle();
-      expect(repo.decideReviewCalls.single.action, 'approve');
-      expect(repo.decideReviewCalls.single.useSuggested, isNull);
-    });
-
-    testWidgets('u with the pane closed sends no useSuggested', (tester) async {
-      final repo = await open(tester, on: true);
+    testWidgets('u with the pane closed sends no flag', (tester) async {
+      final repo = await open(tester, pick: const ReviewSuggestedAnswer());
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
-      expect(
-        find.bySemanticsIdentifier(SemanticsIds.reviewUseSuggested),
-        findsNothing,
-      );
+      expect(find.byType(ReviewEntryView), findsNothing);
       await tester.sendKeyEvent(LogicalKeyboardKey.keyJ);
       await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.keyU);
@@ -964,23 +1014,26 @@ void main() {
       expect(repo.decideReviewCalls.single.useSuggested, isNull);
     });
 
-    testWidgets('reopening the entry finds the switch off', (tester) async {
-      await open(tester, on: true);
+    testWidgets('reopening the entry finds nothing picked', (tester) async {
+      await open(tester, pick: const ReviewSuggestedAnswer());
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       await tester.sendKeyEvent(LogicalKeyboardKey.keyJ);
       await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.keyE);
       await tester.pumpAndSettle();
-      final control = find.ancestor(
-        of: find.bySemanticsIdentifier(SemanticsIds.reviewUseSuggested),
-        matching: find.byType(WaxSwitch),
+      expect(
+        tester
+            .widget<WaxButton>(
+              waxControl<WaxButton>(SemanticsIds.reviewApprove),
+            )
+            .onPressed,
+        isNull,
       );
-      expect(tester.widget<WaxSwitch>(control).value, isFalse);
     });
 
-    testWidgets('s never sends it', (tester) async {
-      final repo = await open(tester, on: true);
+    testWidgets('s never sends the suggested name', (tester) async {
+      final repo = await open(tester, pick: const ReviewSuggestedAnswer());
       await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
       await tester.pumpAndSettle();
       expect(repo.decideReviewCalls.single.action, 'skip');
@@ -1026,62 +1079,18 @@ void main() {
     expect(repo.decideReviewCalls.single.mediaType, 'music');
   });
 
-  ReviewEntryDetail stagedDetail({bool landed = false, String? libraryPid}) =>
-      ReviewEntryDetail(
-        id: 'rv-1',
-        kind: 'match',
-        status: 'pending',
-        mediaType: MediaType.music,
-        origin: 'upload',
-        libraryPid: libraryPid,
-        mediumFixed: landed,
-        title: 'Neon Meridian',
-        trackCount: 1,
-        createdAt: DateTime.utc(2026, 7, 1),
-        tracks: [
-          ReviewTrack(
-            pid: landed ? 'tr-1' : null,
-            path: 'a.flac',
-            title: 'a',
-            durationMs: 1000,
-          ),
-        ],
-      );
-
-  testWidgets('a refused key decision is sent again with the medium the '
-      'entry offers then', (tester) async {
-    final repo = FakeRepository()
-      ..reviewEntries = [testReviewEntry('rv-1', origin: 'upload')];
-    final container = appContainer(repo: repo);
-    tester.view.physicalSize = const Size(1400, 1000);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    await _pumpOpenEntry(tester, container);
-    await tester.tap(
-      find.bySemanticsIdentifier(SemanticsIds.reviewMediumOption('audiobook')),
-    );
-    await tester.pumpAndSettle();
-
-    repo.reviewError = const WaxDeckApiException(
-      code: 'catalog-busy',
-      message: 'a conflicting catalog job is already running',
-      statusCode: 409,
-    );
-    await tester.sendKeyEvent(LogicalKeyboardKey.keyU);
-    await tester.pumpAndSettle();
-    expect(repo.decideReviewCalls.single.mediaType, 'audiobook');
-    final message = container.read(shellMessagesProvider)!;
-    expect(message.actionLabel, 'Retry');
-
-    repo.reviewError = null;
-    repo.reviewEntryDetails['rv-1'] = stagedDetail(landed: true);
-    container.invalidate(reviewEntryProvider('rv-1'));
-    await tester.pumpAndSettle();
-    message.onAction!();
-    await tester.pumpAndSettle();
-    expect(repo.decideReviewCalls, hasLength(2));
-    expect(repo.decideReviewCalls.last.mediaType, 'music');
-  });
+  ReviewEntryDetail stagedDetail({String? libraryPid}) => ReviewEntryDetail(
+    id: 'rv-1',
+    kind: 'match',
+    status: 'pending',
+    mediaType: MediaType.music,
+    origin: 'upload',
+    libraryPid: libraryPid,
+    title: 'Neon Meridian',
+    trackCount: 1,
+    createdAt: DateTime.utc(2026, 7, 1),
+    tracks: const [ReviewTrack(path: 'a.flac', title: 'a', durationMs: 1000)],
+  );
 
   testWidgets('a medium picked on a row whose pane is not open is not sent by '
       'a key', (tester) async {
@@ -2227,24 +2236,17 @@ void main() {
           )
           .width;
 
-      /// How far the diff table's own scroller can move: nowhere while
-      /// the entry has the width it declares.
-      double tableOverflow(WidgetTester tester) => tester
-          .state<ScrollableState>(
-            find.descendant(
-              of: find.descendant(
-                of: find.bySemanticsIdentifier(SemanticsIds.reviewPane),
-                matching: find.byWidgetPredicate(
-                  (widget) =>
-                      widget is SingleChildScrollView &&
-                      widget.scrollDirection == Axis.horizontal,
-                ),
-              ),
-              matching: find.byType(Scrollable),
-            ),
-          )
-          .position
-          .maxScrollExtent;
+      /// Whether the diff table stands its columns side by side, as it
+      /// does while the entry has the width it declares: below that each
+      /// row stacks them.
+      bool tableSideBySide(WidgetTester tester) {
+        Finder inPane(String text) => find.descendant(
+          of: find.bySemanticsIdentifier(SemanticsIds.reviewPane),
+          matching: find.text(text),
+        );
+        return tester.getTopLeft(inPane('Proposed')).dx >
+            tester.getTopRight(inPane('Current')).dx;
+      }
 
       testWidgets('one pane until the room inside the cutouts holds both', (
         tester,
@@ -2256,7 +2258,7 @@ void main() {
         await pumpAt(tester, fits);
         expect(find.byType(WaxSplitter), findsOneWidget);
         expect(queue(tester), ReviewSurface.listMin, reason: 'the queue');
-        expect(tableOverflow(tester), 0, reason: 'the diff table');
+        expect(tableSideBySide(tester), isTrue, reason: 'the diff table');
       });
 
       testWidgets('the seam dragged to either end leaves each part its '
@@ -2273,7 +2275,7 @@ void main() {
         }
 
         await drag(2000);
-        expect(tableOverflow(tester), 0, reason: 'the diff table');
+        expect(tableSideBySide(tester), isTrue, reason: 'the diff table');
         await drag(-2000);
         expect(queue(tester), ReviewSurface.listMin, reason: 'the queue');
       });
@@ -2419,6 +2421,62 @@ void main() {
           find.descendant(of: _row(id), matching: find.byType(Material)).first,
         )
         .color;
+
+    testWidgets("a key's Retry sends what was refused once the pane has "
+        'moved on', (tester) async {
+      final repo = FakeRepository()
+        ..reviewEntries = [
+          testReviewEntry('rv-1', origin: 'acquisition'),
+          testReviewEntry('rv-2', title: 'Second Album'),
+        ]
+        ..reviewEntryDetails['rv-1'] = ReviewEntryDetail(
+          id: 'rv-1',
+          kind: 'match',
+          status: 'pending',
+          mediaType: MediaType.music,
+          origin: 'acquisition',
+          trackCount: 1,
+          createdAt: DateTime.utc(2026, 7, 1),
+        );
+      final container = appContainer(repo: repo);
+      final router = await openOnTable(tester, container, 'rv-1');
+      await tester.tap(
+        find.bySemanticsIdentifier(
+          SemanticsIds.reviewMediumOption('audiobook'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await pickReviewAnswer(tester, const ReviewUnofficialAnswer());
+
+      repo.reviewError = const WaxDeckApiException(
+        code: 'catalog-busy',
+        message: 'a conflicting catalog job is already running',
+        statusCode: 409,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await tester.pumpAndSettle();
+      expect(repo.decideReviewCalls.single.action, 'unofficial');
+      final message = container.read(shellMessagesProvider)!;
+      expect(message.actionLabel, 'Retry');
+
+      repo.reviewError = null;
+      router.go(WaxRoute.reviewEntry('rv-2'));
+      await tester.pumpAndSettle();
+      expect(paneEntry(tester), 'rv-2');
+      message.onAction!();
+      await tester.pumpAndSettle();
+
+      expect(repo.decideReviewCalls, hasLength(2));
+      final retried = repo.decideReviewCalls.last;
+      expect(retried.entryId, 'rv-1');
+      expect(retried.action, 'unofficial');
+      expect(retried.mediaType, 'audiobook');
+      expect(retried.useSuggested, isNull);
+      expect(
+        repo.reviewEntries.firstWhere((e) => e.id == 'rv-1').status,
+        isNot('pending'),
+      );
+    });
 
     testWidgets('open the next entry once the open one is approved', (
       tester,
@@ -2707,8 +2765,13 @@ void main() {
     testWidgets('stay on an entry its revert leaves decided', (tester) async {
       final repo = FakeRepository()
         ..reviewEntries = [
-          testReviewEntry('rv-1', status: 'applied'),
-          testReviewEntry('rv-2', status: 'applied', title: 'Second Album'),
+          testReviewEntry('rv-1', status: 'applied', revertible: true),
+          testReviewEntry(
+            'rv-2',
+            status: 'applied',
+            title: 'Second Album',
+            revertible: true,
+          ),
         ];
       final container = appContainer(repo: repo);
       container
@@ -3721,7 +3784,8 @@ void main() {
       _seedThree(repo);
       await openOnTable(tester, appContainer(repo: repo), 'rv-1');
 
-      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewSkip));
+      // Kept with the tags it carries, it changed nothing to take back.
+      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewAsIs));
       await tester.pumpAndSettle();
 
       final message = raisedMessage(tester)!;

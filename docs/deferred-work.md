@@ -347,6 +347,15 @@ Every entry carries a gate tag saying what actually blocks it:
   Narrators indexes, like Books' other indexes, have no such sheet, so
   an author is pinned from search only and a narrator not at all.
 
+- `[in-repo]` **An entry that offers no suggested name cannot be filed
+  under a typed one.** A review entry's suggested-name row is drawn only
+  where the server parsed a name out of a download's source title. An
+  untagged upload searched by hand offers no row that files its tracks
+  under what was typed: the search finds candidates, and without one
+  approved the files keep their own tags until someone edits them. The
+  owner left it out of the review overhaul as its natural next step, to
+  be built when the owner says.
+
 ## Localization
 
 - `[in-repo]` **RTL is uncertified.** It rides the first Arabic or

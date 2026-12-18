@@ -39,7 +39,12 @@ mixin FakeReview on FakeRepositoryState implements ReviewApi {
     );
   }
 
-  ReviewEntry _withStatus(ReviewEntry e, String status) => ReviewEntry(
+  /// [revertible] as the server answers an administrator.
+  ReviewEntry _withStatus(
+    ReviewEntry e,
+    String status, {
+    bool revertible = false,
+  }) => ReviewEntry(
     id: e.id,
     kind: e.kind,
     status: status,
@@ -56,6 +61,7 @@ mixin FakeReview on FakeRepositoryState implements ReviewApi {
     createdAt: e.createdAt,
     decidedAt: status == 'pending' ? null : DateTime.utc(2026, 7, 2),
     decidedBy: status == 'pending' ? null : 'admin',
+    revertible: revertible,
   );
 
   static String _statusForAction(String action) => switch (action) {
@@ -64,6 +70,15 @@ mixin FakeReview on FakeRepositoryState implements ReviewApi {
     'discard' => 'discarded',
     _ => action,
   };
+
+  /// Whether the server lets an administrator take [status] back: every
+  /// decision that changed the tracks, and a skip, which reopens.
+  static bool _revertible(String status, {bool? useSuggested}) =>
+      switch (status) {
+        'applied' || 'auto-applied' || 'unofficial' || 'skipped' => true,
+        'as-is' => useSuggested ?? false,
+        _ => false,
+      };
 
   /// Holds [listReviewQueue] until completed.
   Completer<void>? reviewQueueGate;
@@ -116,13 +131,16 @@ mixin FakeReview on FakeRepositoryState implements ReviewApi {
       createdAt: e.createdAt,
       decidedAt: e.decidedAt,
       decidedBy: e.decidedBy,
+      revertible: e.revertible,
     );
   }
 
-  ReviewEntry _decide(String entryId, String action) {
+  ReviewEntry _decide(String entryId, String action, {bool? useSuggested}) {
+    final status = _statusForAction(action);
     final updated = _withStatus(
       _reviewEntryById(entryId),
-      _statusForAction(action),
+      status,
+      revertible: _revertible(status, useSuggested: useSuggested),
     );
     reviewEntries = [
       for (final e in reviewEntries)
@@ -149,7 +167,9 @@ mixin FakeReview on FakeRepositoryState implements ReviewApi {
     await decideReviewGate?.future;
     final error = reviewError;
     if (error != null) throw error;
-    return ReviewDecideResult(entry: _decide(entryId, action));
+    return ReviewDecideResult(
+      entry: _decide(entryId, action, useSuggested: useSuggested),
+    );
   }
 
   @override
@@ -157,9 +177,14 @@ mixin FakeReview on FakeRepositoryState implements ReviewApi {
     final error = reviewError;
     if (error != null) throw error;
     revertedReviewEntryIds.add(entryId);
-    // Decided still, as the server leaves it: a revert is final, and the
-    // entry is out of the pending queue for good.
-    final updated = _withStatus(_reviewEntryById(entryId), 'reverted');
+    // A skipped entry is reopened, pending again. Any other is decided
+    // still, as the server leaves it: a revert is final, and the entry is
+    // out of the pending queue for good.
+    final entry = _reviewEntryById(entryId);
+    final updated = _withStatus(
+      entry,
+      entry.status == 'skipped' ? 'pending' : 'reverted',
+    );
     reviewEntries = [
       for (final e in reviewEntries)
         if (e.id == entryId) updated else e,
@@ -231,9 +256,18 @@ mixin FakeReview on FakeRepositoryState implements ReviewApi {
         createdAt: detail.createdAt,
         decidedAt: detail.decidedAt,
         decidedBy: detail.decidedBy,
+        duplicateCount: detail.duplicateCount,
+        revertible: detail.revertible,
+        artUrl: detail.artUrl,
         candidates: detail.candidates,
         tracks: detail.tracks,
+        uploadedByName: detail.uploadedByName,
+        identifyDeclined: detail.identifyDeclined,
+        acceptBestWithheld: detail.acceptBestWithheld,
+        mediumFixed: detail.mediumFixed,
         suggested: detail.suggested,
+        suggestedName: detail.suggestedName,
+        filedName: detail.filedName,
         identifyOverride: override,
       );
     }

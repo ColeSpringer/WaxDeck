@@ -3,8 +3,9 @@
 import '../models.g.dart';
 
 /// The release matching review queue: scored candidates with per-field distance
-/// breakdowns, decisions (approve, skip, keep-as-is, mark unofficial, revert),
-/// bulk decisions, and auto-apply calibration statistics.
+/// breakdowns, decisions (approve a release, keep as is, file as an unofficial
+/// release, skip, discard, revert), bulk decisions, and auto-apply calibration
+/// statistics.
 abstract interface class ReviewApi {
   /// `GET /review/queue`: List review queue entries.
   ///
@@ -75,20 +76,23 @@ abstract interface class ReviewApi {
   /// `RELEASESTATUS` custom tag of `unofficial`, written into the files too,
   /// which excludes the items from future match retries and from health
   /// penalties (content with no canonical release is a terminal state, not an
-  /// error). With `useSuggested`, once the files are in the library, both first
-  /// file its tracks under the suggested name (see `useSuggested`, and
+  /// error). Once the files are in the library, `unofficial` on an acquisition
+  /// imported as music that offers a suggestion, and `as-is` with
+  /// `useSuggested`, first file its tracks under the suggested name (see
   /// `suggestedName` for what the tracks then read), in the catalog and the
-  /// files, as the deciding person's own edit, the way a metadata edit is. An
-  /// artist a track already credits stays as it is. After either, an acquired
-  /// music track that has a title and no album once it lands is given the album
-  /// `<Title> - Single` (its title, then ` - Single`), with that track's artist
-  /// as the album artist, unlocked and attributed to normalization (provenance
-  /// `normalize`), so a later match or edit replaces it. An acquisition whose
-  /// identification was declined gets the same; an uploaded file is not given
-  /// one. Both writes happen only on an import as music: a decide importing the
-  /// unit as `audiobook` makes neither. As after an approval, a file keeps the
-  /// place its delivered tags gave it until it is organized (the
-  /// `path-mismatch` health rule offers the move).
+  /// files, as the deciding person's own edit, the way a metadata edit is.
+  /// `unofficial` does so with or without `useSuggested`, and `as-is` without
+  /// it keeps the tracks' own artist and title. An artist a track already
+  /// credits stays as it is. After either, an acquired music track that has a
+  /// title and no album once it lands is given the album `<Title> - Single`
+  /// (its title, then ` - Single`), with that track's artist as the album
+  /// artist, unlocked and attributed to normalization (provenance `normalize`),
+  /// so a later match or edit replaces it. An acquisition whose identification
+  /// was declined gets the same; an uploaded file is not given one. Both writes
+  /// happen only on an import as music: a decide importing the unit as
+  /// `audiobook` makes neither. As after an approval, a file keeps the place
+  /// its delivered tags gave it until it is organized (the `path-mismatch`
+  /// health rule offers the move).
   ///
   /// A file in a read-only library keeps its tags: `warnings` names it and the
   /// health rule for tags out of sync lists what it is owed, while the unit's
@@ -186,23 +190,24 @@ abstract interface class ReviewApi {
   /// catalog and the files' tags, takes the artist ids it recorded off again
   /// where nothing else in the library credits the artist now, puts back an
   /// unofficial mark it took off, locked only if it was, and marks the entry
-  /// `reverted`. An `unofficial` decision, and an `as-is` one that filed the
-  /// tracks under the suggested name (`useSuggested`), revert the same way to
-  /// what the tracks read before it: the artist, title, album and album artist
-  /// it wrote, unlocked, and the unofficial mark (`RELEASESTATUS`) as it was,
-  /// locked only if it was, and the entry reads `reverted`. A music
-  /// acquisition's track left with a title and no album is then given the
-  /// `<Title> - Single` album a download kept as it is gets: a reverted
-  /// download is unmatched again. A track that credited several artists before
-  /// the decision credits each of them again, and it and its files read as they
-  /// did: one `ARTIST` value naming them all where the file had one
-  /// (`A feat. B`), one for each where it had several. An artist the decision
-  /// filed the tracks under that nothing in the library credits once they go
-  /// back loses its MusicBrainz id first, whoever gave it (the approval, a
-  /// later enrichment), so the artist a track goes back to never takes it on.
-  /// Where the decision renamed the artist the tracks credited, as it does when
-  /// it re-files every track that artist has, the revert names it back, keeping
-  /// an id it held before the decision.
+  /// `reverted`. An `unofficial` decision (which files an acquisition imported
+  /// as music that offers a suggestion under the suggested name), and an
+  /// `as-is` one that filed the tracks under the suggested name
+  /// (`useSuggested`), revert the same way to what the tracks read before it:
+  /// the artist, title, album and album artist it wrote, unlocked, and the
+  /// unofficial mark (`RELEASESTATUS`) as it was, locked only if it was, and
+  /// the entry reads `reverted`. A music acquisition's track left with a title
+  /// and no album is then given the `<Title> - Single` album a download kept as
+  /// it is gets: a reverted download is unmatched again. A track that credited
+  /// several artists before the decision credits each of them again, and it and
+  /// its files read as they did: one `ARTIST` value naming them all where the
+  /// file had one (`A feat. B`), one for each where it had several. An artist
+  /// the decision filed the tracks under that nothing in the library credits
+  /// once they go back loses its MusicBrainz id first, whoever gave it (the
+  /// approval, a later enrichment), so the artist a track goes back to never
+  /// takes it on. Where the decision renamed the artist the tracks credited, as
+  /// it does when it re-files every track that artist has, the revert names it
+  /// back, keeping an id it held before the decision.
   ///
   /// A `skipped` entry goes back to `pending` instead, with its candidates,
   /// search and evidence, `decidedAt` and `decidedBy` cleared, and counts in
@@ -228,11 +233,13 @@ abstract interface class ReviewApi {
   /// keyboard-driven bulk triage. `approve` uses each entry's own ranked best
   /// candidate (a per-entry candidate choice needs the single-entry endpoint),
   /// and each entry imports as its own `mediaType` (choosing another needs the
-  /// single-entry endpoint too; so does `useSuggested`). The time bound on an
-  /// approval's cover fetches is shared across the whole call, so an entry the
-  /// bound did not reach keeps its cover and, left with none or a download's
-  /// thumbnail, carries the cover warning. Entries are decided independently:
-  /// one failure does not stop the rest, and the response reports each outcome.
+  /// single-entry endpoint too; so does `useSuggested`). `unofficial` files
+  /// each music acquisition that offers a suggestion under its own suggested
+  /// name, as the single-entry decide does. The time bound on an approval's
+  /// cover fetches is shared across the whole call, so an entry the bound did
+  /// not reach keeps its cover and, left with none or a download's thumbnail,
+  /// carries the cover warning. Entries are decided independently: one failure
+  /// does not stop the rest, and the response reports each outcome.
   Future<List<ReviewBulkOutcome>> decideReviewBulk(
     List<String> entryIds, {
     required String action,

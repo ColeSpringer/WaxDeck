@@ -39,19 +39,16 @@ class ReviewSurface extends StatefulWidget {
 
   /// What the entry beside it needs, asked of the entry rather than
   /// guessed: the diff table's own minimum plus the chrome between it
-  /// and the pane's edge. Below this the table's horizontal scroller
-  /// takes over, which is the crowding this threshold exists to keep
-  /// the reviewer out of.
+  /// and the pane's edge. Below this the table stacks each file's
+  /// proposed values under its current ones, the crowding this
+  /// threshold keeps the reviewer out of.
   static const paneMin = ReviewEntryView.minWidth;
 
   /// The narrowest content pane that holds both.
   ///
-  /// Derived from what the *entry* needs rather than from what the list
-  /// wants, which is the change: the old threshold added 340 to a fixed
-  /// 380 list, so the first window wide enough to split gave the
-  /// submission 340 - well inside the table's own minimum, and a
-  /// horizontal scrollbar under the thing being read. Every window that
-  /// gets two panes can now hold the table without one.
+  /// Derived from what the entry needs rather than from what the list
+  /// wants, so every window that gets two panes holds the table's
+  /// current and proposed columns side by side.
   static const _twoPaneMinWidth = listMin + WaxSplitter.hitWidth + paneMin;
 
   @override
@@ -301,7 +298,16 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
       }
       return;
     }
-    // The pane offers no approve for an audiobook, and the server refuses it.
+    if (action == 'approve' && widget.openEntryId == entry.id) {
+      // `a` on the entry the pane shows is the pane's Approve: it applies
+      // the answer the pane has picked, and does nothing while that
+      // Approve is disabled, or the two controls decide different things.
+      if (reviewPaneAnswer(ref, entry.id) == null) return;
+      await _decide(entry, action, paneAnswer: true);
+      return;
+    }
+    // Elsewhere `a` approves the best candidate, which an audiobook cannot
+    // take: the server refuses a release for one.
     if (action == 'approve' &&
         reviewEntryMedium(ref, entry.id, entry.origin, entry.mediaType) ==
             MediaType.audiobook) {
@@ -310,37 +316,53 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
           .show(context.l10n.reviewApproveNotForAudiobook);
       return;
     }
-    // `a` on the row the pane is showing approves what the pane has
-    // selected, or the two controls decide different releases.
-    await _decide(
-      entry,
-      action,
-      candidateMbid: action == 'approve'
-          ? ref.read(selectedCandidateProvider(entry.id))
-          : null,
-    );
+    await _decide(entry, action);
   }
 
-  /// Decides [entry]; its medium is read again at every send, a retry
-  /// included, so it is never one the entry's switch no longer offers.
+  /// Decides [entry] as [action], or with [paneAnswer] as the answer the
+  /// pane has picked, read through the resolver, with the medium the
+  /// entry reads as now. A refusal's Retry sends that same request again:
+  /// by then the pane may show another entry and no longer hold this
+  /// one's answer or medium. No flag goes with `u`: the server files an
+  /// unofficial release under the suggested name wherever the entry
+  /// offers one.
   Future<void> _decide(
     ReviewEntry entry,
     String action, {
-    String? candidateMbid,
-  }) => ref.read(pendingActionsProvider.notifier).runAll(
+    bool paneAnswer = false,
+  }) {
+    final ReviewDecisionArgs args;
+    if (paneAnswer) {
+      final answer = reviewPaneAnswer(ref, entry.id);
+      if (answer == null) return Future<void>.value();
+      args = reviewDecisionFor(answer);
+    } else {
+      args = (action: action, candidateMbid: null, useSuggested: null);
+    }
+    final mediaType = reviewDecisionMedium(
+      ref,
+      entry.id,
+      entry.origin,
+      entry.mediaType,
+      args.action,
+    );
+    return _send(entry, action, args, mediaType);
+  }
+
+  /// Sends one decision on [entry] under its lock, keyed by the [action]
+  /// the key asked for.
+  Future<void> _send(
+    ReviewEntry entry,
+    String action,
+    ReviewDecisionArgs args,
+    MediaType? mediaType,
+  ) => ref.read(pendingActionsProvider.notifier).runAll(
     [
       PendingAction.reviewEntry(entry.id),
       PendingAction.reviewAction(entry.id, action),
     ],
     () async {
       final entryId = entry.id;
-      final mediaType = reviewDecisionMedium(
-        ref,
-        entryId,
-        entry.origin,
-        entry.mediaType,
-        action,
-      );
       final l10n = context.l10n;
       final messenger = ref.read(shellMessengerProvider);
       final container = ProviderScope.containerOf(context, listen: false);
@@ -350,10 +372,10 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
             .read(reviewQueueProvider.notifier)
             .decide(
               entryId,
-              action,
-              candidateMbid: candidateMbid,
+              args.action,
+              candidateMbid: args.candidateMbid,
               mediaType: mediaType,
-              useSuggested: reviewDecisionUseSuggested(ref, entryId, action),
+              useSuggested: args.useSuggested,
             );
         // A key on the row the pane shows moves the pane as its buttons
         // do, the pane having come to that row meanwhile included.
@@ -377,7 +399,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
           explainRefusal(l10n, e),
           refused: {entryId: e.code},
           mounted: () => mounted,
-          retry: (_) => _decide(entry, action, candidateMbid: candidateMbid),
+          retry: (_) => _send(entry, action, args, mediaType),
         );
       }
     },
@@ -751,6 +773,8 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
             _decideSelected('unofficial'),
         const SingleActivator(LogicalKeyboardKey.keyE): _openSelected,
         const SingleActivator(LogicalKeyboardKey.escape): _escape,
+        // Rows of the entry the pane shows, as on its own page.
+        ...reviewRowKeys(ref, () => widget.openEntryId),
       },
       child: WaxScaffold(
         title: l10n.reviewTitle,

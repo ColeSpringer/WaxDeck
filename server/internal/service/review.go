@@ -407,10 +407,11 @@ func errEntryBusy() error {
 // starts it finishes, whether or not the client is still there for the
 // answer: stopping between moving the files and recording them would
 // leave them landed under an entry that says they never did. With
-// useSuggested, an as-is or unofficial import as music writes the artist
-// and title the entry suggests onto its tracks once they land, as a
-// metadata edit does; the files keep the place their delivered tags gave
-// them until organized.
+// useSuggested, an as-is import as music writes the artist and title the
+// entry suggests onto its tracks once they land, as a metadata edit does;
+// the files keep the place their delivered tags gave them until
+// organized. An unofficial import as music writes it whatever
+// useSuggested says.
 func (l *Ingest) DecideReviewEntry(ctx context.Context, uc *UserCtx, id, action, candidateMBID, mediaType string, useSuggested bool) (ReviewEntryDTO, []string, error) {
 	e, warnings, err := l.decideReviewEntry(ctx, uc, id, action, candidateMBID, mediaType, useSuggested)
 	if err != nil {
@@ -456,8 +457,9 @@ func (l *Ingest) decideReviewEntry(ctx context.Context, uc *UserCtx, id, action,
 		}()
 	}
 
-	// Ahead of the medium's own refusals, as nothing has landed yet.
-	if useSuggested && (action == "as-is" || action == "unofficial") &&
+	// Ahead of the medium's own refusals, as nothing has landed yet. An
+	// unofficial decision ignores the flag.
+	if useSuggested && action == "as-is" &&
 		cmp.Or(mediaType, e.MediaType) == "music" && payload.Suggested == nil {
 		return wdb.ReviewEntry{}, nil, errInvalid("the entry offers no suggested artist and title")
 	}
@@ -507,11 +509,12 @@ func (l *Ingest) decideReviewEntry(ctx context.Context, uc *UserCtx, id, action,
 			}
 			e.Payload = marshalJSON(payload)
 		}
-		// The name the tracks are filed under where the decision honours
+		// The name the tracks are filed under where the decision takes
 		// the suggestion, and what the track then reads, recorded once the
-		// entry is decided.
+		// entry is decided. An unofficial one always takes it, flag or
+		// no flag, as a bulk decision sends none.
 		var name, filed *reviewName
-		if useSuggested && acquiredMusic(&e) {
+		if (useSuggested || action == "unofficial") && acquiredMusic(&e) {
 			name = suggestedNameFor(&payload)
 		}
 		// A file the library held before files nothing.
@@ -643,9 +646,10 @@ func ownLanded(payload *reviewPayload) []model.PID {
 }
 
 // suggestedNameFor is the name an acquired single is filed under when a
-// decision honours useSuggested: field by field what the last search
-// searched, else what the parse suggested. Nil where the entry offers no
-// suggestion. An album searched for is no part of it.
+// decision takes the suggestion (unofficial, or as-is with useSuggested):
+// field by field what the last search searched, else what the parse
+// suggested. Nil where the entry offers no suggestion. An album searched
+// for is no part of it.
 func suggestedNameFor(payload *reviewPayload) *reviewName {
 	s := payload.Suggested
 	if s == nil {

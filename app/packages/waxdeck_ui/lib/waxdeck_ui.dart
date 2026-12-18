@@ -39,6 +39,7 @@ export 'src/components/message_bar.dart';
 export 'src/components/mini_player.dart';
 export 'src/components/navigation.dart';
 export 'src/components/panel.dart';
+export 'src/components/pick_rows.dart';
 export 'src/components/player_scaffold.dart';
 export 'src/components/progress_bar.dart';
 export 'src/components/prose.dart';

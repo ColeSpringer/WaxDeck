@@ -214,7 +214,7 @@ type reviewPayload struct {
 	// Suggested is what the matching parse read out of a loose
 	// acquisition's source title, offered to the reviewer as a starting
 	// point. With Override it makes the suggested name (suggestedNameFor),
-	// which a decision honouring useSuggested writes.
+	// which an unofficial decision, or Keep as is with useSuggested, writes.
 	Suggested *reviewOverride `json:"suggested,omitempty"`
 	// SearchCut records that a skip landed while the entry was being
 	// identified, which leaves that search unrun: reopening the entry

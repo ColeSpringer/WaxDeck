@@ -31,6 +31,9 @@ class _ComponentsPageState extends State<ComponentsPage> {
   /// under it lands it.
   bool _paging = false;
 
+  /// The picked answer of the pick rows below.
+  String _answer = 'first';
+
   /// Where the split-pane seam below sits. The component holds no width
   /// of its own, so somewhere has to; in the app that is a stored
   /// per-device preference.
@@ -366,6 +369,86 @@ class _ComponentsPageState extends State<ComponentsPage> {
                   label: 'Gapless playback',
                   onChanged: (_) {},
                 ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: WaxSpace.s24),
+
+        const SectionHeader(overline: 'Controls', title: 'Pick rows'),
+        // A review entry's answers, each led by its picture: the
+        // catalogue's candidates with their scores, the picked one with
+        // its bars, then after a wider gap the two that are not from the
+        // catalogue. Picking one moves no row.
+        ReadingColumn(
+          child: WaxPickGroup<String>(
+            value: _answer,
+            onChanged: (value) => setState(() => _answer = value),
+            label: 'Answers',
+            children: <Widget>[
+              WaxPickRow<String>(
+                value: 'first',
+                leading: ArtworkImage(
+                  size: 48,
+                  artwork: art.of('Salt Harbour'),
+                  monogram: '',
+                ),
+                figure: '96%',
+                name: 'Salt Harbour, Nightjar',
+                detail: '2019, Tidal Works, GB, CD, 12 tracks',
+                note: '2 tracks missing',
+                footer: _scoreBars(const <(String, double)>[
+                  ('Artist', 0.96),
+                  ('Album', 0.9),
+                  ('Year', 1),
+                  ('Tracks', 0.81),
+                ]),
+                semanticLabel: '96%, Salt Harbour by Nightjar, 2019',
+              ),
+              const SizedBox(height: WaxSpace.s8),
+              WaxPickRow<String>(
+                value: 'second',
+                // No cover: the domain glyph, no monogram.
+                leading: const ArtworkImage(size: 48, monogram: ''),
+                figure: '71%',
+                name: 'Salt Harbour (Deluxe Edition), Nightjar',
+                detail: '2021, Tidal Works, US, Digital Media, 18 tracks',
+                note: '1 extra file',
+                footer: _scoreBars(const <(String, double)>[
+                  ('Artist', 0.96),
+                  ('Album', 0.62),
+                  ('Year', 0.4),
+                  ('Tracks', 0.58),
+                ]),
+                semanticLabel:
+                    '71%, Salt Harbour (Deluxe Edition) by '
+                    'Nightjar, 2021',
+              ),
+              const SizedBox(height: WaxSpace.s16),
+              WaxPickRow<String>(
+                value: 'suggested',
+                leading: ArtworkImage(
+                  size: 48,
+                  artwork: art.of('The Quiet Part'),
+                  monogram: '',
+                ),
+                name: 'Salt Harbour, Nightjar',
+                detail: 'From the source title',
+                semanticLabel:
+                    'Salt Harbour by Nightjar, from the source '
+                    'title',
+              ),
+              const SizedBox(height: WaxSpace.s8),
+              WaxPickRow<String>(
+                value: 'unofficial',
+                leading: ArtworkImage(
+                  size: 48,
+                  artwork: art.of('The Quiet Part'),
+                  monogram: '',
+                ),
+                name: 'Salt Harbour, Nightjar',
+                detail: 'Unofficial release: edit, remix or mix',
+                semanticLabel: 'Salt Harbour by Nightjar, unofficial release',
               ),
             ],
           ),
@@ -1377,3 +1460,21 @@ const _catalogSecondary = <WaxNavEntry>[
     ],
   ),
 ];
+
+/// A candidate's similarity bars, for a pick row's footer: a label and
+/// a bar each, no figure.
+Widget _scoreBars(List<(String, double)> scores) => Wrap(
+  spacing: WaxSpace.s16,
+  runSpacing: WaxSpace.s4,
+  children: <Widget>[
+    for (final (label, value) in scores)
+      Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Text(label),
+          const SizedBox(width: WaxSpace.s4),
+          SizedBox(width: 48, child: WaxProgressBar(value: value)),
+        ],
+      ),
+  ],
+);

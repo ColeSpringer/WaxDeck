@@ -259,6 +259,61 @@ func TestAnUnmatchedDownloadTakesTheSuggestedArtistAndTitle(t *testing.T) {
 	}
 }
 
+// An unofficial decision files a download under its suggested name with
+// no flag sent, from the single decide and the bulk one alike.
+func TestAnUnofficialDownloadTakesTheSuggestedName(t *testing.T) {
+	t.Parallel()
+	const (
+		single = "https://tube.example/watch?v=single"
+		first  = "https://tube.example/watch?v=first"
+		second = "https://tube.example/watch?v=second"
+	)
+	src := &fakeAcquireSource{files: map[string]string{}}
+	topic := func(title string) map[string]string {
+		return map[string]string{"TITLE": title, "ARTIST": "Blue Room Records - Topic"}
+	}
+	cannedFiles(t, src, map[string]map[string]string{
+		single: topic("Nas - How Ya Livin' (Official Video)"),
+		first:  topic("Nas - One Mic (Official Video)"),
+		second: topic("Mobb Deep - Shook Ones (Official Video)"),
+	})
+	h := acquiringHarness(t, src, func(cfg *service.Config) { cfg.MatchSource = &recordingSource{} })
+
+	id := acquireOneAs(t, h, h.token, map[string]any{"url": single, "mediaType": "music"})
+	res := decideAs(t, h, h.token, id, map[string]any{"action": "unofficial"})
+	if res.Entry.Status != "unofficial" || !derefBool(res.Entry.Revertible) {
+		t.Errorf("decided entry = %s (revertible %v), want unofficial and revertible", res.Entry.Status, derefBool(res.Entry.Revertible))
+	}
+	if n := getReview(t, h, id).FiledName; n == nil || deref(n.Artist) != "Nas" || deref(n.Title) != "How Ya Livin'" {
+		t.Errorf("filed name = %+v, want Nas and How Ya Livin'", n)
+	}
+	it := h.itemTitled(t, h.token, "How Ya Livin'")
+	if a := deref(it.Artist); a != "Nas" {
+		t.Errorf("artist = %q, want the suggested one", a)
+	}
+	if tags := fileTagsOf(t, h, it.Pid); tags[tag.Title] != "How Ya Livin'" || tags[tag.Artist] != "Nas" {
+		t.Errorf("file tags = %q, want the suggested title and artist", tags)
+	}
+	wantSingleAlbum(t, h, "How Ya Livin'", "Nas")
+
+	ids := []string{
+		acquireOneAs(t, h, h.token, map[string]any{"url": first, "mediaType": "music"}),
+		acquireOneAs(t, h, h.token, map[string]any{"url": second, "mediaType": "music"}),
+	}
+	bulk := decodeStatus[ReviewBulkResult](t, postJSONAs(t, h, h.token, "/api/v1/review/decide",
+		map[string]any{"entryIds": ids, "action": "unofficial"}), 200, "bulk unofficial")
+	for _, o := range bulk.Results {
+		if !o.Ok {
+			t.Fatalf("bulk outcome = %+v, want it decided", o)
+		}
+	}
+	for title, artist := range map[string]string{"One Mic": "Nas", "Shook Ones": "Mobb Deep"} {
+		if a := deref(h.itemTitled(t, h.token, title).Artist); a != artist {
+			t.Errorf("%q artist = %q, want %q", title, a, artist)
+		}
+	}
+}
+
 // The default is a placeholder: a later identification and approval
 // replaces it with the release.
 func TestAReidentifiedSingleTakesTheApprovedAlbum(t *testing.T) {

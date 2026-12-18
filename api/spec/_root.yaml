@@ -39,8 +39,9 @@ info:
     and cast preflight diagnostics; the live command bus rides the
     WebSocket channel in `api/events.md`), and the curation surface:
     the release matching review queue (scored candidates with
-    per-field distance breakdowns, approve, skip, keep-as-is, mark
-    unofficial, bulk decisions, revert, and calibration statistics),
+    per-field distance breakdowns, decisions to approve a release,
+    keep as is, file as an unofficial release, skip or discard, bulk
+    decisions, revert, and calibration statistics),
     resumable chunked uploads that flow through the same identify and
     review pipeline, the full-depth metadata editor (every scalar
     field, credits, lyrics, chapters, artwork, custom tags, entity
@@ -507,9 +508,9 @@ tags:
   - name: review
     description: >
       The release matching review queue: scored candidates with
-      per-field distance breakdowns, decisions (approve, skip,
-      keep-as-is, mark unofficial, revert), bulk decisions, and
-      auto-apply calibration statistics.
+      per-field distance breakdowns, decisions (approve a release,
+      keep as is, file as an unofficial release, skip, discard,
+      revert), bulk decisions, and auto-apply calibration statistics.
   - name: uploads
     description: >
       Resumable chunked uploads of audio for all three media types.

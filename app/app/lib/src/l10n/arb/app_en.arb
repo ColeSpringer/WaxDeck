@@ -13549,7 +13549,7 @@
   },
   "reviewActionApprove": "Approve",
   "@reviewActionApprove": {
-    "description": "Takes the selected candidate as the match. On the entry's decision bar and on the bulk bar."
+    "description": "Applies the answer picked in the entry's list: a candidate release, the suggested name or an unofficial release. On the bulk bar it takes each entry's best candidate."
   },
   "reviewActionAsIs": "Keep as is",
   "@reviewActionAsIs": {
@@ -13559,21 +13559,37 @@
   "@reviewActionDiscard": {
     "description": "Throws an uploaded entry away. Offered only for uploads, where there is a staged file to remove."
   },
+  "reviewActionReopen": "Reopen",
+  "@reviewActionReopen": {
+    "description": "On the decision bar of a skipped entry: puts it back in the queue, pending, to be decided again."
+  },
   "reviewActionRevert": "Revert",
   "@reviewActionRevert": {
     "description": "Undoes a decision that was already applied."
   },
   "reviewActionSkip": "Skip",
   "@reviewActionSkip": {
-    "description": "Leaves the entry undecided and moves on."
+    "description": "Sets the entry aside undecided and moves on. A skipped entry can be reopened."
   },
-  "reviewActionUnofficial": "Mark unofficial",
-  "@reviewActionUnofficial": {
-    "description": "Files the entry as a release no catalogue lists: a bootleg, a rip, a demo."
+  "reviewAnswerSuggestedFromSearch": "From your search",
+  "@reviewAnswerSuggestedFromSearch": {
+    "description": "Detail line of the answer row that files an entry under its suggested artist and title, where a field searched for under Search for something else is part of that name."
   },
-  "reviewApproveNotForAudiobook": "Approve is not offered for an audiobook. Keep it as is.",
+  "reviewAnswerSuggestedFromSource": "From the source title",
+  "@reviewAnswerSuggestedFromSource": {
+    "description": "Detail line of the answer row that files an entry under the artist and title read out of the title of the page it was downloaded from."
+  },
+  "reviewAnswerUnofficialDetail": "Unofficial release: edit, remix or mix",
+  "@reviewAnswerUnofficialDetail": {
+    "description": "Detail line of the answer row that files an entry as an unofficial release, one no label put out. The examples are what people mostly file this way: an edit (a slowed or sped-up version, a mashup), a remix, a mix someone put online."
+  },
+  "reviewAnswerUnofficialPlain": "Unofficial release",
+  "@reviewAnswerUnofficialPlain": {
+    "description": "Detail line of the same answer row on an entry to be imported as an audiobook, where the music examples do not apply."
+  },
+  "reviewApproveNotForAudiobook": "An audiobook cannot be matched to a release. Open it to file it as an unofficial release or keep it as is.",
   "@reviewApproveNotForAudiobook": {
-    "description": "Snackbar when the a key is pressed on a queue row whose entry is to be imported as an audiobook: a MusicBrainz release is music, so only the entry's other decisions apply."
+    "description": "Snackbar when the a key on a queue row would approve the entry's best candidate release while the entry is to be imported as an audiobook: a MusicBrainz release is music, so such an entry is filed from its own screen, as an unofficial release or kept as is."
   },
   "reviewBulkHeldDuplicates": "{count, plural, =1{1 entry holds duplicates, so open it to decide} other{{count} entries hold duplicates, so open each to decide}}",
   "@reviewBulkHeldDuplicates": {
@@ -13586,7 +13602,7 @@
   },
   "reviewBulkHeldMedium": "{count, plural, =1{1 entry is set to a medium a bulk decision does not cover, so open it to decide} other{{count} entries are set to a medium a bulk decision does not cover, so open each to decide}}",
   "@reviewBulkHeldMedium": {
-    "description": "Line of a bulk decision's snackbar for the selected entries it left undecided because their medium, as the entry's own pane has it set, is not one a bulk decision sends (it carries none, and Approve is not offered for an audiobook). {count} is how many were left.",
+    "description": "Line of a bulk decision's snackbar for the selected entries it left undecided because their medium, as the entry's own pane has it set, is not one a bulk decision sends (it carries none, and an audiobook cannot be approved against a release). {count} is how many were left.",
     "placeholders": {
       "count": {
         "type": "int"
@@ -13599,6 +13615,16 @@
     "placeholders": {
       "count": {
         "type": "int"
+      }
+    }
+  },
+  "reviewCandidateExtra": "{count, plural, =1{1 extra file} other{{count} extra files}}",
+  "@reviewCandidateExtra": {
+    "description": "On a candidate's detail line: how many of the entry's files the release has no track for.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "1"
       }
     }
   },
@@ -13642,9 +13668,23 @@
       }
     }
   },
+  "reviewCandidateMissing": "{count, plural, =1{1 track missing} other{{count} tracks missing}}",
+  "@reviewCandidateMissing": {
+    "description": "On a candidate's detail line: how many of the release's tracks no file of the entry matched. Shown only where the score counted them against the release.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "reviewCandidatePromotional": "Promotional release",
+  "@reviewCandidatePromotional": {
+    "description": "On a candidate's detail line, for a release MusicBrainz lists as promotional: one given out to promote another rather than sold."
+  },
   "reviewCandidateSpoken": "{title} by {artist}",
   "@reviewCandidateSpoken": {
-    "description": "A candidate tile read as a whole for a screen reader.",
+    "description": "The name line of an answer row as a screen reader hears it, within the row's whole label: a candidate release, or the name the entry will be filed under.",
     "placeholders": {
       "title": {
         "type": "String",
@@ -13658,7 +13698,7 @@
   },
   "reviewCandidateTitleLine": "{title}, {artist}",
   "@reviewCandidateTitleLine": {
-    "description": "A candidate tile's own line: what the release is called, then whose it is.",
+    "description": "The name line of an answer row: what a candidate release is called, then whose it is, or the title and artist the entry will be filed under.",
     "placeholders": {
       "title": {
         "type": "String",
@@ -13669,6 +13709,20 @@
         "example": "Field Notes"
       }
     }
+  },
+  "reviewCandidateTrackCount": "{count, plural, =1{1 track} other{{count} tracks}}",
+  "@reviewCandidateTrackCount": {
+    "description": "On a candidate's detail line, beside its year, label, country and format: how many tracks the release has.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "12"
+      }
+    }
+  },
+  "reviewCandidateUnofficial": "Unofficial release",
+  "@reviewCandidateUnofficial": {
+    "description": "On a candidate's detail line, for a release MusicBrainz lists as unofficial: one no label put out."
   },
   "reviewCandidatesTitle": "Candidates",
   "@reviewCandidatesTitle": {
@@ -13716,6 +13770,16 @@
   "@reviewDiffCurrent": {
     "description": "Column heading over what the files say now."
   },
+  "reviewDiffDisc": "Disc {number}",
+  "@reviewDiffDisc": {
+    "description": "Band over one disc's rows in the comparison, where the entry or the release spans several discs. Also under one track's value whose disc is not the band's.",
+    "placeholders": {
+      "number": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
   "reviewDiffExtra": "Extra file, no counterpart",
   "@reviewDiffExtra": {
     "description": "A local file the chosen candidate has no track for."
@@ -13750,7 +13814,7 @@
   },
   "reviewDiffProposed": "Proposed",
   "@reviewDiffProposed": {
-    "description": "Column heading over what the chosen candidate would make them say."
+    "description": "Column heading over what the answer picked would make them say."
   },
   "reviewDiffUnmatched": "Unmatched",
   "@reviewDiffUnmatched": {
@@ -13977,10 +14041,6 @@
   "@reviewMediumMusic": {
     "description": "Segment of the entry's medium switch: import the unit as music."
   },
-  "reviewNoCandidatesEmptyMessage": "Keep them as they are, or skip.",
-  "@reviewNoCandidatesEmptyMessage": {
-    "description": "Empty state where the sources matched nothing."
-  },
   "reviewNoCandidatesTitle": "No candidates found",
   "@reviewNoCandidatesTitle": {
     "description": "Empty state where the sources were searched and matched nothing."
@@ -14046,6 +14106,28 @@
         "example": "9"
       }
     }
+  },
+  "reviewScoreAlbum": "Album",
+  "@reviewScoreAlbum": {
+    "description": "Label of a bar on the picked candidate: how close the release's title is to the album the files name."
+  },
+  "reviewScoreArtist": "Artist",
+  "@reviewScoreArtist": {
+    "description": "Label of a bar on the picked candidate: how close the release's artist is to the one the files name."
+  },
+  "reviewScoreTracks": "{count, plural, =1{Track} other{Tracks}}",
+  "@reviewScoreTracks": {
+    "description": "Label of a bar on the picked candidate: how closely the entry's files match the release's tracks by title, length and number. {count} is how many files the entry holds, so a one-file entry reads Track.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "1"
+      }
+    }
+  },
+  "reviewScoreYear": "Year",
+  "@reviewScoreYear": {
+    "description": "Label of a bar on the picked candidate: how close the release's year is to the one the files name."
   },
   "reviewSearchAgain": "Search again",
   "@reviewSearchAgain": {
@@ -14117,9 +14199,9 @@
   "@reviewStatusSkipped": {
     "description": "Review lifecycle state: dismissed without a decision."
   },
-  "reviewStatusUnofficial": "No canonical release",
+  "reviewStatusUnofficial": "Unofficial release",
   "@reviewStatusUnofficial": {
-    "description": "Review lifecycle state: kept as it was, and marked as having nothing official to match against."
+    "description": "Review lifecycle state: filed as an unofficial release, one no label put out, under its own tags or its suggested name."
   },
   "reviewTitle": "Review queue",
   "@reviewTitle": {
@@ -14163,7 +14245,7 @@
   },
   "reviewUndo": "Undo",
   "@reviewUndo": {
-    "description": "Action on the confirmation after a decision moved off its entry: reverts that decision, as the entry's own Revert does."
+    "description": "Action on the confirmation after a decision moved off its entry: reverts that decision as the entry's own Revert does, or puts a skipped entry back in the queue."
   },
   "reviewUndone": "Decision undone",
   "@reviewUndone": {
@@ -14172,24 +14254,6 @@
   "reviewUntitled": "Untitled",
   "@reviewUntitled": {
     "description": "Stands in for an entry's name when the files carry none."
-  },
-  "reviewUseSuggested": "Use the suggested artist and title",
-  "@reviewUseSuggested": {
-    "description": "Switch on the decision bar of an entry that offers a suggested artist and title (parsed from the source's title): with it on, Keep as is and Mark unofficial file the tracks under those values."
-  },
-  "reviewUseSuggestedValue": "{artist} - {title}",
-  "@reviewUseSuggestedValue": {
-    "description": "Under the use-suggested switch: the suggested artist and title it would write.",
-    "placeholders": {
-      "artist": {
-        "type": "String",
-        "example": "Mono Tides"
-      },
-      "title": {
-        "type": "String",
-        "example": "Long Dive"
-      }
-    }
   },
   "searchAction": "Search",
   "@searchAction": {

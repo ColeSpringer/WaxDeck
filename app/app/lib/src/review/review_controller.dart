@@ -280,29 +280,214 @@ final pendingReviewCountProvider = FutureProvider<int>((ref) async {
   return (await ref.watch(repositoryProvider).getReviewStats()).pending;
 }, retry: (_, _) => null);
 
-/// Which candidate an entry is decided against. Shared state because
-/// two controls read it: the pane's Approve, and the queue's `a` on the
-/// row the pane is showing.
-class SelectedCandidate extends Notifier<String?> {
-  SelectedCandidate(this.entryId);
+/// One answer to what an entry is: a row of the entry's list, which
+/// Approve applies. Compared by value, so a row and the pick it stands
+/// for are equal.
+sealed class ReviewAnswer {
+  const ReviewAnswer();
+}
+
+/// A catalogue release, by its MusicBrainz id.
+final class ReviewCatalogAnswer extends ReviewAnswer {
+  const ReviewCatalogAnswer(this.mbid);
+
+  final String mbid;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ReviewCatalogAnswer && other.mbid == mbid;
+
+  @override
+  int get hashCode => Object.hash(ReviewCatalogAnswer, mbid);
+
+  @override
+  String toString() => 'ReviewCatalogAnswer($mbid)';
+}
+
+/// The entry's track filed under its suggested name.
+final class ReviewSuggestedAnswer extends ReviewAnswer {
+  const ReviewSuggestedAnswer();
+
+  @override
+  bool operator ==(Object other) => other is ReviewSuggestedAnswer;
+
+  @override
+  int get hashCode => (ReviewSuggestedAnswer).hashCode;
+
+  @override
+  String toString() => 'ReviewSuggestedAnswer()';
+}
+
+/// An unofficial release: no catalogue lists it.
+final class ReviewUnofficialAnswer extends ReviewAnswer {
+  const ReviewUnofficialAnswer();
+
+  @override
+  bool operator ==(Object other) => other is ReviewUnofficialAnswer;
+
+  @override
+  int get hashCode => (ReviewUnofficialAnswer).hashCode;
+
+  @override
+  String toString() => 'ReviewUnofficialAnswer()';
+}
+
+/// The answer somebody picked on an entry, null before any. Read
+/// through [resolveReviewAnswer], which drops a pick the entry no longer
+/// offers. Shared because two controls decide by it: the pane's Approve,
+/// and the queue's `a` on the entry the pane shows. It belongs to the
+/// open entry: closing the pane or moving to another drops it, so it
+/// never outlives the detail it was made on.
+class ReviewAnswerPick extends Notifier<ReviewAnswer?> {
+  ReviewAnswerPick(this.entryId);
 
   final String entryId;
 
   @override
-  String? build() => null;
+  ReviewAnswer? build() => null;
 
-  void select(String mbid) => state = mbid;
+  void pick(ReviewAnswer answer) => state = answer;
 }
 
-final selectedCandidateProvider =
-    NotifierProvider.family<SelectedCandidate, String?, String>(
-      SelectedCandidate.new,
-    );
+final reviewAnswerProvider = NotifierProvider.autoDispose
+    .family<ReviewAnswerPick, ReviewAnswer?, String>(ReviewAnswerPick.new);
+
+/// The answers an entry's list offers, in order: each candidate in rank
+/// order, the suggested name where the entry offers one, then an
+/// unofficial release. Imported as anything but music, only the last: a
+/// catalogue release is music, and so is what the suggestion files.
+List<ReviewAnswer> reviewAnswersOf(
+  ReviewEntryDetail detail,
+  MediaType medium,
+) => <ReviewAnswer>[
+  if (medium == MediaType.music) ...<ReviewAnswer>[
+    for (final candidate in detail.candidates)
+      ReviewCatalogAnswer(candidate.mbid),
+    if (detail.suggested != null) const ReviewSuggestedAnswer(),
+  ],
+  const ReviewUnofficialAnswer(),
+];
+
+/// Whether every file is the same audio as an item the library holds:
+/// each then joins that item as its copy, so no answer has anything to
+/// land on and keeping it as is adds the copy.
+bool reviewAllCopies(ReviewEntryDetail detail) =>
+    detail.tracks.isNotEmpty &&
+    detail.tracks.every((t) => t.duplicate?.kind == 'content');
+
+/// Whether [answer] can be picked on [detail] imported as [medium]: a
+/// pending entry offers it, not every file is a copy, and a catalogue
+/// release is not one of a search being replaced (while identifying, the
+/// candidates drawn belong to the last search).
+bool reviewAnswerPickable(
+  ReviewEntryDetail detail,
+  ReviewAnswer answer,
+  MediaType medium,
+) =>
+    detail.status == 'pending' &&
+    !reviewAllCopies(detail) &&
+    !(answer is ReviewCatalogAnswer && detail.identifying) &&
+    reviewAnswersOf(detail, medium).contains(answer);
+
+/// The answer [detail] shows picked. Pending, [picked] while it can still
+/// be picked, else the best candidate where one can be, else none, so an
+/// entry with no candidates waits for a pick. Decided, the answer the
+/// decision took, which a revert takes back.
+ReviewAnswer? resolveReviewAnswer(
+  ReviewEntryDetail detail,
+  ReviewAnswer? picked,
+  MediaType medium,
+) {
+  if (detail.status != 'pending') return _decidedAnswer(detail);
+  if (picked != null && reviewAnswerPickable(detail, picked, medium)) {
+    return picked;
+  }
+  if (medium != MediaType.music ||
+      detail.candidates.isEmpty ||
+      detail.identifying ||
+      reviewAllCopies(detail)) {
+    return null;
+  }
+  return ReviewCatalogAnswer(detail.candidates.first.mbid);
+}
+
+ReviewAnswer? _decidedAnswer(ReviewEntryDetail detail) =>
+    switch (detail.status) {
+      'applied' || 'auto-applied' => switch (detail.appliedMbid) {
+        final mbid? => ReviewCatalogAnswer(mbid),
+        null => null,
+      },
+      'as-is' when detail.filedName != null => const ReviewSuggestedAnswer(),
+      'unofficial' => const ReviewUnofficialAnswer(),
+      _ => null,
+    };
+
+/// What a decision taking an answer sends.
+typedef ReviewDecisionArgs = ({
+  String action,
+  String? candidateMbid,
+  bool? useSuggested,
+});
+
+/// The decide request [answer] makes. Every path that decides by an
+/// answer maps it here: the pane's Approve, its retry, and the queue's
+/// `a` on the entry the pane shows. An unofficial release sends no
+/// flag: the server files it under the suggested name wherever the
+/// entry offers one.
+ReviewDecisionArgs reviewDecisionFor(ReviewAnswer answer) => switch (answer) {
+  ReviewCatalogAnswer(:final mbid) => (
+    action: 'approve',
+    candidateMbid: mbid,
+    useSuggested: null,
+  ),
+  ReviewSuggestedAnswer() => (
+    action: 'as-is',
+    candidateMbid: null,
+    useSuggested: true,
+  ),
+  ReviewUnofficialAnswer() => (
+    action: 'unofficial',
+    candidateMbid: null,
+    useSuggested: null,
+  ),
+};
+
+/// The answer the pane on [entryId] shows picked, read at the moment of
+/// a decision; null while its detail is not loaded or reads the entry
+/// decided, which is also when its Approve is not drawn. The detail can
+/// read decided before the queue row does.
+ReviewAnswer? reviewPaneAnswer(WidgetRef ref, String entryId) {
+  final detail = ref.read(reviewEntryProvider(entryId)).value;
+  if (detail == null || detail.status != 'pending') return null;
+  return resolveReviewAnswer(
+    detail,
+    ref.read(reviewAnswerProvider(entryId)),
+    reviewEntryMedium(ref, entryId, detail.origin, detail.mediaType),
+  );
+}
+
+/// Picks the row numbered [n], from 1, of the list [entryId]'s view draws,
+/// which is what the keys `1` to `9` do. A row the entry does not offer
+/// for picking, or one past the end, takes no key.
+void reviewPickNth(WidgetRef ref, String entryId, int n) {
+  final detail = ref.read(reviewEntryProvider(entryId)).value;
+  if (detail == null) return;
+  final medium = reviewEntryMedium(
+    ref,
+    entryId,
+    detail.origin,
+    detail.mediaType,
+  );
+  final answers = reviewAnswersOf(detail, medium);
+  if (n < 1 || n > answers.length) return;
+  final answer = answers[n - 1];
+  if (!reviewAnswerPickable(detail, answer, medium)) return;
+  ref.read(reviewAnswerProvider(entryId).notifier).pick(answer);
+}
 
 /// The medium a staged entry is to be imported as, when the reviewer
-/// changed it from the entry's own. Shared state for the same reason as
-/// [selectedCandidateProvider]: the pane's buttons and the queue's keys
-/// both decide the entry.
+/// changed it from the entry's own. Shared state because the pane's
+/// buttons and the queue's keys both decide the entry.
 class SelectedMedium extends Notifier<MediaType?> {
   SelectedMedium(this.entryId);
 
@@ -318,45 +503,6 @@ final selectedMediumProvider =
     NotifierProvider.family<SelectedMedium, MediaType?, String>(
       SelectedMedium.new,
     );
-
-/// Whether the reviewer turned on filing an entry under its suggested
-/// artist and title. The pane's buttons and the queue's keys both decide the
-/// entry, but the switch belongs to the open entry: closing the pane or
-/// moving to another entry drops it, so it never outlives the detail it was
-/// set on.
-class UseSuggested extends Notifier<bool> {
-  UseSuggested(this.entryId);
-
-  final String entryId;
-
-  @override
-  bool build() => false;
-
-  void set(bool value) => state = value;
-}
-
-final useSuggestedProvider = NotifierProvider.autoDispose
-    .family<UseSuggested, bool, String>(UseSuggested.new);
-
-/// The `useSuggested` a decision on [entryId] goes out with: true only for
-/// `as-is` and `unofficial`, only while the reviewer has it on, and only
-/// while the loaded detail still offers a suggestion and the entry imports
-/// as music; null otherwise. Every path that sends such a decision reads it
-/// here, a retry included.
-bool? reviewDecisionUseSuggested(WidgetRef ref, String entryId, String action) {
-  if (action != 'as-is' && action != 'unofficial') return null;
-  if (!ref.read(useSuggestedProvider(entryId))) return null;
-  final detail = ref.read(reviewEntryProvider(entryId)).value;
-  if (detail?.suggested == null) return null;
-  // The suggestion files music; an audiobook import ignores it.
-  final medium = reviewEntryMedium(
-    ref,
-    entryId,
-    detail!.origin,
-    detail.mediaType,
-  );
-  return medium == MediaType.audiobook ? null : true;
-}
 
 /// Whether an entry stages new files, which is what lets its medium
 /// change before they are imported. A scanned or rematched entry's items
@@ -477,8 +623,9 @@ class ReviewEntryController extends AsyncNotifier<ReviewEntryDetail> {
     return result;
   }
 
-  /// Undoes an applied decision: the metadata it changed is restored and
-  /// the entry is marked reverted, which is final.
+  /// Undoes a decision: the metadata it changed is restored and the
+  /// entry is marked reverted, which is final. A skipped entry is
+  /// reopened instead, pending again.
   Future<void> revert() async {
     final writes = ref.read(catalogWritesProvider);
     await ref.read(repositoryProvider).revertReviewEntry(entryId);

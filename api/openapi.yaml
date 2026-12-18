@@ -38,8 +38,9 @@ info:
     and cast preflight diagnostics; the live command bus rides the
     WebSocket channel in `api/events.md`), and the curation surface:
     the release matching review queue (scored candidates with
-    per-field distance breakdowns, approve, skip, keep-as-is, mark
-    unofficial, bulk decisions, revert, and calibration statistics),
+    per-field distance breakdowns, decisions to approve a release,
+    keep as is, file as an unofficial release, skip or discard, bulk
+    decisions, revert, and calibration statistics),
     resumable chunked uploads that flow through the same identify and
     review pipeline, the full-depth metadata editor (every scalar
     field, credits, lyrics, chapters, artwork, custom tags, entity
@@ -506,9 +507,9 @@ tags:
   - name: review
     description: >
       The release matching review queue: scored candidates with
-      per-field distance breakdowns, decisions (approve, skip,
-      keep-as-is, mark unofficial, revert), bulk decisions, and
-      auto-apply calibration statistics.
+      per-field distance breakdowns, decisions (approve a release,
+      keep as is, file as an unofficial release, skip, discard,
+      revert), bulk decisions, and auto-apply calibration statistics.
   - name: uploads
     description: >
       Resumable chunked uploads of audio for all three media types.
@@ -11532,12 +11533,15 @@ paths:
         `RELEASESTATUS` custom tag of `unofficial`, written into the
         files too, which excludes the items from future match retries
         and from health penalties (content with no canonical release is
-        a terminal state, not an error). With `useSuggested`, once the
-        files are in the library, both first file its tracks under the
-        suggested name (see `useSuggested`, and `suggestedName` for what
-        the tracks then read), in the catalog and the files, as the
-        deciding person's own edit, the way a metadata edit is. An
-        artist a track already credits stays as it is. After either, an
+        a terminal state, not an error). Once the files are in the
+        library, `unofficial` on an acquisition imported as music that
+        offers a suggestion, and `as-is` with `useSuggested`, first file
+        its tracks under the suggested name (see `suggestedName` for
+        what the tracks then read), in the catalog and the files, as the
+        deciding person's own edit, the way a metadata edit is.
+        `unofficial` does so with or without `useSuggested`, and `as-is`
+        without it keeps the tracks' own artist and title. An artist a
+        track already credits stays as it is. After either, an
         acquired music track that has
         a title and no album once it lands is given the album
         `<Title> - Single` (its title, then ` - Single`), with that
@@ -11617,9 +11621,9 @@ paths:
             The request is malformed (code `invalid-request`). Besides a
             body that does not parse, this answers an unknown `action`,
             a `mediaType` the decision cannot take (see
-            `ReviewDecision.mediaType`), `useSuggested` with
-            `as-is` or `unofficial`, on an import as music, on an entry
-            that offers no `suggested` artist and title, `approve` on an
+            `ReviewDecision.mediaType`), `useSuggested` with `as-is`,
+            on an import as music, on an entry that offers no
+            `suggested` artist and title, `approve` on an
             entry with no candidates, `approve` naming a `candidateMbid`
             that is not one of the entry's candidates, and `discard` on
             an entry that stages no files (a `scan` or `rematch` entry).
@@ -11745,9 +11749,10 @@ paths:
         the catalog and the files' tags, takes the artist ids it
         recorded off again where nothing else in the library credits the
         artist now, puts back an unofficial mark it took off, locked only
-        if it was, and marks the entry `reverted`. An `unofficial` decision, and an
-        `as-is` one that filed the tracks under the suggested name
-        (`useSuggested`),
+        if it was, and marks the entry `reverted`. An `unofficial` decision
+        (which files an acquisition imported as music that offers a
+        suggestion under the suggested name), and an `as-is` one that
+        filed the tracks under the suggested name (`useSuggested`),
         revert the same way to what the tracks read before it: the
         artist, title, album and album artist it wrote, unlocked, and
         the unofficial mark (`RELEASESTATUS`) as it was, locked only if
@@ -11815,7 +11820,9 @@ paths:
         own ranked best candidate (a per-entry candidate choice needs
         the single-entry endpoint), and each entry imports as its own
         `mediaType` (choosing another needs the single-entry endpoint
-        too; so does `useSuggested`). The time bound on an approval's
+        too; so does `useSuggested`). `unofficial` files each music
+        acquisition that offers a suggestion under its own suggested
+        name, as the single-entry decide does. The time bound on an approval's
         cover fetches is shared across the whole call, so an entry the
         bound did not reach keeps its cover and, left with none or a
         download's thumbnail, carries the cover warning. Entries are decided independently:
@@ -13681,8 +13688,8 @@ paths:
         review pipeline, grouped into album units. Each file carries
         the source's own metadata in its tags, and provenance tags
         record the origin, so content with no canonical release
-        reaches the review queue ready for keep-as-is or
-        mark-unofficial and stays hand-editable by the acquiring user
+        reaches the review queue ready to keep as is or file as an
+        unofficial release and stays hand-editable by the acquiring user
         afterward.
 
 
@@ -26426,14 +26433,16 @@ components:
                 has one (an Art Track's, from its description) already
                 carries it in its tags. A stored `identifyOverride`
                 supersedes it as a search's starting point. It seeds the
-                search. What `useSuggested` writes is the suggested name,
-                which `suggestedName` shows.
+                search. What `unofficial`, and `as-is` with
+                `useSuggested`, write is the suggested name, which
+                `suggestedName` shows.
             suggestedName:
               allOf:
                 - $ref: "#/components/schemas/ReviewName"
               description: >
                 What the entry's track reads once a decision files it
-                under the suggested name (`useSuggested`): the name's
+                under the suggested name (`unofficial`, or `as-is` with
+                `useSuggested`): the name's
                 artist and title where the decision writes them, the
                 track's own where it does not (an artist the track
                 already credits, a title it already reads, a field the
@@ -26449,7 +26458,7 @@ components:
                 - $ref: "#/components/schemas/ReviewName"
               description: >
                 On an entry whose decision filed the track under the
-                suggested name (`as-is` or `unofficial` with
+                suggested name (`unofficial`, or `as-is` with
                 `useSuggested`), what the track read once filed: the
                 `suggestedName` the decision acted on. Kept once the
                 entry is reverted. Absent on every other entry.
@@ -26538,9 +26547,11 @@ components:
         useSuggested:
           type: boolean
           description: >
-            With `as-is` or `unofficial`, on an import as music: once
-            the files are in the library, file the tracks under the
-            suggested name. Field by field, the name's artist is the
+            With `as-is`, on an import as music: once the files are in
+            the library, file the tracks under the suggested name.
+            `unofficial` on an acquisition imported as music that offers
+            a suggestion always files them under it, so the flag is
+            ignored there. Field by field, the name's artist is the
             one the last search searched for (`identifyOverride`) when
             it holds one, else the one `suggested` holds, and its title
             likewise. An album searched for is no part of it, and a
@@ -26557,14 +26568,15 @@ components:
             `suggestedName` shows what the tracks then read, and
             `filedName` records it once decided. A file keeps the place
             its delivered tags gave it until it is organized.
-            Refused with `invalid-request` on an entry that offers no
-            suggestion; an already decided entry answers `conflict`
+            Refused with `invalid-request` with `as-is` on an entry that
+            offers no suggestion; an already decided entry answers `conflict`
             first, as every decide does, and the `invalid-request`
             refusals come after it. A track whose file joined an item
             the library already holds keeps that item's metadata. Every
-            other action, and a decide importing the unit as
-            `audiobook`, ignores it (and so does not refuse it); absent
-            or false files the tracks under the tags they carry.
+            other action, `unofficial` included, and a decide importing
+            the unit as `audiobook`, ignores it (and so does not refuse
+            it); absent or false, `as-is` files the tracks under the
+            tags they carry.
 
     ReviewDecideResult:
       type: object

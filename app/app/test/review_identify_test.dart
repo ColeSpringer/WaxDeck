@@ -32,12 +32,19 @@ ReviewEntryDetail _entry({
   suggested: suggested,
 );
 
-Future<void> _mount(WidgetTester tester, FakeRepository repo) => mountApp(
-  tester,
-  const ReviewEntryScreen(entryId: 'rv-1'),
-  container: appContainer(repo: repo),
-  routed: false,
-);
+/// Tall enough to build the search under the answers: a list builds only
+/// what it shows.
+Future<void> _mount(WidgetTester tester, FakeRepository repo) {
+  tester.view.physicalSize = const Size(800, 1400);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  return mountApp(
+    tester,
+    const ReviewEntryScreen(entryId: 'rv-1'),
+    container: appContainer(repo: repo),
+    routed: false,
+  );
+}
 
 FakeRepository _repo(ReviewEntryDetail detail) {
   final repo = FakeRepository();
@@ -160,6 +167,40 @@ void main() {
     expect(call.title, '');
   });
 
+  testWidgets('the group sits under the candidates, above the tracks', (
+    tester,
+  ) async {
+    await _mount(
+      tester,
+      _repo(
+        _entry(
+          candidates: const [
+            ReviewCandidate(
+              mbid: 'mb-1',
+              title: 'Stillmatic',
+              artist: 'Nas',
+              similarityPct: 90,
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final group = tester.getRect(
+      find.bySemanticsIdentifier(SemanticsIds.reviewIdentifyGroup),
+    );
+    expect(
+      group.top,
+      greaterThan(
+        tester
+            .getRect(find.bySemanticsIdentifier(SemanticsIds.candidate('mb-1')))
+            .bottom,
+      ),
+    );
+    expect(group.bottom, lessThan(tester.getRect(find.text('Tracks')).top));
+  });
+
   testWidgets('a decided entry is not offered the search', (tester) async {
     await _mount(tester, _repo(_entry(status: 'as-is')));
     await tester.pumpAndSettle();
@@ -198,9 +239,8 @@ void main() {
     expect(tester.widget<WaxButton>(submit).onPressed, isNull);
   });
 
-  testWidgets('a suggestion opens the group and prefills, labeled as one', (
-    tester,
-  ) async {
+  testWidgets('a suggestion leaves the group folded, then prefills it, '
+      'labeled as one', (tester) async {
     final repo = _repo(
       _entry(
         suggested: const ReviewOverride(artist: 'Nas', title: "How Ya Livin'"),
@@ -209,7 +249,12 @@ void main() {
     await _mount(tester, repo);
     await tester.pumpAndSettle();
 
-    expect(_field('artist'), findsOne, reason: 'a guess is worth showing');
+    // The suggested name is an answer of its own above it: the search is
+    // the way out when no answer is right.
+    expect(_field('artist'), findsNothing);
+    await tester.tap(find.text('Search for something else'));
+    await tester.pumpAndSettle();
+    expect(_field('artist'), findsOne);
     expect(find.text('Nas'), findsOne);
     expect(find.textContaining('Suggested from source title'), findsOne);
 
@@ -301,5 +346,73 @@ void main() {
     expect(repo.reidentifyCalls.single.artist, 'Nas Es');
     expect(find.text('Nas Es'), findsOne);
     expect(find.text('Somebody Else'), findsNothing);
+  });
+  testWidgets('an open search keeps what was typed while it scrolls away', (
+    tester,
+  ) async {
+    final detail = ReviewEntryDetail(
+      id: 'rv-1',
+      kind: 'import',
+      status: 'pending',
+      mediaType: MediaType.music,
+      origin: 'acquisition',
+      title: 'Stillmatic',
+      artist: 'Blue Room Records - Topic',
+      trackCount: 40,
+      createdAt: DateTime.utc(2026, 8, 1),
+      tracks: [
+        for (var i = 1; i <= 40; i++)
+          ReviewTrack(
+            pid: 'tr-$i',
+            path: '$i.flac',
+            title: 'Track $i',
+            durationMs: 180000,
+          ),
+      ],
+    );
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await mountApp(
+      tester,
+      const ReviewEntryScreen(entryId: 'rv-1'),
+      container: appContainer(repo: _repo(detail)),
+      routed: false,
+    );
+    await tester.pumpAndSettle();
+
+    final toggle = find.bySemanticsIdentifier(
+      SemanticsIds.reviewIdentifyToggle,
+    );
+    await Scrollable.ensureVisible(tester.element(toggle), alignment: 0.5);
+    await tester.pumpAndSettle();
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    await tester.enterText(_field('artist'), 'Nas');
+    await tester.pumpAndSettle();
+    // Focus leaves the field, as picking an answer row does.
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+
+    final list = tester.state<ScrollableState>(
+      find
+          .descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    for (var i = 0; i < 3; i++) {
+      list.position.jumpTo(list.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+    }
+    expect(_field('artist'), findsNothing, reason: 'scrolled out of the list');
+    list.position.jumpTo(0);
+    await tester.pumpAndSettle();
+    await Scrollable.ensureVisible(tester.element(toggle), alignment: 0.5);
+    await tester.pumpAndSettle();
+
+    expect(_field('artist'), findsOne, reason: 'still open');
+    expect(find.text('Nas'), findsOne);
   });
 }

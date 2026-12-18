@@ -235,9 +235,10 @@ download's album unit under the library's `auto` matching, and a
 single download only when the "auto-apply confident singles" switch is
 on. With **Accept the best match** on in the dialog, an entry also
 takes a close, clear best on its own. Otherwise it waits in the review
-queue where you approve a match, keep it as is, or mark it unofficial
-(for remixes and rips with no canonical release). A music download
-kept with no album gets "<Title> - Single". A user with upload rights
+queue, where you pick what it is (a release MusicBrainz lists, the
+name suggested from its title, or an unofficial release for an edit,
+remix or mix no label released) and approve it, or keep it as is. A
+music download filed with no album gets "<Title> - Single". A user with upload rights
 keeps editing rights over what their own uploads and acquisitions
 bring in, so hand-naming an unofficial track does not need an
 administrator.

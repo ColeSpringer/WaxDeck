@@ -197,8 +197,8 @@ abstract interface class UploadsApi {
   /// and flow through the same identify and review pipeline, grouped into album
   /// units. Each file carries the source's own metadata in its tags, and
   /// provenance tags record the origin, so content with no canonical release
-  /// reaches the review queue ready for keep-as-is or mark-unofficial and stays
-  /// hand-editable by the acquiring user afterward.
+  /// reaches the review queue ready to keep as is or file as an unofficial
+  /// release and stays hand-editable by the acquiring user afterward.
   ///
   /// What the fetch writes into a downloaded file's tags: the source's title;
   /// its channel as the artist, with a ` - Topic` channel suffix dropped; and

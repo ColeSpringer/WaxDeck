@@ -13,114 +13,8 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import 'app_host.dart';
 import 'fakes.dart';
+import 'review_entry_harness.dart';
 import 'wax_finders.dart';
-
-ReviewEntryDetail _detail({
-  String status = 'pending',
-  String origin = 'upload',
-  MediaType mediaType = MediaType.music,
-  String? libraryPid,
-  bool landed = false,
-  bool? mediumFixed,
-  ReviewOverride? suggested,
-  ReviewName? suggestedName,
-}) => ReviewEntryDetail(
-  id: 'rv-1',
-  kind: 'match',
-  status: status,
-  mediaType: mediaType,
-  origin: origin,
-  libraryPid: libraryPid,
-  mediumFixed: mediumFixed ?? landed,
-  title: 'Neon Meridian',
-  artist: 'The Cardinal Waves',
-  trackCount: 2,
-  suggested: suggested,
-  suggestedName: suggestedName,
-  createdAt: DateTime.utc(2026, 7, 1),
-  candidates: const [
-    ReviewCandidate(
-      mbid: 'mb-1',
-      title: 'Neon Meridian',
-      artist: 'The Cardinal Waves',
-      year: 2011,
-      label: 'Cardinal',
-      country: 'GB',
-      similarityPct: 94,
-      components: [
-        CandidateComponent(name: 'artist', distance: 0.02, weight: 3),
-        CandidateComponent(name: 'tracks', distance: 0.1, weight: 2),
-      ],
-      pairings: [
-        CandidatePairing(
-          trackIndex: 0,
-          position: 1,
-          title: 'Opening Tide',
-          artist: 'The Cardinal Waves',
-          distance: 0.05,
-        ),
-      ],
-      missingTitles: ['Closing Tide'],
-      extraTrackIndexes: [1],
-    ),
-    ReviewCandidate(
-      mbid: 'mb-2',
-      title: 'Neon Meridian (Deluxe)',
-      artist: 'The Cardinal Waves',
-      year: 2012,
-      similarityPct: 71,
-    ),
-  ],
-  tracks: [
-    ReviewTrack(
-      pid: landed ? 'tr-1' : null,
-      path: '/music/a.flac',
-      title: 'opening tide (untagged)',
-      trackNo: 1,
-      durationMs: 200000,
-    ),
-    const ReviewTrack(
-      path: '/music/b.flac',
-      title: 'bonus jam',
-      durationMs: 100000,
-    ),
-  ],
-);
-
-FakeRepository _repoWith(ReviewEntryDetail detail) {
-  final repo = FakeRepository();
-  repo.reviewEntries = [
-    testReviewEntry(detail.id, status: detail.status, origin: detail.origin),
-  ];
-  repo.reviewEntryDetails[detail.id] = detail;
-  return repo;
-}
-
-/// Decides at once, then holds the answer until [release] completes; the
-/// entry reads decided from then on.
-class _HeldDecisions extends FakeRepository {
-  final release = Completer<void>();
-
-  @override
-  Future<ReviewDecideResult> decideReviewEntry(
-    String entryId, {
-    required String action,
-    String? candidateMbid,
-    String? mediaType,
-    bool? useSuggested,
-  }) async {
-    final decided = await super.decideReviewEntry(
-      entryId,
-      action: action,
-      candidateMbid: candidateMbid,
-      mediaType: mediaType,
-      useSuggested: useSuggested,
-    );
-    await release.future;
-    reviewEntryDetails.remove(entryId);
-    return decided;
-  }
-}
 
 /// Fails the targets read with something other than a refusal, which
 /// the provider holds as an error.
@@ -130,88 +24,8 @@ class _BrokenTargets extends FakeRepository {
       throw StateError('the targets read broke');
 }
 
-/// Tall enough for the diff to be laid out below the candidate list
-/// without the decision bar overrunning it. At the entry's own location,
-/// since a decision leaves the page for the queue.
-Future<void> _pump(
-  WidgetTester tester,
-  FakeRepository repo, {
-  Locale locale = const Locale('en'),
-}) async {
-  tester.view.physicalSize = const Size(700, 1600);
-  tester.view.devicePixelRatio = 1;
-  addTearDown(tester.view.reset);
-  await pumpApp(
-    tester,
-    const ReviewEntryScreen(entryId: 'rv-1'),
-    container: appContainer(repo: repo),
-    at: WaxRoute.reviewEntry('rv-1'),
-    locale: locale,
-  );
-}
-
-String _location(WidgetTester tester) =>
-    GoRouter.of(tester.element(find.byType(Navigator).first))
-        .routerDelegate
-        .currentConfiguration
-        .uri
-        .path;
-
-/// The review surface open on the entry, settled.
-Future<void> _pumpSurface(WidgetTester tester, FakeRepository repo) => pumpApp(
-  tester,
-  const ReviewSurface(openEntryId: 'rv-1'),
-  container: appContainer(repo: repo),
-);
-
-/// A blank page, for a test that navigates to the review locations itself.
-Future<void> _mountBlank(WidgetTester tester, FakeRepository repo) =>
-    mountApp(tester, const Scaffold(), container: appContainer(repo: repo));
-
-/// The pane at one exact width, which is what the review screen's
-/// two-pane threshold hands it.
-Future<void> _pumpAtWidth(
-  WidgetTester tester,
-  FakeRepository repo,
-  double width,
-) async {
-  tester.view.physicalSize = Size(width + 200, 2000);
-  tester.view.devicePixelRatio = 1;
-  addTearDown(tester.view.reset);
-  await pumpApp(
-    tester,
-    // Over a Scaffold, which is what the review screen mounts it in:
-    // the rows carry ink and ink needs a Material above it.
-    Scaffold(
-      body: Align(
-        alignment: Alignment.topLeft,
-        child: SizedBox(
-          width: width,
-          child: const ReviewEntryView(entryId: 'rv-1'),
-        ),
-      ),
-    ),
-    container: appContainer(repo: repo),
-    routed: false,
-  );
-}
-
-/// How far the diff table's own scroller can move. Zero is a table that
-/// fits; anything else is the horizontal scrollbar under the thing
-/// being read.
-double _diffOverflow(WidgetTester tester) => tester
-    .state<ScrollableState>(
-      find.descendant(
-        of: find.byWidgetPredicate(
-          (w) =>
-              w is SingleChildScrollView &&
-              w.scrollDirection == Axis.horizontal,
-        ),
-        matching: find.byType(Scrollable),
-      ),
-    )
-    .position
-    .maxScrollExtent;
+WaxButton _button(WidgetTester tester, String id) =>
+    tester.widget<WaxButton>(waxControl<WaxButton>(id));
 
 void main() {
   group('an entry that cannot be shown', () {
@@ -247,7 +61,7 @@ void main() {
     });
 
     testWidgets('a transport failure offers Try again', (tester) async {
-      final repo = _repoWith(_detail())
+      final repo = reviewRepoWith(reviewDetail())
         ..reviewError = const WaxDeckApiException(
           code: 'transport',
           message: 'connection refused',
@@ -281,7 +95,7 @@ void main() {
     await mountApp(
       tester,
       const ReviewEntryScreen(entryId: 'rv-1'),
-      container: appContainer(repo: _repoWith(_detail())),
+      container: appContainer(repo: reviewRepoWith(reviewDetail())),
       routed: false,
     );
     await tester.pumpAndSettle();
@@ -289,7 +103,7 @@ void main() {
     final bar = tester.getRect(find.byType(WaxFootBar));
     expect((bar.left, bar.right, bar.bottom), (0.0, 1000.0, 900.0));
     final first = tester.getRect(
-      find.bySemanticsIdentifier(SemanticsIds.reviewMedium),
+      find.bySemanticsIdentifier(SemanticsIds.reviewApprove),
     );
     expect(first.left, 40 + 12.0, reason: 'its controls, the start');
     expect(
@@ -316,28 +130,17 @@ void main() {
   });
 
   group('the pane', () {
-    testWidgets('holds its diff table at the width it declares', (
-      tester,
-    ) async {
-      await _pumpAtWidth(
-        tester,
-        _repoWith(_detail()),
-        ReviewEntryView.minWidth,
-      );
-      expect(_diffOverflow(tester), 0);
-    });
-
     testWidgets('wraps the line saying it is still identifying rather than '
         'running past its narrowest width', (tester) async {
       tester.view.physicalSize = const Size(ReviewEntryView.minWidth, 1200);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      final detail = _detail();
+      final detail = reviewDetail();
       await mountApp(
         tester,
         Scaffold(body: ReviewEntryView(entryId: detail.id)),
         container: appContainer(
-          repo: _repoWith(
+          repo: reviewRepoWith(
             ReviewEntryDetail(
               id: detail.id,
               kind: detail.kind,
@@ -365,24 +168,11 @@ void main() {
       );
       expect(tester.takeException(), isNull);
     });
-
-    testWidgets('and one pixel under it does not', (tester) async {
-      // Which is what makes the constant a boundary rather than a
-      // guess: the pane spends its own padding and the table's border
-      // before the table is measured, so a threshold set to the table's
-      // 420 hands it 386 and brings the scrollbar back.
-      await _pumpAtWidth(
-        tester,
-        _repoWith(_detail()),
-        ReviewEntryView.minWidth - 1,
-      );
-      expect(_diffOverflow(tester), greaterThan(0));
-    });
   });
 
   testWidgets('renders candidates and the track diff', (tester) async {
-    final repo = _repoWith(_detail(landed: true));
-    await _pump(tester, repo);
+    final repo = reviewRepoWith(reviewDetail(landed: true));
+    await pumpReviewEntry(tester, repo);
 
     expect(
       find.bySemanticsIdentifier(SemanticsIds.candidate('mb-1')),
@@ -393,7 +183,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('94%'), findsOneWidget);
-    expect(find.byType(WaxInkTappable), findsAtLeastNWidgets(2));
+    expect(find.byType(WaxPickRow<ReviewAnswer>), findsNWidgets(3));
     expect(find.byType(WaxProgressBar), findsWidgets);
     expect(find.text('2011, Cardinal, GB'), findsOneWidget);
 
@@ -456,8 +246,8 @@ void main() {
     // the rows already say "On the release" in a neutral colour, and a
     // band over them reading "Not in your library" turns a perfect
     // match into a wall of defects.
-    final full = _detail();
-    final repo = _repoWith(
+    final full = reviewDetail();
+    final repo = reviewRepoWith(
       ReviewEntryDetail(
         id: full.id,
         kind: full.kind,
@@ -472,7 +262,7 @@ void main() {
         tracks: full.tracks.take(1).toList(),
       ),
     );
-    await _pump(tester, repo);
+    await pumpReviewEntry(tester, repo);
 
     final band = find.bySemanticsIdentifier(SemanticsIds.diffMissingBand);
     expect(band, findsOneWidget);
@@ -486,8 +276,8 @@ void main() {
   testWidgets('nothing missing draws no band', (tester) async {
     // The second candidate proposes nothing this unit does not already
     // have, so there is no second group and nothing to separate.
-    final repo = _repoWith(_detail());
-    await _pump(tester, repo);
+    final repo = reviewRepoWith(reviewDetail());
+    await pumpReviewEntry(tester, repo);
 
     await tester.tap(
       find.bySemanticsIdentifier(SemanticsIds.candidate('mb-2')),
@@ -501,8 +291,8 @@ void main() {
   });
 
   testWidgets('approve sends the selected candidate', (tester) async {
-    final repo = _repoWith(_detail());
-    await _pump(tester, repo);
+    final repo = reviewRepoWith(reviewDetail());
+    await pumpReviewEntry(tester, repo);
 
     await tester.tap(
       find.bySemanticsIdentifier(SemanticsIds.candidate('mb-2')),
@@ -516,204 +306,383 @@ void main() {
     expect(repo.decideReviewCalls.single.candidateMbid, 'mb-2');
   });
 
-  group('the suggested artist and title', () {
+  group('the answer picked and the decision bar', () {
     const suggestion = ReviewOverride(artist: 'Mono Tides', title: 'Long Dive');
     const named = ReviewName(artist: 'Mono Tides', title: 'Long Dive');
-    Finder control() =>
-        find.bySemanticsIdentifier(SemanticsIds.reviewUseSuggested);
+    Finder approve() => find.bySemanticsIdentifier(SemanticsIds.reviewApprove);
 
+    /// An acquisition offering the suggested name, with [pick] picked
+    /// through the provider the rows pick through.
     Future<FakeRepository> pumped(
       WidgetTester tester, {
       ReviewOverride? suggested = suggestion,
-      ReviewName? name = named,
-      bool on = false,
+      MediaType mediaType = MediaType.music,
+      List<ReviewCandidate>? candidates,
+      List<ReviewTrack>? tracks,
+      ReviewAnswer? pick,
     }) async {
-      final repo = _repoWith(
-        _detail(
+      final repo = reviewRepoWith(
+        reviewDetail(
+          origin: 'acquisition',
+          mediaType: mediaType,
           suggested: suggested,
-          suggestedName: suggested == null ? null : name,
+          suggestedName: suggested == null ? null : named,
+          candidates: candidates,
+          tracks: tracks,
         ),
       );
-      await _pump(tester, repo);
-      if (on) {
-        await tester.tap(control());
-        await tester.pumpAndSettle();
-      }
+      await pumpReviewEntry(tester, repo);
+      if (pick != null) await pickReviewAnswer(tester, pick);
       return repo;
     }
 
-    testWidgets('are offered, both values shown, only with a suggestion', (
-      tester,
-    ) async {
-      await pumped(tester);
-      expect(control(), findsOneWidget);
-      expect(find.text('Use the suggested artist and title'), findsOneWidget);
-      expect(find.text('Mono Tides - Long Dive'), findsOneWidget);
-    });
-
-    testWidgets('show what the server says the track will read', (
-      tester,
-    ) async {
-      // The track already credits the suggested artist, so it keeps its
-      // own credit: the line follows the server, not the parse.
-      await pumped(
-        tester,
-        suggested: const ReviewOverride(
-          artist: 'mono tides',
-          title: 'Long Dive',
+    Future<void> medium(WidgetTester tester, MediaType type) async {
+      await tester.tap(
+        find.bySemanticsIdentifier(
+          SemanticsIds.reviewMediumOption(type.wireName),
         ),
-        name: const ReviewName(artist: 'Mono Tides, Guest', title: 'Long Dive'),
       );
-      expect(find.text('Mono Tides, Guest - Long Dive'), findsOneWidget);
-      expect(find.text('mono tides - Long Dive'), findsNothing);
-    });
+      await tester.pumpAndSettle();
+    }
 
-    testWidgets('show only the field that is present', (tester) async {
-      await pumped(tester, name: const ReviewName(title: 'Long Dive'));
-      expect(find.text('Long Dive'), findsOneWidget);
-      expect(find.textContaining(' - '), findsNothing);
-    });
-
-    testWidgets('show an artist alone as just the artist', (tester) async {
-      await pumped(tester, name: const ReviewName(artist: 'Mono Tides'));
-      expect(find.text('Mono Tides'), findsWidgets);
-      expect(find.textContaining(' - '), findsNothing);
-    });
-
-    testWidgets('draw no line when the name holds neither field', (
+    testWidgets('Approve takes the best candidate until another is picked', (
       tester,
     ) async {
-      await pumped(tester, name: const ReviewName());
-      expect(control(), findsOneWidget);
-      expect(
-        find.byWidgetPredicate((w) => w is Text && (w.data ?? '').isEmpty),
-        findsNothing,
-      );
+      final repo = await pumped(tester);
+      await tester.tap(approve());
+      await tester.pumpAndSettle();
+
+      final call = repo.decideReviewCalls.single;
+      expect(call.action, 'approve');
+      expect(call.candidateMbid, 'mb-1');
+      expect(call.useSuggested, isNull);
     });
 
-    testWidgets('are not offered without one', (tester) async {
-      await pumped(tester, suggested: null);
-      expect(control(), findsNothing);
+    testWidgets('the suggested name then Approve files the track under it', (
+      tester,
+    ) async {
+      final repo = await pumped(tester, pick: const ReviewSuggestedAnswer());
+      await tester.tap(approve());
+      await tester.pumpAndSettle();
+
+      final call = repo.decideReviewCalls.single;
+      expect(call.action, 'as-is');
+      expect(call.useSuggested, isTrue);
+      expect(call.candidateMbid, isNull);
+      expect(call.mediaType, 'music');
     });
 
-    testWidgets('are not offered once the entry is decided', (tester) async {
-      final repo = _repoWith(_detail(status: 'applied', suggested: suggestion));
-      await _pump(tester, repo);
-      expect(control(), findsNothing);
+    testWidgets('an unofficial release then Approve sends it alone', (
+      tester,
+    ) async {
+      final repo = await pumped(tester, pick: const ReviewUnofficialAnswer());
+      await tester.tap(approve());
+      await tester.pumpAndSettle();
+
+      final call = repo.decideReviewCalls.single;
+      expect(call.action, 'unofficial');
+      expect(call.useSuggested, isNull);
+      expect(call.candidateMbid, isNull);
     });
 
     for (final (id, action) in [
       (SemanticsIds.reviewAsIs, 'as-is'),
-      (SemanticsIds.reviewUnofficial, 'unofficial'),
-    ]) {
-      testWidgets('$action carries it when on', (tester) async {
-        final repo = await pumped(tester, on: true);
-        await tester.tap(find.bySemanticsIdentifier(id));
-        await tester.pumpAndSettle();
-        expect(repo.decideReviewCalls.single.action, action);
-        expect(repo.decideReviewCalls.single.useSuggested, isTrue);
-      });
-
-      testWidgets('$action does not carry it when off', (tester) async {
-        final repo = await pumped(tester);
-        await tester.tap(find.bySemanticsIdentifier(id));
-        await tester.pumpAndSettle();
-        expect(repo.decideReviewCalls.single.action, action);
-        expect(repo.decideReviewCalls.single.useSuggested, isNull);
-      });
-
-      testWidgets('$action does not carry it once turned off again', (
-        tester,
-      ) async {
-        final repo = await pumped(tester, on: true);
-        await tester.tap(control());
-        await tester.pumpAndSettle();
-        await tester.tap(find.bySemanticsIdentifier(id));
-        await tester.pumpAndSettle();
-        expect(repo.decideReviewCalls.single.useSuggested, isNull);
-      });
-    }
-
-    for (final (id, action) in [
-      (SemanticsIds.reviewApprove, 'approve'),
       (SemanticsIds.reviewSkip, 'skip'),
       (SemanticsIds.reviewDiscard, 'discard'),
     ]) {
-      testWidgets('$action never carries it', (tester) async {
-        final repo = await pumped(tester, on: true);
+      testWidgets('$action never carries the suggested name', (tester) async {
+        final repo = await pumped(tester, pick: const ReviewSuggestedAnswer());
         await tester.tap(find.bySemanticsIdentifier(id));
         await tester.pumpAndSettle();
+
         expect(repo.decideReviewCalls.single.action, action);
         expect(repo.decideReviewCalls.single.useSuggested, isNull);
       });
     }
 
-    testWidgets('a retry reads the control again', (tester) async {
-      final repo = await pumped(tester, on: true);
+    testWidgets('a retry reads the answer again', (tester) async {
+      final repo = await pumped(tester, pick: const ReviewSuggestedAnswer());
       repo.reviewError = const WaxDeckApiException(
         code: 'catalog-busy',
         message: 'a conflicting catalog job is already running',
         statusCode: 409,
       );
-      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewAsIs));
+      await tester.tap(approve());
       await tester.pumpAndSettle();
-      await tester.tap(control());
-      await tester.pumpAndSettle();
+      await pickReviewAnswer(tester, const ReviewUnofficialAnswer());
 
       repo.reviewError = null;
       await pressRaisedAction(tester);
-      expect(repo.decideReviewCalls.map((c) => c.useSuggested), [true, null]);
-    });
-
-    testWidgets('are neither offered nor sent for an audiobook', (
-      tester,
-    ) async {
-      final repo = await pumped(tester, on: true);
-      await tester.tap(
-        find.bySemanticsIdentifier(
-          SemanticsIds.reviewMediumOption('audiobook'),
-        ),
+      expect(
+        [for (final c in repo.decideReviewCalls) (c.action, c.useSuggested)],
+        [('as-is', true), ('unofficial', null)],
       );
-      await tester.pumpAndSettle();
-      expect(control(), findsNothing);
-
-      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewAsIs));
-      await tester.pumpAndSettle();
-      expect(repo.decideReviewCalls.single.mediaType, 'audiobook');
-      expect(repo.decideReviewCalls.single.useSuggested, isNull);
     });
 
-    testWidgets('come back, still on, when music is chosen again', (
+    testWidgets('the bar reads Approve, Keep as is, Skip, Discard', (
       tester,
     ) async {
-      final repo = await pumped(tester, on: true);
-      for (final medium in ['audiobook', 'music']) {
-        await tester.tap(
-          find.bySemanticsIdentifier(SemanticsIds.reviewMediumOption(medium)),
-        );
-        await tester.pumpAndSettle();
-      }
-      expect(control(), findsOneWidget);
-      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewAsIs));
+      await pumped(tester);
+
+      final order = [
+        for (final b in tester.widgetList<WaxButton>(
+          find.descendant(
+            of: find.byType(WaxFootBar),
+            matching: find.byType(WaxButton),
+          ),
+        ))
+          b.semanticsId,
+      ];
+      expect(order, [
+        SemanticsIds.reviewApprove,
+        SemanticsIds.reviewAsIs,
+        SemanticsIds.reviewSkip,
+        SemanticsIds.reviewDiscard,
+      ]);
+      expect(find.text('Mark unofficial'), findsNothing);
+      expect(find.byType(WaxSwitch), findsNothing);
+      expect(find.text('Mono Tides - Long Dive'), findsNothing);
+    });
+
+    testWidgets('with no candidates Approve waits for a pick', (tester) async {
+      final repo = await pumped(tester, candidates: const []);
+      expect(_button(tester, SemanticsIds.reviewApprove).onPressed, isNull);
+
+      await pickReviewAnswer(tester, const ReviewUnofficialAnswer());
+      expect(_button(tester, SemanticsIds.reviewApprove).onPressed, isNotNull);
+      await tester.tap(approve());
       await tester.pumpAndSettle();
+      expect(repo.decideReviewCalls.single.action, 'unofficial');
+    });
+
+    testWidgets('an audiobook is approved once an unofficial release is '
+        'picked', (tester) async {
+      final repo = await pumped(tester);
+      await medium(tester, MediaType.audiobook);
+      expect(approve(), findsOneWidget);
+      expect(_button(tester, SemanticsIds.reviewApprove).onPressed, isNull);
+
+      await pickReviewAnswer(tester, const ReviewUnofficialAnswer());
+      await tester.tap(approve());
+      await tester.pumpAndSettle();
+
+      final call = repo.decideReviewCalls.single;
+      expect(call.action, 'unofficial');
+      expect(call.mediaType, 'audiobook');
+      expect(call.useSuggested, isNull);
+    });
+
+    testWidgets('a suggested pick waits out an audiobook and comes back with '
+        'music', (tester) async {
+      final repo = await pumped(tester, pick: const ReviewSuggestedAnswer());
+      await medium(tester, MediaType.audiobook);
+      expect(_button(tester, SemanticsIds.reviewApprove).onPressed, isNull);
+
+      await medium(tester, MediaType.music);
+      await tester.tap(approve());
+      await tester.pumpAndSettle();
+      expect(repo.decideReviewCalls.single.action, 'as-is');
       expect(repo.decideReviewCalls.single.useSuggested, isTrue);
     });
 
-    testWidgets('are not offered on an entry that is an audiobook', (
+    testWidgets('an entry that is an audiobook approves no release', (
       tester,
     ) async {
-      final repo = _repoWith(
-        _detail(mediaType: MediaType.audiobook, suggested: suggestion),
+      await pumped(
+        tester,
+        mediaType: MediaType.audiobook,
+        pick: const ReviewCatalogAnswer('mb-1'),
       );
-      await _pump(tester, repo);
-      expect(control(), findsNothing);
+      // A catalogue release is music: its row is not drawn either.
+      expect(
+        find.bySemanticsIdentifier(SemanticsIds.candidate('mb-1')),
+        findsNothing,
+      );
+      expect(_button(tester, SemanticsIds.reviewApprove).onPressed, isNull);
     });
 
-    testWidgets('an entry with no suggestion never sends it', (tester) async {
-      final repo = await pumped(tester, suggested: null);
+    testWidgets('every file a copy approves nothing, whatever is picked', (
+      tester,
+    ) async {
+      await pumped(
+        tester,
+        pick: const ReviewUnofficialAnswer(),
+        tracks: const [
+          ReviewTrack(
+            path: 'a.flac',
+            title: 'opening tide',
+            durationMs: 200000,
+            duplicate: DuplicateWarning(kind: 'content'),
+          ),
+        ],
+      );
+      expect(_button(tester, SemanticsIds.reviewApprove).onPressed, isNull);
+      expect(find.text('Add as another copy'), findsOneWidget);
+    });
+
+    testWidgets('the medium switch sits under the header, above the answers', (
+      tester,
+    ) async {
+      await pumped(tester);
+      final switcher = find.bySemanticsIdentifier(SemanticsIds.reviewMedium);
+      expect(
+        find.descendant(of: find.byType(WaxFootBar), matching: switcher),
+        findsNothing,
+      );
+      expect(
+        tester.getRect(switcher).top,
+        greaterThan(tester.getRect(find.text('The Cardinal Waves').first).top),
+      );
+      expect(
+        tester.getRect(switcher).bottom,
+        lessThan(
+          tester
+              .getRect(
+                find.bySemanticsIdentifier(SemanticsIds.candidate('mb-1')),
+              )
+              .top,
+        ),
+      );
+    });
+
+    testWidgets('the medium switch is not drawn once decided', (tester) async {
+      await pumpReviewEntry(
+        tester,
+        reviewRepoWith(reviewDetail(status: 'as-is')),
+      );
+      expect(
+        find.bySemanticsIdentifier(SemanticsIds.reviewMedium),
+        findsNothing,
+      );
+    });
+  });
+
+  group('Revert and Reopen follow what the server allows', () {
+    Finder revert() => find.bySemanticsIdentifier(SemanticsIds.reviewRevert);
+    Finder reopen() => find.bySemanticsIdentifier(SemanticsIds.reviewReopen);
+
+    for (final status in ['applied', 'unofficial', 'as-is']) {
+      testWidgets(
+        'an entry decided $status that can be reverted offers Revert',
+        (tester) async {
+          final repo = reviewRepoWith(
+            reviewDetail(
+              status: status,
+              revertible: true,
+              filedName: status == 'as-is'
+                  ? const ReviewName(artist: 'Mono Tides', title: 'Long Dive')
+                  : null,
+            ),
+          );
+          await pumpReviewEntry(tester, repo);
+          expect(reopen(), findsNothing);
+
+          await tester.tap(revert());
+          await tester.pumpAndSettle();
+          expect(repo.revertedReviewEntryIds, ['rv-1']);
+        },
+      );
+
+      testWidgets('an entry decided $status the server does not let revert '
+          'offers neither', (tester) async {
+        await pumpReviewEntry(
+          tester,
+          reviewRepoWith(reviewDetail(status: status)),
+        );
+        expect(revert(), findsNothing);
+        expect(reopen(), findsNothing);
+      });
+    }
+
+    testWidgets('a skipped entry reopens and is drawn pending', (tester) async {
+      final repo = FakeRepository()
+        ..reviewEntries = [testReviewEntry('rv-1', origin: 'upload')];
+      await pumpReviewPaneAtWidth(tester, repo, 700);
+
+      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewSkip));
+      await tester.pumpAndSettle();
+      expect(find.text('Decided: Skipped'), findsOneWidget);
+      expect(revert(), findsNothing);
+
+      await tester.tap(reopen());
+      await tester.pumpAndSettle();
+      expect(repo.revertedReviewEntryIds, ['rv-1']);
+      expect(find.text('Decided: Skipped'), findsNothing);
+      expect(reopen(), findsNothing);
+      expect(
+        find.bySemanticsIdentifier(SemanticsIds.reviewAsIs),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets("a skip's Undo reopens it, and a plain Keep as is has none", (
+      tester,
+    ) async {
+      final repo = reviewRepoWith(reviewDetail());
+      repo.reviewEntries = [
+        ...repo.reviewEntries,
+        testReviewEntry('rv-2', title: 'Second Album'),
+      ];
+      tester.view.physicalSize = const Size(700, 1200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await mountReviewBlank(tester, repo);
+      final router = GoRouter.of(tester.element(find.byType(Scaffold).first));
+      router.go(WaxRoute.reviewEntry('rv-1'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewSkip));
+      await tester.pumpAndSettle();
+      expect(reviewLocation(tester), WaxRoute.review);
+      expect(raisedMessage(tester)!.actionLabel, 'Undo');
+      await pressRaisedAction(tester);
+      expect(repo.revertedReviewEntryIds, ['rv-1']);
+      expect(
+        find.bySemanticsIdentifier(SemanticsIds.reviewRow('rv-1')),
+        findsOneWidget,
+        reason: 'reopened, it is pending in the queue again',
+      );
+
+      router.go(WaxRoute.reviewEntry('rv-1'));
+      await tester.pumpAndSettle();
       await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewAsIs));
       await tester.pumpAndSettle();
-      expect(repo.decideReviewCalls.single.useSuggested, isNull);
+      expect(repo.decideReviewCalls.last.action, 'as-is');
+      expect(raisedMessage(tester)!.actionLabel, isNull);
+    });
+  });
+
+  group('the search for something else', () {
+    testWidgets('a decision pressed while a search is out sends nothing', (
+      tester,
+    ) async {
+      final repo = reviewRepoWith(
+        reviewDetail(identifyOverride: const ReviewOverride(artist: 'Nas')),
+      );
+      final gate = repo.reidentifyGate = Completer<void>();
+      await pumpReviewEntry(tester, repo);
+      final submit = find.bySemanticsIdentifier(
+        SemanticsIds.reviewIdentifySubmit,
+      );
+      await Scrollable.ensureVisible(tester.element(submit), alignment: 0.5);
+      await tester.pumpAndSettle();
+
+      await tester.tap(submit);
+      await tester.pump();
+      expect(_button(tester, SemanticsIds.reviewIdentifySubmit).busy, isTrue);
+      expect(_button(tester, SemanticsIds.reviewApprove).onPressed, isNull);
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.reviewAsIs),
+        warnIfMissed: false,
+      );
+      await tester.pump();
+      expect(repo.decideReviewCalls, isEmpty);
+
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(repo.reidentifyCalls.single.artist, 'Nas');
+      expect(_button(tester, SemanticsIds.reviewIdentifySubmit).busy, isFalse);
+      expect(_button(tester, SemanticsIds.reviewApprove).onPressed, isNotNull);
     });
   });
 
@@ -783,8 +752,8 @@ void main() {
       testWidgets('a $origin entry is decided as the medium chosen', (
         tester,
       ) async {
-        final repo = _repoWith(_detail(origin: origin));
-        await _pump(tester, repo);
+        final repo = reviewRepoWith(reviewDetail(origin: origin));
+        await pumpReviewEntry(tester, repo);
 
         expect(
           find.bySemanticsIdentifier(SemanticsIds.reviewMedium),
@@ -804,7 +773,7 @@ void main() {
       final search = find.bySemanticsIdentifier(
         SemanticsIds.reviewIdentifyGroup,
       );
-      await _pump(tester, _repoWith(_detail()));
+      await pumpReviewEntry(tester, reviewRepoWith(reviewDetail()));
       expect(search, findsOneWidget);
 
       await tester.tap(option(MediaType.audiobook));
@@ -821,7 +790,10 @@ void main() {
       final search = find.bySemanticsIdentifier(
         SemanticsIds.reviewIdentifyGroup,
       );
-      await _pump(tester, _repoWith(_detail(mediaType: MediaType.audiobook)));
+      await pumpReviewEntry(
+        tester,
+        reviewRepoWith(reviewDetail(mediaType: MediaType.audiobook)),
+      );
       expect(search, findsNothing);
 
       await tester.tap(option(MediaType.music));
@@ -832,8 +804,8 @@ void main() {
     testWidgets('an untouched toggle sends the entry\'s own medium', (
       tester,
     ) async {
-      final repo = _repoWith(_detail());
-      await _pump(tester, repo);
+      final repo = reviewRepoWith(reviewDetail());
+      await pumpReviewEntry(tester, repo);
 
       await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewAsIs));
       await tester.pumpAndSettle();
@@ -842,8 +814,8 @@ void main() {
     });
 
     testWidgets('the toggle starts at the entry\'s own medium', (tester) async {
-      final repo = _repoWith(_detail(mediaType: MediaType.audiobook));
-      await _pump(tester, repo);
+      final repo = reviewRepoWith(reviewDetail(mediaType: MediaType.audiobook));
+      await pumpReviewEntry(tester, repo);
 
       await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewAsIs));
       await tester.pumpAndSettle();
@@ -855,8 +827,8 @@ void main() {
       tester,
     ) async {
       for (final origin in ['scan', 'rematch']) {
-        final repo = _repoWith(_detail(origin: origin));
-        await _pump(tester, repo);
+        final repo = reviewRepoWith(reviewDetail(origin: origin));
+        await pumpReviewEntry(tester, repo);
 
         expect(
           find.bySemanticsIdentifier(SemanticsIds.reviewMedium),
@@ -869,48 +841,46 @@ void main() {
       }
     });
 
-    testWidgets('approve is offered only while music is chosen', (
+    testWidgets('approve takes no release while audiobook is chosen', (
       tester,
     ) async {
-      final repo = _repoWith(_detail());
-      await _pump(tester, repo);
-      final approve = find.bySemanticsIdentifier(SemanticsIds.reviewApprove);
+      final repo = reviewRepoWith(reviewDetail());
+      await pumpReviewEntry(tester, repo);
+      bool live() =>
+          _button(tester, SemanticsIds.reviewApprove).onPressed != null;
 
-      expect(approve, findsOneWidget);
+      expect(live(), isTrue);
       await tester.tap(option(MediaType.audiobook));
       await tester.pumpAndSettle();
-      expect(approve, findsNothing);
+      expect(live(), isFalse);
       expect(
         find.bySemanticsIdentifier(SemanticsIds.reviewAsIs),
         findsOneWidget,
       );
       await tester.tap(option(MediaType.music));
       await tester.pumpAndSettle();
-      expect(approve, findsOneWidget);
+      expect(live(), isTrue);
     });
 
-    testWidgets(
-      'an audiobook entry offers no approve whatever its candidates',
-      (tester) async {
-        final repo = _repoWith(_detail(mediaType: MediaType.audiobook));
-        await _pump(tester, repo);
+    testWidgets('an audiobook entry approves none of its candidates', (
+      tester,
+    ) async {
+      final repo = reviewRepoWith(reviewDetail(mediaType: MediaType.audiobook));
+      await pumpReviewEntry(tester, repo);
 
-        expect(
-          find.bySemanticsIdentifier(SemanticsIds.candidate('mb-1')),
-          findsOneWidget,
-        );
-        expect(
-          find.bySemanticsIdentifier(SemanticsIds.reviewApprove),
-          findsNothing,
-        );
-      },
-    );
+      // Not offered at all: a catalogue release is music.
+      expect(
+        find.bySemanticsIdentifier(SemanticsIds.candidate('mb-1')),
+        findsNothing,
+      );
+      expect(_button(tester, SemanticsIds.reviewApprove).onPressed, isNull);
+    });
 
     testWidgets(
       'a refusal reads as the server worded it and keeps the choice',
       (tester) async {
-        final repo = _repoWith(_detail());
-        await _pump(tester, repo);
+        final repo = reviewRepoWith(reviewDetail());
+        await pumpReviewEntry(tester, repo);
         repo.reviewError = const WaxDeckApiException(
           code: 'conflict',
           message: 'a.flac was already imported as music',
@@ -935,8 +905,8 @@ void main() {
     testWidgets('a fixed medium leaves the toggle out with no track landed', (
       tester,
     ) async {
-      final repo = _repoWith(_detail(mediumFixed: true));
-      await _pump(tester, repo);
+      final repo = reviewRepoWith(reviewDetail(mediumFixed: true));
+      await pumpReviewEntry(tester, repo);
 
       expect(
         find.bySemanticsIdentifier(SemanticsIds.reviewMedium),
@@ -950,8 +920,8 @@ void main() {
     testWidgets('a medium not fixed keeps the toggle with no track landed', (
       tester,
     ) async {
-      final repo = _repoWith(_detail(mediumFixed: false));
-      await _pump(tester, repo);
+      final repo = reviewRepoWith(reviewDetail(mediumFixed: false));
+      await pumpReviewEntry(tester, repo);
 
       expect(
         find.bySemanticsIdentifier(SemanticsIds.reviewMedium),
@@ -960,8 +930,8 @@ void main() {
     });
 
     testWidgets('an entry with a track landed has no toggle', (tester) async {
-      final repo = _repoWith(_detail(landed: true));
-      await _pump(tester, repo);
+      final repo = reviewRepoWith(reviewDetail(landed: true));
+      await pumpReviewEntry(tester, repo);
 
       expect(
         find.bySemanticsIdentifier(SemanticsIds.reviewMedium),
@@ -975,7 +945,7 @@ void main() {
     testWidgets('a medium picked before a track landed is not sent', (
       tester,
     ) async {
-      final repo = _repoWith(_detail());
+      final repo = reviewRepoWith(reviewDetail());
       final container = appContainer(repo: repo);
       tester.view.physicalSize = const Size(700, 1600);
       tester.view.devicePixelRatio = 1;
@@ -989,7 +959,7 @@ void main() {
       await tester.tap(option(MediaType.audiobook));
       await tester.pumpAndSettle();
 
-      repo.reviewEntryDetails['rv-1'] = _detail(landed: true);
+      repo.reviewEntryDetails['rv-1'] = reviewDetail(landed: true);
       container.invalidate(reviewEntryProvider('rv-1'));
       await tester.pumpAndSettle();
       expect(
@@ -1008,16 +978,17 @@ void main() {
 
     testWidgets('a landed track leaves the toggle out whatever the library '
         'takes', (tester) async {
-      final repo = _repoWith(_detail(libraryPid: 'lb-mixed', landed: true))
-        ..uploadTargets.add(
-          const UploadTarget(
-            pid: 'lb-mixed',
-            name: 'lb-mixed',
-            mediaTypes: [MediaType.music, MediaType.audiobook],
-            managed: true,
-          ),
-        );
-      await _pump(tester, repo);
+      final repo =
+          reviewRepoWith(reviewDetail(libraryPid: 'lb-mixed', landed: true))
+            ..uploadTargets.add(
+              const UploadTarget(
+                pid: 'lb-mixed',
+                name: 'lb-mixed',
+                mediaTypes: [MediaType.music, MediaType.audiobook],
+                managed: true,
+              ),
+            );
+      await pumpReviewEntry(tester, repo);
 
       expect(
         find.bySemanticsIdentifier(SemanticsIds.reviewMedium),
@@ -1030,12 +1001,12 @@ void main() {
 
     testWidgets('an entry whose library takes only its own medium has no '
         'toggle', (tester) async {
-      final repo = _repoWith(_detail(libraryPid: 'lb-music'))
+      final repo = reviewRepoWith(reviewDetail(libraryPid: 'lb-music'))
         ..uploadTargets.addAll([
           target('lb-music', const [MediaType.music]),
           target('lb-mixed', const [MediaType.music, MediaType.audiobook]),
         ]);
-      await _pump(tester, repo);
+      await pumpReviewEntry(tester, repo);
 
       expect(
         find.bySemanticsIdentifier(SemanticsIds.reviewMedium),
@@ -1049,12 +1020,12 @@ void main() {
     testWidgets('an entry whose library takes both offers both', (
       tester,
     ) async {
-      final repo = _repoWith(_detail(libraryPid: 'lb-mixed'))
+      final repo = reviewRepoWith(reviewDetail(libraryPid: 'lb-mixed'))
         ..uploadTargets.addAll([
           target('lb-music', const [MediaType.music]),
           target('lb-mixed', const [MediaType.music, MediaType.audiobook]),
         ]);
-      await _pump(tester, repo);
+      await pumpReviewEntry(tester, repo);
 
       expect(option(MediaType.music), findsOneWidget);
       expect(option(MediaType.audiobook), findsOneWidget);
@@ -1062,13 +1033,13 @@ void main() {
 
     testWidgets('an entry whose library the targets read cannot name offers '
         'both', (tester) async {
-      final repo = _repoWith(_detail(libraryPid: 'lb-music'))
+      final repo = reviewRepoWith(reviewDetail(libraryPid: 'lb-music'))
         ..uploadTargetsError = const WaxDeckApiException(
           code: 'forbidden',
           message: 'no',
           statusCode: 403,
         );
-      await _pump(tester, repo);
+      await pumpReviewEntry(tester, repo);
 
       expect(option(MediaType.music), findsOneWidget);
       expect(option(MediaType.audiobook), findsOneWidget);
@@ -1078,7 +1049,7 @@ void main() {
       tester,
     ) async {
       final repo = _BrokenTargets();
-      final detail = _detail(libraryPid: 'lb-music');
+      final detail = reviewDetail(libraryPid: 'lb-music');
       repo.reviewEntries = [
         testReviewEntry(
           detail.id,
@@ -1087,7 +1058,7 @@ void main() {
         ),
       ];
       repo.reviewEntryDetails[detail.id] = detail;
-      await _pump(tester, repo);
+      await pumpReviewEntry(tester, repo);
 
       expect(option(MediaType.music), findsOneWidget);
       expect(option(MediaType.audiobook), findsOneWidget);
@@ -1095,9 +1066,9 @@ void main() {
 
     testWidgets('an entry naming no library offers both, as the server '
         'takes either', (tester) async {
-      final repo = _repoWith(_detail())
+      final repo = reviewRepoWith(reviewDetail())
         ..uploadTargets.add(target('lb-music', const [MediaType.music]));
-      await _pump(tester, repo);
+      await pumpReviewEntry(tester, repo);
 
       expect(option(MediaType.music), findsOneWidget);
       expect(option(MediaType.audiobook), findsOneWidget);
@@ -1107,13 +1078,13 @@ void main() {
   testWidgets('a decision in flight draws busy and takes no second press', (
     tester,
   ) async {
-    final repo = _HeldDecisions();
-    final detail = _detail();
+    final repo = HeldReviewDecisions();
+    final detail = reviewDetail();
     repo.reviewEntries = [
       testReviewEntry(detail.id, status: detail.status, origin: detail.origin),
     ];
     repo.reviewEntryDetails[detail.id] = detail;
-    await _pump(tester, repo);
+    await pumpReviewEntry(tester, repo);
 
     WaxButton button(String id) =>
         tester.widget<WaxButton>(waxControl<WaxButton>(id));
@@ -1137,14 +1108,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(repo.decideReviewCalls.single.action, 'approve');
     // Answered, the page leaves the decided entry for the queue.
-    expect(_location(tester), WaxRoute.review);
+    expect(reviewLocation(tester), WaxRoute.review);
   });
 
   testWidgets('a decision refused for a reason keeps the server\'s words', (
     tester,
   ) async {
-    final repo = _repoWith(_detail());
-    await _pump(tester, repo);
+    final repo = reviewRepoWith(reviewDetail());
+    await pumpReviewEntry(tester, repo);
     repo.reviewError = const WaxDeckApiException(
       code: 'conflict',
       message: 'a.flac: destination already exists in the library',
@@ -1162,8 +1133,8 @@ void main() {
   });
 
   testWidgets('a busy library offers the same decision again', (tester) async {
-    final repo = _repoWith(_detail());
-    await _pump(tester, repo);
+    final repo = reviewRepoWith(reviewDetail());
+    await pumpReviewEntry(tester, repo);
     repo.reviewError = const WaxDeckApiException(
       code: 'catalog-busy',
       message: 'a conflicting catalog job is already running',
@@ -1187,15 +1158,11 @@ void main() {
   testWidgets('the other decisions and the upload discard work', (
     tester,
   ) async {
-    final repo = _repoWith(_detail());
-    await _pump(tester, repo);
+    final repo = reviewRepoWith(reviewDetail());
+    await pumpReviewEntry(tester, repo);
 
     // Upload entries expose Discard next to the standard actions.
     expect(find.bySemanticsIdentifier(SemanticsIds.reviewAsIs), findsOneWidget);
-    expect(
-      find.bySemanticsIdentifier(SemanticsIds.reviewUnofficial),
-      findsOneWidget,
-    );
     await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewDiscard));
     await tester.pumpAndSettle();
 
@@ -1222,7 +1189,10 @@ void main() {
     );
 
     testWidgets('by the submitter\'s name', (tester) async {
-      await _pump(tester, _repoWith(submitted(name: 'Ada Admin')));
+      await pumpReviewEntry(
+        tester,
+        reviewRepoWith(submitted(name: 'Ada Admin')),
+      );
 
       expect(find.text('1 track, Acquired by Ada Admin'), findsOneWidget);
       expect(find.textContaining(pid), findsNothing);
@@ -1231,7 +1201,7 @@ void main() {
     testWidgets('without a by clause when the account has no name', (
       tester,
     ) async {
-      await _pump(tester, _repoWith(submitted()));
+      await pumpReviewEntry(tester, reviewRepoWith(submitted()));
 
       expect(find.text('1 track, Acquired'), findsOneWidget);
       expect(find.textContaining(pid), findsNothing);
@@ -1264,15 +1234,19 @@ void main() {
       ),
     ]) {
       testWidgets('a scan, in $locale', (tester) async {
-        await _pump(tester, _repoWith(from('scan')), locale: Locale(locale));
+        await pumpReviewEntry(
+          tester,
+          reviewRepoWith(from('scan')),
+          locale: Locale(locale),
+        );
 
         expect(find.text(scan), findsOneWidget);
       });
 
       testWidgets('a rematch by its submitter, in $locale', (tester) async {
-        await _pump(
+        await pumpReviewEntry(
           tester,
-          _repoWith(from('rematch', name: 'Ada Admin')),
+          reviewRepoWith(from('rematch', name: 'Ada Admin')),
           locale: Locale(locale),
         );
 
@@ -1283,7 +1257,7 @@ void main() {
     testWidgets('a token this build has no word for, as it arrived', (
       tester,
     ) async {
-      await _pump(tester, _repoWith(from('telepathy')));
+      await pumpReviewEntry(tester, reviewRepoWith(from('telepathy')));
 
       expect(find.text('1 track, telepathy'), findsOneWidget);
     });
@@ -1308,9 +1282,9 @@ void main() {
 
     for (final (locale, sign) in const [('en', '%'), ('es', ' %')]) {
       testWidgets('on a candidate, in $locale', (tester) async {
-        await _pump(
+        await pumpReviewEntry(
           tester,
-          _repoWith(
+          reviewRepoWith(
             scored(const [
               ReviewCandidate(
                 mbid: 'mb-1',
@@ -1354,9 +1328,9 @@ void main() {
       });
 
       testWidgets('on a component, in $locale', (tester) async {
-        await _pump(
+        await pumpReviewEntry(
           tester,
-          _repoWith(
+          reviewRepoWith(
             scored(const [
               ReviewCandidate(
                 mbid: 'mb-1',
@@ -1375,20 +1349,21 @@ void main() {
           locale: Locale(locale),
         );
 
-        for (final (name, figure) in [
-          ('artist', '100$sign'),
-          ('album', '99$sign'),
-          ('tracks', '66$sign'),
+        // A bar draws no figure, so the picked row speaks each one.
+        final spoken = tester
+            .getSemantics(
+              find.bySemanticsIdentifier(SemanticsIds.candidate('mb-1')),
+            )
+            .label;
+        final (artist, album, track) = locale == 'en'
+            ? ('Artist', 'Album', 'Track')
+            : ('Artista', 'Álbum', 'Pista');
+        for (final bar in [
+          '$artist 100$sign',
+          '$album 99$sign',
+          '$track 66$sign',
         ]) {
-          final bar = find.ancestor(
-            of: find.text(name),
-            matching: find.byType(Row),
-          );
-          expect(
-            find.descendant(of: bar.first, matching: find.text(figure)),
-            findsOneWidget,
-            reason: name,
-          );
+          expect(spoken, contains(bar));
         }
       });
     }
@@ -1403,7 +1378,7 @@ void main() {
       title: 'Opening Tide',
       artist: 'The Cardinal Waves',
     );
-    final repo = _repoWith(
+    final repo = reviewRepoWith(
       ReviewEntryDetail(
         id: 'rv-1',
         kind: 'import',
@@ -1414,7 +1389,7 @@ void main() {
         trackCount: 2,
         createdAt: DateTime.utc(2026, 7, 1),
         duplicateCount: 2,
-        candidates: _detail().candidates,
+        candidates: reviewDetail().candidates,
         tracks: const [
           ReviewTrack(
             path: 'a.flac',
@@ -1431,7 +1406,7 @@ void main() {
         ],
       ),
     );
-    await _pump(tester, repo);
+    await pumpReviewEntry(tester, repo);
 
     final banner = find.bySemanticsIdentifier(SemanticsIds.reviewDuplicate);
     expect(banner, findsOneWidget);
@@ -1485,8 +1460,8 @@ void main() {
   testWidgets('a unit with new files beside a duplicate keeps its decisions', (
     tester,
   ) async {
-    final base = _detail();
-    final repo = _repoWith(
+    final base = reviewDetail();
+    final repo = reviewRepoWith(
       ReviewEntryDetail(
         id: 'rv-1',
         kind: 'import',
@@ -1508,7 +1483,7 @@ void main() {
         ],
       ),
     );
-    await _pump(tester, repo);
+    await pumpReviewEntry(tester, repo);
 
     // A name match is a guess: the banner says the file may be there.
     expect(
@@ -1538,7 +1513,7 @@ void main() {
   });
 
   testWidgets('a decided file that joined an item says so', (tester) async {
-    final repo = _repoWith(
+    final repo = reviewRepoWith(
       ReviewEntryDetail(
         id: 'rv-1',
         kind: 'import',
@@ -1558,7 +1533,7 @@ void main() {
         ],
       ),
     );
-    await _pump(tester, repo);
+    await pumpReviewEntry(tester, repo);
 
     expect(
       find.descendant(
@@ -1581,11 +1556,11 @@ void main() {
   testWidgets('a wide surface draws the entry beside the queue', (
     tester,
   ) async {
-    final repo = _repoWith(_detail());
+    final repo = reviewRepoWith(reviewDetail());
     tester.view.physicalSize = const Size(1400, 1200);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await _pumpSurface(tester, repo);
+    await pumpReviewSurface(tester, repo);
 
     // The queue keeps its rows and its keys while the entry is open.
     expect(find.bySemanticsIdentifier(SemanticsIds.reviewPane), findsOneWidget);
@@ -1602,15 +1577,15 @@ void main() {
   testWidgets('opening an entry keeps the queue it opened from', (
     tester,
   ) async {
-    final repo = _repoWith(_detail());
+    final repo = reviewRepoWith(reviewDetail());
     repo.reviewEntries = [
       for (var i = 0; i < 40; i++) testReviewEntry('rv-$i'),
     ];
-    repo.reviewEntryDetails['rv-30'] = _detail();
+    repo.reviewEntryDetails['rv-30'] = reviewDetail();
     tester.view.physicalSize = const Size(1400, 1200);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await _mountBlank(tester, repo);
+    await mountReviewBlank(tester, repo);
     final router = GoRouter.of(tester.element(find.byType(Scaffold).first));
     router.go(WaxRoute.review);
     await tester.pumpAndSettle();
@@ -1648,7 +1623,7 @@ void main() {
     tester.view.physicalSize = const Size(1400, 1200);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await _mountBlank(tester, repo);
+    await mountReviewBlank(tester, repo);
     final router = GoRouter.of(tester.element(find.byType(Scaffold).first));
     router.go(WaxRoute.reviewEntry('rv-1'));
     await tester.pumpAndSettle();
@@ -1666,11 +1641,11 @@ void main() {
   testWidgets('the queue key approves the candidate the pane shows', (
     tester,
   ) async {
-    final repo = _repoWith(_detail());
+    final repo = reviewRepoWith(reviewDetail());
     tester.view.physicalSize = const Size(1400, 1200);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await _pumpSurface(tester, repo);
+    await pumpReviewSurface(tester, repo);
 
     await tester.tap(
       find.bySemanticsIdentifier(SemanticsIds.candidate('mb-2')),
@@ -1689,8 +1664,8 @@ void main() {
 
   testWidgets('the queue key and the pane decide an entry once between '
       'them', (tester) async {
-    final repo = _HeldDecisions();
-    final detail = _detail();
+    final repo = HeldReviewDecisions();
+    final detail = reviewDetail();
     repo.reviewEntries = [
       testReviewEntry(detail.id, status: detail.status, origin: detail.origin),
     ];
@@ -1698,7 +1673,7 @@ void main() {
     tester.view.physicalSize = const Size(1400, 1200);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await _pumpSurface(tester, repo);
+    await pumpReviewSurface(tester, repo);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.keyJ);
     await tester.pump();
@@ -1723,13 +1698,13 @@ void main() {
   testWidgets('a narrow surface gives the entry the whole page', (
     tester,
   ) async {
-    final repo = _repoWith(_detail());
+    final repo = reviewRepoWith(reviewDetail());
     // Above the "sidebar" size class and below the room two panes need:
     // the arrangement follows what this screen is given, not the window.
     tester.view.physicalSize = const Size(700, 1200);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await _pumpSurface(tester, repo);
+    await pumpReviewSurface(tester, repo);
 
     expect(find.bySemanticsIdentifier(SemanticsIds.reviewPane), findsNothing);
     expect(
@@ -1745,7 +1720,7 @@ void main() {
   testWidgets('a decision on the page of its own returns to the queue', (
     tester,
   ) async {
-    final repo = _repoWith(_detail());
+    final repo = reviewRepoWith(reviewDetail());
     repo.reviewEntries = [
       ...repo.reviewEntries,
       testReviewEntry('rv-2', title: 'Second Album'),
@@ -1753,7 +1728,7 @@ void main() {
     tester.view.physicalSize = const Size(700, 1200);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await _mountBlank(tester, repo);
+    await mountReviewBlank(tester, repo);
     final router = GoRouter.of(tester.element(find.byType(Scaffold).first));
     router.go(WaxRoute.reviewEntry('rv-1'));
     await tester.pumpAndSettle();
@@ -1763,7 +1738,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(repo.decideReviewCalls.single.action, 'as-is');
-    expect(_location(tester), WaxRoute.review);
+    expect(reviewLocation(tester), WaxRoute.review);
     expect(find.byType(ReviewEntryScreen), findsNothing);
     expect(find.byType(ReviewScreen), findsOneWidget);
     expect(
@@ -1775,7 +1750,7 @@ void main() {
 
   testWidgets('a decision on the page of its own that lands once the '
       'visitor went elsewhere leaves them there', (tester) async {
-    final repo = _repoWith(_detail());
+    final repo = reviewRepoWith(reviewDetail());
     repo.reviewEntries = [
       ...repo.reviewEntries,
       testReviewEntry('rv-2', title: 'Second Album'),
@@ -1783,7 +1758,7 @@ void main() {
     tester.view.physicalSize = const Size(700, 1200);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await _mountBlank(tester, repo);
+    await mountReviewBlank(tester, repo);
     final router = GoRouter.of(tester.element(find.byType(Scaffold).first));
     router.go(WaxRoute.reviewEntry('rv-1'));
     await tester.pumpAndSettle();
@@ -1798,13 +1773,13 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(repo.decideReviewCalls.single.action, 'as-is');
-    expect(_location(tester), WaxRoute.home);
+    expect(reviewLocation(tester), WaxRoute.home);
     expect(shellMessageText(raisedMessage(tester)), 'Decided 1 entry');
   });
 
   testWidgets('an approve made on the page of its own is undone from the '
       'queue, which stays', (tester) async {
-    final repo = _repoWith(_detail());
+    final repo = reviewRepoWith(reviewDetail());
     repo.reviewEntries = [
       ...repo.reviewEntries,
       testReviewEntry('rv-2', title: 'Second Album'),
@@ -1812,19 +1787,19 @@ void main() {
     tester.view.physicalSize = const Size(700, 1200);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await _mountBlank(tester, repo);
+    await mountReviewBlank(tester, repo);
     GoRouter.of(tester.element(find.byType(Scaffold).first))
         .go(WaxRoute.reviewEntry('rv-1'));
     await tester.pumpAndSettle();
 
     await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewApprove));
     await tester.pumpAndSettle();
-    expect(_location(tester), WaxRoute.review);
+    expect(reviewLocation(tester), WaxRoute.review);
     expect(raisedMessage(tester)!.actionLabel, 'Undo');
 
     await pressRaisedAction(tester);
     expect(repo.revertedReviewEntryIds, ['rv-1']);
-    expect(_location(tester), WaxRoute.review);
+    expect(reviewLocation(tester), WaxRoute.review);
     expect(find.byType(ReviewEntryScreen), findsNothing);
     // Reverted is decided: the queue the visitor is on holds the rest.
     expect(
@@ -1839,8 +1814,10 @@ void main() {
   });
 
   testWidgets('applied entries show status and revert', (tester) async {
-    final repo = _repoWith(_detail(status: 'applied'));
-    await _pump(tester, repo);
+    final repo = reviewRepoWith(
+      reviewDetail(status: 'applied', revertible: true),
+    );
+    await pumpReviewEntry(tester, repo);
 
     expect(find.text('Decided: Applied'), findsOneWidget);
     expect(

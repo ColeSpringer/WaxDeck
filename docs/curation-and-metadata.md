@@ -32,18 +32,22 @@ library set to **leave alone** in the console (matching mode `off`) is
 never touched at all.
 
 Confident matches apply themselves and appear in the queue as
-auto-applied, with a revert button; everything else waits for review
-with ranked candidates, a match percentage, a per-field distance
-breakdown, and a side-by-side diff of current against proposed track
-metadata. The percentage reflects what the unit asked for: an album
+auto-applied, with a revert button. Everything else waits for review,
+where an entry lists its answers as rows: the ranked candidates, each
+with its cover, a match percentage and its edition facts (a release
+MusicBrainz lists as unofficial or promotional says so first) and, on
+the one picked, a per-field breakdown of the score, then the name
+suggested for a download where one is offered, then an unofficial
+release. Picking a row previews it in a side-by-side table of current
+against proposed track metadata. The percentage reflects what the unit asked for: an album
 rip is charged for every release track it is missing, while a single
 file (one acquired video, one uploaded track) is scored on its own
 evidence and the rest of the release is shown as context, not counted
 against it. Decisions:
 
-- **Approve** applies the chosen candidate (the ranked best by
-  default), writes it into the files' tags, and locks the applied
-  fields so a rescan cannot undo the acceptance. The release and
+- **Approve** applies the picked row. A candidate, the ranked best
+  unless another is picked, is written into the files' tags, and the
+  applied fields are locked so a rescan cannot undo the acceptance. The release and
   release group ids go into the files too, and so does the recording
   id, unless another track in the library already holds it - a
   download of a song the library has as a CD rip, say: written into
@@ -61,22 +65,33 @@ against it. Decisions:
   found by name or by release group, a looser match; a cover someone
   set or locked and a file's own art stay. An item left without a
   better cover is named in the decision's warnings.
-- **Keep as is** accepts the current metadata. A downloaded music
-  track still without an album gets the "<Title> - Single" album
-  described under acquiring from a URL, and the reviewer can ask for
-  the suggested artist and title to be written as well.
-- **Mark unofficial** is keep-as-is plus a locked `RELEASESTATUS`
-  custom tag, written into the files too: YouTube rips, remixes, live
-  sets, and personal recordings have no canonical release, and
-  marking them says so.
+- **The suggested name**, a row offered for a single song downloaded
+  as music, files the track under the artist and title parsed from its
+  source title, field by field replaced by what the reviewer last
+  searched for. Approved, it is written onto the track as the
+  reviewer's own edit, and the row and the table show what the track
+  will read.
+- **Unofficial release**, the last row, files the tracks with the tags
+  they carry plus a locked `RELEASESTATUS` custom tag, written into the
+  files too: edits, remixes, mixes and personal recordings that no
+  label released have no canonical release, and marking them says so.
+  A download that offers a suggested name is filed under it.
   Unofficial content is excluded from match retries and health
   penalties, stays browsable by the tag, and remains fully
-  hand-editable. Files that arrive already tagged with a bootleg
-  status are treated the same way.
-- **Skip** dismisses the entry without touching anything.
-- **Revert** (on applied entries) restores the pre-apply snapshot, in
-  the files as well, the recording id and the release ids included,
-  and unlocks the fields. It puts back the cover the approval
+  hand-editable. Files that arrive already tagged with a `bootleg`
+  release status are treated the same way.
+- **Keep as is** files the tracks with the tags they carry and
+  identifies nothing. A downloaded music track still without an album
+  gets the "<Title> - Single" album described under acquiring from a
+  URL. Where every file is already in the library it reads **Add as
+  another copy**.
+- **Skip** sets the entry aside without touching anything. **Reopen**
+  brings it back to pending, an upload's or a download's while its
+  staged files are still there.
+- **Revert** undoes an approval, or a decision that filed the tracks
+  under the suggested name or as an unofficial release: it restores
+  what they read before it, in the files as well, the recording id and
+  the release ids included, and unlocks the fields. It puts back the cover the approval
   replaced, or removes one it added. A reverted download is unmatched
   again, so one left without an album gets the "<Title> - Single"
   album. Reverts of entries the matcher applied at its own threshold
@@ -91,8 +106,9 @@ entry's own, so a decision retried after it stopped partway finishes
 under it. The switch offers only the media the entry's library takes,
 and is left out when that is only the entry's own; once any of the
 unit's files has landed, the unit keeps the medium they landed as. An
-audiobook is not offered **Approve** (a MusicBrainz release is music):
-**Keep as is** or **Mark unofficial** imports it as a book.
+audiobook is offered no candidate and no suggested name (a MusicBrainz
+release is music): **Keep as is**, or **Approve** with its one row, the
+unofficial release, imports it as a book.
 
 A match applied on its own writes the files the same way. A file in a
 read-only library keeps its tags, which the health rule for tags out of
@@ -355,19 +371,20 @@ title may spell is only offered in review, never written unasked. The
 files then stage exactly like uploads and flow through the same
 identify and review pipeline, grouped into album units.
 
-This is where the honest-metadata story matters most: a ripped album
+This is where the honest-metadata story matters most: an album's
 playlist with clean titles will often match its release and arrive
 fully tagged, while an unofficial remix or live set may match nothing
 that exists outside that video. Both are first-class outcomes. The
-review queue offers keep-as-is and mark-unofficial beside any
-candidates, the source-derived metadata is preserved either way (or,
-when asked, replaced by the suggested artist and title once the files
-land, as a metadata edit would; the suggestion drops upload and
+review queue offers the suggested name and an unofficial release as
+rows beside any candidates, and **Keep as is** keeps the
+source-derived metadata. The suggested name replaces it once the files
+land, as a metadata edit would (the suggestion drops upload and
 remaster notes but keeps what marks another cut, so a clean edit or a
 live take is not filed as the plain song, and an artist the track
-already credits, alone or beside others, stays as it is), and the person who acquired
-the content keeps item-scoped editing rights over it afterward, so
-hand-naming a remix does not require an administrator. A downloaded
+already credits, alone or beside others, stays as it is), and so does
+an unofficial release of a download that offers one. The person who
+acquired the content keeps item-scoped editing rights over it
+afterward, so hand-naming a remix does not require an administrator. A downloaded
 track still without an album once it is kept, or once its
 identification was declined, is given the album "<Title> - Single" by
 its artist: a placeholder the matcher ignores, which any later match,
