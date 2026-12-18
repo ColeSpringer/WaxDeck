@@ -171,6 +171,12 @@ extension WaxFormats on AppLocalizations {
   /// A tempo: "128 BPM".
   String formatTempo(int bpm) => unitBpm(bpm);
 
+  /// A count on a navigation badge: the number to 99, then "99+", so the
+  /// pill on a glyph stays three characters wide at most.
+  String formatBadgeCount(int count) => count > 99
+      ? unitCountOver(_decimalFormat(localeName).format(99))
+      : _decimalFormat(localeName).format(count);
+
   /// A size in the largest unit that leaves a number worth reading:
   /// "512 B", "640 KB", "12.4 MB", "1.5 GB".
   ///

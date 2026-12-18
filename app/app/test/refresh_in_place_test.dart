@@ -206,36 +206,6 @@ class _HeldPages extends FakeRepository {
   }
 }
 
-/// Holds a dimension's reads from its head while [headGate] is set, and
-/// its reads from a letter while [letterGate] is.
-class _HeldFacets extends FakeRepository {
-  Completer<void>? headGate;
-  Completer<void>? letterGate;
-
-  @override
-  Future<FacetPage> listFacets(
-    String dimension, {
-    FacetSort? sort,
-    String? cursor,
-    String? startsAt,
-    String? facet,
-    String? facetKey,
-    int? limit,
-  }) async {
-    final page = super.listFacets(
-      dimension,
-      sort: sort,
-      cursor: cursor,
-      startsAt: startsAt,
-      facet: facet,
-      facetKey: facetKey,
-      limit: limit,
-    );
-    await (startsAt == null ? headGate : letterGate)?.future;
-    return page;
-  }
-}
-
 void main() {
   group('a listing read to its end, under a head pass', () {
     test('has more once it grows past the head, and pages to its '
@@ -823,8 +793,8 @@ void main() {
   });
 
   group('the review pane', () {
-    testWidgets('moves on by the queue read after its decision, not by a '
-        'page that lands first', (tester) async {
+    testWidgets('moves on at once while a next page is out, and the page '
+        'that lands brings back no row its decision took', (tester) async {
       tester.view.physicalSize = const Size(1400, 1000);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -844,294 +814,34 @@ void main() {
         findsOneWidget,
       );
 
-      // A next page is out, and another reviewer takes the next entry.
+      // A next page is out as the entry is decided.
       final gate = repo.pageGate = Completer<void>();
       unawaited(container.read(reviewQueueProvider.notifier).loadMore());
       await tester.pump();
-      repo.reviewEntries = [
-        for (final entry in repo.reviewEntries)
-          entry.id == 'rv-4'
-              ? testReviewEntry('rv-4', status: 'skipped', title: 'Album 4')
-              : entry,
-      ];
       await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewSkip));
       for (var i = 0; i < 5; i++) {
         await tester.pump(const Duration(milliseconds: 50));
       }
       expect(repo.decideReviewCalls.single.entryId, 'rv-3');
+      String location() => router.routerDelegate.currentConfiguration.uri.path;
+      expect(location(), WaxRoute.reviewEntry('rv-4'));
 
       repo.pageGate = null;
       gate.complete();
       await tester.pumpAndSettle();
 
-      expect(
-        router.routerDelegate.currentConfiguration.uri.path,
-        WaxRoute.reviewEntry('rv-5'),
-      );
+      expect(location(), WaxRoute.reviewEntry('rv-4'));
       expect(
         tester.widget<ReviewEntryView>(find.byType(ReviewEntryView)).entryId,
-        'rv-5',
+        'rv-4',
       );
-    });
-  });
-
-  group('refreshed', () {
-    final listing = musicItemsProvider(_tracks);
-    const down = WaxDeckApiException(
-      code: 'transport',
-      message: 'connection refused',
-    );
-
-    test('waits for the refresh a next page is ahead of', () async {
-      final repo = _Library([for (var i = 0; i < 2000; i++) i * 10]);
-      final container = await _holdTracks(repo, pages: 2);
-      final notifier = container.read(listing.notifier);
-
-      final page = repo.gate = Completer<void>();
-      final more = notifier.loadMore();
-      repo.retitle(30, 'Retitled');
-      notifier.owe(CatalogRefresh.loaded);
-      container.invalidate(listing);
-      var landed = false;
-      final refreshed = container.read(listing.notifier).refreshed()
-        ..whenComplete(() => landed = true);
-
-      // The page lands and the state stops loading, on the rows from
-      // before the refresh, whose own read is then held.
-      final read = Completer<void>();
-      repo.onRequest = (cursor) {
-        if (cursor == null) repo.gate = read;
-      };
-      repo.gate = null;
-      page.complete();
-      await more;
-      await pumpEventQueue();
-      expect(repo.requests, ['9990', null]);
-      final settled = container.read(listing);
-      expect(settled.isLoading, isFalse);
-      expect(settled.requireValue.items[3].title, 'Track 30');
-      expect(landed, isFalse);
-
-      repo.onRequest = null;
-      repo.gate = null;
-      read.complete();
-      final state = await refreshed;
-
-      expect(state!.items[3].title, 'Retitled');
-      expect(state.items, hasLength(3 * _page));
-    });
-
-    test('waits past a pass that began before it was asked', () async {
-      final repo = _Library([for (var i = 0; i < 2000; i++) i * 10]);
-      final container = await _holdTracks(repo, pages: 3);
-      final notifier = container.read(listing.notifier);
-
-      // A head pass is out when a write here owes the loaded extent.
-      final head = repo.gate = Completer<void>();
-      container.read(catalogFanOutProvider).sweep(CatalogRefresh.head);
-      await container.pump();
-      await pumpEventQueue();
-      expect(repo.requests, [null]);
-      repo.retitle(12000, 'Retitled');
-      notifier.owe(CatalogRefresh.loaded);
-      container.invalidate(listing);
-      var landed = false;
-      final refreshed = container.read(listing.notifier).refreshed()
-        ..whenComplete(() => landed = true);
-
-      final loaded = Completer<void>();
-      repo.onRequest = (cursor) {
-        if (cursor == null) repo.gate = loaded;
-      };
-      repo.gate = null;
-      head.complete();
-      await container.pump();
-      await pumpEventQueue();
-      expect(repo.requests, [null, '4990', null]);
-      expect(landed, isFalse, reason: 'the head pass is not the one owed');
-
-      repo.onRequest = null;
-      repo.gate = null;
-      loaded.complete();
-      final state = await refreshed;
-
-      expect(state!.items[1200].title, 'Retitled');
-    });
-
-    test('answers at once when nothing was asked', () async {
-      final repo = _Library([for (var i = 0; i < 2000; i++) i * 10]);
-      final container = await _holdTracks(repo, pages: 2);
-
-      final state = await container.read(listing.notifier).refreshed();
-
-      expect(state!.items, hasLength(2 * _page));
-      expect(repo.requests, isEmpty);
-    });
-
-    test('answers a refresh that fails with the rows kept', () async {
-      final repo = _Library([for (var i = 0; i < 2000; i++) i * 10]);
-      final container = await _holdTracks(repo, pages: 2);
-      final before = _held(container).items;
-      final notifier = container.read(listing.notifier);
-
-      repo.failure = down;
-      notifier.owe(CatalogRefresh.loaded);
-      container.invalidate(listing);
-      final state = await container.read(listing.notifier).refreshed();
-
-      expect(repo.requests, [null]);
-      expect(state!.items, same(before));
-    });
-
-    test('answers a waiter whose listing is then disposed', () async {
-      final repo = _Library([for (var i = 0; i < 2000; i++) i * 10]);
-      final container = await _holdTracks(repo, pages: 2);
-      final notifier = container.read(listing.notifier);
-
-      // The refresh waits behind a next page when the listing goes: the
-      // pass waited on is never begun.
-      final page = repo.gate = Completer<void>();
-      unawaited(notifier.loadMore());
-      notifier.owe(CatalogRefresh.loaded);
-      container.invalidate(listing);
-      final refreshed = container.read(listing.notifier).refreshed();
-      await pumpEventQueue();
-      container.dispose();
-      repo.gate = null;
-      page.complete();
-
-      expect(await refreshed.timeout(const Duration(seconds: 2)), isNull);
-    });
-
-    for (final turn in [true, false]) {
-      test('answers a waiter whose listing is marked and then disposed '
-          '${turn ? 'a turn later' : 'at once'}', () async {
-        final repo = _Library([for (var i = 0; i < 2000; i++) i * 10]);
-        final container = appContainer(repo: repo);
-        final held = container.listen(listing, (_, _) {});
-        addTearDown(held.close);
-        await container.read(listing.future);
-        final notifier = container.read(listing.notifier);
-
-        final gate = repo.gate = Completer<void>();
-        notifier.owe(CatalogRefresh.loaded);
-        container.invalidate(listing);
-        final refreshed = container.read(listing.notifier).refreshed();
-        await pumpEventQueue();
-        expect(repo.requests, [null, null]);
-
-        // Covered, a hint marks it, and it goes before it is read again:
-        // the build that would have heard the disposal was ended by the
-        // hint.
-        held.pause();
-        container.read(catalogFanOutProvider).sweep(CatalogRefresh.head);
-        if (turn) await pumpEventQueue();
-        container.dispose();
-        repo.gate = null;
-        gate.complete();
-
-        expect(await refreshed.timeout(const Duration(seconds: 2)), isNull);
-      });
-    }
-
-    test('answers a waiter whose pass a letter seek overtakes', () async {
-      const key = (
-        dimension: MusicDimension.artists,
-        sort: FacetSort.label,
-        domain: BrowseDomain.music,
-      );
-      FacetBucket artist(String name) =>
-          FacetBucket(key: name, label: name, count: 1);
-      final repo = _HeldFacets()
-        ..facets['artist'] = [
-          for (var i = 0; i < 600; i++)
-            artist('Able ${i.toString().padLeft(3, '0')}'),
-          for (var i = 0; i < 40; i++)
-            artist('Mole ${i.toString().padLeft(3, '0')}'),
-        ];
-      final container = appContainer(repo: repo);
-      final held = container.listen(musicIndexProvider(key), (_, _) {});
-      addTearDown(held.close);
-      await container.read(musicIndexProvider(key).future);
-      final notifier = container.read(musicIndexProvider(key).notifier);
-
-      final head = repo.headGate = Completer<void>();
-      container.read(catalogFanOutProvider).sweep(CatalogRefresh.loaded);
-      final refreshed = container
-          .read(musicIndexProvider(key).notifier)
-          .refreshed();
-      await pumpEventQueue();
-      final letter = repo.letterGate = Completer<void>();
-      final seek = notifier.anchorAt('m');
-      await pumpEventQueue();
-
-      // The read the seek overtook lands first, and is dropped: no pass
-      // follows it, the seek having read the listing whole.
-      repo.headGate = null;
-      head.complete();
-      await pumpEventQueue();
-      repo.letterGate = null;
-      letter.complete();
-      expect(await seek, isTrue);
-
-      final state = await refreshed.timeout(const Duration(seconds: 2));
-      expect(state!.anchoredAt, 'm');
-      expect(state.buckets.first.label, 'Mole 000');
-    });
-
-    test('answers a waiter whose pass ends on a defect', () async {
-      final repo = _Library([for (var i = 0; i < 2000; i++) i * 10]);
-      final container = appContainer(repo: repo);
-      final held = container.listen(listing, (_, _) {}, onError: (_, _) {});
-      addTearDown(held.close);
-      await container.read(listing.future);
-      final notifier = container.read(listing.notifier);
-
-      repo.defect = StateError('a page that cannot be read');
-      notifier.owe(CatalogRefresh.loaded);
-      container.invalidate(listing);
-      final refreshed = container.read(listing.notifier).refreshed();
-
-      final state = await refreshed.timeout(const Duration(seconds: 2));
-      expect(state!.items, hasLength(_page));
-      // Nor does a later caller wait on the pass that threw.
-      repo.defect = null;
-      final later = notifier.refreshed();
-      expect(await later.timeout(const Duration(seconds: 2)), isNotNull);
-    });
-
-    test('answers a listing started over with its head', () async {
-      const key = (
-        dimension: MusicDimension.artists,
-        sort: FacetSort.label,
-        domain: BrowseDomain.music,
-      );
-      final repo = FakeRepository()
-        ..facets['artist'] = [
-          for (var i = 0; i < 1300; i++)
-            FacetBucket(key: 'k$i', label: 'Artist $i', count: 1),
-        ];
-      final container = appContainer(repo: repo);
-      final held = container.listen(musicIndexProvider(key), (_, _) {});
-      addTearDown(held.close);
-      await container.read(musicIndexProvider(key).future);
-      final notifier = container.read(musicIndexProvider(key).notifier);
-      await notifier.loadMore();
-
-      // The pass it waits on is overtaken: the read that replaces the
-      // listing answers.
-      final gate = repo.facetGate = Completer<void>();
-      container.read(catalogFanOutProvider).sweep(CatalogRefresh.loaded);
-      final refreshed = container
-          .read(musicIndexProvider(key).notifier)
-          .refreshed();
-      await pumpEventQueue();
-      notifier.reset();
-      await container.pump();
-      repo.facetGate = null;
-      gate.complete();
-
-      expect((await refreshed)!.buckets, hasLength(500));
+      final ids = [
+        for (final entry
+            in container.read(reviewQueueProvider).requireValue.entries)
+          entry.id,
+      ];
+      expect(ids, isNot(contains('rv-3')));
+      expect(ids, contains('rv-60'), reason: 'the next page landed');
     });
   });
 

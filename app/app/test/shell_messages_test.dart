@@ -3174,6 +3174,47 @@ void main() {
       ]);
     });
 
+    testWidgets('an interruption takes the bar at once from one of its run '
+        'waiting, which is dropped', (tester) async {
+      final messenger = await pumpMessenger(tester);
+      final drawn = <String>[];
+      void note() {
+        for (final text in ['Decided rv-1', 'Pinned', 'Decided rv-2']) {
+          if (find.text(text).evaluate().isNotEmpty &&
+              (drawn.isEmpty || drawn.last != text)) {
+            drawn.add(text);
+          }
+        }
+      }
+
+      messenger.show(
+        'Decided rv-1',
+        channel: ShellChannel.review,
+        interrupts: true,
+      );
+      await tester.pumpAndSettle();
+      // Waits behind another run's interruption.
+      messenger.show('Pinned', channel: ShellChannel.pins, interrupts: true);
+      await tester.pumpAndSettle();
+      expect(find.text('Pinned'), findsOneWidget);
+
+      messenger.show(
+        'Decided rv-2',
+        channel: ShellChannel.review,
+        interrupts: true,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Decided rv-2'), findsOneWidget);
+      expect(find.text('Pinned'), findsNothing);
+      note();
+      for (var i = 0; i < 60; i++) {
+        await tester.pump(const Duration(milliseconds: 500));
+        note();
+      }
+
+      expect(drawn, ['Decided rv-2', 'Pinned']);
+    });
+
     testWidgets('an interruption does not bring back a bar that had its '
         'time', (tester) async {
       final messenger = await pumpMessenger(tester);

@@ -255,8 +255,11 @@ Every entry carries a gate tag saying what actually blocks it:
   update, so the new element has no `flt-semantics-identifier` and a
   screen reader loses its place. The deck seek bar did it on every
   track load; `WaxSeekBar` now keeps its steps while it has no length,
-  disabled and inert, so it never changes role. Any other identified
-  control whose actions come and go loses its handle the same way.
+  disabled and inert, so it never changes role. A review queue row in
+  select mode says whether it is ticked as its value, not as checked,
+  so it stays a button rather than turning into a checkbox. Any other
+  identified control whose actions come and go loses its handle the
+  same way.
   Wanted from Flutter: re-apply every field when a role is swapped.
 - `[third-party]` **A node whose only change is its identifier keeps
   its old one.** Flutter decides a semantics node needs resending by

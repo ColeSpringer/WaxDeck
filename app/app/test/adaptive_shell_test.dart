@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/semantics.dart' show SemanticsNode;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -27,6 +28,7 @@ import 'package:waxdeck/src/queue/queue_controller.dart';
 import 'package:waxdeck/src/queue/queue_screen.dart';
 import 'package:waxdeck/src/queue/queue_state.dart';
 import 'package:waxdeck/src/radio/radio_screen.dart';
+import 'package:waxdeck/src/review/review_controller.dart';
 import 'package:waxdeck/src/search/search_controller.dart';
 import 'package:waxdeck/src/search/search_screen.dart';
 import 'package:waxdeck/src/settings/settings_screen.dart';
@@ -66,29 +68,28 @@ Future<ProviderContainer> _pumpShell(
   bool hasBooks = true,
   bool hasDownloads = true,
   bool podcastsOn = true,
+  FakeRepository? server,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  final repo =
-      FakeRepository(
-          sessionState: SessionState(authenticated: true, user: user),
-        )
-        ..addSubscription(testShow(_showPid))
-        // The show's episodes, so the drill-in assertions render a
-        // screen rather than a not-found: a chrome test is about what
-        // the chrome highlights, not about a failed fetch.
-        ..episodesByShow[_showPid] = <EpisodeSummary>[testEpisode(_episodePid)]
-        ..libraryItems.addAll(<ItemSummary>[
-          if (hasBooks)
-            testItem(
-              _bookPid,
-              mediaType: MediaType.audiobook,
-              title: 'There And Back Again',
-            ),
-        ])
-        ..books[_bookPid] = testBook(_bookPid)
-        ..serverPodcasts = podcastsOn ? null : false;
+  final repo = (server ?? FakeRepository())
+    ..sessionState = SessionState(authenticated: true, user: user)
+    ..addSubscription(testShow(_showPid))
+    // The show's episodes, so the drill-in assertions render a
+    // screen rather than a not-found: a chrome test is about what
+    // the chrome highlights, not about a failed fetch.
+    ..episodesByShow[_showPid] = <EpisodeSummary>[testEpisode(_episodePid)]
+    ..libraryItems.addAll(<ItemSummary>[
+      if (hasBooks)
+        testItem(
+          _bookPid,
+          mediaType: MediaType.audiobook,
+          title: 'There And Back Again',
+        ),
+    ])
+    ..books[_bookPid] = testBook(_bookPid)
+    ..serverPodcasts = podcastsOn ? null : false;
   final container = appContainer(
     repo: repo,
     // Downloads is a native destination, and a widget test has no
@@ -97,6 +98,49 @@ Future<ProviderContainer> _pumpShell(
   );
   return pumpWholeApp(tester, container: container, disableAnimations: true);
 }
+
+/// A server holding [pending] entries in review, counting the stats
+/// reads. [gate] holds each read until it completes, and [refusal]
+/// fails it.
+class _ReviewCountServer extends FakeRepository {
+  _ReviewCountServer({this.pending = 0});
+
+  int pending;
+  int statsReads = 0;
+  Completer<void>? gate;
+  WaxDeckApiException? refusal;
+
+  @override
+  Future<ReviewStats> getReviewStats() async {
+    statsReads++;
+    await gate?.future;
+    if (refusal case final refused?) throw refused;
+    return ReviewStats(
+      pending: pending,
+      decided: 0,
+      applied: 0,
+      autoApplied: 0,
+      reverted: 0,
+      revertedAutoApplied: 0,
+    );
+  }
+}
+
+/// The review destination as the frame was handed it.
+WaxDestination _reviewEntry(WidgetTester tester) => tester
+    .widget<WaxShellFrame>(find.byType(WaxShellFrame))
+    .secondary
+    .whereType<WaxNavLink>()
+    .map((link) => link.destination)
+    .firstWhere((d) => d.name == WaxNavTarget.review.name);
+
+/// The sidebar's review row, as a screen reader finds it.
+SemanticsNode _reviewRow(WidgetTester tester) => tester.getSemantics(
+  find.descendant(
+    of: find.byType(WaxSidebar),
+    matching: find.bySemanticsLabel('Review queue'),
+  ),
+);
 
 /// Presses system back the way the platform does.
 ///
@@ -861,6 +905,167 @@ void main() {
     expect(find.text('Admin console'), findsNothing);
     expect(find.text('App settings'), findsOneWidget);
     expect(find.text('Notifications'), findsOneWidget);
+  });
+
+  group('the review queue counts on its destination', () {
+    testWidgets('three waiting reads 3, with the destination', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await _pumpShell(tester, server: _ReviewCountServer(pending: 3));
+
+      expect(_reviewEntry(tester).badge, '3');
+      expect(
+        find.descendant(of: find.byType(WaxSidebar), matching: find.text('3')),
+        findsOneWidget,
+      );
+      // One node: the count rides the row's own, after its name.
+      final row = _reviewRow(tester);
+      expect(row.label, 'Review queue');
+      expect(row.value, '3 waiting');
+      semantics.dispose();
+    });
+
+    testWidgets('nothing waiting draws and says nothing', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final server = _ReviewCountServer();
+      await _pumpShell(tester, server: server);
+
+      expect(server.statsReads, greaterThan(0));
+      expect(_reviewEntry(tester).badge, isNull);
+      expect(_reviewRow(tester).value, isEmpty);
+      semantics.dispose();
+    });
+
+    testWidgets('past 99 the badge reads 99+ and the count is spoken whole', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await _pumpShell(tester, server: _ReviewCountServer(pending: 120));
+
+      expect(_reviewEntry(tester).badge, '99+');
+      expect(
+        find.descendant(
+          of: find.byType(WaxSidebar),
+          matching: find.text('99+'),
+        ),
+        findsOneWidget,
+      );
+      expect(_reviewRow(tester).value, '120 waiting');
+      semantics.dispose();
+    });
+
+    testWidgets('an account that cannot see the queue never reads the stats', (
+      tester,
+    ) async {
+      final server = _ReviewCountServer(pending: 3);
+      await _pumpShell(tester, user: _listener, server: server);
+
+      expect(find.text('Review queue'), findsNothing);
+      expect(find.text('3'), findsNothing);
+      expect(server.statsReads, 0);
+    });
+
+    testWidgets('the badge follows the count when it is read again', (
+      tester,
+    ) async {
+      final server = _ReviewCountServer(pending: 3);
+      final container = await _pumpShell(tester, server: server);
+      expect(_reviewEntry(tester).badge, '3');
+
+      server.pending = 1;
+      container.invalidate(pendingReviewCountProvider);
+      await tester.pumpAndSettle();
+      expect(_reviewEntry(tester).badge, '1');
+
+      server.pending = 0;
+      container.invalidate(pendingReviewCountProvider);
+      await tester.pumpAndSettle();
+      expect(_reviewEntry(tester).badge, isNull);
+    });
+
+    testWidgets('a count still loading or refused draws nothing', (
+      tester,
+    ) async {
+      final gate = Completer<void>();
+      final server = _ReviewCountServer(pending: 3)..gate = gate;
+      final container = await _pumpShell(tester, server: server);
+      expect(_reviewEntry(tester).badge, isNull, reason: 'still loading');
+
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(_reviewEntry(tester).badge, '3');
+
+      // A refused read drops the count it had rather than standing on it.
+      server.refusal = const WaxDeckApiException(
+        code: 'internal',
+        message: 'restarting',
+        statusCode: 500,
+      );
+      container.invalidate(pendingReviewCountProvider);
+      await tester.pumpAndSettle();
+      expect(_reviewEntry(tester).badge, isNull, reason: 'refused');
+    });
+
+    testWidgets('compact: the account control wears a dot, its row the count', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await _pumpShell(
+        tester,
+        size: const Size(400, 800),
+        server: _ReviewCountServer(pending: 3),
+      );
+
+      final account = tester.getSemantics(find.bySemanticsLabel('Account'));
+      expect(account.value, 'Something waiting');
+
+      await tester.tap(find.bySemanticsLabel('Account'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Review queue'));
+      await tester.pumpAndSettle();
+      expect(find.text('3'), findsOneWidget);
+      // The menu item's node, which a screen reader reads merged.
+      final row = tester
+          .getSemantics(find.bySemanticsLabel('Review queue'))
+          .getSemanticsData();
+      expect(row.label, 'Review queue');
+      expect(row.value, '3 waiting');
+      semantics.dispose();
+    });
+
+    testWidgets('compact: no dot while nothing waits', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await _pumpShell(
+        tester,
+        size: const Size(400, 800),
+        server: _ReviewCountServer(),
+      );
+
+      expect(
+        tester.getSemantics(find.bySemanticsLabel('Account')).value,
+        isEmpty,
+      );
+      semantics.dispose();
+    });
+
+    testWidgets("the rail's overflow wears the dot", (tester) async {
+      final semantics = tester.ensureSemantics();
+      await _pumpShell(
+        tester,
+        size: const Size(700, 900),
+        server: _ReviewCountServer(pending: 3),
+      );
+
+      expect(
+        tester.getSemantics(find.bySemanticsLabel('More')).value,
+        'Something waiting',
+      );
+      // The rail's account menu lists no destination, so it has none.
+      expect(
+        tester.getSemantics(find.bySemanticsLabel('Account')).value,
+        isEmpty,
+      );
+      semantics.dispose();
+    });
   });
 
   testWidgets('a console location lights the console row', (tester) async {

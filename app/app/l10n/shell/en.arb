@@ -173,6 +173,16 @@
   "@shellNavReview": {
     "description": "Navigation entry for the queue of imports waiting on an administrator's decision."
   },
+  "shellNavReviewWaiting": "{count, plural, =1{1 waiting} other{{count} waiting}}",
+  "@shellNavReviewWaiting": {
+    "description": "Spoken after the review queue's navigation entry while entries wait in it: what the count drawn on the entry stands for. The whole count, where the drawing caps it at 99+.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
   "shellNavSeries": "Series",
   "@shellNavSeries": {
     "description": "Navigation entry for the series index, under Books."

@@ -4,6 +4,7 @@
   "@@x-template": "en.arb",
   "unitBitDepth": "{bits} bits",
   "unitBpm": "{bpm} BPM",
+  "unitCountOver": "{count}+",
   "unitKbps": "{kbps} kbps",
   "unitKilohertz": "{khz} kHz"
 }

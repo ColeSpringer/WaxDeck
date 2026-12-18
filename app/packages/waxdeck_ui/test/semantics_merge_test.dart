@@ -1119,6 +1119,7 @@ final List<_Scenario> _scenarios = <_Scenario>[
 /// this list and every scenario fails the classification test below.
 const _nonInteractive = <String>{
   'ArtworkCaption',
+  'BadgeDot',
   'CarModeTheme',
   'ClampedBox',
   'CodecChip',

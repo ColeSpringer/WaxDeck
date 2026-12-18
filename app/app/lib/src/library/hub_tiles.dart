@@ -155,13 +155,11 @@ class _IndexTile extends ConsumerWidget {
   /// reason [MediaListRow.heightFor] exists, and asked the same way.
   static double extentFor(BuildContext context) {
     final scaler = MediaQuery.textScalerOf(context);
-    double line(TextStyle style) =>
-        scaler.scale(style.height! * style.fontSize!).ceilToDouble();
     return WaxSpace.s12 * 2 +
         _glyph +
         WaxSpace.s8 +
-        line(WaxType.titleItem) +
-        line(WaxType.monoData);
+        scaler.lineOf(WaxType.titleItem) +
+        scaler.lineOf(WaxType.monoData);
   }
 
   @override

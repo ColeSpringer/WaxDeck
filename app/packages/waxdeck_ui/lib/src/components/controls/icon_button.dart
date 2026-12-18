@@ -4,9 +4,9 @@ import '../../icons/wax_icon.dart';
 import '../../tokens/colors.dart';
 import '../../tokens/radii.dart';
 import '../../tokens/spacing.dart';
-import '../../tokens/typography.dart';
 import '../indicators.dart';
 import '../tooltip.dart';
+import 'glyph_badge.dart';
 import 'tappable.dart';
 
 /// An icon-only control. Always has an accessible name, and a tooltip on
@@ -21,6 +21,8 @@ class WaxIconButton extends StatelessWidget {
     this.color,
     this.semanticsId,
     this.badge,
+    this.dot = false,
+    this.value,
     this.busy = false,
     this.status = false,
     this.detail,
@@ -43,6 +45,14 @@ class WaxIconButton extends StatelessWidget {
   /// A count or a countdown drawn on the glyph, such as the sleep
   /// timer's remaining minutes.
   final String? badge;
+
+  /// A dot on the glyph where a count has no room: the control's menu
+  /// holds one. [badge] wins when both are set.
+  final bool dot;
+
+  /// The spoken value, read after [label]: what a [badge] or a [dot]
+  /// stands for.
+  final String? value;
 
   /// Work this control started is in flight: it takes no press and draws
   /// a [WaxSpinner] where its glyph was.
@@ -72,32 +82,7 @@ class WaxIconButton extends StatelessWidget {
     Widget icon = busy
         ? WaxSpinner(size: size, color: tint)
         : WaxIcon(glyph, size: size, color: tint, active: active);
-    if (badge != null && !busy) {
-      icon = Stack(
-        clipBehavior: Clip.none,
-        children: <Widget>[
-          icon,
-          Positioned(
-            right: -6,
-            top: -6,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-              decoration: BoxDecoration(
-                color: colors.accent,
-                borderRadius: WaxRadius.pill,
-              ),
-              child: Text(
-                badge!,
-                style: WaxType.caption.copyWith(
-                  color: colors.onAccent,
-                  fontSize: 9,
-                ),
-              ),
-            ),
-          ),
-        ],
-      );
-    }
+    if (!busy) icon = badgedGlyph(icon, badge: badge, dot: dot);
 
     final pad = InkResponse(
       onTap: enabled ? onPressed : null,
@@ -113,6 +98,7 @@ class WaxIconButton extends StatelessWidget {
       label: label,
       onPressed: status ? null : onPressed,
       busy: busy,
+      value: value,
       inert: status,
       hint: detail,
       // With a detail the tappable's own tooltip carries both lines and

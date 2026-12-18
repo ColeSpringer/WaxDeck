@@ -197,9 +197,10 @@ test('a browser back with a dialog up closes it and leaves the page where it is'
 
 test('a browser back passes over an entry the app forgot', async ({ app, page }) => {
   // Two panes, the queue beside the entry open. A second entry opened
-  // over the first, and the first skipped from the keyboard while the
-  // second stays open: the app forgets it, the browser keeps its entry,
-  // and back from the second never shows it.
+  // over the first, then `k` opens the first again in the second's place
+  // and `s` skips it, the pane moving on to the second: the app forgets
+  // the first, the browser keeps its entry, and back from the second
+  // never shows it.
   await page.setViewportSize({ width: 1600, height: 1000 });
   const { items } = await app.api.get('/library/items', {
     query: { mediaType: 'music', limit: 50 },
@@ -237,8 +238,8 @@ test('a browser back passes over an entry the app forgot', async ({ app, page })
     }
     await app.nav.enter('home');
     await app.nav.to('review');
-    // `k` from the lower row moves the cursor onto the upper, so nothing
-    // else may sit between them.
+    // `k` from the lower row opens the upper, and the skip moves the
+    // pane on to the lower, so nothing else may sit between them.
     const order = await app.review.rowIds();
     const [upper, lower] = [...ids].sort((a, b) => order.indexOf(a) - order.indexOf(b));
     expect(order.indexOf(upper), 'on screen').toBeGreaterThanOrEqual(0);
@@ -248,6 +249,13 @@ test('a browser back passes over an entry the app forgot', async ({ app, page })
     await expect.poll(() => app.nav.location(), { timeout: T.nav }).toContain(lower);
 
     await app.review.press('k');
+    await expect
+      .poll(() => app.nav.location(), {
+        timeout: T.nav,
+        message: 'k should open the upper entry in place',
+      })
+      .toContain(upper);
+    await app.review.asIs().waitFor({ timeout: T.assert });
     await app.review.press('s');
     await expect
       .poll(
@@ -257,11 +265,16 @@ test('a browser back passes over an entry the app forgot', async ({ app, page })
         { timeout: T.fetch, message: 'the key should skip the upper entry' },
       )
       .toBe('skipped');
-    // The server having it is not the app having heard: its row leaves
-    // the queue once it has, and only then is the entry forgotten. A back
-    // before that lands on an entry the app still holds.
+    // The server having it is not the app having heard: the pane moves on
+    // once it has, and only then is the entry forgotten. A back before
+    // that lands on an entry the app still holds.
     await expect(app.review.row(upper)).toBeHidden({ timeout: T.assert });
-    expect(app.nav.location(), 'the pane stays on the open entry').toContain(lower);
+    await expect
+      .poll(() => app.nav.location(), {
+        timeout: T.nav,
+        message: 'the pane should move on to the entry below',
+      })
+      .toContain(lower);
 
     await app.nav.back('review');
 

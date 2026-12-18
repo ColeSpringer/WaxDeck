@@ -1612,8 +1612,8 @@ void main() {
     expect(scroll.offset, offset);
   });
 
-  testWidgets('a cursor j moved off the open entry follows the next entry '
-      'opened', (tester) async {
+  testWidgets('the keys act on an entry opened by hand after j moved the '
+      'pane', (tester) async {
     final repo = FakeRepository()
       ..reviewEntries = [
         testReviewEntry('rv-1'),
@@ -1653,8 +1653,6 @@ void main() {
     await tester.pumpAndSettle();
     // `a` in the queue, not the pane's own Approve: the two controls
     // are on screen together and must decide the same release.
-    await tester.sendKeyEvent(LogicalKeyboardKey.keyJ);
-    await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
     await tester.pumpAndSettle();
 
@@ -1675,8 +1673,6 @@ void main() {
     addTearDown(tester.view.reset);
     await pumpReviewSurface(tester, repo);
 
-    await tester.sendKeyEvent(LogicalKeyboardKey.keyJ);
-    await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
     await tester.pump();
     WaxButton button(String id) =>
@@ -1693,6 +1689,89 @@ void main() {
     repo.release.complete();
     await tester.pumpAndSettle();
     expect(repo.decideReviewCalls.single.action, 'approve');
+  });
+
+  group('a decision that has landed takes no second one', () {
+    Future<void> skipKey(WidgetTester tester) =>
+        tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+    Future<void> skipButton(WidgetTester tester) => tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.reviewSkip),
+      warnIfMissed: false,
+    );
+
+    /// Presses [press] for a decision held in flight, then again as its
+    /// answer lands, before the view has moved off the entry.
+    Future<void> twice(
+      WidgetTester tester,
+      FakeRepository repo,
+      Future<void> Function(WidgetTester tester) press,
+    ) async {
+      final gate = repo.decideReviewGate = Completer<void>();
+      await press(tester);
+      await tester.pump();
+      expect(repo.decideReviewCalls, hasLength(1));
+      repo.decideReviewGate = null;
+      gate.complete();
+      await tester.idle();
+      await press(tester);
+      await tester.pumpAndSettle();
+      expect(repo.decideReviewCalls, hasLength(1));
+      expect(repo.decideReviewCalls.single.action, 'skip');
+    }
+
+    /// `rv-1` and `rv-2` pending, `rv-1` drawn in full.
+    FakeRepository two() {
+      final repo = reviewRepoWith(reviewDetail());
+      repo.reviewEntries = [
+        ...repo.reviewEntries,
+        testReviewEntry('rv-2', title: 'Second Album'),
+      ];
+      return repo;
+    }
+
+    for (final (name, press) in [('s', skipKey), ('Skip', skipButton)]) {
+      testWidgets('on the page of its own, by $name', (tester) async {
+        final repo = two();
+        await pumpReviewEntry(tester, repo);
+        await twice(tester, repo, press);
+        expect(reviewLocation(tester), WaxRoute.review);
+      });
+
+      testWidgets('in the pane beside the queue, by $name', (tester) async {
+        final repo = two();
+        tester.view.physicalSize = const Size(1400, 1200);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        // At the entry's location, which the pane moves on from.
+        await pumpApp(
+          tester,
+          const ReviewSurface(openEntryId: 'rv-1'),
+          container: appContainer(repo: repo),
+          at: WaxRoute.reviewEntry('rv-1'),
+        );
+        await twice(tester, repo, press);
+        expect(reviewLocation(tester), WaxRoute.reviewEntry('rv-2'));
+      });
+    }
+
+    testWidgets("but a refused decision's Retry sends it", (tester) async {
+      final repo = two();
+      await pumpReviewEntry(tester, repo);
+      repo.reviewError = const WaxDeckApiException(
+        code: 'catalog-busy',
+        message: 'a conflicting catalog job is already running',
+        statusCode: 409,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+      await tester.pumpAndSettle();
+      expect(raisedMessage(tester)!.actionLabel, 'Retry');
+
+      repo.reviewError = null;
+      await pressRaisedAction(tester);
+      expect(repo.decideReviewCalls, hasLength(2));
+      expect(repo.decideReviewCalls.last.action, 'skip');
+      expect(reviewLocation(tester), WaxRoute.review);
+    });
   });
 
   testWidgets('a narrow surface gives the entry the whole page', (

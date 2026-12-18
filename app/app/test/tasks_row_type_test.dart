@@ -1,4 +1,7 @@
+import 'dart:ui' show BoxHeightStyle;
+
 import 'package:clock/clock.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck/src/l10n/formats.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations.dart';
@@ -7,9 +10,11 @@ import 'package:waxdeck/src/tools/tasks_screen.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
+import 'android_text_scale.dart';
 import 'app_host.dart';
 import 'bundled_type.dart';
 import 'fakes.dart';
+import 'routed_host.dart';
 
 Finder _row(String id) => find.bySemanticsIdentifier(SemanticsIds.taskRow(id));
 
@@ -137,6 +142,62 @@ void main() {
         }
       });
     }
+  }
+
+  for (final step in androidTextSteps) {
+    testWidgets('a folded account shows four whole lines at Android x$step', (
+      tester,
+    ) async {
+      // Android grows small type more than large: a line scaled as one
+      // size folds the account part way through its fourth line.
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final scaler = AndroidTextScaler(step);
+      final repo = FakeRepository();
+      repo.toolTasksById['tt-p'] = ToolTask(
+        id: 'tt-p',
+        type: 'book-merge',
+        state: 'parked',
+        itemTitle: 'The Merge Book',
+        error:
+            'stopped: its last 3 runs ended with the server and never came '
+            "back; the trash holds 4 of the book's files under book-merge: "
+            'Ada/Book/part 1.m4b, Ada/Book/part 2.m4b, Ada/Book/part 3.m4b, '
+            'Ada/Book/part 4.m4b',
+        createdAt: DateTime.utc(2026, 7, 1, 2),
+        finishedAt: DateTime.utc(2026, 7, 1, 3),
+      );
+      await mountHost(
+        tester,
+        MediaQuery(
+          data: MediaQueryData(textScaler: scaler),
+          child: routedHost(const TasksScreen()),
+        ),
+        container: appContainer(repo: repo),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      final folded = find.descendant(
+        of: _row('tt-p'),
+        matching: find.byType(ClampedBox),
+      );
+      // The account's own lines, as its paragraph lays them out.
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.descendant(of: folded, matching: find.byType(RichText)).first,
+      );
+      final lines = paragraph.getBoxesForSelection(
+        TextSelection(
+          baseOffset: 0,
+          extentOffset: paragraph.text.toPlainText().length,
+        ),
+        boxHeightStyle: BoxHeightStyle.max,
+      );
+      final tops = {for (final box in lines) box.top}.toList()..sort();
+      expect(tops.length, greaterThan(4), reason: 'the account folds');
+      expect(tester.getSize(folded).height, tops[4] - tops[0]);
+    });
   }
 
   group('what a row is for', () {

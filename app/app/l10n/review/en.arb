@@ -57,6 +57,14 @@
   "@reviewAnswerUnofficialPlain": {
     "description": "Detail line of the same answer row on an entry to be imported as an audiobook, where the music examples do not apply."
   },
+  "reviewApproveIdentifying": "Identifying: approve once the candidate lookup has finished",
+  "@reviewApproveIdentifying": {
+    "description": "Snackbar when the a key on a queue row asks to approve an entry whose candidate lookup is still running: the candidates it would approve belong to the search being replaced, so nothing is sent. Worded as the Identifying line the row shows."
+  },
+  "reviewApproveNoCandidate": "No candidate to approve",
+  "@reviewApproveNoCandidate": {
+    "description": "Snackbar when a key asks to approve an entry whose search found no candidate release."
+  },
   "reviewApproveNotForAudiobook": "An audiobook cannot be matched to a release. Open it to file it as an unofficial release or keep it as is.",
   "@reviewApproveNotForAudiobook": {
     "description": "Snackbar when the a key on a queue row would approve the entry's best candidate release while the entry is to be imported as an audiobook: a MusicBrainz release is music, so such an entry is filed from its own screen, as an unofficial release or kept as is."
@@ -70,9 +78,27 @@
       }
     }
   },
+  "reviewBulkHeldIdentifying": "{count, plural, =1{1 entry is still being identified, so approve it once that ends} other{{count} entries are still being identified, so approve each once that ends}}",
+  "@reviewBulkHeldIdentifying": {
+    "description": "Line of a bulk Approve's snackbar for the selected entries it left undecided because their candidate lookup is still running: the candidates it would approve belong to the search being replaced. {count} is how many were left.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "reviewBulkHeldMedium": "{count, plural, =1{1 entry is set to a medium a bulk decision does not cover, so open it to decide} other{{count} entries are set to a medium a bulk decision does not cover, so open each to decide}}",
   "@reviewBulkHeldMedium": {
     "description": "Line of a bulk decision's snackbar for the selected entries it left undecided because their medium, as the entry's own pane has it set, is not one a bulk decision sends (it carries none, and an audiobook cannot be approved against a release). {count} is how many were left.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "reviewBulkHeldNoCandidate": "{count, plural, =1{1 entry has no candidate to approve, so open it to decide} other{{count} entries have no candidate to approve, so open each to decide}}",
+  "@reviewBulkHeldNoCandidate": {
+    "description": "Line of a bulk Approve's snackbar for the selected entries it left undecided because the lookup found no release to approve them against: the entry's own pane offers the other ways to decide it. {count} is how many were left.",
     "placeholders": {
       "count": {
         "type": "int"
@@ -198,13 +224,9 @@
   "@reviewCandidatesTitle": {
     "description": "Heading over the ranked releases the sources offered for this entry."
   },
-  "reviewDecideHeldInPane": "This entry holds duplicates. Decide it with its own buttons.",
-  "@reviewDecideHeldInPane": {
-    "description": "Snackbar when the a or u key is pressed on a queue row whose entry is already open beside the queue and holds files the library already has: the open entry's own buttons say which decisions those files leave open."
-  },
   "reviewDecidedCount": "{count, plural, =1{Decided 1 entry} other{Decided {count} entries}}",
   "@reviewDecidedCount": {
-    "description": "Snackbar after a decision where every entry took it: a bulk one, or one that moved off the entry it decided.",
+    "description": "Snackbar after a decision where every entry took it: a bulk one, or one on a single entry, from its buttons or a key.",
     "placeholders": {
       "count": {
         "type": "int",
@@ -577,6 +599,14 @@
       }
     }
   },
+  "reviewRowNotSelected": "Not selected",
+  "@reviewRowNotSelected": {
+    "description": "Spoken after a queue row's name while entries are being selected: this row is not ticked."
+  },
+  "reviewRowSelected": "Selected",
+  "@reviewRowSelected": {
+    "description": "Spoken after a queue row's name while entries are being selected: this row is ticked."
+  },
   "reviewScoreAlbum": "Album",
   "@reviewScoreAlbum": {
     "description": "Label of a bar on the picked candidate: how close the release's title is to the album the files name."
@@ -715,7 +745,7 @@
   },
   "reviewUndo": "Undo",
   "@reviewUndo": {
-    "description": "Action on the confirmation after a decision moved off its entry: reverts that decision as the entry's own Revert does, or puts a skipped entry back in the queue."
+    "description": "Action on the confirmation of a decision whose entry leaves the screen as it lands (the pane or the page moves off it, or its row leaves the list): reverts that decision as the entry's own Revert does, or puts a skipped entry back in the queue."
   },
   "reviewUndone": "Decision undone",
   "@reviewUndone": {

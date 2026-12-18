@@ -61,8 +61,9 @@ class ReviewEntryScreen extends StatelessWidget {
 /// a notification or a link). Decided, an entry is not somewhere back
 /// returns to, so every visit to it is forgotten, and to each of
 /// [alsoDecided]. Only while the visitor is still on the decided entry:
-/// one gone elsewhere meanwhile keeps their screen.
-Future<void> leaveDecided(
+/// one gone elsewhere meanwhile keeps their screen. Answers whether it
+/// moved, which the next frame draws.
+Future<bool> leaveDecided(
   BuildContext context,
   String decided,
   String location, {
@@ -75,7 +76,7 @@ Future<void> leaveDecided(
   if (!await stillOnTop(router, (page) => page.location == on) ||
       !context.mounted) {
     forgetDecided(history, {decided, ...alsoDecided});
-    return;
+    return false;
   }
   // Not while back would close something open or land a step first.
   if (!inPlace &&
@@ -90,6 +91,7 @@ Future<void> leaveDecided(
   // After the move: forgotten first, the visit on screen would be gone,
   // and the swap would rewrite the one before it.
   forgetDecided(history, {decided, ...alsoDecided});
+  return true;
 }
 
 /// Drops every visit to each of [decided] from [history]: for a decision
@@ -135,7 +137,8 @@ class ReviewEntryView extends ConsumerStatefulWidget {
 
   /// Whether the caller is moving off the entry, a decision on it having
   /// landed. Its Revert is then the confirmation's undo: the entry goes
-  /// from the screen all the same, so the revert says it worked.
+  /// from the screen all the same, so the revert says it worked. It takes
+  /// no other decision meanwhile.
   final bool leaving;
 
   /// Whether the view binds the queue's decision keys and `1` to `9`
@@ -190,8 +193,9 @@ Map<ShortcutActivator, VoidCallback> reviewRowKeys(
     },
 };
 
-/// Confirms a decision on [entryId] for a surface that moves off the
-/// entry once it lands, which takes the decided bar and its Revert with
+/// Confirms a decision on [entryId] for a surface that does not keep the
+/// entry on screen once it lands, the pane or page moving off it or its
+/// row leaving the list, which takes the decided bar and its Revert with
 /// it: so the confirmation offers the undo wherever the server says the
 /// entry can be reverted or reopened. [clearsBar] is false where the
 /// surface leaves with the entry.
@@ -206,6 +210,7 @@ void showReviewDecided(
   bool clearsBar = true,
 }) {
   final undo = decided.entry.revertible;
+  container.read(_reviewConfirmedProvider.notifier).raised();
   final messenger = container.read(shellMessengerProvider)
     ..show(
       l10n.reviewDecidedCount(1),
@@ -226,6 +231,19 @@ void showReviewDecided(
   if (decided.warnings.isNotEmpty) messenger.show(decided.warnings.join('\n'));
 }
 
+/// How many confirmations [showReviewDecided] has raised, so an undo can
+/// tell whether a newer one came while its revert was out.
+final _reviewConfirmedProvider = NotifierProvider<_ReviewConfirmed, int>(
+  _ReviewConfirmed.new,
+);
+
+class _ReviewConfirmed extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void raised() => state++;
+}
+
 /// The decided bar's Revert, for an entry the screen is leaving or has
 /// left: it takes the entry's lock as that does, and holds the entry
 /// while the revert runs, since an unwatched one is gone before its
@@ -240,13 +258,21 @@ Future<void> _undoDecision(
   String entryId,
 ) {
   container.read(shellMessengerProvider).withdraw(ShellChannel.review, entryId);
-  return _revertDecided(container, l10n, entryId);
+  return _revertDecided(
+    container,
+    l10n,
+    entryId,
+    container.read(_reviewConfirmedProvider),
+  );
 }
 
+/// Reverts [entryId], [confirmed] counting the confirmations raised as
+/// its undo was pressed.
 Future<void> _revertDecided(
   ProviderContainer container,
   AppLocalizations l10n,
   String entryId,
+  int confirmed,
 ) => container.read(pendingActionsProvider.notifier).runAll(
   [
     PendingAction.reviewEntry(entryId),
@@ -266,14 +292,27 @@ Future<void> _revertDecided(
     } finally {
       entry.close();
     }
-    // Said, since nothing on screen moves: the entry left it already. On no
-    // channel, so a decision made while the revert was out keeps its
-    // confirmation and this waits behind it.
-    messenger.show(l10n.reviewUndone);
+    // Said, since nothing on screen moves: the entry left it already. Not
+    // over a decision confirmed while the revert was out, where it would
+    // read as undoing that one. On the confirmations' channel, so the
+    // next one replaces it for good rather than bringing it back.
+    if (container.read(_reviewConfirmedProvider) != confirmed) return;
+    messenger.show(l10n.reviewUndone, channel: ShellChannel.review);
   },
 );
 
 class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
+  /// Whether a decision made here has landed while the detail drawn still
+  /// reads the entry pending: the entry's lock is free once it lands, and
+  /// a second press as the view moves off would send it again, for the
+  /// server to refuse. Cleared once the detail reads it decided.
+  var _landed = false;
+
+  /// Whether the entry is held from another decision: one landed, here or
+  /// by the queue's keys, and the detail drawn still reads it pending.
+  bool _held(ReviewEntryDetail detail) =>
+      (_landed || widget.leaving) && detail.status == 'pending';
+
   /// The answer the entry shows picked, for the medium it is drawn as.
   ReviewAnswer? _answer(ReviewEntryDetail detail) => resolveReviewAnswer(
     detail,
@@ -315,6 +354,7 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
     ReviewDecisionArgs args, {
     required Future<void> Function() retry,
   }) async {
+    if (_landed || widget.leaving) return;
     final l10n = context.l10n;
     final messenger = ref.read(shellMessengerProvider);
     final container = ProviderScope.containerOf(context, listen: false);
@@ -351,6 +391,7 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
       );
       return;
     }
+    if (mounted) setState(() => _landed = true);
     final onDecided = widget.onDecided;
     if (onDecided == null) {
       // The server's own words: a warning names the file or the field
@@ -397,46 +438,25 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
 
   /// The keys of a page of its own, each the control it stands for, so
   /// the lock, a refusal's retry and the confirmation are the buttons':
-  /// `a` is Approve while it is live, `s` Skip, `u` the Unofficial answer
-  /// where it can be picked, and `1` to `9` pick a row.
+  /// `a`, `s` and `u` decide what [reviewKeyDecision] says they do, as
+  /// the queue's do on the entry its pane shows, and `1` to `9` pick a
+  /// row.
   Map<ShortcutActivator, VoidCallback> get _keys =>
       <ShortcutActivator, VoidCallback>{
         const SingleActivator(LogicalKeyboardKey.keyA): () {
-          if (_pendingDetail() == null) return;
-          if (reviewPaneAnswer(ref, widget.entryId) == null) return;
-          unawaited(_approve());
+          if (_decides('approve')) unawaited(_approve());
         },
         const SingleActivator(LogicalKeyboardKey.keyS): () {
-          if (_pendingDetail() != null) unawaited(_decide('skip'));
+          if (_decides('skip')) unawaited(_decide('skip'));
         },
         const SingleActivator(LogicalKeyboardKey.keyU): () {
-          final detail = _pendingDetail();
-          if (detail == null) return;
-          final medium = reviewEntryMedium(
-            ref,
-            widget.entryId,
-            detail.origin,
-            detail.mediaType,
-          );
-          if (!reviewAnswerPickable(
-            detail,
-            const ReviewUnofficialAnswer(),
-            medium,
-          )) {
-            return;
-          }
-          unawaited(_decide('unofficial'));
+          if (_decides('unofficial')) unawaited(_decide('unofficial'));
         },
         ...reviewRowKeys(ref, () => widget.entryId),
       };
 
-  /// The detail while it is loaded and pending, which is when the bar
-  /// offers its decisions.
-  ReviewEntryDetail? _pendingDetail() =>
-      switch (ref.read(reviewEntryProvider(widget.entryId)).value) {
-        final detail? when detail.status == 'pending' => detail,
-        _ => null,
-      };
+  bool _decides(String action) =>
+      reviewKeyDecision(ref, widget.entryId, action) != null;
 
   /// Runs [work] as the entry's [action], holding the entry's lock.
   Future<void> _claim(String action, Future<void> Function() work) =>
@@ -463,6 +483,11 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
   Widget build(BuildContext context) {
     final pending = ref.watch(pendingActionsProvider);
     final entry = ref.watch(reviewEntryProvider(widget.entryId));
+    // Read decided, the detail speaks for the entry: a revert that reopens
+    // it is decided again here.
+    if (entry.value case final detail? when detail.status != 'pending') {
+      _landed = false;
+    }
     // Held for as long as the view is, whatever its face: a refetch that
     // fails and recovers keeps the answer picked.
     ref.watch(reviewAnswerProvider(widget.entryId));
@@ -494,9 +519,9 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
               child: _ActionBar(
                 detail: value,
                 answer: _answer(value),
-                busy: pending.contains(
-                  PendingAction.reviewEntry(widget.entryId),
-                ),
+                busy:
+                    _held(value) ||
+                    pending.contains(PendingAction.reviewEntry(widget.entryId)),
                 busyBy: (action) => pending.contains(
                   PendingAction.reviewAction(widget.entryId, action),
                 ),

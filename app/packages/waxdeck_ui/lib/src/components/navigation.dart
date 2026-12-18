@@ -15,6 +15,7 @@ import '../tokens/spacing.dart';
 import '../tokens/typography.dart';
 import 'artwork.dart';
 import 'controls.dart';
+import 'controls/glyph_badge.dart';
 import 'controls/menu_entry.dart';
 import 'tooltip.dart';
 
@@ -33,6 +34,7 @@ class WaxDestination {
     required this.glyph,
     this.semanticsId,
     this.badge,
+    this.badgeLabel,
     this.children = const <WaxDestination>[],
     this.discloseSemanticsId,
   });
@@ -51,7 +53,15 @@ class WaxDestination {
   final String? semanticsId;
 
   /// A count drawn on the glyph: queued downloads, unread notifications.
+  /// Already in the form to draw, a cap included ("99+"). A menu row
+  /// draws it after the label, and the control that opens the menu
+  /// draws a dot.
   final String? badge;
+
+  /// What a screen reader hears for [badge], after the label: "3
+  /// waiting". The caller's words, because only it knows what the count
+  /// means. Null reads the badge as drawn.
+  final String? badgeLabel;
 
   /// The destination's own sub-destinations: the indexes under a domain
   /// hub. Only the sidebar draws them, indented beneath the parent row
@@ -203,6 +213,8 @@ class _NavItem extends StatefulWidget {
     this.monogram,
     this.semanticsId,
     this.badge,
+    this.badgeLabel,
+    this.dot = false,
     this.trailing,
     this.indent = false,
   }) : assert(
@@ -222,6 +234,12 @@ class _NavItem extends StatefulWidget {
   final _NavForm form;
   final String? semanticsId;
   final String? badge;
+
+  /// What [badge] reads as, in the item's one node.
+  final String? badgeLabel;
+
+  /// A dot on the glyph: this control's menu holds a count.
+  final bool dot;
 
   /// A disclosure chevron on a group row.
   final Widget? trailing;
@@ -256,6 +274,11 @@ class _NavItemState extends State<_NavItem> {
     super.dispose();
   }
 
+  String? _spokenMark(BuildContext context) {
+    if (widget.badge != null) return widget.badgeLabel ?? widget.badge;
+    return widget.dot ? context.waxL10n.navMenuWaiting : null;
+  }
+
   /// The rail draws no label, so a tooltip is where a pointer user reads
   /// the name. Everywhere else the label is right there, and a tooltip
   /// repeating it is noise.
@@ -288,34 +311,14 @@ class _NavItemState extends State<_NavItem> {
             color: foreground,
             active: widget.selected,
           );
-    if (widget.badge != null) {
-      glyph = Stack(
-        clipBehavior: Clip.none,
-        children: <Widget>[
-          glyph,
-          Positioned(
-            right: -6,
-            top: -6,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: colors.accent,
-                borderRadius: WaxRadius.pill,
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                child: Text(
-                  widget.badge!,
-                  style: WaxType.caption.copyWith(
-                    color: colors.onAccent,
-                    fontSize: 9,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
-      );
-    }
+    // A row draws its label, so its count follows the label rather than
+    // covering the glyph; every other form has no room beside the glyph.
+    final countAfterLabel = widget.form == _NavForm.row && widget.badge != null;
+    glyph = badgedGlyph(
+      glyph,
+      badge: countAfterLabel ? null : widget.badge,
+      dot: widget.dot && !countAfterLabel,
+    );
 
     final Widget content = WaxThemeLanding(
       duration: motion.quick,
@@ -392,6 +395,10 @@ class _NavItemState extends State<_NavItem> {
                   ),
                 ),
               ),
+              if (countAfterLabel) ...<Widget>[
+                const SizedBox(width: WaxSpace.s12),
+                ExcludeSemantics(child: BadgePill.onRow(widget.badge!)),
+              ],
               ?widget.trailing,
             ],
           ),
@@ -405,6 +412,9 @@ class _NavItemState extends State<_NavItem> {
       enabled: enabled,
       selected: widget.selected,
       label: widget.label,
+      // The count goes in the item's one node, after its name: the
+      // subtree that draws it is excluded below.
+      value: _spokenMark(context),
       // The action rides the semantics node, so a screen reader's double
       // tap and the suite's click both land on the control rather than on
       // the canvas underneath it.
@@ -598,6 +608,7 @@ class WaxNavBar extends StatelessWidget {
                       label: destination.label,
                       glyph: destination.glyph,
                       badge: destination.badge,
+                      badgeLabel: destination.badgeLabel,
                       semanticsId: destination.semanticsId,
                       // A domain hub lights for its own indexes here: this form draws
                       // the hub and not them.
@@ -681,6 +692,7 @@ class WaxNavRail extends StatelessWidget {
                       label: destination.label,
                       glyph: destination.glyph,
                       badge: destination.badge,
+                      badgeLabel: destination.badgeLabel,
                       semanticsId: destination.semanticsId,
                       // A domain hub lights for its own indexes here: this form draws
                       // the hub and not them.
@@ -772,7 +784,21 @@ List<PopupMenuEntry<_MenuChoice>> _entryItems(
         builder: (_) => Semantics(
           identifier: destination.semanticsId,
           selected: destination.name == selected,
-          child: Text(destination.label),
+          // The row merges into one node, which reads the label and then
+          // this. The pill's own text stays out of it.
+          value: destination.badge == null
+              ? null
+              : destination.badgeLabel ?? destination.badge,
+          child: switch (destination.badge) {
+            null => Text(destination.label),
+            final badge => Row(
+              children: <Widget>[
+                Expanded(child: Text(destination.label)),
+                const SizedBox(width: WaxSpace.s12),
+                ExcludeSemantics(child: BadgePill.onRow(badge)),
+              ],
+            ),
+          },
         ),
       );
   return <PopupMenuEntry<_MenuChoice>>[
@@ -797,6 +823,15 @@ List<PopupMenuEntry<_MenuChoice>> _entryItems(
       },
   ];
 }
+
+/// Whether any destination in [entries] carries a count, which the
+/// control that opens them marks with a dot.
+bool _holdsBadge(List<WaxNavEntry> entries) => entries.any(
+  (entry) => switch (entry) {
+    WaxNavLink(:final destination) => destination.badge != null,
+    WaxNavGroup(:final children) => children.any((d) => d.badge != null),
+  },
+);
 
 /// The secondary destinations as one menu, for chrome with no room to
 /// list them.
@@ -825,13 +860,18 @@ class WaxNavOverflowButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Builder(
-    builder: (context) => WaxIconButton(
-      glyph: WaxIcons.more,
-      label: label ?? context.waxL10n.commonMore,
-      size: 22,
-      semanticsId: semanticsId,
-      onPressed: () => _open(context),
-    ),
+    builder: (context) {
+      final waiting = _holdsBadge(entries);
+      return WaxIconButton(
+        glyph: WaxIcons.more,
+        label: label ?? context.waxL10n.commonMore,
+        size: 22,
+        dot: waiting,
+        value: waiting ? context.waxL10n.navMenuWaiting : null,
+        semanticsId: semanticsId,
+        onPressed: () => _open(context),
+      );
+    },
   );
 }
 
@@ -925,6 +965,7 @@ class WaxAccountButton extends StatelessWidget {
     builder: (context) => _NavItem(
       label: label ?? context.waxL10n.navAccount,
       monogram: account.name,
+      dot: _holdsBadge(entries),
       semanticsId: account.semanticsId,
       selected: false,
       form: labelled ? _NavForm.tab : _NavForm.rail,
@@ -1214,6 +1255,7 @@ class _WaxSidebarState extends State<WaxSidebar> {
       label: destination.label,
       glyph: destination.glyph,
       badge: destination.badge,
+      badgeLabel: destination.badgeLabel,
       semanticsId: destination.semanticsId,
       // The children are drawn only when this row is a disclosed parent
       // in an expanded sidebar; anywhere else the parent lights for them.

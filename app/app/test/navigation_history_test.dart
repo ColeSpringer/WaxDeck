@@ -620,13 +620,14 @@ void main() {
       );
     });
 
-    testWidgets('a key decision on a row the pane does not show is not '
+    testWidgets('a key decision on an entry k opened in place is not '
         'returned to', (tester) async {
       final container = await openFromAlbum(tester);
       await _openReviewRow(tester, 'rv-2');
-      // The cursor came to the open row; k moves it to the one above.
+      // k opens the entry above in the open one's place, s decides it and
+      // the pane goes on to the one below.
       await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
-      await tester.pump();
+      await tester.pumpAndSettle();
       await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
       await tester.pumpAndSettle();
       expect(_repo(container).decideReviewCalls.single.entryId, 'rv-1');

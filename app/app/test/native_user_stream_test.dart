@@ -9,6 +9,7 @@ import 'package:waxdeck/src/health/health_controller.dart';
 import 'package:waxdeck/src/home/home_shelves.dart';
 import 'package:waxdeck/src/organize/organize_screen.dart';
 import 'package:waxdeck/src/player/entity_play_state_controller.dart';
+import 'package:waxdeck/src/review/review_controller.dart';
 import 'package:waxdeck/src/settings/prefs_controller.dart';
 import 'package:waxdeck/src/shell/server_health.dart';
 import 'package:waxdeck/src/stats/stats_controller.dart';
@@ -206,6 +207,14 @@ class _CountingRepository extends FakeRepository {
     entityReads++;
     return super.getEntityPlayState(pid);
   }
+
+  int reviewStatsReads = 0;
+
+  @override
+  Future<ReviewStats> getReviewStats() {
+    reviewStatsReads++;
+    return super.getReviewStats();
+  }
 }
 
 /// The user stream on native is walked by the sync engine, which mirrors
@@ -295,6 +304,71 @@ void main() {
     expect(repo.resetServerNext, isFalse, reason: 'the walk was reset');
     expect(repo.prefsReads, reads + 1);
     await _signOut(tester, b.container);
+  });
+
+  group("home's review count", () {
+    /// A session with the count held, as the sidebar holds it, read once.
+    Future<(ProviderContainer, SyncEngine, _CountingRepository)> held(
+      List<ServerSyncPage> pages,
+    ) async {
+      final b = await _bind(
+        serverPages: [
+          const ServerSyncPage(userId: 'us-1', nextSince: 'scur-1'),
+          ...pages,
+        ],
+      );
+      b.container.listen(pendingReviewCountProvider, (_, _) {});
+      await b.container.read(pendingReviewCountProvider.future);
+      await b.engine.pullServer();
+      return (b.container, b.engine, b.repo as _CountingRepository);
+    }
+
+    testWidgets('is not read again for a play state, which is a user pass', (
+      tester,
+    ) async {
+      final (container, engine, repo) = await held([
+        _reported('scur-2', minute: 1),
+      ]);
+      final (count, prefs) = (repo.reviewStatsReads, repo.prefsReads);
+
+      await engine.pullServer();
+      await tester.pump(kUserRefreshWindow + const Duration(seconds: 1));
+
+      expect(repo.prefsReads, prefs + 1, reason: 'the user pass ran');
+      expect(repo.reviewStatsReads, count);
+      await _signOut(tester, container);
+    });
+
+    testWidgets('is read again for a review marker', (tester) async {
+      final (container, engine, repo) = await held(const [
+        ServerSyncPage(
+          userId: 'us-1',
+          events: [ServerSyncEvent(kind: 'review', pid: 'rv-1')],
+          nextSince: 'scur-2',
+        ),
+      ]);
+      final count = repo.reviewStatsReads;
+
+      await engine.pullServer();
+      await tester.pump(kUserRefreshWindow + const Duration(seconds: 1));
+
+      expect(repo.reviewStatsReads, count + 1);
+      await _signOut(tester, container);
+    });
+
+    testWidgets('is read again once a walk lost its place', (tester) async {
+      final (container, engine, repo) = await held(const []);
+      await engine.pullServer();
+      final count = repo.reviewStatsReads;
+
+      repo.resetServerNext = true;
+      await engine.pullServer();
+      await tester.pump(kUserRefreshWindow + const Duration(seconds: 1));
+
+      expect(repo.resetServerNext, isFalse, reason: 'the walk was reset');
+      expect(repo.reviewStatsReads, count + 1);
+      await _signOut(tester, container);
+    });
   });
 
   testWidgets('a play-state change refreshes the user surfaces once', (

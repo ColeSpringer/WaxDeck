@@ -1446,17 +1446,29 @@ const _catalogSecondary = <WaxNavEntry>[
       glyph: WaxIcons.settings,
     ),
   ),
+  // A count: on the row in the sidebar, after the label in the rail's
+  // overflow and the account menu, and a dot on the control that opens
+  // either. The caller words what it means for a screen reader.
+  WaxNavLink(
+    WaxDestination(
+      name: 'Review queue',
+      label: 'Review queue',
+      glyph: WaxIcons.check,
+      badge: '3',
+      badgeLabel: '3 waiting',
+    ),
+  ),
   WaxNavGroup(
     name: 'curation',
     label: 'Curation',
     glyph: WaxIcons.admin,
     children: <WaxDestination>[
+      WaxDestination(name: 'Users', label: 'Users', glyph: WaxIcons.admin),
       WaxDestination(
-        name: 'Review queue',
-        label: 'Review queue',
+        name: 'Audit log',
+        label: 'Audit log',
         glyph: WaxIcons.admin,
       ),
-      WaxDestination(name: 'Users', label: 'Users', glyph: WaxIcons.admin),
     ],
   ),
 ];

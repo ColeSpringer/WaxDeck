@@ -122,8 +122,9 @@ class ShellMessage {
   final bool clearsBar;
 
   /// Whether the message takes the bar at once from the one on it, which
-  /// comes back after it: for a confirmation whose undo is no use once it
-  /// has waited out another message.
+  /// comes back after it unless it is of the same run: for a confirmation
+  /// whose undo is no use once it has waited out another message. One of
+  /// its run waiting is dropped.
   final bool interrupts;
 
   /// What the message is about, with its [channel]: so it can be taken
@@ -664,7 +665,11 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
     final run = next.run;
     if (run != null) {
       final at = _waiting.indexWhere((m) => m.run == run);
-      if (at >= 0) {
+      // An interruption takes the bar now rather than the waiting one's
+      // place in the queue.
+      if (at >= 0 && next.interrupts) {
+        _waiting.removeAt(at);
+      } else if (at >= 0) {
         _waiting[at] = next;
         return;
       }

@@ -199,3 +199,25 @@ abstract final class WaxType {
     labelSmall: caption.copyWith(color: secondary),
   );
 }
+
+/// Room for text reserved before it is laid out.
+///
+/// Text is laid out at its style's size scaled, then its line height
+/// applied, each line rounded to a whole pixel. Android 14 and later scale
+/// sizes nonlinearly, growing small type more than large, so a line height
+/// handed to [TextScaler.scale] as if it were a size reserves less than
+/// the text takes.
+extension WaxTextRoom on TextScaler {
+  /// One line of [style] at this scale, as tall as the painter draws it:
+  /// rounded to the nearest whole pixel, a half rounding up.
+  ///
+  /// Plus a hair before rounding, so a half that floating point lands just
+  /// under still rounds up as the painter's does.
+  double lineOf(TextStyle style) =>
+      (scale(style.fontSize!) * (style.height ?? 1) + 1e-9).roundToDouble();
+
+  /// [extent], room set for [style]'s text at its unscaled size, grown as
+  /// that text grows.
+  double extentOf(TextStyle style, double extent) =>
+      scale(style.fontSize!) * extent / style.fontSize!;
+}

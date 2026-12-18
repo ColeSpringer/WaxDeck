@@ -189,14 +189,6 @@ mixin RefreshedInPlace<RowT, StateT> on AsyncNotifier<StateT> {
   /// owes nothing a read begun before that would owe back.
   var _starts = 0;
 
-  /// Reads asked of the listing, counted as each begins: a refresh that
-  /// took its depth, or a read from the head. [_out] is the one in
-  /// flight, [_queued] the builds waiting behind a read to begin theirs.
-  var _passes = 0;
-  int? _out;
-  var _queued = 0;
-  final _awaited = <int, Completer<void>>{};
-
   /// Asks again after a refresh that failed, and how many times it has
   /// since one landed or was asked from outside.
   Timer? _retry;
@@ -205,12 +197,7 @@ mixin RefreshedInPlace<RowT, StateT> on AsyncNotifier<StateT> {
   /// Whether the next refresh is the one [_retry] asked for.
   var _timed = false;
 
-  /// The ref a disposal listener is set on.
-  Ref? _heard;
-
   bool _stale(int epoch) => epoch != _epoch || !ref.mounted;
-
-  int _begin() => _out = ++_passes;
 
   /// A refresh landed, or the listing was read whole: nothing to ask
   /// again, and the next failure waits the first wait.
@@ -220,35 +207,6 @@ mixin RefreshedInPlace<RowT, StateT> on AsyncNotifier<StateT> {
     _retries = 0;
     _timed = false;
     if (ref.mounted) ref.read(failedRefreshesProvider).landed(self);
-  }
-
-  /// Hears the listing's disposal, to answer what waits in [refreshed].
-  /// Riverpod spends a build's listeners at its first invalidation, so
-  /// one is set again after each while anything waits: a listing marked
-  /// and then disposed before it builds again is heard too.
-  void _hearDisposal() {
-    final heard = ref;
-    if (!heard.mounted) return _release();
-    if (identical(_heard, heard)) return;
-    _heard = heard;
-    heard.onDispose(() {
-      if (identical(_heard, heard)) _heard = null;
-      // An invalidation asks now what the timer would have asked later.
-      _retry?.cancel();
-      _retry = null;
-      // Unmounted here only when disposed.
-      if (!heard.mounted) return _release();
-      // In a turn of its own: riverpod refuses a ref inside a callback.
-      if (_awaited.isNotEmpty) scheduleMicrotask(_hearDisposal);
-    });
-  }
-
-  /// Nothing a waiter waits for will happen.
-  void _release() {
-    for (final done in _awaited.values) {
-      done.complete();
-    }
-    _awaited.clear();
   }
 
   /// Asks again after a refresh that failed: an invalidation, so a
@@ -272,40 +230,6 @@ mixin RefreshedInPlace<RowT, StateT> on AsyncNotifier<StateT> {
     });
   }
 
-  /// [landed] is false for a pass the listing was replaced under: what
-  /// waits on it waits on the pass that follows.
-  void _end(int pass, {required bool landed}) {
-    if (_out == pass) _out = null;
-    if (!landed) return;
-    _awaited.removeWhere((awaited, done) {
-      if (awaited > pass) return false;
-      done.complete();
-      return true;
-    });
-  }
-
-  /// The listing once the refresh asked of it as of now has landed or
-  /// failed, null when no rows are held: the pass a build is waiting to
-  /// begin, else the one in flight, else at once. Neither the provider's
-  /// future nor a state that stops loading says as much: a page that
-  /// lands while a refresh waits behind it settles both.
-  ///
-  /// Reading the notifier to call this starts a refresh still pending.
-  /// A listing nobody listens to keeps the caller waiting until it is
-  /// read again; one that is disposed answers null, marked first or not.
-  Future<StateT?> refreshed() async {
-    if (!ref.mounted) return null;
-    final pass = _queued > 0 ? _passes + 1 : _out;
-    if (pass != null) {
-      final landed = (_awaited[pass] ??= Completer<void>()).future;
-      _hearDisposal();
-      await landed;
-    }
-    final held = _held;
-    if (held == null || !ref.mounted) return null;
-    return shape(held, loadingMore: _paging);
-  }
-
   /// Tells this listing its next refresh owes [depth], ahead of the
   /// invalidation that prompts it.
   void owe(CatalogRefresh depth) =>
@@ -323,7 +247,13 @@ mixin RefreshedInPlace<RowT, StateT> on AsyncNotifier<StateT> {
   @protected
   Future<StateT> buildInPlace({required Object? source}) {
     final owed = ref.read(owedDepthsProvider);
-    _hearDisposal();
+    // An invalidation asks now what the retry timer would have asked
+    // later. Riverpod spends a build's listeners at its first
+    // invalidation, so each build sets its own.
+    ref.onDispose(() {
+      _retry?.cancel();
+      _retry = null;
+    });
     final moved = source != _source;
     _source = source;
     // A head read already under way is waited for like any other.
@@ -342,7 +272,6 @@ mixin RefreshedInPlace<RowT, StateT> on AsyncNotifier<StateT> {
     owed.take(self);
     _settled();
     _heading = true;
-    final pass = _begin();
     try {
       final rows = await _single(
         () => readRows(want: 1, maxPages: walkLimit, stop: () => _stale(epoch)),
@@ -351,7 +280,6 @@ mixin RefreshedInPlace<RowT, StateT> on AsyncNotifier<StateT> {
       return shape(rows, loadingMore: false);
     } finally {
       if (epoch == _epoch) _heading = false;
-      _end(pass, landed: epoch == _epoch);
     }
   }
 
@@ -366,58 +294,35 @@ mixin RefreshedInPlace<RowT, StateT> on AsyncNotifier<StateT> {
     // A site that names no depth gets the loaded extent, never a reset.
     CatalogRefresh? unnamed = CatalogRefresh.loaded;
     var applied = false;
-    var queued = false;
-    void queue(bool waiting) {
-      if (queued == waiting) return;
-      queued = waiting;
-      _queued += waiting ? 1 : -1;
-    }
-
-    try {
-      while (true) {
-        queue(true);
-        while (_reading != null) {
-          await _reading;
-        }
-        // Ended before its read began: the build that replaces this one
-        // reads, now or once the listing is uncovered.
-        if (!live) break;
-        // The head read it waited for failed, and nobody was listening:
-        // this build reads the head, and its failure is a first build's.
-        if (_held == null) {
-          queue(false);
-          return await _fromHead(owed);
-        }
-        if (unshown) {
-          unshown = false;
-          _publish();
-        }
-        final depth = owed.take(self) ?? unnamed;
-        unnamed = null;
-        if (depth == null) break;
-        final timed = _timed;
-        _timed = false;
-        queue(false);
-        final pass = _begin();
-        _Honoured? honoured;
-        try {
-          honoured = await _single(() => _honour(depth, owed));
-        } finally {
-          // A defect ends the pass too, or what waits on it never would.
-          _end(pass, landed: honoured != _Honoured.dropped);
-        }
-        applied = applied || honoured == _Honoured.applied;
-        if (honoured == _Honoured.applied) _settled();
-        if (honoured == _Honoured.failed && ref.mounted) {
-          ref.read(failedRefreshesProvider).failed(self);
-        }
-        // An ended build's successor is the next attempt.
-        if (honoured == _Honoured.failed && live) _askAgain(timed: timed);
-        // Replaced under the read: asked again of the listing that stands.
-        if (honoured != _Honoured.dropped) break;
+    while (true) {
+      while (_reading != null) {
+        await _reading;
       }
-    } finally {
-      queue(false);
+      // Ended before its read began: the build that replaces this one
+      // reads, now or once the listing is uncovered.
+      if (!live) break;
+      // The head read it waited for failed, and nobody was listening:
+      // this build reads the head, and its failure is a first build's.
+      if (_held == null) return _fromHead(owed);
+      if (unshown) {
+        unshown = false;
+        _publish();
+      }
+      final depth = owed.take(self) ?? unnamed;
+      unnamed = null;
+      if (depth == null) break;
+      final timed = _timed;
+      _timed = false;
+      final honoured = await _single(() => _honour(depth, owed));
+      applied = applied || honoured == _Honoured.applied;
+      if (honoured == _Honoured.applied) _settled();
+      if (honoured == _Honoured.failed && ref.mounted) {
+        ref.read(failedRefreshesProvider).failed(self);
+      }
+      // An ended build's successor is the next attempt.
+      if (honoured == _Honoured.failed && live) _askAgain(timed: timed);
+      // Replaced under the read: asked again of the listing that stands.
+      if (honoured != _Honoured.dropped) break;
     }
     // Nobody is listening for what an ended build returns, so the rows
     // it read are shown here rather than after the pass behind it.
@@ -513,11 +418,14 @@ mixin RefreshedInPlace<RowT, StateT> on AsyncNotifier<StateT> {
 
   /// Reads the next page and appends it. Answers whether rows were added.
   /// [started] and [failed] are for what a notifier shows of a page read
-  /// beside the rows.
+  /// beside the rows. [wanted], asked of the rows once any read in flight
+  /// has landed, false drops the page: that read may have brought what it
+  /// was for.
   @protected
   Future<bool> loadMoreInPlace({
     void Function()? started,
     void Function()? failed,
+    bool Function(PagedRows<RowT> held)? wanted,
   }) async {
     final entered = _held;
     if (entered == null || entered.nextCursor == null || _paging) return false;
@@ -534,6 +442,7 @@ mixin RefreshedInPlace<RowT, StateT> on AsyncNotifier<StateT> {
       final from = _held!.nextCursor;
       // The refresh it waited for read the listing's end.
       if (from == null) return false;
+      if (wanted != null && !wanted(_held!)) return false;
       final page = await _single(
         () => readRows(from: from, want: 1, maxPages: walkLimit, stop: gone),
       );
@@ -585,8 +494,6 @@ mixin RefreshedInPlace<RowT, StateT> on AsyncNotifier<StateT> {
     // Replaced, not extended, so this reads as a load rather than a next
     // page's trailing ghost.
     state = AsyncLoading<StateT>();
-    // A pass, for what waits on one it overtakes: none need follow it.
-    final pass = _begin();
     try {
       final rows = await _single(read);
       if (gone()) return false;
@@ -610,8 +517,6 @@ mixin RefreshedInPlace<RowT, StateT> on AsyncNotifier<StateT> {
       // permanent skeleton with no retry on it.
       if (!gone()) _publish();
       rethrow;
-    } finally {
-      _end(pass, landed: !gone());
     }
   }
 

@@ -224,15 +224,12 @@ class MediaCard extends StatefulWidget {
   /// A horizontal shelf has to commit to a height before it lays its
   /// cards out, and guessing one truncates captions the moment the OS
   /// text scale moves. Titles run to two lines, then a caption, then the
-  /// trailing readout, so the tallest card is the sum of those.
+  /// trailing readout, so the tallest card is the sum of those, each line
+  /// a whole pixel as the painter draws it.
   static double heightFor(BuildContext context, {required double width}) {
     final scaler = MediaQuery.textScalerOf(context);
-    final title =
-        scaler.scale(WaxType.titleItem.height! * WaxType.titleItem.fontSize!) *
-        2;
-    final caption = scaler.scale(
-      WaxType.caption.height! * WaxType.caption.fontSize!,
-    );
+    final title = scaler.lineOf(WaxType.titleItem) * 2;
+    final caption = scaler.lineOf(WaxType.caption);
     return width + WaxSpace.s8 + title + caption * 2;
   }
 
@@ -1009,8 +1006,9 @@ class MediaListRow extends StatelessWidget {
   final int? leadingIndex;
 
   /// A short leading readout where an index would be a lie: a publication
-  /// date on an episode, which is what orders the list it is in. Mutually
-  /// exclusive with [leadingIndex] and drawn in the same slot.
+  /// date on an episode, which is what orders the list it is in, or a
+  /// chapter's start. Mutually exclusive with [leadingIndex] and drawn in
+  /// the same slot, wide enough for "12:34:56".
   final String? leadingText;
 
   /// A position in a ranked list, drawn in a column of its own before the
@@ -1044,13 +1042,12 @@ class MediaListRow extends StatelessWidget {
     bool subtitle = true,
   }) {
     final scaler = MediaQuery.textScalerOf(context);
-    // Rounded up per line, the way the text painter lays one out: a
+    // Rounded per line, the way the text painter lays one out: a
     // fractional line height becomes a whole pixel on screen, and the
     // difference compounds once a caller multiplies this by a row index.
-    double line(TextStyle style) =>
-        scaler.scale(style.height! * style.fontSize!).ceilToDouble();
     final text =
-        line(WaxType.titleItem) + (subtitle ? line(WaxType.caption) : 0);
+        scaler.lineOf(WaxType.titleItem) +
+        (subtitle ? scaler.lineOf(WaxType.caption) : 0);
     return math.max(
       WaxLayout.of(context).rowHeight,
       math.max(artSize, text) + WaxSpace.s8 * 2,
@@ -1140,10 +1137,12 @@ class MediaListRow extends StatelessWidget {
       // one, and neither should push the title around as the rows
       // scroll. Scaled with the text, because the slot is holding text:
       // a fixed one clips "Jul 12" to "Jul..." the moment the OS setting
-      // moves, which is the whole readout gone.
+      // moves, which is the whole readout gone. The text slot holds eight
+      // columns of the mono face (7.45 px each, 59.6), "12:34:56", the
+      // widest value a caller draws: a chapter's start in a long book.
       final Object value => SizedBox(
         width: MediaQuery.textScalerOf(context)
-            .scale(leadingIndex != null ? 28 : 52)
+            .extentOf(WaxType.monoData, leadingIndex != null ? 28 : 60)
             .ceilToDouble(),
         child: playing
             ? const PlayingIndicator(playing: true, size: 14)
@@ -1160,7 +1159,9 @@ class MediaListRow extends StatelessWidget {
     final rankColumn = rank == null
         ? null
         : SizedBox(
-            width: MediaQuery.textScalerOf(context).scale(24).ceilToDouble(),
+            width: MediaQuery.textScalerOf(context)
+                .extentOf(WaxType.monoData, 24)
+                .ceilToDouble(),
             child: Text(
               l10n.formatCount(rank!),
               textAlign: TextAlign.center,

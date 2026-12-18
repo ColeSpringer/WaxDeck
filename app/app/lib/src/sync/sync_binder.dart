@@ -158,11 +158,10 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
       // evaluation.
       playlistsProvider,
       // Review, upload, and tool-task markers ride the user stream; the
-      // curation screens refetch their lists and open details, and
-      // home's review notice moves with them.
+      // curation screens refetch their lists and open details. Home's
+      // review count has a fan-out of its own (below).
       reviewQueueProvider,
       reviewStatsProvider,
-      pendingReviewCountProvider,
       uploadsProvider,
       toolTasksProvider,
       // Listens are what the stats count, and a listen that moved a play
@@ -185,6 +184,18 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
       // moves.
       bookResumeProvider,
     ],
+  );
+
+  // Home's review count, which the sidebar holds on every screen, so the
+  // user pass every track played makes would read it each time. Only a
+  // review marker moves it: the server sends one to every account whose
+  // count an entry opening or being decided moves, uploads and
+  // acquisitions included. A sweep that cannot say what changed reads it
+  // as well, and this client's own decisions read it as they land.
+  final reviewCountFanOut = InvalidationFanOut(
+    container: ref.container,
+    firstBuilds: firstBuilds,
+    providers: [pendingReviewCountProvider],
   );
 
   // An artist's or album's star or rating moved. The marker names no
@@ -398,6 +409,11 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
     retry: positionFanOut.retry,
     window: kUserRefreshWindow,
   );
+  final reviewCount = PacedRefresh(
+    fanOut: reviewCountFanOut.sweep,
+    retry: reviewCountFanOut.retry,
+    window: kUserRefreshWindow,
+  );
   void catalogHint() {
     container.read(artworkStoreProvider).catalogMoving();
     pinsOnceQuiet.hint();
@@ -513,6 +529,7 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
       user,
       entities,
       positions,
+      reviewCount,
       jobs,
       health,
       tasks,
@@ -538,6 +555,7 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
   // cannot say by kind what changed, a `server` marker included.
   void everyStateTopic() {
     userHint();
+    reviewCount.hint();
     listens.hint();
     entities.hint();
     jobs.hint();
@@ -556,6 +574,7 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
   void stateUnhealthy() {
     for (final fanOut in [
       userFanOut,
+      reviewCountFanOut,
       entityFanOut,
       jobsFanOut,
       healthFanOut,
@@ -684,6 +703,9 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
       case 'playlist':
         userHint();
         playlists.hint();
+      case 'review':
+        userHint();
+        reviewCount.hint();
       default:
         userHint();
     }

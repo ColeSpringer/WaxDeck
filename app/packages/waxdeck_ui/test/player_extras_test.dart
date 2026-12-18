@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
+import 'support/android_text_scale.dart';
+
 const _now = NowPlayingData(
   title: 'Salt Harbour',
   subtitle: 'Nightjar',
@@ -24,7 +26,7 @@ Future<void> _pump(
   Widget child, {
   Size size = const Size(800, 600),
   bool reducedMotion = false,
-  double textScale = 1,
+  TextScaler textScaler = TextScaler.noScaling,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -36,7 +38,7 @@ Future<void> _pump(
         data: MediaQueryData(
           size: size,
           disableAnimations: reducedMotion,
-          textScaler: TextScaler.linear(textScale),
+          textScaler: textScaler,
         ),
         child: Scaffold(body: child),
       ),
@@ -156,7 +158,10 @@ void main() {
             'and the harbour lights go out, one at a time, until the '
             'water is the only thing still moving',
       );
-      for (final scale in <double>[1, 1.5, 2]) {
+      for (final scaler in <TextScaler>[
+        for (final scale in <double>[1, 1.5, 2]) TextScaler.linear(scale),
+        for (final step in androidTextSteps) AndroidTextScaler(step),
+      ]) {
         final position = ValueNotifier(Duration.zero);
         addTearDown(position.dispose);
         await _pump(
@@ -164,31 +169,32 @@ void main() {
           LyricsView(position: position, lines: const <LyricLine>[line]),
           // Narrow, so the line has to wrap to the second row at all.
           size: const Size(320, 600),
-          textScale: scale,
+          textScaler: scaler,
         );
 
         final drawn = tester.getSize(find.text(line.text));
         final needs = TextPainter(
           text: TextSpan(text: line.text, style: WaxType.body),
-          textScaler: TextScaler.linear(scale),
+          textScaler: scaler,
           maxLines: 2,
           textDirection: TextDirection.ltr,
         )..layout(maxWidth: drawn.width);
         expect(
           needs.didExceedMaxLines || needs.height > 0,
           isTrue,
-          reason: 'the sample line should wrap at ${scale}x',
+          reason: 'the sample line should wrap at $scaler',
         );
 
         final extent = tester
             .widget<ListView>(find.byType(ListView))
             .itemExtent!;
+        // The gutter above and below the words is the row's, not theirs.
         expect(
-          extent,
-          greaterThanOrEqualTo(needs.height),
+          extent - 2 * WaxSpace.s8,
+          greaterThanOrEqualTo(needs.height - 0.01),
           reason:
-              'two lines of body text want ${needs.height} px at ${scale}x '
-              'and the row gives $extent',
+              'two lines of body text want ${needs.height} px at $scaler '
+              'and the row gives them ${extent - 2 * WaxSpace.s8}',
         );
       }
     });

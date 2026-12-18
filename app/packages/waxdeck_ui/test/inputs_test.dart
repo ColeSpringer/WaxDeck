@@ -5,6 +5,8 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
+import 'support/android_text_scale.dart';
+
 Widget _host(Widget child, {double height = 400}) => MaterialApp(
   theme: buildWaxTheme(variant: WaxThemeVariant.dark),
   home: Scaffold(
@@ -1201,16 +1203,17 @@ void main() {
   });
 
   group('MediaListRow.heightFor', () {
-    for (final scale in <double>[1, 1.5, 2]) {
-      testWidgets('matches what a row lays out at ${scale}x text', (
-        tester,
-      ) async {
+    for (final scaler in <TextScaler>[
+      for (final scale in <double>[1, 1.5, 2]) TextScaler.linear(scale),
+      for (final step in androidTextSteps) AndroidTextScaler(step),
+    ]) {
+      testWidgets('matches what a row lays out at $scaler', (tester) async {
         // The whole point of the helper: a screen scrolling to a row by
         // index multiplies this, so being short by a few pixels a row is
         // being short by a screenful after eighty of them.
         await tester.pumpWidget(
           MediaQuery(
-            data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+            data: MediaQueryData(textScaler: scaler),
             // Sized to its content, the way a list lays its rows out:
             // a box that forces a height measures the box.
             child: _host(
@@ -1234,7 +1237,7 @@ void main() {
         expect(
           tester.getSize(find.byType(MediaListRow)).height,
           MediaListRow.heightFor(context),
-          reason: 'at ${scale}x',
+          reason: 'at $scaler',
         );
       });
     }
@@ -1247,16 +1250,19 @@ void main() {
       trailingText: '4:18',
     );
 
-    Future<void> pumpRow(WidgetTester tester, Widget row, {double scale = 1}) =>
-        tester.pumpWidget(
-          MediaQuery(
-            data: MediaQueryData(textScaler: TextScaler.linear(scale)),
-            child: _host(
-              Column(mainAxisSize: MainAxisSize.min, children: <Widget>[row]),
-              height: 120,
-            ),
-          ),
-        );
+    Future<void> pumpRow(
+      WidgetTester tester,
+      Widget row, {
+      TextScaler scaler = TextScaler.noScaling,
+    }) => tester.pumpWidget(
+      MediaQuery(
+        data: MediaQueryData(textScaler: scaler),
+        child: _host(
+          Column(mainAxisSize: MainAxisSize.min, children: <Widget>[row]),
+          height: 120,
+        ),
+      ),
+    );
 
     testWidgets('draws the rank and the picture together', (tester) async {
       await pumpRow(tester, const MediaListRow(data: ranked, rank: 3));
@@ -1274,14 +1280,16 @@ void main() {
       );
     });
 
-    for (final scale in <double>[1, 2]) {
-      testWidgets('holds a three-digit rank whole at ${scale}x text', (
-        tester,
-      ) async {
+    for (final scaler in <TextScaler>[
+      TextScaler.noScaling,
+      const TextScaler.linear(2),
+      for (final step in androidTextSteps) AndroidTextScaler(step),
+    ]) {
+      testWidgets('holds a three-digit rank whole at $scaler', (tester) async {
         await pumpRow(
           tester,
           const MediaListRow(data: ranked, rank: 100),
-          scale: scale,
+          scaler: scaler,
         );
 
         expect(tester.takeException(), isNull);
@@ -1311,14 +1319,15 @@ void main() {
       },
     );
 
-    for (final scale in <double>[1, 1.5, 2]) {
-      testWidgets('holds a two-digit rank whole at ${scale}x text', (
-        tester,
-      ) async {
+    for (final scaler in <TextScaler>[
+      for (final scale in <double>[1, 1.5, 2]) TextScaler.linear(scale),
+      for (final step in androidTextSteps) AndroidTextScaler(step),
+    ]) {
+      testWidgets('holds a two-digit rank whole at $scaler', (tester) async {
         await pumpRow(
           tester,
           const MediaListRow(data: ranked, rank: 20),
-          scale: scale,
+          scaler: scaler,
         );
 
         expect(tester.takeException(), isNull);
@@ -1349,6 +1358,34 @@ void main() {
         throwsAssertionError,
       );
     });
+
+    // A podcast's dates, a chapter's start past the hour and an album's
+    // track numbers, in the slot each gets ahead of the title.
+    for (final (label, row) in <(String, MediaListRow)>[
+      ('Jul 12', const MediaListRow(data: ranked, leadingText: 'Jul 12')),
+      ('1:23:45', const MediaListRow(data: ranked, leadingText: '1:23:45')),
+      ('12:34:56', const MediaListRow(data: ranked, leadingText: '12:34:56')),
+      ('12', const MediaListRow(data: ranked, leadingIndex: 12)),
+    ]) {
+      for (final scaler in <TextScaler>[
+        for (final scale in <double>[1, 2]) TextScaler.linear(scale),
+        for (final step in androidTextSteps) AndroidTextScaler(step),
+      ]) {
+        testWidgets('holds a leading $label whole at $scaler', (tester) async {
+          await pumpRow(tester, row, scaler: scaler);
+
+          expect(tester.takeException(), isNull);
+          final paragraph = tester.renderObject<RenderParagraph>(
+            find.text(label),
+          );
+          expect(
+            paragraph.getMaxIntrinsicWidth(double.infinity),
+            lessThanOrEqualTo(paragraph.size.width),
+            reason: 'the readout fits its slot without an ellipsis',
+          );
+        });
+      }
+    }
   });
 
   group('MediaListRow play count', () {
@@ -1601,15 +1638,18 @@ void main() {
   });
 
   group('MediaCard.heightFor', () {
-    for (final scale in <double>[1, 1.5]) {
+    for (final scaler in <TextScaler>[
+      for (final scale in <double>[1, 1.5]) TextScaler.linear(scale),
+      for (final step in androidTextSteps) AndroidTextScaler(step),
+    ]) {
       testWidgets('a long trailing readout stays inside the cell at '
-          '${scale}x text', (tester) async {
+          '$scaler', (tester) async {
         // The card reserves one caption line for the trailing readout, so
         // a readout that wrapped overflowed the cell by exactly one line
         // which a book's "1 hr 20 min left" did on the audiobooks hub.
         await tester.pumpWidget(
           MediaQuery(
-            data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+            data: MediaQueryData(textScaler: scaler),
             child: _host(
               Builder(
                 builder: (context) => SizedBox(
@@ -1628,7 +1668,43 @@ void main() {
             ),
           ),
         );
-        expect(tester.takeException(), isNull, reason: 'at ${scale}x');
+        expect(tester.takeException(), isNull, reason: 'at $scaler');
+      });
+    }
+
+    for (final scaler in <TextScaler>[
+      for (final scale in <double>[1, 1.3, 1.5, 2]) TextScaler.linear(scale),
+      for (final step in androidTextSteps) AndroidTextScaler(step),
+    ]) {
+      testWidgets('holds the tallest card at $scaler', (tester) async {
+        // Laid out at its own height: a card in a cell that forces one
+        // clips rather than overflowing, so only this shows the shortfall.
+        await tester.pumpWidget(
+          MediaQuery(
+            data: MediaQueryData(textScaler: scaler),
+            child: _host(
+              const Align(
+                alignment: Alignment.topCenter,
+                child: MediaCard(
+                  width: 120,
+                  data: MediaTileData(
+                    title: 'A Very Long Book Title That Wraps Twice Over',
+                    subtitle: 'An Author With A Long Name',
+                    trailingText: '11 hr 20 min left of this one',
+                  ),
+                ),
+              ),
+              height: 600,
+            ),
+          ),
+        );
+        final card = find.byType(MediaCard);
+        expect(
+          tester.getSize(card).height,
+          lessThanOrEqualTo(
+            MediaCard.heightFor(tester.element(card), width: 120),
+          ),
+        );
       });
     }
   });

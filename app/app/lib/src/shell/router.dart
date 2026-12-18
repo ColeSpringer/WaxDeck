@@ -812,8 +812,9 @@ List<RouteBase> shellRoutes() => <RouteBase>[
           ),
           // A shell, so one ReviewSurface spans both locations and the
           // queue keeps its rows, its scroll, and its cursor when an
-          // entry opens beside it. Nested routes would stack a second
-          // surface over the first.
+          // entry opens beside it, and comes back to them where the entry
+          // took its place. Nested routes would stack a second surface
+          // over the first.
           ShellRoute(
             observers: <NavigatorObserver>[PageRoutes()],
             builder: (context, state, child) =>

@@ -21,6 +21,16 @@
       }
     }
   },
+  "unitCountOver": "{count}+",
+  "@unitCountOver": {
+    "description": "A count past what a badge on a navigation entry draws, as in 99+. {count} arrives already written for this language.",
+    "placeholders": {
+      "count": {
+        "type": "String",
+        "example": "99"
+      }
+    }
+  },
   "unitKbps": "{kbps} kbps",
   "@unitKbps": {
     "description": "An audio bitrate. kbps is kilobits per second.",

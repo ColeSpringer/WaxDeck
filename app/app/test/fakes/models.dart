@@ -119,6 +119,7 @@ ReviewEntry testReviewEntry(
   CandidateSummary? best,
   int duplicateCount = 0,
   bool revertible = false,
+  String? artUrl,
 }) => ReviewEntry(
   id: id,
   kind: kind,
@@ -134,6 +135,7 @@ ReviewEntry testReviewEntry(
   createdAt: DateTime.utc(2026, 7, 1),
   duplicateCount: duplicateCount,
   revertible: revertible,
+  artUrl: artUrl,
 );
 
 /// Handy upload-session factory for tests. [idle] defaults to a day: a

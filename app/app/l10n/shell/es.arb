@@ -45,6 +45,7 @@
   "shellNavPodcasts": "Pódcast",
   "shellNavRadio": "Radio",
   "shellNavReview": "Cola de revisión",
+  "shellNavReviewWaiting": "{count, plural, =1{1 pendiente} other{{count} pendientes}}",
   "shellNavSeries": "Series",
   "shellNavSettings": "Ajustes",
   "shellNavStats": "Estadísticas",

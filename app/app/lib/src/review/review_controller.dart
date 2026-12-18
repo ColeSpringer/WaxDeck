@@ -91,11 +91,18 @@ class ReviewQueueState {
     this.nextCursor,
     this.loadingMore = false,
     this.loadError = false,
+    this.listing = 0,
   });
 
   final List<ReviewEntry> entries;
   final String? nextCursor;
   final bool loadingMore;
+
+  /// Which listing [entries] are of: it moves each time the queue is read
+  /// anew from its head (another filter, another account), never for a
+  /// refresh in place, so an entry missing from rows of the same listing
+  /// has left it.
+  final int listing;
 
   /// True when the last page fetch failed. It flips back to false when the
   /// next fetch starts, so a listener sees each fresh failure as an edge.
@@ -105,8 +112,8 @@ class ReviewQueueState {
 }
 
 /// Pages the review queue with keyset cursors, filtered by lifecycle
-/// state. Decisions refetch the queue and the stats so rows and chip
-/// counts stay in agreement.
+/// state. A decision takes its rows off at once, then refetches the queue
+/// and the stats so rows and chip counts stay in agreement.
 ///
 /// A refetch is in place: the rows loaded are kept, so a pane open on an
 /// entry far down the queue still has its neighbours once it is decided.
@@ -116,6 +123,9 @@ class ReviewQueueController extends AsyncNotifier<ReviewQueueState>
 
   /// Whether the last page fetch failed.
   var _loadError = false;
+
+  /// See [ReviewQueueState.listing].
+  var _listing = 0;
 
   @override
   ProviderBase<Object?> get self => reviewQueueProvider;
@@ -138,10 +148,16 @@ class ReviewQueueController extends AsyncNotifier<ReviewQueueState>
     nextCursor: held.nextCursor,
     loadingMore: loadingMore,
     loadError: _loadError,
+    listing: _listing,
   );
 
+  /// Nothing is shaped between this and the head read's rows: the mixin
+  /// holds no rows while it reads.
   @override
-  void startingOver() => _loadError = false;
+  void startingOver() {
+    _loadError = false;
+    _listing++;
+  }
 
   @override
   Future<PagedRows<ReviewEntry>> readRows({
@@ -149,10 +165,11 @@ class ReviewQueueController extends AsyncNotifier<ReviewQueueState>
     String? from,
     int? maxPages,
     bool Function()? stop,
-  }) {
+  }) async {
     final repository = ref.read(repositoryProvider);
     final status = ref.read(reviewFilterProvider).status;
-    return walkRows(
+    final began = _decisions;
+    final read = await walkRows(
       (cursor) async {
         final page = await repository.listReviewQueue(
           status: status,
@@ -166,6 +183,48 @@ class ReviewQueueController extends AsyncNotifier<ReviewQueueState>
       maxPages: maxPages,
       stop: stop,
     );
+    return _withoutDecidedSince(read, began);
+  }
+
+  /// How many times rows were dropped as decided, and when each entry
+  /// was, counted so: a read begun before an entry's decision lands after
+  /// it still holding the entry as it was.
+  var _decisions = 0;
+  final _decidedAt = <String, int>{};
+
+  /// [read], begun when [_decisions] stood at [began], less the entries
+  /// decided since. A decision before it began is in what it read, so
+  /// those are forgotten: reads go one at a time, and none older is left.
+  PagedRows<ReviewEntry> _withoutDecidedSince(
+    PagedRows<ReviewEntry> read,
+    int began,
+  ) {
+    _decidedAt.removeWhere((_, at) => at <= began);
+    if (_decidedAt.isEmpty) return read;
+    final rows = <ReviewEntry>[
+      for (final row in read.rows)
+        if (!_decidedAt.containsKey(row.id)) row,
+    ];
+    if (rows.length == read.rows.length) return read;
+    return (rows: rows, nextCursor: read.nextCursor);
+  }
+
+  /// Takes [entryIds], just decided, off the rows at once, ahead of the
+  /// read that brings the server's word on them, which a read already
+  /// out when they were decided does not undo.
+  void dropDecided(Iterable<String> entryIds) {
+    final gone = entryIds.toSet();
+    if (gone.isEmpty || !ref.mounted) return;
+    _decisions++;
+    for (final id in gone) {
+      _decidedAt[id] = _decisions;
+    }
+    rewriteInPlace(
+      (rows) => <ReviewEntry>[
+        for (final row in rows)
+          if (!gone.contains(row.id)) row,
+      ],
+    );
   }
 
   @override
@@ -176,6 +235,11 @@ class ReviewQueueController extends AsyncNotifier<ReviewQueueState>
     final account = ref.watch(signedInAccountProvider);
     final filter = ref.watch(reviewFilterProvider);
     final repository = ref.watch(repositoryProvider);
+    // Entries decided on their own page: taken at once while this queue
+    // is watched, and otherwise here, before its rows are shown again.
+    final decided = ref.read(reviewDecidedProvider.notifier);
+    ref.listen(reviewDecidedProvider, (_, _) => dropDecided(decided.take()));
+    dropDecided(decided.take());
     return buildInPlace(source: (account, filter, repository));
   }
 
@@ -187,6 +251,18 @@ class ReviewQueueController extends AsyncNotifier<ReviewQueueState>
     await loadMoreInPlace(
       started: () => _loadError = false,
       failed: () => _loadError = true,
+    );
+  }
+
+  /// Reads the next page for rows a decision emptied with pages left (a
+  /// bulk call that took every row loaded): what the queue holds is read
+  /// on rather than shown as empty. Not once the read that reconciles the
+  /// rows, which it waits for, has brought rows of its own.
+  Future<void> loadPastEmptied() async {
+    await loadMoreInPlace(
+      started: () => _loadError = false,
+      failed: () => _loadError = true,
+      wanted: (held) => held.rows.isEmpty,
     );
   }
 
@@ -232,10 +308,12 @@ class ReviewQueueController extends AsyncNotifier<ReviewQueueState>
     return outcomes;
   }
 
-  /// Reads the queue again, and each of [decided]: a pane showing one
-  /// draws it decided now rather than once it is moved off.
+  /// Drops each of [decided] from the rows and reads the queue again, to
+  /// reconcile, and each of them: a pane still showing one draws it
+  /// decided.
   void _refresh(List<String> decided) {
     if (!ref.mounted) return;
+    dropDecided(decided);
     for (final id in decided) {
       ref.invalidate(reviewEntryProvider(id));
     }
@@ -255,6 +333,34 @@ final reviewQueueProvider =
       ReviewQueueController.new,
     );
 
+/// Entries decided on their own page, for the queue to drop. Filed here
+/// rather than told through the queue's notifier: reading that flushes a
+/// queue marked to read again, which on a phone nobody watches while the
+/// page shows, and the read it starts is wasted. A paused queue hears
+/// nothing filed, and empties the ledger as it next builds.
+class ReviewDecidedLedger extends Notifier<int> {
+  final _filed = <String>{};
+
+  @override
+  int build() => 0;
+
+  void file(Iterable<String> entryIds) {
+    _filed.addAll(entryIds);
+    state++;
+  }
+
+  /// What is filed, which leaves the ledger.
+  Set<String> take() {
+    final filed = {..._filed};
+    _filed.clear();
+    return filed;
+  }
+}
+
+final reviewDecidedProvider = NotifierProvider<ReviewDecidedLedger, int>(
+  ReviewDecidedLedger.new,
+);
+
 /// Queue counters for the filter chips. Keyed on the account, as the
 /// queue is.
 final reviewStatsProvider = FutureProvider<ReviewStats>((ref) {
@@ -270,11 +376,12 @@ final reviewStatsProvider = FutureProvider<ReviewStats>((ref) {
 /// everybody else. Its own read rather than [reviewStatsProvider],
 /// which retries: this is a decoration that renders as nothing on
 /// failure, and the retry ladder would hammer the endpoint from every
-/// home mount that cannot read it. Rides the user stream (the binder
-/// invalidates it) and the decision paths' [_refresh]es, so an upload
-/// finishing or a decision landing anywhere moves it. Keyed on the
-/// account as well: the repository moves only with the server, so a
-/// same-server sign-in would otherwise show the last account's count.
+/// home mount that cannot read it. Read again for the user stream's
+/// review markers (a fan-out of the binder's own) and the decision
+/// paths' [_refresh]es, so an upload finishing or a decision landing
+/// anywhere moves it. Keyed on the account as well: the repository moves
+/// only with the server, so a same-server sign-in would otherwise show
+/// the last account's count.
 final pendingReviewCountProvider = FutureProvider<int>((ref) async {
   ref.watch(signedInAccountProvider);
   return (await ref.watch(repositoryProvider).getReviewStats()).pending;
@@ -466,6 +573,42 @@ ReviewAnswer? reviewPaneAnswer(WidgetRef ref, String entryId) {
   );
 }
 
+/// What the key for [action] decides on the entry [entryId] its view
+/// shows, read as it is pressed. For `approve` it is the answer Approve
+/// applies, nothing while Approve is disabled. For `skip` it is a skip,
+/// and for `unofficial` an unofficial release where its row can be
+/// picked. Null where the key decides nothing, which is also while the
+/// detail is not loaded or reads the entry decided. The page form's keys
+/// and the queue's on the entry its pane shows both read this, so the two
+/// act alike.
+ReviewDecisionArgs? reviewKeyDecision(
+  WidgetRef ref,
+  String entryId,
+  String action,
+) {
+  final detail = ref.read(reviewEntryProvider(entryId)).value;
+  if (detail == null || detail.status != 'pending') return null;
+  switch (action) {
+    case 'approve':
+      final answer = reviewPaneAnswer(ref, entryId);
+      return answer == null ? null : reviewDecisionFor(answer);
+    case 'skip':
+      return (action: 'skip', candidateMbid: null, useSuggested: null);
+    case 'unofficial':
+      const unofficial = ReviewUnofficialAnswer();
+      final medium = reviewEntryMedium(
+        ref,
+        entryId,
+        detail.origin,
+        detail.mediaType,
+      );
+      return reviewAnswerPickable(detail, unofficial, medium)
+          ? reviewDecisionFor(unofficial)
+          : null;
+  }
+  return null;
+}
+
 /// Picks the row numbered [n], from 1, of the list [entryId]'s view draws,
 /// which is what the keys `1` to `9` do. A row the entry does not offer
 /// for picking, or one past the end, takes no key.
@@ -600,8 +743,9 @@ class ReviewEntryController extends AsyncNotifier<ReviewEntryDetail> {
   Future<ReviewEntryDetail> build() =>
       ref.watch(repositoryProvider).getReviewEntry(entryId);
 
-  /// Decides this entry and returns the server's answer; the detail,
-  /// the queue, and the stats all refetch.
+  /// Decides this entry and returns the server's answer. Its row leaves
+  /// the queue at once, and the detail, the queue, and the stats all
+  /// refetch.
   Future<ReviewDecideResult> decide(
     String action, {
     String? candidateMbid,
@@ -619,7 +763,7 @@ class ReviewEntryController extends AsyncNotifier<ReviewEntryDetail> {
           useSuggested: useSuggested,
         );
     writes.landed();
-    _refresh();
+    _refresh(decided: true);
     return result;
   }
 
@@ -652,8 +796,15 @@ class ReviewEntryController extends AsyncNotifier<ReviewEntryDetail> {
     _refresh();
   }
 
-  void _refresh() {
+  /// [decided] takes the entry's row off a queue that is there, through
+  /// [reviewDecidedProvider]: the queue's notifier is never read here,
+  /// since reading it builds a queue that is not there and starts the
+  /// read of one marked to read again, which nobody may be watching.
+  void _refresh({bool decided = false}) {
     if (!ref.mounted) return;
+    if (decided && ref.exists(reviewQueueProvider)) {
+      ref.read(reviewDecidedProvider.notifier).file([entryId]);
+    }
     // Through the ledger, not the queue's notifier: reading that would
     // build a queue nobody has open.
     ref

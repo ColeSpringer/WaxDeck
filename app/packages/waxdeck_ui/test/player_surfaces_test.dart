@@ -1,11 +1,14 @@
+import 'dart:math' as math;
 import 'dart:ui' show Tristate;
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/rendering.dart' show RenderBox, RenderParagraph;
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
+
+import 'support/android_text_scale.dart';
 
 const _music = NowPlayingData(
   title: 'Salt Harbour',
@@ -99,6 +102,7 @@ Future<void> _pumpAt(
   WidgetTester tester,
   Widget child, {
   required Size size,
+  TextScaler? textScaler,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -106,6 +110,12 @@ Future<void> _pumpAt(
   await tester.pumpWidget(
     MaterialApp(
       theme: buildWaxTheme(),
+      builder: textScaler == null
+          ? null
+          : (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(textScaler: textScaler),
+              child: child!,
+            ),
       home: Scaffold(
         body: Align(alignment: Alignment.bottomCenter, child: child),
       ),
@@ -1170,6 +1180,48 @@ void main() {
         reason: 'bounded by the artwork, so a long provider name wraps',
       );
     });
+
+    for (final step in androidTextSteps) {
+      testWidgets('a source caption still fits at Android x$step', (
+        tester,
+      ) async {
+        // Android grows a caption more than it grows a 24 px size, so the
+        // room the cover gives up is the caption's growth, not that size's.
+        await _pumpAt(
+          tester,
+          SizedBox(
+            width: 420,
+            height: 620,
+            child: PlayerScaffold(
+              now: _music,
+              artworkCaption: 'From the Cover Art Archive',
+              transport: TransportCluster(playing: true, onPlayPause: () {}),
+              seek: SeekCluster(now: _music, onSeek: (_) {}),
+            ),
+          ),
+          size: const Size(420, 620),
+          textScaler: AndroidTextScaler(step),
+        );
+        expect(tester.takeException(), isNull);
+
+        // The cover and its caption inside the extent the hero was given.
+        final slot = tester
+            .renderObject<RenderBox>(
+              find
+                  .descendant(
+                    of: find.byType(CustomMultiChildLayout),
+                    matching: find.byType(LayoutBuilder),
+                  )
+                  .first,
+            )
+            .constraints;
+        final extent = math.min(slot.maxWidth, slot.maxHeight - WaxSpace.s32);
+        final art = tester.getRect(find.byType(ArtworkImage).first);
+        final caption = tester.getRect(find.text('From the Cover Art Archive'));
+        expect(art.width, lessThan(extent), reason: 'the extent binds');
+        expect(caption.bottom - art.top, lessThanOrEqualTo(extent + 0.01));
+      });
+    }
 
     testWidgets('a reserved caption line holds the cover still', (
       tester,

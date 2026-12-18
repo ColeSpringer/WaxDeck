@@ -85,8 +85,8 @@ class LyricsView extends StatefulWidget {
 }
 
 class _LyricsViewState extends State<LyricsView> {
-  /// Two lines of body text, which is what a row holds at most.
-  static const double _textExtent = 40;
+  /// How many lines of body text a row holds at most.
+  static const int _textLines = 2;
 
   /// The gutter above and below the words, which does not scale: it is
   /// the space between rows rather than part of them.
@@ -99,7 +99,8 @@ class _LyricsViewState extends State<LyricsView> {
   /// percent and clipped them at every notch above it, which is the
   /// setting the layout system promises to honour to two hundred.
   double _rowExtent(BuildContext context) =>
-      _rowPadding + MediaQuery.textScalerOf(context).scale(_textExtent);
+      _rowPadding +
+      MediaQuery.textScalerOf(context).lineOf(WaxType.body) * _textLines;
 
   final ScrollController _scroll = ScrollController();
 
@@ -304,7 +305,7 @@ class _LyricsViewState extends State<LyricsView> {
           Expanded(
             child: Text(
               line.text,
-              maxLines: 2,
+              maxLines: _textLines,
               overflow: TextOverflow.ellipsis,
               style: WaxType.body.copyWith(
                 color: singing ? colors.textPrimary : colors.textSecondary,

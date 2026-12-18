@@ -26,6 +26,7 @@ import 'package:waxdeck/src/uploads/file_picker_port.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
+import 'android_text_scale.dart';
 import 'app_host.dart';
 import 'fakes.dart';
 import 'routed_host.dart';
@@ -907,28 +908,59 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('the hub tiles fit their labels at twice the text size', (
-    tester,
-  ) async {
-    // A fixed cell extent stopped fitting at about 1.25x: the glyph does
-    // not grow and the two text lines do, and a grid cell too small for
-    // its child overflows rather than reflowing.
-    tester.view.physicalSize = const Size(900, 1400);
+  /// The room between a hub tile's glyph and its label at [scaler], on a
+  /// phone, the one width that draws tiles rather than chips: the cell's
+  /// slack, so a short cell takes it before anything overflows.
+  Future<double> hubTileGap(WidgetTester tester, TextScaler scaler) async {
+    tester.view.physicalSize = const Size(360, 1400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final container = appContainer();
+    // Something in the library, or the hub draws an invitation instead.
     await mountHost(
       tester,
       MediaQuery(
-        data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+        data: MediaQueryData(textScaler: scaler),
         child: routedHost(const MusicHubScreen()),
       ),
-      container: container,
+      container: appContainer(
+        repo: FakeRepository()
+          ..facets['artist'] = <FacetBucket>[_artist('Nightjar')],
+      ),
     );
     await tester.pumpAndSettle();
-
     expect(tester.takeException(), isNull);
-  });
+    final tile = find
+        .byWidgetPredicate(
+          (widget) =>
+              widget is Semantics &&
+              widget.properties.identifier == SemanticsIds.musicTile('artists'),
+        )
+        .first;
+    final texts = find.descendant(of: tile, matching: find.byType(Text));
+    expect(texts, findsNWidgets(2), reason: 'a label and a count');
+    final glyph = tester.getRect(
+      find.descendant(of: tile, matching: find.byType(WaxIcon)),
+    );
+    return tester.getRect(texts.first).top - glyph.bottom;
+  }
+
+  for (final scaler in <TextScaler>[
+    const TextScaler.linear(2),
+    for (final step in androidTextSteps) AndroidTextScaler(step),
+  ]) {
+    testWidgets('the hub tiles fit their labels at $scaler', (tester) async {
+      // A fixed cell extent stopped fitting at about 1.25x: the glyph does
+      // not grow and the two text lines do, and a grid cell too small for
+      // its child overflows rather than reflowing. Android grows small
+      // type more than large, so a line scaled as one size falls short.
+      final gap = await hubTileGap(tester, TextScaler.noScaling);
+      expect(
+        await hubTileGap(tester, scaler),
+        greaterThanOrEqualTo(gap - 0.01),
+        reason: 'the gap the tile has at the default size',
+      );
+    });
+  }
 
   testWidgets('a rail tap to a loaded letter costs no request', (tester) async {
     // Everything is loaded, so the tap is a scroll.

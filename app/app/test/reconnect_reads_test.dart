@@ -120,6 +120,16 @@ class _Server extends FakeRepository {
     return page;
   }
 
+  /// Every read of the review stats answered.
+  var reviewStatsReads = 0;
+
+  @override
+  Future<ReviewStats> getReviewStats() async {
+    if (down) throw _refused;
+    reviewStatsReads++;
+    return super.getReviewStats();
+  }
+
   /// Every read of the caller's playlists answered.
   var playlistReads = 0;
 
@@ -803,6 +813,18 @@ void main() {
     final before = s.server.playlistReads;
     await _reconnect(tester, s, const {'unchanged': true});
     expect(s.server.playlistReads, before + 1);
+    await _end(tester, s);
+  });
+
+  testWidgets("home's review count that failed during the outage is read "
+      'again, once, at a reconnect whose user pull finds nothing', (
+    tester,
+  ) async {
+    final s = await _offlineSession();
+    await _failWhileAway(tester, s, pendingReviewCountProvider);
+    final before = s.server.reviewStatsReads;
+    await _reconnect(tester, s, const {'unchanged': true});
+    expect(s.server.reviewStatsReads, before + 1);
     await _end(tester, s);
   });
 

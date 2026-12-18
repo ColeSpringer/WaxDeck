@@ -786,7 +786,10 @@ class _PlayerScaffoldState extends State<PlayerScaffold>
     // it is drawing: the alternative is a cover at full extent that
     // shrinks by the allowance the moment a mark arrives.
     final reserved = caption != null || widget.artworkCaptionReserved;
-    final allowance = MediaQuery.textScalerOf(context).scale(_captionAllowance);
+    // Grown as the caption grows: a nonlinear scaler grows small type
+    // more than the allowance taken as one size.
+    final allowance = MediaQuery.textScalerOf(context)
+        .extentOf(WaxType.caption, _captionAllowance);
     final room = reserved ? math.max(96.0, extent - allowance) : extent;
     final size = math.min(
       room,

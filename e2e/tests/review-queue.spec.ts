@@ -46,11 +46,9 @@ test('review a queued match with the keyboard', async ({ app }) => {
   // newest-first, so an entry another worker seeds sorts in above this
   // one - per-test accounts do not change that, because a rematch is a
   // catalog decision rather than a per-listener one. Escape returns to
-  // the queue with the cursor where the open entry left it and `e`
-  // reopens it, but nothing re-anchors the cursor once the pane is
-  // closed, so an entry arriving between the two keys shifts this row
-  // down and `e` opens its neighbour. The whole round repeats in that
-  // case: re-opening this row by hand is what puts the cursor back.
+  // the queue with the cursor on the entry the pane showed, and `e`
+  // reopens it. A row that slides under the click as an entry arrives
+  // opens its neighbour, so the whole round repeats in that case.
   //
   // Cursor movement itself (j, k, arrows) is covered deterministically
   // in review_screen_test.dart, over a queue that holds still.

@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:waxdeck_ui/src/components/controls/glyph_badge.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 const _primary = <WaxDestination>[
@@ -48,6 +49,22 @@ const _secondary = <WaxNavEntry>[
   ),
 ];
 
+/// The review queue with three entries waiting, worded as the app words
+/// it.
+const _reviewWaiting = WaxDestination(
+  name: 'review',
+  label: 'Review queue',
+  glyph: WaxIcons.check,
+  semanticsId: 'nav-review',
+  badge: '3',
+  badgeLabel: '3 waiting',
+);
+
+const _badgedSecondary = <WaxNavEntry>[
+  WaxNavLink(_settings),
+  WaxNavLink(_reviewWaiting),
+];
+
 const _account = WaxAccount(
   name: 'sam',
   actions: <WaxAccountAction>[
@@ -80,6 +97,8 @@ Future<List<String>> _pumpFrame(
   WidgetTester tester, {
   required Size size,
   String selected = 'home',
+  List<WaxDestination> destinations = _primary,
+  List<WaxNavEntry> secondary = _secondary,
   double textScale = 1,
   bool collapsed = false,
   VoidCallback? onToggleCollapsed,
@@ -101,8 +120,8 @@ Future<List<String>> _pumpFrame(
         child: Directionality(textDirection: direction, child: child!),
       ),
       home: WaxShellFrame(
-        destinations: _primary,
-        secondary: _secondary,
+        destinations: destinations,
+        secondary: secondary,
         selected: selected,
         collapsed: collapsed,
         onToggleCollapsed: onToggleCollapsed,
@@ -1939,6 +1958,295 @@ void main() {
       await tester.pumpAndSettle();
       expect(selections, <String>['users']);
     });
+  });
+
+  group('counts', () {
+    final badgedPrimary = <WaxDestination>[
+      for (final d in _primary)
+        d.name == 'radio'
+            ? const WaxDestination(
+                name: 'radio',
+                label: 'Radio',
+                glyph: WaxIcons.radio,
+                badge: '99+',
+                badgeLabel: '120 waiting',
+              )
+            : d,
+    ];
+
+    for (final entry in <String, Size>{
+      'tabs': const Size(400, 800),
+      'the rail': const Size(700, 900),
+      'the sidebar': const Size(1000, 900),
+    }.entries) {
+      testWidgets('${entry.key} draw a count and speak it with its name', (
+        tester,
+      ) async {
+        final semantics = tester.ensureSemantics();
+        await _pumpFrame(
+          tester,
+          size: entry.value,
+          destinations: badgedPrimary,
+        );
+
+        expect(find.text('99+'), findsOneWidget);
+        // One node, the destination's: the count is its value, never a
+        // node of its own.
+        final node = tester.getSemantics(find.bySemanticsLabel('Radio'));
+        expect(node.label, 'Radio');
+        expect(node.value, '120 waiting');
+        expect(find.bySemanticsLabel('99+'), findsNothing);
+        expect(tester.getSemantics(find.bySemanticsLabel('Home')).value, '');
+        semantics.dispose();
+      });
+    }
+
+    for (final entry in <String, ({Size size, bool collapsed, bool onRow})>{
+      'tabs': (size: const Size(400, 800), collapsed: false, onRow: false),
+      'the rail': (size: const Size(700, 900), collapsed: false, onRow: false),
+      'a collapsed sidebar': (
+        size: const Size(1000, 900),
+        collapsed: true,
+        onRow: false,
+      ),
+      'the sidebar': (
+        size: const Size(1000, 900),
+        collapsed: false,
+        onRow: true,
+      ),
+    }.entries) {
+      testWidgets(
+        entry.value.onRow
+            ? '${entry.key} draw the count after the label, off the glyph'
+            : '${entry.key} draw the count on the glyph',
+        (tester) async {
+          await _pumpFrame(
+            tester,
+            size: entry.value.size,
+            collapsed: entry.value.collapsed,
+            destinations: badgedPrimary,
+          );
+
+          final pill = tester.widget<BadgePill>(find.byType(BadgePill));
+          expect(pill.onRow, entry.value.onRow);
+          final pillRect = tester.getRect(find.byType(BadgePill));
+          final item = find.ancestor(
+            of: find.byType(BadgePill),
+            matching: find.byType(GestureDetector),
+          );
+          final glyph = tester.getRect(
+            find.descendant(of: item.first, matching: find.byType(WaxIcon)),
+          );
+          if (entry.value.onRow) {
+            expect(
+              pillRect.left,
+              greaterThan(tester.getRect(find.text('Radio')).right),
+            );
+            expect(pillRect.left, greaterThan(glyph.right));
+          } else {
+            expect(pillRect.overlaps(glyph), isTrue);
+          }
+        },
+      );
+    }
+
+    testWidgets('a sidebar row keeps its count whole when the label is cut', (
+      tester,
+    ) async {
+      await _pumpFrame(
+        tester,
+        size: const Size(1000, 900),
+        destinations: const <WaxDestination>[
+          WaxDestination(
+            name: 'radio',
+            label: 'A destination label far too long to sit beside its count',
+            glyph: WaxIcons.radio,
+            badge: '99+',
+          ),
+        ],
+      );
+
+      final pill = tester.getRect(find.byType(BadgePill));
+      final label = tester.getRect(find.textContaining('A destination'));
+      expect(label.right, lessThanOrEqualTo(pill.left));
+      expect(find.byType(BadgePill), findsOneWidget);
+      expect(tester.getSize(find.byType(BadgePill)).width, greaterThan(20));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+      'a child row of an open group draws its count after its label',
+      (tester) async {
+        await _pumpFrame(
+          tester,
+          size: const Size(1000, 900),
+          secondary: const <WaxNavEntry>[
+            WaxNavGroup(
+              name: 'curation',
+              label: 'Curation',
+              glyph: WaxIcons.admin,
+              children: <WaxDestination>[_reviewWaiting],
+            ),
+          ],
+        );
+        await tester.tap(find.text('Curation'));
+        await tester.pumpAndSettle();
+
+        expect(tester.widget<BadgePill>(find.byType(BadgePill)).onRow, isTrue);
+        expect(
+          tester.getRect(find.byType(BadgePill)).left,
+          greaterThan(tester.getRect(find.text('Review queue')).right),
+        );
+      },
+    );
+
+    testWidgets('a count with no words of its own reads as drawn', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await _pumpFrame(
+        tester,
+        size: const Size(1000, 900),
+        destinations: <WaxDestination>[
+          const WaxDestination(
+            name: 'home',
+            label: 'Home',
+            glyph: WaxIcons.home,
+            badge: '4',
+          ),
+        ],
+      );
+
+      expect(tester.getSemantics(find.bySemanticsLabel('Home')).value, '4');
+      semantics.dispose();
+    });
+
+    testWidgets("the rail's overflow wears a dot, and its row the count", (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      final selections = await _pumpFrame(
+        tester,
+        size: const Size(700, 900),
+        secondary: _badgedSecondary,
+      );
+
+      final more = find.byType(WaxNavOverflowButton);
+      expect(
+        find.descendant(of: more, matching: find.byType(BadgeDot)),
+        findsOneWidget,
+      );
+      final trigger = tester.getSemantics(find.bySemanticsLabel('More'));
+      expect(trigger.label, 'More');
+      expect(trigger.value, 'Something waiting');
+
+      await tester.tap(find.bySemanticsLabel('More'));
+      await tester.pumpAndSettle();
+      expect(find.text('3'), findsOneWidget);
+      // Read merged, as a screen reader reads the menu item.
+      final row = tester
+          .getSemantics(find.bySemanticsLabel('Review queue'))
+          .getSemanticsData();
+      expect(row.label, 'Review queue');
+      expect(row.value, '3 waiting');
+      expect(find.bySemanticsLabel('3'), findsNothing);
+      // The count sits at the row's far end, clear of its label.
+      expect(
+        tester.getRect(find.text('3')).left,
+        greaterThan(tester.getRect(find.text('Review queue')).right),
+      );
+
+      await tester.tap(find.text('Review queue'));
+      await tester.pumpAndSettle();
+      expect(selections, <String>['review']);
+      semantics.dispose();
+    });
+
+    testWidgets("the rail's overflow has no dot while nothing is counted", (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await _pumpFrame(tester, size: const Size(700, 900));
+
+      expect(find.byType(BadgeDot), findsNothing);
+      expect(tester.getSemantics(find.bySemanticsLabel('More')).value, '');
+      semantics.dispose();
+    });
+
+    for (final entry in <String, List<WaxNavEntry>>{
+      'a destination': _badgedSecondary,
+      'a group': const <WaxNavEntry>[
+        WaxNavGroup(
+          name: 'curation',
+          label: 'Curation',
+          glyph: WaxIcons.admin,
+          children: <WaxDestination>[_reviewWaiting],
+        ),
+      ],
+    }.entries) {
+      testWidgets('the account control wears a dot for ${entry.key} it '
+          'carries', (tester) async {
+        final semantics = tester.ensureSemantics();
+        final selections = await _pumpButton(tester, entries: entry.value);
+
+        expect(find.byType(BadgeDot), findsOneWidget);
+        final account = tester.getSemantics(find.bySemanticsLabel('Account'));
+        expect(account.label, 'Account');
+        expect(account.value, 'Something waiting');
+
+        await tester.tap(find.bySemanticsLabel('Account'));
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .getSemantics(find.bySemanticsLabel('Review queue'))
+              .getSemanticsData()
+              .value,
+          '3 waiting',
+        );
+        await tester.tap(find.text('3'));
+        await tester.pumpAndSettle();
+        expect(selections, <String>['review']);
+        semantics.dispose();
+      });
+    }
+
+    testWidgets('the account control has no dot without a counted entry', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await _pumpButton(tester, entries: _secondary);
+
+      expect(find.byType(BadgeDot), findsNothing);
+      expect(tester.getSemantics(find.bySemanticsLabel('Account')).value, '');
+      semantics.dispose();
+    });
+
+    for (final entry in <String, Size>{
+      'the rail': const Size(700, 900),
+      'the sidebar': const Size(1000, 900),
+    }.entries) {
+      testWidgets('${entry.key} footer account has no dot: it lists none', (
+        tester,
+      ) async {
+        final semantics = tester.ensureSemantics();
+        await _pumpFrame(
+          tester,
+          size: entry.value,
+          secondary: _badgedSecondary,
+          account: _account,
+        );
+
+        expect(
+          find.descendant(
+            of: find.byType(WaxAccountButton),
+            matching: find.byType(BadgeDot),
+          ),
+          findsNothing,
+        );
+        expect(tester.getSemantics(find.bySemanticsLabel('Account')).value, '');
+        semantics.dispose();
+      });
+    }
   });
 
   group("a page's foot bar stands on the window's foot", () {
