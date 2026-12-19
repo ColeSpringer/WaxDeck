@@ -23,6 +23,7 @@ import 'package:waxdeck/src/shell/async_sliver_face.dart';
 import 'package:waxdeck/src/queue/queue_state.dart';
 import 'package:waxdeck/src/shell/routes.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
+import 'package:waxdeck/src/shell/shell_messages.dart';
 import 'package:waxdeck/src/sync/catalog_writes.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
@@ -30,6 +31,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import 'app_host.dart';
 import 'entity_header_bar.dart';
 import 'fakes.dart';
+import 'router_stack.dart';
 import 'secondary_click.dart';
 import 'wax_finders.dart';
 
@@ -794,6 +796,168 @@ void main() {
 
       expect(repository.detachCalls.single.pid, 'tr-One');
       expect(repository.detachCalls.single.writeBack, isTrue);
+    });
+
+    testWidgets('a detach that left the file naming the release says so and '
+        'offers to write, repeating only the detach with write-back', (
+      tester,
+    ) async {
+      final repository = FakeRepository(sessionState: _adminSession)
+        ..facetItems['album 1'] = <ItemSummary>[_track('One', track: 1)]
+        ..detachStripsOwed = 1;
+      repository.albums['al-1'] = const AlbumDetail(
+        pid: 'al-1',
+        title: 'Long Exposure',
+        mbid: '33333333-3333-3333-3333-333333333333',
+      );
+
+      final container = await _pump(
+        tester,
+        const AlbumScreen(pid: 'al-1'),
+        repository,
+      );
+      final raised = <ShellMessage>[];
+      final heard = container.listen(shellMessagesProvider, (_, next) {
+        if (next != null) raised.add(next);
+      });
+      addTearDown(heard.close);
+
+      await tester.tap(_byId(SemanticsIds.albumTrackMore(0)));
+      await tester.pumpAndSettle();
+      await tester.tap(_byId(SemanticsIds.itemMenuDetach));
+      await tester.pumpAndSettle();
+      // Write-back is on by default: a read-only library needs it off.
+      await tester.tap(_byId(SemanticsIds.itemMenuDetachWriteBack));
+      await tester.pump();
+      await tester.tap(_byId(SemanticsIds.itemMenuDetachConfirm));
+      await tester.pumpAndSettle();
+
+      expect(repository.detachCalls.single.writeBack, isFalse);
+      final offer = raised.single;
+      expect(
+        shellMessageText(offer),
+        'Detached. The track\'s file still names the release, so the next '
+        'scan that re-reads it puts the track back',
+      );
+      expect(offer.actionLabel, 'Write to files');
+      expect(offer.actionSemanticsId, SemanticsIds.itemMenuDetachWrite);
+      expect(offer.persist, isTrue);
+
+      offer.onAction!();
+      await tester.pumpAndSettle();
+
+      expect(repository.detachCalls, hasLength(2));
+      expect(repository.detachCalls.last.pid, 'tr-One');
+      expect(repository.detachCalls.last.writeBack, isTrue);
+      expect(shellMessageText(raised.last), 'Detached from the release.');
+      expect(raised.last.onAction, isNull);
+    });
+
+    testWidgets('a detach whose file cannot be written points at Health in '
+        'place of offering the write', (tester) async {
+      final repository = FakeRepository(sessionState: _adminSession)
+        ..facetItems['album 1'] = <ItemSummary>[_track('One', track: 1)]
+        ..detachStripsOwed = 1
+        ..detachReadOnly = true;
+      repository.albums['al-1'] = const AlbumDetail(
+        pid: 'al-1',
+        title: 'Long Exposure',
+        mbid: '33333333-3333-3333-3333-333333333333',
+      );
+
+      final container = await _pump(
+        tester,
+        const AlbumScreen(pid: 'al-1'),
+        repository,
+      );
+      final raised = <ShellMessage>[];
+      final heard = container.listen(shellMessagesProvider, (_, next) {
+        if (next != null) raised.add(next);
+      });
+      addTearDown(heard.close);
+
+      await tester.tap(_byId(SemanticsIds.albumTrackMore(0)));
+      await tester.pumpAndSettle();
+      await tester.tap(_byId(SemanticsIds.itemMenuDetach));
+      await tester.pumpAndSettle();
+      await tester.tap(_byId(SemanticsIds.itemMenuDetachWriteBack));
+      await tester.pump();
+      await tester.tap(_byId(SemanticsIds.itemMenuDetachConfirm));
+      await tester.pumpAndSettle();
+
+      final offer = raised.single;
+      expect(
+        shellMessageText(offer),
+        'Detached. The track\'s file still names the release and its library '
+        'is read-only, so the next scan that re-reads it puts the track back. '
+        'Library health lists it under "File tags out of sync with the '
+        'catalog" until it can be written',
+      );
+      expect(offer.actionLabel, 'Open');
+      expect(offer.actionSemanticsId, SemanticsIds.itemMenuDetachOpen);
+      expect(offer.persist, isTrue);
+
+      offer.onAction!();
+      await tester.pumpAndSettle();
+
+      expect(
+        routerOf(tester).routerDelegate.currentConfiguration.uri.path,
+        WaxRoute.healthRule('write-unsynced'),
+      );
+      expect(
+        repository.detachCalls,
+        hasLength(1),
+        reason: 'the write would be refused, so it is never sent',
+      );
+    });
+
+    testWidgets('an uploader who is not an administrator gets that message '
+        'with no way into the admin-only Health page', (tester) async {
+      final repository =
+          FakeRepository(
+              sessionState: const SessionState(
+                authenticated: true,
+                user: WaxDeckUser(
+                  id: 'us-2',
+                  username: 'uploader',
+                  roles: <String>['member'],
+                  uploadEnabled: true,
+                ),
+              ),
+            )
+            ..facetItems['album 1'] = <ItemSummary>[_track('One', track: 1)]
+            ..detachStripsOwed = 1
+            ..detachReadOnly = true;
+      repository.albums['al-1'] = const AlbumDetail(
+        pid: 'al-1',
+        title: 'Long Exposure',
+        mbid: '33333333-3333-3333-3333-333333333333',
+      );
+
+      final container = await _pump(
+        tester,
+        const AlbumScreen(pid: 'al-1'),
+        repository,
+      );
+      final raised = <ShellMessage>[];
+      final heard = container.listen(shellMessagesProvider, (_, next) {
+        if (next != null) raised.add(next);
+      });
+      addTearDown(heard.close);
+
+      await tester.tap(_byId(SemanticsIds.albumTrackMore(0)));
+      await tester.pumpAndSettle();
+      await tester.tap(_byId(SemanticsIds.itemMenuDetach));
+      await tester.pumpAndSettle();
+      await tester.tap(_byId(SemanticsIds.itemMenuDetachWriteBack));
+      await tester.pump();
+      await tester.tap(_byId(SemanticsIds.itemMenuDetachConfirm));
+      await tester.pumpAndSettle();
+
+      final message = raised.single;
+      expect(shellMessageText(message), contains('its library is read-only'));
+      expect(message.actionLabel, isNull);
+      expect(message.onAction, isNull);
     });
 
     testWidgets('an album becomes one audiobook from its overflow', (

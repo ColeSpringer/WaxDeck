@@ -18,6 +18,8 @@
     "itemMenuDelete": "item-menu-delete",
     "itemMenuDetach": "item-menu-detach",
     "itemMenuDetachConfirm": "item-menu-detach-confirm",
+    "itemMenuDetachOpen": "item-menu-detach-open",
+    "itemMenuDetachWrite": "item-menu-detach-write",
     "itemMenuDetachWriteBack": "item-menu-detach-writeback",
     "itemMenuDetails": "item-menu-details",
     "itemMenuFetch": "item-menu-fetch",

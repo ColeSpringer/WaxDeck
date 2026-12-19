@@ -1718,6 +1718,8 @@ DetachResult decodeDetachResult(Map<String, Object?> json, WireContext ctx) {
       type,
       wireString,
     ),
+    stripsOwed: readOptional(json, 'stripsOwed', type, wireInt),
+    readOnly: readOptional(json, 'readOnly', type, wireBool) ?? false,
     writeBackFailures:
         readOptional(
           json,
@@ -1738,6 +1740,8 @@ Map<String, Object?> encodeDetachResult(DetachResult value) => {
   'oldAlbumPid': ?value.oldAlbumPid,
   'newAlbumPid': ?value.newAlbumPid,
   'newReleaseGroupPid': ?value.newReleaseGroupPid,
+  'stripsOwed': ?value.stripsOwed,
+  'readOnly': value.readOnly,
   'failures': [
     for (final e in value.writeBackFailures) encodeWriteBackFailure(e),
   ],
@@ -2341,6 +2345,7 @@ EnrichmentCoverage decodeEnrichmentCoverage(
       (v, at) => decodeCoverageCount(wireObject(v, at), ctx),
     ),
     lyricsAsked: readRequired(json, 'lyricsAsked', type, wireInt),
+    lyricsExcluded: readRequired(json, 'lyricsExcluded', type, wireInt),
   );
 }
 
@@ -2350,6 +2355,7 @@ Map<String, Object?> encodeEnrichmentCoverage(EnrichmentCoverage value) => {
   'books': encodeCoverageCount(value.books),
   'lyrics': encodeCoverageCount(value.lyrics),
   'lyricsAsked': value.lyricsAsked,
+  'lyricsExcluded': value.lyricsExcluded,
 };
 
 EnrichmentLastRun decodeEnrichmentLastRun(
@@ -4501,6 +4507,13 @@ LibraryInfo decodeLibraryInfo(Map<String, Object?> json, WireContext ctx) {
     profile: readOptional(json, 'profile', type, wireString),
     configured: readOptional(json, 'configured', type, wireBool) ?? false,
     unreachable: readOptional(json, 'unreachable', type, wireBool) ?? false,
+    unreachableReason: readOptional(
+      json,
+      'unreachableReason',
+      type,
+      wireString,
+    ),
+    missingHeld: readOptional(json, 'missingHeld', type, wireInt),
     writable: readOptional(json, 'writable', type, wireBool),
     streamingWarning: readOptional(json, 'streamingWarning', type, wireString),
     scanStarted: readOptional(json, 'scanStarted', type, wireBool),
@@ -4520,6 +4533,8 @@ Map<String, Object?> encodeLibraryInfo(LibraryInfo value) => {
   'profile': ?value.profile,
   'configured': value.configured,
   'unreachable': value.unreachable,
+  'unreachableReason': ?value.unreachableReason,
+  'missingHeld': ?value.missingHeld,
   'writable': ?value.writable,
   'streamingWarning': ?value.streamingWarning,
   'scanStarted': ?value.scanStarted,

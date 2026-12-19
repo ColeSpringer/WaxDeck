@@ -5,8 +5,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 
+import '../auth/auth_controller.dart';
 import '../l10n/l10n.dart';
 import '../providers.dart';
+import '../settings/settings_registry.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/shell_messages.dart';
@@ -21,7 +23,8 @@ import '../sync/catalog_writes.dart';
 /// one locked the field) strips it. That is offered only where the files
 /// can take it: when write-back was already on they refused it, and when
 /// the clear merged or moved albums the files sit under another entity,
-/// so those point at the health rule whose fix strips them.
+/// so those point at the health rule whose fix strips them. A read-only
+/// server refuses the write every time, so it points there too.
 class StripsOwed {
   StripsOwed.of(
     BuildContext context, {
@@ -53,7 +56,10 @@ class StripsOwed {
   bool say(MetadataEditResult result) {
     final count = result.stripsOwed;
     if (count == null) return false;
-    if (!writeBack && result.mergedInto == null && result.movedAlbums.isEmpty) {
+    if (!writeBack &&
+        result.mergedInto == null &&
+        result.movedAlbums.isEmpty &&
+        !_container.read(serverReadOnlyProvider)) {
       _messenger.show(
         _l10n.musicEntityStripsOwedCount(count),
         actionLabel: _l10n.musicEntityStripsOwedWrite,
@@ -67,13 +73,24 @@ class StripsOwed {
     return true;
   }
 
-  void _pointAtHealth(int count) => _messenger.show(
-    _l10n.musicEntityStripsOwedHealth(count, _l10n.healthWriteUnsynced),
-    actionLabel: _l10n.commonOpen,
-    onAction: () => _router.go(WaxRoute.healthRule(_rule)),
-    actionSemanticsId: SemanticsIds.entityStripsOpen,
-    persist: true,
-  );
+  /// Health is an administrator's page, so anyone else gets the words alone.
+  void _pointAtHealth(int count) {
+    final text = _l10n.musicEntityStripsOwedHealth(
+      count,
+      _l10n.healthWriteUnsynced,
+    );
+    if (!_container.read(isAdminProvider)) {
+      _messenger.show(text, persist: true);
+      return;
+    }
+    _messenger.show(
+      text,
+      actionLabel: _l10n.commonOpen,
+      onAction: () => _router.go(WaxRoute.healthRule(_rule)),
+      actionSemanticsId: SemanticsIds.entityStripsOpen,
+      persist: true,
+    );
+  }
 
   /// The clear again, with write-back and force, and the lock the form
   /// sent the first time. The first save's other fields are not repeated.

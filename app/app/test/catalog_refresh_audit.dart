@@ -379,7 +379,11 @@ final catalogRule = CatalogRule(
       'createLibrary':
           'adds a library and starts its scan: the libraries topic '
           'reports the library, and the catalog hints what the scan finds',
-      ..._each(_startsAJob, {'rescanLibrary', 'removeLibrary'}),
+      ..._each(_startsAJob, {
+        'rescanLibrary',
+        'removeLibrary',
+        'reconcileLibrary',
+      }),
       ..._each(
         'a setting of one library: where it changes what the library\'s '
         'rows are, it does so through the scan it starts, a job',

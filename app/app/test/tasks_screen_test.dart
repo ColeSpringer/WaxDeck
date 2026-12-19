@@ -1833,6 +1833,89 @@ void main() {
     );
   });
 
+  testWidgets('a scan says an empty folder and what it kept listed', (
+    tester,
+  ) async {
+    final started = DateTime.utc(2026, 9, 29, 10);
+    Map<String, Object?> run(String name, {String? reason, int held = 0}) => {
+      'libraryPid': 'lb-$name',
+      'library': name,
+      'audioFiles': 0,
+      'copies': 0,
+      'rootUnreachable': reason != null,
+      'rootReason': ?reason,
+      'missingHeld': held,
+    };
+    Job scan(String pid, Map<String, Object?> result) => Job(
+      pid: pid,
+      kind: 'scan',
+      state: 'done',
+      startedAt: started,
+      finishedAt: started.add(const Duration(minutes: 1)),
+      result: {'created': 0, 'updated': 0, 'errored': 0, ...result},
+    );
+    final repo =
+        FakeRepository(
+            sessionState: const SessionState(authenticated: true, user: _admin),
+          )
+          ..jobs = [
+            scan('jb-10', {
+              'rootUnreachable': true,
+              'rootReason': 'empty',
+              'missingHeld': 9,
+              'runs': [run('Music', reason: 'empty', held: 9)],
+            }),
+            scan('jb-11', {
+              'missingHeld': 4,
+              'runs': [run('Music', held: 4)],
+            }),
+            scan('jb-12', {
+              'rootUnreachable': true,
+              'missingHeld': 11,
+              'runs': [
+                run('Music', held: 2),
+                run('Archive', reason: 'empty', held: 9),
+              ],
+            }),
+          ];
+    await _pump(tester, repo);
+
+    expect(
+      find.descendant(
+        of: _job('jb-10'),
+        matching: find.text('added 0, updated 0, errored 0, folder empty'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: _job('jb-11'),
+        matching: find.text(
+          'added 0, updated 0, errored 0, 4 kept though not found',
+        ),
+      ),
+      findsOneWidget,
+    );
+    final several = _job('jb-12');
+    expect(
+      find.descendant(
+        of: several,
+        matching: find.text(
+          'added 0, updated 0, errored 0, 2 kept though not found, '
+          'folder not reachable',
+        ),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: several,
+        matching: find.text('Archive: folder empty'),
+      ),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('a finished analysis counts the fingerprints that fell back', (
     tester,
   ) async {

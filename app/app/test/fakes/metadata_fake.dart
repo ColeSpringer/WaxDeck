@@ -76,6 +76,14 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
   /// on a fresh album.
   DetachResult? detachResult;
 
+  /// How many files a catalog-only [detachItem] reports still naming the
+  /// release; a detach with write-back pays them and reports none.
+  int? detachStripsOwed;
+
+  /// Whether a catalog-only [detachItem] that reports strips owed also says
+  /// the file cannot be written, as a read-only library or server does.
+  bool detachReadOnly = false;
+
   /// Where an `mbid` clear re-keys the entity, when a test is about
   /// the merge branch: the survivor's pid, reported the way the server
   /// reports it so a screen following the caller's pid can move.
@@ -877,6 +885,8 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
           itemPid: pid,
           oldAlbumPid: 'al-01JZX5N8QW3F4V9T2B7KDALBUM',
           newAlbumPid: 'al-01JZX5N8QW3F4V9T2B7KDLOOSE',
+          stripsOwed: writeBack ? null : detachStripsOwed,
+          readOnly: !writeBack && detachStripsOwed != null && detachReadOnly,
         );
   }
 

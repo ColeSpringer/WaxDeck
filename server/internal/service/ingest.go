@@ -20,6 +20,10 @@ type Ingest struct {
 	// planUnitHook stands in for the catalog's import planner in a test;
 	// nothing in the server sets it.
 	planUnitHook func(context.Context, []waxbin.AcquiredFile, model.Kind, waxbin.AcquiredMeta) (*waxbin.AcquiredUnitResult, error)
+	// acquiredFrontHook stands in for the catalog's read of the front
+	// staged files would give their unit, in a test. Nothing in the
+	// server sets it.
+	acquiredFrontHook func(context.Context, []waxbin.AcquiredFile, model.Kind, waxbin.AcquiredMeta) (*waxbin.AcquiredFront, error)
 	// discardReadHook runs between a discard's first read of its session
 	// and its guards, in a test; nothing in the server sets it.
 	discardReadHook func()

@@ -113,6 +113,33 @@ func TestAScanBodySaysWhatItCouldNotRead(t *testing.T) {
 	}
 }
 
+// A scan of a folder that stands empty says so and asks after its drive,
+// and a scan that kept files it did not find says how many: the first is
+// what an unmounted share looks like, the second a library culled by
+// hand. A run that held its files out of reach does not say it twice.
+func TestAScanNoticeSaysAnEmptyFolderAndTheHeldCount(t *testing.T) {
+	t.Parallel()
+	empty := Job{Kind: "scan", Scan: &ScanTallyDTO{RootUnreachable: true, MissingHeld: 4,
+		Runs: []ScanRunDTO{{Library: "Music", ScanTallyDTO: ScanTallyDTO{RootUnreachable: true, RootReason: "empty", MissingHeld: 4}}}}}
+	if got, want := jobBody(empty), "Scan: 0 added, 0 updated, 0 copies, 0 missing, 0 errored; the library folder is empty (is its drive mounted?)"; got != want {
+		t.Errorf("empty body = %q, want %q", got, want)
+	}
+	held := Job{Kind: "scan", Scan: &ScanTallyDTO{MissingHeld: 3,
+		Runs: []ScanRunDTO{{Library: "Music", ScanTallyDTO: ScanTallyDTO{MissingHeld: 3}}}}}
+	if got, want := jobBody(held), "Scan: 0 added, 0 updated, 0 copies, 0 missing, 0 errored, 3 kept though not found"; got != want {
+		t.Errorf("held body = %q, want %q", got, want)
+	}
+	several := Job{Kind: "scan", Scan: &ScanTallyDTO{RootUnreachable: true, MissingHeld: 7,
+		Runs: []ScanRunDTO{
+			{Library: "Music", ScanTallyDTO: ScanTallyDTO{MissingHeld: 3}},
+			{Library: "Archive", ScanTallyDTO: ScanTallyDTO{RootUnreachable: true, RootReason: "empty", MissingHeld: 4}},
+			{Library: "Books", ScanTallyDTO: ScanTallyDTO{RootUnreachable: true, RootReason: "gone"}},
+		}}}
+	if got, want := jobBody(several), "Scan: 0 added, 0 updated, 0 copies, 0 missing, 0 errored, 3 kept though not found; the folder of Books is not reachable and the folder of Archive is empty (is its drive mounted?)"; got != want {
+		t.Errorf("several-library body = %q, want %q", got, want)
+	}
+}
+
 // An analysis line says when fingerprints fell back to the pure-Go form,
 // which groups apart from fpcalc's.
 func TestAnAnalyzeNoticeCountsFallbacks(t *testing.T) {

@@ -86,11 +86,6 @@ const (
 	// smallArtMinSide is the minimum width and height source art must
 	// have to pass the small-art rule.
 	smallArtMinSide = 500
-
-	// releaseStatusBootleg is the second RELEASESTATUS value the
-	// unofficial exemption honors (pre-tagged content; the review flow
-	// itself only ever writes releaseStatusUnofficial).
-	releaseStatusBootleg = "bootleg"
 )
 
 // Health rule names, exactly as the API spec spells them.
@@ -501,19 +496,16 @@ func (l *Health) lyricsPresence(ctx context.Context) (map[model.PID]bool, error)
 }
 
 // unofficialItems collects the pids carrying the RELEASESTATUS
-// unofficial or bootleg custom tag, in one query per value rather than
-// one ItemTags read per item.
+// unofficial or bootleg custom tag, in any case, in one query rather
+// than one ItemTags read per item.
 func (l *Health) unofficialItems(ctx context.Context) (map[model.PID]bool, error) {
-	out := map[model.PID]bool{}
-	for _, v := range []string{releaseStatusUnofficial, releaseStatusBootleg} {
-		items, err := l.lib.Query(ctx, query.New(query.EntityItems).
-			Where("tag."+releaseStatusKey, query.OpIs, v).Build(), "")
-		if err != nil {
-			return nil, classify(err)
-		}
-		for _, it := range items {
-			out[it.PID] = true
-		}
+	items, err := l.lib.Query(ctx, query.New(query.EntityItems).WhereNode(unofficialRule()).Build(), "")
+	if err != nil {
+		return nil, classify(err)
+	}
+	out := make(map[model.PID]bool, len(items))
+	for _, it := range items {
+		out[it.PID] = true
 	}
 	return out, nil
 }

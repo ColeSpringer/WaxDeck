@@ -187,12 +187,20 @@ type DetachOutcomeDTO struct {
 	OldAlbumPID        string
 	NewAlbumPID        string
 	NewReleaseGroupPID string
-	Failures           []WriteBackFailureDTO
+	// StripsOwed counts the member files still owing the strip of a
+	// release id once the call is done.
+	StripsOwed int
+	// ReadOnly is set beside StripsOwed when the track's library or the
+	// server is read-only, so the owed strip cannot be written from here.
+	ReadOnly bool
+	Failures []WriteBackFailureDTO
 }
 
 // DetachItem pulls one track off an mbid-pinned album chain and onto
 // the heuristic one its own tags imply. Every refusal is upstream's -
-// a non-track, a track on no album, a chain with no MusicBrainz id, an
+// a non-track, a track on no album, a chain with no MusicBrainz id, a
+// track its own tags and folder keep on an album that holds its id in
+// its column alone or lead back to one through a merge's fold, an
 // album's last member - and each arrives as a sentence worth passing
 // through, so nothing is re-checked here. With write-back, a track whose
 // file still names an id the catalog gave up only has it stripped, and
@@ -217,11 +225,24 @@ func (l *Editor) DetachItem(ctx context.Context, uc *UserCtx, apiPID string, wri
 	if rep == nil {
 		return DetachOutcomeDTO{}, &Error{Kind: KindInternal, Msg: "the detach committed without reporting what it did"}
 	}
-	return DetachOutcomeDTO{
+	dto := DetachOutcomeDTO{
 		ItemPID:            apiPID,
 		OldAlbumPID:        entityAPIPID(PrefixAlbum, rep.OldAlbumPID),
 		NewAlbumPID:        entityAPIPID(PrefixAlbum, rep.NewAlbumPID),
 		NewReleaseGroupPID: entityAPIPID(PrefixReleaseGroup, rep.NewReleaseGroupPID),
+		StripsOwed:         rep.StripsOwed,
 		Failures:           out.Failures,
-	}, nil
+	}
+	if dto.StripsOwed > 0 && !writeBack {
+		dto.ReadOnly = KindOf(l.Settings.checkPathWritable(ctx, string(it.Path))) == KindReadOnly
+	}
+	// Files left owing a strip are listed by the write rule, which reads
+	// the health index only a sweep writes. A detach written to the files
+	// asks too: it pays the strips an earlier one left.
+	if dto.StripsOwed > 0 || writeBack {
+		if err := l.Health.requestHealthSweep(ctx, "detach"); err != nil {
+			l.log.Warn("editor: asking for a sweep after a detach", "item", apiPID, "err", err)
+		}
+	}
+	return dto, nil
 }

@@ -146,6 +146,25 @@ mixin FakeAdmin on FakeRepositoryState implements AdminApi {
     );
   }
 
+  /// The library pids [reconcileLibrary] was asked to reconcile.
+  final List<String> reconcileLibraryCalls = [];
+
+  /// Thrown by [reconcileLibrary] instead of starting the scan.
+  WaxDeckApiException? reconcileLibraryError;
+
+  @override
+  Future<Job> reconcileLibrary(String libraryPid) async {
+    reconcileLibraryCalls.add(libraryPid);
+    final error = reconcileLibraryError;
+    if (error != null) throw error;
+    return Job(
+      pid: 'jb-reconcile-${reconcileLibraryCalls.length}',
+      kind: 'scan',
+      state: 'running',
+      target: JobTarget(type: 'library', pid: libraryPid),
+    );
+  }
+
   /// Scans this fake has been asked to start.
   int rescans = 0;
 

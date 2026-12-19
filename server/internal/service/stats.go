@@ -625,25 +625,32 @@ var topFallbackArt = map[string]model.ArtEntity{
 
 // drawUnpicturedEntities gives a returned entity entry with no picture of
 // its own the picture of its most-listened member the caller can open,
-// or keeps the entity's URL when it can open none. One read per returned
-// entry, so at most the list's limit; a read that fails keeps the
-// entity's own URL.
+// or keeps the entity's URL when it can open none. One read answers every
+// returned entry, and a read that fails keeps the entities' own URLs.
 func (l *Reads) drawUnpicturedEntities(ctx context.Context, ent model.ArtEntity, groups []*topGroup, opens map[model.PID]bool) {
+	var drawn []*topGroup
+	var arts []string
+	var refs []model.EntityRef
 	for _, g := range groups {
 		if g.entity == "" || g.entry.PID == "" {
 			continue
 		}
-		art := g.openArt(opens)
-		if art == "" {
-			continue
+		if art := g.openArt(opens); art != "" {
+			drawn, arts = append(drawn, g), append(arts, art)
+			refs = append(refs, model.EntityRef{Type: ent, PID: g.entity})
 		}
-		_, err := l.lib.ArtProvenance(ctx, model.EntityRef{Type: ent, PID: g.entity}, model.ArtRoleFront)
-		switch {
-		case err == nil:
-		case KindOf(err) == KindNotFound:
-			g.entry.ArtPID = art
-		default:
-			l.log.Debug("reading an entity's picture for listening stats", "entity", g.entity, "err", err)
+	}
+	if len(refs) == 0 {
+		return
+	}
+	fronts, err := l.lib.ArtFronts(ctx, refs)
+	if err != nil {
+		l.log.Debug("reading the entities' pictures for listening stats", "err", err)
+		return
+	}
+	for i, g := range drawn {
+		if _, ok := fronts[refs[i]]; !ok {
+			g.entry.ArtPID = arts[i]
 		}
 	}
 }

@@ -966,3 +966,312 @@ func TestAFillThatLosesItsRecordLetsItsPictureGo(t *testing.T) {
 		t.Error("the picture outlived the lost record")
 	}
 }
+
+// One page lists each entry with its own first item's cover: an album's
+// entry its cover, an untagged rip's none though the catalog answers for
+// it with its artist's photo, and neither takes the other's.
+func TestAQueuePageAnswersEachEntrysOwnCover(t *testing.T) {
+	t.Parallel()
+	f := newDiscoveryFixture(t)
+	f.sweepToQuiet(t)
+	paths, err := fixtures.Generate(f.libDir,
+		discoveryTrack("cov", "Covered Song", "Covered Album", 1, 1200),
+		discoveryTrack("rip", "Bare Rip", "Old Rip", 1, 1300),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pictured(t, paths[0], 70)
+	if _, err := f.svc.lib.Scan(f.ctx, waxbin.ScanRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	apiCovered, _ := fixtureTrackPID(t, f.ctx, f.svc, f.uc, "Covered Song")
+	apiRip, ripPID := fixtureTrackPID(t, f.ctx, f.svc, f.uc, "Bare Rip")
+	rip, err := f.svc.lib.Get(f.ctx, ripPID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Editor.SetEntityArtwork(f.ctx, f.uc, "artist", apiPID(PrefixArtist, rip.ArtistPID), "front", coverPNG(t, 40), false); err != nil {
+		t.Fatal(err)
+	}
+	coverHash, level := catalogArt(t, f.ctx, f.svc, apiCovered)
+	if level != model.ArtTrack && level != model.ArtAlbum {
+		t.Fatalf("the covered song answers at %s, want its own or its album's", level)
+	}
+	if _, level := catalogArt(t, f.ctx, f.svc, apiRip); level != model.ArtArtist {
+		t.Fatalf("the rip answers at %s, want its artist's photo", level)
+	}
+	f.sweepToQuiet(t)
+	entries := f.pendingEntries(t)
+	if len(entries) != 2 {
+		t.Fatalf("%d entries, want the album's and the rip's", len(entries))
+	}
+	for _, e := range entries {
+		pid, hash := listedArt(t, f.ctx, f.svc, f.uc, e.ID)
+		switch e.Title {
+		case "Covered Album":
+			if pid != apiCovered || hash != coverHash {
+				t.Errorf("the album lists art %q %q, want %q %q", pid, hash, apiCovered, coverHash)
+			}
+		case "Old Rip":
+			if pid != "" || hash != "" {
+				t.Errorf("the rip lists art %q %q, want none", pid, hash)
+			}
+		default:
+			t.Fatalf("an entry for %q", e.Title)
+		}
+	}
+}
+
+// A download's entry hands the catalog its files as the decision does:
+// each picture standing in for a cover, each file with the address it
+// came from.
+func TestADownloadsEntryPassesItsPicturesAsStandIns(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	audio := map[string][]byte{}
+	for i, id := range []string{"one", "two"} {
+		path := bookMP3(t, dir, id, id, time.Duration(2+i)*time.Second, 64000,
+			map[string]string{"ALBUM": "Stand-in Album", "ALBUMARTIST": "Ann Author", "TRACKNUMBER": []string{"1", "2"}[i]})
+		pictured(t, path, uint8(50+i))
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		audio[id] = data
+	}
+	src := &stagingSource{audio: audio, list: []string{"one", "two"}}
+	ctx, svc, uc := acquireFixture(t, src)
+	var mu sync.Mutex
+	var opened, decided []waxbin.AcquiredFile
+	svc.Ingest.acquiredFrontHook = func(ctx context.Context, files []waxbin.AcquiredFile, kind model.Kind, meta waxbin.AcquiredMeta) (*waxbin.AcquiredFront, error) {
+		mu.Lock()
+		opened = append(opened, files...)
+		mu.Unlock()
+		return svc.lib.AcquiredUnitFront(ctx, files, kind, meta)
+	}
+	svc.Ingest.planUnitHook = func(ctx context.Context, files []waxbin.AcquiredFile, kind model.Kind, meta waxbin.AcquiredMeta) (*waxbin.AcquiredUnitResult, error) {
+		mu.Lock()
+		decided = append(decided, files...)
+		mu.Unlock()
+		return svc.lib.ImportAcquiredUnit(ctx, files, kind, meta)
+	}
+	if _, err := svc.Ingest.StartAcquisition(ctx, uc, "https://tube.example/playlist?list=PLstand", false, "music", "", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	drainOnce(t, ctx, svc)
+	entries, err := svc.db.ListReviewEntries(ctx, "", "", 0, "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].TrackCount != 2 {
+		t.Fatalf("entries = %+v, want the album's one", entries)
+	}
+	id := entries[0].ID
+	_, p := decidedEntry(t, ctx, svc, id)
+	mu.Lock()
+	got := append([]waxbin.AcquiredFile(nil), opened...)
+	mu.Unlock()
+	if len(got) != len(p.Tracks) {
+		t.Fatalf("the opening handed over %d files, want the entry's %d", len(got), len(p.Tracks))
+	}
+	for i, f := range got {
+		doc := p.Tracks[i]
+		if f.Path != doc.Path || !f.PlaceholderCover || f.SourceURL == "" || f.SourceURL != doc.SourceURL {
+			t.Errorf("file %d = %+v, want %s standing in, from %q", i, f, doc.Path, doc.SourceURL)
+		}
+	}
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(decided) != len(got) {
+		t.Fatalf("the decision handed over %d files, the opening %d", len(decided), len(got))
+	}
+	for i := range decided {
+		if d, o := decided[i], got[i]; d.Path != o.Path || d.PlaceholderCover != o.PlaceholderCover || d.SourceURL != o.SourceURL {
+			t.Errorf("file %d: the decision's %+v, the opening's %+v", i, d, o)
+		}
+	}
+}
+
+// joinedAlbum files a pictured track of "Unit Album" and answers the
+// album it opened, by its API pid, with its cover's version.
+func joinedAlbum(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx) (album, hash string) {
+	t.Helper()
+	path := unitTrack(t, t.TempDir(), "held", "Held Song", "1")
+	pictured(t, path, 250)
+	id := uploadPathAsking(t, ctx, svc, uc, path, false, "").ReviewEntryID
+	album = apiPID(PrefixAlbum, entryItem(t, ctx, svc, id).AlbumPID)
+	hash, level := catalogArt(t, ctx, svc, album)
+	if hash == "" || level != model.ArtAlbum {
+		t.Fatalf("the filed album answers %q at %s, want its own cover", hash, level)
+	}
+	return album, hash
+}
+
+// A bare track sent to join an album the library holds lists the album's
+// cover while it waits, and once filed its item's, which is the same.
+func TestABareUploadJoiningAnAlbumShowsTheAlbumsCover(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc := managedUploadFixture(t)
+	album, hash := joinedAlbum(t, ctx, svc, uc)
+	id := uploadPathAsking(t, ctx, svc, uc, unitTrack(t, t.TempDir(), "joins", "Joining Song", "2"), true, "").ReviewEntryID
+	if got := entryArtRef(t, ctx, svc, id); got != album {
+		t.Errorf("art_ref = %q, want the album %q", got, album)
+	}
+	if pid, got := listedArt(t, ctx, svc, uc, id); pid != album || got != hash {
+		t.Errorf("listed art = %q %q, want %q %q", pid, got, album, hash)
+	}
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false); err != nil {
+		t.Fatal(err)
+	}
+	it := entryItem(t, ctx, svc, id)
+	if apiPID(PrefixAlbum, it.AlbumPID) != album {
+		t.Fatalf("the track landed on %s, want %s", it.AlbumPID, album)
+	}
+	want := apiPID(PrefixTrack, it.PID)
+	if pid, got := listedArt(t, ctx, svc, uc, id); pid != want || got != hash {
+		t.Errorf("listed art after filing = %q %q, want %q %q", pid, got, want, hash)
+	}
+}
+
+// An uploader whose grants leave out the library the upload lands in is
+// not shown the cover of the album it joins there. An administrator is.
+func TestAJoinedAlbumsCoverIsShownOnlyToWhoCanOpenIt(t *testing.T) {
+	t.Parallel()
+	ctx, svc, admin := managedUploadFixture(t, Root{Name: "other", Path: t.TempDir()})
+	album, hash := joinedAlbum(t, ctx, svc, admin)
+	uploader := grantedUploader(t, ctx, svc, "joiner", "other")
+	id := uploadPathAsking(t, ctx, svc, uploader, unitTrack(t, t.TempDir(), "joins", "Joining Song", "2"), true, "").ReviewEntryID
+	if got := entryArtRef(t, ctx, svc, id); got != album {
+		t.Fatalf("art_ref = %q, want the album %q", got, album)
+	}
+	if pid, got := listedArt(t, ctx, svc, uploader, id); pid != "" || got != "" {
+		t.Errorf("the uploader lists art %q %q, want none", pid, got)
+	}
+	if pid, got := listedArt(t, ctx, svc, admin, id); pid != album || got != hash {
+		t.Errorf("the administrator lists art %q %q, want %q %q", pid, got, album, hash)
+	}
+}
+
+// A bare further part of a book the library holds lists the book's cover
+// while it waits, to an administrator, and to its uploader only when the
+// uploader can reach the book.
+func TestABarePartJoiningABookShowsItsCoverOnlyToWhoCanOpenIt(t *testing.T) {
+	t.Parallel()
+	ctx, svc, admin := managedUploadFixture(t, Root{Name: "other", Path: t.TempDir()})
+	first := tomePart(t, t.TempDir(), "tome-1", "Part One", "1", 2*time.Second)
+	pictured(t, first, 254)
+	held := pendingUnitOf(t, ctx, svc, admin, "audiobook", first)
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, admin, held, "as-is", "", "", false); err != nil {
+		t.Fatal(err)
+	}
+	book := apiPID(PrefixBook, landedBook(t, ctx, svc, held).PID)
+	hash, _ := catalogArt(t, ctx, svc, book)
+	if hash == "" {
+		t.Fatal("the filed book shows no cover")
+	}
+	for _, c := range []struct {
+		name         string
+		uploader     *UserCtx
+		uploaderSees bool
+	}{
+		{"administrator", admin, true},
+		{"ungranted", grantedUploader(t, ctx, svc, "parts", "other"), false},
+	} {
+		id := pendingUnitOf(t, ctx, svc, c.uploader, "audiobook",
+			tomePart(t, t.TempDir(), "tome-2-"+c.name, "Part Two", "2", 8*time.Second))
+		if got := entryArtRef(t, ctx, svc, id); got != book {
+			t.Fatalf("%s: art_ref = %q, want the book %q", c.name, got, book)
+		}
+		pid, got := listedArt(t, ctx, svc, c.uploader, id)
+		if c.uploaderSees && (pid != book || got != hash) {
+			t.Errorf("%s: the uploader lists art %q %q, want %q %q", c.name, pid, got, book, hash)
+		}
+		if !c.uploaderSees && (pid != "" || got != "") {
+			t.Errorf("%s: the uploader lists art %q %q, want none", c.name, pid, got)
+		}
+		if pid, got := listedArt(t, ctx, svc, admin, id); pid != book || got != hash {
+			t.Errorf("%s: the administrator lists art %q %q, want %q %q", c.name, pid, got, book, hash)
+		}
+	}
+}
+
+// A bare further part of a book the library holds keeps the book's cover
+// once filed: it joined the book, which is what it showed while waiting.
+func TestAFiledPartKeepsTheBooksCover(t *testing.T) {
+	t.Parallel()
+	ctx, svc, admin := managedUploadFixture(t)
+	first := tomePart(t, t.TempDir(), "tome-1", "Part One", "1", 2*time.Second)
+	pictured(t, first, 254)
+	held := pendingUnitOf(t, ctx, svc, admin, "audiobook", first)
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, admin, held, "as-is", "", "", false); err != nil {
+		t.Fatal(err)
+	}
+	book := apiPID(PrefixBook, landedBook(t, ctx, svc, held).PID)
+	hash, _ := catalogArt(t, ctx, svc, book)
+	if hash == "" {
+		t.Fatal("the filed book shows no cover")
+	}
+	id := pendingUnitOf(t, ctx, svc, admin, "audiobook",
+		tomePart(t, t.TempDir(), "tome-2", "Part Two", "2", 8*time.Second))
+	if pid, got := listedArt(t, ctx, svc, admin, id); pid != book || got != hash {
+		t.Fatalf("waiting, the part lists art %q %q, want the book's %q %q", pid, got, book, hash)
+	}
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, admin, id, "as-is", "", "", false); err != nil {
+		t.Fatal(err)
+	}
+	if got := entryArtRef(t, ctx, svc, id); got != book {
+		t.Errorf("art_ref after filing = %q, want the book %q", got, book)
+	}
+	if pid, got := listedArt(t, ctx, svc, admin, id); pid != book || got != hash {
+		t.Errorf("filed, the part lists art %q %q, want the book's %q %q", pid, got, book, hash)
+	}
+}
+
+// An uploader whose grants leave out the library the upload lands in is
+// not handed its art once filed either: the entry's track is in that
+// library. An administrator is.
+func TestAFiledEntrysCoverIsShownOnlyToWhoCanOpenIt(t *testing.T) {
+	t.Parallel()
+	ctx, svc, admin := managedUploadFixture(t, Root{Name: "other", Path: t.TempDir()})
+	_, hash := joinedAlbum(t, ctx, svc, admin)
+	uploader := grantedUploader(t, ctx, svc, "joiner", "other")
+	id := uploadPathAsking(t, ctx, svc, uploader, unitTrack(t, t.TempDir(), "joins", "Joining Song", "2"), true, "").ReviewEntryID
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, admin, id, "as-is", "", "", false); err != nil {
+		t.Fatal(err)
+	}
+	track := apiPID(PrefixTrack, entryItem(t, ctx, svc, id).PID)
+	if got := entryArtRef(t, ctx, svc, id); got != track {
+		t.Fatalf("art_ref = %q, want the track %q", got, track)
+	}
+	if pid, got := listedArt(t, ctx, svc, uploader, id); pid != "" || got != "" {
+		t.Errorf("the uploader lists art %q %q, want none", pid, got)
+	}
+	if pid, got := listedArt(t, ctx, svc, admin, id); pid != track || got != hash {
+		t.Errorf("the administrator lists art %q %q, want %q %q", pid, got, track, hash)
+	}
+}
+
+// An uploader granted the managed library sees, on one page, a waiting
+// entry's joined album cover and a filed entry's track cover.
+func TestAGrantedUploaderSeesAWaitingAndAFiledEntrysArt(t *testing.T) {
+	t.Parallel()
+	ctx, svc, admin := managedUploadFixture(t, Root{Name: "other", Path: t.TempDir()})
+	album, hash := joinedAlbum(t, ctx, svc, admin)
+	uploader := grantedUploader(t, ctx, svc, "reacher", "lib")
+	filed := uploadPathAsking(t, ctx, svc, uploader, unitTrack(t, t.TempDir(), "joins", "Joining Song", "2"), true, "").ReviewEntryID
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, admin, filed, "as-is", "", "", false); err != nil {
+		t.Fatal(err)
+	}
+	waiting := uploadPathAsking(t, ctx, svc, uploader, unitTrack(t, t.TempDir(), "waits", "Waiting Song", "3"), true, "").ReviewEntryID
+	track := apiPID(PrefixTrack, entryItem(t, ctx, svc, filed).PID)
+	if pid, got := listedArt(t, ctx, svc, uploader, filed); pid != track || got != hash {
+		t.Errorf("filed: the uploader lists %q %q, want %q %q", pid, got, track, hash)
+	}
+	if pid, got := listedArt(t, ctx, svc, uploader, waiting); pid != album || got != hash {
+		t.Errorf("waiting: the uploader lists %q %q, want %q %q", pid, got, album, hash)
+	}
+}

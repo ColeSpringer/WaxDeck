@@ -1015,6 +1015,50 @@ paths:
         "503":
           $ref: "#/components/responses/CatalogMaintenance"
 
+  /libraries/{pid}/reconcile:
+    parameters:
+      - $ref: "#/components/parameters/Pid"
+    post:
+      operationId: reconcileLibrary
+      summary: Mark a library's gone files missing
+      description: >
+        Starts an asynchronous scan of the one library that marks missing
+        every cataloged file it does not find there, past the guard a
+        plain scan keeps (`missingHeld`, `unreachableReason` `empty`): for
+        files deleted on purpose. A folder that is not there or does not
+        answer marks nothing. Items keep their ids, and one whose file a
+        later scan finds again is back. The scan runs to its end, the
+        asker hears when it does, and the ask is audited as
+        `library.reconcile`. Scans serialize with other catalog jobs:
+        asking while another runs returns the conflict error.
+        Administrators only.
+      tags: [admin]
+      responses:
+        "202":
+          description: The scan started.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
+        "400":
+          description: >
+            The podcast library, which holds podcasts (code
+            `invalid-request`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/CatalogMaintenance"
+
   /libraries/{pid}/read-only:
     parameters:
       - $ref: "#/components/parameters/Pid"
@@ -5962,7 +6006,7 @@ paths:
         Edits an entity's own fields, normalizing `barcode` and `country`.
         Clearing an `mbid` re-keys the entity, which may merge it into a twin
         (`mergedInto`) or move albums out of a release group (`movedAlbums`).
-        `stripsOwed` counts member files that may still name a cleared id.
+        `stripsOwed` counts member files that still name a cleared id.
       tags: [metadata]
       requestBody:
         required: true
@@ -6113,19 +6157,28 @@ paths:
         Refused with `invalid-request` for an item that is not a track,
         one on no album, and an album's last member - that last one has
         nothing to detach onto, so clear the album's `mbid` instead. A
-        track whose chain carries no MusicBrainz id is refused too,
-        unless `writeBack` is set and its file still names an id the
-        catalog gave up, by a detach or an `mbid` clear whose strip never
-        reached the file. Such a call only strips, so an album's last
-        member is not refused: nothing in the catalog moves, the file
-        loses those ids, `oldAlbumPid` is absent and `newAlbumPid` names
-        the album the track sits on.
+        track whose own tags and folder key an album that holds its id in
+        its column alone, as a match or a hand leaves it, is refused
+        too, and so is one a merge's fold leads back to its album: a
+        detach would leave either where it is. A track whose chain
+        carries no MusicBrainz id is refused as well. Each of those is
+        answered instead when `writeBack` is set and the file still
+        names an id the catalog gave up, by a detach or an `mbid` clear
+        whose strip never reached the file. Such a call only strips, so
+        an album's last member is not refused: nothing in the catalog
+        moves, the file loses those ids, `oldAlbumPid` is absent and
+        `newAlbumPid` names the album the track sits on.
 
 
-        `writeBack` also strips `MUSICBRAINZ_ALBUMID` and
-        `MUSICBRAINZ_RELEASEGROUPID` from the track's file, which is
-        what stops the next scan adopting it back; a file that cannot be
-        written is reported in `failures` while the detach stands.
+        `writeBack` strips `MUSICBRAINZ_ALBUMID` from the track's file,
+        and `MUSICBRAINZ_RELEASEGROUPID` too when the track left the
+        release group, each only from a file that names an id of what the
+        track left. That is what stops the next scan adopting it back. A
+        file that cannot be written is reported in `failures` while the
+        detach stands. Without it the file keeps the ids and
+        `stripsOwed` counts it. A detach that leaves strips owed queues a
+        health sweep, which lists their items under the `write-unsynced`
+        rule.
       tags: [metadata]
       requestBody:
         required: false
@@ -11235,9 +11288,13 @@ paths:
         rendition the server stored when the entry opened, or for an
         upload batch's entry just after: answering opens no staged
         file, so a page of the queue costs one stored picture per row.
-        The entry's `artUrl` names this endpoint while its files are
-        staged. An entry whose files are in the library names the cover
-        its first file's item shows (`getItemArt`) instead.
+        The entry's `artUrl` names this endpoint while its staged files
+        carry a picture. An entry whose staged files carry none but
+        land on an album or book the library holds that the caller can
+        open names that one's cover (`getItemArt`), and one whose files
+        are in the library the cover its first file's item shows (or
+        the book its parts joined) to a caller who can open it,
+        instead.
         Readable by whoever may read the entry, as `getReviewEntry` is:
         administrators, and the caller whose upload, acquisition or
         rematch produced it.
@@ -15232,6 +15289,28 @@ components:
             volume that is not mounted leaves its folder. Nothing under it
             was marked missing: its items stay listed and play once it is
             back. Absent means false.
+        unreachableReason:
+          type: string
+          enum: [gone, no-answer, unreadable, empty]
+          description: >
+            Why the folder is out of reach: `gone` (not there, as a drive
+            unplugged with its mount point), `no-answer` (did not answer
+            in time, as a network share whose server is down), `unreadable`
+            (not a folder, or one the server may not read) or `empty`
+            (nothing in it where the catalog knows files, which
+            `reconcileLibrary` marks missing when the library was emptied
+            on purpose). Present only
+            with `unreachable`, and absent when the look that found it out
+            of reach did not say why.
+        missingHeld:
+          type: integer
+          minimum: 1
+          description: >
+            Files the library's last whole scan did not find and kept
+            listed, having read fewer than half of the files the catalog
+            knows there or found the folder empty, since a volume that is
+            not mounted looks so. `reconcileLibrary` marks them missing.
+            Absent when none.
         writable:
           type: boolean
           description: >
@@ -15422,11 +15501,17 @@ components:
             folder it met and did not follow, whose files it does not
             catalog. `rootUnreachable` says a library's folder could
             not be reached, so nothing under it was marked missing, and
-            `subPathGone` that the folder asked for was not there. For
+            `subPathGone` that the folder asked for was not there.
+            `missingHeld` counts the cataloged files it did not find and
+            kept listed (fewer than half of the known files read, or the
+            folder empty), which `reconcileLibrary` marks missing.
+            `rootReason` says why a library's folder could
+            not be reached (`gone`, `no-answer`, `unreadable` or `empty`),
+            on a scan of one library and on each of its runs. For
             administrators, `runs` lists each library's own counts in the
             same words, with its `libraryPid` and `library` name, and
-            `rootsUnreachable` names the libraries whose folder could not be
-            reached. An
+            `rootsUnreachable` names the libraries whose folder could not
+            be reached. An
             `analyze` pass reports `analyzed`, `loudnessMeasured`,
             `measureFailed`, `skipped` and `errored`, with
             `fingerprintFallbacks` (files fpcalc could not read,
@@ -17799,8 +17884,11 @@ components:
       type: object
       description: >-
         How much of the catalog has enriched. `lyrics` counts the music tracks
-        holding lyrics, whatever supplied them, over every music track.
-      required: [artists, releaseGroups, books, lyrics, lyricsAsked]
+        holding lyrics, whatever supplied them, over every music track not
+        marked unofficial. No pass visits an item marked unofficial or
+        bootleg, so the totals leave out those items and the artists and books
+        only they hold.
+      required: [artists, releaseGroups, books, lyrics, lyricsAsked, lyricsExcluded]
       properties:
         artists:
           $ref: "#/components/schemas/CoverageCount"
@@ -17815,6 +17903,11 @@ components:
           description: >
             Music tracks without lyrics whose lookup answered that there are
             none, instrumentals included.
+        lyricsExcluded:
+          type: integer
+          description: >
+            Music tracks marked unofficial, which `lyrics` and `lyricsAsked`
+            leave out.
 
     CoverageCount:
       type: object
@@ -20819,9 +20912,9 @@ components:
             For an album's or a release group's `mbid` clear: how many
             member files the clear left owing the strip of an id the
             catalog gave up, this clear's or an earlier one's, once the
-            call is done. The clear owes it on each member file it
-            reaches, whatever the file's tags name, so these are files
-            that may still name the id. Absent when none. The same clear
+            call is done. These are the files that still name the id,
+            those whose tags gave it and those a write put it on, so a
+            clear of an id no file names owes none. Absent when none. The same clear
             made again with `writeBack`, and `force` while the field is
             locked, settles the files still under the entity and writes
             to those that still name the id. A file in a read-only
@@ -21353,8 +21446,8 @@ components:
           type: boolean
           default: false
           description: >
-            Also strip the two MusicBrainz release tags from the
-            track's file.
+            Also strip the MusicBrainz release tags the track's file
+            names of what it left.
 
     DetachResult:
       type: object
@@ -21382,6 +21475,21 @@ components:
         newReleaseGroupPid:
           type: string
           description: The release group above that album, when there is one.
+        stripsOwed:
+          type: integer
+          minimum: 1
+          description: >
+            How many of the track's files still name a release id the
+            detach left, once the call is done: the strip is owed on the
+            files that name one. Absent when none. The same call made
+            again with `writeBack` strips them, unless `readOnly` is set.
+        readOnly:
+          type: boolean
+          description: >
+            Present, and true, only beside `stripsOwed`, when the track's
+            library or the whole server is read-only. Its file cannot be
+            written from here (a call with `writeBack` is refused), and
+            the `write-unsynced` health rule lists it until it can be.
         failures:
           type: array
           default: []
@@ -26124,17 +26232,27 @@ components:
           description: >
             Origin-relative URL of the unit's picture, carrying its
             version in `v`. While the files wait in staging it is the
-            picture they carry, as `getReviewEntryArt` serves it. Once
-            they are in the library it is the cover the item of its
-            first file shows, for one file or several, as `getItemArt`
-            serves it: the file's own, else its album's or its release
-            group's. Absent while staged files carry no picture, and for
-            an upload batch's entries until the server has read their
-            files' pictures, which a `review` marker announces. Absent
-            once they are in the library when every file landed on an
-            item the library already held, and when that item shows none
-            of those covers (an artist's photo or a genre's picture is
-            not the unit's).
+            front their album or book would take from the pictures they
+            carry (the first cover in the order the library files them,
+            a picture standing in for a cover only when none carries a
+            real one), served by `getReviewEntryArt`. When they carry
+            none and land on an album or book the library holds that the
+            caller can open, it is that album's or book's cover, as
+            `getItemArt` serves it. Once they are in the library it is
+            the cover the item of its first file shows, for one file or
+            several, as `getItemArt` serves it: the file's own, else its
+            album's or its release group's. Parts that made no item of
+            their own and joined a book the library held give that
+            book's cover. Absent while staged files carry no picture and
+            land on nothing the caller can open, and for an upload
+            batch's entries until the server has read their files'
+            pictures, which a `review` marker announces. Absent once
+            they are in the library when every file landed on an item
+            the library already held, unless they are parts that joined
+            a book, and when the caller cannot open the item or book it
+            would name. Absent too when the album, book or item shows
+            none of those covers (an artist's photo or a genre's picture
+            is not the unit's).
           example: /api/v1/review/queue/rv-01JZX5N8QW3F4V9T2B7KD3M9R6/art?v=9f2c4e1ab07d
 
     CandidateSummary:

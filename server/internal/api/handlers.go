@@ -1554,14 +1554,19 @@ func nonNilMap(m map[string]string) map[string]string {
 // scanTallyJSON is a scan's counts in the spec's words, a whole scan's
 // or one library's run.
 func scanTallyJSON(r service.ScanTallyDTO) map[string]any {
-	return map[string]any{
+	out := map[string]any{
 		"filesSeen": r.FilesSeen, "audioFiles": r.AudioFiles, "created": r.Created,
 		"updated": r.Updated, "sidecarsUpdated": r.SidecarsUpdated, "copies": r.Copies,
 		"unchanged": r.Unchanged, "errored": r.Errored, "relinked": r.Relinked,
 		"reread": r.Reread, "missing": r.Missing, "promoted": r.Promoted, "dropped": r.Dropped,
 		"skipped": r.Skipped, "walkErrors": r.WalkErrors, "links": r.Links,
 		"rootUnreachable": r.RootUnreachable, "subPathGone": r.SubPathGone,
+		"missingHeld": r.MissingHeld,
 	}
+	if r.RootReason != "" {
+		out["rootReason"] = r.RootReason
+	}
+	return out
 }
 
 // --- small helpers ----------------------------------------------------------------

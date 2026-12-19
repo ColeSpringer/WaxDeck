@@ -209,10 +209,11 @@ func (l *Ingest) ListReviewQueue(ctx context.Context, uc *UserCtx, status, curso
 	if err != nil {
 		return nil, "", &Error{Kind: KindInternal, Err: err}
 	}
+	art := l.entriesArt(ctx, uc, rows)
 	out := make([]ReviewEntryDTO, 0, len(rows))
 	for _, r := range rows {
 		dto := reviewDTO(r)
-		dto.ArtPID, dto.ArtHash = l.entryArt(ctx, &r)
+		dto.ArtPID, dto.ArtHash = art[r.ID].ref, art[r.ID].hash
 		dto.DuplicateCount = dups[r.ID]
 		dto.Revertible = mayUndo(uc, &r, func() bool { return l.stagedFilesGone(uploads[r.ID]) })
 		out = append(out, dto)
@@ -345,7 +346,7 @@ func (l *Ingest) GetReviewEntry(ctx context.Context, uc *UserCtx, id string) (Re
 		tr.Fingerprint = ""
 	}
 	detail.Revertible = mayUndo(uc, &e, func() bool { return l.stagedFilesGone(uploads) })
-	detail.ArtPID, detail.ArtHash = l.entryArt(ctx, &e)
+	detail.ArtPID, detail.ArtHash = l.entryArt(ctx, uc, e)
 	return detail, nil
 }
 
@@ -391,7 +392,7 @@ func (l *Ingest) stagedFilesGone(uploads []wdb.Upload) bool {
 // entryDTO is e as uc reads it, revertible and art filled.
 func (l *Ingest) entryDTO(ctx context.Context, uc *UserCtx, e wdb.ReviewEntry) ReviewEntryDTO {
 	dto := reviewDTO(e)
-	dto.ArtPID, dto.ArtHash = l.entryArt(ctx, &e)
+	dto.ArtPID, dto.ArtHash = l.entryArt(ctx, uc, e)
 	dto.Revertible = mayUndo(uc, &e, func() bool {
 		rows, err := l.db.ListUploadsByReviewEntry(ctx, e.ID)
 		return err != nil || l.stagedFilesGone(rows)

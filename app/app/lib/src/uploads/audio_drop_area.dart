@@ -18,9 +18,9 @@ Future<FolderPick> normalizeDrop(
 
   Future<void> walk(DropItem item, String parentDir) async {
     if (item is DropItemDirectory) {
-      // A litter folder inside the drop is pruned with what is under it
-      // (the dropped folder itself is the user's choice).
-      if (parentDir.isNotEmpty && isLitterName(item.name)) return;
+      // A litter or system folder inside the drop is pruned with what is
+      // under it (the dropped folder itself is the user's choice).
+      if (parentDir.isNotEmpty && isPassedOverFolder(item.name)) return;
       if (item.children.isNotEmpty) {
         final dir = parentDir.isEmpty ? item.name : '$parentDir/${item.name}';
         for (final child in item.children) {

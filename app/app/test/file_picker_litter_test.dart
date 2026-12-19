@@ -37,12 +37,52 @@ void main() {
     }
   });
 
+  test('folders pass over system folders too, files only litter', () {
+    for (final name in [
+      '#recycle',
+      '@Recycle',
+      r'$RECYCLE.BIN',
+      '.Trashes',
+      '.Trash',
+      '.Trash-1000',
+      '.trash-0',
+      '#snapshot',
+      '@Recently-Snapshot',
+      '.zfs',
+      '.snapshot',
+      '.Snapshots',
+      '.stversions',
+      'Lost+Found',
+      'System Volume Information',
+      '.Spotlight-V100',
+      '@eaDir',
+      '._x',
+    ]) {
+      expect(isPassedOverFolder(name), isTrue, reason: name);
+    }
+    for (final name in [
+      'Trash',
+      '.Trash-',
+      '.Trash-10a',
+      'recycle',
+      '#recycle.mp3',
+      'CD1',
+    ]) {
+      expect(isPassedOverFolder(name), isFalse, reason: name);
+    }
+    expect(isLitterName('#recycle.mp3'), isFalse);
+    expect(isLitterName('#recycle'), isFalse);
+  });
+
   test('a path is under litter when any folder in it is', () {
-    expect(underLitterFolder(''), isFalse);
-    expect(underLitterFolder('CD1/Bonus'), isFalse);
-    expect(underLitterFolder('@eaDir'), isTrue);
-    expect(underLitterFolder('CD1/.AppleDouble/x'), isTrue);
-    expect(underLitterFolder('CD1/._hidden'), isTrue);
+    expect(underPassedOverFolder(''), isFalse);
+    expect(underPassedOverFolder('CD1/Bonus'), isFalse);
+    expect(underPassedOverFolder('@eaDir'), isTrue);
+    expect(underPassedOverFolder('CD1/.AppleDouble/x'), isTrue);
+    expect(underPassedOverFolder('CD1/._hidden'), isTrue);
+    expect(underPassedOverFolder(r'$RECYCLE.BIN/x'), isTrue);
+    expect(underPassedOverFolder('Music/.Trash-1000/Album'), isTrue);
+    expect(underPassedOverFolder('Trash/Album'), isFalse);
   });
 
   test('keep passes litter over without counting it', () {
@@ -51,6 +91,10 @@ void main() {
     expect(builder.keep('.DS_Store'), isFalse);
     expect(builder.keep('a.mp3', folders: '@eaDir'), isFalse);
     expect(builder.keep('a.mp3', folders: 'CD1'), isTrue);
+    expect(builder.keep('a.mp3', folders: '#recycle/CD1'), isFalse);
+    expect(builder.keep('a.mp3', folders: '@Recently-Snapshot'), isFalse);
+    expect(builder.keep('#recycle.mp3'), isTrue);
+    expect(builder.keep('a.mp3', folders: 'Trash'), isTrue);
     expect(builder.keep('cover.jpg'), isFalse);
     final pick = builder.build();
     expect(pick.skippedUnsupported, 1, reason: 'only the cover is a skip');

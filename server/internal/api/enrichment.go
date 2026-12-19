@@ -33,11 +33,12 @@ func enrichmentStatusJSON(st service.EnrichmentStatusDTO) EnrichmentStatus {
 		Phases:                phases,
 		Providers:             make([]EnrichmentProvider, 0, len(st.Providers)),
 		Coverage: EnrichmentCoverage{
-			Artists:       CoverageCount{Enriched: st.Coverage.Artists.Enriched, Total: st.Coverage.Artists.Total},
-			ReleaseGroups: CoverageCount{Enriched: st.Coverage.ReleaseGroups.Enriched, Total: st.Coverage.ReleaseGroups.Total},
-			Books:         CoverageCount{Enriched: st.Coverage.Books.Enriched, Total: st.Coverage.Books.Total},
-			Lyrics:        CoverageCount{Enriched: st.Coverage.Lyrics.Enriched, Total: st.Coverage.Lyrics.Total},
-			LyricsAsked:   st.Coverage.LyricsAsked,
+			Artists:        CoverageCount{Enriched: st.Coverage.Artists.Enriched, Total: st.Coverage.Artists.Total},
+			ReleaseGroups:  CoverageCount{Enriched: st.Coverage.ReleaseGroups.Enriched, Total: st.Coverage.ReleaseGroups.Total},
+			Books:          CoverageCount{Enriched: st.Coverage.Books.Enriched, Total: st.Coverage.Books.Total},
+			Lyrics:         CoverageCount{Enriched: st.Coverage.Lyrics.Enriched, Total: st.Coverage.Lyrics.Total},
+			LyricsAsked:    st.Coverage.LyricsAsked,
+			LyricsExcluded: st.Coverage.LyricsExcluded,
 		},
 	}
 	setOpt(&out.RunningJob, st.RunningJob)

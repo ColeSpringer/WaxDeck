@@ -155,11 +155,20 @@ class _Coverage extends StatelessWidget {
             tile(
               l10n.adminEnrichmentCoverageLyrics,
               coverage.lyrics,
-              caption: coverage.lyricsAsked > 0
-                  ? l10n.adminEnrichmentCoverageLyricsAsked(
-                      coverage.lyricsAsked,
-                    )
-                  : null,
+              caption: switch ((
+                coverage.lyricsAsked,
+                coverage.lyricsExcluded,
+              )) {
+                (0, 0) => null,
+                (final asked, 0) => l10n.adminEnrichmentCoverageLyricsAsked(
+                  asked,
+                ),
+                (0, final left) => l10n.adminEnrichmentCoverageLyricsExcluded(
+                  left,
+                ),
+                (final asked, final left) =>
+                  l10n.adminEnrichmentCoverageLyricsAskedExcluded(asked, left),
+              },
             ),
           ],
         ),

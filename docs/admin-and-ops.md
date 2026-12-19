@@ -775,6 +775,26 @@ every start registers it again. Take it out of the configuration and
 restart, then remove it; it keeps its name meanwhile. The podcast
 library follows the podcast download folder and is never removed.
 
+## Marking gone files missing
+
+A scan that finds a library's folder empty where the catalog knows
+files, or reads fewer than half of the files it knows there, marks
+nothing missing: an unmounted volume or a share answering in part looks
+the same, and the row says the folder is empty or how many files it kept
+listed. When those files were deleted on purpose, **Mark gone files
+missing** in the library's row menu (offered only then) asks for the
+library's name typed back and scans that one library, marking missing
+every file it does not find (`POST /api/v1/libraries/{pid}/reconcile`).
+A drive that is only unmounted wants mounting and a rescan instead.
+Under Docker, a volume the host mounted after the container started is
+seen once the container restarts, so restart it rather than marking
+anything missing. Marked items keep their ids, and one whose file a
+later scan finds again is back. The scan runs as a job you can follow
+in Tasks, is refused while another catalog job runs, and is recorded as
+`library.reconcile` in the audit log with the count and reason the row
+showed. The server's log line for an empty folder names this menu item,
+not the `waxbin` command line WaxBin's own line suggests.
+
 ## Manual files in the library folders
 
 Dropping files into a library root by hand - a copy over the network, an
@@ -836,8 +856,12 @@ Scans, imports and the live watcher pass over the litter operating
 systems and file servers leave in a folder: names starting `._` (macOS
 resource forks), `.DS_Store`, `Thumbs.db`, `desktop.ini`, `Icon` with a
 carriage return, `.AppleDouble`, and the `@eaDir`, `@__thumb` and
-`.@__thumb` folders of Synology and QNAP. They are never cataloged, and
-a write to one wakes no rescan.
+`.@__thumb` folders of Synology and QNAP. They also pass over the system
+folders a volume or share keeps: recycle bins (`#recycle`, `@recycle`,
+`$RECYCLE.BIN`, `.Trash`, `.Trash-<uid>`), snapshots (`#snapshot`,
+`@Recently-Snapshot`, `.snapshot`, `.zfs`), sync tools' replaced files
+and volume housekeeping. They are never cataloged, and a write to one
+wakes no rescan.
 
 Dropped files are cataloged as-is immediately; browsing and playback
 never wait on identification. What a file becomes follows its library's

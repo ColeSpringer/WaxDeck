@@ -897,6 +897,263 @@ void main() {
     expect(find.text('Configured on the server'), findsNothing);
   });
 
+  testWidgets('a row says why its folder is out of reach', (tester) async {
+    final repo = FakeRepository();
+    repo.libraries.addAll(const [
+      LibraryInfo(
+        pid: 'lb-1',
+        name: 'unplugged',
+        path: '/mnt/a',
+        unreachable: true,
+        unreachableReason: 'gone',
+      ),
+      LibraryInfo(
+        pid: 'lb-2',
+        name: 'share',
+        path: '/mnt/b',
+        unreachable: true,
+        unreachableReason: 'no-answer',
+      ),
+      LibraryInfo(
+        pid: 'lb-3',
+        name: 'locked',
+        path: '/mnt/c',
+        unreachable: true,
+        unreachableReason: 'unreadable',
+      ),
+      LibraryInfo(
+        pid: 'lb-4',
+        name: 'unmounted',
+        path: '/mnt/d',
+        unreachable: true,
+        unreachableReason: 'empty',
+        missingHeld: 12,
+      ),
+      LibraryInfo(
+        pid: 'lb-5',
+        name: 'unsaid',
+        path: '/mnt/e',
+        unreachable: true,
+      ),
+    ]);
+    final container = appContainer(repo: repo);
+    await _pump(tester, container);
+    for (final caption in const [
+      'Folder not there',
+      'Folder not answering',
+      'Folder cannot be read',
+      'Folder empty: is its drive mounted?',
+      'Folder not reachable',
+    ]) {
+      expect(find.text(caption), findsOneWidget, reason: caption);
+    }
+    expect(
+      find.textContaining('kept listed'),
+      findsNothing,
+      reason: 'a folder out of reach says its reason, not the held count',
+    );
+  });
+
+  testWidgets('a reachable row counts the files its scan kept listed', (
+    tester,
+  ) async {
+    final repo = FakeRepository();
+    repo.libraries.addAll(const [
+      LibraryInfo(pid: 'lb-1', name: 'culled', path: '/srv/a', missingHeld: 3),
+      LibraryInfo(pid: 'lb-2', name: 'one', path: '/srv/b', missingHeld: 1),
+      LibraryInfo(pid: 'lb-3', name: 'whole', path: '/srv/c'),
+    ]);
+    final container = appContainer(repo: repo);
+    await _pump(tester, container);
+    expect(find.text('3 files not found, kept listed'), findsOneWidget);
+    expect(find.text('1 file not found, kept listed'), findsOneWidget);
+    expect(find.textContaining('Folder not'), findsNothing);
+  });
+
+  testWidgets('the menu offers marking missing only where files are held', (
+    tester,
+  ) async {
+    final repo = FakeRepository();
+    repo.libraries.addAll(const [
+      LibraryInfo(
+        pid: 'lb-1',
+        name: 'emptied',
+        path: '/srv/a',
+        unreachable: true,
+        unreachableReason: 'empty',
+        missingHeld: 4,
+      ),
+      LibraryInfo(pid: 'lb-2', name: 'culled', path: '/srv/b', missingHeld: 3),
+      LibraryInfo(pid: 'lb-3', name: 'whole', path: '/srv/c'),
+      LibraryInfo(
+        pid: 'lb-4',
+        name: 'unplugged',
+        path: '/srv/d',
+        unreachable: true,
+        unreachableReason: 'gone',
+      ),
+      LibraryInfo(
+        pid: 'lb-5',
+        name: 'share',
+        path: '/srv/e',
+        unreachable: true,
+        unreachableReason: 'no-answer',
+        missingHeld: 5,
+      ),
+      LibraryInfo(
+        pid: 'lb-p',
+        name: 'podcasts',
+        media: 'podcast',
+        missingHeld: 2,
+      ),
+    ]);
+    final container = appContainer(repo: repo);
+    await _pump(tester, container);
+    for (final (pid, offered) in const [
+      ('lb-1', true),
+      ('lb-2', true),
+      ('lb-3', false),
+      ('lb-4', false),
+      ('lb-5', false),
+    ]) {
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.libraryMenu(pid)),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.bySemanticsIdentifier(SemanticsIds.libraryReconcile(pid)),
+        offered ? findsOneWidget : findsNothing,
+        reason: pid,
+      );
+      await tester.tapAt(Offset.zero);
+      await tester.pumpAndSettle();
+    }
+    expect(
+      find.bySemanticsIdentifier(SemanticsIds.libraryMenu('lb-p')),
+      findsNothing,
+      reason: 'the podcast library has no menu',
+    );
+    expect(
+      find.bySemanticsIdentifier(SemanticsIds.libraryReconcile('lb-p')),
+      findsNothing,
+    );
+  });
+
+  testWidgets('marking missing needs the typed name and follows the job', (
+    tester,
+  ) async {
+    final repo = FakeRepository();
+    repo.libraries.add(
+      const LibraryInfo(
+        pid: 'lb-2',
+        name: 'culled',
+        path: '/srv/b',
+        missingHeld: 3,
+      ),
+    );
+    final container = appContainer(repo: repo);
+    await _pump(tester, container);
+    final countsRead = repo.listLibrariesCalls.where((c) => c).length;
+    final jobsRead = repo.jobReads;
+
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.libraryMenu('lb-2')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.libraryReconcile('lb-2')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Mark missing in "culled"?'), findsOneWidget);
+    expect(
+      find.textContaining('3 files its last scan did not find'),
+      findsOneWidget,
+    );
+
+    final confirm = find.bySemanticsIdentifier(
+      SemanticsIds.libraryReconcileConfirm,
+    );
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    expect(repo.reconcileLibraryCalls, isEmpty, reason: 'nothing before it');
+    await tester.enterText(
+      find.bySemanticsIdentifier(SemanticsIds.confirmField),
+      'culled',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+
+    expect(repo.reconcileLibraryCalls, ['lb-2']);
+    expect(
+      shellMessageText(container.read(shellMessagesProvider)),
+      'Marking missing in "culled": follow it in Tasks',
+    );
+    expect(
+      repo.listLibrariesCalls.where((c) => c).length,
+      greaterThan(countsRead),
+      reason: 'the libraries are read again',
+    );
+    expect(repo.jobReads, greaterThan(jobsRead), reason: 'and the jobs');
+  });
+
+  testWidgets('a refused mark-missing says why', (tester) async {
+    final repo = FakeRepository()
+      ..reconcileLibraryError = const WaxDeckApiException(
+        code: 'conflict',
+        message: 'a conflicting catalog job is already running',
+        statusCode: 409,
+      );
+    repo.libraries.add(
+      const LibraryInfo(
+        pid: 'lb-1',
+        name: 'emptied',
+        path: '/srv/a',
+        unreachable: true,
+        unreachableReason: 'empty',
+        missingHeld: 1,
+      ),
+    );
+    final container = appContainer(repo: repo);
+    await _pump(tester, container);
+
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.libraryMenu('lb-1')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.libraryReconcile('lb-1')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('The file its last scan did not find'),
+      findsOneWidget,
+    );
+    await tester.enterText(
+      find.bySemanticsIdentifier(SemanticsIds.confirmField),
+      'emptied',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.libraryReconcileConfirm),
+    );
+    await tester.pumpAndSettle();
+
+    expect(repo.reconcileLibraryCalls, ['lb-1']);
+    final l10n = AppLocalizationsEn();
+    expect(
+      shellMessageText(container.read(shellMessagesProvider)),
+      explainError(
+        l10n,
+        const WaxDeckApiException(
+          code: 'conflict',
+          message: 'a conflicting catalog job is already running',
+          statusCode: 409,
+        ),
+      ),
+    );
+  });
+
   testWidgets('a refused path keeps the form and says why', (tester) async {
     final repo = FakeRepository()
       ..createLibraryError = const WaxDeckApiException(

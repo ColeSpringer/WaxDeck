@@ -1037,7 +1037,7 @@ void main() {
       final offer = raised.single;
       expect(
         shellMessageText(offer),
-        '2 files may still name the old MusicBrainz ID',
+        '2 files still name the old MusicBrainz ID',
       );
       expect(offer.actionLabel, 'Write to files');
       expect(offer.actionSemanticsId, SemanticsIds.entityStripsWrite);
@@ -1116,7 +1116,7 @@ void main() {
       expect(raised, hasLength(2));
       expect(
         shellMessageText(health),
-        '2 files may still name the old MusicBrainz ID. Library health lists '
+        '2 files still name the old MusicBrainz ID. Library health lists '
         'them under "File tags out of sync with the catalog"',
       );
       expect(health.actionLabel, 'Open');
@@ -1182,7 +1182,7 @@ void main() {
 
       expect(raised.map(shellMessageText), [
         'Merged into the existing release.',
-        '3 files may still name the old MusicBrainz ID. Library health lists '
+        '3 files still name the old MusicBrainz ID. Library health lists '
             'them under "File tags out of sync with the catalog"',
       ]);
       expect(raised.last.actionSemanticsId, SemanticsIds.entityStripsOpen);

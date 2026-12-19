@@ -417,8 +417,11 @@ components:
       type: object
       description: >-
         How much of the catalog has enriched. `lyrics` counts the music tracks
-        holding lyrics, whatever supplied them, over every music track.
-      required: [artists, releaseGroups, books, lyrics, lyricsAsked]
+        holding lyrics, whatever supplied them, over every music track not
+        marked unofficial. No pass visits an item marked unofficial or
+        bootleg, so the totals leave out those items and the artists and books
+        only they hold.
+      required: [artists, releaseGroups, books, lyrics, lyricsAsked, lyricsExcluded]
       properties:
         artists:
           $ref: "#/components/schemas/CoverageCount"
@@ -433,6 +436,11 @@ components:
           description: >
             Music tracks without lyrics whose lookup answered that there are
             none, instrumentals included.
+        lyricsExcluded:
+          type: integer
+          description: >
+            Music tracks marked unofficial, which `lyrics` and `lyricsAsked`
+            leave out.
 
     CoverageCount:
       type: object

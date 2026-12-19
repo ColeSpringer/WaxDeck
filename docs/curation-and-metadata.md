@@ -474,8 +474,10 @@ drop reports DRM files it filtered out by name, and explains itself
 when nothing survived the filter at all; the cover images and logs an
 album folder is expected to shed are left behind without commentary, and
 so is the litter a system leaves among them (macOS `._` forks and
-`.DS_Store`, `Thumbs.db`, `desktop.ini`, a Synology's `@eaDir`), which
-is not counted as skipped either.
+`.DS_Store`, `Thumbs.db`, `desktop.ini`, a Synology's `@eaDir`) and the
+recycle bins and snapshots of a volume (`#recycle`, `$RECYCLE.BIN`,
+`.Trash-1000`, `@Recently-Snapshot`), which are pruned with everything
+under them and not counted as skipped either.
 
 Three ceilings sit on a session before a byte moves, alongside the
 per-account pending-upload limit: one file may declare at most 16 GiB,
@@ -727,19 +729,21 @@ it is locked. Behind the write-back switch the sort name, the release
 ID and every edition column but media reach the member files' tags,
 the release ID only when every file can take it. Clearing the release
 ID with write-back off leaves it in the member files: the form counts
-the files that may still name it and offers to write the clear now.
-When the clear merged the album into another, or the files refused the
-write, the form points to Health's **File tags out of sync with the
-catalog** rule instead. A clear that leaves files owing the strip
-queues a health sweep, so that rule lists them. Only the fields that
-changed are sent, so a one-word correction does not lock the other
-six. Total tracks appears among them as a derived number, not a
-field: the release stores none - it is its membership counted - so
-the row shows the count and marks it derived. Each track keeps its
-own track and disc totals, the "of 12" its file carries, and the track
-editor edits them; renumbering a track past a total the edit does not
-also set clears that total, in the file too under write-back, so
-nothing reads "7 of 1".
+the files that still name it and offers to write the clear now. A clear
+of an ID the enrichment pass matched, with its tag writes off, owes
+nothing: no file names it. When the clear merged the album into
+another, the files refused the write, or the server is read-only, the
+form points to Health's **File tags out of sync with the catalog** rule
+instead. A clear that
+leaves files owing the strip queues a health sweep, so that rule lists
+them. Only the fields that changed are sent, so a one-word correction
+does not lock the other six. Total tracks appears among them as a
+derived number, not a field: the release stores none - it is its
+membership counted - so the row shows the count and marks it derived.
+Each track keeps its own track and disc totals, the "of 12" its file
+carries, and the track editor edits them; renumbering a track past a
+total the edit does not also set clears that total, in the file too
+under write-back, so nothing reads "7 of 1".
 
 The album title and album artist live on the tracks rather than the
 release, so the album form ends with a rewrite section that applies
@@ -777,7 +781,7 @@ single, compilation, audiobook). Behind its own write-back switch the
 ID reaches every file of its releases, only when every file can take
 it; the sort name and type are database-only overrides. Clearing the
 ID with write-back off leaves it in those files, and the editor counts
-the files that may still name it and offers to write the clear, as the
+the files that still name it and offers to write the clear, as the
 album form does. Its picture is its releases' and is not managed here.
 Both are administrators-only, like every entity edit, and both seed
 from the curation rows: a field nobody has set opens honestly empty
@@ -850,12 +854,12 @@ through the album or release group the files sit under now, clearing
 its id again with write-back, which changes nothing in the catalog, or
 setting the id that entity holds. One payment settles every file
 under the entity, so the fix counts each track it settled as filled. A
-clear owes the strip on every file under the entity, whatever the
-file's tags name, so files that never named the id are listed too until
-the fix runs, which settles each of them with a write that changes
-nothing in the file. An entity edit that leaves strips owed queues a
-sweep, so the rule lists them without waiting for the next scheduled
-one.
+clear or a detach owes the strip only on files that name the id, those
+whose tags gave it and those a write put it on. An entity edit or a
+detach that leaves strips owed queues a sweep, so the rule lists them
+without waiting for the next scheduled one. A detach without write-back
+says that the track's file still names the release and offers to write,
+or on a read-only library or server points at this rule instead.
 Items marked unofficial are exempt from the rules that assume a
 canonical release.
 An administrator can fix a rule in bulk where this install has what
@@ -1132,6 +1136,14 @@ at 2000 targets a night so a large library's first pass is paid over
 several nights rather than in one unattended run - and so a limited
 pass's tag write-back is bounded to what it looked up. An
 administrator's own run through the enrichment surface is uncapped.
+
+Every unscoped pass, the nightly's, an administrator's and a health
+fix's, leaves out the items marked unofficial or bootleg in their
+`RELEASESTATUS` tag, in any case, and the artists, release groups,
+albums and books only those items hold. The cap is not spent on them.
+The coverage figures leave them out too: the lyrics tile shows how many
+tracks it left out, and the artist and book totals count only what the
+pass can reach.
 
 The cap is spent in phase order, which matters on a first pass: the
 identity phases come first and take what they need, so on a library

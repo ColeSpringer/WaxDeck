@@ -377,6 +377,30 @@
       }
     }
   },
+  "adminEnrichmentCoverageLyricsAskedExcluded": "{asked} none found, {left} unofficial",
+  "@adminEnrichmentCoverageLyricsAskedExcluded": {
+    "description": "Caption of the lyrics coverage tile when some lookups found no lyrics and some tracks are marked unofficial and left out.",
+    "placeholders": {
+      "asked": {
+        "type": "int",
+        "example": "7"
+      },
+      "left": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "adminEnrichmentCoverageLyricsExcluded": "{count} left out as unofficial",
+  "@adminEnrichmentCoverageLyricsExcluded": {
+    "description": "Caption of the lyrics coverage tile: tracks marked unofficial, which no pass looks up and the figure leaves out.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
   "adminEnrichmentCoverageOf": "{enriched} of {total}",
   "@adminEnrichmentCoverageOf": {
     "description": "Value of a coverage tile: how many are enriched out of how many there are.",
@@ -1389,6 +1413,16 @@
       }
     }
   },
+  "adminLibraryMissingHeld": "{count, plural, =1{1 file not found, kept listed} other{{count} files not found, kept listed}}",
+  "@adminLibraryMissingHeld": {
+    "description": "Caption on a library whose last whole scan did not find some of the files the catalog knows there and kept them listed, since reading under half of them (a share partly answering, a folder culled by hand) is more often a fault than a deletion. Its items stay listed.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
   "adminLibraryNameHint": "Also the WaxFlow root name serving this directory",
   "@adminLibraryNameHint": {
     "description": "Hint in the library name field. WaxFlow is the streaming sidecar and serves a root of the same name, so the name is not free-form decoration."
@@ -1430,6 +1464,44 @@
   "adminLibraryReadOnlyLabel": "Read-only: {name}",
   "@adminLibraryReadOnlyLabel": {
     "description": "Accessible name of the read-only switch on one library's row. {name} is the library's own name.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Vinyl rips"
+      }
+    }
+  },
+  "adminLibraryReconcile": "Mark gone files missing",
+  "@adminLibraryReconcile": {
+    "description": "Menu row on a library whose folder stands empty or whose last scan kept files it did not find listed. It marks those files missing, for files deleted on purpose."
+  },
+  "adminLibraryReconcileAction": "Mark missing",
+  "@adminLibraryReconcileAction": {
+    "description": "Confirm button of the mark-missing dialog."
+  },
+  "adminLibraryReconcileBody": "{count, plural, =1{The file its last scan did not find} other{{count} files its last scan did not find}} will be marked missing. Drive unmounted? Mount it, rescan or restart. Type the library's name to confirm.",
+  "@adminLibraryReconcileBody": {
+    "description": "Body of the mark-missing dialog, which asks for the library's name typed back. {count} is the files the last scan kept listed though it did not find them. A drive that is only not mounted wants a rescan once it is, or a server restart under Docker, not this.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "adminLibraryReconcileTitle": "Mark missing in \"{name}\"?",
+  "@adminLibraryReconcileTitle": {
+    "description": "Title of the mark-missing dialog. {name} is the library.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Vinyl rips"
+      }
+    }
+  },
+  "adminLibraryReconciling": "Marking missing in \"{name}\": follow it in Tasks",
+  "@adminLibraryReconciling": {
+    "description": "Message once a library's mark-missing scan started. It runs as a job the Tasks screen lists.",
     "placeholders": {
       "name": {
         "type": "String",
@@ -1504,6 +1576,22 @@
   "adminLibraryUnreachable": "Folder not reachable",
   "@adminLibraryUnreachable": {
     "description": "Caption on a library whose folder was out of reach at the newest scan or watcher look, such as a drive not mounted or a share not answering. Its items stay listed."
+  },
+  "adminLibraryUnreachableEmpty": "Folder empty: is its drive mounted?",
+  "@adminLibraryUnreachableEmpty": {
+    "description": "Caption on a library whose folder stands empty where the catalog knows files, as a volume that is not mounted leaves its folder. Its items stay listed."
+  },
+  "adminLibraryUnreachableGone": "Folder not there",
+  "@adminLibraryUnreachableGone": {
+    "description": "Caption on a library whose folder was not there at the newest scan or watcher look, such as a drive unplugged with its mount point. Its items stay listed."
+  },
+  "adminLibraryUnreachableNoAnswer": "Folder not answering",
+  "@adminLibraryUnreachableNoAnswer": {
+    "description": "Caption on a library whose folder did not answer in time at the newest scan or watcher look, such as a network share whose server is down. Its items stay listed."
+  },
+  "adminLibraryUnreachableUnreadable": "Folder cannot be read",
+  "@adminLibraryUnreachableUnreadable": {
+    "description": "Caption on a library whose folder is not a folder, or one the server may not read, at the newest scan or watcher look. Its items stay listed."
   },
   "adminLibraryUnwritable": "Not writable by the server",
   "@adminLibraryUnwritable": {

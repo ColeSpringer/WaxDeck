@@ -640,6 +640,21 @@ func (s *Server) RemoveLibrary(ctx context.Context, req RemoveLibraryRequestObje
 	return RemoveLibrary202JSONResponse(jobJSON(job)), nil
 }
 
+func (s *Server) ReconcileLibrary(ctx context.Context, req ReconcileLibraryRequestObject) (ReconcileLibraryResponseObject, error) {
+	uc := userCtx(ctx)
+	if err := requireAdmin(ctx); err != nil {
+		return nil, err
+	}
+	job, err := s.svc.Roots.ReconcileLibrary(ctx, uc, req.Pid)
+	if err != nil {
+		if service.KindOf(err) == service.KindConflict {
+			return nil, refuse(http.StatusConflict, "conflict", "a conflicting catalog job is already running")
+		}
+		return nil, err
+	}
+	return ReconcileLibrary202JSONResponse(jobJSON(job)), nil
+}
+
 // libraryCreatedJSON is Library's fields plus the warning and the scan
 // flag: the generators flatten the allOf rather than embed a Library.
 func libraryCreatedJSON(lib service.LibraryInfo) LibraryCreated {
@@ -657,7 +672,11 @@ func libraryCreatedJSON(lib service.LibraryInfo) LibraryCreated {
 		Profile:        base.Profile,
 		Configured:     base.Configured,
 		Unreachable:    base.Unreachable,
+		MissingHeld:    base.MissingHeld,
 		Writable:       base.Writable,
+	}
+	if base.UnreachableReason != nil {
+		out.UnreachableReason = new(LibraryCreatedUnreachableReason(*base.UnreachableReason))
 	}
 	if lib.StreamingWarning != "" {
 		out.StreamingWarning = new(lib.StreamingWarning)
@@ -670,7 +689,7 @@ func libraryCreatedJSON(lib service.LibraryInfo) LibraryCreated {
 // whether its scan started.
 func libraryMediaChangedJSON(lib service.LibraryInfo) LibraryMediaChanged {
 	base := libraryDTO(lib)
-	return LibraryMediaChanged{
+	out := LibraryMediaChanged{
 		Pid:            base.Pid,
 		Name:           base.Name,
 		Media:          base.Media,
@@ -683,9 +702,14 @@ func libraryMediaChangedJSON(lib service.LibraryInfo) LibraryMediaChanged {
 		Profile:        base.Profile,
 		Configured:     base.Configured,
 		Unreachable:    base.Unreachable,
+		MissingHeld:    base.MissingHeld,
 		Writable:       base.Writable,
 		ScanStarted:    lib.ScanStarted,
 	}
+	if base.UnreachableReason != nil {
+		out.UnreachableReason = new(LibraryMediaChangedUnreachableReason(*base.UnreachableReason))
+	}
+	return out
 }
 
 // libraryDTO renders a catalog library for the admin surface. The count
@@ -714,6 +738,12 @@ func libraryDTO(lib service.LibraryInfo) Library {
 	}
 	if lib.Unreachable {
 		out.Unreachable = new(true)
+		if lib.UnreachableReason != "" {
+			out.UnreachableReason = new(LibraryUnreachableReason(lib.UnreachableReason))
+		}
+	}
+	if lib.MissingHeld > 0 {
+		out.MissingHeld = new(lib.MissingHeld)
 	}
 	out.Writable = lib.Writable
 	return out

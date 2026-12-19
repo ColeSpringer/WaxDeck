@@ -47,6 +47,7 @@ func TestNotFoundAnswers(t *testing.T) {
 		{"SetLibraryFolderFallback", "PUT", "/libraries/" + lb + "/folder-fallback", map[string]any{"folderFallback": true}, "no library with pid " + lb},
 		{"SetLibraryMedia", "PUT", "/libraries/" + lb + "/media", map[string]any{"media": "music"}, "no library with pid " + lb},
 		{"RemoveLibrary", "DELETE", "/libraries/" + lb, nil, "no library with pid " + lb},
+		{"ReconcileLibrary", "POST", "/libraries/" + lb + "/reconcile", nil, "no library with pid " + lb},
 		{"StreamToolTaskEvents", "GET", "/tools/tasks/" + tk + "/events", nil, "no task with id " + tk},
 		{"GetBackup", "GET", "/admin/backups/" + bu, nil, "no backup with id " + bu},
 		{"DeleteBackup", "DELETE", "/admin/backups/" + bu, nil, "no backup with id " + bu},

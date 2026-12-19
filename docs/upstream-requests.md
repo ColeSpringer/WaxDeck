@@ -10,20 +10,6 @@ note.
 
 ## WaxBin
 
-- **A clear owes its strip on every member file, whatever the file's
-  tags named.** An album's or a release group's `mbid` clear notes the
-  strip of the ids it took back on each owable member file
-  (`owableMemberFilesTx`, `noteOwedStripTx`) without asking which files
-  can name them, and `EntityEditReport.StripsOwed` counts those rows. An
-  id enrichment set while its tag writes are off lives in the catalog
-  alone, so its clear reports every member file as owing a strip none of
-  them needs, and the health rule for tags lagging the catalog lists
-  them all. Real use: undoing a wrong enrichment match from the album
-  form with enrichment tag writes off, the default. Wanted: a strip owed
-  only on the files that can name the id, the ones a key is anchored on
-  or a write of it landed on. Shipped workaround: WaxDeck's form says
-  the files may still name it, and Health lists them until its fix
-  settles each with a write that changes nothing.
 - **A file's artist ids a credit edit clears cannot be written back.**
   An item edit with write-back that moves a track's artist or album
   artist credit to other people drops the `MUSICBRAINZ_ARTISTID` or
@@ -41,53 +27,6 @@ note.
   restore that puts back what the clear removed. Shipped workaround:
   none in code. The curation guide's Revert entry says the files'
   artist ids are not written back.
-- **An enrichment pass cannot keep marked items out.** `EnrichOptions`
-  scopes a run to one item or entity, but an unscoped pass (WaxDeck's
-  nightly run passes only `WriteTags` and `Limit`) walks every entity,
-  and nothing in it reads an item's `RELEASESTATUS=unofficial` mark. The
-  group-art backfill asks every cover provider by the group's title and
-  artist, and a provider that matches the title exactly fills the
-  group's front, which the art walk then answers above the item's own
-  picture. Real use: an edit or remix downloaded from a URL and filed as
-  an unofficial release under the same title and artist as the official
-  single (the "<Title> - Single" album WaxDeck gives an unmatched
-  download is how such a provider names singles) takes that single's
-  cover from the nightly pass. Wanted: a run option, or a rule in the
-  pass, that leaves items marked unofficial, and the entities only such
-  items hold, out of the provider phases. Shipped workaround: none.
-  WaxDeck's own item-scoped fetch skips the catalog pass for such an
-  item, but a lock on the release group would also stop the cover of
-  any official album that shares it.
-- **The front a set of files not yet cataloged would give their unit
-  cannot be asked.** A file's half is exported (`meta.NewReader().Inspect`
-  gives `FileMeta.CoverArt`, `scan.NewCovers().Stated` the scan's
-  embedded-or-folder rule), but the unit's lives only in the catalog: an
-  album takes the cover of its earliest-cataloged member that has a real
-  one, else of its earliest member with a placeholder
-  (`store/sqlite/artwalk.go`), and a book its
-  primary part's, else the first part after it that states one
-  (`model/repo.go`). `ImportAcquiredUnit` reads every file of the unit
-  and answers no cover (`AcquiredUnitResult`, `AcquiredFileResult`).
-  Real use: an uploaded album folder, a playlist downloaded as an album,
-  and an audiobook uploaded or downloaded in parts, each waiting in the
-  review queue, whose row and entry show the picture the files carry.
-  Wanted: a side-effect-free call over `[]AcquiredFile` and a kind that
-  answers the front the unit would draw once filed (the picture, and
-  whether it is a placeholder) by the same rules, without hashing the
-  audio. Shipped workaround: the first file in plan order whose picture
-  `Inspect` reads, which equals WaxBin's answer for the units hosts
-  send (an album's tracks carry one cover, a playlist album is all
-  placeholders, a book's primary part is its first).
-- **A cover's hash and the level that answered it are two calls.**
-  `ArtHashes` answers many references' cover hashes in one call but not
-  the level of the walk that answered, and `ArtProvenance` answers the
-  level for one reference. Real use: the review queue shows a filed
-  entry's art only where its first item's own cover, its album's or its
-  release group's answers, since an untagged rip with no cover file
-  walks to its artist's photo or its genre's picture, which is not the
-  unit's. Wanted: `ArtHashes` with the answering level (or a batch
-  `ArtProvenance`). Shipped workaround: one `ArtProvenance` per filed
-  entry on each queue page.
 - **A catch-up the host answers without a scan drops the folder asks
   kept for its root.** `watch.Engine.Rescan` answers each ask with an
   `Outcome`, and the watcher counts every answer but a held lease as a
@@ -164,3 +103,55 @@ note.
   After a restart a folder scan's held count stands until the next whole
   scan, and the restart listing is documented in the configuration
   guide.
+- **The scanner's reconcile hint names a command the host does not
+  ship.** The warnings of an empty root and of a survival gate that
+  held files (`scan/scan.go` `emptyRoot`, `gateHeld`) tell the reader
+  to run `waxbin scan --library <pid> --reconcile-deletions` with no
+  `waxbin watch` running, into whatever logger the host passed. Real
+  use: WaxDeck in Docker, whose image ships no waxbin binary and whose
+  API names libraries by prefixed pid. An operator reading the log for
+  an unmounted NAS share is sent to a command they cannot run while the
+  server does. Wanted: the hint left to the CLI, which prints its own
+  (`cmd/waxbin/scan.go` `runLines`), or an option for the host's own
+  words. Shipped workaround: WaxDeck's own warning for a library folder
+  found empty names Mark gone files missing in the library's menu on
+  the libraries screen, which also lists a library's held count beside
+  the same action.
+- **Detach's refusals carry no reason.** `Library.Detach` refuses with
+  `CodeInvalid` sentences that name `waxbin entity` commands and raw
+  pids, and no `waxerr.Reason` (`store/sqlite/detach.go`). Real use:
+  WaxDeck's item menu offers Detach from release on any album with an
+  id, and a track on an album the nightly pass matched is refused in
+  words that name a CLI a WaxDeck user does not have, in English.
+  Wanted: a reason per refusal (not a track, on no album, no id, kept
+  by its own tags and folder, kept by a fold, last member, a strip owed
+  without write-back, nothing moved), so a host can word each one.
+  Shipped workaround: WaxDeck passes the sentence through.
+- **The folder names a walk passes over are not exported as data.**
+  `fsx.IsJunk` and `fsx.IsSystemFolder` decide which files and folders
+  a scan, an inbox import and the watcher pass over: litter, recycle
+  bins, snapshots, housekeeping folders and `.trash-<uid>`. The package
+  is internal and the names live in code, so a host cannot read them.
+  Real use: WaxDeck's upload picker walks a folder a person picks on a
+  Synology or QNAP share with its recycle bin on, or on a USB drive
+  used from Windows or macOS, and has to pass over the same folders
+  before it uploads, in Dart on the client. Wanted: the names exported
+  as data (litter, system folders and the `.trash-<uid>` rule), so
+  WaxDeck's `make generate` can emit the picker's Dart set from them
+  the way it emits the semantics ids. A Go predicate alone keeps no
+  Dart mirror in step. Shipped workaround: a hand mirror in
+  `app/app/lib/src/uploads/file_picker_port.dart`, whose comment says
+  to keep it in step with both functions.
+- **Enrichment coverage counts every entity enriched, whatever the
+  library's rule.** `EnrichmentCoverage` narrows its track figures by
+  `enrichment.exclude` but counts every artist, release group and book
+  row in `entity_enrichment` (`store/sqlite/enrich.go`). Real use:
+  WaxDeck's enrichment screen shows each tile as enriched of total, with
+  totals that leave out what only excluded items hold (downloads marked
+  unofficial). An item marked unofficial after the nightly pass enriched
+  its artist or book, by a review decision on a cataloged item or the
+  editor's toggle, keeps that row, so a tile can read more enriched than
+  there are. Wanted: the artist, release-group and book figures under
+  the library's rule, as the track figures already are, and each type's
+  total beside them. Shipped workaround: WaxDeck caps each shown
+  enriched figure at the total it counts itself.

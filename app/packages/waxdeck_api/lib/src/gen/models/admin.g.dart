@@ -551,37 +551,42 @@ class Job {
   /// and `links` the symbolic links below a library's folder it met and did not
   /// follow, whose files it does not catalog. `rootUnreachable` says a
   /// library's folder could not be reached, so nothing under it was marked
-  /// missing, and `subPathGone` that the folder asked for was not there. For
-  /// administrators, `runs` lists each library's own counts in the same words,
-  /// with its `libraryPid` and `library` name, and `rootsUnreachable` names the
-  /// libraries whose folder could not be reached. An `analyze` pass reports
-  /// `analyzed`, `loudnessMeasured`, `measureFailed`, `skipped` and `errored`,
-  /// with `fingerprintFallbacks` (files fpcalc could not read, fingerprinted
-  /// another way that does not group with fpcalc's) and
-  /// `fingerprintPartialReads` (fpcalc reads kept although they ended in an
-  /// error, their fingerprint covering the span analyzed); an `enrich` pass the
-  /// same tallies as the enrichment status's `lastRun`; an `organize` run
-  /// `profile` (absent when it laid several libraries out by their own),
-  /// `moved`, `skipped` (files that did not move, in place or held back),
-  /// `held` (of those, the moves held back), `errored`, `sidecarsMoved` and
-  /// `dirsPruned` (folders the moves emptied and removed), and an
-  /// `organize-undo` moving one back the same without `profile`. A `set-kind`
-  /// run reports `converted` (the items that changed kind in place), `absorbed`
-  /// (each pid folded into another item, which no longer exists, mapped to the
-  /// item that took it in, or to an empty string when that item is in a library
-  /// the reader is not granted), `created` (the items a book split minted for
-  /// its parts) and `writeBackFailures` (`filePid`, `reason`, and for
-  /// administrators `path`); every pid is in its current form, and a change cut
-  /// short reports what it did before it stopped. A `remove-root` run reports
-  /// `filesDetached` (the files the catalog let go of, which stay on disk),
-  /// `itemsArchived` (items left with no file, kept until the folder is added
-  /// again) and `trashRowsDropped` (the library's trash entries, whose files
-  /// stay in its trash folder). An `unfold` reports `folds` (the folds it
-  /// forgot), `reread` (items whose file it read again) and `skipped` (items
-  /// whose file it could not read: offline, missing or unreadable). A skipped
-  /// item stays under the entity until its file changes or moves, or a forced
-  /// rescan (`force`) reads it again. Absent while running and for kinds that
-  /// record none. Shapes may grow fields.
+  /// missing, and `subPathGone` that the folder asked for was not there.
+  /// `missingHeld` counts the cataloged files it did not find and kept listed
+  /// (fewer than half of the known files read, or the folder empty), which
+  /// `reconcileLibrary` marks missing. `rootReason` says why a library's folder
+  /// could not be reached (`gone`, `no-answer`, `unreadable` or `empty`), on a
+  /// scan of one library and on each of its runs. For administrators, `runs`
+  /// lists each library's own counts in the same words, with its `libraryPid`
+  /// and `library` name, and `rootsUnreachable` names the libraries whose
+  /// folder could not be reached. An `analyze` pass reports `analyzed`,
+  /// `loudnessMeasured`, `measureFailed`, `skipped` and `errored`, with
+  /// `fingerprintFallbacks` (files fpcalc could not read, fingerprinted another
+  /// way that does not group with fpcalc's) and `fingerprintPartialReads`
+  /// (fpcalc reads kept although they ended in an error, their fingerprint
+  /// covering the span analyzed); an `enrich` pass the same tallies as the
+  /// enrichment status's `lastRun`; an `organize` run `profile` (absent when it
+  /// laid several libraries out by their own), `moved`, `skipped` (files that
+  /// did not move, in place or held back), `held` (of those, the moves held
+  /// back), `errored`, `sidecarsMoved` and `dirsPruned` (folders the moves
+  /// emptied and removed), and an `organize-undo` moving one back the same
+  /// without `profile`. A `set-kind` run reports `converted` (the items that
+  /// changed kind in place), `absorbed` (each pid folded into another item,
+  /// which no longer exists, mapped to the item that took it in, or to an empty
+  /// string when that item is in a library the reader is not granted),
+  /// `created` (the items a book split minted for its parts) and
+  /// `writeBackFailures` (`filePid`, `reason`, and for administrators `path`);
+  /// every pid is in its current form, and a change cut short reports what it
+  /// did before it stopped. A `remove-root` run reports `filesDetached` (the
+  /// files the catalog let go of, which stay on disk), `itemsArchived` (items
+  /// left with no file, kept until the folder is added again) and
+  /// `trashRowsDropped` (the library's trash entries, whose files stay in its
+  /// trash folder). An `unfold` reports `folds` (the folds it forgot), `reread`
+  /// (items whose file it read again) and `skipped` (items whose file it could
+  /// not read: offline, missing or unreadable). A skipped item stays under the
+  /// entity until its file changes or moves, or a forced rescan (`force`) reads
+  /// it again. Absent while running and for kinds that record none. Shapes may
+  /// grow fields.
   final Map<String, Object?>? result;
 
   final JobTarget? target;
@@ -692,6 +697,8 @@ class LibraryInfo {
     this.profile,
     this.configured = false,
     this.unreachable = false,
+    this.unreachableReason,
+    this.missingHeld,
     this.writable,
     this.streamingWarning,
     this.scanStarted,
@@ -746,6 +753,21 @@ class LibraryInfo {
   /// folder. Nothing under it was marked missing: its items stay listed and
   /// play once it is back. Absent means false.
   final bool unreachable;
+
+  /// Why the folder is out of reach: `gone` (not there, as a drive unplugged
+  /// with its mount point), `no-answer` (did not answer in time, as a network
+  /// share whose server is down), `unreadable` (not a folder, or one the server
+  /// may not read) or `empty` (nothing in it where the catalog knows files,
+  /// which `reconcileLibrary` marks missing when the library was emptied on
+  /// purpose). Present only with `unreachable`, and absent when the look that
+  /// found it out of reach did not say why.
+  final String? unreachableReason;
+
+  /// Files the library's last whole scan did not find and kept listed, having
+  /// read fewer than half of the files the catalog knows there or found the
+  /// folder empty, since a volume that is not mounted looks so.
+  /// `reconcileLibrary` marks them missing. Absent when none.
+  final int? missingHeld;
 
   /// For a managed library, whether the server could write to its folder when
   /// last checked; when false, uploads, organize moves and deletes into it

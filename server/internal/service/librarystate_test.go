@@ -40,6 +40,13 @@ func scanAndSettle(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return awaitJobEnd(t, ctx, svc, job)
+}
+
+// awaitJobEnd waits until the job has ended and the follower has taken
+// its end in hand, answering the ended job.
+func awaitJobEnd(t *testing.T, ctx context.Context, svc *Library, job Job) Job {
+	t.Helper()
 	_, pid, _ := parseAPIPID(job.PID)
 	waitFor(t, func() bool {
 		svc.Jobs.jobs.mu.Lock()
@@ -47,7 +54,7 @@ func scanAndSettle(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx)
 		_, running := svc.Jobs.jobs.running[pid]
 		j, err := svc.lib.Job(ctx, pid)
 		return err == nil && j.State != model.JobRunning && !running
-	}, "the scan to end")
+	}, "the job to end")
 	ended, err := svc.Jobs.Status(ctx, job.PID)
 	if err != nil {
 		t.Fatal(err)
@@ -183,5 +190,108 @@ func TestAnUnwritableManagedRootIsFlaggedAtBoot(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(open); err != nil || len(entries) != 0 {
 		t.Errorf("the probed root holds %v (%v), want the probe gone", entries, err)
+	}
+}
+
+// onlyLibraryDir is the folder of the fixture's one library.
+func onlyLibraryDir(t *testing.T, ctx context.Context, svc *Library) string {
+	t.Helper()
+	libs, err := svc.Roots.Libraries(ctx)
+	if err != nil || len(libs) != 1 {
+		t.Fatalf("libraries = %+v (%v), want the fixture's one", libs, err)
+	}
+	return libs[0].Path
+}
+
+// emptyFolder takes every file out of the library's folder, as a volume
+// that is not mounted leaves it, and returns what it held, by name.
+func emptyFolder(t *testing.T, dir string) map[string][]byte {
+	t.Helper()
+	held := map[string][]byte{}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		held[e.Name()] = raw
+		if err := os.Remove(filepath.Join(dir, e.Name())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return held
+}
+
+// A folder standing empty where the catalog knows files lists out of
+// reach as empty, its items stay and the scan's run says so. A track back
+// in the folder lists it reachable with no reason.
+func TestAnEmptyFolderListsOutOfReachAsEmpty(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc := newCatalogFixture(t)
+	dir := onlyLibraryDir(t, ctx, svc)
+	held := emptyFolder(t, dir)
+
+	job := scanAndSettle(t, ctx, svc, uc)
+	if job.Scan == nil || len(job.Scan.Runs) != 1 {
+		t.Fatalf("the scan's job = %+v, want one run", job.Scan)
+	}
+	if run := job.Scan.Runs[0]; run.RootReason != "empty" || run.MissingHeld != len(held) || run.Missing != 0 {
+		t.Errorf("the run = %+v, want reason empty, %d held and nothing missing", run.ScanTallyDTO, len(held))
+	}
+	waitFor(t, func() bool { return libraryAt(t, ctx, svc, dir).Unreachable }, "the library to list unreachable")
+	lib := libraryAt(t, ctx, svc, dir)
+	if lib.UnreachableReason != "empty" || lib.MissingHeld != len(held) {
+		t.Errorf("listing = %+v, want reason empty and %d held", lib, len(held))
+	}
+	counted, err := svc.Roots.LibrariesWithCounts(ctx)
+	if err != nil || len(counted) != 1 || counted[0].ItemCount != int64(len(held)) {
+		t.Errorf("counted libraries = %+v (%v), want every item kept", counted, err)
+	}
+
+	for name, raw := range held {
+		if err := os.WriteFile(filepath.Join(dir, name), raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		break
+	}
+	scanAndSettle(t, ctx, svc, uc)
+	waitFor(t, func() bool { return !libraryAt(t, ctx, svc, dir).Unreachable }, "the library to list reachable again")
+	if lib := libraryAt(t, ctx, svc, dir); lib.UnreachableReason != "" {
+		t.Errorf("listing = %+v, want no reason once it is reachable", lib)
+	}
+}
+
+// A scan that read fewer than half of the files the catalog knows keeps
+// the rest listed and the listing says how many, the library staying
+// reachable.
+func TestAGateThatHeldFilesListsTheCount(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc := newCatalogFixture(t)
+	dir := onlyLibraryDir(t, ctx, svc)
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 4 {
+		t.Fatalf("library folder = %v (%v), want the fixture's four tracks", entries, err)
+	}
+	for _, e := range entries[:3] {
+		if err := os.Remove(filepath.Join(dir, e.Name())); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	job := scanAndSettle(t, ctx, svc, uc)
+	if job.Scan == nil || job.Scan.MissingHeld != 3 || job.Scan.Missing != 0 {
+		t.Errorf("the scan = %+v, want 3 held and none missing", job.Scan)
+	}
+	waitFor(t, func() bool { return libraryAt(t, ctx, svc, dir).MissingHeld == 3 }, "the listing to count the held files")
+	lib := libraryAt(t, ctx, svc, dir)
+	if lib.Unreachable || lib.UnreachableReason != "" {
+		t.Errorf("listing = %+v, want it reachable with no reason", lib)
+	}
+	counted, err := svc.Roots.LibrariesWithCounts(ctx)
+	if err != nil || len(counted) != 1 || counted[0].ItemCount != 4 {
+		t.Errorf("counted libraries = %+v (%v), want all four items kept", counted, err)
 	}
 }

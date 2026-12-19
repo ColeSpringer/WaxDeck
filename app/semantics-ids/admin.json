@@ -74,6 +74,8 @@
     "libraryPath": "library-path",
     "libraryProfile": "library-profile-{id}",
     "libraryReadOnly": "library-read-only-{id}",
+    "libraryReconcile": "library-reconcile-{id}",
+    "libraryReconcileConfirm": "library-reconcile-confirm",
     "libraryRemove": "library-remove-{id}",
     "libraryRemoveConfirm": "library-remove-confirm",
     "libraryRescan": "library-rescan-{id}",

@@ -189,7 +189,8 @@ class CustomTag {
 class DetachRequest {
   const DetachRequest({this.writeBack = false});
 
-  /// Also strip the two MusicBrainz release tags from the track's file.
+  /// Also strip the MusicBrainz release tags the track's file names of what it
+  /// left.
   final bool writeBack;
 }
 
@@ -202,6 +203,8 @@ class DetachResult {
     this.oldAlbumPid,
     this.newAlbumPid,
     this.newReleaseGroupPid,
+    this.stripsOwed,
+    this.readOnly = false,
     this.writeBackFailures = const [],
   });
 
@@ -219,6 +222,18 @@ class DetachResult {
 
   /// The release group above that album, when there is one.
   final String? newReleaseGroupPid;
+
+  /// How many of the track's files still name a release id the detach left,
+  /// once the call is done: the strip is owed on the files that name one.
+  /// Absent when none. The same call made again with `writeBack` strips them,
+  /// unless `readOnly` is set.
+  final int? stripsOwed;
+
+  /// Present, and true, only beside `stripsOwed`, when the track's library or
+  /// the whole server is read-only. Its file cannot be written from here (a
+  /// call with `writeBack` is refused), and the `write-unsynced` health rule
+  /// lists it until it can be.
+  final bool readOnly;
 
   /// Files whose tags could not be updated.
   final List<WriteBackFailure> writeBackFailures;
@@ -1101,16 +1116,16 @@ class MetadataEditResult {
 
   /// For an album's or a release group's `mbid` clear: how many member files
   /// the clear left owing the strip of an id the catalog gave up, this clear's
-  /// or an earlier one's, once the call is done. The clear owes it on each
-  /// member file it reaches, whatever the file's tags name, so these are files
-  /// that may still name the id. Absent when none. The same clear made again
-  /// with `writeBack`, and `force` while the field is locked, settles the files
-  /// still under the entity and writes to those that still name the id. A file
-  /// in a read-only library keeps the id until the library takes writes and the
-  /// clear is made again or the `write-unsynced` health rule's fix runs. Files
-  /// the clear moved under another entity (`mergedInto`, `movedAlbums`) are
-  /// settled by that fix. An edit that leaves strips owed queues a health
-  /// sweep, which lists their items under that rule.
+  /// or an earlier one's, once the call is done. These are the files that still
+  /// name the id, those whose tags gave it and those a write put it on, so a
+  /// clear of an id no file names owes none. Absent when none. The same clear
+  /// made again with `writeBack`, and `force` while the field is locked,
+  /// settles the files still under the entity and writes to those that still
+  /// name the id. A file in a read-only library keeps the id until the library
+  /// takes writes and the clear is made again or the `write-unsynced` health
+  /// rule's fix runs. Files the clear moved under another entity (`mergedInto`,
+  /// `movedAlbums`) are settled by that fix. An edit that leaves strips owed
+  /// queues a health sweep, which lists their items under that rule.
   final int? stripsOwed;
 
   /// The other albums and release groups an entity edit dissolved by re-keying

@@ -1217,7 +1217,7 @@ void main() {
       final offer = raised.single;
       expect(
         shellMessageText(offer),
-        '2 files may still name the old MusicBrainz ID',
+        '2 files still name the old MusicBrainz ID',
       );
       expect(offer.actionLabel, 'Write to files');
       expect(offer.actionSemanticsId, SemanticsIds.entityStripsWrite);
@@ -1298,7 +1298,7 @@ void main() {
       expect(raised, hasLength(2));
       expect(
         shellMessageText(health),
-        '2 files may still name the old MusicBrainz ID. Library health lists '
+        '2 files still name the old MusicBrainz ID. Library health lists '
         'them under "File tags out of sync with the catalog"',
       );
       expect(health.actionLabel, 'Open');
@@ -1363,6 +1363,36 @@ void main() {
       expect(repo.entityEdits, hasLength(1));
     });
 
+    testWidgets('a read-only server points at Health in place of the write', (
+      tester,
+    ) async {
+      final repo = grouped(twoOwed)
+        ..sessionState = const SessionState(
+          authenticated: true,
+          user: WaxDeckUser(
+            id: 'us-1',
+            username: 'admin',
+            roles: <String>['admin'],
+          ),
+          serverReadOnly: true,
+        );
+      await _pump(
+        tester,
+        repo,
+        entity: EditableEntity.releaseGroup,
+        pid: _group,
+      );
+      final raised = _raised(tester);
+      await flip(tester, SemanticsIds.metadataLock);
+      await _clearMbid(tester);
+
+      final health = raised.single;
+      expect(shellMessageText(health), contains('Library health lists them'));
+      expect(health.actionLabel, 'Open');
+      expect(health.actionSemanticsId, SemanticsIds.entityStripsOpen);
+      expect(repo.entityEdits, hasLength(1));
+    });
+
     testWidgets('albums that left the group point at Health', (tester) async {
       final repo = grouped(
         const MetadataEditResult(
@@ -1382,7 +1412,7 @@ void main() {
 
       expect(
         shellMessageText(raised.single),
-        '1 file may still name the old MusicBrainz ID. Library health lists it '
+        '1 file still names the old MusicBrainz ID. Library health lists it '
         'under "File tags out of sync with the catalog"',
       );
       expect(raised.single.actionSemanticsId, SemanticsIds.entityStripsOpen);
@@ -1413,7 +1443,7 @@ void main() {
 
       expect(raised.map(shellMessageText), [
         'Saved',
-        '3 files may still name the old MusicBrainz ID. Library health lists '
+        '3 files still name the old MusicBrainz ID. Library health lists '
             'them under "File tags out of sync with the catalog"',
       ]);
       expect(raised.last.actionSemanticsId, SemanticsIds.entityStripsOpen);

@@ -559,3 +559,67 @@ func TestAClearWrittenToTheFilesQueuesAHealthSweep(t *testing.T) {
 		t.Errorf("tags out of sync = %v after the sweep, want none", got)
 	}
 }
+
+// An id enrichment set in the catalog alone (tag writes off) is named by
+// no file, so clearing it owes no strip: the form answers none, and the
+// rule lists nothing after a sweep.
+func TestClearingAnEnrichmentMatchOwesNoStrip(t *testing.T) {
+	t.Parallel()
+	f := openRecordingFixture(t, nil)
+	it := f.item(t)
+	if _, err := f.svc.lib.EditEntity(f.ctx, model.MergeAlbum, it.AlbumPID, map[string]string{"mbid": approvedRelease},
+		waxbin.EntityEditOptions{Source: model.SourceEnrichment, Provider: "musicbrainz"}); err != nil {
+		t.Fatal(err)
+	}
+	album := apiPID(PrefixAlbum, it.AlbumPID)
+	out, err := f.svc.Editor.EditEntity(f.ctx, "album", album, map[string]string{"mbid": ""}, MetadataEditParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.StripsOwed != 0 {
+		t.Fatalf("strips owed = %d, want none: no file named the id", out.StripsOwed)
+	}
+	if got := writeUnsyncedIssues(t, f.ctx, f.svc, f.uc); len(got) != 0 {
+		t.Fatalf("tags out of sync = %v, want none", got)
+	}
+}
+
+// A catalog-only detach of a member whose file names the release owes
+// that file its strip, and asks for a health sweep so the rule lists it
+// without waiting for the daily one. Detaching again with write-back
+// pays it and asks too, so the file leaves the list.
+func TestADetachOwingAStripQueuesAHealthSweep(t *testing.T) {
+	t.Parallel()
+	f := openRecordingFixture(t, releaseTags)
+	f.withPinnedTrack(t, "second", "Second", 2)
+	f.withPinnedTrack(t, "third", "Third", 3)
+	out, err := f.svc.Editor.DetachItem(f.ctx, f.uc, f.pid, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.StripsOwed != 1 {
+		t.Fatalf("strips owed = %d, want the track's file", out.StripsOwed)
+	}
+	if !f.svc.Health.SweepRequested(f.ctx) {
+		t.Fatal("the detach left a strip owed and asked for no sweep")
+	}
+	if got := writeUnsyncedIssues(t, f.ctx, f.svc, f.uc); len(got) != 1 {
+		t.Fatalf("tags out of sync = %v, want the detached track", got)
+	}
+	if f.svc.Health.SweepRequested(f.ctx) {
+		t.Fatal("the sweep left its request standing")
+	}
+	out, err = f.svc.Editor.DetachItem(f.ctx, f.uc, f.pid, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.StripsOwed != 0 {
+		t.Fatalf("strips owed = %d after the strip was written, want none", out.StripsOwed)
+	}
+	if !f.svc.Health.SweepRequested(f.ctx) {
+		t.Fatal("the detach written to the files asked for no sweep")
+	}
+	if got := writeUnsyncedIssues(t, f.ctx, f.svc, f.uc); len(got) != 0 {
+		t.Fatalf("tags out of sync = %v after the strip, want none", got)
+	}
+}

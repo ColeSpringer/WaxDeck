@@ -260,12 +260,17 @@ type LibraryInfo struct {
 	// only a configuration change takes away. Unreachable is its folder
 	// out of reach at the newest scan or watcher look: gone, not
 	// answering, unreadable, or empty where the catalog knows files.
-	// Writable is a managed root taking the server's writes when last
-	// probed. It is nil where the server does not probe: an in-place
-	// root, or one it treats as read-only.
-	Configured  bool
-	Unreachable bool
-	Writable    *bool
+	// UnreachableReason says which, when the word that found it out of
+	// reach did, and MissingHeld counts the known files the last whole
+	// scan did not find and kept listed. Writable is a managed root
+	// taking the server's writes when last probed. It is nil where the
+	// server does not probe: an in-place root, or one it treats as
+	// read-only.
+	Configured        bool
+	Unreachable       bool
+	UnreachableReason string
+	MissingHeld       int
+	Writable          *bool
 }
 
 // Libraries lists the catalog's libraries with their configured root
@@ -320,19 +325,22 @@ func (l *Roots) libraryInfo(lib *model.Library) LibraryInfo {
 	if lib.Mode == model.ModePodcast {
 		media = "podcast"
 	}
+	unreachable, reason, held := l.rootReach.listing(lib.PID)
 	return LibraryInfo{
-		PID:            apiPID(PrefixLibrary, lib.PID),
-		Name:           name,
-		Media:          media,
-		MediaDeclared:  l.declaredMedia(lib) != "",
-		Path:           lib.DisplayRoot,
-		ReadOnly:       lib.ReadOnly,
-		FolderFallback: lib.FolderFallback,
-		Managed:        lib.Mode == model.ModeManaged,
-		Profile:        lib.Profile,
-		Configured:     l.configuredRoot(lib.DisplayRoot),
-		Unreachable:    l.rootReach.unreachable(lib.PID),
-		Writable:       probed,
+		PID:               apiPID(PrefixLibrary, lib.PID),
+		Name:              name,
+		Media:             media,
+		MediaDeclared:     l.declaredMedia(lib) != "",
+		Path:              lib.DisplayRoot,
+		ReadOnly:          lib.ReadOnly,
+		FolderFallback:    lib.FolderFallback,
+		Managed:           lib.Mode == model.ModeManaged,
+		Profile:           lib.Profile,
+		Configured:        l.configuredRoot(lib.DisplayRoot),
+		Unreachable:       unreachable,
+		UnreachableReason: reason,
+		MissingHeld:       held,
+		Writable:          probed,
 	}
 }
 
@@ -598,6 +606,42 @@ func (l *Roots) SetLibraryMedia(ctx context.Context, uc *UserCtx, apiLibraryPID,
 	info := l.libraryInfo(updated)
 	info.ScanStarted = scanErr == nil
 	return info, nil
+}
+
+// ReconcileLibrary starts a scan of the one library that marks missing
+// every known file it does not find there, past the guard a plain scan
+// keeps for a volume that is not mounted: for files deleted on purpose.
+// One library only, since a run over every library would reconcile
+// another's unplugged drive. The scan runs to its end and the asker's
+// inbox hears of it. The podcast library refuses. Administrators only.
+func (l *Roots) ReconcileLibrary(ctx context.Context, uc *UserCtx, apiLibraryPID string) (Job, error) {
+	if !uc.Admin {
+		return Job{}, &Error{Kind: KindForbidden, Msg: "administrators only"}
+	}
+	prefix, pid, ok := parseAPIPID(apiLibraryPID)
+	if !ok || prefix != PrefixLibrary {
+		return Job{}, errNotFound("no library with pid " + apiLibraryPID)
+	}
+	lib, err := l.libraryByPID(ctx, pid)
+	if KindOf(err) == KindNotFound {
+		return Job{}, errNotFound("no library with pid " + apiLibraryPID)
+	} else if err != nil {
+		return Job{}, err
+	}
+	if lib.Mode == model.ModePodcast {
+		return Job{}, errInvalid("the podcast library holds podcasts")
+	}
+	_, reason, held := l.rootReach.listing(pid)
+	release := l.holdWatcher()
+	jobPID, err := l.Jobs.startScan(l.procCtx, wdb.JobOrigin{UserID: uc.ID}, true,
+		waxbin.ScanRequest{LibraryPID: pid, ForceReconcile: true})
+	release()
+	if err != nil {
+		return Job{}, classify(err)
+	}
+	l.Audit.Record(ctx, uc, "library.reconcile", AuditTarget{Kind: "library", PID: apiLibraryPID, Name: l.libraryInfo(lib).Name},
+		map[string]any{"missingHeld": held, "reason": reason})
+	return l.Jobs.Status(ctx, apiPID(PrefixJob, jobPID))
 }
 
 // AddLibraryInput describes a runtime library-root creation. AllowAbsent

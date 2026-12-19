@@ -546,6 +546,10 @@
   "@libraryMenuDetachConfirmTitle": {
     "description": "Title of the confirmation that row asks before writing."
   },
+  "libraryMenuDetachWrite": "Write to files",
+  "@libraryMenuDetachWrite": {
+    "description": "Action on the message after a detach that left the track's file naming the release: detaches again with write-back so the file loses the release tags."
+  },
   "libraryMenuDetachWriteBackHelp": "Also clears the release tags in the track's file, so the next scan does not put it back",
   "@libraryMenuDetachWriteBackHelp": {
     "description": "Info on the detach confirmation's write-tags switch. Off leaves the catalog edit alone on disk, which is what a read-only library can still take."
@@ -553,6 +557,20 @@
   "libraryMenuDetached": "Detached from the release.",
   "@libraryMenuDetached": {
     "description": "Message after a detach lands."
+  },
+  "libraryMenuDetachedReadOnly": "Detached. The track's file still names the release and its library is read-only, so the next scan that re-reads it puts the track back. Library health lists it under \"{rule}\" until it can be written",
+  "@libraryMenuDetachedReadOnly": {
+    "description": "Message after a detach that left the track's file naming the release when the track's library or the server is read-only: the file cannot be written from here, so the message names the Health rule that keeps listing it.",
+    "placeholders": {
+      "rule": {
+        "type": "String",
+        "example": "File tags out of sync with the catalog"
+      }
+    }
+  },
+  "libraryMenuDetachedStripsOwed": "Detached. The track's file still names the release, so the next scan that re-reads it puts the track back",
+  "@libraryMenuDetachedStripsOwed": {
+    "description": "Message after a detach that left the track's file naming the release: the catalog moved, a rescan of the file undoes it until the tags are written."
   },
   "libraryMenuDetails": "Details",
   "@libraryMenuDetails": {

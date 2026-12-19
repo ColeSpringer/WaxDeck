@@ -387,6 +387,40 @@ void main() {
     expect(find.textContaining('none found'), findsNothing);
   });
 
+  testWidgets('lyrics left out as unofficial say how many, beside the asked', (
+    tester,
+  ) async {
+    EnrichmentCoverage lyrics({required int asked, required int left}) =>
+        EnrichmentCoverage(
+          artists: const CoverageCount(enriched: 0, total: 0),
+          releaseGroups: const CoverageCount(enriched: 0, total: 0),
+          books: const CoverageCount(enriched: 0, total: 0),
+          lyrics: const CoverageCount(enriched: 0, total: 12),
+          lyricsAsked: asked,
+          lyricsExcluded: left,
+        );
+    for (final (asked, left, caption) in <(int, int, String?)>[
+      (0, 0, null),
+      (0, 3, '3 left out as unofficial'),
+      (7, 0, '7 looked up, none found'),
+      (7, 3, '7 none found, 3 unofficial'),
+    ]) {
+      await _pump(
+        tester,
+        status: EnrichmentStatus(
+          coverage: lyrics(asked: asked, left: left),
+          running: false,
+        ),
+      );
+      if (caption == null) {
+        expect(find.textContaining('left out'), findsNothing);
+        expect(find.textContaining('none found'), findsNothing);
+      } else {
+        expect(find.text(caption), findsOneWidget);
+      }
+    }
+  });
+
   testWidgets('a pass that owed lookups or stopped early says so', (
     tester,
   ) async {

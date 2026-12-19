@@ -465,16 +465,23 @@ class ReviewEntry {
   final ReviewName? filedName;
 
   /// Origin-relative URL of the unit's picture, carrying its version in `v`.
-  /// While the files wait in staging it is the picture they carry, as
-  /// `getReviewEntryArt` serves it. Once they are in the library it is the
-  /// cover the item of its first file shows, for one file or several, as
-  /// `getItemArt` serves it: the file's own, else its album's or its release
-  /// group's. Absent while staged files carry no picture, and for an upload
-  /// batch's entries until the server has read their files' pictures, which a
-  /// `review` marker announces. Absent once they are in the library when every
-  /// file landed on an item the library already held, and when that item shows
-  /// none of those covers (an artist's photo or a genre's picture is not the
-  /// unit's).
+  /// While the files wait in staging it is the front their album or book would
+  /// take from the pictures they carry (the first cover in the order the
+  /// library files them, a picture standing in for a cover only when none
+  /// carries a real one), served by `getReviewEntryArt`. When they carry none
+  /// and land on an album or book the library holds that the caller can open,
+  /// it is that album's or book's cover, as `getItemArt` serves it. Once they
+  /// are in the library it is the cover the item of its first file shows, for
+  /// one file or several, as `getItemArt` serves it: the file's own, else its
+  /// album's or its release group's. Parts that made no item of their own and
+  /// joined a book the library held give that book's cover. Absent while staged
+  /// files carry no picture and land on nothing the caller can open, and for an
+  /// upload batch's entries until the server has read their files' pictures,
+  /// which a `review` marker announces. Absent once they are in the library
+  /// when every file landed on an item the library already held, unless they
+  /// are parts that joined a book, and when the caller cannot open the item or
+  /// book it would name. Absent too when the album, book or item shows none of
+  /// those covers (an artist's photo or a genre's picture is not the unit's).
   /// Arrives resolved against the client's base URL.
   final String? artUrl;
 }

@@ -70,6 +70,7 @@ models:
   DetachResult:
     fields:
       failures: {as: writeBackFailures}
+      readOnly: {default: false}
   DownloadFile: {as: DownloadFileInfo}
   EnrichFieldProposal:
     fields:
@@ -93,6 +94,7 @@ models:
   EnrichmentCoverage:
     fields:
       lyricsAsked: {default: 0}
+      lyricsExcluded: {default: 0}
   EnrichmentLastRun:
     fields:
       artistsEnriched: {default: 0}
@@ -777,6 +779,9 @@ operations:
     hand: true
     body: bytes
     named: [offset, bytes]
+  reconcileLibrary:
+    params:
+      pid: {as: libraryPid}
   refreshToken: {hand: true}
   rematchItem: {unwrap: reviewEntryId}
   removeLibrary:

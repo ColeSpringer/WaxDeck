@@ -146,6 +146,18 @@ abstract interface class AdminApi {
   /// Administrators only.
   Future<bool> setLibraryMedia(String libraryPid, String media);
 
+  /// `POST /libraries/{pid}/reconcile`: Mark a library's gone files missing.
+  ///
+  /// Starts an asynchronous scan of the one library that marks missing every
+  /// cataloged file it does not find there, past the guard a plain scan keeps
+  /// (`missingHeld`, `unreachableReason` `empty`): for files deleted on
+  /// purpose. A folder that is not there or does not answer marks nothing.
+  /// Items keep their ids, and one whose file a later scan finds again is back.
+  /// The scan runs to its end, the asker hears when it does, and the ask is
+  /// audited as `library.reconcile`. Scans serialize with other catalog jobs:
+  /// asking while another runs returns the conflict error. Administrators only.
+  Future<Job> reconcileLibrary(String libraryPid);
+
   /// `PUT /libraries/{pid}/read-only`: Set a library's read-only mode.
   ///
   /// Uploads, deletion, the file tools and its trash entries answer

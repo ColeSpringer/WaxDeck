@@ -349,6 +349,16 @@
       }
     }
   },
+  "toolsCountMissingHeld": "{count} kept though not found",
+  "@toolsCountMissingHeld": {
+    "description": "Counter in a finished scan's result: known files the scan did not find and kept listed, having read under half of them or found the folder empty. Shown only when there were any. Lower case: it sits in a comma-separated run of counters.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
   "toolsCountMoved": "moved {count}",
   "@toolsCountMoved": {
     "description": "Counter in a finished organize run's result: files moved into place. Lower case: it sits in a comma-separated run of counters.",
@@ -681,6 +691,10 @@
       }
     }
   },
+  "toolsRootEmpty": "folder empty",
+  "@toolsRootEmpty": {
+    "description": "Marker in a finished scan's result: a library's folder stood empty where the catalog knows files (a drive that is not mounted, say), so nothing under it was marked missing. Lower case: it sits in a comma-separated run of counters."
+  },
   "toolsRootUnreachable": "folder not reachable",
   "@toolsRootUnreachable": {
     "description": "Marker in a finished scan's result: a library's folder could not be reached (a drive that is not mounted, say), so nothing under it was marked missing. Lower case: it sits in a comma-separated run of counters."
@@ -700,6 +714,16 @@
       "copies": {
         "type": "int",
         "example": "3"
+      }
+    }
+  },
+  "toolsScanRunEmpty": "{library}: folder empty",
+  "@toolsScanRunEmpty": {
+    "description": "One library's line under a finished scan of several libraries, when that library's folder stood empty where the catalog knows files (a drive that is not mounted, say).",
+    "placeholders": {
+      "library": {
+        "type": "String",
+        "example": "Archive"
       }
     }
   },

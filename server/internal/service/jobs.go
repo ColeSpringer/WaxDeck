@@ -936,6 +936,7 @@ func scanTally(r scan.Result) ScanTallyDTO {
 		Unchanged: r.Unchanged, Errored: r.Errored, Relinked: r.Relinked, Reread: r.Reread,
 		Missing: r.Missing, Promoted: r.Promoted, Dropped: r.Dropped, Skipped: r.Skipped,
 		WalkErrors: r.WalkErrors, Links: r.Links, RootUnreachable: r.RootUnreachable, SubPathGone: r.SubPathGone,
+		RootReason: string(r.RootReason), MissingHeld: r.MissingHeld,
 	}
 }
 

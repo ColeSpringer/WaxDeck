@@ -384,6 +384,13 @@ func Open(ctx context.Context, cfg Config, store *wdb.DB, group *supervise.Group
 	// The window governs the provider-gated phases too, so it is set with
 	// or without a contact.
 	opts.Enrichment.RetryMissesAfterDays = cfg.EnrichmentRetryMissesDays
+	// Every unscoped pass and the coverage leave out marked items, with or
+	// without a contact: the provider-gated phases run without one.
+	exclude, err := enrichExclusionDoc()
+	if err != nil {
+		return nil, fmt.Errorf("enrichment exclusion: %w", err)
+	}
+	opts.Enrichment.Exclude = exclude
 	if cfg.EnrichmentContact != "" {
 		// Only with a contact: the rest of the block without one would look
 		// configured while still refusing every run.

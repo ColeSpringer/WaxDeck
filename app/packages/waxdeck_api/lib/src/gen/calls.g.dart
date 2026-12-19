@@ -184,6 +184,19 @@ mixin _AdminCalls on _WaxDeckTransport implements AdminApi {
         );
       });
 
+  Future<Response<Object?>> _reconcileLibrary(String pid) =>
+      _send('POST', '/libraries/${Uri.encodeComponent(pid)}/reconcile');
+
+  @override
+  Future<Job> reconcileLibrary(String libraryPid) => _guard(() async {
+    final response = await _reconcileLibrary(libraryPid);
+    return _decode(
+      response,
+      'reconcileLibrary',
+      (v, at) => decodeJob(wireObject(v, at), _wire),
+    );
+  });
+
   Future<Response<Object?>> _setLibraryReadOnly(
     String pid, {
     required LibraryReadOnly body,

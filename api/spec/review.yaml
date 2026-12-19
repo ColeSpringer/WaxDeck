@@ -92,9 +92,13 @@ paths:
         rendition the server stored when the entry opened, or for an
         upload batch's entry just after: answering opens no staged
         file, so a page of the queue costs one stored picture per row.
-        The entry's `artUrl` names this endpoint while its files are
-        staged. An entry whose files are in the library names the cover
-        its first file's item shows (`getItemArt`) instead.
+        The entry's `artUrl` names this endpoint while its staged files
+        carry a picture. An entry whose staged files carry none but
+        land on an album or book the library holds that the caller can
+        open names that one's cover (`getItemArt`), and one whose files
+        are in the library the cover its first file's item shows (or
+        the book its parts joined) to a caller who can open it,
+        instead.
         Readable by whoever may read the entry, as `getReviewEntry` is:
         administrators, and the caller whose upload, acquisition or
         rematch produced it.
@@ -972,17 +976,27 @@ components:
           description: >
             Origin-relative URL of the unit's picture, carrying its
             version in `v`. While the files wait in staging it is the
-            picture they carry, as `getReviewEntryArt` serves it. Once
-            they are in the library it is the cover the item of its
-            first file shows, for one file or several, as `getItemArt`
-            serves it: the file's own, else its album's or its release
-            group's. Absent while staged files carry no picture, and for
-            an upload batch's entries until the server has read their
-            files' pictures, which a `review` marker announces. Absent
-            once they are in the library when every file landed on an
-            item the library already held, and when that item shows none
-            of those covers (an artist's photo or a genre's picture is
-            not the unit's).
+            front their album or book would take from the pictures they
+            carry (the first cover in the order the library files them,
+            a picture standing in for a cover only when none carries a
+            real one), served by `getReviewEntryArt`. When they carry
+            none and land on an album or book the library holds that the
+            caller can open, it is that album's or book's cover, as
+            `getItemArt` serves it. Once they are in the library it is
+            the cover the item of its first file shows, for one file or
+            several, as `getItemArt` serves it: the file's own, else its
+            album's or its release group's. Parts that made no item of
+            their own and joined a book the library held give that
+            book's cover. Absent while staged files carry no picture and
+            land on nothing the caller can open, and for an upload
+            batch's entries until the server has read their files'
+            pictures, which a `review` marker announces. Absent once
+            they are in the library when every file landed on an item
+            the library already held, unless they are parts that joined
+            a book, and when the caller cannot open the item or book it
+            would name. Absent too when the album, book or item shows
+            none of those covers (an artist's photo or a genre's picture
+            is not the unit's).
           example: /api/v1/review/queue/rv-01JZX5N8QW3F4V9T2B7KD3M9R6/art?v=9f2c4e1ab07d
 
     CandidateSummary:

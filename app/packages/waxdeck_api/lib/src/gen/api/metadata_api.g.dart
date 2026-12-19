@@ -484,7 +484,7 @@ abstract interface class MetadataApi {
   /// Edits an entity's own fields, normalizing `barcode` and `country`.
   /// Clearing an `mbid` re-keys the entity, which may merge it into a twin
   /// (`mergedInto`) or move albums out of a release group (`movedAlbums`).
-  /// `stripsOwed` counts member files that may still name a cleared id.
+  /// `stripsOwed` counts member files that still name a cleared id.
   Future<MetadataEditResult> editEntity(
     String entityType,
     String entityPid, {
@@ -549,18 +549,25 @@ abstract interface class MetadataApi {
   ///
   /// Refused with `invalid-request` for an item that is not a track, one on no
   /// album, and an album's last member - that last one has nothing to detach
-  /// onto, so clear the album's `mbid` instead. A track whose chain carries no
-  /// MusicBrainz id is refused too, unless `writeBack` is set and its file
-  /// still names an id the catalog gave up, by a detach or an `mbid` clear
-  /// whose strip never reached the file. Such a call only strips, so an album's
-  /// last member is not refused: nothing in the catalog moves, the file loses
-  /// those ids, `oldAlbumPid` is absent and `newAlbumPid` names the album the
-  /// track sits on.
+  /// onto, so clear the album's `mbid` instead. A track whose own tags and
+  /// folder key an album that holds its id in its column alone, as a match or a
+  /// hand leaves it, is refused too, and so is one a merge's fold leads back to
+  /// its album: a detach would leave either where it is. A track whose chain
+  /// carries no MusicBrainz id is refused as well. Each of those is answered
+  /// instead when `writeBack` is set and the file still names an id the catalog
+  /// gave up, by a detach or an `mbid` clear whose strip never reached the
+  /// file. Such a call only strips, so an album's last member is not refused:
+  /// nothing in the catalog moves, the file loses those ids, `oldAlbumPid` is
+  /// absent and `newAlbumPid` names the album the track sits on.
   ///
-  /// `writeBack` also strips `MUSICBRAINZ_ALBUMID` and
-  /// `MUSICBRAINZ_RELEASEGROUPID` from the track's file, which is what stops
-  /// the next scan adopting it back; a file that cannot be written is reported
-  /// in `failures` while the detach stands.
+  /// `writeBack` strips `MUSICBRAINZ_ALBUMID` from the track's file, and
+  /// `MUSICBRAINZ_RELEASEGROUPID` too when the track left the release group,
+  /// each only from a file that names an id of what the track left. That is
+  /// what stops the next scan adopting it back. A file that cannot be written
+  /// is reported in `failures` while the detach stands. Without it the file
+  /// keeps the ids and `stripsOwed` counts it. A detach that leaves strips owed
+  /// queues a health sweep, which lists their items under the `write-unsynced`
+  /// rule.
   Future<DetachResult> detachItem(String pid, {bool writeBack = false});
 
   /// `PUT /items/{pid}/release-status`: Mark content unofficial.

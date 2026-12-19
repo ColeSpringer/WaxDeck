@@ -1193,6 +1193,27 @@ func (l *Ingest) planUnit(ctx context.Context, files []waxbin.AcquiredFile, kind
 	return l.lib.ImportAcquiredUnit(ctx, files, kind, meta)
 }
 
+// acquiredFiles is how the catalog is handed the staged files docs[rest]
+// of an entry, in that order. A download's picture stands in for a
+// cover, an upload's is the file's own. Each file records the address it
+// was downloaded from, its id coming from its own tags.
+func acquiredFiles(docs []reviewTrackDoc, rest []int) []waxbin.AcquiredFile {
+	files := make([]waxbin.AcquiredFile, len(rest))
+	for j, i := range rest {
+		doc := &docs[i]
+		files[j].Path, files[j].PlaceholderCover, files[j].SourceURL = doc.Path, doc.SourceType != "", doc.SourceURL
+	}
+	return files
+}
+
+// acquiredFront reads the front staged files would give their unit.
+func (l *Ingest) acquiredFront(ctx context.Context, files []waxbin.AcquiredFile, kind model.Kind, meta waxbin.AcquiredMeta) (*waxbin.AcquiredFront, error) {
+	if l.acquiredFrontHook != nil {
+		return l.acquiredFrontHook(ctx, files, kind, meta)
+	}
+	return l.lib.AcquiredUnitFront(ctx, files, kind, meta)
+}
+
 // heldFile is a staged file whose audio the library holds, or will once
 // the unit lands, right where it would go.
 type heldFile struct {
@@ -1268,14 +1289,7 @@ func (l *Ingest) importEntryFiles(ctx context.Context, uc *UserCtx, entry *wdb.R
 		return warnings, nil
 	}
 	kind, _ := kindForMediaType(entry.MediaType)
-	files := make([]waxbin.AcquiredFile, len(rest))
-	for j, i := range rest {
-		// A download's picture stands in for a cover; an upload's is the
-		// file's own. Each file records the address it was downloaded
-		// from, its id coming from its own tags.
-		doc := &payload.Tracks[i]
-		files[j].Path, files[j].PlaceholderCover, files[j].SourceURL = doc.Path, doc.SourceType != "", doc.SourceURL
-	}
+	files := acquiredFiles(payload.Tracks, rest)
 	// An entry's files all came one way: uploaded, or from one source.
 	meta := waxbin.AcquiredMeta{SourceType: payload.Tracks[rest[0]].SourceType, Copy: false, DupPolicy: model.DupAllow}
 	var book *bookUnit

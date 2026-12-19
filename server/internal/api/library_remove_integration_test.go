@@ -158,3 +158,134 @@ func TestAScanNamesTheLibrariesItCouldNotReach(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// A library whose folder was emptied lists why it is out of reach and how
+// many files its scan kept, and a library that lost most of its files
+// lists the count while staying reachable.
+func TestALibraryListsWhyItsFolderIsOutOfReach(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.rescanAndWait(t)
+	entries, err := os.ReadDir(h.library)
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("library folder = %v (%v), want the demo tracks", entries, err)
+	}
+	listed := func() Library {
+		libs := decode[Libraries](t, get(t, h.ts, "/api/v1/libraries", h.token)).Libraries
+		i := slices.IndexFunc(libs, func(l Library) bool { return l.Name == "lib" })
+		if i < 0 {
+			t.Fatalf("libraries = %+v, want lib", libs)
+		}
+		return libs[i]
+	}
+	wait := func(what string, ok func(Library) bool) Library {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			if lib := listed(); ok(lib) {
+				return lib
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("library = %+v, want %s", listed(), what)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	if lib := listed(); lib.Unreachable != nil || lib.UnreachableReason != nil || lib.MissingHeld != nil {
+		t.Fatalf("library = %+v, want no reach words while it is whole", lib)
+	}
+
+	var kept []string
+	for _, e := range entries {
+		kept = append(kept, e.Name())
+	}
+	for _, name := range kept[:len(kept)-1] {
+		if err := os.RemoveAll(filepath.Join(h.library, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.rescanAndWait(t)
+	held := wait("the held files counted", func(l Library) bool { return l.MissingHeld != nil })
+	if *held.MissingHeld < 1 || held.Unreachable != nil || held.UnreachableReason != nil {
+		t.Errorf("library = %+v, want files held and no reach words", held)
+	}
+
+	if err := os.RemoveAll(filepath.Join(h.library, kept[len(kept)-1])); err != nil {
+		t.Fatal(err)
+	}
+	pid := h.rescanAndWait(t)
+	lib := wait("listed out of reach as empty", func(l Library) bool { return l.UnreachableReason != nil })
+	if lib.Unreachable == nil || !*lib.Unreachable || *lib.UnreachableReason != "empty" || lib.MissingHeld == nil || *lib.MissingHeld < 1 {
+		t.Errorf("library = %+v, want unreachable, reason empty and the held count", lib)
+	}
+	j := decode[Job](t, get(t, h.ts, "/api/v1/jobs/"+pid, h.token))
+	runs, _ := (*j.Result)["runs"].([]any)
+	if len(runs) != 1 {
+		t.Fatalf("runs = %v, want the one library's", (*j.Result)["runs"])
+	}
+	run := runs[0].(map[string]any)
+	if run["rootReason"] != "empty" || count(t, run, "missingHeld") < 1 {
+		t.Errorf("run = %v, want rootReason empty and the held count", run)
+	}
+	if (*j.Result)["rootReason"] != "empty" {
+		t.Errorf("result = %v, want the reason on a scan of one library", *j.Result)
+	}
+}
+
+// Reconciling a library whose last scan held files answers 202 with the
+// scan of that library, which marks them missing so the listing holds
+// none. A member is refused, as is an unknown library.
+func TestReconcileLibraryAnswersAJob(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.rescanAndWait(t)
+	entries, err := os.ReadDir(h.library)
+	if err != nil || len(entries) < 2 {
+		t.Fatalf("library folder = %v (%v), want the demo tracks", entries, err)
+	}
+	for _, e := range entries[:len(entries)-1] {
+		if err := os.RemoveAll(filepath.Join(h.library, e.Name())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.rescanAndWait(t)
+	listed := func() Library {
+		libs := decode[Libraries](t, get(t, h.ts, "/api/v1/libraries", h.token)).Libraries
+		i := slices.IndexFunc(libs, func(l Library) bool { return l.Name == "lib" })
+		if i < 0 {
+			t.Fatalf("libraries = %+v, want lib", libs)
+		}
+		return libs[i]
+	}
+	lib := listed()
+	for deadline := time.Now().Add(10 * time.Second); lib.MissingHeld == nil; lib = listed() {
+		if time.Now().After(deadline) {
+			t.Fatalf("library = %+v, want the held files counted", lib)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	resp := h.postJSON(t, "/api/v1/users", map[string]any{"username": "listener", "password": "long-enough-pw"})
+	wantStatus(t, resp, 201, "create a member")
+	member := loginAs(t, h.ts, "listener", "long-enough-pw").Token
+	wantStatus(t, reqAs(t, h, "POST", "/api/v1/libraries/"+lib.Pid+"/reconcile", member, nil), 403, "a member reconciling")
+	wantStatus(t, reqAs(t, h, "POST", "/api/v1/libraries/lb-01JZX5N8QW3F4V9T2B7KD3M9R6/reconcile", h.token, nil), 404, "an unknown library")
+
+	resp = reqAs(t, h, "POST", "/api/v1/libraries/"+lib.Pid+"/reconcile", h.token, nil)
+	if resp.StatusCode != 202 {
+		t.Fatalf("reconcile status = %d, want 202", resp.StatusCode)
+	}
+	job := decode[Job](t, resp)
+	if job.Kind != "scan" || job.Target == nil || job.Target.Pid != lib.Pid {
+		t.Fatalf("job = %+v, want a scan of %s", job, lib.Pid)
+	}
+	if j := waitForJobDone(t, h, h.token, job.Pid); j.State != "done" || count(t, *j.Result, "missing") < 1 {
+		t.Fatalf("the reconcile = %+v, want it done with files marked missing", j)
+	}
+	for deadline := time.Now().Add(10 * time.Second); lib.MissingHeld != nil; lib = listed() {
+		if time.Now().After(deadline) {
+			t.Fatalf("library = %+v, want nothing held after the reconcile", lib)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}

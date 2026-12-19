@@ -98,6 +98,9 @@ type EnrichmentCoverageDTO struct {
 	Lyrics        CoverageCountDTO
 	// LyricsAsked counts tracks whose lookup found no lyrics.
 	LyricsAsked int
+	// LyricsExcluded counts tracks left out of Lyrics and LyricsAsked
+	// because they are marked unofficial.
+	LyricsExcluded int
 }
 
 // EnrichmentLastRunDTO is what the most recent finished pass did: the
@@ -407,10 +410,13 @@ func (l *Enrichment) progress(ctx context.Context) (EnrichmentStatusDTO, error) 
 	out.Coverage.Books.Enriched = cov.Books
 	out.Coverage.Lyrics = CoverageCountDTO{Enriched: cov.TracksWithLyrics, Total: cov.Tracks}
 	out.Coverage.LyricsAsked = cov.TracksLyricsAsked
+	out.Coverage.LyricsExcluded = cov.TracksExcluded
 	// The other totals come from the read side, best effort: artists from
-	// the facet's buckets, books from a kind count. No release-group count
-	// is exposed, so that total stays zero, meaning unknown.
-	if fr, ferr := l.lib.Facet(ctx, query.New(query.EntityItems).Build(), read.GroupArtist, "", 0, ""); ferr == nil {
+	// the facet's buckets, books from a kind count, both leaving out the
+	// items the library's rule keeps out of every pass. No release-group
+	// count is exposed, so that total stays zero, meaning unknown.
+	official := query.Not{Node: unofficialRule()}
+	if fr, ferr := l.lib.Facet(ctx, query.New(query.EntityItems).WhereNode(official).Build(), read.GroupArtist, "", 0, ""); ferr == nil {
 		n := 0
 		for _, b := range fr.Buckets {
 			if !b.IsUnknown {
@@ -418,10 +424,15 @@ func (l *Enrichment) progress(ctx context.Context) (EnrichmentStatusDTO, error) 
 			}
 		}
 		out.Coverage.Artists.Total = n
+		// An artist enriched before its items were marked still has its
+		// row, so the count is held to the total.
+		out.Coverage.Artists.Enriched = min(out.Coverage.Artists.Enriched, n)
 	}
 	if n, cerr := l.lib.Count(ctx, query.New(query.EntityItems).
-		Where("kind", query.OpIs, string(model.KindBook)).Build(), ""); cerr == nil {
+		Where("kind", query.OpIs, string(model.KindBook)).WhereNode(official).Build(), ""); cerr == nil {
 		out.Coverage.Books.Total = n
+		// Likewise a book enriched before it was marked.
+		out.Coverage.Books.Enriched = min(out.Coverage.Books.Enriched, n)
 	}
 
 	// One job read answers both: whether a pass is in flight, and what the
@@ -894,10 +905,8 @@ func (l *Enrichment) markedUnofficial(ctx context.Context, pid model.PID) (bool,
 		if t.Key != releaseStatusKey {
 			continue
 		}
-		for _, v := range t.Values {
-			if v == releaseStatusUnofficial || v == releaseStatusBootleg {
-				return true, nil
-			}
+		if marksUnofficial(t.Values) {
+			return true, nil
 		}
 	}
 	return false, nil

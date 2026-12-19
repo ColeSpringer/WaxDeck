@@ -11,6 +11,7 @@ import (
 
 	"github.com/colespringer/waxbin/jobs"
 	"github.com/colespringer/waxbin/model"
+	"github.com/colespringer/waxbin/scan"
 	"github.com/colespringer/waxbin/waxerr"
 )
 
@@ -90,6 +91,9 @@ func jobBody(j Job) string {
 		case r.Links > 1:
 			body += fmt.Sprintf(", %d links not followed", r.Links)
 		}
+		if n := keptNotFound(r); n > 0 {
+			body += fmt.Sprintf(", %d kept though not found", n)
+		}
 		if r.RootUnreachable {
 			body += "; " + unreachableFolders(r)
 		}
@@ -140,23 +144,61 @@ func jobBody(j Job) string {
 	return subject + " finished"
 }
 
-// unreachableFolders says which library folder a scan could not reach:
+// keptNotFound counts the known files a scan did not find and kept
+// listed in the libraries whose folder it reached.
+func keptNotFound(r *ScanTallyDTO) int {
+	if len(r.Runs) == 0 {
+		if r.RootUnreachable {
+			return 0
+		}
+		return r.MissingHeld
+	}
+	n := 0
+	for _, run := range r.Runs {
+		if !run.RootUnreachable {
+			n += run.MissingHeld
+		}
+	}
+	return n
+}
+
+// unreachableFolders says which library folder a scan could not reach
+// and, for a folder standing empty, that its drive may not be mounted:
 // the one library's, or each named run's under a scan of several.
 func unreachableFolders(r *ScanTallyDTO) string {
 	if len(r.Runs) > 1 {
-		var names []string
+		var out, empty []string
 		for _, run := range r.Runs {
-			if run.RootUnreachable && run.Library != "" {
-				names = append(names, run.Library)
+			switch {
+			case !run.RootUnreachable || run.Library == "":
+			case run.RootReason == string(scan.RootEmpty):
+				empty = append(empty, run.Library)
+			default:
+				out = append(out, run.Library)
 			}
 		}
-		switch len(names) {
+		var said []string
+		switch len(out) {
 		case 0:
-			return "a library folder is not reachable"
+			if len(empty) == 0 {
+				return "a library folder is not reachable"
+			}
 		case 1:
-			return "the folder of " + names[0] + " is not reachable"
+			said = append(said, "the folder of "+out[0]+" is not reachable")
+		default:
+			said = append(said, "the folders of "+strings.Join(out, ", ")+" are not reachable")
 		}
-		return "the folders of " + strings.Join(names, ", ") + " are not reachable"
+		switch len(empty) {
+		case 0:
+		case 1:
+			said = append(said, "the folder of "+empty[0]+" is empty (is its drive mounted?)")
+		default:
+			said = append(said, "the folders of "+strings.Join(empty, ", ")+" are empty (are their drives mounted?)")
+		}
+		return strings.Join(said, " and ")
+	}
+	if len(r.Runs) == 1 && r.Runs[0].RootReason == string(scan.RootEmpty) {
+		return "the library folder is empty (is its drive mounted?)"
 	}
 	return "the library folder is not reachable"
 }

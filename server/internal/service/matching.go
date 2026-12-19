@@ -40,7 +40,28 @@ import (
 const (
 	releaseStatusKey        = "RELEASESTATUS"
 	releaseStatusUnofficial = "unofficial"
+	// releaseStatusBootleg is the second value the exemption honors:
+	// pre-tagged content (the review flow itself only writes
+	// releaseStatusUnofficial).
+	releaseStatusBootleg = "bootleg"
 )
+
+// unofficialRule matches the items marked unofficial or bootleg, in any
+// case. Contains is case-insensitive where an equality test is not, and
+// no other MusicBrainz status contains either word.
+func unofficialRule() query.Node {
+	field := "tag." + releaseStatusKey
+	return query.Or{Nodes: []query.Node{
+		query.Cond{Field: field, Op: query.OpContains, Value: releaseStatusUnofficial},
+		query.Cond{Field: field, Op: query.OpContains, Value: releaseStatusBootleg},
+	}}
+}
+
+// enrichExclusionDoc is the rule document the library leaves out of
+// every unscoped enrichment pass and its coverage.
+func enrichExclusionDoc() (json.RawMessage, error) {
+	return query.MarshalRule(query.New(query.EntityItems).WhereNode(unofficialRule()).Build())
+}
 
 // Review entry lifecycle states.
 const (

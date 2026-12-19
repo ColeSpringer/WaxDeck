@@ -849,8 +849,9 @@ func (s *Server) SetItemKind(ctx context.Context, req SetItemKindRequestObject) 
 
 // DetachItem pulls one track off its mbid-pinned release. Curate-gated
 // like every item mutation beside it; the refusals are upstream's own
-// sentences, which name the case (a non-track, a chain with no id, an
-// album's last member).
+// sentences, which name the case (a non-track, a chain with no id, a
+// track its own tags or a merge's fold keep on an album holding its id in
+// its column alone, an album's last member).
 func (s *Server) DetachItem(ctx context.Context, req DetachItemRequestObject) (DetachItemResponseObject, error) {
 	uc := userCtx(ctx)
 	if !s.svc.Ingest.CanCurateItem(ctx, uc, string(req.Pid)) {
@@ -873,6 +874,12 @@ func (s *Server) DetachItem(ctx context.Context, req DetachItemRequestObject) (D
 	}
 	if out.NewReleaseGroupPID != "" {
 		res.NewReleaseGroupPid = new(out.NewReleaseGroupPID)
+	}
+	if out.StripsOwed > 0 {
+		res.StripsOwed = new(out.StripsOwed)
+		if out.ReadOnly {
+			res.ReadOnly = new(true)
+		}
 	}
 	if fs := s.writeBackFailuresJSON(ctx, uc, out.Failures); len(fs) > 0 {
 		res.Failures = &fs

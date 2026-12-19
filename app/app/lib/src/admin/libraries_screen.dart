@@ -221,8 +221,8 @@ class _LibraryTable extends ConsumerWidget {
 
 /// A library's name, with what the server says of it beside its policy:
 /// that its configuration names it, that its folder was out of reach at the
-/// newest scan or watcher look, or that it is managed and refuses the
-/// server's writes.
+/// newest scan or watcher look and why, that files its scan did not find
+/// stay listed, or that it is managed and refuses the server's writes.
 class _LibraryName extends StatelessWidget {
   const _LibraryName({required this.library});
 
@@ -238,7 +238,15 @@ class _LibraryName extends StatelessWidget {
       if (library.configured)
         caption(l10n.adminLibraryConfigured, colors.textTertiary),
       if (library.unreachable)
-        caption(l10n.adminLibraryUnreachable, colors.error),
+        caption(
+          _unreachableCaption(l10n, library.unreachableReason),
+          colors.error,
+        )
+      else if ((library.missingHeld ?? 0) > 0)
+        caption(
+          l10n.adminLibraryMissingHeld(library.missingHeld!),
+          colors.textSecondary,
+        ),
       if (library.managed && library.writable == false)
         caption(l10n.adminLibraryUnwritable, colors.error),
     ];
@@ -256,13 +264,31 @@ class _LibraryName extends StatelessWidget {
   }
 }
 
-/// A library's menu: removing it, behind its name typed back. A library
-/// the configuration names comes back at every start, so its row says
-/// where it is removed instead.
+String _unreachableCaption(AppLocalizations l10n, String? reason) =>
+    switch (reason) {
+      'gone' => l10n.adminLibraryUnreachableGone,
+      'no-answer' => l10n.adminLibraryUnreachableNoAnswer,
+      'unreadable' => l10n.adminLibraryUnreachableUnreadable,
+      'empty' => l10n.adminLibraryUnreachableEmpty,
+      _ => l10n.adminLibraryUnreachable,
+    };
+
+/// A library's menu: marking missing the files its last scan kept listed,
+/// and removing it, each behind its name typed back. A library the
+/// configuration names comes back at every start, so its row says where
+/// it is removed instead.
 class _LibraryMenu extends ConsumerWidget {
   const _LibraryMenu({required this.library});
 
   final LibraryInfo library;
+
+  /// Whether a scan found the folder empty, or reached it and kept files
+  /// it did not find listed: what a reconcile marks missing. A folder out
+  /// of reach for another reason marks nothing.
+  bool get _held =>
+      library.media != 'podcast' &&
+      (library.unreachableReason == 'empty' ||
+          (!library.unreachable && (library.missingHeld ?? 0) > 0));
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -272,6 +298,14 @@ class _LibraryMenu extends ConsumerWidget {
       label: l10n.adminLibraryActions(library.name),
       semanticsId: SemanticsIds.libraryMenu(library.pid),
       items: <WaxMenuItem<String>>[
+        if (_held)
+          WaxMenuItem<String>(
+            value: 'reconcile',
+            label: l10n.adminLibraryReconcile,
+            glyph: WaxIcons.detach,
+            destructive: true,
+            semanticsId: SemanticsIds.libraryReconcile(library.pid),
+          ),
         WaxMenuItem<String>(
           value: 'remove',
           label: l10n.adminLibraryRemove,
@@ -282,8 +316,39 @@ class _LibraryMenu extends ConsumerWidget {
           semanticsId: SemanticsIds.libraryRemove(library.pid),
         ),
       ],
-      onSelected: (_) => _remove(context),
+      onSelected: (action) => switch (action) {
+        'reconcile' => _reconcile(context),
+        _ => _remove(context),
+      },
     );
+  }
+
+  Future<void> _reconcile(BuildContext context) async {
+    final l10n = context.l10n;
+    // The row can be gone by the answer, and the container outlives it.
+    final container = ProviderScope.containerOf(context, listen: false);
+    final messenger = container.read(shellMessengerProvider);
+    final confirmed = await showTypedConfirm(
+      context,
+      title: l10n.adminLibraryReconcileTitle(library.name),
+      message: l10n.adminLibraryReconcileBody(library.missingHeld ?? 0),
+      confirmWord: library.name,
+      confirmLabel: l10n.adminLibraryReconcileAction,
+      fieldSemanticsId: SemanticsIds.confirmField,
+      confirmSemanticsId: SemanticsIds.libraryReconcileConfirm,
+      cancelSemanticsId: SemanticsIds.confirmCancel,
+    );
+    if (!confirmed) return;
+    try {
+      await container.read(repositoryProvider).reconcileLibrary(library.pid);
+      messenger.show(l10n.adminLibraryReconciling(library.name));
+    } on WaxDeckApiException catch (error) {
+      messenger.show(explainError(l10n, error));
+    }
+    container
+      ..invalidate(librariesProvider)
+      ..invalidate(libraryCountsProvider)
+      ..invalidate(adminJobsProvider);
   }
 
   Future<void> _remove(BuildContext context) async {

@@ -225,7 +225,12 @@ class JobRow extends ConsumerWidget {
           // cataloged, which the counts alone would not say.
           if (n('links') case final v? when v > 0)
             l10n.toolsCountLinksNotFollowed(v),
-          if (r['rootUnreachable'] == true) l10n.toolsRootUnreachable,
+          if (_keptNotFound(r) case final v when v > 0)
+            l10n.toolsCountMissingHeld(v),
+          if (r['rootUnreachable'] == true)
+            r['rootReason'] == 'empty'
+                ? l10n.toolsRootEmpty
+                : l10n.toolsRootUnreachable,
         ],
         'enrich' => <String>[
           if (n('lyricsMatched') case final v?) l10n.toolsCountLyrics(v),
@@ -282,6 +287,21 @@ class JobRow extends ConsumerWidget {
     return parts.isEmpty ? null : parts.join(', ');
   }
 
+  /// The known files a scan did not find and kept listed in the libraries
+  /// whose folder it reached: a run out of reach says its own words.
+  int _keptNotFound(Map<String, Object?> r) {
+    final runs = r['runs'];
+    if (runs is List && runs.isNotEmpty) {
+      return runs
+          .whereType<Map<Object?, Object?>>()
+          .where((run) => run['rootUnreachable'] != true)
+          .fold(0, (sum, run) => sum + (summaryCount(run['missingHeld']) ?? 0));
+    }
+    return r['rootUnreachable'] == true
+        ? 0
+        : summaryCount(r['missingHeld']) ?? 0;
+  }
+
   /// A scan of several libraries says what it found in each, the
   /// administrator's breakdown of the line above; one library's run is
   /// that line.
@@ -294,7 +314,9 @@ class JobRow extends ConsumerWidget {
       for (final run in runs.whereType<Map<Object?, Object?>>())
         if (run['library'] ?? run['libraryPid'] case final String name)
           run['rootUnreachable'] == true
-              ? l10n.toolsScanRunUnreachable(name)
+              ? run['rootReason'] == 'empty'
+                    ? l10n.toolsScanRunEmpty(name)
+                    : l10n.toolsScanRunUnreachable(name)
               : l10n.toolsScanRun(
                   name,
                   summaryCount(run['audioFiles']) ?? 0,

@@ -236,3 +236,124 @@ func TestDetachWithWriteBackStripsWhatACatalogOnlyDetachLeft(t *testing.T) {
 		t.Fatalf("file release id = %q, want it stripped", got)
 	}
 }
+
+// A catalog-only detach of a member whose file names the release owes that
+// file its strip, and the answer says so. Detaching again with write-back
+// strips it, and the answer carries no count.
+func TestADetachReportsTheStripItOwes(t *testing.T) {
+	t.Parallel()
+	h, _, pid, path := pinnedHarness(t)
+	resp := h.postJSON(t, "/api/v1/items/"+pid+"/detach", map[string]any{})
+	if resp.StatusCode != 200 {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("detach status = %d: %s", resp.StatusCode, body)
+	}
+	out := decode[DetachResult](t, resp)
+	if out.StripsOwed == nil || *out.StripsOwed != 1 {
+		t.Fatalf("stripsOwed = %v, want the track's file", out.StripsOwed)
+	}
+	resp = h.postJSON(t, "/api/v1/items/"+pid+"/detach", map[string]any{"writeBack": true})
+	if resp.StatusCode != 200 {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("repeated detach status = %d: %s", resp.StatusCode, body)
+	}
+	if out := decode[DetachResult](t, resp); out.StripsOwed != nil {
+		t.Fatalf("stripsOwed = %d after the strip was written, want it absent", *out.StripsOwed)
+	}
+	if got := releaseIDOf(t, path); got != "" {
+		t.Fatalf("file release id = %q, want it stripped", got)
+	}
+}
+
+// A catalog-only detach whose file still names the release says the file
+// cannot be written when its library is read-only, so a client points at
+// the health rule in place of a write the server would refuse. A writable
+// library leaves readOnly absent.
+func TestADetachSaysWhenItsStripCannotBeWritten(t *testing.T) {
+	t.Parallel()
+	detach := func(h *harness, pid string) DetachResult {
+		t.Helper()
+		resp := h.postJSON(t, "/api/v1/items/"+pid+"/detach", map[string]any{})
+		if resp.StatusCode != 200 {
+			body, _ := io.ReadAll(resp.Body)
+			t.Fatalf("detach status = %d: %s", resp.StatusCode, body)
+		}
+		return decode[DetachResult](t, resp)
+	}
+
+	writable, _, pid, _ := pinnedHarness(t)
+	if out := detach(writable, pid); out.StripsOwed == nil || out.ReadOnly != nil {
+		t.Fatalf("writable detach = stripsOwed %v readOnly %v, want a strip owed and readOnly absent", out.StripsOwed, out.ReadOnly)
+	}
+
+	h, _, pid, path := pinnedHarness(t)
+	for _, lib := range decode[Libraries](t, get(t, h.ts, "/api/v1/libraries", h.token)).Libraries {
+		if lib.Name == "pinned" {
+			wantStatus(t, h.putJSON(t, "/api/v1/libraries/"+lib.Pid+"/read-only", map[string]any{"readOnly": true}),
+				200, "flag the pinned library read-only")
+		}
+	}
+	out := detach(h, pid)
+	if out.StripsOwed == nil || *out.StripsOwed != 1 {
+		t.Fatalf("stripsOwed = %v, want the track's file", out.StripsOwed)
+	}
+	if out.ReadOnly == nil || !*out.ReadOnly {
+		t.Fatalf("readOnly = %v, want true for a read-only library", out.ReadOnly)
+	}
+	wantStatus(t, h.postJSON(t, "/api/v1/items/"+pid+"/detach", map[string]any{"writeBack": true}),
+		409, "writing the strip to a read-only library")
+	if releaseIDOf(t, path) == "" {
+		t.Fatal("a refused write stripped the file")
+	}
+}
+
+// A member of an album whose folder and tags key it, given its id in the
+// catalog alone (set by hand here: the API cannot send an enrichment
+// source, and WaxBin refuses both the same way), has nothing to leave:
+// a detach would put it back. The refusal is upstream's sentence under
+// invalid-request.
+func TestDetachRefusesAMemberOfAnAlbumHoldingItsIDInItsColumn(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	var specs []fixtures.Spec
+	for i, title := range []string{"Loose One", "Loose Two", "Loose Three"} {
+		specs = append(specs, fixtures.Spec{
+			Name: "loose-" + string(rune('a'+i)), Codec: fixtures.CodecFLAC,
+			Duration: time.Duration(5+i) * time.Second,
+			Tags: map[string]string{
+				"TITLE": title, "ARTIST": "Loose Trio", "ALBUMARTIST": "Loose Trio",
+				"ALBUM": "Loose Release", "DATE": "2012",
+			},
+		})
+	}
+	if _, err := fixtures.Generate(dir, specs...); err != nil {
+		t.Fatalf("generating the loose fixtures: %v", err)
+	}
+	h := newHarness(t, service.Root{Name: "loose", Path: dir})
+	var pid, album string
+	for _, it := range h.items(t, "?limit=100").Items {
+		if it.Title == "Loose One" && it.AlbumPid != nil {
+			pid, album = it.Pid, *it.AlbumPid
+		}
+	}
+	if pid == "" {
+		t.Fatal("the loose fixture did not scan")
+	}
+	resp := h.patchJSON(t, "/api/v1/entities/album/"+album, map[string]any{
+		"edits": map[string]string{"mbid": "77777777-7777-7777-7777-777777777777"},
+	})
+	if resp.StatusCode != 200 {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("id set status = %d: %s", resp.StatusCode, body)
+	}
+	resp.Body.Close()
+
+	resp = h.postJSON(t, "/api/v1/items/"+pid+"/detach", map[string]any{})
+	if resp.StatusCode != 400 {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("detach status = %d, want 400: %s", resp.StatusCode, body)
+	}
+	if e := decode[Error](t, resp); e.Code != "invalid-request" || e.Message == "" {
+		t.Fatalf("refusal = %+v, want invalid-request with upstream's sentence", e)
+	}
+}

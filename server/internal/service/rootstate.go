@@ -52,6 +52,19 @@ func (r *rootReach) unreachable(pid model.PID) bool {
 	return r.byLib[pid].unreachable
 }
 
+// listing is what the console shows of the library pid's reach: whether
+// the folder is out of reach, why when it is and the word named a reason,
+// and the known files the last whole scan kept though it did not find them.
+func (r *rootReach) listing(pid model.PID) (unreachable bool, reason string, missingHeld int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	at := r.byLib[pid]
+	if at.unreachable {
+		reason = string(at.reason)
+	}
+	return at.unreachable, reason, at.missingHeld
+}
+
 // outOfReach reports whether the library pid's folder was out of reach at
 // the newest word of a scan or of the watcher's looks.
 func (l *Roots) outOfReach(pid model.PID) bool {
@@ -207,8 +220,13 @@ func (l *Roots) noteReach(ctx context.Context, news reachNews) {
 	}
 	for _, c := range news.gone {
 		root, _ := rootOf(c)
-		l.log.Warn("library root is not reachable; its items stay listed and play once it is back",
-			"library", root.Name, "path", cmp.Or(root.Path, c.name), "reason", c.reason)
+		msg := "library root is not reachable; its items stay listed and play once it is back"
+		if c.reason == scan.RootEmpty {
+			// WaxBin's own line names a CLI the image does not ship.
+			msg = "library root is not reachable: its folder is empty where the catalog knows files, so its items stay listed. " +
+				"Mount its volume (under Docker a volume mounted after the container started is seen once you restart the container), or if the library was emptied on purpose, use Mark gone files missing in its menu on the libraries screen"
+		}
+		l.log.Warn(msg, "library", root.Name, "path", cmp.Or(root.Path, c.name), "reason", c.reason)
 	}
 	for _, c := range news.back {
 		if root, ok := rootOf(c); ok {

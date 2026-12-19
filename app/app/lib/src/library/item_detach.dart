@@ -1,12 +1,19 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
 import '../providers.dart';
+import '../settings/settings_registry.dart';
+import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/shell_messages.dart';
 import '../sync/catalog_writes.dart';
+
+const _healthRule = 'write-unsynced';
 
 /// Confirms and performs a per-member detach: the track leaves the
 /// release a MusicBrainz id pins it to and lands on the album its own
@@ -18,6 +25,11 @@ import '../sync/catalog_writes.dart';
 /// the whole call with it on, and the catalog-only detach the API
 /// supports is the only way to fix a mis-scan there. A switch says
 /// which one is happening; pinning it hid the choice and the failure.
+/// A catalog-only detach whose file still names the release says so and
+/// offers the same detach again with write-back, which strips it. Where
+/// the track's library or the server is read-only that repeat is refused,
+/// so the message points at the health rule that keeps listing the file,
+/// with a way there for an administrator only.
 ///
 /// Takes no `ref`, like [confirmDeleteItem] beside it: the sheet that
 /// offered this is popped before the server answers, so the listings
@@ -27,6 +39,8 @@ Future<void> confirmDetachItem(
   required String pid,
 }) async {
   final l10n = context.l10n;
+  // Taken now: the sheet this came from is gone when the answer arrives.
+  final router = GoRouter.of(context);
   final container = ProviderScope.containerOf(context, listen: false);
   final messenger = container.read(shellMessengerProvider);
   final writes = container.read(catalogWritesProvider);
@@ -70,21 +84,62 @@ Future<void> confirmDetachItem(
     ),
   );
   if (!(confirmed ?? false)) return;
-  try {
-    final result = await container
-        .read(repositoryProvider)
-        .detachItem(pid, writeBack: writeBack);
-    // Both albums, the one the track left and the one it landed on, and
-    // the index that now lists one more. The server's hint is on its way
-    // too; this is what makes the move show now.
-    writes.landed();
-    messenger.show(
-      <String>[
-        l10n.libraryMenuDetached,
+  Future<void> detach({required bool strip, bool repeat = false}) async {
+    try {
+      final result = await container
+          .read(repositoryProvider)
+          .detachItem(pid, writeBack: strip);
+      // Both albums, the one the track left and the one it landed on, and
+      // the index that now lists one more. The server's hint is on its way
+      // too; this is what makes the move show now.
+      writes.landed();
+      final owed = result.stripsOwed != null;
+      final stuck = owed && result.readOnly;
+      final text = <String>[
+        if (stuck)
+          l10n.libraryMenuDetachedReadOnly(l10n.healthWriteUnsynced)
+        else if (owed)
+          l10n.libraryMenuDetachedStripsOwed
+        else
+          l10n.libraryMenuDetached,
         if (result.writeBackFailures.isNotEmpty) l10n.metadataWriteBackWarning,
-      ].join('\n'),
-    );
-  } on WaxDeckApiException catch (e) {
-    messenger.show(explainRefusal(l10n, e), channel: ShellChannel.itemDetach);
+      ].join('\n');
+      // The file still names the release, so a rescan of it puts the track
+      // back. Without write-back the strip is one tap away, or the health
+      // rule when the file cannot be written. With it the write was refused
+      // or failed, and the warning says so.
+      if (stuck && !strip && !container.read(isAdminProvider)) {
+        // Health is an administrator's page, so an uploader gets the
+        // message alone.
+        messenger.show(text, persist: true);
+      } else if (stuck && !strip) {
+        messenger.show(
+          text,
+          actionLabel: l10n.commonOpen,
+          onAction: () => router.go(WaxRoute.healthRule(_healthRule)),
+          actionSemanticsId: SemanticsIds.itemMenuDetachOpen,
+          persist: true,
+        );
+      } else if (owed && !strip) {
+        messenger.show(
+          text,
+          actionLabel: l10n.libraryMenuDetachWrite,
+          onAction: () => unawaited(detach(strip: true, repeat: true)),
+          actionSemanticsId: SemanticsIds.itemMenuDetachWrite,
+          persist: true,
+        );
+      } else {
+        messenger.show(text);
+      }
+    } on WaxDeckApiException catch (e) {
+      // The first call's refusals name the case, so they keep the
+      // server's words. The repeat is a fixed request: the table's.
+      messenger.show(
+        repeat ? explainError(l10n, e) : explainRefusal(l10n, e),
+        channel: ShellChannel.itemDetach,
+      );
+    }
   }
+
+  await detach(strip: writeBack);
 }

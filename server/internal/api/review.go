@@ -48,7 +48,8 @@ func reviewEntryJSON(e service.ReviewEntryDTO) ReviewEntry {
 		out.Revertible = new(true)
 	}
 	out.FiledName = reviewNameJSON(e.FiledName)
-	// The item's or album's cover once the files are in the library,
+	// The catalog cover the entry names (the album or book staged files
+	// join, or once filed its first item or the book its parts joined),
 	// else the entry's own rendition of what its staged files carry.
 	if e.ArtPID != "" {
 		out.ArtUrl = artURL(e.ArtPID, e.ArtHash)

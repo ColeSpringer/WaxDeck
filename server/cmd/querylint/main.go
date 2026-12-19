@@ -64,8 +64,9 @@ var allowed = map[string]map[string]bool{
 	// The genre normalizer rewrites tags wherever they are.
 	"genres.go": {"runGenreNormalize": true},
 	// A review unit is every track of an album, including ones already
-	// retired, or the unit splits in two.
-	"matching.go": {"albumUnit": true},
+	// retired, or the unit splits in two. The enrichment exclusion is a
+	// rule document the library applies itself, never a listing.
+	"matching.go": {"albumUnit": true, "enrichExclusionDoc": true},
 	// Coverage counts answer "of everything in the catalog, how much is
 	// enriched"; filtering would flatter the number.
 	"enrichment.go": {"progress": true},

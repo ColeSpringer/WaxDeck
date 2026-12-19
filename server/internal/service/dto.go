@@ -183,6 +183,11 @@ type ScanTallyDTO struct {
 	FilesSeen, AudioFiles, Created, Updated, SidecarsUpdated, Copies, Unchanged, Errored int
 	Relinked, Reread, Missing, Promoted, Dropped, Skipped, WalkErrors, Links             int
 	RootUnreachable, SubPathGone                                                         bool
+	// RootReason says why a run's folder was out of reach (gone,
+	// no-answer, unreadable or empty), and MissingHeld counts the known
+	// files it did not find and kept listed.
+	RootReason  string
+	MissingHeld int
 	// Runs is each library's own part of the scan, named from the root
 	// table, and RootsUnreachable names those whose folder it could not
 	// reach; administrators only.

@@ -333,13 +333,8 @@ func (l *Editor) ItemMetadataFor(ctx context.Context, uc *UserCtx, apiPID string
 	}
 	for _, tg := range tags {
 		out.CustomTags = append(out.CustomTags, CustomTagDTO{Key: tg.Key, Values: tg.Values})
-		if tg.Key == releaseStatusKey {
-			for _, v := range tg.Values {
-				switch strings.ToLower(v) {
-				case releaseStatusUnofficial, "bootleg":
-					out.Unofficial = true
-				}
-			}
+		if tg.Key == releaseStatusKey && marksUnofficial(tg.Values) {
+			out.Unofficial = true
 		}
 	}
 

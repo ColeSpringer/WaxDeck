@@ -81,6 +81,50 @@ const _litterNames = {
   '.appledouble',
 };
 
+/// Folders a system or a sync tool keeps in a volume or share, lowercase:
+/// recycle bins, sync tools' replaced files, snapshots and volume
+/// housekeeping. Mirrors WaxBin's `fsx.IsSystemFolder` (plus the
+/// `.trash-<digits>` rule in [isSystemFolderName]): keep both in step with
+/// it and `fsx.IsJunk` by hand.
+const _systemFolderNames = {
+  '#recycle',
+  '@recycle',
+  r'$recycle.bin',
+  '.trashes',
+  '.trash',
+  '.recycle',
+  '.recycle.bin',
+  '.stversions',
+  '.sync',
+  '.dropbox.cache',
+  '#snapshot',
+  '@recently-snapshot',
+  '.zfs',
+  '.snapshot',
+  '.snapshots',
+  'lost+found',
+  'system volume information',
+  '.spotlight-v100',
+  '.fseventsd',
+  '.documentrevisions-v100',
+  '.temporaryitems',
+};
+
+final _userTrash = RegExp(r'^\.trash-[0-9]+$');
+
+/// Whether a folder name is one of [_systemFolderNames] or a Linux
+/// desktop's per-user bin (`.Trash-1000`), compared case-folded.
+bool isSystemFolderName(String name) {
+  final lower = name.toLowerCase();
+  return _systemFolderNames.contains(lower) || _userTrash.hasMatch(lower);
+}
+
+/// Whether a walk passes over the folder [name] with everything under
+/// it: litter ([isLitterName], WaxBin's `fsx.IsJunk`) or a system folder
+/// (`fsx.IsSystemFolder`). A file is passed over for litter only.
+bool isPassedOverFolder(String name) =>
+    isLitterName(name) || isSystemFolderName(name);
+
 /// Whether a file or folder name is system litter: any name starting
 /// `._` (an AppleDouble fork), or one of [_litterNames] compared
 /// case-folded. A walk passes over a litter file and prunes a litter
@@ -89,11 +133,11 @@ bool isLitterName(String name) =>
     name.startsWith('._') || _litterNames.contains(name.toLowerCase());
 
 /// Whether any folder in [folders], a slash-separated path below a
-/// walk's root, is litter. For the walks that receive finished paths
-/// (the browser's file list, the Android tree walk) instead of
-/// descending folder by folder.
-bool underLitterFolder(String folders) =>
-    folders.isNotEmpty && folders.split('/').any(isLitterName);
+/// walk's root, is passed over ([isPassedOverFolder]). For the walks that
+/// receive finished paths (the browser's file list, the Android tree walk)
+/// instead of descending folder by folder.
+bool underPassedOverFolder(String folders) =>
+    folders.isNotEmpty && folders.split('/').any(isPassedOverFolder);
 
 /// Assembles one [FolderPick] the way every walk assembles it: [keep]
 /// filters and tallies, [build] orders and packs - so the
@@ -109,10 +153,10 @@ class FolderPickBuilder {
 
   /// Whether [name] passes the filter; counted into its bucket when
   /// not. System litter is passed over uncounted: a litter [name], or
-  /// any litter folder in [folders], the slash-separated path below the
-  /// walk's root for a walk that cannot prune while descending.
+  /// any passed-over folder in [folders], the slash-separated path below
+  /// the walk's root for a walk that cannot prune while descending.
   bool keep(String name, {String folders = ''}) {
-    if (isLitterName(name) || underLitterFolder(folders)) return false;
+    if (isLitterName(name) || underPassedOverFolder(folders)) return false;
     if (formats.refuses(name)) {
       _skippedDrm++;
       return false;

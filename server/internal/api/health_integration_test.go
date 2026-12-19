@@ -789,6 +789,22 @@ func TestEnrichmentStatusAndItemEnrich(t *testing.T) {
 	// every want reports why.
 	page := h.items(t, "?limit=1")
 	pid := page.Items[0].Pid
+
+	// A track marked unofficial leaves the lyrics figures, and the status
+	// says how many it left out.
+	if st.Coverage.LyricsExcluded != 0 {
+		t.Fatalf("lyricsExcluded = %d before any mark, want 0", st.Coverage.LyricsExcluded)
+	}
+	resp = h.putJSON(t, "/api/v1/items/"+pid+"/release-status", map[string]any{"unofficial": true})
+	wantStatus(t, resp, 200, "mark unofficial")
+	resp = get(t, h.ts, "/api/v1/library/enrichment", h.token)
+	marked := decode[EnrichmentStatus](t, resp)
+	if marked.Coverage.LyricsExcluded != 1 || marked.Coverage.Lyrics.Total != 3 {
+		t.Fatalf("after a mark: lyrics total %d, excluded %d; want 3, 1",
+			marked.Coverage.Lyrics.Total, marked.Coverage.LyricsExcluded)
+	}
+	resp = h.putJSON(t, "/api/v1/items/"+pid+"/release-status", map[string]any{"unofficial": false})
+	wantStatus(t, resp, 200, "clear unofficial")
 	resp = h.postJSON(t, "/api/v1/items/"+pid+"/enrich", map[string]any{
 		"want": []string{"cover", "genres", "lyrics"},
 	})

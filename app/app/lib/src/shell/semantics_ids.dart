@@ -85,6 +85,8 @@ abstract final class SemanticsIds {
   static const String libraryPath = 'library-path';
   static String libraryProfile(Object id) => 'library-profile-$id';
   static String libraryReadOnly(Object id) => 'library-read-only-$id';
+  static String libraryReconcile(Object id) => 'library-reconcile-$id';
+  static const String libraryReconcileConfirm = 'library-reconcile-confirm';
   static String libraryRemove(Object id) => 'library-remove-$id';
   static const String libraryRemoveConfirm = 'library-remove-confirm';
   static String libraryRescan(Object id) => 'library-rescan-$id';
@@ -443,6 +445,8 @@ abstract final class SemanticsIds {
   static const String itemMenuDelete = 'item-menu-delete';
   static const String itemMenuDetach = 'item-menu-detach';
   static const String itemMenuDetachConfirm = 'item-menu-detach-confirm';
+  static const String itemMenuDetachOpen = 'item-menu-detach-open';
+  static const String itemMenuDetachWrite = 'item-menu-detach-write';
   static const String itemMenuDetachWriteBack = 'item-menu-detach-writeback';
   static const String itemMenuDetails = 'item-menu-details';
   static const String itemMenuFetch = 'item-menu-fetch';

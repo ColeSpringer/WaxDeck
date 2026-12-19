@@ -12,7 +12,9 @@ class CoverageCount {
 }
 
 /// How much of the catalog has enriched. `lyrics` counts the music tracks
-/// holding lyrics, whatever supplied them, over every music track.
+/// holding lyrics, whatever supplied them, over every music track not marked
+/// unofficial. No pass visits an item marked unofficial or bootleg, so the
+/// totals leave out those items and the artists and books only they hold.
 class EnrichmentCoverage {
   const EnrichmentCoverage({
     required this.artists,
@@ -20,6 +22,7 @@ class EnrichmentCoverage {
     required this.books,
     required this.lyrics,
     this.lyricsAsked = 0,
+    this.lyricsExcluded = 0,
   });
 
   final CoverageCount artists;
@@ -33,6 +36,10 @@ class EnrichmentCoverage {
   /// Music tracks without lyrics whose lookup answered that there are none,
   /// instrumentals included.
   final int lyricsAsked;
+
+  /// Music tracks marked unofficial, which `lyrics` and `lyricsAsked` leave
+  /// out.
+  final int lyricsExcluded;
 }
 
 /// What the most recent finished pass did, every tally it keeps; absent until

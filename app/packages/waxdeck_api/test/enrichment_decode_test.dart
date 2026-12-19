@@ -40,6 +40,7 @@ void main() {
         for (final k in const ['artists', 'releaseGroups', 'books', 'lyrics'])
           k: <String, Object?>{'enriched': 1, 'total': 2},
         'lyricsAsked': 5,
+        'lyricsExcluded': 2,
       },
       'running': true,
       'runningJob': 'jb-01JZX5N8QW3F4V9T2B7KD3M9R6',
@@ -59,6 +60,7 @@ void main() {
     expect(status.phases, ['group-art', 'track-fields']);
     expect(status.coverage.lyrics.enriched, 1);
     expect(status.coverage.lyricsAsked, 5);
+    expect(status.coverage.lyricsExcluded, 2);
     final run = status.lastRun!;
     expect(run.artistsEnriched, 12);
     expect(run.lyricsMatched, 7);
@@ -78,6 +80,7 @@ void main() {
         for (final k in const ['artists', 'releaseGroups', 'books', 'lyrics'])
           k: <String, Object?>{'enriched': 0, 'total': 0},
         'lyricsAsked': 0,
+        'lyricsExcluded': 0,
       },
       'running': true,
       'configured': false,
