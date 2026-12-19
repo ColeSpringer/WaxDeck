@@ -218,9 +218,10 @@ info:
       it can no longer be canceled, and finishes, or puts things back, on
       its own; and a cancel of a running catalog job this server cannot
       stop carries `reason: job-runs-to-end` (a job that always runs to
-      its end: one of a kind that does, or a library's rescan after its
-      media changed) or `reason: job-not-held` (a scan or enrichment
-      run inside a request or another task). Also under `conflict`, a
+      its end: one of a kind that does, a library's rescan after its
+      media changed, or the scan `reconcileLibrary` starts) or
+      `reason: job-not-held` (a scan or enrichment run inside a request
+      or another task). Also under `conflict`, a
       review decide or a new search of an entry already decided carries
       `reason: decided`, and a review decide, new search or revert of an
       entry, or a delete of its upload, while another of these still

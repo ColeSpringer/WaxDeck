@@ -96,11 +96,11 @@ abstract interface class AdminApi {
   /// so start it again to finish it. Everything else runs to its end and
   /// answers `conflict` (see below): a kind change, a library removal, an
   /// organize run or undo, an unfold, the rescan a library's media change
-  /// starts, a job that answers the request that started it (an upload's
-  /// import, a delete, a trash restore, emptying the trash or a purge) and a
-  /// timeline measurement; and so does a scan or enrichment run inside a
-  /// request or another task (one item's enrichment, a watched folder's scan),
-  /// which ends with it.
+  /// starts, a library's reconcile (`reconcileLibrary`), a job that answers the
+  /// request that started it (an upload's import, a delete, a trash restore,
+  /// emptying the trash or a purge) and a timeline measurement; and so does a
+  /// scan or enrichment run inside a request or another task (one item's
+  /// enrichment, a watched folder's scan), which ends with it.
   Future<Job> cancelJob(String pid);
 
   /// `DELETE /libraries/{pid}`: Remove a library.

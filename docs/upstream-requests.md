@@ -153,5 +153,5 @@ note.
   editor's toggle, keeps that row, so a tile can read more enriched than
   there are. Wanted: the artist, release-group and book figures under
   the library's rule, as the track figures already are, and each type's
-  total beside them. Shipped workaround: WaxDeck caps each shown
-  enriched figure at the total it counts itself.
+  total beside them. Shipped workaround: WaxDeck caps the artist and
+  book enriched figures at the totals it counts itself.

@@ -843,14 +843,17 @@ which it looks for every half minute, and is then caught up. A volume
 mounted onto the folder is found that way. Under Docker a volume the
 host mounts later is not seen inside a bind mount until the container
 restarts, whose start scan reads it, or with that off the watcher's
-first catch-up of a library a scan found empty. A library a scan found
-empty or unreadable lists so until a scan reaches its files
-again: a rescan from the libraries screen, any file change inside the
-folder, or a scheduled scan does. The scans step aside for a change
-someone makes to a library's files (a delete, an organize, a kind
-change, an upload) and are tried again within half a minute of it. A
-manual or scheduled scan still holds the catalog until it ends, and such
-a change made during one is still turned away as busy.
+first catch-up of a library a scan found empty. When a rescan from the
+libraries screen or a scheduled scan finds the folder empty first, the
+timed rescan still scans it once. After the start scan finds it empty,
+the watcher's catch-up scans it once instead. A library a scan found
+empty or unreadable lists so until a scan reaches its files again: a
+rescan from the libraries screen, any file change inside the folder, or
+a scheduled scan does. The scans step aside for a change someone makes
+to a library's files (a delete, an organize, a kind change, an upload)
+and are tried again within half a minute of it. A manual or scheduled
+scan still holds the catalog until it ends, and such a change made
+during one is still turned away as busy.
 
 Scans, imports and the live watcher pass over the litter operating
 systems and file servers leave in a folder: names starting `._` (macOS
@@ -1036,11 +1039,11 @@ command line canceled. Stopping the server cancels a command line's
 running job, which keeps what it did. Every other job runs
 to its end: a kind change, a library removal, an unfold, an organize
 run or its undo, the rescan a library's media change starts (stopped
-part way, it would leave files in the old class), the per-request
-jobs (an upload's imports, deletes, restores, emptying the trash,
-purges), and a scan or enrichment run inside other work, such as a
-single item's enrichment or the watcher's scan of a folder, which ends
-with that work
+part way, it would leave files in the old class), marking a library's
+gone files missing, the per-request jobs (an upload's imports, deletes,
+restores, emptying the trash, purges), and a scan or enrichment run
+inside other work, such as a single item's enrichment or the watcher's
+scan of a folder, which ends with that work
 (`POST /api/v1/jobs/{pid}/cancel` answers these with `conflict`).
 
 A task that has not finished has a stop control too, for its owner and
@@ -1083,8 +1086,13 @@ a task again each night without recording it again.
 A finished scan counts files (added, updated, copies, which joined an
 item as a copy, and errored) and the items it marked missing, and says
 when it could not read an entry or reach a library's folder (a drive
-that is not mounted, say), since neither shows in those counts. A scan of several
-libraries lists each one's files and copies under it.
+that is not mounted, say), when it found a folder empty where the
+catalog knows files ("folder empty"), and how many known files it did
+not find and kept listed ("N kept though not found", for a folder it
+reached), since none of these shows in those counts. [Marking gone
+files missing](#marking-gone-files-missing) says what to do about the
+kept ones. A scan of several libraries lists each one's files and
+copies under it.
 
 A kind change (**Treat as audiobook** or **Treat as music**) runs as a
 job on its first item and says how many items changed and how many

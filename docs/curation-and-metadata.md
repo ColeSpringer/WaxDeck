@@ -108,8 +108,10 @@ release. Decisions:
   files too: edits, remixes, mixes and personal recordings that no
   label released have no canonical release, and marking them says so.
   A download that offers a suggested name is filed under it.
-  Unofficial content is excluded from match retries and health
-  penalties, stays browsable by the tag, and remains fully
+  Unofficial content is excluded from match retries, health penalties
+  and every unscoped enrichment pass (the nightly one, an
+  administrator's and a health fix's), and a fetch for the item alone
+  fills nothing. It stays browsable by the tag and remains fully
   hand-editable. Files that arrive already tagged with a `bootleg`
   release status are treated the same way.
 - **Keep as is** files the tracks with the tags they carry and
@@ -181,13 +183,18 @@ warnings.
 The suggested-name and unofficial rows show the picture the entry's own
 files carry, which is what the tracks show once filed that way, and so
 does the entry's row in the queue. While the files are staged it is
-read once, when the entry opens, from the first file of the unit that
-embeds one, and kept as a small rendition until the files land. After
-that it is the first filed track's cover, where that is the track's
-own, its album's or its release group's (an artist's photo or a genre's
-picture is not the unit's). No outside service is asked for it. A unit
-with no picture shows a glyph, and so does a candidate whose cover has
-not arrived.
+read once, when the entry opens: the cover the catalog would file the
+unit with, taken from the files' own pictures (an album's first track
+with a real cover, else its first with a download's stand-in picture,
+and a book's first part with a picture, starting from its primary
+part), and kept as a small rendition until the files land. Files with
+no picture that join an album or book the library holds show that
+one's cover instead, to a caller who can open it. After they land it
+is the first filed item's cover, or the held book's for parts that
+joined one, where that is the item's own, its album's or its release
+group's (an artist's photo or a genre's picture is not the unit's). No
+outside service is asked for it. A unit with no picture shows a glyph,
+and so does a candidate whose cover has not arrived.
 
 Candidate covers come from the Cover Art Archive, fetched by the server
 in the background while matching is on, so that they are there when
@@ -580,11 +587,13 @@ advertises: remove a name from its chip, add names under a chosen
 role, and only the roles that changed are written. A track's `artist`
 credit is shown but not chip-edited - the artist field is what
 resolves it. Re-crediting a track so that an artist loses its last
-track renames that artist, or merges it into the one holding the new
-name, without the old name's id, names or fetched pictures, unless
-someone set or locked the id. With Write tags to files on, the file's
-MusicBrainz artist ids beside a credit that now names other people go
-too. The artist editor's rename keeps the artist's identity.
+track renames that artist, and the rename drops the id, names and
+fetched pictures it had under the old name unless someone set or
+locked the id. When another artist already holds the new name, the
+artist is merged into that one instead, which takes none of them. With
+Write tags to files on, the file's MusicBrainz artist ids beside a
+credit that now names other people go too. The artist editor's rename
+keeps the artist's identity.
 
 Everything on the screen stages into one draft, and the sticky save
 bar at the bottom is the only thing that writes: fields, credits,

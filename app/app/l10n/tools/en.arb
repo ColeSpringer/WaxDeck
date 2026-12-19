@@ -351,7 +351,7 @@
   },
   "toolsCountMissingHeld": "{count} kept though not found",
   "@toolsCountMissingHeld": {
-    "description": "Counter in a finished scan's result: known files the scan did not find and kept listed, having read under half of them or found the folder empty. Shown only when there were any. Lower case: it sits in a comma-separated run of counters.",
+    "description": "Counter in a finished scan's result: known files the scan did not find and kept listed, having read under half of them in a folder it reached. Shown only when there were any. Lower case: it sits in a comma-separated run of counters.",
     "placeholders": {
       "count": {
         "type": "int",

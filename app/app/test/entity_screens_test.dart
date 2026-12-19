@@ -888,8 +888,9 @@ void main() {
       final offer = raised.single;
       expect(
         shellMessageText(offer),
-        'Detached. The track\'s file still names the release and its library '
-        'is read-only, so the next scan that re-reads it puts the track back. '
+        'Detached. The track\'s file still names the release and cannot be '
+        'written from here, so the next scan that re-reads it puts the track '
+        'back. '
         'Library health lists it under "File tags out of sync with the '
         'catalog" until it can be written',
       );
@@ -955,7 +956,10 @@ void main() {
       await tester.pumpAndSettle();
 
       final message = raised.single;
-      expect(shellMessageText(message), contains('its library is read-only'));
+      expect(
+        shellMessageText(message),
+        contains('cannot be written from here'),
+      );
       expect(message.actionLabel, isNull);
       expect(message.onAction, isNull);
     });

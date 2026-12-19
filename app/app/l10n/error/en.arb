@@ -191,7 +191,7 @@
   },
   "errorJobRunsToEnd": "This job runs to its end, so it cannot be canceled.",
   "@errorJobRunsToEnd": {
-    "description": "Error sentence for a cancel refused with `conflict` and the params' reason job-runs-to-end: a library job that always finishes once started (a kind change, a library removal, an organize run, or the rescan that applies a library's new media type)."
+    "description": "Error sentence for a cancel refused with `conflict` and the params' reason job-runs-to-end: a library job that always finishes once started (a kind change, a library removal, an organize run, the rescan that applies a library's new media type, or marking a library's gone files missing)."
   },
   "errorListTooLong": "That playlist lists more videos than a mirror can follow. Use Append, or a shorter playlist.",
   "@errorListTooLong": {

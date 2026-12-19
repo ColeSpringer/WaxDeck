@@ -511,8 +511,9 @@ class Job {
 
   /// True while the job runs and `cancelJob` would stop it now: a scan, analyze
   /// or enrichment pass not yet asked to cancel, other than the rescan a
-  /// library's media change starts and one run inside a request or another
-  /// task. Always false for a reader who is not an administrator.
+  /// library's media change starts, the scan `reconcileLibrary` starts and one
+  /// run inside a request or another task. Always false for a reader who is not
+  /// an administrator.
   final bool cancelable;
 
   /// True while a `running` job that was asked to cancel winds down. It then

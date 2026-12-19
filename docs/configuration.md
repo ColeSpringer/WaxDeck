@@ -198,16 +198,18 @@ Read by compose itself, not the server. Paths resolve beside
   reads every file's size and time. `0` turns it off, and the scan
   schedule then stands alone. A library whose folder is out of reach, or
   stands empty where the catalog knows files, is not rescanned until it
-  is back, which the watcher looks for every half minute. The rescan
-  steps aside for a change someone makes to a library's files (a delete,
-  an organize, a kind change, an upload) and is tried again within half
-  a minute of it. A manual or scheduled scan still holds the catalog
-  until it ends. A library a scan found empty or unreadable lists so
-  until a scan reaches its files again. Mounting its volume, any file
-  change inside it, a rescan from the libraries screen, the timed
-  rescan, or the scan schedule when it is on, all do that. With the
-  timed rescan off, a folder made readable again waits for one of the
-  others.
+  is back, which the watcher looks for every half minute. When a rescan
+  from the console or the scan schedule finds the folder empty first,
+  the rescan still runs once. After the start scan finds it empty, the
+  watcher's catch-up scans it once instead. The rescan steps aside for a
+  change someone makes to a library's files (a delete, an organize, a
+  kind change, an upload) and is tried again within half a minute of it.
+  A manual or scheduled scan still holds the catalog until it ends. A
+  library a scan found empty or unreadable lists so until a scan reaches
+  its files again. Mounting its volume, any file change inside it, a
+  rescan from the libraries screen, the timed rescan, or the scan
+  schedule when it is on, all do that. With the timed rescan off, a
+  folder made readable again waits for one of the others.
 - `WAXDECK_UPLOAD_FORMATS`: file extensions uploads accept, comma
   separated. Replaces the default set (see
   [uploads](curation-and-metadata.md)) rather than extending it; empty

@@ -575,8 +575,10 @@ abstract interface class MetadataApi {
   /// Marks an item as having no canonical release (YouTube rips, remixes, live
   /// sets, personal recordings) or clears the mark. Marking sets a locked
   /// `RELEASESTATUS` custom tag of `unofficial`, which excludes the item from
-  /// match retries and health penalties; the state is first-class, browsable,
-  /// and fully hand-editable, never an error condition.
+  /// match retries, health penalties and every unscoped enrichment pass (with
+  /// the artists, release groups, albums and books only such items hold), and a
+  /// fetch for the item alone fills nothing. The state is first-class,
+  /// browsable, and fully hand-editable, never an error condition.
   Future<MetadataEditResult> setReleaseStatus(
     String pid, {
     required bool unofficial,
