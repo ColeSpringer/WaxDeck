@@ -1512,8 +1512,8 @@ func TestRatesApartAtAReEncodesStepsOnly(t *testing.T) {
 }
 
 // A book whose parts number themselves, as an MP3 audiobook's tags do,
-// sent again at a better bit rate pairs each part with its new encoding
-// rather than being refused for the names its parts stand at.
+// sent again at a better bit rate is held for the places its parts stand
+// at and pairs each part with its new encoding.
 func TestANumberedBookSentAgainInItsCodecPairsEachPart(t *testing.T) {
 	ctx, svc, uc := managedUploadFixture(t)
 	first, _ := sendBookMP3s(t, ctx, svc, uc, 3, 64000, true)
@@ -1525,6 +1525,153 @@ func TestANumberedBookSentAgainInItsCodecPairsEachPart(t *testing.T) {
 	wantRates(t, ctx, svc, book, map[int][]string{
 		1: {"plays 128", "alternate 64"}, 2: {"plays 128", "alternate 64"}, 3: {"plays 128", "alternate 64"}})
 	wantWarnings(t, warnings, "plays", 1, 2, 3)
+}
+
+// oneFileBookPlays is the warning for a one-file book's file sent again
+// at a better bit rate, which names the book, titled by its one file,
+// and no part.
+const oneFileBookPlays = `harbour.mp3: plays as "The Harbour", and the file it was sent again for stays beside it as another encoding, which can be deleted from the book's details`
+
+// resendOneFileBook sends a one-file book's chapter again at 128 kb/s,
+// tagged with extra, decides it as-is and answers the decide's
+// warnings.
+func resendOneFileBook(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, extra map[string]string) []string {
+	t.Helper()
+	c := unitChapters[0]
+	id := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Ann Author/Unit Book",
+		bookMP3(t, t.TempDir(), c.name, c.title, c.length, 128000, extra))
+	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
+	if err != nil {
+		t.Fatalf("deciding the 128 kb/s file: %v", err)
+	}
+	return warnings
+}
+
+// A one-file MP3 book with no track number, as a single M4B or MP3
+// download is, sent again at a better bit rate pairs with its file: the
+// better file plays and the old one stays beside it.
+func TestAOneFileBookSentAgainInItsCodecPairs(t *testing.T) {
+	ctx, svc, uc := managedUploadFixture(t)
+	first, _ := sendBookMP3s(t, ctx, svc, uc, 1, 64000, false)
+	warnings := resendOneFileBook(t, ctx, svc, uc, nil)
+	wantRates(t, ctx, svc, landedBook(t, ctx, svc, first).PID, map[int][]string{0: {"plays 128", "alternate 64"}})
+	if len(warnings) != 1 || warnings[0] != oneFileBookPlays {
+		t.Errorf("warnings = %q, want %q", warnings, oneFileBookPlays)
+	}
+}
+
+// A one-file book sent again by a tagger that stamps track 1 of 1 pairs
+// with its file as one sent with no track number does, never landing as
+// a second part.
+func TestAOneFileBookSentAgainAsItsOnlyPartOfOnePairs(t *testing.T) {
+	ctx, svc, uc := managedUploadFixture(t)
+	first, _ := sendBookMP3s(t, ctx, svc, uc, 1, 64000, false)
+	warnings := resendOneFileBook(t, ctx, svc, uc, map[string]string{"TRACKNUMBER": "1", "TRACKTOTAL": "1"})
+	wantRates(t, ctx, svc, landedBook(t, ctx, svc, first).PID, map[int][]string{0: {"plays 128", "alternate 64"}})
+	if len(warnings) != 1 || warnings[0] != oneFileBookPlays {
+		t.Errorf("warnings = %q, want %q", warnings, oneFileBookPlays)
+	}
+}
+
+// A one-file MP3 book replaced by its M4B at about the MP3's rate, as an
+// Audible book moved to M4B for its chapters is, pairs with its file
+// whether or not the M4B is tagged track 1 of 1: the codec tells it from
+// another chapter as long, where the rate cannot.
+func TestAOneFileBookSentAgainAsM4BAtItsRatePairsTaggedOrNot(t *testing.T) {
+	for _, extra := range []map[string]string{nil, {"TRACKNUMBER": "1", "TRACKTOTAL": "1"}} {
+		t.Run(fmt.Sprint("tagged=", extra != nil), func(t *testing.T) {
+			ctx, svc, uc := managedUploadFixture(t)
+			first, _ := sendBookMP3s(t, ctx, svc, uc, 1, 64000, false)
+			c := unitChapters[0]
+			// Asked 88 kb/s, the AAC reads about 61, beside the MP3's 64.
+			id := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Ann Author/Unit Book",
+				bookM4B(t, t.TempDir(), c.name, c.title, c.length, 88000, extra))
+			if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false); err != nil {
+				t.Fatalf("deciding the M4B: %v", err)
+			}
+			if got := bookRates(t, ctx, svc, landedBook(t, ctx, svc, first).PID); len(got) != 1 || len(got[0]) != 2 {
+				t.Errorf("the book holds %v, want the M4B and the MP3 at its one place", got)
+			}
+		})
+	}
+}
+
+// unitBookRoot is managedUploadFixture with a managed audiobook root, and
+// the folder there that "Unit Book" by Ann Author stands in.
+func unitBookRoot(t *testing.T) (context.Context, *Library, *UserCtx, string) {
+	t.Helper()
+	books := t.TempDir()
+	ctx, svc, uc := managedUploadFixture(t, Root{Name: "books", Path: books, Media: "audiobook", Managed: true})
+	dir := filepath.Join(books, "Ann Author", "Unit Book")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return ctx, svc, uc, dir
+}
+
+// bookMP3Named is bookMP3 written to file in dir, so the audio of one
+// chapter can stand under another name.
+func bookMP3Named(t *testing.T, dir, file, name, title string, length time.Duration, bitrate int, extra map[string]string) {
+	t.Helper()
+	if err := os.Rename(bookMP3(t, t.TempDir(), name, title, length, bitrate, extra), filepath.Join(dir, file)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// scanLibraries catalogs what the roots hold.
+func scanLibraries(t *testing.T, ctx context.Context, svc *Library) {
+	t.Helper()
+	job, err := svc.lib.StartScan(ctx, waxbin.ScanRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForJob(t, ctx, svc, job)
+}
+
+// numberedBookAtNamesOfItsOwn writes unitChapters at 64 kb/s into dir as
+// harbour.mp3 to jetty.mp3, numbered by their tags.
+func numberedBookAtNamesOfItsOwn(t *testing.T, dir string) {
+	t.Helper()
+	for i, c := range unitChapters {
+		bookMP3(t, dir, c.name, c.title, c.length, 64000, map[string]string{"TRACKNUMBER": strconv.Itoa(i + 1), "ALBUM": "Unit Book"})
+	}
+}
+
+// An MP3 book whose parts carry track numbers and stand in the library at
+// names of their own, downloaded again at a better bit rate, pairs each
+// part with its new encoding.
+func TestANumberedBookAtNamesOfItsOwnSentAgainPairsEachPart(t *testing.T) {
+	ctx, svc, uc, dir := unitBookRoot(t)
+	numberedBookAtNamesOfItsOwn(t, dir)
+	scanLibraries(t, ctx, svc)
+	_, book, _ := parseAPIPID(itemPIDByTitle(t, ctx, svc, uc, "Unit Book"))
+	again, warnings := sendBookMP3s(t, ctx, svc, uc, 3, 128000, true)
+	if got := landedBook(t, ctx, svc, again).PID; got != book {
+		t.Fatalf("the 128 kb/s parts landed on %s, want the book %s", got, book)
+	}
+	wantRates(t, ctx, svc, book, map[int][]string{
+		1: {"plays 128", "alternate 64"}, 2: {"plays 128", "alternate 64"}, 3: {"plays 128", "alternate 64"}})
+	wantWarnings(t, warnings, "plays", 1, 2, 3)
+}
+
+// Another encode of a numbered book at its own rate, running as long and
+// under the same titles as its parts, as another edition keyed the same
+// book does, is refused for the places the book holds, naming it.
+func TestABookPartAtItsPlaceAtTheSameRateIsRefused(t *testing.T) {
+	ctx, svc, uc := managedUploadFixture(t)
+	first, _ := sendBookMP3s(t, ctx, svc, uc, 3, 64000, true)
+	dir := t.TempDir()
+	var paths []string
+	for i, c := range unitChapters {
+		// Other audio under the chapter's own title and length.
+		paths = append(paths, bookMP3(t, dir, "other-"+c.name, c.title, c.length, 64000, map[string]string{"TRACKNUMBER": strconv.Itoa(i + 1)}))
+	}
+	id := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Ann Author/Unit Book", paths...)
+	_, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
+	if KindOf(err) != KindConflict || !strings.Contains(err.Error(), "its place is held by part") || !strings.Contains(err.Error(), `"Unit Book"`) {
+		t.Fatalf("deciding the other encode: %v, want a conflict naming \"Unit Book\"", err)
+	}
+	wantRates(t, ctx, svc, landedBook(t, ctx, svc, first).PID, map[int][]string{1: {"plays 64"}, 2: {"plays 64"}, 3: {"plays 64"}})
 }
 
 // A book sent again with its own audio under new tags, as a tagger's
@@ -1610,11 +1757,17 @@ func TestAnImportNamesABookOnlyToWhoMaySeeIt(t *testing.T) {
 // its chapter and any extra tags.
 func bookMP3(t *testing.T, dir, name, title string, length time.Duration, bitrate int, extra map[string]string) string {
 	t.Helper()
-	data, err := os.ReadFile(chapterPartOf(t, t.TempDir(), name, title, length))
+	return encodedBookPart(t, dir, name+".mp3", "mp3", title, length, bitrate, extra)
+}
+
+// encodedBookPart is a book part written to file in dir, encoded to format.
+func encodedBookPart(t *testing.T, dir, file, format, title string, length time.Duration, bitrate int, extra map[string]string) string {
+	t.Helper()
+	data, err := os.ReadFile(chapterPartOf(t, t.TempDir(), strings.TrimSuffix(file, filepath.Ext(file)), title, length))
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := filepath.Join(dir, name+".mp3")
+	out := filepath.Join(dir, file)
 	f, err := os.Create(out)
 	if err != nil {
 		t.Fatal(err)
@@ -1625,10 +1778,16 @@ func bookMP3(t *testing.T, dir, name, title string, length time.Duration, bitrat
 		tags = append(tags, container.Tag{Key: k, Value: extra[k]})
 	}
 	if _, err := waxflow.New().Transcode(context.Background(), container.BytesSource(data), "flac", f,
-		waxflow.TranscodeOptions{Format: "mp3", Bitrate: bitrate}, waxflow.WithTags(tags)); err != nil {
+		waxflow.TranscodeOptions{Format: format, Bitrate: bitrate}, waxflow.WithTags(tags)); err != nil {
 		t.Fatal(err)
 	}
 	return out
+}
+
+// bookM4B is bookMP3 as a one-file M4B, AAC in MP4.
+func bookM4B(t *testing.T, dir, name, title string, length time.Duration, bitrate int, extra map[string]string) string {
+	t.Helper()
+	return encodedBookPart(t, dir, name+".m4b", "aac", title, length, bitrate, extra)
 }
 
 // A unit opened as music and decided as a book is titled as a book: its

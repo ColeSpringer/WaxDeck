@@ -1,10 +1,9 @@
 package service
 
 import (
-	"cmp"
 	"context"
-	"encoding/json"
-	"maps"
+	"errors"
+	"io/fs"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -15,26 +14,28 @@ import (
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/scan"
 	"github.com/colespringer/waxbin/watch"
+	"github.com/colespringer/waxbin/waxerr"
 )
 
-// The library watcher notices files placed into the roots by hand - not
-// through a client - and catalogs them without waiting for a manual
-// rescan or the scan schedule. WaxBin's watcher holds the live events, a
-// unit per root, and waits out a settle window per folder, so a
-// multi-file album copy lands as one scoped incremental scan of a
-// finished folder: this file is its engine. A settled folder joins
-// WaxDeck's own scan queue, which a worker drains off the watcher's loop,
-// so a long scan never holds events back.
+// The library watcher notices files placed into the roots by hand, not
+// through a client, and catalogs them without waiting for a manual rescan
+// or the scan schedule. WaxBin's watcher holds the live events, a unit per
+// root, and waits out a settle window per folder, so a multi-file album
+// copy lands as one scoped incremental scan of a finished folder. It also
+// asks for whole scans: a root's catch-up once its watch is armed or once
+// it is back in reach, and each library an interval after its last whole
+// scan. This file is its engine, whose scans run on the watcher's loop and
+// return when they end.
 //
-// WaxBin also asks for whole scans: a root's catch-up once its watch is
-// armed (at the start, when it is added, when its folder is back, after
-// lost events), and every library at each timed rescan. A whole ask
-// waits in the queue through a person's hold, a running catalog job, a
-// held lease or a catalog hand-off. It is dropped when its library left
-// the table, when its scan fails for another reason, or, as the first
-// ask of a library the process starts with, when the start's own scan
-// stands for it (startScanCovered). Every scan the watcher runs steps
-// aside for a person's change to a library's files (holdWatcher).
+// A person's change to a library's files (holdWatcher), a catalog
+// hand-off, or another job holding the catalog's file lease turns a scan
+// away as a held lease, and WaxBin keeps the ask and makes it again. The
+// start's catch-up of a library is answered with no scan when a whole scan
+// reached it since the watcher run began, the start's own included, no ask
+// of it was turned away this run (watchDeferred), and no scan found its
+// folder standing empty or unreadable since one last reached it. With the
+// start scan turned off, the first run counts every library as reached but
+// one first registered at this start.
 
 const (
 	// watchSettleDefault is how long a folder must stay event-quiet before
@@ -42,212 +43,21 @@ const (
 	// enough that a dropped file appears while the person who dropped it
 	// is still looking.
 	watchSettleDefault = 10 * time.Second
-	// watchSweepEvery paces the queue's look for requeued folders.
-	watchSweepEvery = time.Second
-	// watchLibraryDirCap collapses a flood of pending folders under one
-	// library (a deep tree move) into a single whole-library scan.
-	watchLibraryDirCap = 8
 	// watchYieldWait bounds a person's change's wait for the watcher's scan
 	// in flight to stop; past it the change meets the catalog's lease as it
 	// would have.
 	watchYieldWait = 5 * time.Second
-	// bootLookWait bounds the look at a start library's folder when the
-	// start scan is off (noteFolderReach): a mount that does not answer in
-	// time is noted nothing of.
-	bootLookWait = 5 * time.Second
-	// watchNoSchedule is WaxBin's timed rescan interval when the timed
-	// rescan is off: a century, since WaxBin reads no interval as its
-	// default.
-	watchNoSchedule = 100 * 365 * 24 * time.Hour
 )
 
-// watchPending is the watcher's scan queue, taken by the scan worker:
-// folders WaxBin settled, and the libraries it asked to scan whole, each
-// kept until it scans. boot holds the libraries the process started with
-// whose first whole ask has not come yet.
-type watchPending struct {
-	settle time.Duration
-	wake   chan struct{}
-	mu     sync.Mutex
-	dirs   map[string]time.Time // folder -> when it is due
-	whole  map[string]wholeAsk  // library pid -> its whole ask
-	boot   map[string]bool
-	booted bool
-}
+// errWatchDeferred is a watcher scan held back by a person's change to the
+// library's files or a catalog hand-off. WaxBin reads it as a held lease
+// and asks again a RootInterval later.
+var errWatchDeferred = waxerr.New(waxerr.CodeConflict, "service.watch", "the library's files are held").WithReason(jobs.ReasonLeaseHeld)
 
-// wholeAsk is a library's whole scan asked for: when it is due, and
-// whether it is the library's first since the process started.
-type wholeAsk struct {
-	at   time.Time
-	boot bool
-}
-
-func newWatchPending(settle time.Duration) *watchPending {
-	return &watchPending{
-		settle: cmp.Or(settle, watchSettleDefault), wake: make(chan struct{}, 1),
-		dirs: map[string]time.Time{}, whole: map[string]wholeAsk{}, boot: map[string]bool{},
-	}
-}
-
-// note queues a settled folder, due now.
-func (p *watchPending) note(dir string, now time.Time) {
-	p.mu.Lock()
-	p.dirs[dir] = now
-	p.mu.Unlock()
-	p.signal()
-}
-
-// ask queues a whole scan of the library pid, due now. Only a library's
-// first ask is a boot ask, and one joining an ask already queued is not.
-func (p *watchPending) ask(pid string, now time.Time) {
-	p.mu.Lock()
-	boot := p.boot[pid]
-	delete(p.boot, pid)
-	_, queued := p.whole[pid]
-	p.whole[pid] = wholeAsk{at: now, boot: boot && !queued}
-	p.mu.Unlock()
-	p.signal()
-}
-
-func (p *watchPending) signal() {
-	select {
-	case p.wake <- struct{}{}:
-	default:
-	}
-}
-
-// renote puts back folders taken but not scanned: each waits a whole
-// settle window out again rather than hammering a busy catalog.
-func (p *watchPending) renote(dirs []string, now time.Time) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	for _, dir := range dirs {
-		p.dirs[dir] = now.Add(p.settle)
-	}
-}
-
-// reask puts back whole asks taken but not scanned (pid -> boot ask), each
-// a settle window out as renote does. One asked again meanwhile stays as
-// it was asked, and is no boot ask unless both are.
-func (p *watchPending) reask(asks map[string]bool, now time.Time) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	for pid, boot := range asks {
-		if cur, ok := p.whole[pid]; ok {
-			cur.boot = cur.boot && boot
-			p.whole[pid] = cur
-			continue
-		}
-		p.whole[pid] = wholeAsk{at: now.Add(p.settle), boot: boot}
-	}
-}
-
-// due removes and returns every folder due by now, in a stable order, and
-// every whole ask due by now (pid -> boot ask).
-func (p *watchPending) due(now time.Time) (dirs []string, whole map[string]bool) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	for dir, at := range p.dirs {
-		if !at.After(now) {
-			dirs = append(dirs, dir)
-			delete(p.dirs, dir)
-		}
-	}
-	slices.Sort(dirs)
-	for pid, a := range p.whole {
-		if !a.at.After(now) {
-			if whole == nil {
-				whole = map[string]bool{}
-			}
-			whole[pid] = a.boot
-			delete(p.whole, pid)
-		}
-	}
-	return dirs, whole
-}
-
-// startBoot marks the libraries the process starts with, once: the first
-// whole ask of each is a boot ask.
-func (p *watchPending) startBoot(roots []Root) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.booted {
-		return
-	}
-	p.booted = true
-	for _, r := range roots {
-		p.boot[r.PID] = true
-	}
-}
-
-// endBoot forgets the libraries whose first ask has not come: a watcher
-// started again scans every library once it is armed.
-func (p *watchPending) endBoot() {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	clear(p.boot)
-}
-
-// startLaunch is how this start's own scan of every library launched:
-// settled once the launch returned, job its job, "" when it could not
-// launch.
-type startLaunch struct {
-	mu      sync.Mutex
-	settled bool
-	job     model.PID
-}
-
-// startupScanLaunched records how the startup scan's launch settled: its
-// job, or "" when it could not launch.
-func (l *Roots) startupScanLaunched(job model.PID) {
-	s := &l.startLaunch
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.settled, s.job = true, job
-}
-
-func (s *startLaunch) read() (model.PID, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.job, s.settled
-}
-
-// startScanCovered reports whether this start stands for the first whole
-// ask of the library pid, and whether that is known yet. With the startup
-// scan turned off by the operator it stands for every one. Otherwise only
-// a startup scan that ended done and reached the library's folder does:
-// none launched (no configured root), one that could not launch (another
-// catalog job held the catalog), was canceled or failed, or found the
-// folder out of reach covers nothing. It is not known while the launch has
-// not settled or its job runs.
-func (l *Roots) startScanCovered(ctx context.Context, pid string) (covered, known bool) {
-	if l.startScanOff {
-		return true, true
-	}
-	if !l.startupScan {
-		return false, true
-	}
-	job, settled := l.startLaunch.read()
-	switch {
-	case !settled:
-		return false, false
-	case job == "":
-		return false, true
-	}
-	j, err := l.lib.Job(ctx, job)
-	switch {
-	case err != nil:
-		return false, true
-	case j.State == model.JobRunning:
-		return false, false
-	case j.State != model.JobDone:
-		return false, true
-	}
-	var r struct{ Runs []scan.Result }
-	if json.Unmarshal([]byte(j.Result), &r) != nil {
-		return false, true
-	}
-	return reachedFolder(r.Runs, pid), true
+// startupScanLaunched says the startup scan's launch settled, however it
+// ended. The first watcher run waits for it.
+func (l *Roots) startupScanLaunched() {
+	l.launchOnce.Do(func() { close(l.startLaunched) })
 }
 
 // watchYield lets a person's file change go ahead of the watcher's scans,
@@ -290,12 +100,6 @@ func (l *Roots) holdWatcher() (release func()) {
 	})
 }
 
-func (y *watchYield) held() bool {
-	y.mu.Lock()
-	defer y.mu.Unlock()
-	return y.holds > 0
-}
-
 // begin starts one of the watcher's scans unless a hold lasts, answering
 // its context and its end, which reports whether a hold canceled it.
 func (y *watchYield) begin(ctx context.Context) (context.Context, func() bool, bool) {
@@ -318,9 +122,82 @@ func (y *watchYield) begin(ctx context.Context) (context.Context, func() bool, b
 	}, true
 }
 
-// watchEngine is the watch.Engine WaxDeck runs WaxBin's watcher over. It
-// never blocks and never touches the disk: a rescan joins the queue.
-type watchEngine struct{ l *Roots }
+// watchEngine is the watch.Engine of one watcher run. A rescan runs on
+// WaxBin's loop and returns when it ends. since is when the run began,
+// zero for the process's first, and skipInitial says the first run's start
+// scan was turned off. deferred is what the run answered as a held lease.
+type watchEngine struct {
+	l           *Roots
+	since       time.Time
+	skipInitial bool
+	deferred    *watchDeferred
+}
+
+// watchDeferred is what one watcher run answered as a held lease, by
+// library: the folders not scanned since, and whether a whole ask other
+// than the start's catch-up was. It mirrors what WaxBin keeps for its
+// retry, which it forgets once it takes any answer to a whole ask as a
+// scan, so a catch-up is answered with no scan only while it is empty.
+type watchDeferred struct {
+	mu    sync.Mutex
+	byLib map[model.PID]*deferredAsks
+}
+
+type deferredAsks struct {
+	dirs  map[string]bool
+	whole bool
+}
+
+// held records an ask of the library pid answered as a held lease: a
+// folder by its path, a whole ask unless it is the start's catch-up, which
+// WaxBin asks again as such.
+func (d *watchDeferred) held(pid model.PID, req watch.Request) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if req.SubPath == "" && req.Trigger == watch.TriggerInitial {
+		return
+	}
+	if d.byLib == nil {
+		d.byLib = map[model.PID]*deferredAsks{}
+	}
+	a := d.byLib[pid]
+	if a == nil {
+		a = &deferredAsks{dirs: map[string]bool{}}
+		d.byLib[pid] = a
+	}
+	if req.SubPath != "" {
+		a.dirs[filepath.Clean(req.SubPath)] = true
+	} else {
+		a.whole = true
+	}
+}
+
+// answered records an ask of the library pid answered otherwise: a folder
+// leaves the record, and a whole ask, whatever it was for, clears the
+// library's.
+func (d *watchDeferred) answered(pid model.PID, req watch.Request) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	a := d.byLib[pid]
+	if a == nil {
+		return
+	}
+	if req.SubPath != "" {
+		delete(a.dirs, filepath.Clean(req.SubPath))
+		if len(a.dirs) > 0 || a.whole {
+			return
+		}
+	}
+	delete(d.byLib, pid)
+}
+
+// any reports whether an ask of the library pid is recorded.
+func (d *watchDeferred) any(pid model.PID) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	a := d.byLib[pid]
+	return a != nil && (a.whole || len(a.dirs) > 0)
+}
 
 // Roots answers every root of the table, present or not: the live layer
 // arms one that is out of reach once it finds it back.
@@ -333,45 +210,138 @@ func (e watchEngine) Roots(context.Context) ([]watch.Root, error) {
 	return out, nil
 }
 
-// Rescan queues a settled folder, or with none, a whole ask.
-func (e watchEngine) Rescan(_ context.Context, pid model.PID, dir string, _ bool) (bool, error) {
-	if hook := e.l.watchRescanHook.Load(); hook != nil {
-		(*hook)(pid, dir)
-	}
-	if dir == "" {
-		e.l.watchQueue.ask(string(pid), time.Now())
+// Rescan scans a settled folder, or with none the whole library, and says
+// what it changed and whether it reached the root. What holds the scan
+// back answers a held lease, which WaxBin keeps and asks again.
+func (e watchEngine) Rescan(ctx context.Context, req watch.Request) (watch.Outcome, error) {
+	out, err := e.rescan(ctx, req)
+	if jobs.IsLeaseHeld(err) {
+		e.deferred.held(req.LibraryPID, req)
 	} else {
-		e.l.watchQueue.note(dir, time.Now())
+		e.deferred.answered(req.LibraryPID, req)
 	}
-	return false, nil
+	return out, err
 }
+
+func (e watchEngine) rescan(ctx context.Context, req watch.Request) (watch.Outcome, error) {
+	l := e.l
+	if hook := l.watchRescanHook.Load(); hook != nil {
+		(*hook)(req)
+	}
+	pid := req.LibraryPID
+	root, ok := rootOfPID(l.libraryRoots(), string(pid))
+	if !ok {
+		return watch.Outcome{}, nil // left the table since the watcher read it
+	}
+	if req.SubPath == "" && req.Trigger == watch.TriggerInitial && !e.deferred.any(pid) && !l.rootReach.held(pid) && e.covered(ctx, pid) {
+		return watch.Outcome{}, nil
+	}
+	dir := req.SubPath
+	if dir != "" && filepath.Clean(dir) == filepath.Clean(root.Path) {
+		dir = "" // the root's own folder, where a file event in it lands, is the whole library
+	}
+	if l.library.Maintenance() {
+		return watch.Outcome{}, errWatchDeferred
+	}
+	scanCtx, end, ok := l.watchYield.begin(ctx)
+	if !ok {
+		return watch.Outcome{}, errWatchDeferred
+	}
+	inline := l.Jobs.inlineCall("scan")
+	scoped := func(model.PID) {}
+	if dir != "" {
+		scoped = l.scopedScans.begin()
+	}
+	res, err := l.lib.Scan(scanCtx, waxbin.ScanRequest{LibraryPID: pid, SubPath: dir, Force: req.Force})
+	scoped(scanJob(res))
+	inline()
+	yielded := end()
+	ended := time.Now().UnixNano()
+	l.Jobs.keepScanFollowUp(ctx, res)
+	if err != nil {
+		// A hand-off's scan may answer canceled rather than closed: the
+		// flag says it cut this one.
+		if yielded || KindOf(err) == KindMaintenance || l.library.Maintenance() {
+			return watch.Outcome{}, errWatchDeferred
+		}
+		return watch.Outcome{}, err // another job's held lease, the watch's end, or a failure WaxBin warns of
+	}
+	// No job keeps this scan's runs, and a folder back from an outage is
+	// first scanned here.
+	l.noteReach(ctx, l.rootReach.note(res.Runs, ended, ended, dir == ""))
+	if hook := l.watchScanHook.Load(); hook != nil {
+		(*hook)(string(pid), dir)
+	}
+	return watch.Outcome{Changed: res.Total.Changed(), OutOfReach: res.Total.OutOfReach()}, nil
+}
+
+// covered reports whether the start's catch-up of the library pid is
+// answered already: by a whole scan that reached it since the run began
+// (any, for the process's first run, which the start scan's own stamps),
+// or with the start scan turned off, by nothing unless the library was
+// first registered at this start.
+func (e watchEngine) covered(ctx context.Context, pid model.PID) bool {
+	if e.l.lib.Scanned(pid).After(e.since) {
+		return true
+	}
+	return e.skipInitial && !e.l.registeredThisStart(ctx, pid)
+}
+
+// registeredThisStart reports whether the catalog first registered the
+// library pid since this process opened it: a root newly configured, or
+// any after a catalog reset.
+func (l *Roots) registeredThisStart(ctx context.Context, pid model.PID) bool {
+	libs, err := l.lib.Libraries(ctx)
+	if err != nil {
+		return false
+	}
+	i := slices.IndexFunc(libs, func(lib *model.Library) bool { return lib.PID == pid })
+	return i >= 0 && libs[i].CreatedAt >= l.Jobs.openedAtNS
+}
+
+// Scanned is when a library's last whole scan that reached its root ended,
+// whatever ran it.
+func (e watchEngine) Scanned(pid model.PID) time.Time { return e.l.lib.Scanned(pid) }
 
 // Analyze and SyncSources stay off: WaxDeck's own schedules own them.
 func (watchEngine) Analyze(context.Context) error     { return nil }
 func (watchEngine) SyncSources(context.Context) error { return nil }
 
-// watchOptions is how WaxDeck runs WaxBin's watcher: live events, the
-// timed rescan every watchRescan (none when it is zero), the root table
-// followed every watchTick (zero leaves WaxBin's default), and the write
-// probe's file ignored.
+// watchOptions is how WaxDeck runs WaxBin's watcher: live events, each
+// library rescanned whole watchRescan after its last whole scan (none when
+// it is zero), the root table followed every watchTick (zero leaves
+// WaxBin's default), the write probe's file ignored, and each root's reach
+// told to the libraries' records.
 func (l *Roots) watchOptions() watch.Options {
 	return watch.Options{
 		Live:         true,
-		Interval:     cmp.Or(l.watchRescan, watchNoSchedule),
+		Interval:     l.watchRescan,
 		RootInterval: l.watchTick,
-		WriteSettle:  l.watchQueue.settle,
+		WriteSettle:  l.watchSettle,
 		Ignore:       isWriteProbe,
+		Reach:        l.noteWatchReach,
 	}
 }
 
 // watchLibraries runs the live watcher until ctx ends. Spawned by Open
 // under the supervised group, even with no library yet: the watcher idles
 // until the first one. An error return (a panic in the watcher) restarts
-// it with backoff, as a new watcher.
+// it with backoff, as a new run that catches every library up.
 func (l *Roots) watchLibraries(ctx context.Context) error {
-	w := watch.New(watchEngine{l}, l.watchOptions(), l.log)
-	l.watchQueue.startBoot(l.libraryRoots())
-	defer l.watchQueue.endBoot()
+	// The first run waits for the start scan's launch, so its catch-ups
+	// meet that scan's lease rather than take the catalog from it.
+	select {
+	case <-l.startLaunched:
+	case <-ctx.Done():
+		return nil
+	}
+	eng := watchEngine{l: l, deferred: &watchDeferred{}}
+	if l.watchRuns.Add(1) > 1 {
+		eng.since = time.Now() // started again: what the process scanned before covers nothing
+	} else {
+		eng.skipInitial = l.startScanOff
+	}
+	w := watch.New(eng, l.watchOptions(), l.log)
 	l.watcher.Store(w)
 	defer l.watcher.CompareAndSwap(w, nil)
 	err := w.Run(ctx)
@@ -390,201 +360,25 @@ func (l *Roots) refreshWatcher() {
 	}
 }
 
-// watchScanWorker runs the scans the watcher queues, off its loop.
-// Spawned by Open beside watchLibraries.
-func (l *Roots) watchScanWorker(ctx context.Context) error {
-	sweep := time.NewTicker(watchSweepEvery)
-	defer sweep.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-l.watchQueue.wake:
-		case <-sweep.C:
-		}
-		if dirs, whole := l.watchQueue.due(time.Now()); len(dirs) > 0 || len(whole) > 0 {
-			l.runWatchScans(ctx, dirs, whole)
-		}
-	}
-}
-
-// runWatchScans scans one batch: settled folders, and the libraries asked
-// to scan whole (pid -> boot ask). It defers the batch whole while a
-// catalog job runs, the way SweepDiscoveries does: a scan mid-import would
-// only lose the shared filesystem lease. A person's change holding the
-// watcher, or a hand-off cutting a scan short, defers the rest of the
-// batch the same way. A whole ask is dropped only when its library left
-// the table, as a boot ask the start's own scan stands for, or when its
-// scan fails for a reason other than a person's hold, a held lease or a
-// hand-off.
-func (l *Roots) runWatchScans(ctx context.Context, due []string, asks map[string]bool) {
-	// pending are the asks this batch scans: what goes back puts them back.
-	pending := maps.Clone(asks)
-	putBack := func(dirs []string, pids ...string) {
-		l.watchQueue.renote(dirs, time.Now())
-		back := map[string]bool{}
-		for _, pid := range pids {
-			if boot, ok := pending[pid]; ok {
-				back[pid] = boot
-			}
-		}
-		l.watchQueue.reask(back, time.Now())
-	}
-	if l.watchYield.held() {
-		putBack(due, slices.Collect(maps.Keys(pending))...)
+// noteWatchReach takes the watcher's word of a root's reach. It runs
+// under the watcher's lock, so it reads the table's snapshot, notes the
+// word and leaves the telling to a worker. A word of a path the library
+// no longer has, which the watcher can say before it follows the table,
+// is dropped.
+func (l *Roots) noteWatchReach(r watch.Reach) {
+	root, ok := rootOfPID(l.rootsSnapshot(), string(r.Root.LibraryPID))
+	if !ok || !samePath(rootKey(root.Path), rootKey(r.Root.Path)) {
 		return
 	}
-	if running, err := l.Jobs.catalogJobRunning(ctx); err != nil || running {
-		putBack(due, slices.Collect(maps.Keys(pending))...)
-		return
+	var reason scan.RootReason
+	switch {
+	case r.Reachable:
+	case errors.Is(r.Err, fs.ErrNotExist):
+		reason = scan.RootGone
+	case errors.Is(r.Err, fs.ErrPermission):
+		reason = scan.RootUnreadable
 	}
-	roots := l.libraryRoots()
-	byLib := map[string][]string{}
-	whole := map[string]bool{}
-	for _, dir := range due {
-		pid, err := l.Grants.libraryForPath(ctx, dir)
-		if err != nil {
-			putBack([]string{dir})
-			continue
-		}
-		if pid == "" {
-			continue // outside every root by the time it settled, as a renamed root's parent is
-		}
-		// The root's own folder, where a file event in it lands, is the
-		// whole library.
-		if root, ok := rootOfPID(roots, pid); ok && filepath.Clean(dir) == filepath.Clean(root.Path) {
-			whole[pid] = true
-		}
-		byLib[pid] = append(byLib[pid], dir)
-	}
-	for _, pid := range slices.Sorted(maps.Keys(asks)) {
-		if _, ok := rootOfPID(roots, pid); !ok {
-			delete(pending, pid) // left the table since it was asked
-			continue
-		}
-		if asks[pid] {
-			covered, known := l.startScanCovered(ctx, pid)
-			if !known {
-				putBack(nil, pid)
-				delete(pending, pid)
-				continue
-			}
-			if covered {
-				if l.startScanOff {
-					l.noteFolderReach(ctx, pid, roots)
-				}
-				delete(pending, pid)
-				continue
-			}
-		}
-		whole[pid] = true
-	}
-	pids := slices.Sorted(maps.Keys(byLib))
-	for _, pid := range slices.Sorted(maps.Keys(whole)) {
-		if _, ok := byLib[pid]; !ok {
-			pids = append(pids, pid)
-		}
-	}
-	for n, pid := range pids {
-		dirs := byLib[pid]
-		scanDirs := dirs
-		if whole[pid] || len(dirs) > watchLibraryDirCap {
-			scanDirs = []string{""}
-		}
-		for i, dir := range scanDirs {
-			if ctx.Err() != nil {
-				return
-			}
-			// What has not scanned goes back: this library's folders from
-			// this one on and its whole ask.
-			unscanned := func() {
-				if dir == "" {
-					putBack(dirs, pid)
-				} else {
-					putBack(dirs[i:], pid)
-				}
-			}
-			// A person's change holds the watcher, or the catalog is handed
-			// off: every later library's goes back too.
-			deferRest := func() {
-				unscanned()
-				for _, later := range pids[n+1:] {
-					putBack(byLib[later], later)
-				}
-			}
-			scanCtx, end, ok := l.watchYield.begin(ctx)
-			if !ok {
-				deferRest()
-				return
-			}
-			inline := l.Jobs.inlineCall("scan")
-			res, err := l.lib.Scan(scanCtx, waxbin.ScanRequest{LibraryPID: model.PID(pid), SubPath: dir})
-			inline()
-			yielded := end()
-			ended := time.Now().UnixNano()
-			l.Jobs.keepScanFollowUp(ctx, res)
-			if err != nil {
-				// A hand-off's scan may answer canceled rather than closed:
-				// the flag says it cut this one. The next batch waits it out.
-				if yielded || KindOf(err) == KindMaintenance || l.library.Maintenance() {
-					deferRest()
-					return
-				}
-				if jobs.IsLeaseHeld(err) {
-					// Another filesystem mutator took the lease since the
-					// check above; what has not scanned waits it out.
-					unscanned()
-					break
-				}
-				l.log.Warn("library watch scan", "library", pid, "dir", dir, "err", classify(err))
-				continue
-			}
-			// No job keeps this scan's runs, and a folder back from an
-			// outage is first scanned here.
-			l.noteReach(ctx, res.Runs, ended)
-			if hook := l.watchScanHook.Load(); hook != nil {
-				(*hook)(pid, dir)
-			}
-		}
-	}
-}
-
-// noteFolderReach looks once at the folder of the library pid, whose first
-// whole ask the start scan being off dropped, and notes what a scan would
-// find: unreachable when it is missing, reached when it lists. Nothing
-// else says so at this start, and the reach seeded from the last run's
-// scans may be stale. The look is the console create's, bounded, and any
-// other answer notes nothing.
-func (l *Roots) noteFolderReach(ctx context.Context, pid string, roots []Root) {
-	root, ok := rootOfPID(roots, pid)
-	if !ok {
-		return
-	}
-	look, err := l.folderLookAt(root.Path)
-	if err != nil {
-		return
-	}
-	t := time.NewTimer(bootLookWait)
-	defer t.Stop()
-	select {
-	case <-look.done:
-	case <-t.C:
-		return
-	case <-ctx.Done():
-		return
-	}
-	switch look.answer {
-	case folderMissing, folderListed:
-		run := scan.Result{LibraryPID: model.PID(pid), RootUnreachable: look.answer == folderMissing}
-		l.noteReach(ctx, []scan.Result{run}, time.Now().UnixNano())
-	}
-}
-
-// reachedFolder reports whether a scan's runs found the folder of pid.
-func reachedFolder(runs []scan.Result, pid string) bool {
-	return slices.ContainsFunc(runs, func(run scan.Result) bool {
-		return string(run.LibraryPID) == pid && !run.RootUnreachable
-	})
+	l.tellReach(l.rootReach.noteWord(r.Root.LibraryPID, r.Reachable, reason, time.Now().UnixNano()))
 }
 
 // rootOfPID is the root table's entry for the library pid.

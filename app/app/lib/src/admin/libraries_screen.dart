@@ -220,8 +220,9 @@ class _LibraryTable extends ConsumerWidget {
 }
 
 /// A library's name, with what the server says of it beside its policy:
-/// that its configuration names it, that its folder was not there at the
-/// last scan, or that it is managed and refuses the server's writes.
+/// that its configuration names it, that its folder was out of reach at the
+/// newest scan or watcher look, or that it is managed and refuses the
+/// server's writes.
 class _LibraryName extends StatelessWidget {
   const _LibraryName({required this.library});
 

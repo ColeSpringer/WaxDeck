@@ -10,136 +10,6 @@ note.
 
 ## WaxBin
 
-- **A system recycle bin under a library root is cataloged.** Scans and
-  inbox plans pass over only WaxBin's own trash and its litter list
-  (`fsx.IsJunk`), so a Synology `#recycle`, a QNAP `@Recycle`, a Windows
-  `$RECYCLE.BIN`, a macOS `.Trashes` or a Linux desktop's `.Trash-<uid>`
-  at a library root is walked like any folder. Audio a person deleted
-  through the share or the desktop is cataloged again, and since a scan
-  pairs a moved file with its item by the audio's essence hash, the
-  deletion reads as a move into the bin and the item stays, playing from
-  the bin. Real use: a library on a NAS share with its recycle bin on,
-  or a USB drive used from Windows, macOS or a Linux desktop. Wanted:
-  those folders passed over as the litter list is. Shipped workaround:
-  none, the bin can be turned off on the share or emptied.
-- **The scheduled rescan counts from the watcher's start, whatever
-  scanned a root since.** `watch.Options.Interval` is a ticker begun when
-  `Run` starts, and each tick asks `Engine.Rescan(ctx, pid, "", false)`
-  for every root, so a root scanned a minute ago by the nightly scan or a
-  person's rescan is asked again at the next tick, and one whose scan
-  outlasts the interval is asked again whether or not it has ended. Real
-  use: a library on a network share, where a whole rescan stats every
-  file, rescanned minutes after the nightly scan or a manual rescan.
-  Wanted: a root's scheduled rescan due an interval after the end of its
-  last whole scan, whoever ran it. Shipped workaround: none, WaxDeck
-  scans every whole ask the watcher makes.
-- **The scheduled rescan cannot be turned off.** A non-positive
-  `Options.Interval` becomes 30 seconds, where `FullRescanInterval`
-  reads zero as none. Real use: an operator who set
-  `WAXDECK_LIBRARY_RESCAN_MINUTES=0` so the scan schedule stands alone.
-  Wanted: a non-positive `Interval` (or a switch) meaning no scheduled
-  rescan, as `FullRescanInterval` reads it. Shipped workaround: WaxDeck
-  passes an interval of a hundred years.
-- **An engine cannot tell why a whole rescan is asked, or whether a root
-  is in reach.** The scheduled rescan, a root's catch-up after its arm,
-  a root back from an outage and the rescan after lost events all reach
-  `Engine.Rescan` as `(pid, "", false)`, and only `Notify` names the
-  trigger, after the calls. A root's unit knows when the root is out of
-  reach, at its arm or at a later tick (it logs so), and tells the host
-  nothing, so a host learns a root's reach only from a scan of it. Real
-  use: WaxDeck's startup scan has just scanned every library when each
-  root's first catch-up arrives, a second pass over a network share at
-  every boot, and with `WAXDECK_SCAN_ON_START=false` the catch-up would
-  scan at boot all the same. A USB drive unplugged while the server runs
-  is logged out of reach within half a minute but stays listed reachable
-  until the next whole scan of it, up to the rescan interval later.
-  Wanted: the trigger passed to `Rescan`, or an option to skip the
-  catch-up of the roots a watcher starts with, and a root's reach told
-  to the host whenever the watcher finds it out of reach or back.
-  Shipped workaround: the first whole ask of each library the process
-  starts with is dropped when the start's own scan reached that
-  library's folder or the start scan is off (a start scan that failed,
-  was canceled or found the folder out of reach covers nothing), and for
-  each library whose first scan a start with the start scan off passes
-  over, WaxDeck looks once at its folder, bounded to about five seconds,
-  and lists the library reachable or unreachable by what the look finds.
-  Every other whole ask scans.
-- **A root the live layer knows is out of reach is still asked every
-  interval.** `Options.Interval` asks `Engine.Rescan(ctx, pid, "",
-  false)` for every root, so a root whose unit holds it out of reach (an
-  unmounted drive) gets a whole scan each interval that only finds it
-  missing again, though its return already owes a catch-up. Each is a
-  scan job that ends with "library root is not reachable", takes the
-  catalog's file lease and stays in the catalog as a row. While the
-  drive is away an administrator sees one WaxBin watch warning when the
-  live layer finds the folder gone, one WaxBin scan warning and one
-  WaxDeck warning at the first scan after, then nothing. The libraries
-  screen lists the library unreachable from that first scan until the
-  first scan after the drive is back. No notification is raised and no
-  job shows in the console, since its job list leaves out ended jobs
-  that name one library. Real use: an unplugged USB drive or a NAS that
-  is down for a day under a library while the timed rescan is on, which
-  costs a stat, a lease and a job row each interval for each such root
-  (48 rows a day at the default). Wanted: no scheduled rescan of a root
-  whose unit holds it out of reach, since its return already owes the
-  catch-up. Shipped workaround: none, WaxDeck adds no skip of its own
-  and scans every ask.
-- **A scan whose survival gate trips tells the host nothing.** When a
-  scan of a root that is there reads no file, or fewer than half of the
-  files it knew, it keeps every row and logs "skipping deletion
-  reconciliation (survival gate)" once, and `scan.Result` carries no
-  sign of it, so a root that stands empty reads as a reachable, empty
-  library. Real use: a NAS share mounted at a folder under `/mnt` with
-  fstab `nofail`, whose volume did not mount, so the folder stands empty.
-  Every whole scan of it, each interval and the catch-up after a
-  re-arm, logs that warning and nothing else, while the libraries
-  screen lists the library reachable and its items fail to play. Wanted:
-  the gate's trip reported in the scan result, or such a root reported
-  out of reach as a missing root is, so a host can list it. Shipped
-  workaround: none, the gate keeps the rows and the library lists
-  reachable until the volume is mounted, since WaxDeck cannot list it
-  without re-implementing the gate.
-- **A plan names no standing book for a book part it files by its
-  tags.** `AcquiredBook.Encodings` pairs a re-encode with its part only
-  under the book's PID, and a host learns that PID before the apply only
-  from a refusal's `Occupant`. A one-file book, or parts numbered by
-  their own tags whose organized names do not collide with the standing
-  parts' files, plan as ordinary imports: no `inbox.Action` or
-  `AcquiredFileResult` field names the book the file will join. Parts
-  miss the collision when they sit at names of their own, and when a
-  book of 50 to 99 parts is sent again whole: `organize.NumberParts`
-  numbers the standing parts and the batch together, so the last number
-  passes 99 and the new parts take three-digit names beside the
-  standing two-digit ones. Real use: a 64 kb/s M4B, an MP3 audiobook
-  whose parts carry track numbers and sit in the library at names of
-  their own, or an MP3 audiobook numbered straight through in 50 to 99
-  tracks, downloaded again at 128 kb/s. Wanted: a plan's book part
-  naming the standing book it joins, so a host can plan it again with
-  `Encodings`. Shipped workaround: none. The M4B lands as a second part
-  at place 1 beside the part at no number and the book plays twice. The
-  numbered parts land as a second part at each place and the book plays
-  doubled. Both decides succeed, each new file's warning reading `added
-  to "<book>" as part N`. The doubled files are listed on the book's
-  Details sheet as parts, each with its place and encoding, where the
-  per-file delete removes the extra one.
-- **A part's other encoding in its own codec is known to the catalog
-  alone.** `AcquiredBook.Encodings` records a host's word that a file
-  re-encodes a part in `assigned_part.encoding`, and no tag carries it.
-  A scan pairs two files at one place of a book by
-  `model.OtherEncoding`, which without that word wants another codec,
-  sample rate or bit depth, so a catalog reset or a catalog rebuilt from
-  disk reads a part and its re-encode in one codec as two parts at that
-  place, and the book plays doubled. Real use: a 64 kb/s MP3 audiobook
-  replaced by a 128 kb/s MP3 of the same edition, then a catalog reset
-  (`WAXDECK_RESET_CATALOG` on an upgrade that moves the catalog
-  baseline, routine before 1.0). Wanted: the pairing recoverable from
-  the files, by a tag the import writes and the scan reads, or by a scan
-  rule that pairs files of one book at one place that run as long.
-  Shipped workaround: the docs advise deleting the other encodings on
-  the book's Details sheet (each row's delete, or **Delete other
-  encodings** for two or more) before such an upgrade. A book already
-  doubled has its extra files deleted on the same sheet, one file at a
-  time.
 - **A clear owes its strip on every member file, whatever the file's
   tags named.** An album's or a release group's `mbid` clear notes the
   strip of the ids it took back on each owable member file
@@ -154,17 +24,23 @@ note.
   or a write of it landed on. Shipped workaround: WaxDeck's form says
   the files may still name it, and Health lists them until its fix
   settles each with a write that changes nothing.
-- **The sort place a back-matter part takes is not exported.** A book
-  part named or titled as back matter ("Epilogue", "Credits") with no
-  track number takes the place 1000 (`scan/partname.go`, `backMatter`,
-  unexported), and `model.SplitPartPosition` returns it as a place, so
-  a host reads it as a part number. Real use: an MP3 audiobook folder of
-  untagged files named "Chapter 01.mp3" to "Epilogue.mp3", whose
-  epilogue a host's file list shows as part 1000 and whose partial
-  re-send stamps a track count of 1000. Wanted: the bound exported, or a
-  part's position telling a sort place from a number. Shipped
-  workaround: WaxDeck treats places from 1000 up as no part number,
-  mirroring the constant.
+- **A file's artist ids a credit edit clears cannot be written back.**
+  An item edit with write-back that moves a track's artist or album
+  artist credit to other people drops the `MUSICBRAINZ_ARTISTID` or
+  `MUSICBRAINZ_ALBUMARTISTID` the file lists beside it
+  (`creditIDClears`, `meta.CreditIDsClear`), and no call a host has
+  writes those keys again: they are no item field
+  (`meta.TagKeyForField`), `SetItemTags` refuses them as reserved, and
+  an artist's `mbid` edit through `EditEntity` is catalog-only. Real
+  use: a Picard-tagged album (Picard writes both ids on every track)
+  matched again from the review queue, approved onto a release by
+  another artist with Write tags to files on, found wrong and reverted.
+  The catalog id comes back and the files' ids do not, so a later
+  catalog reset or rebuild from disk loses them too. Wanted: an item
+  edit that sets the ids a file lists beside a credit, or a write-back
+  restore that puts back what the clear removed. Shipped workaround:
+  none in code. The curation guide's Revert entry says the files'
+  artist ids are not written back.
 - **An enrichment pass cannot keep marked items out.** `EnrichOptions`
   scopes a run to one item or entity, but an unscoped pass (WaxDeck's
   nightly run passes only `WriteTags` and `Limit`) walks every entity,
@@ -182,35 +58,6 @@ note.
   WaxDeck's own item-scoped fetch skips the catalog pass for such an
   item, but a lock on the release group would also stop the cover of
   any official album that shares it.
-- **Re-crediting an artist's last track hands its MusicBrainz id to the
-  artist the track goes to.** When an edit moves every track of an
-  artist onto a name another artist already holds, the rename pre-pass
-  merges the two, and the merge copies the moved artist's id onto the
-  survivor where it holds none (`unionMBID` in `store/sqlite/merge.go`).
-  When no artist holds the name, the entity is renamed in place and keeps
-  its id under the new name. A re-credit says who a track is by, not that
-  two artists are one. Real use: undoing a review decision that filed a
-  download under a new artist after the nightly pass gave that artist its
-  id puts the id on the channel's artist the download goes back to, and a
-  person re-crediting a track in the metadata editor to an artist the
-  library holds does the same. Wanted: an edit-driven merge or rename
-  that carries no MusicBrainz id onto an artist that did not hold it.
-  Shipped workaround: a review revert takes the id off each artist it is
-  about to leave with no tracks before it re-credits them; none for an
-  edit in the metadata editor.
-- **Clearing an artist's MusicBrainz id keeps its identity marker.**
-  Clearing an album's or a release group's `mbid` drops its identity
-  marker, "or leaving it would mean the undo silently prevented the
-  entity from ever being re-decided" (`store/sqlite/entityedit.go`), but
-  an artist's clear drops only its art-backfill marker
-  (`artistMBIDLandedTx`), so a matched marker stays and every non-forced
-  pass passes the artist over (`notEnriched`). Real use: a person
-  clearing a wrong artist id in the metadata editor, and a review revert
-  taking off an id an approval gave after the nightly pass looked the
-  artist up by it: the artist never gets an id again unattended. Wanted:
-  an artist's id clear drops its identity marker as an album's and a
-  group's do. Shipped workaround: an administrator's forced identity run
-  (`runEnrichment` with `forcePhases: [identity]`).
 - **The front a set of files not yet cataloged would give their unit
   cannot be asked.** A file's half is exported (`meta.NewReader().Inspect`
   gives `FileMeta.CoverArt`, `scan.NewCovers().Stated` the scan's
@@ -241,3 +88,79 @@ note.
   unit's. Wanted: `ArtHashes` with the answering level (or a batch
   `ArtProvenance`). Shipped workaround: one `ArtProvenance` per filed
   entry on each queue page.
+- **A catch-up the host answers without a scan drops the folder asks
+  kept for its root.** `watch.Engine.Rescan` answers each ask with an
+  `Outcome`, and the watcher counts every answer but a held lease as a
+  whole scan: it deletes the root's kept whole and folder asks, and folds
+  a kept catch-up into the next whole ask. A host that answers the
+  start's catch-up without scanning, because its own start scan already
+  reached the library, makes the watcher forget the folder asks a busy
+  lease turned away meanwhile. Real use: a person copies an album into
+  the music folder while WaxDeck's start scan, one job over music and
+  books, is still walking books. The album's folder ask is kept, music's
+  catch-up is answered, and the album is not cataloged until the next
+  timed rescan, or with that off a scheduled scan. A second loss: while
+  a root's catch-up is kept, `whole` sends every later whole ask for the
+  root under the catch-up's `TriggerInitial` (the stronger of the ask's
+  trigger and the kept one), so a collapsed event burst, a re-arm of
+  more than 64 folders and a re-arm's follow reach the host as the
+  catch-up, and a host that answers a covered catch-up without a scan
+  answers them without one. `Request` carries one trigger, so the host
+  cannot tell them from the plain retry. Real use: after a restart the
+  start scan finishes the music library and walks books for minutes, and
+  a download client moves a large batch of albums into music. WaxBin
+  collapses the burst into a whole ask, folds it into music's kept
+  catch-up, and the host skips it, so those albums stay uncataloged
+  until the timed rescan (30 minutes by default), or with
+  `WAXDECK_LIBRARY_RESCAN_MINUTES=0` a manual or scheduled scan. Wanted:
+  an `Outcome` that says the host did not scan, which keeps the root's
+  kept folder asks, or a root's kept folder asks made before its whole
+  ask, and a live or follow ask kept apart from the catch-up it is
+  folded into, or the triggers a request carries said on it. Shipped
+  workaround: WaxDeck skips a covered catch-up only when it has answered
+  none of the library's other asks with a held lease this run.
+  Otherwise it scans the library whole. None for the folded ask, which
+  the timed rescan catches.
+- **A reach word does not say why.** `watch.Reach.Err` is a check's or a
+  scan's error, and the sentinels that tell a root that did not answer
+  (`fsx.ErrUnverified`) or stands empty (`fsx.ErrEmpty`) are internal,
+  so a host can tell only `fs.ErrNotExist` and `fs.ErrPermission` apart.
+  Real use: a library on an NFS or SMB share whose server goes down while
+  WaxDeck runs. The watcher finds it within half a minute, and the
+  libraries screen cannot say the share is not answering rather than
+  gone. Wanted: the reason on the word (`watch.Reach.Reason` as a
+  `scan.RootReason`), or an exported `scan.ReasonOf(error) RootReason`.
+  Shipped workaround: WaxDeck names `gone` and `unreadable` from those
+  two errors and lists any other word out of reach with no reason until
+  a scan names one.
+- **A host scan's finding is not told to the watcher.** The watcher
+  holds a root out of reach only on the words of its own asks, so a
+  root a scan the host ran finds empty or unreadable is not held, and
+  the watcher has no word to send when its folder is readable again.
+  Real use: `WAXDECK_LIBRARY_RESCAN_MINUTES=0`, and a scheduled or
+  manual scan finds a library unreadable. An administrator then fixes
+  the share's permissions, and nothing lists it back until the next scan.
+  Wanted: a way for a host to tell the watcher a root's reach as its own
+  scans find it. Shipped workaround: the docs say how it lifts, a
+  rescan from the libraries screen, any file change inside the folder,
+  or the scan schedule when it is on.
+- **A scan job's row does not say what the scan walked or what it found
+  out of reach.** `scanSpec` records no `Params`, so a folder scan's
+  `SubPath` is lost, and a synchronous scan that changed nothing records
+  no result even when a run's root was out of reach or the survival gate
+  held files (`scan.Result.Changed()` counts neither `RootUnreachable`
+  nor `MissingHeld`). Real use: WaxDeck lists each library's reach and
+  held count from its scan rows, from the job feed while it runs and
+  from the newest rows at a restart. A folder scan read from the feed
+  could pass for a whole scan, and after a restart with
+  `WAXDECK_SCAN_ON_START=false` a library whose folder only a watcher
+  scan found empty lists reachable until a scan finds it empty again.
+  Wanted: the scan's request in the row's `Params` (at least
+  `LibraryPID` and `SubPath`), and the result recorded whenever a run's
+  root was out of reach or held files, as `StartScan` always records
+  it. Shipped workaround: WaxDeck marks its own inline folder scans
+  while they run and reads a scan row begun during one as that folder
+  scan, which leaves the library's held count at the last whole scan's.
+  After a restart a folder scan's held count stands until the next whole
+  scan, and the restart listing is documented in the configuration
+  guide.

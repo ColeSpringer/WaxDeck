@@ -392,10 +392,8 @@ func TestARefundGivesBackALeasesAttempt(t *testing.T) {
 	if err := d.RetireSimilarityWork(ctx, "e2", "not audio"); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"e1", "e2"} {
-		if err := d.RefundSimilarityAttempt(ctx, key); err != nil {
-			t.Fatal(err)
-		}
+	if err := d.RefundSimilarityAttempts(ctx, "e1", "e2"); err != nil {
+		t.Fatal(err)
 	}
 	if n := attemptsOf(t, d, "e1"); n != 0 {
 		t.Errorf("refunded row's attempts = %d, want 0", n)
@@ -405,6 +403,51 @@ func TestARefundGivesBackALeasesAttempt(t *testing.T) {
 	}
 	if work, err := d.LeaseSimilarityWork(ctx, 10, time.Hour, true); err != nil || len(work) != 0 {
 		t.Errorf("lease after the refund = %+v (%v), want the row still under its lease", work, err)
+	}
+}
+
+// Deferred work gets back its lease's attempt and is held until the time
+// given, in one write; a resting row is left alone.
+func TestDeferredWorkWaitsWithItsAttemptBack(t *testing.T) {
+	d := openTest(t)
+	ctx := context.Background()
+	for _, key := range []string{"e1", "e2", "e3"} {
+		if err := d.EnqueueSimilarity(ctx, key, "it-"+key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if work, err := d.LeaseSimilarityWork(ctx, 10, time.Minute, true); err != nil || len(work) != 3 {
+		t.Fatalf("lease = %+v (%v), want every row", work, err)
+	}
+	if err := d.RetireSimilarityWork(ctx, "e3", "not audio"); err != nil {
+		t.Fatal(err)
+	}
+	leaseOf := func(key string) int64 {
+		t.Helper()
+		var ns int64
+		if err := d.w.QueryRowContext(ctx, `SELECT lease_until_ns FROM similarity_queue WHERE essence = ?`, key).Scan(&ns); err != nil {
+			t.Fatal(err)
+		}
+		return ns
+	}
+	retired := leaseOf("e3")
+	until := time.Now().Add(time.Hour)
+	if err := d.DeferSimilarityWork(ctx, until, "e1", "e2", "e3"); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"e1", "e2"} {
+		if n := attemptsOf(t, d, key); n != 0 {
+			t.Errorf("%s: deferred row's attempts = %d, want 0", key, n)
+		}
+		if got := leaseOf(key); got != until.UnixNano() {
+			t.Errorf("%s: deferred row held until %d, want %d", key, got, until.UnixNano())
+		}
+	}
+	if n := attemptsOf(t, d, "e3"); n != maxAnalysisAttempts {
+		t.Errorf("resting row's attempts = %d, want it kept at %d", n, maxAnalysisAttempts)
+	}
+	if got := leaseOf("e3"); got != retired {
+		t.Errorf("resting row's lease moved to %d, want it kept at %d", got, retired)
 	}
 }
 

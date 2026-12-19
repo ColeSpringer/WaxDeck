@@ -71,7 +71,7 @@ func (l *Playlists) memberArtHashes(ctx context.Context, items []*model.ItemView
 	for i, it := range items {
 		refs[i] = it.ArtRef()
 	}
-	return l.lib.ArtHashes(ctx, refs)
+	return l.artHashes(ctx, refs)
 }
 
 // reshufflesEveryRead reports whether a smart playlist draws a
@@ -177,7 +177,7 @@ func (l *Playlists) syncPlaylistCover(ctx context.Context, pl *model.Playlist, i
 // stored scaled.
 func (l *Playlists) storedPlaylistArtHash(ctx context.Context, pid model.PID) string {
 	ref := model.EntityRef{Type: model.ArtPlaylist, PID: pid}
-	hashes, err := l.lib.ArtHashes(ctx, []model.EntityRef{ref})
+	hashes, err := l.artHashes(ctx, []model.EntityRef{ref})
 	if err != nil {
 		l.log.Warn("reading playlist cover hash", "playlist", pid, "err", err)
 		return ""

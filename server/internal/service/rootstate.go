@@ -1,8 +1,8 @@
 package service
 
 // What the console says of each root beyond the catalog's own policy:
-// whether its folder was there at its last scan, and whether the server
-// can write a managed one.
+// whether its folder is in reach, by the scans and the watcher's looks,
+// and whether the server can write a managed one.
 
 import (
 	"cmp"
@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/colespringer/waxbin"
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/scan"
 )
@@ -22,17 +23,27 @@ import (
 // for each library's last scan.
 const reachSeedWindow = 64
 
-// rootReach is whether each library's folder was missing at its last
-// scan, by library pid, with that scan's end, so an older scan read late
-// never lands over a newer one.
+// rootReach is each library's reach, by library pid: whether its folder
+// was out of reach at the newest word of a scan or of the watcher's
+// looks, why, and the known files the last whole scan held, each with its
+// own time, so an older word or count read late never lands over a newer
+// one.
 type rootReach struct {
 	mu    sync.Mutex
 	byLib map[model.PID]reachAt
 }
 
+// reachAt is one library's record. held says a scan found the folder out
+// of reach for a reason a stat cannot see (standing empty, unreadable),
+// which only a later scan that reaches it lifts. atNS dates the reach
+// word, heldAtNS the held count.
 type reachAt struct {
 	unreachable bool
+	reason      scan.RootReason
+	missingHeld int
+	held        bool
 	atNS        int64
+	heldAtNS    int64
 }
 
 func (r *rootReach) unreachable(pid model.PID) bool {
@@ -41,43 +52,136 @@ func (r *rootReach) unreachable(pid model.PID) bool {
 	return r.byLib[pid].unreachable
 }
 
-// reachNews is what one scan changed: the runs whose library went
-// unreachable, those whose library came back, those whose library it
-// found reachable the first time this process saw one, and whether any
-// library's flag moved.
+// outOfReach reports whether the library pid's folder was out of reach at
+// the newest word of a scan or of the watcher's looks.
+func (l *Roots) outOfReach(pid model.PID) bool {
+	return l.rootReach.unreachable(pid)
+}
+
+// held reports whether a scan, this run's or the last run's, found the
+// library's folder standing empty or unreadable, and nothing reached it
+// since.
+func (r *rootReach) held(pid model.PID) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.byLib[pid].held
+}
+
+// reachNews is what words changed: the libraries that went out of reach,
+// those that came back, those found reachable the first time this process
+// saw one, and whether any library's record moved as the console shows it.
 type reachNews struct {
-	gone, back, first []scan.Result
+	gone, back, first []reachChange
 	moved             bool
 }
 
-// note takes one scan's runs.
-func (r *rootReach) note(runs []scan.Result, atNS int64) reachNews {
+// reachChange names a library whose reach moved: its pid, what the word
+// called it (a scan's display root, a look's path), and why it is out of
+// reach.
+type reachChange struct {
+	pid    model.PID
+	name   string
+	reason scan.RootReason
+}
+
+func (n *reachNews) add(o reachNews) {
+	n.gone = append(n.gone, o.gone...)
+	n.back = append(n.back, o.back...)
+	n.first = append(n.first, o.first...)
+	n.moved = n.moved || o.moved
+}
+
+func (n reachNews) empty() bool {
+	return !n.moved && len(n.gone)+len(n.back)+len(n.first) == 0
+}
+
+// note takes one scan's runs, which began at startNS and ended at endNS.
+// A run lands at startNS, so a look made while a scan of several
+// libraries walked others wins over it. A run that found the folder
+// standing empty or unreadable, which no look sees, lands at endNS. A
+// whole scan's held count dates from endNS and lands when it is the
+// newest count, whether or not the run's reach does. A scan of one folder
+// (not whole) counts the files it held under that folder alone, so the
+// library's held count stays the last whole scan's.
+func (r *rootReach) note(runs []scan.Result, startNS, endNS int64, whole bool) reachNews {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	var news reachNews
+	for _, run := range runs {
+		if run.LibraryPID == "" {
+			continue
+		}
+		prev := r.byLib[run.LibraryPID]
+		next := reachAt{unreachable: run.RootUnreachable, missingHeld: prev.missingHeld, atNS: startNS, heldAtNS: prev.heldAtNS}
+		if whole {
+			next.missingHeld, next.heldAtNS = run.MissingHeld, endNS
+		}
+		if run.RootUnreachable {
+			next.reason = run.RootReason
+			next.held = run.RootReason == scan.RootEmpty || run.RootReason == scan.RootUnreadable
+		}
+		if next.held {
+			next.atNS = endNS
+		}
+		r.land(&news, run.LibraryPID, run.LibraryName, next)
+	}
+	return news
+}
+
+// noteWord takes a word of the watcher's looks at the library pid, found
+// at atNS. A word that the folder is there does not lift what a scan
+// held, since an empty mount point passes a stat. A word that agrees with
+// the record and names no other reason adds nothing, so a scan read late
+// that ended before it still lands. The held count is the scans' alone.
+func (r *rootReach) noteWord(pid model.PID, reachable bool, reason scan.RootReason, atNS int64) reachNews {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var news reachNews
+	prev, seen := r.byLib[pid]
+	switch {
+	case reachable && prev.held:
+		return news
+	case seen && prev.unreachable != reachable && (reachable || reason == "" || reason == prev.reason):
+		return news
+	}
+	r.land(&news, pid, "", reachAt{unreachable: !reachable, reason: reason, missingHeld: prev.missingHeld, atNS: atNS, heldAtNS: prev.heldAtNS})
+	return news
+}
+
+// land puts next in the library pid's record unless a newer word is
+// there, and its held count unless a newer count is, adding to news what
+// it moved. Called under mu.
+func (r *rootReach) land(news *reachNews, pid model.PID, name string, next reachAt) {
 	if r.byLib == nil {
 		r.byLib = map[model.PID]reachAt{}
 	}
-	var news reachNews
-	for _, run := range runs {
-		prev, seen := r.byLib[run.LibraryPID]
-		if run.LibraryPID == "" || (seen && prev.atNS > atNS) {
-			continue
-		}
-		r.byLib[run.LibraryPID] = reachAt{unreachable: run.RootUnreachable, atNS: atNS}
-		switch {
-		case !seen && !run.RootUnreachable:
-			news.first = append(news.first, run)
-		case prev.unreachable && !run.RootUnreachable:
-			news.back = append(news.back, run)
-		}
-		if prev.unreachable != run.RootUnreachable {
-			news.moved = true
-			if run.RootUnreachable {
-				news.gone = append(news.gone, run)
-			}
-		}
+	prev, seen := r.byLib[pid]
+	if prev.heldAtNS > next.heldAtNS {
+		next.missingHeld, next.heldAtNS = prev.missingHeld, prev.heldAtNS
 	}
-	return news
+	if seen && prev.atNS > next.atNS {
+		if next.heldAtNS == prev.heldAtNS {
+			return
+		}
+		counted := prev
+		counted.missingHeld, counted.heldAtNS = next.missingHeld, next.heldAtNS
+		r.byLib[pid] = counted
+		news.moved = news.moved || counted.missingHeld != prev.missingHeld
+		return
+	}
+	r.byLib[pid] = next
+	change := reachChange{pid: pid, name: name, reason: next.reason}
+	switch {
+	case !seen && !next.unreachable:
+		news.first = append(news.first, change)
+	case prev.unreachable && !next.unreachable:
+		news.back = append(news.back, change)
+	case !prev.unreachable && next.unreachable:
+		news.gone = append(news.gone, change)
+	}
+	if prev.unreachable != next.unreachable || prev.reason != next.reason || prev.missingHeld != next.missingHeld {
+		news.moved = true
+	}
 }
 
 // noteScanReach keeps what a finished scan job found of each library it
@@ -90,41 +194,191 @@ func (l *Roots) noteScanReach(ctx context.Context, j *model.Job) {
 	if json.Unmarshal([]byte(j.Result), &r) != nil {
 		return
 	}
-	l.noteReach(ctx, r.Runs, j.FinishedAt)
+	l.noteReach(ctx, l.rootReach.note(r.Runs, j.StartedAt, j.FinishedAt, !l.scopedScans.scoped(j)))
 }
 
-// noteReach keeps what a scan's runs, ended at atNS, found of each
-// library's folder, logs a library whose folder they found gone once for
-// the outage, offers the sidecar again a root whose folder is back, and
-// tells every account when a library's flag moved.
-func (l *Roots) noteReach(ctx context.Context, runs []scan.Result, atNS int64) {
-	news := l.rootReach.note(runs, atNS)
-	rootOf := func(run scan.Result) (Root, bool) {
-		for _, root := range l.libraryRoots() {
-			if root.PID == string(run.LibraryPID) {
-				return root, true
-			}
-		}
-		return Root{}, false
+// noteReach tells what words of the libraries' reach moved: it logs a
+// library whose folder went out of reach once for the outage, offers the
+// sidecar again a root whose folder is back, and tells every account when
+// a library's record moved.
+func (l *Roots) noteReach(ctx context.Context, news reachNews) {
+	rootOf := func(c reachChange) (Root, bool) {
+		return rootOfPID(l.libraryRoots(), string(c.pid))
 	}
-	for _, run := range news.gone {
-		root, _ := rootOf(run)
+	for _, c := range news.gone {
+		root, _ := rootOf(c)
 		l.log.Warn("library root is not reachable; its items stay listed and play once it is back",
-			"library", root.Name, "path", cmp.Or(root.Path, run.LibraryName))
+			"library", root.Name, "path", cmp.Or(root.Path, c.name), "reason", c.reason)
 	}
-	for _, run := range news.back {
-		if root, ok := rootOf(run); ok {
+	for _, c := range news.back {
+		if root, ok := rootOf(c); ok {
 			l.offerFlowRootAgain(root.Name, root.Path)
 		}
 	}
-	// First seen reachable, after a refusal no scan saw the reason for.
-	for _, run := range news.first {
-		if root, ok := rootOf(run); ok && l.flowRefusedAt(root.Name, root.Path) {
+	// First seen reachable, after a refusal no word saw the reason for.
+	for _, c := range news.first {
+		if root, ok := rootOf(c); ok && l.flowRefusedAt(root.Name, root.Path) {
 			l.offerFlowRootAgain(root.Name, root.Path)
 		}
 	}
 	if news.moved {
 		l.Jobs.emitEveryoneEvent(ctx, eventLibraries)
+	}
+}
+
+// scopedScans are the scans of one folder the server runs inline, which
+// the job feed reads as any other scan job: a job's row does not say what
+// it walked. Scans hold the catalog's file lease one at a time, so a scan
+// job that began while such a scan was in flight is that scan.
+type scopedScans struct {
+	mu      sync.Mutex
+	next    int
+	running map[int]int64
+	// ended is the jobs of the scans that returned, newest last, until the
+	// feed reads them.
+	ended []model.PID
+}
+
+// scopedScansKept bounds ended: a scan the feed read while it was in
+// flight is never taken from it.
+const scopedScansKept = 64
+
+// begin marks a scan of one folder in flight until end, which takes the
+// pid of its job ("" for none).
+func (s *scopedScans) begin() (end func(job model.PID)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.running == nil {
+		s.running = map[int]int64{}
+	}
+	id := s.next
+	s.next++
+	s.running[id] = time.Now().UnixNano()
+	return func(job model.PID) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.running, id)
+		if job != "" {
+			s.ended = append(s.ended, job)
+			if n := len(s.ended); n > scopedScansKept {
+				s.ended = slices.Delete(s.ended, 0, n-scopedScansKept)
+			}
+		}
+	}
+}
+
+// scoped reports whether the scan job j walked one folder, and forgets it.
+func (s *scopedScans) scoped(j *model.Job) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if i := slices.Index(s.ended, j.PID); i >= 0 {
+		s.ended = slices.Delete(s.ended, i, i+1)
+		return true
+	}
+	for _, at := range s.running {
+		if j.StartedAt >= at {
+			return true
+		}
+	}
+	return false
+}
+
+// scanJob is the job of a scan's result, "" for none.
+func scanJob(res *waxbin.ScanResult) model.PID {
+	if res == nil {
+		return ""
+	}
+	return res.JobPID
+}
+
+// reachTell hands the news of the watcher's reach words to one worker at
+// a time, so the hook, which runs under the watcher's lock, never waits
+// on the log, the sidecar or the account table. What words bring while a
+// pass runs, the next pass tells.
+type reachTell struct {
+	mu      sync.Mutex
+	running bool
+	news    reachNews
+	// step runs as a pass's worker reaches each point of its life ("pass")
+	// in a test. Nothing in the server sets it.
+	step func(string)
+}
+
+func (t *reachTell) at(step string) {
+	t.mu.Lock()
+	fn := t.step
+	t.mu.Unlock()
+	if fn != nil {
+		fn(step)
+	}
+}
+
+// begin adds news for a pass and claims it, or leaves it to the pass
+// running.
+func (t *reachTell) begin(news reachNews) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.news.add(news)
+	if t.running {
+		return false
+	}
+	t.running = true
+	return true
+}
+
+// take hands a pass what words brought.
+func (t *reachTell) take() reachNews {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	news := t.news
+	t.news = reachNews{}
+	return news
+}
+
+// more reports whether words brought news since the pass took it, and
+// lets go when not.
+func (t *reachTell) more() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.news.empty() {
+		return true
+	}
+	t.running = false
+	return false
+}
+
+func (t *reachTell) stop() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.running, t.news = false, reachNews{}
+}
+
+// tellReach tells news off the caller, one pass at a time.
+func (l *Roots) tellReach(news reachNews) {
+	t := &l.reachTell
+	if news.empty() || !t.begin(news) {
+		return
+	}
+	started := l.workers.GoOnce(l.procCtx, "reach-news", func(ctx context.Context) error {
+		// Only a pass that panicked still holds the flag here.
+		held := true
+		defer func() {
+			if held {
+				t.stop()
+			}
+		}()
+		for {
+			news := t.take()
+			t.at("pass")
+			l.noteReach(ctx, news)
+			if !t.more() {
+				held = false
+				return nil
+			}
+		}
+	})
+	if !started {
+		t.stop()
 	}
 }
 
@@ -415,7 +669,7 @@ func (l *Roots) probeRootsOnce(ctx context.Context, all bool, some map[string]bo
 		}
 	}
 	if moved {
-		l.roots = next
+		l.storeRoots(next)
 	}
 	l.rootsMu.Unlock()
 	for _, r := range next {

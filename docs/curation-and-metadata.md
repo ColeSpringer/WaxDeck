@@ -90,7 +90,10 @@ release. Decisions:
   better cover is named in the decision's warnings. The release's
   artist ids go onto the artists the tracks credit, as performers and
   as album artist, wherever such an artist holds no id of its own: an
-  id already there is never replaced. A track marked unofficial loses
+  id already there is never replaced. An artist the approval renames,
+  because these tracks were its only ones, first gives up the id it
+  held under its old name, unless someone set or locked it, and takes
+  the release's. A track marked unofficial loses
   the mark, unless MusicBrainz lists the approved release as
   unofficial too.
 - **The suggested name**, a row offered for a single song downloaded
@@ -129,7 +132,13 @@ release. Decisions:
   what they read before it, in the files as well, the recording id and
   the release ids included, and the locks the fields had. It puts back the cover the approval
   replaced, or removes one it added, and takes off an artist id the
-  approval gave wherever no other track credits that artist. A track
+  approval gave wherever no other track credits that artist. An artist
+  the approval renamed gets back the id it held under its old name,
+  attributed and locked as it was, unless someone changed that id
+  since. An approval that wrote its tags into the files took out the
+  MusicBrainz artist and album artist ids they listed beside an artist
+  it replaced, and Revert does not write those back, so a catalog
+  rebuilt from the files lacks them. A track
   deleted, then brought back by a later upload or download whose
   decision wrote it as its own (an approval, the suggested name or the
   unofficial release), is that decision's alone: Revert on an earlier
@@ -404,19 +413,24 @@ of the part's own file type sent after their parts land under copy
 names (` (2)` after the part's own name) and keep them once the other
 encodings are deleted, until the Organizer gives them the plain names
 (the Health dashboard lists them as paths off the organize template
-meanwhile). A part's other encoding in its own codec (a book sent
-again at another bit rate) is paired by the catalog alone, so a
-catalog reset brings it back as a second part at its place: delete the
-other encodings before an [upgrade that resets the
+meanwhile). In a managed library, a part's other encoding in its own
+codec (a book sent again at another bit rate) that stands beside the
+part under the same name but for a copy mark pairs again when the
+catalog is made again. One kept elsewhere, or in a library no longer
+managed, comes back as a second part at its place: delete it before an
+[upgrade that resets the
 catalog](admin-and-ops.md#upgrades-that-reset-the-catalog). Parts
-numbered by their own tags are known for the book sent again only when
-they would take the names the files of the book's parts hold. A book
-whose parts sit at names of their own, one of 50 to 99 parts sent
-again whole (numbered together past 99, the new parts take three-digit
-names) and a one-file book sent again land as more parts beside the
-ones they repeat, and the extra files are deleted from the book's
-Details sheet, told apart by place and bit rate. Parts of such a batch
-at places the book lacks join it as new parts. An upload where a part
+whose own tags place them where the book's parts stand, and that run
+as long as those parts or carry their titles, are the book sent again,
+as is a one-file book sent again whole under its title and running as
+long, even tagged track 1 of 1. At another bit rate they pair. At the
+part's own rate, or for a tag-placed part at another length under its
+title, the batch is refused, naming the book. A book that holds a part
+twice (one doubled before the catalog knew such a book sent again, or
+a one-file book sent again under another title or at another length)
+loses the extra file on its Details sheet, told apart by place and bit
+rate. Parts of such a batch at places the book
+lacks join it as new parts. An upload where a part
 at a held place runs another length is taken as later parts, and a
 list's download where one does is refused. Once the import is
 planned, and before anything moves, the staged files are also given
@@ -541,7 +555,12 @@ edits (sort names, identifiers, release group types) with their own
 provenance. Changing an artist's, album's or release group's
 MusicBrainz id drops the artwork the enrichment pass fetched for the
 old identity, in every role no pin holds, so the next pass fetches the
-new one's; artwork you set or pinned stays. A title's sort spelling (a
+new one's; artwork you set or pinned stays. Changing or clearing an
+artist's or a release group's id also has it identified again: the
+artist's names and relations from the old id go, and the release
+group's type and genres are decided again. An artist's id cleared with
+its lock on lets no match by name land and fetches no picture by name.
+A title's sort spelling (a
 track's or a book's) and a track's album sort spelling are fields too:
 written to the file, lockable, and what lists order that title or album
 by.
@@ -558,7 +577,12 @@ role, driven by the same per-kind role vocabulary the server
 advertises: remove a name from its chip, add names under a chosen
 role, and only the roles that changed are written. A track's `artist`
 credit is shown but not chip-edited - the artist field is what
-resolves it.
+resolves it. Re-crediting a track so that an artist loses its last
+track renames that artist, or merges it into the one holding the new
+name, without the old name's id, names or fetched pictures, unless
+someone set or locked the id. With Write tags to files on, the file's
+MusicBrainz artist ids beside a credit that now names other people go
+too. The artist editor's rename keeps the artist's identity.
 
 Everything on the screen stages into one draft, and the sticky save
 bar at the bottom is the only thing that writes: fields, credits,
@@ -941,7 +965,10 @@ Apply is confirmed by typing the profile's name, or ORGANIZE for each
 library's own. Apply runs as a catalog job, listed in Tasks, and the
 result says what moved, what failed and how many folders the moves
 emptied and removed, and lists each file held back with why; the moved
-files leave the path rule when the run ends. Sidecars (covers, lyrics,
+files leave the path rule when the run ends. A book's other encodings
+move with their parts, each beside its part under the part's name with
+a copy mark, and one an earlier run left elsewhere in the library is
+gathered back. Sidecars (covers, lyrics,
 cue sheets) ride along with their files, moves are crash safe, and
 templates are sandboxed per path segment so they cannot escape the
 library root. WaxDeck never fights an externally managed library:

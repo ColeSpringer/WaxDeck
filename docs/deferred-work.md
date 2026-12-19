@@ -500,20 +500,18 @@ Every entry carries a gate tag saying what actually blocks it:
   `ReplaceAddress` would move it.
 
 - `[decision]` **A worker stuck in a hung stat holds up server
-  shutdown.** A console create's look at a library folder, the look the
-  watcher's scan worker takes at a library's folder when a start with the
-  start scan off passes over its first scan (the same look, one per
-  folder however often it is asked) and the scan worker itself run on
-  supervised workers, and a stat on a hard mount whose server is gone
-  never returns, so `group.Wait()` in `cmd/waxdeck` waits on it unbounded
-  and the service manager's stop timeout ends the process. A hung folder
-  holds at most one look, and the watcher's scans, which run one at a
-  time, at most its scan worker, which waits on a look for about five
-  seconds at most. WaxBin's watcher stats off the group and never holds
-  shutdown. The ways out each change a contract: a
-  probe-worker kind in `supervise` that `Wait` does not count, or a
-  bounded wait in main, which would let `svc.Close` race workers that are
-  slow rather than hung. Blocked on the owner's call on that trade-off.
+  shutdown.** A console create's look at a library folder (one per
+  folder however often it is asked) runs on a supervised worker, and so
+  does the library watcher's run, whose scans go one at a time. A stat
+  on a hard mount whose server is gone never returns, so `group.Wait()`
+  in `cmd/waxdeck` waits on it unbounded and the service manager's stop
+  timeout ends the process. A hung folder holds at most one look, and a
+  scan hung in a walk holds the watcher's run. WaxBin's own looks and
+  live units stat off the group and never hold shutdown. The ways out
+  each change a contract: a probe-worker kind in `supervise` that `Wait`
+  does not count, or a bounded wait in main, which would let `svc.Close`
+  race workers that are slow rather than hung. Blocked on the owner's
+  call on that trade-off.
 
 - `[third-party]` **desktop_drop still applies the Kotlin Gradle plugin.**
   Flutter 3.50's Android build warns that the 0.8.4 pin applies it while

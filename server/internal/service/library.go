@@ -70,8 +70,10 @@ type Config struct {
 	ScanOnStart bool
 	// ScanOnStartOff is whether the operator turned the startup scan off,
 	// which ScanOnStart alone cannot say (it is also off with no
-	// configured root): the watcher then drops the first whole scan WaxBin
-	// asks of each library the process starts with. Its zero value means
+	// configured root): the first watcher run then answers each library's
+	// start catch-up without scanning it, but for a library the last scan
+	// found standing empty or unreadable, one with an ask turned away this
+	// run, and one first registered at this start. Its zero value means
 	// not turned off.
 	ScanOnStartOff bool
 	// WatchLibraries arms a live filesystem watcher on the roots, so
@@ -82,8 +84,9 @@ type Config struct {
 	// looks at each root (a folder back, a mount, a lost watch). Zero is
 	// WaxBin's default.
 	WatchTick time.Duration
-	// WatchRescan is the watcher's timed rescan: every library is rescanned
-	// whole this often while the watcher runs. Zero turns it off.
+	// WatchRescan is the watcher's timed rescan: a library is rescanned
+	// whole this long after its last whole scan, whatever ran it. Zero
+	// turns it off.
 	WatchRescan time.Duration
 	// WatchSettle is how long a directory must stay event-quiet before
 	// its scoped rescan fires; zero means the ten-second default. Tests
@@ -619,14 +622,12 @@ func Open(ctx context.Context, cfg Config, store *wdb.DB, group *supervise.Group
 
 	if cfg.ScanOnStart {
 		group.GoOnce(ctx, "startup-scan", func(ctx context.Context) error {
-			// The watcher waits on how the launch settled, however it ends.
-			var job model.PID
-			defer func() { l.Roots.startupScanLaunched(job) }()
+			// The first watcher run waits for the launch, however it ends.
+			defer l.Roots.startupScanLaunched()
 			pid, err := l.Jobs.startScan(ctx, wdb.JobOrigin{}, false, waxbin.ScanRequest{})
 			if err != nil {
 				return err
 			}
-			job = pid
 			log.Info("startup scan launched", "job", string(pid))
 			return nil
 		})
@@ -638,7 +639,6 @@ func Open(ctx context.Context, cfg Config, store *wdb.DB, group *supervise.Group
 	// first library at runtime, and the watcher idles until then.
 	if cfg.WatchLibraries {
 		group.Go(ctx, "library-watch", l.Roots.watchLibraries)
-		group.Go(ctx, "library-watch-scan", l.Roots.watchScanWorker)
 	}
 
 	// The managed roots' write probe, once the server's read-only switch

@@ -29,6 +29,7 @@ import (
 	"github.com/colespringer/waxbin/fingerprint"
 	"github.com/colespringer/waxbin/identity"
 	"github.com/colespringer/waxbin/inbox"
+	"github.com/colespringer/waxbin/meta"
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/scan"
 
@@ -1287,11 +1288,12 @@ func (l *Ingest) importEntryFiles(ctx context.Context, uc *UserCtx, entry *wdb.R
 	}
 	res, err := l.planUnit(ctx, files, kind, meta)
 	if err == nil && kind == model.KindBook {
-		switch pid, later := l.resentBook(ctx, res.Plan, payload.Tracks, rest); {
+		switch pid, places, later := l.resentBook(ctx, res.Plan, payload.Tracks, rest); {
 		case pid != "":
-			// Each file keeps its place, one its tags number the place the
-			// plan read from them, and the book keeps its count.
-			placeByPlan(files, res.Plan)
+			// Each file keeps its place, one held for a part's place takes
+			// that part's, one its tags number the place the plan read
+			// from them, and the book keeps its count.
+			placeByPlan(files, res.Plan, places)
 			meta.Book = &waxbin.AcquiredBook{PID: pid, Encodings: true}
 			if book != nil {
 				// The files name the count the book holds, not the batch's.
@@ -1618,82 +1620,80 @@ func (b *bookUnit) unplace(files []waxbin.AcquiredFile, meta *waxbin.AcquiredMet
 	b.total, b.given, b.renumbered = 0, false, true
 }
 
-// resentBook reads a book's first plan for parts sent again: when every
-// place the plan refuses a file for is held by a part of one standing
-// book that runs as long as the file, and at a given place is at another
-// bit rate, the files are other encodings of those parts and it answers
-// that book. A place is a file's given one, or for a file its tags
-// number, the place its tags give in the book whose file holds the name
-// it would take (numbered beside the part there, it takes a name another
-// part may hold). later says a part at
-// a given place runs another length, so the files are the book's later
-// parts. Anything else answers neither.
-func (l *Ingest) resentBook(ctx context.Context, plan *inbox.Plan, docs []reviewTrackDoc, rest []int) (book model.PID, later bool) {
+// resentBook reads a book's first plan for parts sent again: when each
+// file the plan holds for a place a part of its book takes runs as long
+// as that part in another encoding, all in the one book the plan
+// names, the files are other encodings of those parts. It answers that
+// book, and for each file's staged path the position of the part it was
+// held for. later says such a part runs another length, so the files
+// are the book's later parts. Anything else answers neither.
+func (l *Ingest) resentBook(ctx context.Context, plan *inbox.Plan, docs []reviewTrackDoc, rest []int) (book model.PID, places map[string]int, later bool) {
 	if plan == nil {
-		return "", false
+		return "", nil, false
 	}
 	length := make(map[string]int64, len(rest))
 	for _, i := range rest {
 		length[stagedSrc(docs[i].Path)] = docs[i].DurationMS
 	}
+	held := map[string]model.PID{}
 	other := false
 	for i := range plan.Actions {
 		a := &plan.Actions[i]
-		given := a.Code == inbox.HoldPlaceTaken && a.Occupant != nil
-		if !given && takenPlace(a) == nil {
+		if a.Code != inbox.HoldPlaceTaken || a.Occupant == nil {
 			continue
 		}
 		f, err := l.lib.File(ctx, a.Occupant.FilePID)
-		if err != nil {
-			later, other = later || given, true
+		if err != nil || !model.EncodingLengthsMatch(length[a.Src], f.DurationMS) {
+			later, other = true, true
 			continue
 		}
-		if !given && f.EssenceHash == a.Essence {
-			// Its own audio, which adds nothing.
-			continue
-		}
-		pid := l.occupantItemPID(ctx, a.Occupant)
-		partMS := f.DurationMS
-		if !given {
-			partMS = l.partLength(ctx, pid, a.Position)
-		}
-		if !model.EncodingLengthsMatch(length[a.Src], partMS) {
-			later, other = later || given, true
-			continue
-		}
-		if given && !rateDiffers(ctx, a.Src, f.Bitrate) {
-			// A book cut at fixed times runs every part as long: at the
-			// part's own rate the file is another chapter, which the
+		if !otherEncoding(ctx, a, f) {
+			// A book cut at fixed times runs every part as long: in the
+			// part's own encoding the file is another chapter, which the
 			// place refuses.
 			other = true
 			continue
 		}
-		if pid == "" || (book != "" && pid != book) {
+		if a.BookPID == "" || (book != "" && a.BookPID != book) {
 			other = true
 			continue
 		}
-		book = pid
+		book, held[a.Src] = a.BookPID, a.Occupant.FilePID
 	}
 	if other || book == "" {
-		return "", later
+		return "", nil, later
 	}
-	if it, err := l.lib.Get(ctx, book); err != nil || it.Kind != model.KindBook {
-		return "", false
+	refs, err := l.lib.ItemFiles(ctx, book)
+	if err != nil {
+		return "", nil, false
 	}
-	return book, false
+	places = make(map[string]int, len(held))
+	for src, file := range held {
+		i := slices.IndexFunc(refs, func(r model.ItemFileRef) bool { return r.FilePID == file })
+		if i < 0 {
+			return "", nil, false
+		}
+		places[src] = refs[i].Position
+	}
+	return book, places, false
 }
 
-// rateDiffers says a staged file is at another bit rate than a part's
-// file (kilobits per second). At a place the batch gives, that alone
-// tells a re-encode in the part's codec from another chapter as long:
-// another codec, sample rate or bit depth pairs on the first plan. A
-// rate either side cannot read is no other rate.
-func rateDiffers(ctx context.Context, src string, partKbps int) bool {
-	doc, err := waxlabel.ParseFile(ctx, src)
+// otherEncoding says a staged file the plan held for a part's place is
+// that part in another encoding: another codec, sample rate or bit depth
+// by WaxBin's own rule, or the part's codec at a rate far apart, which
+// that rule leaves to a word. The first plan holds the rate case
+// wherever the file lands, and the codec case where the file states a
+// place its part does not stand at (track 1 of 1 for a book's one file).
+// A file either side cannot read is no other encoding.
+func otherEncoding(ctx context.Context, a *inbox.Action, part *model.File) bool {
+	fm, err := meta.NewReader().Inspect(ctx, a.Src)
 	if err != nil {
 		return false
 	}
-	return ratesApart(doc.Properties().First().Bitrate/1000, partKbps)
+	t := fm.Tags
+	staged := model.File{EssenceHash: a.Essence, Codec: t.Codec, SampleRate: t.SampleRate,
+		BitDepth: t.BitDepth, Bitrate: t.Bitrate, DurationMS: t.DurationMS}
+	return model.OtherEncoding(staged, *part, false) || ratesApart(t.Bitrate, part.Bitrate)
 }
 
 // ratesApart says two average bit rates are two encodings: the higher
@@ -1728,31 +1728,15 @@ func (l *Ingest) lastPart(ctx context.Context, item model.PID) int {
 	return last
 }
 
-// partLength is how long the part at position in an item runs, 0 when
-// no part stands there.
-func (l *Ingest) partLength(ctx context.Context, item model.PID, position int) int64 {
-	if item == "" || position == 0 {
-		return 0
-	}
-	refs, err := l.lib.ItemFiles(ctx, item)
-	if err != nil {
-		return 0
-	}
-	for _, r := range refs {
-		if r.Position == position && r.Role != fileRoleAlternate {
-			return r.DurationMS
-		}
-	}
-	return 0
-}
-
-// placeByPlan gives each file with no place in its book the place a
-// plan read from its tags.
-func placeByPlan(files []waxbin.AcquiredFile, plan *inbox.Plan) {
+// placeByPlan gives each file with no place in its book the place of
+// the part it was held for in places, else the place a plan read from
+// its tags.
+func placeByPlan(files []waxbin.AcquiredFile, plan *inbox.Plan, places map[string]int) {
 	pos := make(map[string]int, len(plan.Actions))
 	for _, a := range plan.Actions {
 		pos[a.Src] = a.Position
 	}
+	maps.Copy(pos, places)
 	for j := range files {
 		if files[j].Disc == 0 && files[j].Part == 0 {
 			files[j].Disc, files[j].Part = model.SplitPartPosition(pos[stagedSrc(files[j].Path)])

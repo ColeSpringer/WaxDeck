@@ -64,9 +64,9 @@ bearer:
    crashed worker needs no cleanup; work leased over and over without
    a vector filed rests, and is queued again after a week. An empty
    batch only means nothing can be handed out now: coverage may be
-   complete, or the rest of the queue is leased, the streaming engine
-   is not answering, or the catalog is handed to a maintenance
-   operation.
+   complete, or the rest of the queue is leased or waits on a library
+   whose folder is out of reach, the streaming engine is not
+   answering, or the catalog is handed to a maintenance operation.
    Sleep `retryAfterSeconds` and poll again. A hand-off that begins
    while the batch is read answers `503` `catalog-maintenance`; back off
    and poll again.

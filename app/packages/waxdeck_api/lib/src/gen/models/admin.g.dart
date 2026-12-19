@@ -740,9 +740,11 @@ class LibraryInfo {
   /// configuration drops it. Absent means false.
   final bool configured;
 
-  /// The library's folder was not there at its last scan, which marked nothing
-  /// under it missing: its items stay listed and play once it is back. Absent
-  /// means false.
+  /// The library's folder was out of reach at the newest scan or watcher look:
+  /// not there, not answering, not readable, or standing empty where the
+  /// catalog knows files under it, as a volume that is not mounted leaves its
+  /// folder. Nothing under it was marked missing: its items stay listed and
+  /// play once it is back. Absent means false.
   final bool unreachable;
 
   /// For a managed library, whether the server could write to its folder when

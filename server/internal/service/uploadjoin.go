@@ -188,34 +188,12 @@ func (l *Ingest) refusalWords(ctx context.Context, uc *UserCtx, name string, cod
 // occupantItem is the item whose file holds a refused file's place, when
 // the person deciding may see it; nil for an import nobody decides.
 func (l *Ingest) occupantItem(ctx context.Context, uc *UserCtx, occ *inbox.Occupant) *model.ItemView {
-	if uc == nil {
+	if uc == nil || occ.ItemPID == "" {
 		return nil
 	}
-	pid := l.occupantItemPID(ctx, occ)
-	if pid == "" {
-		return nil
-	}
-	it, ok := l.itemInReach(ctx, uc, pid)
+	it, ok := l.itemInReach(ctx, uc, occ.ItemPID)
 	if !ok {
 		return nil
 	}
 	return it
-}
-
-// occupantItemPID is the item whose file holds a refused file's place,
-// "" when none resolves.
-func (l *Ingest) occupantItemPID(ctx context.Context, occ *inbox.Occupant) model.PID {
-	if occ.ItemPID != "" || occ.FilePID == "" {
-		return occ.ItemPID
-	}
-	// A book's part names its file only; its audio finds the book.
-	f, err := l.lib.File(ctx, occ.FilePID)
-	if err != nil || f.EssenceHash == "" {
-		return ""
-	}
-	it, _, err := l.lib.ResolveRef(ctx, model.PortableRef{Essence: f.EssenceHash})
-	if err != nil || it == nil {
-		return ""
-	}
-	return it.PID
 }

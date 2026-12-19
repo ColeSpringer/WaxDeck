@@ -536,7 +536,12 @@ func (l *Tools) scan(ctx context.Context, req waxbin.ScanRequest) error {
 		}
 	}
 	defer l.Jobs.inlineCall("scan")()
+	scoped := func(model.PID) {}
+	if req.SubPath != "" {
+		scoped = l.Roots.scopedScans.begin()
+	}
 	res, err := l.lib.Scan(ctx, req)
+	scoped(scanJob(res))
 	l.Jobs.keepScanFollowUp(ctx, res)
 	return err
 }

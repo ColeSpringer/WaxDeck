@@ -1,7 +1,6 @@
 package service
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -21,6 +20,7 @@ import (
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/query"
 	"github.com/colespringer/waxbin/read"
+	"github.com/colespringer/waxbin/waxerr"
 	"github.com/oklog/ulid/v2"
 
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
@@ -260,23 +260,35 @@ func (p reviewPayload) waitDigest() string {
 // id came from, the front it replaced, and the release ids it recorded,
 // as they were. Credited is, per item whose artist the decision writes,
 // the artist entities it credited before and the MusicBrainz id each
-// held then. It is recorded on the entry ahead of the writes, while the
-// entry is still pending, and Applying is then what the decision writes
-// over each field, so a retry knows which before-values still stand.
+// held then, and CreditedAttr, per artist holding one, the attribution
+// that id carried. It is recorded on the entry ahead of the writes, while
+// the entry is still pending, and Applying is then what the decision
+// writes over each field, so a retry knows which before-values still
+// stand.
 type reviewSnapshot struct {
-	Items      map[string]map[string]string       `json:"items"`
-	Locked     map[string][]string                `json:"locked,omitempty"`
-	Tags       map[string]map[string]reviewTagDoc `json:"tags,omitempty"`
-	Artists    map[string]reviewArtistsDoc        `json:"artists,omitempty"`
-	Credited   map[string]map[string]string       `json:"credited,omitempty"`
-	Recordings map[string]reviewAttribution       `json:"recordings,omitempty"`
-	Covers     map[string]reviewCoverDoc          `json:"covers,omitempty"`
-	Entities   []reviewEntityDoc                  `json:"entities,omitempty"`
-	Applying   map[string]map[string]string       `json:"applying,omitempty"`
+	Items        map[string]map[string]string       `json:"items"`
+	Locked       map[string][]string                `json:"locked,omitempty"`
+	Tags         map[string]map[string]reviewTagDoc `json:"tags,omitempty"`
+	Artists      map[string]reviewArtistsDoc        `json:"artists,omitempty"`
+	Credited     map[string]map[string]string       `json:"credited,omitempty"`
+	CreditedAttr map[string]artistIDAttr            `json:"creditedAttr,omitempty"`
+	Recordings   map[string]reviewAttribution       `json:"recordings,omitempty"`
+	Covers       map[string]reviewCoverDoc          `json:"covers,omitempty"`
+	Entities     []reviewEntityDoc                  `json:"entities,omitempty"`
+	Applying     map[string]map[string]string       `json:"applying,omitempty"`
 	// lockedBefore is, per item, the fields locked as the decision began,
 	// read ahead of its writes (noteLocks), which record keeps with the
 	// values it records.
 	lockedBefore map[string]map[string]bool
+}
+
+// artistIDAttr is the attribution an artist's MusicBrainz id carried
+// before a decision: its source, the provider that supplied it, and
+// whether it was locked.
+type artistIDAttr struct {
+	Source   string `json:"source,omitempty"`
+	Provider string `json:"provider,omitempty"`
+	Locked   bool   `json:"locked,omitempty"`
 }
 
 // reviewTagDoc is one custom tag of an item as it stood before a decision
@@ -392,8 +404,9 @@ func (s *reviewSnapshot) recordArtists(pid string, before reviewArtistsDoc, wrot
 }
 
 // recordCredited notes the artists an item credits before a decision
-// writes its artist, unless an earlier attempt's record already stands.
-func (s *reviewSnapshot) recordCredited(pid string, artists map[string]string) {
+// writes its artist, with the attribution of each id from attrs, unless
+// an earlier attempt's record already stands.
+func (s *reviewSnapshot) recordCredited(pid string, artists map[string]string, attrs map[string]artistIDAttr) {
 	if _, held := s.Credited[pid]; held {
 		return
 	}
@@ -401,6 +414,16 @@ func (s *reviewSnapshot) recordCredited(pid string, artists map[string]string) {
 		s.Credited = map[string]map[string]string{}
 	}
 	s.Credited[pid] = artists
+	for a := range artists {
+		attr, ok := attrs[a]
+		if _, held := s.CreditedAttr[a]; !ok || held {
+			continue
+		}
+		if s.CreditedAttr == nil {
+			s.CreditedAttr = map[string]artistIDAttr{}
+		}
+		s.CreditedAttr[a] = attr
+	}
 }
 
 // creditedArtists is the artist entities an item credits, as performers
@@ -647,7 +670,7 @@ func (l *Ingest) retrySnapshot(ctx context.Context, entry *wdb.ReviewEntry) revi
 	// The artists credited before the first attempt, which a later one
 	// would read as including that attempt's own.
 	for pid, artists := range was.Credited {
-		snap.recordCredited(pid, artists)
+		snap.recordCredited(pid, artists, was.CreditedAttr)
 	}
 	for _, e := range was.Entities {
 		if id, ok := l.entityMBID(ctx, e.Type, model.PID(e.PID)); ok && e.Applied != "" && id == e.Applied {
@@ -2337,7 +2360,7 @@ func (l *Ingest) applyEntry(ctx context.Context, entry *wdb.ReviewEntry, payload
 	// artist too, are kept apart from the ones the apply brings in.
 	for _, pid := range order {
 		if artists, err := l.creditedArtists(ctx, before[pid]); err == nil {
-			snapshot.recordCredited(string(pid), artists)
+			snapshot.recordCredited(string(pid), artists, l.artistIDAttrs(ctx, artists))
 		}
 		value, field := editByPID[pid]["artist"]
 		wrote, listed := lists[pid]
@@ -2615,9 +2638,9 @@ func (l *Ingest) undoFailedApply(ctx context.Context, entry *wdb.ReviewEntry) er
 
 // restoreSnapshot puts back what a decision replaced, as its snapshot
 // recorded it, and unlocks the fields the decision locked, those locked
-// before it locked again, then the custom tags it set, and the release
-// ids and fronts an approval replaced. The ids of the artists it is
-// about to leave crediting nothing come off first.
+// before it locked again, then the custom tags it set, the release ids
+// and fronts an approval replaced, and the ids of the artists the items
+// credit again that the decision's rename took off.
 func (l *Ingest) restoreSnapshot(ctx context.Context, entryID string, snap reviewSnapshot) error {
 	pids := make([]model.PID, 0, len(snap.Items))
 	add := func(pid string) {
@@ -2636,10 +2659,6 @@ func (l *Ingest) restoreSnapshot(ctx context.Context, entryID string, snap revie
 	}
 	for pid := range snap.Artists {
 		add(pid)
-	}
-	left, err := l.clearLeftArtistIDs(ctx, snap, pids)
-	if err != nil {
-		return err
 	}
 	batch := make([]model.ItemFieldEdit, 0, len(snap.Items))
 	for pid, fields := range snap.Items {
@@ -2689,6 +2708,7 @@ func (l *Ingest) restoreSnapshot(ctx context.Context, entryID string, snap revie
 	// locked, or the next read of the silent file would clear it.
 	var held []model.ItemFieldEdit
 	if opts.WriteBack {
+		var err error
 		if batch, held, err = splitHeldRecordingIDs(ctx, l.lib, batch); err != nil {
 			return classify(err)
 		}
@@ -2778,114 +2798,75 @@ func (l *Ingest) restoreSnapshot(ctx context.Context, entryID string, snap revie
 			}
 		}
 	}
-	// An approval's artist id the clear above took off, or found gone with
-	// the artist, has nothing left to undo.
-	snap.Entities = slices.DeleteFunc(slices.Clone(snap.Entities), func(e reviewEntityDoc) bool {
-		return e.Type == model.MergeArtist && left[e.PID]
-	})
 	l.revertApprovalExtras(ctx, entryID, snap, pids)
+	l.restoreArtistIDs(ctx, &snap)
 	return nil
 }
 
-// clearLeftArtistIDs takes the MusicBrainz id off each artist a restore
-// moves the entry's items away from, before it re-credits anything: one
-// they credit now and none credits once restored, which no other item
-// credits. Re-credited, WaxBin folds such an artist into the artist a
-// track goes back to, copying its id onto one that holds none, or renames
-// it back there, id and all, so the artist before would end up holding an
-// id given under another name: the approval's, put back as it stood, or
-// one a later pass gave a name a decision filed the items under. An
-// artist the items credited before keeps an id it held then: the decision
-// renamed it, and the restore renames it back. It answers the artists
-// whose ids it took off or found none on.
-func (l *Ingest) clearLeftArtistIDs(ctx context.Context, snap reviewSnapshot, pids []model.PID) (map[string]bool, error) {
-	before := map[string]string{}
+// restoreArtistIDs gives each artist the items credited before a decision
+// the MusicBrainz id it held then, under the attribution it had, where
+// the decision renamed it in place and WaxBin took that id off with the
+// old name. Only an artist that still stands, that the restored items
+// credit, and that holds no id now takes it, and never over a hand's
+// row or a lock. An id another artist holds since stays there.
+func (l *Ingest) restoreArtistIDs(ctx context.Context, snap *reviewSnapshot) {
+	prior := map[string]string{}
 	for _, artists := range snap.Credited {
-		maps.Copy(before, artists)
-	}
-	// stays keys every name the items credit once restored, as the catalog
-	// keys artists. names holds each artist they credit now, by pid.
-	stays := map[string]bool{}
-	names := map[model.PID]string{}
-	var now []model.PID
-	note := func(pid model.PID, name string) {
-		if _, seen := names[pid]; !seen && pid != "" {
-			names[pid] = name
-			now = append(now, pid)
+		for a, id := range artists {
+			if id != "" && prior[a] == "" {
+				prior[a] = id
+			}
 		}
 	}
-	for _, pid := range pids {
-		it, err := l.lib.Get(ctx, pid)
+	if len(prior) == 0 {
+		return
+	}
+	// Only the items that credited an artist holding an id are read.
+	crediting := map[string]bool{}
+	for item, artists := range snap.Credited {
+		if !slices.ContainsFunc(slices.Collect(maps.Keys(artists)), func(a string) bool { return prior[a] != "" }) {
+			continue
+		}
+		it, err := l.lib.Get(ctx, model.PID(item))
 		if err != nil {
 			continue
 		}
-		credits, err := l.lib.Credits(ctx, pid)
+		now, err := l.creditedArtists(ctx, it)
 		if err != nil {
-			return nil, classify(err)
+			l.log.Warn("restoring a reverted artist id: reading the credits", "item", item, "err", err)
+			continue
 		}
-		var performers []string
-		for _, c := range credits {
-			if c.Role == model.RoleArtist {
-				performers = append(performers, c.Name)
-				note(c.ArtistPID, c.Name)
-			}
-		}
-		if it.AlbumArtistPID != "" {
-			if info, err := l.lib.EntityByPID(ctx, read.EntityArtist, it.AlbumArtistPID); err == nil && info != nil {
-				note(it.AlbumArtistPID, info.Name)
-			}
-		}
-		fields := snap.Items[string(pid)]
-		if doc, ok := snap.Artists[string(pid)]; ok {
-			performers = doc.Names
-		} else if a, ok := fields["artist"]; ok {
-			performers = identity.SplitPerformerCredit(a)
-		}
-		// The album artist is the first artist of its credit, else of the
-		// performers', as the catalog files it.
-		anchor := it.AlbumArtist
-		if a, ok := fields["album_artist"]; ok {
-			anchor = a
-		}
-		primary := identity.SplitPerformerCredit(anchor)
-		if len(primary) == 0 {
-			primary = performers
-		}
-		for _, n := range append(slices.Clip(performers), primary[:min(1, len(primary))]...) {
-			stays[identity.MatchKey(n)] = true
+		for a := range now {
+			crediting[a] = true
 		}
 	}
-	left := map[string]bool{}
-	for _, a := range now {
-		if stays[identity.MatchKey(names[a])] {
+	for _, a := range slices.Sorted(maps.Keys(prior)) {
+		pid := model.PID(a)
+		if !crediting[a] {
 			continue
 		}
-		id, ok := l.entityMBID(ctx, model.MergeArtist, a)
-		if had, credited := before[string(a)]; ok && credited && had != "" {
+		if have, ok := l.entityMBID(ctx, model.MergeArtist, pid); !ok || have != "" {
 			continue
 		}
-		if !ok || id == "" {
-			left[string(a)] = true
+		if row := l.entityMBIDRow(ctx, model.MergeArtist, pid); row != nil && (row.Source == model.SourceUser || row.Locked) {
 			continue
 		}
-		if l.entityHoldsOthers(ctx, model.MergeArtist, a, pids) {
-			continue
+		attr := snap.CreditedAttr[a]
+		src, provider := model.ProvenanceSource(attr.Source), attr.Provider
+		if !src.ValidForField() {
+			src, provider = model.SourceTag, ""
 		}
-		left[string(a)] = true
-		opts := waxbin.EntityEditOptions{Lock: model.LockOff, Force: true, Source: model.SourceTag}
-		i := slices.IndexFunc(snap.Entities, func(e reviewEntityDoc) bool {
-			return e.Type == model.MergeArtist && e.PID == string(a) && e.Applied == id
+		_, err := l.lib.EditEntity(ctx, model.MergeArtist, pid, map[string]string{"mbid": prior[a]}, waxbin.EntityEditOptions{
+			Source: src, Provider: provider, Lock: model.LockOf(attr.Locked), Force: true,
 		})
-		if i >= 0 {
-			e := snap.Entities[i]
-			opts.Lock, opts.Provider = model.LockOf(e.Locked), e.Provider
-			opts.Source = cmp.Or(e.Source, model.SourceTag)
-		}
-		if _, err := l.lib.EditEntity(ctx, model.MergeArtist, a, map[string]string{"mbid": ""}, opts); err != nil && KindOf(classify(err)) != KindNotFound {
-			return nil, classify(err)
+		switch {
+		case err == nil:
+		case waxerr.Is(err, waxerr.CodeConflict):
+			l.log.Info("restoring a reverted artist id: another artist holds it now, left there", "artist", a)
+		default:
+			l.log.Warn("restoring a reverted artist id", "artist", a, "err", err)
 		}
 	}
-	return left, nil
 }
 
 // unitWritable reports whether a decision over a unit writes its files:

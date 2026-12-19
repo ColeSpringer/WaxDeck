@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -335,16 +336,45 @@ func (d *DB) PruneExhaustedSimilarity(ctx context.Context, gaveUpBeforeNS int64)
 	return res.RowsAffected()
 }
 
-// RefundSimilarityAttempt gives back the attempt a lease charged key, the
-// lease running on: a lease whose read of the catalog failed attempted
-// nothing, and charging it would spend every queued row's attempts in a
-// lasting failure. A resting row keeps its count.
-func (d *DB) RefundSimilarityAttempt(ctx context.Context, key string) error {
-	_, err := d.w.ExecContext(ctx, `
-		UPDATE similarity_queue SET attempts = MAX(attempts - 1, 0)
-		WHERE essence = ? AND last_error = ''`, key)
+// RefundSimilarityAttempts gives back the attempt a lease charged each of
+// keys, in one write, the leases running on: a lease whose read of the
+// catalog failed attempted nothing, and charging it would spend every
+// queued row's attempts in a lasting failure. A resting row keeps its
+// count.
+func (d *DB) RefundSimilarityAttempts(ctx context.Context, keys ...string) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	list, err := json.Marshal(keys)
 	if err != nil {
-		return fmt.Errorf("db: refunding an analysis attempt: %w", err)
+		return fmt.Errorf("db: refunding analysis attempts: %w", err)
+	}
+	_, err = d.w.ExecContext(ctx, `
+		UPDATE similarity_queue SET attempts = MAX(attempts - 1, 0)
+		WHERE essence IN (SELECT value FROM json_each(?)) AND last_error = ''`, string(list))
+	if err != nil {
+		return fmt.Errorf("db: refunding analysis attempts: %w", err)
+	}
+	return nil
+}
+
+// DeferSimilarityWork gives back the attempt a lease charged each of keys
+// and holds them leased until until, in one write: work the worker could
+// not reach yet, which neither spends an attempt nor comes back before
+// then. A resting row is left alone.
+func (d *DB) DeferSimilarityWork(ctx context.Context, until time.Time, keys ...string) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	list, err := json.Marshal(keys)
+	if err != nil {
+		return fmt.Errorf("db: deferring analysis work: %w", err)
+	}
+	_, err = d.w.ExecContext(ctx, `
+		UPDATE similarity_queue SET attempts = MAX(attempts - 1, 0), lease_until_ns = ?
+		WHERE essence IN (SELECT value FROM json_each(?)) AND last_error = ''`, until.UnixNano(), string(list))
+	if err != nil {
+		return fmt.Errorf("db: deferring analysis work: %w", err)
 	}
 	return nil
 }

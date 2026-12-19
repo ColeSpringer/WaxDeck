@@ -323,10 +323,13 @@ What a reset discards is everything the catalog holds that is not on
 disk: play positions, ratings, stars, playlists, curation edits, kind
 locks, podcast subscriptions, and trash. Media files are untouched, and
 the startup scan re-indexes them. A book part's other encoding in its
-own codec (a book sent again at another bit rate) comes back as a
-second part at its place, so delete the other encodings on the book's
-Details sheet (each row's delete, or **Delete other encodings** for two
-or more) before such an upgrade.
+own codec (a book sent again at another bit rate) pairs again when it
+stands beside its part under the same name but for a copy mark in a
+managed library, as a re-send or the Organizer leaves it. One kept
+elsewhere, or in a library that is no longer managed, comes back as a
+second part at its place, so delete those on the book's Details sheet
+(each row's delete, or **Delete other encodings** for two or more)
+before such an upgrade.
 Accounts live in WaxDeck's own database and carry over, each given a
 user in the new catalog at startup. Library roots added at runtime
 rather than through configuration are the part startup will not put
@@ -342,21 +345,14 @@ naming it there.
 Things worth knowing before you take the upgrade this note is
 attached to:
 
-- **This upgrade recreates both databases.** The catalog's baseline
-  moved, and so did that of WaxDeck's own `waxdeck.db`, which the
-  server refuses to start on, flag or no flag. Nothing either one
-  holds carries over. Gone with the server database: accounts, app
-  passwords, sessions, settings (the job schedules among them, so
-  scheduled scans, backups and the analyze pass are off until set
-  again), notification targets, scrobbling and private feed logins,
-  share links, listening history, and the libraries added at runtime.
-  Gone with the catalog: play positions, ratings, stars, playlists,
-  curation edits, podcast subscriptions, the trash, and kind locks, so
-  a file re-filed by hand with **Treat as audiobook** or **Treat as
-  music**, or uploaded as a book its tags do not make one, goes back
-  to automatic classification unless the change wrote the kind into
-  the file. Media files in the libraries are untouched, and the first
-  scan catalogs them again.
+- **The catalog baseline moved, and only the catalog resets.** Start
+  once with `WAXDECK_RESET_CATALOG=true`, as above. Under compose put it
+  in `deploy/.env`, run `make up`, remove the line and run `make up`
+  again. Do not run `make reset`, which also drops the accounts.
+  WaxDeck's own `waxdeck.db` is kept. Accounts carry over, each given a
+  user in the new catalog, and so do settings and media files, which the
+  startup scan indexes again. The old catalog is set aside as
+  `<catalog>.stale-<ts>.bak`.
 - **Before you upgrade, take out what you want to keep.** Each user
   exports their playlists, a static one with **Export M3U** and a
   smart one with **Export as NSP**, which keeps the rules NSP can
@@ -365,69 +361,37 @@ attached to:
   **Import OPML** once the new catalog has scanned. Decide every
   entry waiting in the review queue, and discard the uploads you do
   not want: an upload or a download not yet imported waits in the
-  data directory's `staging` folder, which the compose reset drops and
-  a bare binary keeps with nothing left to import it. Empty the trash,
-  or restore what you want from it: a file left there stays in its
-  library's `.waxbin-trash` folder, which the new catalog neither
-  lists nor empties. Clear each device's downloads
-  (**Manage downloads**, **Clear all**): the new catalog numbers every
-  item afresh, so nothing a device downloaded carries over, and the old
-  copies are not reclaimed on their own (afterwards, **Forget this
-  server...** on the app's server address screen drops them). On the
-  compose stack, copy out the backup archives and the keyfile, since
-  the reset drops the data volume that holds them:
-  `docker compose -f deploy/compose.yaml cp waxdeck:/data/backups ./waxdeck-backups`,
-  and the same for `/data/secret.key`.
-- **On the compose stack** `make reset` and then `make up` is the
-  whole upgrade, with no reset flag: the reset drops the data volume
-  (both databases, the backups and the keyfile), the downloaded
-  podcast episodes and the streaming engine's state, and leaves your
-  music, audiobooks and `deploy/.env` alone, and `make up` builds the
-  streaming engine this release pins. The first-run setup then creates
-  the administrator again. **A bare binary** deletes `waxdeck.db` with
-  its `-wal` and `-shm` files and starts once with the reset flag,
-  which sets the old catalog aside; with no accounts left, no
-  `catalog-reset` notification has anyone to reach. Its streaming
-  engine moves with it: build `waxflow` again from the server module,
-  as [Getting started](getting-started.md) shows.
-- **Thumbnails move out of the catalog.** They now live in
-  `waxbin.db.thumbs` beside it, which starts empty and fills as covers
-  are viewed. Backups leave it out, and a later catalog reset or
-  restore keeps it, since a thumbnail serves any catalog that holds
-  its cover. On a bare binary the old catalog the reset sets aside
-  keeps its own thumbnails inside it: delete its `.stale-<ts>.bak`
-  files once the new catalog is to your liking.
-- **A backup taken before the upgrade carries the old baselines.**
-  Restoring a byte copy under the new build hits the same refusal the
-  reset exists for, and staging a WaxDeck backup archive from before
-  the upgrade is refused for the same reason. Restore either under the
-  version it was taken with. A bare binary keeps the old archives in
-  the data directory's `backups` folder, out of the console's list.
-- **Every client starts over.** The apps sign in again and mirror the
-  new catalog from the start; download again what you want offline.
-  Subsonic and podcast clients sign in with a new app password.
+  data directory's `staging` folder. Empty the trash, or restore what
+  you want from it: a file left there stays in its library's
+  `.waxbin-trash` folder, which the new catalog neither lists nor
+  empties. Clear each device's downloads (**Manage downloads**,
+  **Clear all**): the new catalog numbers every item afresh, so
+  nothing a device downloaded carries over, and the old copies are not
+  reclaimed on their own (afterwards, **Forget this server...** on the
+  app's server address screen drops them).
+- **Every client re-mirrors.** The apps mirror the new catalog from
+  the start, so download again what you want offline. Sessions and app
+  passwords carry over, so nobody signs in again.
 - **Analysis starts again.** Loudness and fingerprints come back as
-  the analyze schedule passes over the library once it is set (or a
+  the analyze schedule passes over the library (or a
   run started with `POST /api/v1/library/analyze`), and the similarity
   behind instant mixes as the background analysis reaches each track.
-- **Pull the YouTube sidecar.** Compose runs `waxseal:latest`, and
-  `make up` keeps a copy it already has; this release was run against
-  WaxSeal 1.6.1, so run `docker compose -f deploy/compose.yaml pull
-  waxseal` before `make up` when the sidecar is on.
-- **Libraries are also rescanned on a timer.** The library watcher
-  scans each library whole every 30 minutes, as a backstop for events
-  it misses, which on a network share stats every file;
-  `WAXDECK_LIBRARY_RESCAN_MINUTES` sets the interval and 0 turns it
-  off.
-- **Resource forks and thumbnail folders no longer count.** The first
-  scan skips the system litter a Mac or a file server leaves in a
-  folder (`._` forks, `.DS_Store`, `@eaDir` and the rest), so the
-  files Health listed as corrupt audio for being `._` forks of a
-  track are not cataloged and its list shrinks by them.
-- **A root that reaches another root's folder through a link is
-  refused** when it is registered, as one that overlaps it by path
-  always was; a configured one is left out at startup, with a warning
-  in the server log.
+- **Backups taken before the upgrade do not restore.** A byte copy of
+  the old catalog hits the same refusal the reset exists for, and
+  staging a WaxDeck backup archive from before the upgrade is refused
+  for the same reason. Restore either under the version it was taken
+  with. A bare binary keeps the old archives in the data directory's
+  `backups` folder, out of the console's list.
+- **Rebuild the `waxbin` CLI from the new pin.** Its socket protocol is
+  27, and a CLI built before the upgrade does not connect.
+- **A book renamed and organized after it was sent again** is a case
+  of the other encodings kept elsewhere above: they stayed where they
+  stood, so delete them first.
+- **Libraries are rescanned on a timer.** The library watcher scans
+  each library whole 30 minutes after its last whole scan, whatever ran
+  it, as a backstop for events it misses, which on a network share
+  stats every file. `WAXDECK_LIBRARY_RESCAN_MINUTES` sets the interval
+  and 0 turns it off.
 
 ## Catalog check and repair
 
@@ -671,8 +635,9 @@ The console's Libraries section lists every root with its path, what it
 holds, how many items the catalog has under it, the organize profile a
 managed root is laid out by, its read-only flag, and its matching mode
 (automatic, ask me, or leave alone). Under its name a row says when the
-server's configuration names it, when its folder was not there at the
-last scan (its items stay listed and play once it is back), and, for a
+server's configuration names it, when its folder was out of reach at the
+newest scan or watcher look (its items stay listed and play once it is
+back), and, for a
 managed library while neither it nor the server is read-only, when the
 server cannot write to its folder. The server checks that when it
 starts, when the library is added (here or with the `waxbin` CLI), when
@@ -838,15 +803,32 @@ until the server restarts, the timed rescan covering it. On Windows one
 watch covers a root whole, so folders inside it can still be renamed
 while it runs. Network mounts (NFS, SMB, 9p) rarely deliver change
 events at all. What events miss, the watcher's timed rescan covers: it
-rescans every library whole every `WAXDECK_LIBRARY_RESCAN_MINUTES` (30
-by default) while it runs, counted from its start, so a network mount
+rescans each library whole `WAXDECK_LIBRARY_RESCAN_MINUTES` (30 by
+default) after its last whole scan, whatever ran it, so a network mount
 needs no scan schedule of its own, and `0` turns it off. Its scans are
 the ordinary incremental kind that fast-path unchanged files. A library
-is also scanned once its watch is armed (at a start whose own scan did
-not reach it, unless the start scan is off, when it is added, when its
-folder is back) and after filesystem events were lost. The scans step
-aside for a change someone makes to a library's files (a delete, an
-organize, a kind change, an upload) and run once the change is done. A
+is also scanned once its watch is armed (at a start, one the start scan
+did not reach or, with the start scan off, one the last scan found
+standing empty or unreadable or one new at this start, and when it is
+added or its folder is back) and after filesystem events were lost. A
+library new at a start is a folder newly named in
+`WAXDECK_LIBRARY_ROOTS`, or any library after a catalog reset. With the
+start scan off, a library lists at a restart by what the last scan job
+(the start scan, a rescan from the libraries screen, a scheduled scan)
+found, so one that went empty while the server was down, or that only
+the watcher found empty, lists reachable until a scan finds it empty.
+A library whose folder is out of reach, or stands empty where the
+catalog knows files, is asked nothing until the watcher finds it back,
+which it looks for every half minute, and is then caught up. A volume
+mounted onto the folder is found that way. Under Docker a volume the
+host mounts later is not seen inside a bind mount until the container
+restarts, whose start scan reads it, or with that off the watcher's
+first catch-up of a library a scan found empty. A library a scan found
+empty or unreadable lists so until a scan reaches its files
+again: a rescan from the libraries screen, any file change inside the
+folder, or a scheduled scan does. The scans step aside for a change
+someone makes to a library's files (a delete, an organize, a kind
+change, an upload) and are tried again within half a minute of it. A
 manual or scheduled scan still holds the catalog until it ends, and such
 a change made during one is still turned away as busy.
 

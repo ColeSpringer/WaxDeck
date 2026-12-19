@@ -348,6 +348,23 @@ func (l *Ingest) entityMBIDRow(ctx context.Context, et model.MergeEntity, pid mo
 	return nil
 }
 
+// artistIDAttrs is the attribution of each id the artists hold, keyed as
+// artists is, for those holding one: a scan's where no row records it.
+func (l *Ingest) artistIDAttrs(ctx context.Context, artists map[string]string) map[string]artistIDAttr {
+	out := map[string]artistIDAttr{}
+	for a, id := range artists {
+		if id == "" {
+			continue
+		}
+		attr := artistIDAttr{Source: string(model.SourceTag)}
+		if row := l.entityMBIDRow(ctx, model.MergeArtist, model.PID(a)); row != nil {
+			attr = artistIDAttr{Source: string(row.Source), Provider: row.Provider, Locked: row.Locked}
+		}
+		out[a] = attr
+	}
+	return out
+}
+
 // entityHoldsOthers reports whether an album or release group has
 // members besides pids, or an artist is credited by items besides pids,
 // in any role a track or a book names it in, or whether that cannot be

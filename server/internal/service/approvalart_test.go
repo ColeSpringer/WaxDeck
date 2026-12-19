@@ -2130,9 +2130,11 @@ func TestARevertGivesTheArtistBeforeNoneOfTheApprovedIDs(t *testing.T) {
 }
 
 // The library's only track by an artist is filed under the release's
-// artist by renaming that artist, and the revert renames it back: an id of
-// its own it held before the approval stays on it, as for one song by an
-// artist the nightly pass already identified, approved wrongly and undone.
+// artist by renaming that artist, which gives up the id the nightly pass
+// matched under the old name for the release's. The revert renames it
+// back with the id it held before the approval, as the nightly pass gave
+// it, as for one song by an artist already identified, approved wrongly
+// and undone.
 func TestARevertKeepsTheOwnIDOfAnArtistTheApprovalRenamed(t *testing.T) {
 	t.Parallel()
 	f := openApprovalFixture(t, approvalSetup{covers: &fakeReleaseCovers{}})
@@ -2144,12 +2146,60 @@ func TestARevertKeepsTheOwnIDOfAnArtistTheApprovalRenamed(t *testing.T) {
 	cand := approvedCandidate()
 	cand.Credits = []reviewCreditDoc{{Name: "The Release Artist", MBID: releaseArtistID}}
 	id, _ := f.approveAs(t, cand)
+	renamed := creditedArtist(t, f.ctx, f.svc, f.it.PID, "The Release Artist")
+	if got, row := artistID(t, f.ctx, f.svc, renamed); !approvedArtistID(got, row, releaseArtistID) {
+		t.Fatalf("The Release Artist's id after the approval = %q (%+v), want the release's, %s", got, row, releaseArtistID)
+	}
 	if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
 		t.Fatalf("revert: %v", err)
 	}
 	artist := creditedArtist(t, f.ctx, f.svc, f.it.PID, "Test Ensemble")
-	if got, _ := artistID(t, f.ctx, f.svc, artist); got != trackArtistID {
+	got, row := artistID(t, f.ctx, f.svc, artist)
+	if got != trackArtistID {
 		t.Errorf("Test Ensemble's id after the revert = %q, want its own, %s", got, trackArtistID)
+	}
+	if row == nil || row.Source != model.SourceEnrichment || row.Provider != enrich.ProviderMusicBrainz || row.Locked {
+		t.Errorf("Test Ensemble's id row after the revert = %+v, want the nightly pass's, unlocked", row)
+	}
+}
+
+// An artist id a person set or cleared in the artist editor after the
+// approval renamed the artist stays as they left it when the approval is
+// undone: the revert gives back no id the nightly pass gave it before.
+func TestARevertLeavesAnArtistIDAHandChangedSince(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, id string
+		lock     model.LockChange
+	}{
+		{"a clear, locked", "", model.LockOn},
+		{"a clear, unlocked", "", model.LockOff},
+		{"another id", kanyeID, model.LockOn},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			f := openApprovalFixture(t, approvalSetup{covers: &fakeReleaseCovers{}})
+			own := creditedArtist(t, f.ctx, f.svc, f.it.PID, "Test Ensemble")
+			if _, err := f.svc.lib.EditEntity(f.ctx, model.MergeArtist, own, map[string]string{"mbid": trackArtistID},
+				waxbin.EntityEditOptions{Source: model.SourceEnrichment, Provider: enrich.ProviderMusicBrainz, Lock: model.LockOff}); err != nil {
+				t.Fatal(err)
+			}
+			cand := approvedCandidate()
+			cand.Credits = []reviewCreditDoc{{Name: "The Release Artist", MBID: releaseArtistID}}
+			id, _ := f.approveAs(t, cand)
+			renamed := creditedArtist(t, f.ctx, f.svc, f.it.PID, "The Release Artist")
+			if _, err := f.svc.lib.EditEntity(f.ctx, model.MergeArtist, renamed, map[string]string{"mbid": c.id},
+				waxbin.EntityEditOptions{Lock: c.lock, Force: true}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
+				t.Fatalf("revert: %v", err)
+			}
+			artist := creditedArtist(t, f.ctx, f.svc, f.it.PID, "Test Ensemble")
+			if got, row := artistID(t, f.ctx, f.svc, artist); got != c.id || row == nil || row.Source != model.SourceUser {
+				t.Errorf("Test Ensemble's id after the revert = %q (%+v), want the person's, %q", got, row, c.id)
+			}
+		})
 	}
 }
 

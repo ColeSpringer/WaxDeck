@@ -369,9 +369,10 @@ test('an album the library reads as music becomes one audiobook', async ({ app }
 
 /// Opens a typed-word confirmation from [trigger], confirms it, and answers
 /// the accepted report. The library watcher scans what a run moved about
-/// ten seconds later, so a confirm can land while that scan holds the
-/// file-mutation scope: the dialog then closes on catalog-busy, and the
-/// action is asked for again once the catalog is free.
+/// ten seconds later, or up to half a minute after that when the run was
+/// still holding the files, so a confirm can land while that scan holds
+/// the file-mutation scope: the dialog then closes on catalog-busy, and
+/// the action is asked for again once the catalog is free.
 async function confirmTyped(
   app: App,
   trigger: Locator,

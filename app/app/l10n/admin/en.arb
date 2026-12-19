@@ -1503,7 +1503,7 @@
   },
   "adminLibraryUnreachable": "Folder not reachable",
   "@adminLibraryUnreachable": {
-    "description": "Caption on a library whose folder was not there at its last scan, such as a drive not mounted. Its items stay listed."
+    "description": "Caption on a library whose folder was out of reach at the newest scan or watcher look, such as a drive not mounted or a share not answering. Its items stay listed."
   },
   "adminLibraryUnwritable": "Not writable by the server",
   "@adminLibraryUnwritable": {

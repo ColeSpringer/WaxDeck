@@ -99,18 +99,21 @@ func TestADiscBooksFilesListTheirDiscs(t *testing.T) {
 	}
 }
 
-// A one-file MP3 book with no track number sent again at a better bit
-// rate lands doubled: the new file as part 1 beside the old one at no
-// number, so the book plays twice. Deleting the lesser file to the trash
-// leaves the book on the better one, playing once.
+// A one-file MP3 book doubled before the catalog paired a re-send, as
+// its files stand on disk: the book's file at no number and the better
+// encode beside it as part 1, so the book plays twice. Deleting the
+// lesser file to the trash leaves the book on the better one, playing
+// once.
 func TestADoubledOneFileBookLosesItsLesserFile(t *testing.T) {
-	ctx, svc, uc := managedUploadFixture(t)
-	first, _ := sendBookMP3s(t, ctx, svc, uc, 1, 64000, false)
-	sendBookMP3s(t, ctx, svc, uc, 1, 128000, false)
-	it := landedBook(t, ctx, svc, first)
-	pid := itemAPIPID(it)
+	ctx, svc, uc, dir := unitBookRoot(t)
+	c := unitChapters[0]
+	bookMP3Named(t, dir, "Unit Book.mp3", c.name, c.title, c.length, 64000, map[string]string{"ALBUM": "Unit Book"})
+	bookMP3Named(t, dir, "Unit Book - 01.mp3", c.name, c.title, c.length, 128000, map[string]string{"ALBUM": "Unit Book", "TRACKNUMBER": "1"})
+	scanLibraries(t, ctx, svc)
+	pid := itemPIDByTitle(t, ctx, svc, uc, "Unit Book")
+	_, bookPID, _ := parseAPIPID(pid)
 	got := bookFilePlaces(t, ctx, svc, uc, pid)
-	if want := []string{"0.0 primary 64", "0.1 part 128"}; !slices.Equal(got, want) {
+	if want := []string{"0.0 part 64", "0.1 primary 128"}; !slices.Equal(got, want) {
 		t.Fatalf("files = %q, want %q", got, want)
 	}
 	if parts, err := svc.Playback.BookParts(ctx, pid); err != nil || len(parts) != 2 {
@@ -133,7 +136,7 @@ func TestADoubledOneFileBookLosesItsLesserFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	refs, err := svc.lib.ItemFiles(ctx, it.PID)
+	refs, err := svc.lib.ItemFiles(ctx, bookPID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,31 +166,21 @@ func TestADoubledOneFileBookLosesItsLesserFile(t *testing.T) {
 }
 
 // An MP3 book whose parts carry track numbers and sit in the library at
-// names of their own, sent again at a better bit rate, lands doubled at
-// every place. Deleting the lesser file at each place, as a per-file
-// delete does, leaves the book its better files, playing once.
+// names of their own, doubled at every place before the catalog paired a
+// re-send, as its files stand on disk. Deleting the lesser file at each
+// place, as a per-file delete does, leaves the book its better files,
+// playing once.
 func TestADoubledNumberedBookLosesOneFileAtAPlace(t *testing.T) {
-	books := t.TempDir()
-	ctx, svc, uc := managedUploadFixture(t, Root{Name: "books", Path: books, Media: "audiobook", Managed: true})
-	dir := filepath.Join(books, "Ann Author", "Unit Book")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	ctx, svc, uc, dir := unitBookRoot(t)
+	numberedBookAtNamesOfItsOwn(t, dir)
 	for i, c := range unitChapters {
-		bookMP3(t, dir, c.name, c.title, c.length, 64000, map[string]string{"TRACKNUMBER": fmt.Sprint(i + 1), "ALBUM": "Unit Book"})
+		bookMP3Named(t, dir, fmt.Sprintf("Unit Book - %02d.mp3", i+1), c.name, c.title, c.length, 128000,
+			map[string]string{"TRACKNUMBER": fmt.Sprint(i + 1), "ALBUM": "Unit Book"})
 	}
-	scan, err := svc.lib.StartScan(ctx, waxbin.ScanRequest{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	waitForJob(t, ctx, svc, scan)
+	scanLibraries(t, ctx, svc)
 	pid := itemPIDByTitle(t, ctx, svc, uc, "Unit Book")
-	if got, want := bookFilePlaces(t, ctx, svc, uc, pid), []string{"0.1 primary 64", "0.2 part 64", "0.3 part 64"}; !slices.Equal(got, want) {
-		t.Fatalf("scanned book = %q, want %q", got, want)
-	}
-	sendBookMP3s(t, ctx, svc, uc, 3, 128000, true)
 	got := bookFilePlaces(t, ctx, svc, uc, pid)
-	want := []string{"0.1 part 128", "0.1 primary 64", "0.2 part 128", "0.2 part 64", "0.3 part 128", "0.3 part 64"}
+	want := []string{"0.1 part 64", "0.1 primary 128", "0.2 part 128", "0.2 part 64", "0.3 part 128", "0.3 part 64"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("files = %q, want %q", got, want)
 	}

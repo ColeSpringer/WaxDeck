@@ -34,6 +34,21 @@ func (l *Roots) libraryRoots() []Root {
 	return l.roots
 }
 
+// storeRoots swaps the root table. Called under rootsMu.
+func (l *Roots) storeRoots(roots []Root) {
+	l.roots = roots
+	l.rootsNow.Store(&roots)
+}
+
+// rootsSnapshot is the root table read without rootsMu, for a caller that
+// must not wait on a change holding it.
+func (l *Roots) rootsSnapshot() []Root {
+	if roots := l.rootsNow.Load(); roots != nil {
+		return *roots
+	}
+	return nil
+}
+
 // rootKey is a root path as the catalog stores it, absolute and clean.
 func rootKey(path string) string {
 	if abs, err := filepath.Abs(path); err == nil {
@@ -109,7 +124,8 @@ func (l *Roots) refreshLibraryState(ctx context.Context) {
 			}
 		}
 	}
-	l.roots, l.rootsBuilt = roots, true
+	l.storeRoots(roots)
+	l.rootsBuilt = true
 	l.rootsMu.Unlock()
 	if paths := l.rootProbe.unprobed(entering); len(paths) > 0 {
 		l.probeRoots(paths...)
@@ -242,9 +258,11 @@ type LibraryInfo struct {
 	Profile        string
 	// Configured is the server's configuration naming the root, which
 	// only a configuration change takes away. Unreachable is its folder
-	// missing at its last scan. Writable is a managed root taking the
-	// server's writes when last probed; nil where the server does not
-	// probe: an in-place root, or one it treats as read-only.
+	// out of reach at the newest scan or watcher look: gone, not
+	// answering, unreadable, or empty where the catalog knows files.
+	// Writable is a managed root taking the server's writes when last
+	// probed. It is nil where the server does not probe: an in-place
+	// root, or one it treats as read-only.
 	Configured  bool
 	Unreachable bool
 	Writable    *bool

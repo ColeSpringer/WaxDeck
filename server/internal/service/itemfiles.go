@@ -132,16 +132,11 @@ func (l *Reads) ItemFiles(ctx context.Context, uc *UserCtx, apiItemPID string) (
 	return itemFileDTOs(files, uc.Admin, it.Kind == model.KindBook), nil
 }
 
-// backMatterPlace is the sort place WaxBin gives a back-matter part with
-// no number ("Epilogue", "Credits"), after any place a three-digit
-// number can name. It mirrors the scan package's unexported constant.
-const backMatterPlace = 1000
-
 // bookPartNumber is the disc and part number a book part's position
 // holds, no part for back matter, whose place only sorts it last.
 func bookPartNumber(position int) (disc, part int) {
 	disc, part = model.SplitPartPosition(position)
-	if part >= backMatterPlace {
+	if !model.PartNumbered(part) {
 		part = 0
 	}
 	return disc, part

@@ -16,9 +16,13 @@ func (c *core) artHashes(ctx context.Context, refs []model.EntityRef) (map[model
 	if len(refs) == 0 {
 		return nil, nil
 	}
-	hashes, err := c.lib.ArtHashes(ctx, refs)
+	fronts, err := c.lib.ArtFronts(ctx, refs)
 	if err != nil {
 		return nil, classify(err)
+	}
+	hashes := make(map[model.EntityRef]string, len(fronts))
+	for ref, f := range fronts {
+		hashes[ref] = f.SourceHash
 	}
 	return hashes, nil
 }

@@ -1,11 +1,11 @@
 package service
 
 import (
+	"cmp"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/watch"
 )
 
@@ -15,9 +15,11 @@ import (
 type Roots struct {
 	*core
 	// roots is the root table, rebuilt from the catalog and swapped under
-	// rootsMu (read it through libraryRoots); refreshMu keeps an older read
-	// from landing after a newer one. configRoots are the configured ones.
+	// rootsMu (read it through libraryRoots, or rootsNow where waiting on
+	// the lock must not happen); refreshMu keeps an older read from
+	// landing after a newer one. configRoots are the configured ones.
 	roots       []Root
+	rootsNow    atomic.Pointer[[]Root]
 	rootsBuilt  bool
 	rootsMu     sync.RWMutex
 	refreshMu   sync.Mutex
@@ -29,13 +31,16 @@ type Roots struct {
 	// rootsLeftOut are configured roots the catalog refused, warned of once.
 	rootsLeftOut sync.Map
 	// rootReach and rootProbe are what the console says of the roots
-	// beyond the catalog's policy (rootstate.go); removals the libraries
-	// the console removes (rootremove.go); creates the ones it is adding
-	// (rootcreate.go).
-	rootReach rootReach
-	rootProbe rootProbe
-	removals  rootRemovals
-	creates   rootCreates
+	// beyond the catalog's policy, reachTell tells the watcher's reach
+	// words, and scopedScans marks the folder scans the job feed reads
+	// (rootstate.go); removals the libraries the console removes
+	// (rootremove.go); creates the ones it is adding (rootcreate.go).
+	rootReach   rootReach
+	reachTell   reachTell
+	scopedScans scopedScans
+	rootProbe   rootProbe
+	removals    rootRemovals
+	creates     rootCreates
 	// rootProbeEvery is Config.RootProbeEvery.
 	rootProbeEvery time.Duration
 	// podcastRootName is Config.PodcastRootName, the name the episode
@@ -61,40 +66,48 @@ type Roots struct {
 	streaming atomic.Pointer[EngineState]
 	// startupScan is whether this start scans every library, which takes
 	// back what a removal the last stop cut short let go of. startScanOff
-	// is whether the operator turned that scan off, and startLaunch how its
-	// launch settled: the watcher reads both for each start library's
-	// first whole ask (startScanCovered).
-	startupScan  bool
-	startScanOff bool
-	startLaunch  startLaunch
-	// watchQueue holds what the library watcher asked to scan, for its
-	// scan worker. watcher is the running watcher, nil between runs.
-	watchQueue *watchPending
-	watcher    atomic.Pointer[watch.Watcher]
+	// is whether the operator turned that scan off, which answers the first
+	// watcher run's catch-ups of the libraries the catalog held before it.
+	// startLaunched closes once that scan's launch settled (at once with
+	// none), which the first watcher run waits for.
+	startupScan   bool
+	startScanOff  bool
+	startLaunched chan struct{}
+	launchOnce    sync.Once
+	// watcher is the running watcher, nil between runs, and watchRuns
+	// counts the runs: one after the first catches every library up.
+	watcher   atomic.Pointer[watch.Watcher]
+	watchRuns atomic.Int64
 	// watchYield is the hold a person's file change takes on the
 	// watcher's scans (holdWatcher).
 	watchYield watchYield
-	// watchTick and watchRescan are Config.WatchTick and WatchRescan.
+	// watchTick and watchRescan are Config.WatchTick and WatchRescan, and
+	// watchSettle is Config.WatchSettle or its default.
 	watchTick   time.Duration
 	watchRescan time.Duration
-	// watchRescanHook runs as the watcher hands over a settled folder or a
-	// whole ask ("" for the folder), and watchScanHook as the scan worker
-	// has scanned a folder ("" for a whole library). Tests only: nothing
-	// in the server sets them.
-	watchRescanHook atomic.Pointer[func(pid model.PID, dir string)]
+	watchSettle time.Duration
+	// watchRescanHook runs as the watcher asks the engine for a scan, and
+	// watchScanHook as the engine has scanned a folder ("" for a whole
+	// library). Tests only: nothing in the server sets them.
+	watchRescanHook atomic.Pointer[func(watch.Request)]
 	watchScanHook   atomic.Pointer[func(pid, dir string)]
 }
 
 func newRoots(c *core, cfg Config) *Roots {
-	return &Roots{
+	r := &Roots{
 		core:            c,
 		configRoots:     cfg.Roots,
 		startupScan:     cfg.ScanOnStart,
 		startScanOff:    cfg.ScanOnStartOff,
+		startLaunched:   make(chan struct{}),
 		podcastRootName: cfg.PodcastRootName,
 		rootProbeEvery:  cfg.RootProbeEvery,
-		watchQueue:      newWatchPending(cfg.WatchSettle),
 		watchTick:       cfg.WatchTick,
 		watchRescan:     cfg.WatchRescan,
+		watchSettle:     cmp.Or(cfg.WatchSettle, watchSettleDefault),
 	}
+	if !cfg.ScanOnStart {
+		close(r.startLaunched) // no start scan to wait for
+	}
+	return r
 }

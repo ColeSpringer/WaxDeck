@@ -139,10 +139,14 @@ const embeddedAnalysisBatch = 5
 // leased rows and re-offer when the lease lapses (a transient read
 // failure heals on its own); the attempt cap is the backstop, and the
 // scheduled prune queues a row it stopped again a week after its last
-// lease. A decoder verdict about the bytes (undecodable, too short,
-// silent) retires the row, since retrying cannot fix it and a rescan
-// re-enqueues if the file changes. A track that left the library, or
-// holds other audio than it was queued with, drops its row unread. A
+// lease. A track whose library the reach record lists out of reach is left
+// unread, its row held for awayDeferral with its attempt given back, so an
+// outage spends nothing and the rows behind it are reached, and a drain
+// that decoded nothing else rests once before it returns, so an outage
+// costs a batch per pace. A decoder verdict about the bytes (undecodable,
+// too short, silent) retires the row, since retrying cannot fix it and a
+// rescan re-enqueues if the file changes. A track that left the library,
+// or holds other audio than it was queued with, drops its row unread. A
 // hand-off leaves the queue waiting for it, and one that begins mid-batch
 // ends the batch with its rows still leased, as a shutdown does, which is
 // no verdict on a decode it cuts short: the rows it had not settled get
@@ -166,9 +170,13 @@ func (l *Similarity) DrainEmbeddedAnalysis(ctx context.Context, an SonicAnalyzer
 		return false, nil
 	}
 	// The rows from work[settled] on are leased and not settled yet: a stop
-	// for a hand-off or a shutdown gives back their attempts.
-	settled := 0
+	// for a hand-off or a shutdown gives back their attempts. Rows left for
+	// a library out of reach are settled into away, deferred together
+	// however the drain ends.
+	settled, rested := 0, false
+	var away []wdb.SimilarityWork
 	defer func() {
+		l.deferAway(ctx, away)
 		if KindOf(err) == KindMaintenance || ctx.Err() != nil {
 			l.refundAttempts(ctx, work[settled:])
 		}
@@ -190,10 +198,18 @@ func (l *Similarity) DrainEmbeddedAnalysis(ctx context.Context, an SonicAnalyzer
 			if err = l.keepUnread(ctx, err, w); err != nil {
 				return true, err
 			}
-			settled = i + 1
+			settled, rested = i+1, true
 			if !restBetweenTracks(ctx) {
 				return true, nil
 			}
+			continue
+		}
+		if l.Roots.outOfReach(it.LibraryPID) {
+			// A share down or a drive unplugged is no verdict on the track:
+			// the row is deferred with its attempt given back.
+			l.log.Debug("left a track for analysis: its library is out of reach", "pid", w.ItemPID, "library", it.LibraryPID)
+			away = append(away, w)
+			settled = i + 1
 			continue
 		}
 		var vec []float32
@@ -234,11 +250,16 @@ func (l *Similarity) DrainEmbeddedAnalysis(ctx context.Context, an SonicAnalyzer
 				}
 			}
 		}
-		settled = i + 1
+		settled, rested = i+1, true
 		// Paced whatever came of it: the decode is the cost.
 		if !restBetweenTracks(ctx) {
 			return true, nil
 		}
+	}
+	// Rows left for an outage alone rest once, or the worker loop would
+	// lease through the library's whole queue at once.
+	if len(away) > 0 && !rested {
+		restBetweenTracks(ctx)
 	}
 	return true, nil
 }
@@ -272,15 +293,42 @@ func (l *Similarity) keepUnread(ctx context.Context, err error, w wdb.Similarity
 	return nil
 }
 
-// refundAttempts gives back the attempt a lease charged each row, on a
-// context the caller's end does not cut short: a shutdown is no verdict on
-// a row either.
+// awayDeferral is how long a row left for a library out of reach waits
+// before it is offered again: a library back in reach waits at most that
+// long. At the drain's pace one pass covers about 72,000 rows, so a
+// reachable library queued behind fewer out-of-reach rows than that is
+// reached during the outage.
+const awayDeferral = time.Hour
+
+// deferAway gives back the attempt a lease charged each row left for a
+// library out of reach and holds the row for awayDeferral, in one write,
+// on a context the caller's end does not cut short.
+func (l *Similarity) deferAway(ctx context.Context, rows []wdb.SimilarityWork) {
+	if len(rows) == 0 {
+		return
+	}
+	keys := make([]string, len(rows))
+	for i, w := range rows {
+		keys[i] = w.Essence
+	}
+	if err := l.db.DeferSimilarityWork(context.WithoutCancel(ctx), time.Now().Add(awayDeferral), keys...); err != nil {
+		l.log.Warn("deferring analysis work", "rows", len(keys), "err", err)
+	}
+}
+
+// refundAttempts gives back the attempt a lease charged each row, in one
+// write, on a context the caller's end does not cut short: a shutdown is
+// no verdict on a row either.
 func (l *Similarity) refundAttempts(ctx context.Context, rows []wdb.SimilarityWork) {
-	ctx = context.WithoutCancel(ctx)
-	for _, w := range rows {
-		if err := l.db.RefundSimilarityAttempt(ctx, w.Essence); err != nil {
-			l.log.Warn("giving back an analysis attempt", "essence", w.Essence, "err", err)
-		}
+	if len(rows) == 0 {
+		return
+	}
+	keys := make([]string, len(rows))
+	for i, w := range rows {
+		keys[i] = w.Essence
+	}
+	if err := l.db.RefundSimilarityAttempts(context.WithoutCancel(ctx), keys...); err != nil {
+		l.log.Warn("giving back analysis attempts", "rows", len(keys), "err", err)
 	}
 }
 
@@ -718,73 +766,137 @@ func (l *Similarity) walkInBackground() *analysisWalk {
 	return w
 }
 
+// remoteLeaseExamined bounds the queue rows one remote lease request reads
+// while it fills its batch past rows left for a library out of reach: about
+// half a second on a queue of 60,000 rows. A worker handed an empty batch
+// waits a minute, so a reachable library queued behind about 60,000 rows of
+// an outage is reached within awayDeferral. After the first round a lease
+// takes at least remoteLeaseRound rows, since each lease sorts the queue,
+// and frees those a full batch leaves unread.
+const (
+	remoteLeaseExamined = 1000
+	remoteLeaseRound    = 50
+)
+
 // LeaseSimilarityWork leases a work batch for a polling worker. A hand-off
 // hands out nothing, since a lease spends an attempt on work that cannot be
 // read. A track the catalog no longer has, or one holding other audio than
 // its work names, drops its row: a worker would pull audio its report is
-// then refused for. Any other failed read keeps its row leased, its attempt
-// given back, and leaves it out of the batch. A hand-off that begins
-// mid-batch ends it, as does a request that ends mid-batch: nothing of it
-// reaches the worker, and every row it kept stays leased with its attempt
-// given back.
+// then refused for. A track whose library the reach record lists out of
+// reach is left out, its row held for awayDeferral with its attempt given
+// back, and the lease takes further rows in its place, up to
+// remoteLeaseExamined rows read, so a worker reaches the libraries queued
+// behind an outage. A round that left no row for an outage ends the lease.
+// Any other failed read keeps its row leased, its attempt given back, and
+// leaves it out of the batch. A hand-off that begins mid-batch ends it, as
+// does a request that ends mid-batch: nothing of it reaches the worker, and
+// every row it kept stays leased with its attempt given back.
 func (l *Similarity) LeaseSimilarityWork(ctx context.Context, limit int, windows bool) (_ []SimilarityWorkItem, err error) {
 	if l.library.Maintenance() {
 		return nil, nil
-	}
-	work, err := l.db.LeaseSimilarityWork(ctx, limit, workLease, windows)
-	if err != nil {
-		return nil, &Error{Kind: KindInternal, Err: err}
 	}
 	// Snapshot the root count once: the single-root local-path optimization
 	// only holds when exactly one root exists, and a runtime-added root must
 	// disable it for the rest of this batch consistently.
 	singleRoot := len(l.Roots.libraryRoots()) == 1
-	out := make([]SimilarityWorkItem, 0, len(work))
-	// A batch that stops reaches no worker: the rows read ready, and those
-	// from work[settled] on, not read yet, get back their attempts.
-	var ready []wdb.SimilarityWork
-	settled := 0
+	var out []SimilarityWorkItem
+	// A batch that stops reaches no worker: the rows read ready, and the
+	// round's rows not read yet, get back their attempts. A batch filled
+	// mid-round frees the rows it did not read. Rows left for a library out
+	// of reach are deferred together however the lease ends.
+	var ready, unread, away []wdb.SimilarityWork
 	defer func() {
+		l.deferAway(ctx, away)
+		if len(away) > 0 {
+			l.log.Debug("left tracks for analysis: their library is out of reach", "rows", len(away))
+		}
 		if err != nil {
-			l.refundAttempts(ctx, append(ready, work[settled:]...))
+			l.refundAttempts(ctx, append(ready, unread...))
+		} else {
+			l.releaseUnread(ctx, unread)
 		}
 	}()
-	for i, w := range work {
-		if err := ctx.Err(); err != nil {
+	for examined := 0; len(out) < limit && examined < remoteLeaseExamined; {
+		// The first round leases the batch alone, so a queue with no
+		// outage ahead leases no row it does not hand out.
+		n := limit - len(out)
+		if examined > 0 {
+			n = max(n, remoteLeaseRound)
+		}
+		work, err := l.db.LeaseSimilarityWork(ctx, n, workLease, windows)
+		if err != nil {
 			return nil, &Error{Kind: KindInternal, Err: err}
 		}
-		it, f, err := l.sonicTrack(ctx, model.PID(w.ItemPID), w.Essence)
-		switch {
-		case errors.Is(err, errAnalysisStale):
-			l.log.Debug("dropped a sonic analysis: the track no longer holds its audio", "pid", w.ItemPID, "essence", w.Essence)
-			fallthrough
-		case KindOf(err) == KindNotFound:
-			l.dropSonicRow(ctx, w.Essence)
-			settled = i + 1
-			continue
-		case err != nil:
-			if err = l.keepUnread(ctx, err, w); err != nil {
-				return nil, err
+		if len(work) == 0 {
+			break
+		}
+		examined += len(work)
+		awayBefore := len(away)
+		// Each row leaves unread as it is settled, so a stop finds there
+		// the rows it has not settled, and a full batch those it never read.
+		for unread = work; len(unread) > 0 && len(out) < limit; {
+			w := unread[0]
+			if err := ctx.Err(); err != nil {
+				return nil, &Error{Kind: KindInternal, Err: err}
 			}
-			settled = i + 1
-			continue
+			it, f, err := l.sonicTrack(ctx, model.PID(w.ItemPID), w.Essence)
+			switch {
+			case errors.Is(err, errAnalysisStale):
+				l.log.Debug("dropped a sonic analysis: the track no longer holds its audio", "pid", w.ItemPID, "essence", w.Essence)
+				fallthrough
+			case KindOf(err) == KindNotFound:
+				l.dropSonicRow(ctx, w.Essence)
+				unread = unread[1:]
+				continue
+			case err != nil:
+				if err = l.keepUnread(ctx, err, w); err != nil {
+					return nil, err
+				}
+				unread = unread[1:]
+				continue
+			}
+			unread = unread[1:]
+			if l.Roots.outOfReach(it.LibraryPID) {
+				// The worker could not fetch it: no verdict on the track.
+				away = append(away, w)
+				continue
+			}
+			item := SimilarityWorkItem{
+				PID:        apiPID(PrefixTrack, model.PID(w.ItemPID)),
+				Essence:    w.Essence,
+				MediaType:  "music",
+				DurationMs: it.DurationMS,
+			}
+			// A carved track's file is the whole rip; only its audio URL
+			// serves the window.
+			if l.workerLocalPaths && singleRoot && !it.Virtual {
+				item.LocalPath = string(f.RelPath)
+			}
+			out = append(out, item)
+			ready = append(ready, w)
 		}
-		item := SimilarityWorkItem{
-			PID:        apiPID(PrefixTrack, model.PID(w.ItemPID)),
-			Essence:    w.Essence,
-			MediaType:  "music",
-			DurationMs: it.DurationMS,
+		// Only rows left for an outage are made up for: a read failing on
+		// every row would otherwise lease and warn of the whole bound.
+		if len(away) == awayBefore {
+			break
 		}
-		// A carved track's file is the whole rip; only its audio URL
-		// serves the window.
-		if l.workerLocalPaths && singleRoot && !it.Virtual {
-			item.LocalPath = string(f.RelPath)
-		}
-		out = append(out, item)
-		ready = append(ready, w)
-		settled = i + 1
 	}
 	return out, nil
+}
+
+// releaseUnread frees rows a lease took but never read, their attempts
+// given back, so the next lease offers them at once.
+func (l *Similarity) releaseUnread(ctx context.Context, rows []wdb.SimilarityWork) {
+	if len(rows) == 0 {
+		return
+	}
+	keys := make([]string, len(rows))
+	for i, w := range rows {
+		keys[i] = w.Essence
+	}
+	if err := l.db.DeferSimilarityWork(context.WithoutCancel(ctx), time.Now(), keys...); err != nil {
+		l.log.Warn("releasing analysis work", "rows", len(keys), "err", err)
+	}
 }
 
 // IngestEmbeddings records a worker's batch: vectors persist by analysis
