@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +10,7 @@ import 'package:waxdeck/src/l10n/l10n.dart';
 import 'package:waxdeck/src/metadata/artwork_manager.dart';
 import 'package:waxdeck/src/player/now_playing_controller.dart';
 import 'package:waxdeck/src/player/playback_session.dart';
+import 'package:waxdeck/src/podcasts/episode_screen.dart';
 import 'package:waxdeck/src/podcasts/podcasts_controller.dart';
 import 'package:waxdeck/src/podcasts/show_actions.dart';
 import 'package:waxdeck/src/podcasts/show_screen.dart';
@@ -486,11 +488,102 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Share link'), findsOneWidget);
-    // The row's info button is the door to the episode.
+    // The row's info and fetch buttons are the doors to those.
     expect(
       find.bySemanticsIdentifier(SemanticsIds.itemMenuOpenEpisode),
       findsNothing,
     );
+    expect(
+      find.bySemanticsIdentifier(SemanticsIds.itemMenuFetch),
+      findsNothing,
+    );
+  });
+
+  testWidgets('on a phone an episode row keeps its buttons in its menu', (
+    tester,
+  ) async {
+    // Beside the date, the duration and the menu, the fetch and info
+    // buttons would leave a phone's title next to no room.
+    final repo = _repo();
+    await _pump(tester, repo, size: const Size(360, 1800));
+    for (final id in <String>[
+      SemanticsIds.episodeFetch(remotePid),
+      SemanticsIds.episodeInfo(remotePid),
+      SemanticsIds.episodeRemove(downloadedPid),
+    ]) {
+      expect(find.bySemanticsIdentifier(id), findsNothing);
+    }
+
+    Future<void> openMenu(String pid) async {
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.episodeMore(pid)),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await openMenu(remotePid);
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.itemMenuFetch));
+    await tester.pumpAndSettle();
+    expect(repo.fetchEpisodeCalls, <String>[remotePid]);
+
+    await openMenu(downloadedPid);
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.itemMenuRemoveDownload),
+    );
+    await tester.pumpAndSettle();
+    expect(repo.removeDownloadCalls, <String>[downloadedPid]);
+
+    // Queued now: nothing to ask, and the row's facts say so.
+    await openMenu(remotePid);
+    expect(
+      find.bySemanticsIdentifier(SemanticsIds.itemMenuFetch),
+      findsNothing,
+    );
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.itemMenuOpenEpisode),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(EpisodeScreen), findsOneWidget);
+  });
+
+  testWidgets('a phone row menu retries a failed fetch and says why', (
+    tester,
+  ) async {
+    final repo = FakeRepository()
+      ..addSubscription(testShow(showPid))
+      ..episodesByShow[showPid] = <EpisodeSummary>[
+        testEpisode(
+          remotePid,
+          title: 'Remote Episode',
+          downloaded: false,
+          fetchState: 'failed',
+          // The longest reason the server gives.
+          fetchError:
+              'This server does not download from private or local network '
+              'addresses.',
+        ),
+      ];
+    await _pump(tester, repo, size: const Size(360, 1800));
+
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.episodeMore(remotePid)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Retry download'), findsOneWidget);
+    // In square glyphs about twice the bundled faces' width: what is
+    // whole here is whole at Android's largest text.
+    final why = find.text(
+      'The server could not fetch this episode: This server does not '
+      'download from private or local network addresses.',
+    );
+    expect(
+      tester.renderObject<RenderParagraph>(why).didExceedMaxLines,
+      isFalse,
+      reason: 'the reason is read to its end',
+    );
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.itemMenuFetch));
+    await tester.pumpAndSettle();
+    expect(repo.fetchEpisodeCalls, <String>[remotePid]);
   });
 
   testWidgets('a right click on an episode row opens the same menu', (

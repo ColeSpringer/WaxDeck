@@ -1386,6 +1386,92 @@ void main() {
         });
       }
     }
+
+    // Large type on a phone, inside its gutters: a long book's chapter at
+    // x3 on a 360 dp window, an unheard episode at Android's largest text
+    // on a 320 dp one, a starred album track at x3. The slot takes what
+    // the row leaves rather than push it past its edge, and its readout
+    // shrinks to fit rather than lose its end.
+    for (final (label, title, width, scale, row)
+        in <(String, String, double, double, Widget)>[
+          (
+            '10:11:12',
+            'Chapter Forty',
+            328,
+            3,
+            const MediaListRow(
+              data: MediaTileData(
+                title: 'Chapter Forty',
+                trailingText: '23:45',
+              ),
+              leadingText: '10:11:12',
+            ),
+          ),
+          (
+            'Jul 12',
+            'The Mailbag',
+            288,
+            2,
+            MediaListRow(
+              data: const MediaTileData(
+                title: 'The Mailbag',
+                subtitle: 'S2 E11',
+                trailingText: '1:02:03',
+                unplayed: true,
+              ),
+              leadingText: 'Jul 12',
+              onMore: () {},
+            ),
+          ),
+          (
+            '3',
+            'Harbour Lights',
+            328,
+            3,
+            MediaListRow(
+              data: const MediaTileData(
+                title: 'Harbour Lights',
+                subtitle: 'Nightjar',
+                trailingText: '4:18',
+                starred: true,
+                playCount: 12,
+                playCountLabel: 'played 12 times',
+              ),
+              leadingIndex: 3,
+              onMore: () {},
+            ),
+          ),
+        ]) {
+      testWidgets('keeps a leading $label inside a $width wide row at '
+          'x$scale', (tester) async {
+        await tester.pumpWidget(
+          MediaQuery(
+            data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+            child: _host(
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[SizedBox(width: width, child: row)],
+              ),
+            ),
+          ),
+        );
+
+        expect(tester.takeException(), isNull);
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.text(label),
+        );
+        expect(
+          paragraph.getMaxIntrinsicWidth(double.infinity),
+          lessThanOrEqualTo(paragraph.size.width),
+          reason: 'the readout is drawn whole',
+        );
+        expect(
+          tester.getRect(find.text(label)).right,
+          lessThanOrEqualTo(tester.getRect(find.text(title)).left),
+          reason: 'the readout stays clear of the title',
+        );
+      });
+    }
   });
 
   group('MediaListRow play count', () {

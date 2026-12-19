@@ -12,6 +12,7 @@ import '../home/pinned_controller.dart';
 import '../l10n/l10n.dart';
 import '../music/album_detail.dart';
 import '../music/music_controllers.dart';
+import '../podcasts/episode_fetch.dart';
 import '../settings/settings_registry.dart';
 import '../sharing/share_dialog.dart';
 import '../shell/routes.dart';
@@ -71,8 +72,10 @@ Future<void> showItemMenuForSummary(
 /// episode's own screen where the caller passes [withOpen] (only where the
 /// row's own tap does not open it: a shelf whose tap resumes, a queue or
 /// playlist row whose tap plays), an episode beneath its show where the
-/// caller knows [showPid], and a book's play where the caller passes
-/// [onPlay], labelled Resume when [inProgress]; then per medium - a
+/// caller knows [showPid], an episode's fetch where the caller passes
+/// [episodeFetch] (a row whose own button gave way to its title), and a
+/// book's play where the caller passes [onPlay], labelled Resume when
+/// [inProgress]; then per medium - a
 /// track's entity navigation or a book's author, pin rows where the
 /// caller had a pin affordance to keep (a book's pins itself), the
 /// instant mix, and the album share; a share link for an episode or a
@@ -97,6 +100,7 @@ Future<void> showItemMenuSheet(
   bool inProgress = false,
   bool withOpen = false,
   String? showPid,
+  EpisodeFetchVerbs? episodeFetch,
 }) async {
   // Captured before the sheet, which outlives the row that opened it: a
   // queue entry scrolls into collapsed history, a sync delta rewrites a
@@ -197,6 +201,19 @@ Future<void> showItemMenuSheet(
                   glyph: WaxIcons.podcasts,
                   semanticsId: SemanticsIds.itemMenuOpenEpisode,
                   onTap: () => open(episodeLocation),
+                ),
+              if (episodeFetch != null)
+                ?episodeFetchOptionRow(
+                  l10n,
+                  episodeFetch.fetch,
+                  onFetch: () {
+                    close();
+                    episodeFetch.onFetch(rootContext);
+                  },
+                  onRemove: () {
+                    close();
+                    episodeFetch.onRemove(rootContext);
+                  },
                 ),
               // Every medium, right after the doors above: what the
               // editor writes is what this reads back, plus the play
@@ -350,7 +367,8 @@ Future<void> showItemMenuSheet(
                   },
                 ),
               // Last, as destructive verbs go. An episode's download is
-              // its own verb, which the podcast screens offer.
+              // its own verb, which the podcast screens offer: on a row's
+              // button, or in this menu where the button gave way.
               if (mediaType != MediaType.podcast && canDeleteItems(sheetRef))
                 WaxOptionRow(
                   title: l10n.libraryDeleteFilesMenu,

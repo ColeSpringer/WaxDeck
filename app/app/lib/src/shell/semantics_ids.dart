@@ -445,6 +445,7 @@ abstract final class SemanticsIds {
   static const String itemMenuDetachConfirm = 'item-menu-detach-confirm';
   static const String itemMenuDetachWriteBack = 'item-menu-detach-writeback';
   static const String itemMenuDetails = 'item-menu-details';
+  static const String itemMenuFetch = 'item-menu-fetch';
   static const String itemMenuGoAlbum = 'item-menu-go-album';
   static const String itemMenuGoArtist = 'item-menu-go-artist';
   static const String itemMenuGoAuthor = 'item-menu-go-author';
@@ -455,6 +456,7 @@ abstract final class SemanticsIds {
   static const String itemMenuOpenBook = 'item-menu-open-book';
   static const String itemMenuOpenEpisode = 'item-menu-open-episode';
   static const String itemMenuPlay = 'item-menu-play';
+  static const String itemMenuRemoveDownload = 'item-menu-remove-download';
   static const String itemMenuShare = 'item-menu-share-album';
   static const String itemMenuShareItem = 'item-menu-share';
   static String itemMenuSheet(Object pid) => 'item-menu-sheet-$pid';

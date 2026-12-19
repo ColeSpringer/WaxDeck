@@ -308,6 +308,10 @@ void main() {
       pumpBeforeTest: _pumpAnimated,
       builder: () => GoldenTestGroup(
         columns: 2,
+        // A row with a leading slot may not be asked its intrinsic size,
+        // which an intrinsic column width asks: the cell is the scenario's
+        // width.
+        columnWidthBuilder: (_) => const FixedColumnWidth(484),
         children: <Widget>[
           for (final variant in <WaxThemeVariant>[
             WaxThemeVariant.dark,

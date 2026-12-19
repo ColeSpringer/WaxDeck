@@ -1003,12 +1003,16 @@ class MediaListRow extends StatelessWidget {
   final String? selectSemanticsId;
 
   /// Track numbers on an album, positions in a queue.
+  ///
+  /// A row with a leading slot, this or [leadingText], measures the width
+  /// it is given to keep the slot inside it, so nothing above it may ask
+  /// for its intrinsic size: not a Table, nor an IntrinsicWidth.
   final int? leadingIndex;
 
   /// A short leading readout where an index would be a lie: a publication
   /// date on an episode, which is what orders the list it is in, or a
   /// chapter's start. Mutually exclusive with [leadingIndex] and drawn in
-  /// the same slot, wide enough for "12:34:56".
+  /// the same slot, wide enough for "12:34:56" where the row has the room.
   final String? leadingText;
 
   /// A position in a ranked list, drawn in a column of its own before the
@@ -1059,6 +1063,12 @@ class MediaListRow extends StatelessWidget {
   /// 320 dp phone is 288 and draws it; an owned playlist's row, beside its
   /// remove button and drag handle, is 252 on a 360 dp phone and does not.
   static const double _playCountFloor = 280;
+
+  /// The unplayed dot before the title.
+  static const double _dotSize = 7;
+
+  /// The starred and downloaded marks after the title.
+  static const double _markSize = 14;
 
   @override
   Widget build(BuildContext context) {
@@ -1133,18 +1143,8 @@ class MediaListRow extends StatelessWidget {
 
     final leading = switch (leadingIndex ?? leadingText) {
       null => null,
-      // A number needs a column of digits; a date needs the room for
-      // one, and neither should push the title around as the rows
-      // scroll. Scaled with the text, because the slot is holding text:
-      // a fixed one clips "Jul 12" to "Jul..." the moment the OS setting
-      // moves, which is the whole readout gone. The text slot holds eight
-      // columns of the mono face (7.45 px each, 59.6), "12:34:56", the
-      // widest value a caller draws: a chapter's start in a long book.
-      final Object value => SizedBox(
-        width: MediaQuery.textScalerOf(context)
-            .extentOf(WaxType.monoData, leadingIndex != null ? 28 : 60)
-            .ceilToDouble(),
-        child: playing
+      final Object value =>
+        playing
             ? const PlayingIndicator(playing: true, size: 14)
             : Text(
                 '$value',
@@ -1153,8 +1153,25 @@ class MediaListRow extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: WaxType.monoData.copyWith(color: colors.textTertiary),
               ),
-      ),
     };
+    // A number needs a column of digits; a date needs the room for one,
+    // and neither should push the title around as the rows scroll: every
+    // row with the room reserves this width. Scaled with the text,
+    // because the slot is holding text: a fixed one clips "Jul 12" to
+    // "Jul..." the moment the OS setting moves, which is the whole readout
+    // gone. The text slot holds eight columns of the mono face (7.45 px
+    // each, 59.6), "12:34:56", the widest value a caller draws: a
+    // chapter's start in a long book.
+    final slotWidth = MediaQuery.textScalerOf(context)
+        .extentOf(WaxType.monoData, leadingIndex != null ? 28 : 60)
+        .ceilToDouble();
+    // What the content row draws besides the slot and the title's text,
+    // which can shrink to nothing.
+    final besideSlot =
+        WaxSpace.s12 +
+        (data.unplayed ? _dotSize + WaxSpace.s8 : 0) +
+        (data.starred ? _markSize + WaxSpace.s8 : 0) +
+        (data.downloaded ? _markSize + WaxSpace.s8 : 0);
 
     final rankColumn = rank == null
         ? null
@@ -1170,6 +1187,94 @@ class MediaListRow extends StatelessWidget {
               style: WaxType.monoData.copyWith(color: colors.textTertiary),
             ),
           );
+
+    Widget contentRow({double slot = 0}) => Row(
+      children: <Widget>[
+        if (rankColumn != null) ...<Widget>[
+          rankColumn,
+          const SizedBox(width: WaxSpace.s8),
+        ],
+        if (leading != null)
+          SizedBox(
+            width: slot,
+            // Shrunk rather than cut where the row leaves the slot less
+            // than it holds: part of a date is no date. Centred at its own
+            // height, which a bare fit would grow to the slot's width.
+            child: slot < slotWidth
+                ? Center(
+                    heightFactor: 1,
+                    child: FittedBox(fit: BoxFit.scaleDown, child: leading),
+                  )
+                : leading,
+          )
+        else if (onSelect == null)
+          ArtworkImage(
+            size: artSize,
+            artwork: data.artwork,
+            monogram: data.title,
+            shape: data.shape,
+            domain: data.domain,
+            dimmed: data.unavailableOffline,
+          ),
+        const SizedBox(width: WaxSpace.s12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              // The dot rides beside the title, and only where there
+              // is one: an Expanded title inside a Row lays out to the
+              // full width rather than to its own, which every row in
+              // the app would then be measured at.
+              if (data.unplayed)
+                Row(
+                  children: <Widget>[
+                    Container(
+                      width: _dotSize,
+                      height: _dotSize,
+                      decoration: BoxDecoration(
+                        color: colors.accent,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: WaxSpace.s8),
+                    Expanded(child: title),
+                  ],
+                )
+              else
+                title,
+              if (data.subtitle != null)
+                Text(
+                  data.subtitle!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: WaxType.caption.copyWith(color: colors.textSecondary),
+                ),
+            ],
+          ),
+        ),
+        if (data.starred)
+          Padding(
+            padding: const EdgeInsetsDirectional.only(end: WaxSpace.s8),
+            child: WaxIcon(
+              WaxIcons.star,
+              size: _markSize,
+              active: true,
+              color: colors.accent,
+            ),
+          ),
+        if (data.downloaded)
+          Padding(
+            padding: const EdgeInsetsDirectional.only(end: WaxSpace.s8),
+            child: WaxIcon(
+              WaxIcons.downloads,
+              size: _markSize,
+              active: true,
+              color: colors.textSecondary,
+            ),
+          ),
+      ],
+    );
 
     // The row's own identity goes on the content region rather than on
     // the whole row, and that placement is load-bearing: the label is
@@ -1192,84 +1297,20 @@ class MediaListRow extends StatelessWidget {
       excludeSemantics: true,
       onTap: onTap,
       onLongPress: onLongPress ?? onMore,
-      child: Row(
-        children: <Widget>[
-          if (rankColumn != null) ...<Widget>[
-            rankColumn,
-            const SizedBox(width: WaxSpace.s8),
-          ],
-          if (leading != null)
-            leading
-          else if (onSelect == null)
-            ArtworkImage(
-              size: artSize,
-              artwork: data.artwork,
-              monogram: data.title,
-              shape: data.shape,
-              domain: data.domain,
-              dimmed: data.unavailableOffline,
-            ),
-          const SizedBox(width: WaxSpace.s12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: <Widget>[
-                // The dot rides beside the title, and only where there
-                // is one: an Expanded title inside a Row lays out to the
-                // full width rather than to its own, which every row in
-                // the app would then be measured at.
-                if (data.unplayed)
-                  Row(
-                    children: <Widget>[
-                      Container(
-                        width: 7,
-                        height: 7,
-                        decoration: BoxDecoration(
-                          color: colors.accent,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                      const SizedBox(width: WaxSpace.s8),
-                      Expanded(child: title),
-                    ],
-                  )
-                else
-                  title,
-                if (data.subtitle != null)
-                  Text(
-                    data.subtitle!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: WaxType.caption.copyWith(
-                      color: colors.textSecondary,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          if (data.starred)
-            Padding(
-              padding: const EdgeInsetsDirectional.only(end: WaxSpace.s8),
-              child: WaxIcon(
-                WaxIcons.star,
-                size: 14,
-                active: true,
-                color: colors.accent,
+      // Large type on a narrow window leaves less than the slot holds:
+      // the slot then takes what this row leaves rather than push it past
+      // its edge. That follows the row's own marks and trailing readouts,
+      // so slots squeezed this way need not line up.
+      child: leading == null
+          ? contentRow()
+          : LayoutBuilder(
+              builder: (context, box) => contentRow(
+                slot: math.min(
+                  slotWidth,
+                  math.max(0.0, box.maxWidth - besideSlot),
+                ),
               ),
             ),
-          if (data.downloaded)
-            Padding(
-              padding: const EdgeInsetsDirectional.only(end: WaxSpace.s8),
-              child: WaxIcon(
-                WaxIcons.downloads,
-                size: 14,
-                active: true,
-                color: colors.textSecondary,
-              ),
-            ),
-        ],
-      ),
     );
 
     final row = Row(

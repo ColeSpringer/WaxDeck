@@ -60,13 +60,14 @@ A feed's episode plays at once, relayed from the show's own host when
 the feed names its audio. Fetching it puts the audio on the server,
 which is what silence trimming, voice boost, the skip map and chapters
 read from the file need; a YouTube episode plays only after a fetch.
-Fetch one on demand (the fetch button, or
-`POST /api/v1/episodes/{pid}/fetch`) or turn on automatic download for
-the subscription. The scheduled feed refresh (default every 30 minutes,
-`WAXDECK_FEED_REFRESH_MINUTES`) picks up new episodes and tells every
-subscriber once, whether or not they download automatically; a fetch
-you asked for tells you when its audio is on the server, however many
-others asked for it too, and whether or not it was already on its way.
+Fetch one on demand (the fetch button, which a phone keeps in the
+episode row's menu, or `POST /api/v1/episodes/{pid}/fetch`) or turn on
+automatic download for the subscription. The scheduled feed refresh
+(default every 30 minutes, `WAXDECK_FEED_REFRESH_MINUTES`) picks up new
+episodes and tells every subscriber once, whether or not they download
+automatically; a fetch you asked for tells you when its audio is on the
+server, however many others asked for it too, and whether or not it was
+already on its way.
 A feed that keeps failing is suspended from the schedule and
 reactivates on a successful manual refresh. Only the feed's own
 failures count: its host not answering or answering with an error, an

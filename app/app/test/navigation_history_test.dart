@@ -1254,6 +1254,31 @@ void main() {
     });
   });
 
+  testWidgets('a phone opens an episode from its row menu where info goes', (
+    tester,
+  ) async {
+    // On a phone the row's buttons are in its menu, and the door there
+    // goes to the episode beneath its show, as info does from a wider one.
+    final container = await _pumpApp(tester, size: const Size(360, 1600));
+    await _go(tester, container, WaxRoute.show(_showPid));
+    expect(
+      find.bySemanticsIdentifier(SemanticsIds.episodeInfo(_episodePid)),
+      findsNothing,
+    );
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.episodeMore(_episodePid)),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.itemMenuOpenEpisode),
+    );
+    await tester.pumpAndSettle();
+    expect(_location(container), WaxRoute.showEpisode(_showPid, _episodePid));
+
+    await _back(tester);
+    expect(_location(container), WaxRoute.show(_showPid));
+  });
+
   group('a deleted episode', () {
     testWidgets('is skipped wherever it was visited', (tester) async {
       final container = await _pumpApp(tester);

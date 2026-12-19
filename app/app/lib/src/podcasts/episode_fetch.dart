@@ -99,6 +99,48 @@ WaxAction episodeFetchWaxAction(
   };
 }
 
+/// An episode's fetch as an item menu offers it: where it stands, and the
+/// verbs, each handed a context that outlives the row that asked.
+typedef EpisodeFetchVerbs = ({
+  EpisodeFetch fetch,
+  void Function(BuildContext context) onFetch,
+  void Function(BuildContext context) onRemove,
+});
+
+/// [fetch] as a row of an item menu, for a list row whose own button gave
+/// way to its title. None while it is queued: there is nothing to ask, and
+/// the row's facts say so.
+WaxOptionRow? episodeFetchOptionRow(
+  AppLocalizations l10n,
+  EpisodeFetch fetch, {
+  required VoidCallback onFetch,
+  required VoidCallback onRemove,
+}) => switch (fetch) {
+  EpisodeFetchReady() => WaxOptionRow(
+    title: l10n.podcastDownload,
+    glyph: WaxIcons.downloads,
+    semanticsId: SemanticsIds.itemMenuFetch,
+    onTap: onFetch,
+  ),
+  EpisodeFetchFailed(:final reason) => WaxOptionRow(
+    title: l10n.downloadsActionRetry,
+    subtitle: reason == null ? null : l10n.podcastFetchFailed(reason),
+    // Whole: the server's longest reason takes seven lines at Android's
+    // largest text on a 320 dp phone.
+    subtitleMaxLines: 8,
+    glyph: WaxIcons.downloads,
+    semanticsId: SemanticsIds.itemMenuFetch,
+    onTap: onFetch,
+  ),
+  EpisodeFetchDone() => WaxOptionRow(
+    title: l10n.podcastRemoveDownload,
+    glyph: WaxIcons.offline,
+    semanticsId: SemanticsIds.itemMenuRemoveDownload,
+    onTap: onRemove,
+  ),
+  EpisodeFetchQueued() => null,
+};
+
 /// What a row says about [fetch] beside the episode's facts, if anything.
 String? episodeFetchFact(AppLocalizations l10n, EpisodeFetch fetch) =>
     switch (fetch) {

@@ -248,6 +248,50 @@ void main() {
     );
   });
 
+  testWidgets('on a phone a Latest row opens its episode from its menu, '
+      'pushed over the hub', (tester) async {
+    final repo = FakeRepository()
+      ..addSubscription(testShow('pc-A', title: 'Alpha Show'))
+      ..episodesByShow['pc-A'] = <EpisodeSummary>[
+        testEpisode(
+          'tr-new',
+          showPid: 'pc-A',
+          title: 'Brand New',
+          downloaded: false,
+        ),
+      ];
+    await _pump(tester, repo, size: const Size(360, 1600));
+    // The row's buttons gave way to its title.
+    expect(
+      find.bySemanticsIdentifier(SemanticsIds.episodeInfo('tr-new')),
+      findsNothing,
+    );
+    expect(
+      find.bySemanticsIdentifier(SemanticsIds.episodeFetch('tr-new')),
+      findsNothing,
+    );
+
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.episodeMore('tr-new')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.bySemanticsIdentifier(SemanticsIds.itemMenuFetch),
+      findsOneWidget,
+    );
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.itemMenuOpenEpisode),
+    );
+    await tester.pumpAndSettle();
+    final screen = tester.widget<EpisodeScreen>(find.byType(EpisodeScreen));
+    expect((screen.pid, screen.showPid), ('tr-new', 'pc-A'));
+    // As info does: back lands on the hub.
+    final router = GoRouter.of(
+      tester.element(find.byType(PodcastsScreen, skipOffstage: false)),
+    );
+    expect(router.canPop(), isTrue);
+  });
+
   testWidgets('a fetch on the episode screen pushed over the hub flips its '
       'Latest row', (tester) async {
     final repo = FakeRepository()
