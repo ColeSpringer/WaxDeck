@@ -1014,8 +1014,9 @@ func (l *Health) jobEndAudit(ctx context.Context, userID, action string, target 
 const organizeJobAwaitCap = 500 * time.Millisecond
 
 // errJobSilent answers a wait on a job whose row still says it runs while
-// its heartbeat has stood still past the bound: a row the catalog failed to
-// close, which its next open settles.
+// its heartbeat has stood still past the bound: one whose end the catalog
+// refused, which WaxBin writes again until it lands, or the catalog's next
+// open settles.
 var errJobSilent = errors.New("the job stopped reporting progress")
 
 // awaitJob waits for a catalog job to end, calling tick between reads, and
