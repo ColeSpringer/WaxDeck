@@ -65,6 +65,7 @@ const enrichmentStatus = <String, Object?>{
     'books': coverageCount,
     'lyrics': coverageCount,
     'lyricsAsked': 0,
+    'lyricsExcluded': 0,
   },
   'running': false,
   'configured': true,
