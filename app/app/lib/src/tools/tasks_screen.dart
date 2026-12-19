@@ -1058,7 +1058,7 @@ class _TaskRow extends ConsumerWidget {
               ] else if (!task.cancelRequested) ...<Widget>[
                 const SizedBox(width: WaxSpace.s8),
                 WaxIconButton(
-                  glyph: WaxIcons.stop,
+                  glyph: WaxIcons.close,
                   label: l10n.toolsCancelTask(switch (_untitledUrl) {
                     final url? => l10n.toolsTaskTitled(typeLabel, url),
                     _ => typeLabel,

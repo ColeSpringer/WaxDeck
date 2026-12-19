@@ -445,7 +445,7 @@ class JobRow extends ConsumerWidget {
             if (job.cancelable && !_winding) ...<Widget>[
               const SizedBox(width: WaxSpace.s8),
               WaxIconButton(
-                glyph: WaxIcons.stop,
+                glyph: WaxIcons.close,
                 label: l10n.toolsCancelTask(_jobTitle(l10n, job)),
                 semanticsId: SemanticsIds.jobCancel(job.pid),
                 onPressed: () => unawaited(_cancel(context, ref)),
