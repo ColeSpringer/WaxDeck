@@ -1,5 +1,5 @@
 .PHONY: generate spec-bundle gen-go gen-dart gen-semantics gen-api-types gen-l10n gen-mirror app-deps lint dart-format-check spec-lint workflow-lint shell-lint test test-server test-fixtures test-app test-app-chrome \
-        web build run images preflight up down reset logs drift-check oasdiff e2e e2e-desktop dist clean \
+        web build run images seal-tz preflight up down reset logs drift-check oasdiff e2e e2e-desktop dist clean \
         path-doctor
 
 # Windows: run the POSIX recipes through Git's bash and userland, so
@@ -341,11 +341,37 @@ images:
 
 dist: images
 
+# Prints this machine's timezone as a tz database name, nothing when
+# unreadable: /etc/localtime's link, Debian's /etc/timezone, else (Git Bash
+# on Windows) PowerShell 7's mapping of the Windows zone. Shell code, so a
+# recipe pays for it only where it runs it.
+HOST_TZ = { readlink /etc/localtime 2>/dev/null | sed -n 's|.*/zoneinfo/||p'; cat /etc/timezone 2>/dev/null; \
+  [ -e /etc/localtime ] || pwsh -NoProfile -NonInteractive -Command '$$i = $$null; if ([TimeZoneInfo]::TryConvertWindowsIdToIanaId([TimeZoneInfo]::Local.Id, [ref]$$i)) { $$i }' 2>/dev/null; } \
+  | tr -d '\r' | grep -m1 -E '^[A-Za-z][A-Za-z0-9_+/-]*$$'
+
+# Compose refuses to run without WaxSeal's timezone, so a deploy/.env that
+# names none gets this machine's: appended, or through a renamed copy in
+# place of the example's empty line. Servers often keep UTC wherever they
+# stand, so that zone is written with a word to check it.
+seal-tz:
+	@[ -f deploy/.env ] && [ -z "$${WAXDECK_SEAL_TZ:-}" ] && ! grep -q '^WAXDECK_SEAL_TZ=.' deploy/.env || exit 0; \
+	 tz=$$($(HOST_TZ)); \
+	 [ -n "$$tz" ] || { echo "make: this machine's timezone could not be read; set WAXDECK_SEAL_TZ in deploy/.env to yours, such as Europe/Berlin" >&2; exit 1; }; \
+	 umask 077; \
+	 if grep -q '^WAXDECK_SEAL_TZ=' deploy/.env; then \
+	   sed "s|^WAXDECK_SEAL_TZ=.*|WAXDECK_SEAL_TZ=$$tz|" deploy/.env > deploy/.env.tz && mv -f deploy/.env.tz deploy/.env; \
+	 else \
+	   { echo; sed -n '/^WAXDECK_SEAL_TZ=/{x;p;};h' deploy/.env.example; echo "WAXDECK_SEAL_TZ=$$tz"; } >> deploy/.env; \
+	 fi || exit 1; \
+	 echo "make: set WAXDECK_SEAL_TZ=$$tz in deploy/.env, this machine's timezone"; \
+	 case "$${tz#Etc/}" in UTC|UCT|GMT|Universal|Zulu) \
+	   echo "make: servers often keep UTC wherever they are; if this one's address is not near UTC, set WAXDECK_SEAL_TZ to the zone it is in" ;; esac
+
 # Both media folders, at the paths compose will mount: compose itself
 # reports the values, and a relative one sits beside compose.yaml. A
 # missing one is created here, as this user, before docker can create it
 # root-owned; either must be writable by this user.
-preflight: deploy/.env
+preflight: deploy/.env seal-tz
 	@vars=$$($(COMPOSE) config --environment) || exit 1; \
 	 folder() { \
 	   dir=$$(printf '%s\n' "$$vars" | sed -n "s/^$$1=//p"); \
@@ -371,10 +397,13 @@ preflight: deploy/.env
 	 }; \
 	 folder WAXDECK_MUSIC music && folder WAXDECK_AUDIOBOOKS audiobooks
 
-# The stack from this checkout's images. Docker Desktop, macOS runtimes,
+# The stack from this checkout's images, and WaxSeal's latest, which a
+# cached image never becomes on its own. Docker Desktop, macOS runtimes,
 # rootless Docker and a userns-remapped daemon cannot share the host's
 # network: there the stdin override puts the stack on the project network.
 up: deploy/.env preflight images
+	@$(COMPOSE) config --environment | grep -qx 'WAXDECK_SEAL=0' || \
+	 $(COMPOSE) pull --quiet waxseal || echo "make up: WaxSeal did not pull; running the image already here"
 	@ids=; case "$$(uname -s)" in MINGW*|MSYS*|CYGWIN*) ;; *) ids="WAXDECK_UID=$$(id -u) WAXDECK_GID=$$(id -g)" ;; esac; \
 	 if [ "$$(uname -s)" = Darwin ] || docker info --format '{{.OperatingSystem}} {{.SecurityOptions}}' 2>/dev/null | grep -q 'Docker Desktop\|name=rootless\|name=userns'; then \
 	   echo "make up: this Docker cannot share the host network; the stack runs on the project network (no cast discovery)"; \
@@ -387,24 +416,30 @@ up: deploy/.env preflight images
 	 fi
 	@echo "WaxDeck is up on http://localhost:4420  (make logs / make down)"
 
-# deploy/.env from the example, with a generated internal key.
+# deploy/.env from the example, with a generated internal key; seal-tz
+# gives it this machine's timezone.
 deploy/.env:
 	@umask 077; \
 	 key=$$(openssl rand -hex 24); \
 	 sed -e "s|^WAXDECK_INTERNAL_KEY=.*|WAXDECK_INTERNAL_KEY=$$key|" deploy/.env.example > deploy/.env
 	@echo "wrote deploy/.env with a generated internal key; set WAXDECK_MUSIC and WAXDECK_AUDIOBOOKS to your folders"
+	@$(MAKE) --no-print-directory seal-tz
+
+# down, reset and logs start no container, so WaxSeal's timezone needs no
+# real value there: a stand-in keeps compose from refusing a .env with none.
+COMPOSE_ANY_TZ = env WAXDECK_SEAL_TZ="$${WAXDECK_SEAL_TZ:-UTC}" $(COMPOSE)
 
 down:
-	$(COMPOSE) down
+	$(COMPOSE_ANY_TZ) down
 
 # Down plus volumes: a first-run stack again. Media folders and deploy/.env stay.
 reset:
-	$(COMPOSE) down -v
+	$(COMPOSE_ANY_TZ) down -v
 	@echo "stack down and volumes dropped: catalog, accounts, episodes, the engine's roots file and cache"
 	@echo "kept: your music and audiobooks, deploy/.env  ->  make up"
 
 logs:
-	$(COMPOSE) logs -f --tail=100
+	$(COMPOSE_ANY_TZ) logs -f --tail=100
 
 ## --- e2e & packaging ----------------------------------------------------------
 

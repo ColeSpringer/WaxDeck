@@ -50,7 +50,7 @@ mkdir -p waxdeck/music waxdeck/audiobooks && cd waxdeck
 curl -fsSLO https://raw.githubusercontent.com/ColeSpringer/WaxDeck/main/deploy/compose.yaml
 curl -fsSL https://raw.githubusercontent.com/ColeSpringer/WaxDeck/main/deploy/.env.example -o .env
 chmod 600 .env
-# .env: your music and audiobook folders, your uid and gid, a key (openssl rand -hex 24)
+# .env: your music and audiobook folders, your uid and gid, a key (openssl rand -hex 24), your timezone
 docker compose up -d
 ```
 

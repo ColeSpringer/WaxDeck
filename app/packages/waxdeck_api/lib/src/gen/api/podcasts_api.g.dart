@@ -67,6 +67,8 @@ abstract interface class PodcastsApi {
   /// refusal, which can mean the feed needs credentials), `host-missing` (404
   /// or 410), `host-error` (a server error, a request to come back later, or a
   /// redirect loop), or `unreachable` (no connection, or no answer in time).
+  /// For a YouTube source, a refusal other than 404 or 410 is the bridge's and
+  /// answers `host-error`.
   Future<Subscription> subscribePodcast({
     required String url,
     String? sourceType,

@@ -10,7 +10,7 @@ tool github.com/colespringer/waxflow/cli/cmd/waxflow
 require (
 	github.com/coder/websocket v1.8.15
 	github.com/colespringer/waxdeck/fixtures v0.0.0-00010101000000-000000000000
-	github.com/colespringer/waxtap/v3 v3.8.0
+	github.com/colespringer/waxtap/v3 v3.9.0
 	github.com/coreos/go-oidc/v3 v3.21.0
 	github.com/getkin/kin-openapi v0.149.0
 	github.com/microcosm-cc/bluemonday v1.0.27

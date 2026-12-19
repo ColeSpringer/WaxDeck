@@ -26,13 +26,15 @@ it is soon after it starts and every five minutes after, a question
 that never wakes it, and the tile says what it last heard: ready;
 asleep, its browser closed after going unused, which the next download
 reopens; refused by YouTube, with when it tries again, which is what a
-datacenter or flagged address meets, and while it lasts downloads fall
-back to lower quality or fail; recovering, when its own check found
-a dead session or a wedged browser and replaced it, which needs nothing
-from you unless the next check fails too and the tile asks you to look
-at its container and log; or unreachable (check the URL and key). The sidecar's
-container stays healthy while YouTube refuses it, so this tile and the
-sidecar's log are where that shows.
+datacenter or flagged address meets, or a sidecar whose timezone
+(`WAXDECK_SEAL_TZ`) is far from where the address appears to be, and
+while it lasts downloads fall back to lower quality or fail;
+recovering, when its own check found a dead session or a wedged
+browser and replaced it, which needs nothing from you unless the next
+check fails too and the tile asks you to look at its container and
+log; or unreachable (check the URL and key). The sidecar's container
+stays healthy while YouTube refuses it, so this tile and the sidecar's
+log are where that shows.
 
 The **review queue** is not in the console. It has its own row and its
 own location at `/review`: it is the surface an administrator opens

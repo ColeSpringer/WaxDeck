@@ -270,12 +270,17 @@ func sourceReason(err error) (string, bool) {
 // tapReason reads a YouTube source's failure by the cause WaxTap names,
 // which the provider's and the catalog's wraps keep. The rest of what it
 // can say (a throttle, a page shape its parser does not know) is the
-// host's trouble and left to pass.
+// host's trouble and left to pass, and so is a status other than gone:
+// YouTube refusing the bridge's requests, a stream most often, which no
+// login mends.
 func tapReason(err error) (string, bool) {
 	var status *waxtap.HTTPStatusError
 	switch {
 	case errors.As(err, &status):
-		return statusReason(status.StatusCode), true
+		if reason := statusReason(status.StatusCode); reason == reasonHostMissing {
+			return reason, true
+		}
+		return reasonHostError, true
 	case errors.Is(err, waxtap.ErrPlaylistUnavailable):
 		return reasonHostMissing, true
 	case errors.Is(err, waxtap.ErrUnsupportedInput), errors.Is(err, waxtap.ErrInvalidPlaylistID),

@@ -50,6 +50,12 @@ func TestTheSidecarStatusNamesWhatThePingSaid(t *testing.T) {
 			probe: &scriptedProbe{health: syncsource.SidecarHealth{BrowserIdle: true, LaunchFailures: 4,
 				Error: "youtube refused the session", RetryAfter: 8 * time.Minute}},
 			want: SidecarRefused, reachable: true, failures: 4, launchErr: "youtube refused the session", retry: true},
+		// WaxSeal's /ping in the wait after YouTube refused the sessions it
+		// launched: no session, no failed launch, the wait open.
+		{name: "refused sessions",
+			probe: &scriptedProbe{health: syncsource.SidecarHealth{Error: "the last session was retired: attestation refused",
+				RetryAfter: 8 * time.Minute}},
+			want: SidecarRefused, reachable: true, launchErr: "the last session was retired: attestation refused", retry: true},
 		{name: "its check failed", probe: &scriptedProbe{health: syncsource.SidecarHealth{ProbeFailed: true, Error: "browser gone"}},
 			want: SidecarFailing, reachable: true},
 		{name: "no answer", probe: &scriptedProbe{err: errors.New("connection refused")}, want: SidecarUnreachable},

@@ -379,10 +379,11 @@ func (l *Ingest) acquireFailure(ctx context.Context, t *wdb.ToolTask, err error)
 // cutting the batch, so an undeliverable video never starves the entries
 // behind it. The systemic checks (context, quota, staging room) and a
 // throttle still stop the batch, and so does a passing failure right
-// after another: two in a row read as the link's trouble. Returns the
-// opened entry ids, how many files staged, how many items were skipped
-// over their own errors, the batch-stopping fetch error, and the
-// entry-opening error - separately, because the two mean different things to the caller's retry policy.
+// after another: two in a row read as the link's or the bridge's
+// trouble. Returns the opened entry ids, how many files staged, how many
+// items were skipped over their own errors, the batch-stopping fetch
+// error, and the entry-opening error - separately, because the two mean
+// different things to the caller's retry policy.
 func (l *Ingest) fetchAcquireBatch(ctx context.Context, t *wdb.ToolTask, p toolTaskParams, provider source.Provider, items []acquireItem, listTitle string, uc *UserCtx, progressCap float64, skipItemErrors bool) (entryIDs []string, staged, skipped int, fetchErr, entriesErr error) {
 	var (
 		docs      []reviewTrackDoc

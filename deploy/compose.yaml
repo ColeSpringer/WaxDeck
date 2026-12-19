@@ -79,6 +79,8 @@ services:
       WAXSEAL_TENANT_KEYS: ${WAXDECK_SEAL_KEY:-${WAXDECK_INTERNAL_KEY:-}}
       # Closes Chromium after 45 idle minutes; the next download relaunches it.
       WAXSEAL_IDLE_TIMEOUT: 45m
+      # YouTube can refuse a browser whose timezone is far from the server's address.
+      TZ: ${WAXDECK_SEAL_TZ:?set WAXDECK_SEAL_TZ in .env (your timezone, such as Europe/Berlin)}
     shm_size: "1gb"
     stop_grace_period: 70s
     cap_drop: [ALL]

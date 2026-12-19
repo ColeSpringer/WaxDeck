@@ -66,6 +66,15 @@ Read by compose itself, not the server. Paths resolve beside
 - `WAXDECK_ENGINE` and `WAXDECK_SEAL` (default `1`): how many of the
   engine and of WaxSeal run, `1` or `0`. See [What runs beside the
   server](#what-runs-beside-the-server).
+- `WAXDECK_SEAL_TZ`: the timezone WaxSeal's browser runs in, a tz
+  database name such as `Europe/Berlin`. YouTube compares it with where
+  the server's address appears to be and can refuse a browser whose
+  zone is far from it, so it is your own zone, or the exit's when a VPN
+  routes the machine. The stack refuses to start without it, even with
+  WaxSeal off. `make up` writes this machine's into `deploy/.env` when
+  the file names none (on Windows through PowerShell 7, and without it
+  asks you to set the line). Servers often keep UTC wherever they are,
+  so when it writes UTC it says to check it.
 - `WAXDECK_TAG` and `WAXFLOW_TAG` (default `latest`): image tags of the
   server and of the engine, for pinning a release
   (`WAXDECK_TAG=v1.0.0`).
@@ -463,14 +472,16 @@ root).
   acquisition pays its launch (under a second, since a session older
   than 45 minutes is replaced anyway), well inside the 60 seconds
   WaxDeck waits for a context.
-  Compose runs `waxseal:latest`; this release was run against WaxSeal
-  1.6.1.
-
-
-  The daemon keeps 12 seconds between an in-page mint and establishing
-  a browser context, so the first acquisition after a sidecar restart
-  can wait that long before the audio starts moving. Later ones do not:
-  the separation is per context, not per request.
+  Its browser runs in `WAXDECK_SEAL_TZ` (see [Compose-only
+  variables](#compose-only-variables)). A session YouTube refuses, which
+  a zone far from where the server's address appears to be can cause,
+  streams only about the first minute of a video, so WaxSeal replaces
+  it, and after a few in a row waits before the next; the dashboard's
+  tile reads refused while it waits.
+  Compose runs `waxseal:latest`, which `make up` pulls each time; this
+  release was run against WaxSeal 1.7.0. Under an image from before it,
+  YouTube refuses a download's stream past its first minute:
+  `docker compose pull waxseal`.
 - `WAXDECK_SOURCE_STUB_URL`: base URL of a `sourceserv` fixture host to
   use as the acquisition source. Test stacks only - the end-to-end
   suite drives acquisition and playlist syncing against it - and never

@@ -116,15 +116,21 @@ func acquireReason(err error) (reason string, permanent bool) {
 		return reasonTimedOut, false
 	case sourceUnreachable(err):
 		return reasonUnreachable, false
+	case errors.As(err, &status) && status.StatusCode >= 400:
+		// YouTube refusing what the bridge sent, a stream most often:
+		// the bridge's trouble, and its signed URL is no failure text.
+		return reasonSourceBroken, false
 	}
 	return reason, sourceReasons[reason].permanent
 }
 
-// sourceTrouble reports a failure that is the link's or the source's
-// passing trouble rather than the item's: what a run waits out.
+// sourceTrouble reports a failure that is the link's, the source's or the
+// bridge's passing trouble rather than the item's: what a run waits out.
+// A broken bridge is WaxTap's maintenance signal or YouTube refusing the
+// bridge, which fails every item alike.
 func sourceTrouble(err error) bool {
 	switch reason, _ := acquireReason(err); reason {
-	case reasonTimedOut, reasonUnreachable, reasonRateLimited:
+	case reasonTimedOut, reasonUnreachable, reasonRateLimited, reasonSourceBroken:
 		return true
 	}
 	return false

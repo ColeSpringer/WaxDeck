@@ -115,8 +115,10 @@ func (l *Ingest) pingSidecar(ctx context.Context) {
 		// of these says the replacement does not hold.
 		st.Reachable, st.State = true, SidecarFailing
 		st.LaunchFailures = h.LaunchFailures
-	case h.LaunchFailures > 0:
+	case h.LaunchFailures > 0, h.RetryAfter > 0:
 		// Refused outranks asleep: a sidecar whose launches fail sleeps too.
+		// A wait with no failed launch follows sessions that launched and
+		// that YouTube refused, which WaxSeal replaces a few times first.
 		st.Reachable, st.State = true, SidecarRefused
 		st.LaunchFailures, st.LaunchError = h.LaunchFailures, h.Error
 	case h.BrowserIdle:

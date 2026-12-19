@@ -9825,7 +9825,9 @@ paths:
         another refusal, which can mean the feed needs credentials),
         `host-missing` (404 or 410), `host-error` (a server error, a
         request to come back later, or a redirect loop), or
-        `unreachable` (no connection, or no answer in time).
+        `unreachable` (no connection, or no answer in time). For a
+        YouTube source, a refusal other than 404 or 410 is the bridge's
+        and answers `host-error`.
       tags: [podcasts]
       requestBody:
         required: true
@@ -15872,8 +15874,11 @@ components:
             session or gets one on the next request. `asleep`: its
             browser closed after going unused, and the next acquisition
             launches it again. `refused`: its session launches keep
-            failing, YouTube refusing them most often; acquisitions fall
-            back to lower quality or fail until a launch succeeds.
+            failing, YouTube refusing them most often, or YouTube refused
+            the sessions it launched and it waits before the next (a
+            timezone far from where its address appears to be can cause
+            that); acquisitions fall back to lower quality or fail until a
+            session holds.
             `failing`: its own check confirmed a loss (a dead session it
             retired, a wedged browser it replaced, or no browser it could
             launch) and it replaced what it could; `failedChecks` says
@@ -15887,8 +15892,8 @@ components:
         launchError:
           type: string
           description: >
-            The sidecar's account of the last failed launch, when
-            `state` is `refused`.
+            The sidecar's account of the last failed launch or refused
+            session, when `state` is `refused`.
         failedChecks:
           type: integer
           description: >
@@ -15899,8 +15904,8 @@ components:
           type: string
           format: date-time
           description: >
-            When the sidecar launches again after a failed launch. Absent
-            when no wait is open.
+            When the sidecar launches again after a failed launch or a
+            run of refused sessions. Absent when no wait is open.
         checkedAt:
           type: string
           format: date-time

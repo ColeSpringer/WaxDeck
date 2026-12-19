@@ -27,12 +27,13 @@ is a first run, asking you to create the administrator again. Your music
 is a bind mount rather than a volume, so neither command touches it -
 nor `deploy/.env`, which holds your keys and settings.
 
-`make up` writes `deploy/.env` with a fresh internal key on the first
-run. Set `WAXDECK_MUSIC` and `WAXDECK_AUDIOBOOKS` in it to your folders
-(they default to empty `deploy/music` and `deploy/audiobooks`), then
-`make up` again. Open `http://localhost:4420`; the server scans the
-folders at startup and watches them afterwards. Uploads and YouTube
-downloads are enabled and land in the matching folder out of the box.
+`make up` writes `deploy/.env` with a fresh internal key and this
+machine's timezone on the first run. Set `WAXDECK_MUSIC` and
+`WAXDECK_AUDIOBOOKS` in it to your folders (they default to empty
+`deploy/music` and `deploy/audiobooks`), then `make up` again. Open
+`http://localhost:4420`; the server scans the folders at startup and
+watches them afterwards. Uploads and YouTube downloads are enabled and
+land in the matching folder out of the box.
 
 That file is also where every other setting goes: compose hands it to
 the server verbatim, so adding a `WAXDECK_*` line to `deploy/.env` and
@@ -42,11 +43,11 @@ the server verbatim, so adding a `WAXDECK_*` line to `deploy/.env` and
 rest.
 
 Without a clone, the install is the two files from `deploy/`:
-`compose.yaml`, and `.env.example` saved as `.env` beside it with five
-lines edited (the two folders, your uid and gid, a key), then
-`docker compose up -d`. Create the two folders first: Docker creates a
-missing one root-owned, and uploads into it then fail. The README has
-the commands.
+`compose.yaml`, and `.env.example` saved as `.env` beside it with six
+lines edited (the two folders, your uid and gid, a key, your timezone),
+then `docker compose up -d`. Create the two folders first: Docker
+creates a missing one root-owned, and uploads into it then fail. The
+README has the commands.
 
 The stack is three services. `waxdeck` owns the catalog, the API and
 the web UI, and shares the host's network so Chromecast and DLNA

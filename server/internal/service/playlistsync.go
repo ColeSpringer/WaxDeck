@@ -1408,8 +1408,8 @@ func (l *Playlists) reconcilePlaylistSource(ctx context.Context, t *wdb.ToolTask
 		// age-gated video past the enrichment budget must not starve
 		// the entries behind it forever. A skipped entry has no map
 		// row, so the next run simply tries it again. A throttle, or a
-		// dropped link failing two in a row, stops the batch instead, and
-		// the run waits it out.
+		// dropped link or a broken bridge failing two in a row, stops the
+		// batch instead, and the run waits it out.
 		entryIDs, staged, skipped, fetchErr, entriesErr := l.Ingest.fetchAcquireBatch(ctx, t, dp, provider, downloads, "", owner, 95, true)
 		out.entryIDs = entryIDs
 		out.counts.Queued = staged

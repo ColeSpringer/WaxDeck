@@ -67,10 +67,10 @@ func syncSummary(t *testing.T, ctx context.Context, svc *Library, id string) map
 	return sum
 }
 
-// Two items in a row the link failed on mid-sync stop the batch and the
-// sync waits to try again, neither given up on; a throttle stops it at
-// once; a lone item that failed in passing is skipped and counted
-// unavailable, and the batch goes on.
+// Two items in a row the link or the bridge failed on mid-sync stop the
+// batch and the sync waits to try again, neither given up on; a throttle
+// stops it at once; a lone item that failed in passing is skipped and
+// counted unavailable, and the batch goes on.
 func TestASyncWaitsOutTheLinkAndSkipsWhatTheSourceRefuses(t *testing.T) {
 	t.Parallel()
 	stall := catalogerr.Wrap(catalogerr.CodeIO, "fetch", &url.Error{Op: "Get", URL: "https://rr1.example/videoplayback", Err: tapStall{}})
@@ -82,6 +82,13 @@ func TestASyncWaitsOutTheLinkAndSkipsWhatTheSourceRefuses(t *testing.T) {
 		"timed out twice":      {stall, "one,two", "source-retry", reasonTimedOut},
 		"unreachable twice":    {&url.Error{Op: "Get", URL: "https://rr1.example/videoplayback", Err: io.ErrUnexpectedEOF}, "one,two", "source-retry", reasonUnreachable},
 		"rate limited at once": {waxtap.ErrRateLimited, "two", "rate-limited", reasonRateLimited},
+		// YouTube refusing the bridge's streams, and WaxSeal refusing its
+		// tokens, as WaxTap reports each.
+		"stream refused twice": {&waxtap.HTTPStatusError{StatusCode: 403, Status: "403 Forbidden",
+			URL: "https://rr1.example/videoplayback?sig=x"}, "one,two", "source-retry", reasonSourceBroken},
+		"token refused twice": {fmt.Errorf("%w: PO token provider failed: %w", waxtap.ErrNeedsPOToken,
+			&waxtap.SidecarResponseError{Label: "bgutil PO-token server", StatusCode: 502, Code: "mint-failed"}),
+			"one,two", "source-retry", reasonSourceBroken},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

@@ -155,3 +155,39 @@ note.
   the library's rule, as the track figures already are, and each type's
   total beside them. Shipped workaround: WaxDeck caps the artist and
   book enriched figures at the totals it counts itself.
+
+## WaxTap
+
+- **A cover YouTube serves as AVIF is embedded as is.** For a video
+  with no maxres or hq720 render, the cover walk takes the listed
+  ladder's best rung, an `i.ytimg.com/vi/<id>/hqdefault.jpg?sqp=...`
+  resize, which answers `image/avif` whatever the request accepts.
+  `coverart.Square` cannot decode it, so the file carries a 336x188
+  AVIF with no size in its picture block and the job warns
+  `metadata-embed-failed`, though the unsigned `sddefault.jpg`
+  (640x480) and `hqdefault.jpg` (480x360) JPEGs exist. Real use: one
+  of the eighteen videos of a playlist acquired on 2026-12-19
+  (`eNKRaMMqm_Q`). Its review entry shows no picture, since WaxDeck has
+  no AVIF decoder to make one from, and the item keeps the AVIF as its
+  cover. Wanted: a cover the shaper reads, by trying the unsigned JPEG
+  rungs before the signed resizes, or passing over a candidate whose
+  bytes are not JPEG or PNG. Shipped workaround: none.
+
+## WaxSeal
+
+- **`/ping` names refused sessions only in free text.** A session
+  YouTube refuses is replaced, and past three in a row the next launch
+  waits. Of `/ping`'s fields, only `retry_after_seconds` shows it, during
+  the wait, with `consecutive_launch_failures` at 0. After the wait only
+  the `error` sentence says so ("the last session was retired: waxseal:
+  YouTube refused this browser session's attestation"), until a session
+  holds, and WaxTap's `SidecarHealth` passes that on as `Error`. Real
+  use: a WaxDeck host whose sessions YouTube refuses, from a flagged or
+  datacenter address, or through a VPN exit in another timezone than
+  `WAXDECK_SEAL_TZ` (which `make up` fills with the host's own).
+  Downloads fail, and the dashboard's sidecar tile, which asks every
+  five minutes and does not parse the sentence, reads refused only when
+  it asks inside a wait. Wanted: a field for it, such as the refused
+  streak or a reason word, in the `/ping` body and `SidecarHealth`, kept
+  until a session holds. Shipped workaround: WaxDeck reads an open wait
+  with no failed launch as refused.

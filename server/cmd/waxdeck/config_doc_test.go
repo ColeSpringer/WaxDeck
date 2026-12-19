@@ -153,6 +153,19 @@ func TestComposeServerSharesTheHostNetwork(t *testing.T) {
 	}
 }
 
+// YouTube can refuse WaxSeal's sessions when its browser's timezone is far
+// from the server's address, and a container's is UTC unless TZ says
+// otherwise, so the stack takes it from .env and starts only with one.
+func TestComposeGivesWaxSealItsTimezone(t *testing.T) {
+	seal, ok := loadComposeServices(t)["waxseal"]
+	if !ok {
+		t.Fatal("deploy/compose.yaml has no waxseal service")
+	}
+	if tz := seal.Environment["TZ"]; !strings.HasPrefix(tz, "${WAXDECK_SEAL_TZ:?") {
+		t.Errorf("waxseal TZ = %q, want it required from WAXDECK_SEAL_TZ", tz)
+	}
+}
+
 // make up pipes the same override the getting-started guide tells Docker
 // Desktop users to save, so the two copies must not drift.
 func TestDockerDesktopOverrideMatchesTheDocs(t *testing.T) {

@@ -596,9 +596,6 @@ func TestASourceThatCannotBeReachedIsUnreachable(t *testing.T) {
 	if reason, _ := acquireReason(&url.Error{Op: "Get", URL: "https://tube.example", Err: context.Canceled}); reason != "" {
 		t.Errorf("a canceled request = %q, want no reason", reason)
 	}
-	if reason, _ := acquireReason(&waxtap.HTTPStatusError{StatusCode: 404}); reason != "" {
-		t.Errorf("a 404 = %q, want it unnamed as before", reason)
-	}
 	// The session sidecar is the server's own bridge, not the source.
 	sidecar := &waxtap.SidecarError{Label: "session sidecar", Endpoint: "http://waxseal:8080",
 		Err: &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}}
@@ -639,6 +636,31 @@ func TestADownloadTheSourceLetStallWaitsToTryAgain(t *testing.T) {
 	if row.State != taskStateRunning || row.WaitReason != "source-retry" || row.Attempts != 0 || params["reason"] != reasonTimedOut {
 		t.Errorf("task = %s waiting on %q after %d attempts (params %v, error %q), want it waiting to retry as timed-out, no attempt spent",
 			row.State, row.WaitReason, row.Attempts, params, row.Error)
+	}
+}
+
+// A stream YouTube refused, worded as WaxTap words it, is the bridge's
+// trouble: the task waits to try again and says so in the server's
+// sentence, never in the signed URL, which names the server's address.
+func TestAStreamYouTubeRefusedWaitsWithoutItsURL(t *testing.T) {
+	t.Parallel()
+	refused := catalogerr.Wrap(catalogerr.CodeIO, "fetch", fmt.Errorf("%w (client %q)", &waxtap.HTTPStatusError{
+		StatusCode: 403, Status: "403 Forbidden",
+		URL: "https://rr1---sn-abc.googlevideo.com/videoplayback?ip=203.0.113.9&sig=AE0s",
+	}, "WEB_CONTEXT"))
+	ctx, svc, uc := acquireFixture(t, &probeSource{fetchErr: refused})
+	task, err := svc.Ingest.StartAcquisition(ctx, uc, "https://tube.example/watch?v=one", false, "music", "", "", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drainOnce(t, ctx, svc)
+	row := storedTask(t, ctx, svc, task.ID)
+	var params map[string]string
+	_ = json.Unmarshal([]byte(row.ErrorParams), &params)
+	if row.State != taskStateRunning || row.WaitReason != "source-retry" || params["reason"] != reasonSourceBroken ||
+		row.Error != sourceReasons[reasonSourceBroken].sentence {
+		t.Errorf("task = %s waiting on %q (params %v, error %q), want it waiting to retry as %s in its sentence",
+			row.State, row.WaitReason, params, row.Error, reasonSourceBroken)
 	}
 }
 

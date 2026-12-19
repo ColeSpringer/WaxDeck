@@ -1111,9 +1111,11 @@ class SidecarStatus {
   /// `checking` until the first check answers. `ready`: it holds a session or
   /// gets one on the next request. `asleep`: its browser closed after going
   /// unused, and the next acquisition launches it again. `refused`: its session
-  /// launches keep failing, YouTube refusing them most often; acquisitions fall
-  /// back to lower quality or fail until a launch succeeds. `failing`: its own
-  /// check confirmed a loss (a dead session it retired, a wedged browser it
+  /// launches keep failing, YouTube refusing them most often, or YouTube
+  /// refused the sessions it launched and it waits before the next (a timezone
+  /// far from where its address appears to be can cause that); acquisitions
+  /// fall back to lower quality or fail until a session holds. `failing`: its
+  /// own check confirmed a loss (a dead session it retired, a wedged browser it
   /// replaced, or no browser it could launch) and it replaced what it could;
   /// `failedChecks` says whether that keeps happening. `unreachable`: no health
   /// answer came back (not running, the wrong address or key).
@@ -1122,8 +1124,8 @@ class SidecarStatus {
   /// Session launches in a row that failed; 0 once one succeeds.
   final int launchFailures;
 
-  /// The sidecar's account of the last failed launch, when `state` is
-  /// `refused`.
+  /// The sidecar's account of the last failed launch or refused session, when
+  /// `state` is `refused`.
   final String? launchError;
 
   /// Checks in a row the sidecar answered as `failing`: 1 after a loss it
@@ -1131,8 +1133,8 @@ class SidecarStatus {
   /// Present while `state` is `failing`.
   final int? failedChecks;
 
-  /// When the sidecar launches again after a failed launch. Absent when no wait
-  /// is open.
+  /// When the sidecar launches again after a failed launch or a run of refused
+  /// sessions. Absent when no wait is open.
   final DateTime? retryAt;
 
   /// When the last check answered. Absent while `checking`.
