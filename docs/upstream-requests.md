@@ -158,45 +158,21 @@ note.
 
 ## WaxTap
 
-- **A video's best listed cover can be an AVIF, and the plain-JPEG
-  walk is unexported.** `Video.Thumbnails` records YouTube's ladder as
-  given. On the WEB client, which WaxDeck forces whenever WaxSeal is
-  configured, the best rung of a video with no maxres or hq720 render
-  is a signed `i.ytimg.com/vi/<id>/hqdefault.jpg?sqp=...` resize that
-  answers AVIF. The embed path asks for each rung's plain JPEG since
-  v3.10.0, but `ytimgRung`, `rungURL` and `thumbnailCandidates` are
-  internal, so a caller holding a `Video` still gets the AVIF URL.
-  Real use: a synced YouTube playlist takes its first available
-  entry's `Thumbnails[0]` as its cover
-  (`waxtapsource/snapshot.go`), and a YouTube podcast its newest
-  entry's as the feed image (`waxtapsource/provider.go`). For a video
-  such as `eNKRaMMqm_Q`, one of a playlist acquired on 2026-12-19, that
-  is a 336x188 AVIF, which WaxDeck and WaxBin keep by its magic alone:
-  the server cannot scale it or draw it into a mosaic, and the desktop
-  apps cannot show it (the Linux Flutter engine carries no AVIF
-  decoder). Wanted: a video's best cover as a URL that serves JPEG or
-  PNG, the walk's plain-rung URL exported or a `Video` method giving
-  the best plain rung. Shipped workaround: none.
-
-## WaxSeal
-
-- **The unknown-timezone warning names legacy zones the browser runs
-  fine.** `warnUnknownTimezone` (`cmd/waxseal/server.go`) checks `TZ`
-  with `time.LoadLocation`, which reads the image's zoneinfo. Debian
-  trixie's `tzdata` leaves the backward names (`US/Central`,
-  `US/Eastern`, `CET`, `EST`) to `tzdata-legacy`, which the image does
-  not install, so the 1.7.1 image warns at start that `TZ=US/Central`
-  runs the browser in UTC while its Chromium resolves the name through
-  ICU to America/Chicago (a page's
-  `Intl.DateTimeFormat().resolvedOptions().timeZone` and
-  `getTimezoneOffset()` in that image say so). The daemon's own clock
-  falls back to UTC on the same name, so the warning of a refused run
-  (`minter.go` `retireRefused`) names UTC too. Real use: a WaxDeck
-  operator who writes `WAXDECK_SEAL_TZ=US/Eastern` or `CET` by hand, as
-  `make up` asks of a server kept in UTC or one behind a VPN. When
-  YouTube refuses the sessions for another reason, a flagged address,
-  both lines blame a timezone that is right. Wanted: the name judged
-  as Chromium judges it (`tzdata-legacy` in the image, or a check that
-  passes the names ICU resolves). Shipped workaround: none; the
-  configuration guide asks for a tz database name such as
-  `Europe/Berlin`.
+- **A widescreen video's cover URL keeps its letterbox.** For a video
+  with no HD render, `Video.CoverURL` names a 4:3 render
+  (`hqdefault.jpg` on the WEB client, which WaxDeck forces with
+  WaxSeal) that letterboxes a widescreen picture, as its doc says. Real
+  use: `eNKRaMMqm_Q`, one of a playlist acquired on 2026-12-19, whose
+  `hqdefault.jpg` is 480x360 with 56 black rows at its top and bottom.
+  A synced YouTube playlist whose first available entry is such a
+  video takes it as its cover (`waxtapsource/snapshot.go`), a YouTube
+  podcast takes its newest upload's as the show's image, and each such
+  episode takes its own as the episode's art
+  (`waxtapsource/provider.go`). A square tile draws each with a black
+  band across its top and bottom. The WEB ladder's own URL, a 16:9 crop
+  that leaves the letterbox off, answers WebP or AVIF. Wanted: a JPEG
+  cover URL without the letterbox (the 16:9 `mqdefault.jpg` is one, at
+  320x180), which serves all three, or the embed path's shaping
+  (`internal/coverart` `Square`) exported, which serves the playlist
+  cover alone: WaxBin fetches a show's and an episode's image by its
+  URL. Shipped workaround: none.

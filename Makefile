@@ -231,19 +231,20 @@ test-app-chrome: app-deps
 # The cap is a deadlock detector, not a budget. Go's default is 10
 # minutes per package, so a worker that never returns costs ten minutes
 # and answers with an eight-thousand-line goroutine dump - which is how
-# a supervised teardown that deadlocked `Group.Wait` was found. On four
-# CPUs `internal/service` measures about two minutes, `internal/api`
-# about 85s, the gpodder adapter about 50s, and everything else under
-# four, so four minutes still turns a hang into a fast answer. Raise it
-# when a package legitimately grows past it; do not raise it to make a
-# hang pass.
+# a supervised teardown that deadlocked `Group.Wait` was found. On six
+# CPUs `internal/service` measures about four and a half minutes beside
+# the rest of the suite (under four alone, with two thousand tests),
+# `internal/api` about 85s, the gpodder adapter about a minute, and
+# everything else under fifteen seconds, so eight minutes still answers
+# a hang before Go's ten. Raise it when a package legitimately grows
+# past it; do not raise it to make a hang pass.
 #
 # CI is deliberately not this number: it runs the same suite under
 # `-race` on a shared runner, where `internal/service` and
 # `internal/api` run for minutes rather than seconds, and
 # `.github/workflows/ci.yaml` sets 30m for that with its own note.
 test-server:
-	cd server && go test -timeout 240s ./...
+	cd server && go test -timeout 480s ./...
 
 test-fixtures:
 	cd fixtures && go test ./...

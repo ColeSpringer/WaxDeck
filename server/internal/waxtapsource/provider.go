@@ -272,8 +272,8 @@ func (p *Provider) enumerate(ctx context.Context, req source.Request, pending Pe
 	// The newest entry with a video lends the feed its image, which a live
 	// one at the top is not.
 	lend := func(v *waxtap.Video) {
-		if feed.ImageURL == "" && v != nil && len(v.Thumbnails) > 0 {
-			feed.ImageURL = v.Thumbnails[0].URL
+		if feed.ImageURL == "" && v != nil {
+			feed.ImageURL = v.CoverURL()
 		}
 	}
 	failures, wholesale := p.enrichFailures(pl)
@@ -702,8 +702,11 @@ func enrichEpisode(ep *model.FeedEpisode, v *waxtap.Video) {
 	if !v.PublishDate.IsZero() {
 		ep.PubDateNS = v.PublishDate.UnixNano()
 	}
-	if len(v.Thumbnails) > 0 {
-		ep.ImageURL = v.Thumbnails[0].URL
+	// The JPEG CoverURL names, not the ladder's own URL, which on the WEB
+	// client can answer AVIF: the server cannot scale that, nor the desktop
+	// apps draw it.
+	if u := v.CoverURL(); u != "" {
+		ep.ImageURL = u
 	}
 }
 

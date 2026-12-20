@@ -21,7 +21,11 @@ var _ syncsource.Snapshotter = (*Provider)(nil)
 // playlist's snapshot stays one listing plus a bounded number of
 // lookups. CoverURL is the first available entry's thumbnail: WaxTap
 // surfaces no playlist-level image, and that entry is also what the
-// platform shows for a playlist without a hand-set cover.
+// platform shows for a playlist without a hand-set cover. An entry
+// ahead of it whose availability stays unknown leaves the cover
+// unknown (CoverUnknown) rather than lost. Each thumbnail is the JPEG
+// Video.CoverURL names, not the ladder's own URL, which on the WEB
+// client can answer AVIF.
 func (p *Provider) PlaylistSnapshot(ctx context.Context, url string, opts syncsource.SnapshotOptions) (*syncsource.PlaylistSnapshot, error) {
 	maxEntries := opts.MaxEntries
 	if maxEntries <= 0 {
@@ -67,12 +71,7 @@ func (p *Provider) PlaylistSnapshot(ctx context.Context, url string, opts syncso
 		case !failed:
 			if entry.Video != nil {
 				e.AvailabilityKnown = true
-				if len(entry.Video.Thumbnails) > 0 {
-					e.ThumbnailURL = entry.Video.Thumbnails[0].URL
-				}
-				if snap.CoverURL == "" && e.ThumbnailURL != "" {
-					snap.CoverURL = e.ThumbnailURL
-				}
+				e.ThumbnailURL = entry.Video.CoverURL()
 			}
 		case wholesale || errors.Is(ferr, waxtap.ErrTemporarilyUnavailable):
 			// Or the whole pass was refused, which is the same silence
@@ -90,6 +89,14 @@ func (p *Provider) PlaylistSnapshot(ctx context.Context, url string, opts syncso
 			p.log.Warn("unavailable youtube playlist entry", "video", entry.VideoID, "err", ferr)
 		default:
 			return nil, ferr
+		}
+		if snap.CoverURL == "" && !snap.CoverUnknown {
+			switch {
+			case !e.AvailabilityKnown:
+				snap.CoverUnknown = true
+			case !e.Unavailable:
+				snap.CoverURL = e.ThumbnailURL
+			}
 		}
 		snap.Entries = append(snap.Entries, e)
 	}

@@ -67,14 +67,18 @@ Read by compose itself, not the server. Paths resolve beside
   engine and of WaxSeal run, `1` or `0`. See [What runs beside the
   server](#what-runs-beside-the-server).
 - `WAXDECK_SEAL_TZ`: the timezone WaxSeal's browser runs in, a tz
-  database name such as `Europe/Berlin`. YouTube compares it with where
+  database name such as `Europe/Berlin` (older names such as
+  `US/Eastern` or `CET` work too). YouTube compares it with where
   the server's address appears to be and can refuse a browser whose
   zone is far from it, so it is your own zone, or the exit's when a VPN
   routes the machine. The stack refuses to start without it, even with
   WaxSeal off. `make up` writes this machine's into `deploy/.env` when
   the file names none (on Windows through PowerShell 7, and without it
   asks you to set the line). Servers often keep UTC wherever they are,
-  so when it writes UTC it says to check it.
+  so when it writes UTC it says to check it. WaxSeal's log names the
+  zone its browser runs in on each session's `waxseal: identity` line,
+  and warns when the name is misspelled, which runs the browser in
+  UTC, or is no tz database name (`BST` runs it in Asia/Dhaka).
 - `WAXDECK_TAG` and `WAXFLOW_TAG` (default `latest`): image tags of the
   server and of the engine, for pinning a release
   (`WAXDECK_TAG=v1.0.0`).
@@ -479,10 +483,12 @@ root).
   it, and after a few in a row waits before the next; the dashboard's
   tile reads refused until a session holds.
   Compose runs `waxseal:latest`, which `make up` pulls each time; this
-  release was run against WaxSeal 1.7.1. Under an image from before
-  1.7.0, YouTube refuses a download's stream past its first minute, and
+  release was run against WaxSeal 1.7.2. Under an image from before
+  1.7.0, YouTube refuses a download's stream past its first minute,
   before 1.7.1 the tile reads refused sessions only while their wait is
-  open: `docker compose pull waxseal`.
+  open, and 1.7.1 warns that an older zone name such as `US/Central`
+  runs the browser in UTC, which it does not:
+  `docker compose pull waxseal`.
 - `WAXDECK_SOURCE_STUB_URL`: base URL of a `sourceserv` fixture host to
   use as the acquisition source. Test stacks only - the end-to-end
   suite drives acquisition and playlist syncing against it - and never

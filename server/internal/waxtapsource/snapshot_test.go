@@ -18,20 +18,21 @@ func snapshotProvider(f *fakeTap, maxItems int) *Provider {
 }
 
 func TestPlaylistSnapshotKeepsOrderAndFlagsUnavailable(t *testing.T) {
+	idA, idB, idC := vid(1), vid(2), vid(3)
 	f := &fakeTap{
 		playlist: waxtap.Playlist{
 			ID: "PL1", Title: "Road Tapes", Author: "someone",
 			Entries: []waxtap.PlaylistEntry{
-				{VideoID: "vid-a", Title: "a", Index: 0, Duration: 2 * time.Minute},
-				{VideoID: "vid-b", Title: "b", Index: 1},
-				{VideoID: "vid-c", Title: "c", Index: 2},
+				{VideoID: idA, Title: "a", Index: 0, Duration: 2 * time.Minute},
+				{VideoID: idB, Title: "b", Index: 1},
+				{VideoID: idC, Title: "c", Index: 2},
 			},
 		},
 		infos: map[string]*waxtap.Video{
-			"vid-a": {ID: "vid-a", Title: "Track A", Thumbnails: []waxtap.Thumbnail{{URL: "https://img/a"}}},
-			"vid-c": {ID: "vid-c", Title: "Track C", Thumbnails: []waxtap.Thumbnail{{URL: "https://img/c"}}},
+			idA: {ID: idA, Title: "Track A", Thumbnails: webLadder(idA)},
+			idC: {ID: idC, Title: "Track C", Thumbnails: webLadder(idC)},
 		},
-		infoErrs: map[string]error{"vid-b": waxtap.ErrMembersOnly},
+		infoErrs: map[string]error{idB: waxtap.ErrMembersOnly},
 	}
 	snap, err := snapshotProvider(f, 0).PlaylistSnapshot(context.Background(), "https://youtube.example/pl", syncsource.SnapshotOptions{})
 	if err != nil {
@@ -43,7 +44,7 @@ func TestPlaylistSnapshotKeepsOrderAndFlagsUnavailable(t *testing.T) {
 	if len(snap.Entries) != 3 {
 		t.Fatalf("an unavailable entry was dropped: %+v", snap.Entries)
 	}
-	for i, want := range []string{"vid-a", "vid-b", "vid-c"} {
+	for i, want := range []string{idA, idB, idC} {
 		if snap.Entries[i].ID != want || snap.Entries[i].Index != i {
 			t.Fatalf("order broke at %d: %+v", i, snap.Entries[i])
 		}
@@ -56,7 +57,7 @@ func TestPlaylistSnapshotKeepsOrderAndFlagsUnavailable(t *testing.T) {
 		t.Fatalf("unavailable entry lost its listing title: %+v", b)
 	}
 	a := snap.Entries[0]
-	if a.Unavailable || !a.AvailabilityKnown || a.Title != "Track A" || a.ThumbnailURL != "https://img/a" {
+	if a.Unavailable || !a.AvailabilityKnown || a.Title != "Track A" || a.ThumbnailURL != plainRung(idA) {
 		t.Fatalf("enriched entry: %+v", a)
 	}
 	if snap.Truncated {
@@ -125,6 +126,9 @@ func TestPlaylistSnapshotLeavesAWhollyRefusedPassUnknown(t *testing.T) {
 			t.Fatalf("a wholly refused pass produced a verdict: %+v", e)
 		}
 	}
+	if !snap.CoverUnknown || snap.CoverURL != "" {
+		t.Fatalf("cover = %q (unknown %v), want it unknown after a refused pass", snap.CoverURL, snap.CoverUnknown)
+	}
 }
 
 func TestPlaylistSnapshotFlagsLiveEntriesUnavailable(t *testing.T) {
@@ -150,26 +154,72 @@ func TestPlaylistSnapshotFlagsLiveEntriesUnavailable(t *testing.T) {
 	}
 }
 
+// The cover is the first available entry's thumbnail as a JPEG: the WEB
+// ladder's own best rung is a signed resize that can answer AVIF, which the
+// server cannot scale and the desktop apps cannot draw.
 func TestPlaylistSnapshotCoverIsFirstAvailableThumbnail(t *testing.T) {
+	gone, idA := vid(1), vid(2)
 	f := &fakeTap{
 		playlist: waxtap.Playlist{
 			ID: "PL1",
 			Entries: []waxtap.PlaylistEntry{
-				{VideoID: "vid-gone", Index: 0},
-				{VideoID: "vid-a", Index: 1},
+				{VideoID: gone, Index: 0},
+				{VideoID: idA, Index: 1},
 			},
 		},
 		infos: map[string]*waxtap.Video{
-			"vid-a": {ID: "vid-a", Thumbnails: []waxtap.Thumbnail{{URL: "https://img/a"}}},
+			idA: {ID: idA, Thumbnails: webLadder(idA)},
 		},
-		infoErrs: map[string]error{"vid-gone": waxtap.ErrVideoUnavailable},
+		infoErrs: map[string]error{gone: waxtap.ErrVideoUnavailable},
 	}
 	snap, err := snapshotProvider(f, 0).PlaylistSnapshot(context.Background(), "u", syncsource.SnapshotOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snap.CoverURL != "https://img/a" {
-		t.Fatalf("cover skipped past the dead first entry: %q", snap.CoverURL)
+	if snap.CoverURL != plainRung(idA) || snap.CoverUnknown {
+		t.Fatalf("cover = %q (unknown %v), want the first available entry's JPEG %q", snap.CoverURL, snap.CoverUnknown, plainRung(idA))
+	}
+}
+
+// The cover is only known once every entry ahead of the first available
+// one is settled. A throttled lookup, or an entry past the lookup budget,
+// ahead of it leaves the cover unknown rather than taking a later entry's
+// thumbnail or none, which a sync would read as the source's cover
+// changing or gone. A list with no available entry has none.
+func TestPlaylistSnapshotCoverWaitsOnUnsettledEntries(t *testing.T) {
+	first, second := vid(1), vid(2)
+	for _, tc := range []struct {
+		name        string
+		firstErr    error
+		enrichLimit int
+		secondErr   error
+		wantUnknown bool
+	}{
+		{name: "a throttled lookup ahead of it", firstErr: deferredErr(), wantUnknown: true},
+		{name: "an unlooked entry ahead of any available one", firstErr: waxtap.ErrMembersOnly, enrichLimit: 1, wantUnknown: true},
+		{name: "no available entry", firstErr: waxtap.ErrMembersOnly, secondErr: waxtap.ErrVideoUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeTap{
+				playlist: waxtap.Playlist{ID: "PL1", Entries: []waxtap.PlaylistEntry{
+					{VideoID: first, Index: 0},
+					{VideoID: second, Index: 1},
+				}},
+				infos:    map[string]*waxtap.Video{second: {ID: second, Thumbnails: webLadder(second)}},
+				infoErrs: map[string]error{first: tc.firstErr},
+			}
+			if tc.secondErr != nil {
+				f.infoErrs[second] = tc.secondErr
+			}
+			snap, err := snapshotProvider(f, 0).PlaylistSnapshot(context.Background(), "u",
+				syncsource.SnapshotOptions{EnrichLimit: tc.enrichLimit})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if snap.CoverURL != "" || snap.CoverUnknown != tc.wantUnknown {
+				t.Fatalf("cover = %q (unknown %v), want none (unknown %v)", snap.CoverURL, snap.CoverUnknown, tc.wantUnknown)
+			}
+		})
 	}
 }
 
@@ -217,13 +267,13 @@ func TestPlaylistSnapshotHonorsProbeOptions(t *testing.T) {
 		playlist: waxtap.Playlist{
 			ID: "PL1", Title: "Road Tapes", VideoCount: 3000,
 			Entries: []waxtap.PlaylistEntry{
-				{VideoID: "vid-a", Index: 0},
-				{VideoID: "vid-b", Index: 1},
-				{VideoID: "vid-c", Index: 2},
+				{VideoID: vid(1), Index: 0},
+				{VideoID: vid(2), Index: 1},
+				{VideoID: vid(3), Index: 2},
 			},
 		},
 		infos: map[string]*waxtap.Video{
-			"vid-a": {ID: "vid-a", Thumbnails: []waxtap.Thumbnail{{URL: "https://img/a"}}},
+			vid(1): {ID: vid(1), Thumbnails: webLadder(vid(1))},
 		},
 	}
 	// The bind-time probe: a couple of entries, one lookup, and the
@@ -234,7 +284,7 @@ func TestPlaylistSnapshotHonorsProbeOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snap.IdentityKey != "youtube:PL1" || snap.CoverURL != "https://img/a" || snap.VideoCount != 3000 {
+	if snap.IdentityKey != "youtube:PL1" || snap.CoverURL != plainRung(vid(1)) || snap.VideoCount != 3000 {
 		t.Fatalf("probe identity/cover/count: %+v", snap)
 	}
 	if len(snap.Entries) != 2 || len(f.infoCalls) != 1 {

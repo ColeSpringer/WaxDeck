@@ -92,7 +92,13 @@ type PlaylistSnapshot struct {
 	// entry's thumbnail, which is also what the platform itself shows
 	// for a playlist without a hand-set cover.
 	CoverURL string
-	Entries  []PlaylistSnapshotEntry
+	// CoverUnknown says the snapshot cannot tell which entry is the
+	// first available one: an entry ahead of it kept its availability
+	// unknown (a throttled lookup, or one past the lookup budget).
+	// CoverURL is then empty, and says nothing about the source's
+	// cover.
+	CoverUnknown bool
+	Entries      []PlaylistSnapshotEntry
 	// Truncated says the listing hit the provider's item cap and the
 	// source holds more entries than Entries carries.
 	Truncated bool

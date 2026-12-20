@@ -899,6 +899,7 @@ func (l *Playlists) reconcilePlaylistSource(ctx context.Context, t *wdb.ToolTask
 		provider     source.Provider
 		sourceTitle  string
 		sourceCover  string
+		coverUnknown bool
 		missingCount int
 		misses       []ImportMiss
 	)
@@ -938,7 +939,7 @@ func (l *Playlists) reconcilePlaylistSource(ctx context.Context, t *wdb.ToolTask
 		if len(snap.Entries) == 0 && len(states) > 0 && b.Mode != playlistSyncModeAppend {
 			return out, errors.New("the source listed no entries; refusing to empty a synced playlist on an empty answer")
 		}
-		sourceTitle, sourceCover = snap.Title, snap.CoverURL
+		sourceTitle, sourceCover, coverUnknown = snap.Title, snap.CoverURL, snap.CoverUnknown
 		// The map is read for the snapshot's entries plus every entry
 		// the per-playlist state still remembers, so an entry that left
 		// the source can still name the item mirror-trash owes a trash.
@@ -1257,13 +1258,22 @@ func (l *Playlists) reconcilePlaylistSource(ctx context.Context, t *wdb.ToolTask
 		return out, finalFailure(KindForbidden, "the owner no longer holds the delete right, so mirror-trash cannot move files to the trash", nil)
 	}
 
-	if b.Live && (sourceTitle != b.Title || sourceCover != b.CoverURL) {
-		if err := l.db.SetPlaylistSourceEnumerated(ctx, string(pl.PID), sourceTitle, sourceCover); err != nil {
-			l.log.Warn("recording source enumeration", "playlist", pl.PID, "err", err)
-		}
-	}
 	if b.Live {
-		l.syncSourcePlaylistCover(ctx, pl, sourceCover)
+		if coverUnknown {
+			// A listing that left the first available entry unsettled,
+			// such as a throttled lookup ahead of it, says nothing about
+			// the cover: the one the binding holds stands, rather than
+			// the mosaic until the next run fetches it again.
+			sourceCover = b.CoverURL
+		}
+		if sourceTitle != b.Title || sourceCover != b.CoverURL {
+			if err := l.db.SetPlaylistSourceEnumerated(ctx, string(pl.PID), sourceTitle, sourceCover); err != nil {
+				l.log.Warn("recording source enumeration", "playlist", pl.PID, "err", err)
+			}
+		}
+		if !coverUnknown {
+			l.syncSourcePlaylistCover(ctx, pl, sourceCover)
+		}
 	}
 
 	membershipChanged := false

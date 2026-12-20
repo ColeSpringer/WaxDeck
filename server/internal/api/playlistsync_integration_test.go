@@ -55,6 +55,9 @@ type fakeSyncSource struct {
 	// truncate marks the snapshot as cut short by the enumeration cap,
 	// whatever it holds.
 	truncate bool
+	// coverUnknown marks the snapshot as one whose lookups were
+	// throttled, so it cannot say which entry's thumbnail is the cover.
+	coverUnknown bool
 	// probes counts snapshot reads of the playlist, which is the
 	// network round trip a settings-only re-save must not spend.
 	probes int
@@ -168,7 +171,7 @@ func (f *fakeSyncSource) PlaylistSnapshot(_ context.Context, url string, opts sy
 	}
 	snap := &syncsource.PlaylistSnapshot{
 		ID: "PLsync", IdentityKey: "youtube:PLsync", Title: f.title,
-		Truncated: f.truncate, VideoCount: f.videoCount,
+		Truncated: f.truncate, VideoCount: f.videoCount, CoverUnknown: f.coverUnknown,
 	}
 	for i, e := range f.entries {
 		if opts.MaxEntries > 0 && i >= opts.MaxEntries {
@@ -1507,6 +1510,55 @@ func TestUnbindHandsTheSourceCoverBack(t *testing.T) {
 	// must be gone is the source origin, not the row.
 	if rec, err := h.store.PlaylistCoverFor(ctx, rawPlaylistPID(pl.Pid)); err == nil && rec.Origin == db.CoverSource {
 		t.Fatal("the source cover state survived the unbind")
+	}
+}
+
+// A run whose lookups were throttled cannot say which entry is first
+// available, so it leaves the source cover standing. A run that settled
+// the cover as gone hands the slot back to the mosaic.
+func TestAThrottledSyncKeepsTheSourceCover(t *testing.T) {
+	t.Parallel()
+	media := t.TempDir()
+	src := &fakeSyncSource{playlistURL: "https://tube.example/playlist?list=PLsync", title: "Sync Tapes"}
+	src.setEntries(syncFixtureEntries(t, media, 1)...)
+	h := syncHarness(t, src)
+	ctx := context.Background()
+
+	pl := createStaticPlaylist(t, h, "Covered")
+	resp := h.putJSON(t, "/api/v1/playlists/"+pl.Pid+"/source", map[string]any{
+		"url": src.playlistURL, "mode": "append", "intervalHours": 6,
+	})
+	wantStatus(t, resp, 200, "bind")
+	// The thumbnail host is unreachable in tests, so the stored state is
+	// seeded the way a successful run would have left it.
+	const cover = "https://img.example/vid-1.jpg"
+	raw := rawPlaylistPID(pl.Pid)
+	if err := h.store.SetPlaylistSourceEnumerated(ctx, raw, src.title, cover); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.PutPlaylistCover(ctx, db.PlaylistCover{
+		PlaylistPID: raw, Origin: db.CoverSource, Fingerprint: cover, UpdatedAtNS: time.Now().UnixNano(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	src.mu.Lock()
+	src.coverUnknown = true
+	src.mu.Unlock()
+	syncNow(t, h, pl.Pid)
+	if rec, err := h.store.PlaylistCoverFor(ctx, raw); err != nil || rec.Origin != db.CoverSource || rec.Fingerprint != cover {
+		t.Fatalf("cover state after a throttled run = %+v (err %v), want the source cover standing", rec, err)
+	}
+	if b, err := h.store.PlaylistSourceFor(ctx, raw); err != nil || b.CoverURL != cover {
+		t.Fatalf("binding cover after a throttled run = %q (err %v), want %q", b.CoverURL, err, cover)
+	}
+
+	src.mu.Lock()
+	src.coverUnknown = false
+	src.mu.Unlock()
+	syncNow(t, h, pl.Pid)
+	if rec, err := h.store.PlaylistCoverFor(ctx, raw); err == nil && rec.Origin == db.CoverSource {
+		t.Fatal("a run that found no cover kept the source cover")
 	}
 }
 

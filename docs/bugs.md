@@ -4,7 +4,7 @@ List of current bugs or correctness issues. Also an area for me to keep my rambl
 
 [11-26-26] A notification that pops up and goes away on its own leaves no trace. Users should still be able to see there are unread notications from the notification bell.
 
-[11-26-26] I was able to break the navigation. I can't find out how to reproduce the problem though. I was on one albums page, clicked the home button, and was brought to a different albums page instead of the home page. This was saved through the browsers back and forward buttons. Clicking home again brought me back to the home page but no idea why it originally happened.
+[11-26-26] I was able to break the navigation. I can't find out how to reproduce the problem though. I was on one albums page, clicked the home button, and was brought to a different albums page instead of the home page. This was saved through the browsers back and forward buttons. Clicking home again brought me back to the home page but no idea why it originally happened. UPATE: has happened multiple times now. still don't know how to produce consistently.
 
 [11-26-26] The whole invite, request account system needs a revamp.
 
@@ -46,3 +46,4 @@ List of current bugs or correctness issues. Also an area for me to keep my rambl
 
 [12-20-26] When downloading this playlist https://youtube.com/playlist?list=PLdmuawL0MnTd9DVQjap6ZEPHC8gYwUS2C, about 7 tracks seemed to be stuck in never ending identifying states. (see identifying.png)
 
+[12-20-26] Should expand on the backup section. I believe it currently creates a backup for everything. Should by able to choose what you back up including the audio files. Should defaujlt to backing up everything except for audio files. Maybe even allow users to select compression format and compress level (if available for type) with reasonable defaults.

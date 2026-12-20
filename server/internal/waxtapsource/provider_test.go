@@ -186,6 +186,20 @@ func (f *fakeTap) Download(_ context.Context, req waxtap.Request) (*waxtap.Resul
 // vid returns a deterministic 11-character video id for entry n.
 func vid(n int) string { return fmt.Sprintf("vid%08d", n) }
 
+// webLadder is the thumbnail ladder the WEB client, which WaxDeck runs with
+// WaxSeal, lists for a video with no HD render: hqdefault at signed resizes,
+// largest first, which i.ytimg.com answers as WebP or AVIF.
+func webLadder(id string) []waxtap.Thumbnail {
+	signed := "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg?sqp=-oaymwEcCNACELwBSFXyq4qpAw4IARUAAIhCGAFwAcABBg==&rs=AOn4CLD"
+	return []waxtap.Thumbnail{
+		{URL: signed + "a", Width: 336, Height: 188},
+		{URL: signed + "b", Width: 246, Height: 138},
+	}
+}
+
+// plainRung is the JPEG of webLadder(id)'s rung, the cover WaxDeck keeps.
+func plainRung(id string) string { return "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg" }
+
 // channelFake builds a fake with n uploads, newest first (entry ids vid(n) down
 // to vid(1)), each with enrichable metadata.
 func channelFake(n int) *fakeTap {
@@ -209,7 +223,7 @@ func channelFake(n int) *fakeTap {
 			Duration:    time.Duration(i) * time.Minute,
 			PublishDate: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Add(time.Duration(i) * 24 * time.Hour),
 			Description: "description " + id,
-			Thumbnails:  []waxtap.Thumbnail{{URL: "https://i.ytimg.com/vi/" + id + "/max.jpg", Width: 1280, Height: 720}},
+			Thumbnails:  webLadder(id),
 		}
 	}
 	return f
@@ -260,7 +274,9 @@ func TestEnumerateFirstSync(t *testing.T) {
 	if feed.Title != "Example Uploads" || feed.Author != "Example" {
 		t.Errorf("feed title/author = %q/%q", feed.Title, feed.Author)
 	}
-	if want := "https://i.ytimg.com/vi/" + vid(30) + "/max.jpg"; feed.ImageURL != want {
+	// The plain JPEG, not the signed resize the WEB ladder lists, which
+	// can answer AVIF.
+	if want := plainRung(vid(30)); feed.ImageURL != want {
 		t.Errorf("feed image = %q, want %q", feed.ImageURL, want)
 	}
 	if len(feed.Episodes) != 30 {
@@ -276,8 +292,11 @@ func TestEnumerateFirstSync(t *testing.T) {
 	if newest.EnclosureType != "audio/mp4" {
 		t.Errorf("enclosure type = %q", newest.EnclosureType)
 	}
-	if newest.Description == "" || newest.PubDateNS == 0 || newest.ImageURL == "" {
+	if newest.Description == "" || newest.PubDateNS == 0 {
 		t.Errorf("newest entry not enriched: %+v", newest)
+	}
+	if want := plainRung(vid(30)); newest.ImageURL != want {
+		t.Errorf("newest image = %q, want %q", newest.ImageURL, want)
 	}
 	if newest.Title != "full title "+vid(30) {
 		t.Errorf("newest title = %q, want the enriched title", newest.Title)
@@ -667,7 +686,7 @@ func TestEnumerateTakesTheImagePastALiveEntry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Enumerate: %v", err)
 	}
-	if want := "https://i.ytimg.com/vi/" + vid(2) + "/max.jpg"; enum.Feed.ImageURL != want {
+	if want := plainRung(vid(2)); enum.Feed.ImageURL != want {
 		t.Errorf("feed image = %q, want %q", enum.Feed.ImageURL, want)
 	}
 }
@@ -770,7 +789,7 @@ func TestEnumerateCatalogsAPassedOverPremiereOnceItAirs(t *testing.T) {
 	if aired.Feed.Title != "Example Uploads" || aired.Feed.Author != "Example" {
 		t.Errorf("feed title/author = %q/%q", aired.Feed.Title, aired.Feed.Author)
 	}
-	if want := "https://i.ytimg.com/vi/" + vid(2) + "/max.jpg"; aired.Feed.ImageURL != want {
+	if want := plainRung(vid(2)); aired.Feed.ImageURL != want {
 		t.Errorf("feed image = %q, want %q", aired.Feed.ImageURL, want)
 	}
 
