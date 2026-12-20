@@ -1095,6 +1095,7 @@ class SidecarStatus {
     required this.reachable,
     required this.state,
     required this.launchFailures,
+    required this.refusedSessions,
     this.launchError,
     this.failedChecks,
     this.retryAt,
@@ -1112,10 +1113,10 @@ class SidecarStatus {
   /// gets one on the next request. `asleep`: its browser closed after going
   /// unused, and the next acquisition launches it again. `refused`: its session
   /// launches keep failing, YouTube refusing them most often, or YouTube
-  /// refused the sessions it launched and it waits before the next (a timezone
-  /// far from where its address appears to be can cause that); acquisitions
-  /// fall back to lower quality or fail until a session holds. `failing`: its
-  /// own check confirmed a loss (a dead session it retired, a wedged browser it
+  /// refused the sessions it launched and none has held since (a timezone far
+  /// from where its address appears to be can cause that); acquisitions fall
+  /// back to lower quality or fail until a session holds. `failing`: its own
+  /// check confirmed a loss (a dead session it retired, a wedged browser it
   /// replaced, or no browser it could launch) and it replaced what it could;
   /// `failedChecks` says whether that keeps happening. `unreachable`: no health
   /// answer came back (not running, the wrong address or key).
@@ -1123,6 +1124,11 @@ class SidecarStatus {
 
   /// Session launches in a row that failed; 0 once one succeeds.
   final int launchFailures;
+
+  /// Sessions YouTube refused since one last passed the sidecar's streaming
+  /// proof; 0 once one does. It outlives the wait before the next launch, and a
+  /// session launched since leaves it standing until that session passes.
+  final int refusedSessions;
 
   /// The sidecar's account of the last failed launch or refused session, when
   /// `state` is `refused`.

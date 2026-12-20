@@ -435,9 +435,9 @@ root).
 - `WAXDECK_YOUTUBE` (default `true`): set `false` to disable the
   downloader entirely.
 - `WAXDECK_YOUTUBE_THUMBNAIL` (default `true`): embed the source
-  thumbnail as cover art on acquired audio (cropped to its square
-  where the source is letterboxed release art) until enrichment finds
-  official artwork.
+  thumbnail as cover art on acquired audio, cropped to a square once
+  the bars around release art or a widescreen video's letterbox are
+  off, until enrichment finds official artwork.
 - `WAXDECK_YOUTUBE_SPONSORBLOCK` (default `sponsor,music_offtopic`):
   SponsorBlock categories to cut from acquired audio, comma separated;
   the default drops sponsor reads and the non-music parts of a music
@@ -477,11 +477,12 @@ root).
   a zone far from where the server's address appears to be can cause,
   streams only about the first minute of a video, so WaxSeal replaces
   it, and after a few in a row waits before the next; the dashboard's
-  tile reads refused while it waits.
+  tile reads refused until a session holds.
   Compose runs `waxseal:latest`, which `make up` pulls each time; this
-  release was run against WaxSeal 1.7.0. Under an image from before it,
-  YouTube refuses a download's stream past its first minute:
-  `docker compose pull waxseal`.
+  release was run against WaxSeal 1.7.1. Under an image from before
+  1.7.0, YouTube refuses a download's stream past its first minute, and
+  before 1.7.1 the tile reads refused sessions only while their wait is
+  open: `docker compose pull waxseal`.
 - `WAXDECK_SOURCE_STUB_URL`: base URL of a `sourceserv` fixture host to
   use as the acquisition source. Test stacks only - the end-to-end
   suite drives acquisition and playlist syncing against it - and never

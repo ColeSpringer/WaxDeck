@@ -2141,6 +2141,10 @@
   "@adminSidecarRefused": {
     "description": "YouTube sidecar tile value: YouTube keeps refusing the sidecar's sessions, so downloads fall back to lower quality or fail."
   },
+  "adminSidecarRefusedNextDownload": "Tries again on the next download",
+  "@adminSidecarRefusedNextDownload": {
+    "description": "Caption under the YouTube sidecar tile when YouTube refuses it and no wait holds the next try back: the next YouTube download makes it (a sidecar whose start failed also retries on its own), so the tile can read this for hours."
+  },
   "adminSidecarRefusedRetry": "Tries again {when}",
   "@adminSidecarRefusedRetry": {
     "description": "Caption under the YouTube sidecar tile when YouTube refuses it, saying when it tries again. {when} is an already-worded relative phrase like \"in 12 min\", not a date.",
@@ -2150,10 +2154,6 @@
         "example": "in 12 min"
       }
     }
-  },
-  "adminSidecarRefusedRetrying": "Trying again",
-  "@adminSidecarRefusedRetrying": {
-    "description": "Caption under the YouTube sidecar tile when YouTube refuses it and its wait before the next try is over."
   },
   "adminSidecarUnreachable": "Unreachable",
   "@adminSidecarUnreachable": {

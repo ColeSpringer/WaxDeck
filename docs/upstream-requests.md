@@ -158,36 +158,45 @@ note.
 
 ## WaxTap
 
-- **A cover YouTube serves as AVIF is embedded as is.** For a video
-  with no maxres or hq720 render, the cover walk takes the listed
-  ladder's best rung, an `i.ytimg.com/vi/<id>/hqdefault.jpg?sqp=...`
-  resize, which answers `image/avif` whatever the request accepts.
-  `coverart.Square` cannot decode it, so the file carries a 336x188
-  AVIF with no size in its picture block and the job warns
-  `metadata-embed-failed`, though the unsigned `sddefault.jpg`
-  (640x480) and `hqdefault.jpg` (480x360) JPEGs exist. Real use: one
-  of the eighteen videos of a playlist acquired on 2026-12-19
-  (`eNKRaMMqm_Q`). Its review entry shows no picture, since WaxDeck has
-  no AVIF decoder to make one from, and the item keeps the AVIF as its
-  cover. Wanted: a cover the shaper reads, by trying the unsigned JPEG
-  rungs before the signed resizes, or passing over a candidate whose
-  bytes are not JPEG or PNG. Shipped workaround: none.
+- **A video's best listed cover can be an AVIF, and the plain-JPEG
+  walk is unexported.** `Video.Thumbnails` records YouTube's ladder as
+  given. On the WEB client, which WaxDeck forces whenever WaxSeal is
+  configured, the best rung of a video with no maxres or hq720 render
+  is a signed `i.ytimg.com/vi/<id>/hqdefault.jpg?sqp=...` resize that
+  answers AVIF. The embed path asks for each rung's plain JPEG since
+  v3.10.0, but `ytimgRung`, `rungURL` and `thumbnailCandidates` are
+  internal, so a caller holding a `Video` still gets the AVIF URL.
+  Real use: a synced YouTube playlist takes its first available
+  entry's `Thumbnails[0]` as its cover
+  (`waxtapsource/snapshot.go`), and a YouTube podcast its newest
+  entry's as the feed image (`waxtapsource/provider.go`). For a video
+  such as `eNKRaMMqm_Q`, one of a playlist acquired on 2026-12-19, that
+  is a 336x188 AVIF, which WaxDeck and WaxBin keep by its magic alone:
+  the server cannot scale it or draw it into a mosaic, and the desktop
+  apps cannot show it (the Linux Flutter engine carries no AVIF
+  decoder). Wanted: a video's best cover as a URL that serves JPEG or
+  PNG, the walk's plain-rung URL exported or a `Video` method giving
+  the best plain rung. Shipped workaround: none.
 
 ## WaxSeal
 
-- **`/ping` names refused sessions only in free text.** A session
-  YouTube refuses is replaced, and past three in a row the next launch
-  waits. Of `/ping`'s fields, only `retry_after_seconds` shows it, during
-  the wait, with `consecutive_launch_failures` at 0. After the wait only
-  the `error` sentence says so ("the last session was retired: waxseal:
-  YouTube refused this browser session's attestation"), until a session
-  holds, and WaxTap's `SidecarHealth` passes that on as `Error`. Real
-  use: a WaxDeck host whose sessions YouTube refuses, from a flagged or
-  datacenter address, or through a VPN exit in another timezone than
-  `WAXDECK_SEAL_TZ` (which `make up` fills with the host's own).
-  Downloads fail, and the dashboard's sidecar tile, which asks every
-  five minutes and does not parse the sentence, reads refused only when
-  it asks inside a wait. Wanted: a field for it, such as the refused
-  streak or a reason word, in the `/ping` body and `SidecarHealth`, kept
-  until a session holds. Shipped workaround: WaxDeck reads an open wait
-  with no failed launch as refused.
+- **The unknown-timezone warning names legacy zones the browser runs
+  fine.** `warnUnknownTimezone` (`cmd/waxseal/server.go`) checks `TZ`
+  with `time.LoadLocation`, which reads the image's zoneinfo. Debian
+  trixie's `tzdata` leaves the backward names (`US/Central`,
+  `US/Eastern`, `CET`, `EST`) to `tzdata-legacy`, which the image does
+  not install, so the 1.7.1 image warns at start that `TZ=US/Central`
+  runs the browser in UTC while its Chromium resolves the name through
+  ICU to America/Chicago (a page's
+  `Intl.DateTimeFormat().resolvedOptions().timeZone` and
+  `getTimezoneOffset()` in that image say so). The daemon's own clock
+  falls back to UTC on the same name, so the warning of a refused run
+  (`minter.go` `retireRefused`) names UTC too. Real use: a WaxDeck
+  operator who writes `WAXDECK_SEAL_TZ=US/Eastern` or `CET` by hand, as
+  `make up` asks of a server kept in UTC or one behind a VPN. When
+  YouTube refuses the sessions for another reason, a flagged address,
+  both lines blame a timezone that is right. Wanted: the name judged
+  as Chromium judges it (`tzdata-legacy` in the image, or a check that
+  passes the names ICU resolves). Shipped workaround: none; the
+  configuration guide asks for a tz database name such as
+  `Europe/Berlin`.

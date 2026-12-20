@@ -43,6 +43,7 @@ void main() {
     String state, {
     bool reachable = true,
     int launchFailures = 0,
+    int refusedSessions = 0,
     DateTime? retryAt,
     int? failedChecks,
   }) => SidecarStatus(
@@ -50,6 +51,7 @@ void main() {
     reachable: reachable,
     state: state,
     launchFailures: launchFailures,
+    refusedSessions: refusedSessions,
     retryAt: retryAt,
     failedChecks: failedChecks,
     checkedAt: DateTime.now().subtract(const Duration(minutes: 3)),
@@ -90,6 +92,7 @@ void main() {
                 reachable: false,
                 state: 'not-configured',
                 launchFailures: 0,
+                refusedSessions: 0,
               ),
       );
       await tester.pumpAndSettle();
@@ -105,6 +108,7 @@ void main() {
         reachable: false,
         state: 'checking',
         launchFailures: 0,
+        refusedSessions: 0,
       ),
     );
     expect(inTile(en.adminTileSidecar), findsOneWidget);
@@ -123,6 +127,7 @@ void main() {
         reachable: false,
         state: 'checking',
         launchFailures: 0,
+        refusedSessions: 0,
       );
     await pumpApp(
       tester,
@@ -169,20 +174,32 @@ void main() {
     });
   }
 
-  testWidgets('a refused sidecar past its wait says it is trying again', (
-    tester,
-  ) async {
-    await pump(
-      tester,
+  // With no wait ahead, run out or never sent, the next download tries
+  // again. The tile reads the state and the wait alone: which count put
+  // the server in refused is the server's to say (sidecar_test.go).
+  for (final (shape, status) in [
+    (
+      'its wait over',
       answered(
         'refused',
         launchFailures: 2,
         retryAt: DateTime.now().subtract(const Duration(minutes: 1)),
       ),
-    );
-    expect(inTile(en.adminSidecarRefused), findsOneWidget);
-    expect(inTile(en.adminSidecarRefusedRetrying), findsOneWidget);
-  });
+    ),
+    ('no wait sent', answered('refused', refusedSessions: 4)),
+  ]) {
+    for (final (name, l10n, locale) in <(String, AppLocalizations, Locale)>[
+      ('en', en, const Locale('en')),
+      ('es', AppLocalizationsEs(), const Locale('es')),
+    ]) {
+      testWidgets('a refused sidecar with $shape tries on the next download '
+          '($name)', (tester) async {
+        await pump(tester, status, locale: locale);
+        expect(inTile(l10n.adminSidecarRefused), findsOneWidget);
+        expect(inTile(l10n.adminSidecarRefusedNextDownload), findsOneWidget);
+      });
+    }
+  }
 
   testWidgets('one failed check reads as recovering on its own', (
     tester,

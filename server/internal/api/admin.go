@@ -152,10 +152,11 @@ func (s *Server) GetSidecarStatus(ctx context.Context, _ GetSidecarStatusRequest
 		return nil, err
 	}
 	out := SidecarStatus{
-		Configured:     st.Configured,
-		Reachable:      st.Reachable,
-		State:          SidecarStatusState(st.State),
-		LaunchFailures: st.LaunchFailures,
+		Configured:      st.Configured,
+		Reachable:       st.Reachable,
+		State:           SidecarStatusState(st.State),
+		LaunchFailures:  st.LaunchFailures,
+		RefusedSessions: st.RefusedSessions,
 	}
 	if st.LaunchError != "" {
 		out.LaunchError = new(st.LaunchError)

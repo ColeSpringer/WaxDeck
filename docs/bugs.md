@@ -37,3 +37,12 @@ List of current bugs or correctness issues. Also an area for me to keep my rambl
 [12-14-26] The continue listening feature will display tracks that you hit the next button with one second remaining. It is also awkward that this feature seems to display tracks that you hit next or skipped on anyway. The thought for this is more when you hit pause or close the app that you can continue off where you were at before for tracks/playlists/books/radio/podcasts/whatever. Not really for things that were skipped or nexted.
 
 [12-18-26] Currently we are gapless playback only. The standard is to have a small break between tracks. We should have a toggle that allows the user to toggle to gapless or crossfade transitions. Audiobooks (need to consider how this works for multifile books) and podcasts should also be standard by default with the option to toggle to gapless but not having the option for crossfade. Obviously, none of this applies to radio.
+
+[12-20-26] Should implement download speed limits for clients and server and an upload speed limit for the server (admin only. by user and total?). Default to unlimited.
+
+[12-20-26] In the review queue, there is no way to tell the difference between the options of "From source title" and "Unofficial release" and the "Keep as is" button. Ideally need an intuitive way of dealing with this without having to have a direct text explaination comparing them.
+
+[12-20-26] https://youtu.be/z2Ts8JUonlE when downloading claimed there were no matches initially but when you search with the same options it used it gives a correct match.
+
+[12-20-26] When downloading this playlist https://youtube.com/playlist?list=PLdmuawL0MnTd9DVQjap6ZEPHC8gYwUS2C, about 7 tracks seemed to be stuck in never ending identifying states. (see identifying.png)
+

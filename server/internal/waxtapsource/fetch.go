@@ -87,9 +87,10 @@ func (p *Provider) fetch(ctx context.Context, req source.FetchRequest, w io.Writ
 		// acquisition rather than shape none of them.
 		//
 		// No knob beside it, because there is no case for the frame: a
-		// player-response thumbnail is 16:9 or 4:3 with the square release
-		// art letterboxed inside it, and waxtap falls back to embedding
-		// the unshaped image when the crop cannot be found.
+		// thumbnail is a 16:9 frame, or a 4:3 render letterboxing one when
+		// the video has no HD thumbnail, and an Art Track's frame pillars
+		// its square release art. The crop peels the bars and centers a
+		// square, and waxtap embeds the unshaped image when it cannot.
 		spec.CoverArt = waxtap.CoverArtSquare
 	}
 	res, err := p.tap.Download(ctx, waxtap.Request{URL: req.URL, ProcessSpec: spec})

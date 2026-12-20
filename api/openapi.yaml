@@ -15854,7 +15854,7 @@ components:
       type: object
       description: >
         The attestation sidecar's last health check.
-      required: [configured, reachable, state, launchFailures]
+      required: [configured, reachable, state, launchFailures, refusedSessions]
       properties:
         configured:
           type: boolean
@@ -15875,9 +15875,9 @@ components:
             browser closed after going unused, and the next acquisition
             launches it again. `refused`: its session launches keep
             failing, YouTube refusing them most often, or YouTube refused
-            the sessions it launched and it waits before the next (a
-            timezone far from where its address appears to be can cause
-            that); acquisitions fall back to lower quality or fail until a
+            the sessions it launched and none has held since (a timezone
+            far from where its address appears to be can cause that);
+            acquisitions fall back to lower quality or fail until a
             session holds.
             `failing`: its own check confirmed a loss (a dead session it
             retired, a wedged browser it replaced, or no browser it could
@@ -15889,6 +15889,13 @@ components:
           type: integer
           description: >
             Session launches in a row that failed; 0 once one succeeds.
+        refusedSessions:
+          type: integer
+          description: >
+            Sessions YouTube refused since one last passed the sidecar's
+            streaming proof; 0 once one does. It outlives the wait before
+            the next launch, and a session launched since leaves it
+            standing until that session passes.
         launchError:
           type: string
           description: >

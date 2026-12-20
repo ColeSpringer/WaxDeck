@@ -359,12 +359,15 @@ class _StatusTiles extends ConsumerWidget {
         caption: l10n.adminSidecarAsleepCaption,
         tone: null,
       ),
+      // Refused lasts until a session holds, past the wait too. Past it
+      // the next download launches again, and a sidecar whose start failed
+      // also retries on its own, backing off to half an hour.
       _sidecarRefused => (
         value: l10n.adminSidecarRefused,
         caption: switch (status.retryAt) {
           final at? when at.isAfter(DateTime.now()) =>
             l10n.adminSidecarRefusedRetry(l10n.relativeUntil(at)),
-          _ => l10n.adminSidecarRefusedRetrying,
+          _ => l10n.adminSidecarRefusedNextDownload,
         },
         tone: colors.error,
       ),

@@ -152,14 +152,21 @@ func (r *Refusal) Unwrap() error { return r.Err }
 
 // SidecarHealth is what the attestation sidecar said of itself when asked.
 // ProbeFailed says it answered that its own check found its browser lost;
-// BrowserIdle that it is asleep, its browser closed for want of use;
-// LaunchFailures counts the session launches in a row that failed, Error
-// is its account of the last (or of the failed check), and RetryAfter is
+// BrowserIdle that it is asleep, its browser closed for want of use; Busy
+// that its check could not take the page from a request using it, so
+// Error is the check's own failure and says nothing of a launch or a
+// refusal. LaunchFailures counts the session launches in a row that
+// failed; RefusedSessions counts the sessions YouTube refused since one
+// last passed the sidecar's streaming proof, a count that outlives the
+// wait and a session launched since, until that one passes. Error is its
+// account of the last failure (or of the failed check), and RetryAfter is
 // what is left of the cool-down before it launches again.
 type SidecarHealth struct {
-	ProbeFailed    bool
-	BrowserIdle    bool
-	LaunchFailures int
-	Error          string
-	RetryAfter     time.Duration
+	ProbeFailed     bool
+	BrowserIdle     bool
+	Busy            bool
+	LaunchFailures  int
+	RefusedSessions int
+	Error           string
+	RetryAfter      time.Duration
 }

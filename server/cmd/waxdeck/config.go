@@ -191,7 +191,7 @@ func parseConfig(fs *flag.FlagSet, args []string, lookupEnv func(string) (string
 		sealURL      = fs.String("seal-url", envOr("WAXDECK_SEAL_URL", ""), "WaxSeal attestation sidecar base URL (optional; full-quality YouTube path)")
 		sealKey      = fs.String("seal-api-key", envOr("WAXDECK_SEAL_API_KEY", ""), "API key for the WaxSeal sidecar")
 		sponsorBlock = fs.String("youtube-sponsorblock", envOr("WAXDECK_YOUTUBE_SPONSORBLOCK", ""), "SponsorBlock categories to cut from acquired audio, comma separated (default sponsor,music_offtopic; empty disables)")
-		ytThumbnail  = env.Bool("youtube-thumbnail", "WAXDECK_YOUTUBE_THUMBNAIL", true, "embed the source thumbnail as cover art on acquired audio, cropped to its square where the source is letterboxed release art, until enrichment finds official artwork. On by default; set WAXDECK_YOUTUBE_THUMBNAIL=false to disable")
+		ytThumbnail  = env.Bool("youtube-thumbnail", "WAXDECK_YOUTUBE_THUMBNAIL", true, "embed the source thumbnail as cover art on acquired audio, cropped to a square once the bars around release art or a widescreen video's letterbox are off, until enrichment finds official artwork. On by default; set WAXDECK_YOUTUBE_THUMBNAIL=false to disable")
 		sourceStub   = fs.String("source-stub-url", envOr("WAXDECK_SOURCE_STUB_URL", ""), "base URL of a sourceserv fixture host to use as the acquisition source (test stacks only; never production)")
 
 		advertiseBase = fs.String("advertise-base", envOr("WAXDECK_ADVERTISE_BASE", ""), "plain-HTTP LAN base URL cast devices fetch media from (empty auto-detects the LAN address)")

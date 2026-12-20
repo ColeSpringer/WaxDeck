@@ -369,6 +369,7 @@ mixin FakeAdmin on FakeRepositoryState implements AdminApi {
     reachable: false,
     state: 'not-configured',
     launchFailures: 0,
+    refusedSessions: 0,
   );
 
   @override

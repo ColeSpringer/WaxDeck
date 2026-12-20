@@ -45,7 +45,10 @@ type SidecarStatusDTO struct {
 	Reachable      bool
 	State          string
 	LaunchFailures int
-	LaunchError    string
+	// RefusedSessions counts the sessions YouTube refused since one last
+	// held, past the wait and beside a session not yet proven.
+	RefusedSessions int
+	LaunchError     string
 	// FailedChecks counts the checks in a row the sidecar answered failed,
 	// while State is failing.
 	FailedChecks int
@@ -114,13 +117,19 @@ func (l *Ingest) pingSidecar(ctx context.Context) {
 		// Its check confirmed a loss and replaced what it could; only a run
 		// of these says the replacement does not hold.
 		st.Reachable, st.State = true, SidecarFailing
-		st.LaunchFailures = h.LaunchFailures
-	case h.LaunchFailures > 0, h.RetryAfter > 0:
+		st.LaunchFailures, st.RefusedSessions = h.LaunchFailures, h.RefusedSessions
+	case h.LaunchFailures > 0, h.RefusedSessions > 0, h.RetryAfter > 0:
 		// Refused outranks asleep: a sidecar whose launches fail sleeps too.
-		// A wait with no failed launch follows sessions that launched and
-		// that YouTube refused, which WaxSeal replaces a few times first.
+		// Refused sessions read refused past their wait and beside a session
+		// launched since, until one passes the sidecar's streaming proof;
+		// an open wait holds every launch back, whatever opened it.
 		st.Reachable, st.State = true, SidecarRefused
-		st.LaunchFailures, st.LaunchError = h.LaunchFailures, h.Error
+		st.LaunchFailures, st.RefusedSessions = h.LaunchFailures, h.RefusedSessions
+		// A busy check's error is its own: a download holding the page,
+		// most often while it proves a session after refused ones.
+		if !h.Busy {
+			st.LaunchError = h.Error
+		}
 	case h.BrowserIdle:
 		st.Reachable, st.State = true, SidecarAsleep
 	default:
@@ -148,7 +157,8 @@ func (l *Ingest) pingSidecar(ctx context.Context) {
 		l.log.Warn("attestation sidecar did not answer its ping", "err", err)
 	case st.State == SidecarRefused:
 		l.log.Warn("YouTube refuses the attestation sidecar's sessions",
-			"launchFailures", h.LaunchFailures, "err", h.Error, "retryAfter", h.RetryAfter)
+			"launchFailures", h.LaunchFailures, "refusedSessions", h.RefusedSessions,
+			"err", st.LaunchError, "retryAfter", h.RetryAfter)
 	case st.State == SidecarFailing:
 		l.log.Info("attestation sidecar's check found a loss and replaced what it could", "err", h.Error)
 	}
