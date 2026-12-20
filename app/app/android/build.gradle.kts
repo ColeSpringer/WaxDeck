@@ -1,7 +1,11 @@
 allprojects {
     repositories {
-        google()
-        mavenCentral()
+        // The engine (group io.flutter) lives only in the repository the
+        // Flutter Gradle plugin adds after these, and Gradle ends a lookup at
+        // a repository that errors: asked first, a Maven Central rate-limiting
+        // a CI runner (429) fails every engine lookup the cache cannot answer.
+        google { content { excludeGroup("io.flutter") } }
+        mavenCentral { content { excludeGroup("io.flutter") } }
     }
 }
 
