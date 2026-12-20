@@ -626,7 +626,7 @@ func holdFills(t *testing.T, ctx context.Context, svc *Library) (reached <-chan 
 // held fill keeps until it ends.
 func fillsDone(svc *Library) {
 	svc.Ingest.pictureFillMu.Lock()
-	svc.Ingest.pictureFillMu.Unlock()
+	defer svc.Ingest.pictureFillMu.Unlock()
 }
 
 // heldAt waits for a held fill to stop at an entry and answers it.
