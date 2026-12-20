@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:waxdeck/src/review/review_controller.dart';
 import 'package:waxdeck/src/review/review_entry_screen.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
@@ -17,11 +18,16 @@ ReviewEntryDetail _entry({
   ReviewOverride? suggested,
   int trackCount = 1,
   List<ReviewCandidate> candidates = const [],
+  bool identifying = false,
+  String? identifyState,
+  String? identifyFailure,
+  String? acceptBestWithheld,
+  MediaType mediaType = MediaType.music,
 }) => ReviewEntryDetail(
   id: 'rv-1',
   kind: 'import',
   status: status,
-  mediaType: MediaType.music,
+  mediaType: mediaType,
   origin: 'acquisition',
   title: "How Ya Livin' feat. Nas",
   artist: 'Blue Room Records - Topic',
@@ -30,6 +36,10 @@ ReviewEntryDetail _entry({
   candidates: candidates,
   identifyOverride: stored,
   suggested: suggested,
+  identifying: identifying,
+  identifyState: identifyState,
+  identifyFailure: identifyFailure,
+  acceptBestWithheld: acceptBestWithheld,
 );
 
 /// Tall enough to build the search under the answers: a list builds only
@@ -414,5 +424,379 @@ void main() {
 
     expect(_field('artist'), findsOne, reason: 'still open');
     expect(find.text('Nas'), findsOne);
+  });
+
+  group('an identification that got no answer', () {
+    Finder retry() =>
+        find.bySemanticsIdentifier(SemanticsIds.reviewIdentifyRetry);
+
+    testWidgets('says it could not identify, not that nothing was found', (
+      tester,
+    ) async {
+      await _mount(
+        tester,
+        _repo(
+          _entry(
+            identifyFailure: 'exhausted',
+            acceptBestWithheld: 'no-candidates',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final failed = find.bySemanticsIdentifier(
+        SemanticsIds.reviewIdentifyFailed,
+      );
+      expect(failed, findsOne);
+      expect(
+        find.descendant(of: failed, matching: find.text('Could not identify')),
+        findsOne,
+      );
+      expect(retry(), findsOne);
+      expect(find.text('No candidates found'), findsNothing);
+      expect(
+        find.bySemanticsIdentifier(SemanticsIds.reviewAcceptBestWithheld),
+        findsNothing,
+      );
+      expect(find.text('No match was found to accept'), findsNothing);
+    });
+
+    testWidgets('a decided entry keeps the title and offers no search', (
+      tester,
+    ) async {
+      await _mount(
+        tester,
+        _repo(_entry(status: 'skipped', identifyFailure: 'exhausted')),
+      );
+      await tester.pumpAndSettle();
+
+      final failed = find.bySemanticsIdentifier(
+        SemanticsIds.reviewIdentifyFailed,
+      );
+      expect(
+        find.descendant(of: failed, matching: find.text('Could not identify')),
+        findsOne,
+      );
+      expect(retry(), findsNothing);
+    });
+
+    testWidgets('an entry that found nothing keeps saying so', (tester) async {
+      await _mount(tester, _repo(_entry(acceptBestWithheld: 'no-candidates')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('No candidates found'), findsOne);
+      expect(find.text('No match was found to accept'), findsOne);
+      expect(
+        find.bySemanticsIdentifier(SemanticsIds.reviewIdentifyFailed),
+        findsNothing,
+      );
+      expect(retry(), findsNothing);
+    });
+
+    testWidgets('Search again re-runs what the entry last searched', (
+      tester,
+    ) async {
+      final repo = _repo(
+        _entry(
+          identifyFailure: 'exhausted',
+          stored: const ReviewOverride(
+            artist: 'Nas',
+            album: 'Stillmatic',
+            title: "How Ya Livin'",
+          ),
+        ),
+      );
+      await _mount(tester, repo);
+      await tester.pumpAndSettle();
+
+      // The stored search is open, so its own button is the way to run it.
+      await _submit(tester);
+      await tester.pumpAndSettle();
+
+      expect(repo.reidentifyCalls, hasLength(1));
+      final call = repo.reidentifyCalls.single;
+      expect(call.entryId, 'rv-1');
+      expect(call.artist, 'Nas');
+      expect(call.album, 'Stillmatic');
+      expect(call.title, "How Ya Livin'");
+    });
+
+    testWidgets('one Search again shows while the stored search is open', (
+      tester,
+    ) async {
+      await _mount(
+        tester,
+        _repo(
+          _entry(
+            identifyFailure: 'exhausted',
+            stored: const ReviewOverride(artist: 'Nas', album: 'Stillmatic'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(retry(), findsNothing);
+      expect(find.text('Search again'), findsOne);
+      expect(find.text('Could not identify'), findsOne);
+    });
+
+    testWidgets(
+      'the failure line offers no Search again off the music medium',
+      (tester) async {
+        await _mount(
+          tester,
+          _repo(
+            _entry(
+              identifyFailure: 'exhausted',
+              mediaType: MediaType.audiobook,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Could not identify'), findsOne);
+        expect(retry(), findsNothing);
+        expect(find.text('Search again'), findsNothing);
+      },
+    );
+
+    testWidgets('the failure line hands over to the search as it opens', (
+      tester,
+    ) async {
+      await _mount(tester, _repo(_entry(identifyFailure: 'exhausted')));
+      await tester.pumpAndSettle();
+      final toggle = find.bySemanticsIdentifier(
+        SemanticsIds.reviewIdentifyToggle,
+      );
+
+      expect(retry(), findsOne);
+      expect(find.text('Search again'), findsOne);
+
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(retry(), findsNothing);
+      expect(find.text('Search again'), findsOne);
+
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(retry(), findsOne);
+      expect(find.text('Search again'), findsOne);
+    });
+
+    testWidgets('clearing the stored search leaves its fold open', (
+      tester,
+    ) async {
+      await _mount(
+        tester,
+        _repo(
+          _entry(
+            identifyFailure: 'exhausted',
+            stored: const ReviewOverride(artist: 'Nas', album: 'Stillmatic'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.enterText(_field('artist'), '');
+      await tester.enterText(_field('album'), '');
+      await _submit(tester);
+      await tester.pumpAndSettle();
+
+      expect(_field('artist'), findsOne, reason: 'only a toggle moves it');
+      expect(retry(), findsNothing);
+      expect(find.text('Search again'), findsOne);
+    });
+
+    testWidgets('a stored search that arrives later leaves a shut fold shut', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(800, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final repo = _repo(_entry(identifyFailure: 'exhausted'));
+      final container = appContainer(repo: repo);
+      await mountApp(
+        tester,
+        const ReviewEntryScreen(entryId: 'rv-1'),
+        container: container,
+        routed: false,
+      );
+      await tester.pumpAndSettle();
+      expect(_field('artist'), findsNothing);
+      expect(retry(), findsOne);
+
+      repo.reviewEntryDetails['rv-1'] = _entry(
+        identifyFailure: 'exhausted',
+        stored: const ReviewOverride(artist: 'Nas', album: 'Stillmatic'),
+      );
+      container.invalidate(reviewEntryProvider('rv-1'));
+      await tester.pumpAndSettle();
+
+      expect(_field('artist'), findsNothing, reason: 'still shut');
+      expect(retry(), findsOne);
+      expect(find.text('Search again'), findsOne);
+    });
+
+    group('with the earlier candidates kept', () {
+      const kept = [
+        ReviewCandidate(
+          mbid: 'mb-1',
+          title: 'Stillmatic',
+          artist: 'Nas',
+          similarityPct: 90,
+        ),
+      ];
+
+      testWidgets('a failure line sits above them and they stay', (
+        tester,
+      ) async {
+        final repo = _repo(
+          _entry(identifyFailure: 'exhausted', candidates: kept),
+        );
+        await _mount(tester, repo);
+        await tester.pumpAndSettle();
+
+        final failed = find.bySemanticsIdentifier(
+          SemanticsIds.reviewIdentifyFailed,
+        );
+        expect(failed, findsOne);
+        expect(
+          find.descendant(
+            of: failed,
+            matching: find.text('Could not identify'),
+          ),
+          findsOne,
+        );
+        expect(retry(), findsOne);
+        expect(find.text('No candidates found'), findsNothing);
+        expect(find.textContaining('Stillmatic'), findsWidgets);
+        expect(
+          tester.getTopLeft(failed).dy,
+          lessThan(
+            tester.getTopLeft(find.textContaining('Stillmatic').first).dy,
+          ),
+        );
+
+        await tester.tap(retry());
+        await tester.pumpAndSettle();
+        expect(repo.reidentifyCalls, hasLength(1));
+      });
+
+      testWidgets('a decided entry shows no failure over its candidates', (
+        tester,
+      ) async {
+        await _mount(
+          tester,
+          _repo(
+            _entry(
+              status: 'skipped',
+              identifyFailure: 'exhausted',
+              candidates: kept,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.bySemanticsIdentifier(SemanticsIds.reviewIdentifyFailed),
+          findsNothing,
+        );
+        expect(retry(), findsNothing);
+      });
+
+      testWidgets('a search that is running shows no failure', (tester) async {
+        await _mount(
+          tester,
+          _repo(
+            _entry(
+              identifying: true,
+              identifyFailure: 'exhausted',
+              candidates: kept,
+            ),
+          ),
+        );
+        for (var i = 0; i < 3; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+
+        expect(
+          find.bySemanticsIdentifier(SemanticsIds.reviewIdentifyFailed),
+          findsNothing,
+        );
+      });
+    });
+
+    testWidgets('Search again with nothing stored sends empty fields', (
+      tester,
+    ) async {
+      final repo = _repo(_entry(identifyFailure: 'exhausted'));
+      await _mount(tester, repo);
+      await tester.pumpAndSettle();
+
+      await tester.tap(retry());
+      await tester.pumpAndSettle();
+
+      final call = repo.reidentifyCalls.single;
+      expect(call.artist, '');
+      expect(call.album, '');
+      expect(call.title, '');
+    });
+  });
+
+  group('the identifying line', () {
+    Future<String> stateText(WidgetTester tester, String? identifyState) async {
+      await _mount(
+        tester,
+        _repo(_entry(identifying: true, identifyState: identifyState)),
+      );
+      // Frames rather than settling: a running line's spinner never stops.
+      for (var i = 0; i < 3; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      final line = find.bySemanticsIdentifier(SemanticsIds.reviewIdentifyState);
+      expect(line, findsOne);
+      return tester
+          .widgetList<Text>(
+            find.descendant(of: line, matching: find.byType(Text)),
+          )
+          .map((t) => t.data)
+          .join();
+    }
+
+    testWidgets('tells queued, running and retrying apart', (tester) async {
+      final queued = await stateText(tester, 'queued');
+      final running = await stateText(tester, 'running');
+      final retrying = await stateText(tester, 'retrying');
+
+      expect(running, 'Identifying: candidate lookup is still running');
+      expect({queued, running, retrying}, hasLength(3));
+      expect(queued, contains('Waiting'));
+      expect(retrying, contains('a few minutes'));
+    });
+
+    testWidgets('an unknown state reads as running', (tester) async {
+      expect(
+        await stateText(tester, 'soon'),
+        'Identifying: candidate lookup is still running',
+      );
+    });
+
+    testWidgets('only a running line draws the spinner', (tester) async {
+      for (final (state, spins) in [
+        ('queued', false),
+        ('running', true),
+        ('retrying', false),
+      ]) {
+        await stateText(tester, state);
+        expect(
+          find.descendant(
+            of: find.bySemanticsIdentifier(SemanticsIds.reviewIdentifyState),
+            matching: find.byType(WaxSpinner),
+          ),
+          spins ? findsOne : findsNothing,
+          reason: state,
+        );
+      }
+    });
   });
 }

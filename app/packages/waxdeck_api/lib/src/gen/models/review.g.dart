@@ -379,6 +379,8 @@ class ReviewEntry {
     this.duplicateCount = 0,
     this.libraryPid,
     this.uploadedBy,
+    this.identifyState,
+    this.identifyFailure,
     this.best,
     this.appliedMbid,
     this.decidedAt,
@@ -431,6 +433,20 @@ class ReviewEntry {
   /// the best summary fill in when it finishes (the entry invalidates over the
   /// event channel).
   final bool identifying;
+
+  /// Where an identifying entry's job stands while `identifying` is true.
+  /// `queued` waits its turn, `running` is being identified now, `retrying`
+  /// waits out a pause after a failed attempt before it runs again. Absent when
+  /// `identifying` is false. A string, not a closed enum.
+  final String? identifyState;
+
+  /// Set when the last identification ended with no answer because every
+  /// attempt failed (a lookup service refused, failed or did not answer, or an
+  /// attempt ran out of time). Candidates the entry still shows come from an
+  /// earlier search, an empty list is no finding, and a new search may answer.
+  /// Value `exhausted`. Absent otherwise, and cleared when a new search starts.
+  /// A string, not a closed enum.
+  final String? identifyFailure;
 
   final CandidateSummary? best;
 
@@ -502,6 +518,8 @@ class ReviewEntryDetail extends ReviewEntry {
     super.duplicateCount,
     super.libraryPid,
     super.uploadedBy,
+    super.identifyState,
+    super.identifyFailure,
     super.best,
     super.appliedMbid,
     super.decidedAt,
@@ -562,12 +580,12 @@ class ReviewEntryDetail extends ReviewEntry {
   /// other candidates, a recording search listed more releases than it fetched,
   /// all of one recording, or it counted more recordings than it listed and
   /// either the last it listed matched as well as the top's recording or the
-  /// top's recording was not among those listed); `no-candidates`, nothing was
-  /// found. Present only on a pending entry whose last identification did not
-  /// apply a match for one of those reasons. Absent otherwise: for a submission
-  /// that did not ask, while identifying, for an entry held back by a typed
-  /// search, a possible duplicate or the library's matching mode, and once the
-  /// entry is decided.
+  /// top's recording was not among those listed, or a lookup the search needed
+  /// failed); `no-candidates`, nothing was found. Present only on a pending
+  /// entry whose last identification did not apply a match for one of those
+  /// reasons. Absent otherwise: for a submission that did not ask, while
+  /// identifying, for an entry held back by a typed search, a possible
+  /// duplicate or the library's matching mode, and once the entry is decided.
   final String? acceptBestWithheld;
 
   /// True once any of the unit's files has entered the library, or was already

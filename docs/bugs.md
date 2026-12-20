@@ -42,8 +42,4 @@ List of current bugs or correctness issues. Also an area for me to keep my rambl
 
 [12-20-26] In the review queue, there is no way to tell the difference between the options of "From source title" and "Unofficial release" and the "Keep as is" button. Ideally need an intuitive way of dealing with this without having to have a direct text explaination comparing them.
 
-[12-20-26] https://youtu.be/z2Ts8JUonlE when downloading claimed there were no matches initially but when you search with the same options it used it gives a correct match.
-
-[12-20-26] When downloading this playlist https://youtube.com/playlist?list=PLdmuawL0MnTd9DVQjap6ZEPHC8gYwUS2C, about 7 tracks seemed to be stuck in never ending identifying states. (see identifying.png)
-
 [12-20-26] Should expand on the backup section. I believe it currently creates a backup for everything. Should by able to choose what you back up including the audio files. Should defaujlt to backing up everything except for audio files. Maybe even allow users to select compression format and compress level (if available for type) with reasonable defaults.

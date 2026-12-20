@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -15,6 +16,8 @@ import (
 // CoverArtConfig configures the Cover Art Archive client. Zero values
 // take the documented defaults.
 type CoverArtConfig struct {
+	// Log receives a Debug line per network answer; nil logs nothing.
+	Log *slog.Logger
 	// BaseURL defaults to "https://coverartarchive.org".
 	BaseURL string
 	// UserAgent is required by MusicBrainz etiquette (the archive is
@@ -104,7 +107,7 @@ func NewCoverArt(cfg CoverArtConfig) *CoverArt {
 		maxBytes:   maxBytes,
 		client:     client,
 		agent:      ua,
-		core:       newCore(client, ua, interval),
+		core:       withLog(newCore(client, ua, interval), cfg.Log),
 		missTTL:    missTTL,
 		maxMisses:  maxMisses,
 		misses:     map[string]time.Time{},
@@ -224,7 +227,15 @@ func (c *CoverArt) fetchFront(ctx context.Context, key, raw string) ([]byte, str
 		return nil, "", err
 	}
 	req.Header.Set("User-Agent", c.agent)
+	// Pushed and logged as core's own requests are: a refusal holds the
+	// archive's next fetch back, and every answer writes its Debug line.
+	began := time.Now()
 	resp, err := c.client.Do(req)
+	if err == nil && isThrottle(resp.StatusCode) {
+		c.core.throttled(u, resp, time.Since(began))
+	} else {
+		c.core.debugAnswer(u, statusOf(resp), time.Since(began), err)
+	}
 	if err != nil {
 		return nil, "", err
 	}

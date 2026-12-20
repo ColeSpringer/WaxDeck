@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -17,6 +18,8 @@ import (
 // FanartTVConfig configures the fanart.tv cover provider. Zero values
 // take the documented defaults.
 type FanartTVConfig struct {
+	// Log receives a Debug line per network answer; nil logs nothing.
+	Log *slog.Logger
 	// BaseURL defaults to "https://webservice.fanart.tv".
 	BaseURL string
 	// APIKey is required for use; when empty, Enrich always returns a
@@ -67,7 +70,7 @@ func NewFanartTV(cfg FanartTVConfig) *FanartTV {
 		base:   strings.TrimRight(base, "/"),
 		apiKey: cfg.APIKey,
 		ttl:    ttl,
-		core:   newCore(cfg.HTTPClient, ua, interval),
+		core:   withLog(newCore(cfg.HTTPClient, ua, interval), cfg.Log),
 	}
 }
 

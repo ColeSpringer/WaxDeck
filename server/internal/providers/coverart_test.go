@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -1145,5 +1146,48 @@ func TestCoverArtFetchCheckRunsAfterTheWait(t *testing.T) {
 	}
 	if hitsAtCheck != 1 || hits.Load() != 2 {
 		t.Fatalf("check saw %d requests, archive saw %d, want 1 then 2", hitsAtCheck, hits.Load())
+	}
+}
+
+// An archive answer is paced and logged as every other provider's: a 503
+// pushes the archive's host out by its Retry-After, and each answer writes
+// one Debug line.
+func TestCoverArtAnswersArePushedAndLogged(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		status int
+		want   string
+		pushed bool
+	}{
+		{"a refusal", http.StatusServiceUnavailable, "status=503", true},
+		{"a cover", http.StatusOK, "status=200", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if c.status != http.StatusOK {
+					w.Header().Set("Retry-After", "30")
+					w.WriteHeader(c.status)
+					return
+				}
+				w.Write(pngBytes())
+			}))
+			defer srv.Close()
+			var logged bytes.Buffer
+			caa := NewCoverArt(CoverArtConfig{
+				BaseURL: srv.URL, HTTPClient: srv.Client(), MinInterval: time.Nanosecond,
+				Log: slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug})),
+			})
+			_, _, err := caa.FrontCover(context.Background(), "rel-1")
+			if (err == nil) != (c.status == http.StatusOK) || (c.pushed && !errors.Is(err, ErrThrottled)) {
+				t.Fatalf("err = %v", err)
+			}
+			out := logged.String()
+			if n := strings.Count(out, "level=DEBUG"); n != 1 || !strings.Contains(out, c.want) || !strings.Contains(out, "path=/release/rel-1/front-500") {
+				t.Fatalf("log has %d debug lines, want one with %s and the path:\n%s", n, c.want, out)
+			}
+			if ahead := hostAhead(caa.core, srv); c.pushed != (ahead > 25*time.Second) {
+				t.Fatalf("host's next slot %v ahead, pushed want %v", ahead, c.pushed)
+			}
+		})
 	}
 }

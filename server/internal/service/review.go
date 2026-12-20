@@ -41,11 +41,19 @@ type ReviewEntryDTO struct {
 	LibraryPID  string
 	UploadedBy  string
 	Identifying bool
-	Best        *CandidateSummaryDTO
-	AppliedMBID string
-	CreatedAt   time.Time
-	DecidedAt   time.Time
-	DecidedBy   string
+	// IdentifyState is where an identifying entry's job stands
+	// (identifyQueued, identifyRunning, identifyRetrying), empty when
+	// the entry is not identifying.
+	IdentifyState string
+	// IdentifyFailure is why the last identification ended with no
+	// answer (wdb.IdentifyExhausted), empty for none and while
+	// identifying.
+	IdentifyFailure string
+	Best            *CandidateSummaryDTO
+	AppliedMBID     string
+	CreatedAt       time.Time
+	DecidedAt       time.Time
+	DecidedBy       string
 	// DuplicateCount is how many of the unit's files arrived carrying a
 	// duplicate warning.
 	DuplicateCount int
@@ -145,6 +153,9 @@ func reviewDTO(e wdb.ReviewEntry) ReviewEntryDTO {
 		CreatedAt:   time.Unix(0, e.CreatedAtNS).UTC(),
 		DecidedBy:   e.DecidedBy,
 	}
+	if !e.Identifying {
+		dto.IdentifyFailure = e.IdentifyFailure
+	}
 	if e.DecidedAtNS > 0 {
 		dto.DecidedAt = time.Unix(0, e.DecidedAtNS).UTC()
 	}
@@ -210,9 +221,14 @@ func (l *Ingest) ListReviewQueue(ctx context.Context, uc *UserCtx, status, curso
 		return nil, "", &Error{Kind: KindInternal, Err: err}
 	}
 	art := l.entriesArt(ctx, uc, rows)
+	states, err := l.identifyStates(ctx, rows...)
+	if err != nil {
+		return nil, "", &Error{Kind: KindInternal, Err: err}
+	}
 	out := make([]ReviewEntryDTO, 0, len(rows))
 	for _, r := range rows {
 		dto := reviewDTO(r)
+		dto.IdentifyState = states[r.ID]
 		dto.ArtPID, dto.ArtHash = art[r.ID].ref, art[r.ID].hash
 		dto.DuplicateCount = dups[r.ID]
 		dto.Revertible = mayUndo(uc, &r, func() bool { return l.stagedFilesGone(uploads[r.ID]) })
@@ -224,6 +240,40 @@ func (l *Ingest) ListReviewQueue(ctx context.Context, uc *UserCtx, status, curso
 		next = encodeTimeCursor(last.CreatedAtNS, last.ID)
 	}
 	return out, next, nil
+}
+
+// identifyStates reads where the identifying entries' jobs stand, in one
+// read: running while a run holds the lease, retrying while a failed
+// attempt holds it back, queued otherwise (with no job too). An entry
+// not identifying is absent.
+func (l *Ingest) identifyStates(ctx context.Context, rows ...wdb.ReviewEntry) (map[string]string, error) {
+	var ids []string
+	for _, r := range rows {
+		if r.Identifying {
+			ids = append(ids, r.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	jobs, err := l.db.MatchJobs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().UnixNano()
+	out := make(map[string]string, len(ids))
+	for _, id := range ids {
+		job := jobs[id]
+		switch {
+		case job.LeaseUntilNS > now:
+			out[id] = identifyRunning
+		case job.NextAtNS > now:
+			out[id] = identifyRetrying
+		default:
+			out[id] = identifyQueued
+		}
+	}
+	return out, nil
 }
 
 // reviewEntryForCaller loads an entry the caller may see.
@@ -251,6 +301,10 @@ func (l *Ingest) GetReviewEntry(ctx context.Context, uc *UserCtx, id string) (Re
 	if err := json.Unmarshal([]byte(e.Payload), &payload); err != nil {
 		return ReviewDetailDTO{}, &Error{Kind: KindInternal, Err: err}
 	}
+	states, err := l.identifyStates(ctx, e)
+	if err != nil {
+		return ReviewDetailDTO{}, &Error{Kind: KindInternal, Err: err}
+	}
 	// Someone is looking: its covers go ahead of the worker's other work.
 	l.coversOpened(&e, payload.Candidates)
 	detail := ReviewDetailDTO{
@@ -263,6 +317,7 @@ func (l *Ingest) GetReviewEntry(ctx context.Context, uc *UserCtx, id string) (Re
 		// and auto-apply compare its text.
 		CandidateArt: l.candidateArt(payload.Candidates),
 	}
+	detail.IdentifyState = states[e.ID]
 	// The caller passed reviewEntryForCaller, so it is the entry's
 	// submitter or an administrator: the name goes to no one else.
 	if e.UploadedBy != "" {
@@ -392,6 +447,11 @@ func (l *Ingest) stagedFilesGone(uploads []wdb.Upload) bool {
 // entryDTO is e as uc reads it, revertible and art filled.
 func (l *Ingest) entryDTO(ctx context.Context, uc *UserCtx, e wdb.ReviewEntry) ReviewEntryDTO {
 	dto := reviewDTO(e)
+	states, err := l.identifyStates(ctx, e)
+	if err != nil {
+		l.log.Warn("reading an entry's identify job", "entry", e.ID, "err", err)
+	}
+	dto.IdentifyState = states[e.ID]
 	dto.ArtPID, dto.ArtHash = l.entryArt(ctx, uc, e)
 	dto.Revertible = mayUndo(uc, &e, func() bool {
 		rows, err := l.db.ListUploadsByReviewEntry(ctx, e.ID)

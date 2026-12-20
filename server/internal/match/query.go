@@ -121,9 +121,19 @@ func judgedTitle(title string, tails []string) string {
 }
 
 // judgedTrack is t with judgedQuery's artist and title, for judging a
-// one-track unit. ok is false when that changes nothing.
+// one-track unit, or what somebody typed for either, as recordingQuery
+// searches it: a typed title is never split into an artist. ok is false when
+// that changes nothing.
 func judgedTrack(t Track) (Track, bool) {
 	artist, title := judgedQuery(t)
+	if q := t.Query; q != nil {
+		if v := strings.TrimSpace(q.Artist); v != "" {
+			artist = v
+		}
+		if sourcenoise.CoreTitle(q.Title) != "" {
+			title = judgedTitle(sourcenoise.VersionTails(q.Title))
+		}
+	}
 	if title == "" ||
 		(title == strings.TrimSpace(t.Tags["TITLE"]) && artist == strings.TrimSpace(t.Tags["ARTIST"])) {
 		return t, false

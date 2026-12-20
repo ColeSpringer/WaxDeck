@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -13,6 +14,8 @@ import (
 // PodcastDirectoryConfig configures the podcast name search. Zero
 // values take the documented defaults.
 type PodcastDirectoryConfig struct {
+	// Log receives a Debug line per network answer; nil logs nothing.
+	Log *slog.Logger
 	// BaseURL defaults to "https://itunes.apple.com" (key-free API).
 	BaseURL string
 	// UserAgent defaults to the WaxDeck identifying string.
@@ -99,7 +102,7 @@ func NewPodcastDirectory(cfg PodcastDirectoryConfig) *PodcastDirectory {
 	return &PodcastDirectory{
 		base: strings.TrimRight(base, "/"),
 		ttl:  ttl,
-		core: newBoundedCore(cfg.HTTPClient, ua, interval, directoryCacheEntries),
+		core: withLog(newBoundedCore(cfg.HTTPClient, ua, interval, directoryCacheEntries), cfg.Log),
 	}
 }
 

@@ -101,6 +101,7 @@ func NewHTTPBridge(ctx context.Context, cfg HTTPBridgeConfig) (*HTTPBridge, erro
 	if b.log == nil {
 		b.log = slog.New(slog.DiscardHandler)
 	}
+	b.core.log = b.log
 	if cfg.Token != "" {
 		b.core.authorization = "Bearer " + cfg.Token
 	}

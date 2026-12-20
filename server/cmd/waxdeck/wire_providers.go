@@ -74,7 +74,7 @@ func newMatchSource(cfg matchingConfig, agent string, log *slog.Logger) *waxprov
 	if cfg.on {
 		matchSource = &waxproviders.Source{
 			MB: waxproviders.NewMusicBrainz(waxproviders.MusicBrainzConfig{BaseURL: cfg.musicBrainzBase, UserAgent: agent, Log: log}),
-			Acoust: waxproviders.NewAcoustID(waxproviders.AcoustIDConfig{
+			Acoust: waxproviders.NewAcoustID(waxproviders.AcoustIDConfig{Log: log,
 				APIKey: cfg.acoustIDKey, UserAgent: agent,
 			}),
 		}
@@ -98,28 +98,28 @@ func buildEnrichmentProviders(ctx context.Context, cfg matchingConfig, agent str
 	}
 	enrichProviders := []enrich.Provider{
 		hideArtistArt(deezer),
-		waxproviders.NewITunes(waxproviders.ITunesConfig{UserAgent: agent}),
+		waxproviders.NewITunes(waxproviders.ITunesConfig{Log: log, UserAgent: agent}),
 	}
 	if cfg.discogsToken != "" {
-		enrichProviders = append(enrichProviders, waxproviders.NewDiscogs(waxproviders.DiscogsConfig{Token: cfg.discogsToken, UserAgent: agent}))
+		enrichProviders = append(enrichProviders, waxproviders.NewDiscogs(waxproviders.DiscogsConfig{Log: log, Token: cfg.discogsToken, UserAgent: agent}))
 	}
 	// The book ladder, identifier-anchored end first: Audnexus answers
 	// the ASIN outright, Hardcover bridges an ASIN to the ISBN the two
 	// fallbacks key on, and the fallbacks also take a name-gated title
 	// search for books carrying neither identifier's answer yet.
-	enrichProviders = append(enrichProviders, waxproviders.NewAudnexus(waxproviders.AudnexusConfig{UserAgent: agent}))
+	enrichProviders = append(enrichProviders, waxproviders.NewAudnexus(waxproviders.AudnexusConfig{Log: log, UserAgent: agent}))
 	if cfg.hardcoverKey != "" {
-		enrichProviders = append(enrichProviders, waxproviders.NewHardcover(waxproviders.HardcoverConfig{Token: cfg.hardcoverKey, UserAgent: agent}))
+		enrichProviders = append(enrichProviders, waxproviders.NewHardcover(waxproviders.HardcoverConfig{Log: log, Token: cfg.hardcoverKey, UserAgent: agent}))
 	}
 	enrichProviders = append(enrichProviders,
-		waxproviders.NewGoogleBooks(waxproviders.GoogleBooksConfig{APIKey: cfg.googleBooksKey, UserAgent: agent}),
-		waxproviders.NewOpenLibrary(waxproviders.OpenLibraryConfig{UserAgent: agent}),
+		waxproviders.NewGoogleBooks(waxproviders.GoogleBooksConfig{Log: log, APIKey: cfg.googleBooksKey, UserAgent: agent}),
+		waxproviders.NewOpenLibrary(waxproviders.OpenLibraryConfig{Log: log, UserAgent: agent}),
 	)
 	// fanart.tv is registered ahead of the other art providers, so it
 	// leads the default order: it is the only one answering per role.
 	// One client for the same pacing reason as Deezer's.
 	if cfg.fanartTVKey != "" {
-		fanart := waxproviders.NewFanartTV(waxproviders.FanartTVConfig{APIKey: cfg.fanartTVKey, UserAgent: agent})
+		fanart := waxproviders.NewFanartTV(waxproviders.FanartTVConfig{Log: log, APIKey: cfg.fanartTVKey, UserAgent: agent})
 		enrichProviders = append([]enrich.Provider{hideArtistArt(fanart)}, enrichProviders...)
 	}
 	// Custom providers ride ahead of everything: an operator who wired a

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -18,6 +19,8 @@ import (
 // AudnexusConfig configures the Audnexus audiobook provider. Zero values
 // take the documented defaults.
 type AudnexusConfig struct {
+	// Log receives a Debug line per network answer; nil logs nothing.
+	Log *slog.Logger
 	// BaseURL defaults to "https://api.audnex.us" (key-free API).
 	BaseURL string
 	// UserAgent defaults to the WaxDeck identifying string.
@@ -59,7 +62,7 @@ func NewAudnexus(cfg AudnexusConfig) *Audnexus {
 	return &Audnexus{
 		base: strings.TrimRight(base, "/"),
 		ttl:  ttl,
-		core: newCore(cfg.HTTPClient, ua, interval),
+		core: withLog(newCore(cfg.HTTPClient, ua, interval), cfg.Log),
 	}
 }
 

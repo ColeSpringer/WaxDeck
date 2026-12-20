@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/url"
@@ -19,6 +20,8 @@ import (
 // DeezerConfig configures the Deezer cover provider. Zero values take
 // the documented defaults.
 type DeezerConfig struct {
+	// Log receives a Debug line per network answer; nil logs nothing.
+	Log *slog.Logger
 	// BaseURL defaults to "https://api.deezer.com" (key-free API).
 	BaseURL string
 	// UserAgent defaults to the WaxDeck identifying string.
@@ -63,7 +66,7 @@ func NewDeezer(cfg DeezerConfig) *Deezer {
 	return &Deezer{
 		base:      strings.TrimRight(base, "/"),
 		ttl:       ttl,
-		core:      newCore(cfg.HTTPClient, ua, interval),
+		core:      withLog(newCore(cfg.HTTPClient, ua, interval), cfg.Log),
 		quotaWait: deezerQuotaWindow,
 	}
 }

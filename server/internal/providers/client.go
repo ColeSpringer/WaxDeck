@@ -16,12 +16,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // ErrThrottled reports a 429 or 503 from a remote service. Callers treat
@@ -49,7 +52,21 @@ const (
 	maxResponseBytes = 16 << 20
 	// maxImageBytes bounds an image download.
 	maxImageBytes = 8 << 20
+
+	// A host that says slow down is left alone for its Retry-After, kept
+	// between throttleFloor and throttleCap: a header of zero or one in
+	// hours would otherwise hammer it or park a whole identify run.
+	throttleFloor = 1 * time.Second
+	throttleCap   = 60 * time.Second
+	// throttleRetries is how many more times a refused request is asked,
+	// each after the host's push, before it fails as ErrThrottled.
+	throttleRetries = 4
 )
+
+// throttleFallback is the push for a refusal without a readable
+// Retry-After, about what a loaded MusicBrainz needs to recover. A variable
+// so the package's tests need not wait it out.
+var throttleFallback = 5 * time.Second
 
 // core is the shared HTTP helper behind every client in the package. It
 // paces requests per host with a minimum interval, caches 200 responses
@@ -66,6 +83,9 @@ type core struct {
 
 	mu    sync.Mutex
 	hosts map[string]*hostPace
+
+	// log receives one Debug line per network answer; nil logs nothing.
+	log *slog.Logger
 
 	cacheMu sync.Mutex
 	cache   map[string]cacheEntry
@@ -93,6 +113,12 @@ func newCore(client *http.Client, userAgent string, minInterval time.Duration) *
 	return newBoundedCore(client, userAgent, minInterval, maxCacheEntries)
 }
 
+// withLog gives the core the provider's logger.
+func withLog(c *core, log *slog.Logger) *core {
+	c.log = log
+	return c
+}
+
 // newBoundedCore is newCore with an explicit cache bound, for a client
 // whose cache keys are free text rather than catalog-derived.
 func newBoundedCore(client *http.Client, userAgent string, minInterval time.Duration, maxEntries int) *core {
@@ -115,7 +141,7 @@ func newBoundedCore(client *http.Client, userAgent string, minInterval time.Dura
 
 // get performs a paced, cached GET. It returns the body and status code;
 // the caller decides how to treat non-200 statuses (except 429/503, which
-// surface as ErrThrottled).
+// are retried and then surface as ErrThrottled).
 func (c *core) get(ctx context.Context, rawURL string, ttl time.Duration) ([]byte, int, error) {
 	return c.do(ctx, http.MethodGet, rawURL, "", nil, ttl, nil, "")
 }
@@ -161,38 +187,56 @@ func (c *core) do(ctx context.Context, method, rawURL, contentType string, reqBo
 	if err != nil {
 		return nil, 0, fmt.Errorf("providers: parse url %q: %w", safe, err)
 	}
-	if err := c.pace(ctx, u.Host); err != nil {
-		return nil, 0, fmt.Errorf("providers: wait for %s: %w", u.Host, err)
-	}
-	var rd io.Reader
-	if reqBody != nil {
-		rd = bytes.NewReader(reqBody)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, rawURL, rd)
-	if err != nil {
-		return nil, 0, fmt.Errorf("providers: build request for %s: %w", safe, err)
-	}
-	req.Header.Set("User-Agent", c.userAgent)
-	if c.authorization != "" {
-		req.Header.Set("Authorization", c.authorization)
-	}
-	if contentType != "" {
-		req.Header.Set("Content-Type", contentType)
-	}
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		// A transport failure is a *url.Error carrying the full URL
-		// inside its own message, so wrapping it verbatim would undo the
-		// stripping above; the inner cause is kept, the echo is not.
-		if uerr, ok := errors.AsType[*url.Error](err); ok {
-			return nil, 0, fmt.Errorf("providers: request %s: %s: %w", safe, uerr.Op, uerr.Err)
+	// A refusal is asked again after the host's push: a loaded MusicBrainz
+	// sheds a share of requests and answers the rest.
+	var resp *http.Response
+	for attempt := 0; ; attempt++ {
+		if err := c.pace(ctx, u.Host); err != nil {
+			if attempt > 0 {
+				// Ended while a refusal was waited out: still the throttle.
+				return nil, 0, fmt.Errorf("providers: %s: %w: %w", u.Host, ErrThrottled, err)
+			}
+			return nil, 0, fmt.Errorf("providers: wait for %s: %w", u.Host, err)
 		}
-		return nil, 0, fmt.Errorf("providers: request %s: %w", safe, err)
+		var rd io.Reader
+		if reqBody != nil {
+			rd = bytes.NewReader(reqBody)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, rawURL, rd)
+		if err != nil {
+			return nil, 0, fmt.Errorf("providers: build request for %s: %w", safe, err)
+		}
+		req.Header.Set("User-Agent", c.userAgent)
+		if c.authorization != "" {
+			req.Header.Set("Authorization", c.authorization)
+		}
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		}
+		began := time.Now()
+		resp, err = c.httpClient.Do(req)
+		if err != nil {
+			c.debugAnswer(u, 0, time.Since(began), err)
+			// A transport failure is a *url.Error carrying the full URL
+			// inside its own message, so wrapping it verbatim would undo
+			// the stripping above; the inner cause is kept, the echo is
+			// not.
+			if uerr, ok := errors.AsType[*url.Error](err); ok {
+				return nil, 0, fmt.Errorf("providers: request %s: %s: %w", safe, uerr.Op, uerr.Err)
+			}
+			return nil, 0, fmt.Errorf("providers: request %s: %w", safe, err)
+		}
+		if !isThrottle(resp.StatusCode) {
+			c.debugAnswer(u, resp.StatusCode, time.Since(began), nil)
+			break
+		}
+		wait := c.throttled(u, resp, time.Since(began))
+		resp.Body.Close()
+		if attempt == throttleRetries || !c.roomToRetry(ctx, u.Host, wait) {
+			return nil, resp.StatusCode, fmt.Errorf("providers: %s: %w", u.Host, ErrThrottled)
+		}
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
-		return nil, resp.StatusCode, fmt.Errorf("providers: %s: %w", u.Host, ErrThrottled)
-	}
 	body, err := readCapped(resp.Body, maxResponseBytes)
 	if err != nil {
 		return nil, resp.StatusCode, fmt.Errorf("providers: read response from %s: %w", u.Host, err)
@@ -281,6 +325,99 @@ func (c *core) paceFor(ctx context.Context, host string, urgent bool) error {
 		}
 		c.mu.Lock()
 	}
+}
+
+// pushHost moves the host's next slot out to now plus wait, never earlier
+// than it already is. Waiters asleep on the old time wake, read the new one
+// and sleep again.
+func (c *core) pushHost(host string, wait time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	h := c.hosts[host]
+	if h == nil {
+		h = &hostPace{}
+		c.hosts[host] = h
+	}
+	if until := time.Now().Add(wait); until.After(h.next) {
+		h.next = until
+	}
+}
+
+// roomToRetry reports whether the caller's deadline outlasts the host's next
+// slot by another push of wait: a budget shorter than that would spend
+// itself waiting and end in its own error, where at once the caller can
+// still say the service is busy.
+func (c *core) roomToRetry(ctx context.Context, host string, wait time.Duration) bool {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return true
+	}
+	c.mu.Lock()
+	next := c.hosts[host].next
+	c.mu.Unlock()
+	return !deadline.Before(next.Add(wait))
+}
+
+// throttleWait is how long a host that answered 429 or 503 is left alone:
+// its Retry-After (delta-seconds or an HTTP date) kept between the floor and
+// the cap, or the fallback when the header is absent or unreadable.
+func (c *core) throttleWait(h http.Header, now time.Time) time.Duration {
+	v := strings.TrimSpace(h.Get("Retry-After"))
+	wait := throttleFallback
+	if secs, err := strconv.ParseInt(v, 10, 32); err == nil {
+		wait = time.Duration(secs) * time.Second
+	} else if t, err := http.ParseTime(v); err == nil {
+		wait = t.Sub(now)
+	} else {
+		return wait
+	}
+	return min(max(wait, throttleFloor), throttleCap)
+}
+
+// debugAnswer logs one network answer: host, query-stripped path, status
+// and duration, or the error when the transport failed. The error is the
+// bare cause: the *url.Error around it quotes the full URL, key and all.
+func (c *core) debugAnswer(u *url.URL, status int, took time.Duration, err error) {
+	if c.log == nil {
+		return
+	}
+	args := []any{"host", u.Host, "path", u.Path, "ms", took.Milliseconds()}
+	if err != nil {
+		if uerr, ok := errors.AsType[*url.Error](err); ok {
+			err = uerr.Err
+		}
+		c.log.Debug("provider request failed", append(args, "err", err)...)
+		return
+	}
+	c.log.Debug("provider answered", append(args, "status", status)...)
+}
+
+// throttled pushes the host out for a 429 or 503 and logs the answer with
+// what tells a per-address limit from an overload: the Retry-After read,
+// the push applied, any rate-limit headers and the start of the body. It
+// returns the push.
+func (c *core) throttled(u *url.URL, resp *http.Response, took time.Duration) time.Duration {
+	wait := c.throttleWait(resp.Header, time.Now())
+	c.pushHost(u.Host, wait)
+	if c.log == nil {
+		return wait
+	}
+	args := []any{"host", u.Host, "path", u.Path, "ms", took.Milliseconds(), "status", resp.StatusCode,
+		"retry_after", resp.Header.Get("Retry-After"), "push", wait}
+	for _, h := range []string{"X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset"} {
+		if v := resp.Header.Get(h); v != "" {
+			args = append(args, strings.ToLower(h), v)
+		}
+	}
+	head, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
+	args = append(args, "body", strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, string(head)))
+	c.log.Debug("provider throttled", args...)
+	return wait
 }
 
 func (c *core) cached(key string, ttl time.Duration) ([]byte, bool) {
@@ -375,7 +512,13 @@ func fetchImage(ctx context.Context, c *core, rawURL string) ([]byte, string, er
 		}
 		return nil
 	}
+	began := time.Now()
 	resp, err := client.Do(req)
+	if err == nil && isThrottle(resp.StatusCode) {
+		c.throttled(u, resp, time.Since(began))
+	} else {
+		c.debugAnswer(u, statusOf(resp), time.Since(began), err)
+	}
 	if err != nil {
 		return nil, "", fmt.Errorf("providers: fetch image %s: %w", rawURL, err)
 	}
@@ -423,6 +566,17 @@ func fetchImage(ctx context.Context, c *core, rawURL string) ([]byte, string, er
 		}
 	}
 	return body, mediaType, nil
+}
+
+func isThrottle(status int) bool {
+	return status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable
+}
+
+func statusOf(resp *http.Response) int {
+	if resp == nil {
+		return 0
+	}
+	return resp.StatusCode
 }
 
 // stripQuery drops everything from the first "?" on, for URLs quoted in

@@ -14107,6 +14107,10 @@
       }
     }
   },
+  "reviewIdentifyFailedTitle": "Could not identify",
+  "@reviewIdentifyFailedTitle": {
+    "description": "Title of the failure on an entry whose identification ended with no answer: the empty state in place of saying no candidates were found, or a line above the candidates an earlier search left."
+  },
   "reviewIdentifying": "Identifying",
   "@reviewIdentifying": {
     "description": "Beside a spinner on a queue row whose candidate lookup is still running."
@@ -14114,6 +14118,22 @@
   "reviewIdentifyingLong": "Identifying: candidate lookup is still running",
   "@reviewIdentifyingLong": {
     "description": "Beside a spinner on the entry itself, where there is room to say what is happening."
+  },
+  "reviewIdentifyingQueued": "Waiting to identify",
+  "@reviewIdentifyingQueued": {
+    "description": "Beside a still glyph on a queue row whose identification is waiting for its turn."
+  },
+  "reviewIdentifyingQueuedLong": "Waiting to identify",
+  "@reviewIdentifyingQueuedLong": {
+    "description": "Beside a still glyph on the entry itself while its identification waits for its turn."
+  },
+  "reviewIdentifyingRetrying": "Lookup failed, retrying in a few minutes",
+  "@reviewIdentifyingRetrying": {
+    "description": "Beside a still glyph on a queue row whose last lookup failed and will be tried again in a few minutes."
+  },
+  "reviewIdentifyingRetryingLong": "Identifying: a lookup failed and will be tried again in a few minutes",
+  "@reviewIdentifyingRetryingLong": {
+    "description": "Beside a still glyph on the entry itself while it waits a few minutes to try a failed lookup again."
   },
   "reviewJoinedChip": "Added to an item the library already had",
   "@reviewJoinedChip": {
@@ -14230,6 +14250,16 @@
       "summary": {
         "type": "String",
         "example": "9 tracks, 94% Long Exposure, Field Notes (2019)"
+      }
+    }
+  },
+  "reviewRowIdentifyFailed": "{count, plural, =1{1 track, could not identify} other{{count} tracks, could not identify}}",
+  "@reviewRowIdentifyFailed": {
+    "description": "A queue row's second line where identification ended with no answer from the lookup services.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "9"
       }
     }
   },

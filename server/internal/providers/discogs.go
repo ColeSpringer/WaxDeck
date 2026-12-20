@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -17,6 +18,8 @@ import (
 // DiscogsConfig configures the Discogs cover and genre provider. Zero
 // values take the documented defaults.
 type DiscogsConfig struct {
+	// Log receives a Debug line per network answer; nil logs nothing.
+	Log *slog.Logger
 	// BaseURL defaults to "https://api.discogs.com".
 	BaseURL string
 	// Token is a personal access token, required for use; when empty,
@@ -66,7 +69,7 @@ func NewDiscogs(cfg DiscogsConfig) *Discogs {
 		base:  strings.TrimRight(base, "/"),
 		token: cfg.Token,
 		ttl:   ttl,
-		core:  newCore(cfg.HTTPClient, ua, interval),
+		core:  withLog(newCore(cfg.HTTPClient, ua, interval), cfg.Log),
 	}
 	// The header, not a query parameter: a token in the URL rides into
 	// every wrapped transport error and from there into the server log.

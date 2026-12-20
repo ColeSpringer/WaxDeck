@@ -25,6 +25,7 @@ type PodcastDirectoryEntry struct {
 func (l *Podcasts) directorySearch() *providers.PodcastDirectory {
 	l.podcastDirectoryOnce.Do(func() {
 		l.podcastDirectory = providers.NewPodcastDirectory(providers.PodcastDirectoryConfig{
+			Log:       l.log,
 			BaseURL:   l.podcastDirectoryBase,
 			UserAgent: l.UserAgent(),
 		})

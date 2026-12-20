@@ -144,7 +144,9 @@ type FingerprintHit struct {
 
 // CandidateSource supplies release candidates. Implementations own their
 // rate limiting and caching; a clean miss is (nil, nil) or an empty slice,
-// never an error.
+// never an error. An answer cut short by a failed lookup (a search whose
+// release lookups partly failed, a browse whose later page failed) returns
+// what it read beside that error.
 type CandidateSource interface {
 	// ReleaseByMBID fetches one release with its tracklist.
 	ReleaseByMBID(ctx context.Context, mbid string) (*Release, error)
@@ -262,13 +264,12 @@ type Proposal struct {
 	Candidates []Match
 	Decision   Decision
 
-	// judged is the whole ranking accept-best reads, before the cut to
-	// MaxCandidates, scored against judgedUnit; nil reads Candidates. found
-	// is that ranking on the tags as read, Candidates before the cut. listed
-	// is every recording the recording searches listed, and capped says one
-	// listed releases it did not hydrate. unlisted says one counted hits past
-	// its page, and pageEnd is the score its page ended at.
-	judged     []Match
+	// found is the whole ranking accept-best reads, Candidates before the cut
+	// to MaxCandidates (nil reads Candidates), scored against judgedUnit, as
+	// Candidates is. listed is every recording the recording searches listed,
+	// and capped says one listed releases it did not hydrate. unlisted says
+	// one counted hits past its page, and pageEnd is the score its page ended
+	// at.
 	found      []Match
 	judgedUnit Unit
 	weights    Weights
@@ -276,7 +277,14 @@ type Proposal struct {
 	capped     bool
 	unlisted   bool
 	pageEnd    int
+	incomplete error
 }
+
+// Incomplete is the first failure of a lookup the gather needed, where the
+// other paths found candidates anyway; nil for a complete gather. An
+// incomplete proposal never auto-applies and accept-best withholds it: what
+// the failed lookup would have found may be the answer.
+func (p *Proposal) Incomplete() error { return p.incomplete }
 
 // Best returns the top candidate or nil when there is none.
 func (p *Proposal) Best() *Match {

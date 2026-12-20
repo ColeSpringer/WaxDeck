@@ -3,6 +3,7 @@ package match
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -30,6 +31,7 @@ type fakeSource struct {
 	recordingNamed   []string
 	recordingAlbums  []string
 	failAll          bool
+	failRecordings   bool
 }
 
 func (f *fakeSource) ReleaseByMBID(_ context.Context, mbid string) (*Release, error) {
@@ -67,7 +69,7 @@ func (f *fakeSource) SearchRecordings(_ context.Context, artist, title, named, a
 	f.recordingCalls++
 	f.recordingQueries = append(f.recordingQueries, artist+"\x00"+title)
 	f.recordingNamed = append(f.recordingNamed, named)
-	if f.failAll {
+	if f.failAll || f.failRecordings {
 		return RecordingSearch{}, errors.New("provider down")
 	}
 	if rs, ok := f.recordingHits[artist+"\x00"+title]; ok {
@@ -179,6 +181,155 @@ func TestIdentifyTotalFailureReturnsError(t *testing.T) {
 	if _, err := NewEngine(src, Config{}).Identify(context.Background(), engineUnit()); err == nil {
 		t.Fatal("all paths failing with no candidates should error")
 	}
+}
+
+// A loose track's only evidence path is the recording search: when it errors
+// and nothing else found a candidate, the error comes back so the job retries
+// instead of closing as a miss.
+func TestIdentifyRecordingSearchErrorIsNotAMiss(t *testing.T) {
+	u := Unit{Tracks: []Track{{
+		PID: "1", Path: "/x/Song.opus",
+		Tags:        map[string]string{"ARTIST": "Band", "TITLE": "Song"},
+		DurationSec: 200,
+	}}}
+	src := &fakeSource{failRecordings: true}
+	p, err := NewEngine(src, Config{}).Identify(context.Background(), u)
+	if err == nil || p != nil {
+		t.Fatalf("recording search failing with no candidates: got %v, %v, want the error", p, err)
+	}
+	if src.recordingCalls != 1 {
+		t.Fatalf("recording searches = %d, want 1", src.recordingCalls)
+	}
+}
+
+// throttledLookups is a fakeSource whose tagged release lookup or group
+// browse is refused, the way MusicBrainz sheds load: other requests answer.
+type throttledLookups struct {
+	fakeSource
+	tagged, browse bool
+}
+
+var errRefused = errors.New("providers: musicbrainz.org: throttled")
+
+func (s *throttledLookups) ReleaseByMBID(ctx context.Context, mbid string) (*Release, error) {
+	if s.tagged {
+		return nil, errRefused
+	}
+	return s.fakeSource.ReleaseByMBID(ctx, mbid)
+}
+
+func (s *throttledLookups) ReleasesByGroup(ctx context.Context, rg string) ([]*Release, error) {
+	if s.browse {
+		return nil, errRefused
+	}
+	return s.fakeSource.ReleasesByGroup(ctx, rg)
+}
+
+// wantIncomplete checks a proposal a failed lookup left incomplete: kept for
+// review, never applied, and accept-best withholds it.
+func wantIncomplete(t *testing.T, p *Proposal, err error, best string) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("err %v, want the candidates found", err)
+	}
+	if !errors.Is(p.Incomplete(), errRefused) {
+		t.Fatalf("incomplete = %v, want the refused lookup", p.Incomplete())
+	}
+	if p.Best() == nil || p.Best().Release.MBID != best {
+		t.Fatalf("best %v, want %s kept", bestMBID(p), best)
+	}
+	if p.Decision != DecisionReview {
+		t.Fatalf("decision %v, want review", p.Decision)
+	}
+	if m, v := p.JudgeBest(Config{}); m != nil || v != BestAmbiguous {
+		t.Fatalf("accept-best %v (match %v), want ambiguous", v, m != nil)
+	}
+}
+
+// An album tagged with its release id whose lookup is refused, while the
+// release search answers another edition of the same tracklist: that edition
+// is not the gather's answer.
+func TestIdentifyTaggedLookupRefusedIsIncomplete(t *testing.T) {
+	u := unitFor("Band", "Album", "One", "Two", "Three")
+	for i := range u.Tracks {
+		u.Tracks[i].Tags["MUSICBRAINZ_ALBUMID"] = "rel-tagged-edition"
+	}
+	other := release("Band", "Album", 0, "One", "Two", "Three")
+	other.MBID = "rel-other-edition"
+	src := &throttledLookups{fakeSource: fakeSource{searchHits: []*Release{other}}, tagged: true}
+	p, err := NewEngine(src, Config{}).Identify(context.Background(), u)
+	wantIncomplete(t, p, err, "rel-other-edition")
+}
+
+// A download whose fingerprint names a release group whose browse is refused
+// is not settled by what the recording search found.
+func TestIdentifyGroupBrowseRefusedIsIncomplete(t *testing.T) {
+	u := looseSong("Band", "Song", 200)
+	u.Tracks[0].Fingerprint = "fp-1"
+	src := &throttledLookups{fakeSource: fakeSource{
+		fingerprints:  map[string][]FingerprintHit{"fp-1": {{RecordingMBID: "r1", ReleaseGroupMBIDs: []string{"g1"}, Score: 1}}},
+		recordingHits: map[string][]*Release{"": {songOn("single", "Band", "Song", "r1", 200)}},
+	}, browse: true}
+	p, err := NewEngine(src, Config{}).Identify(context.Background(), u)
+	wantIncomplete(t, p, err, "single")
+}
+
+// A search that answered some of its release lookups returns them beside
+// the failure: they are kept, and the gather is incomplete.
+func TestIdentifyPartlyHydratedSearchIsIncomplete(t *testing.T) {
+	u := unitFor("Band", "Album", "One", "Two", "Three")
+	r := release("Band", "Album", 0, "One", "Two", "Three")
+	src := &partialSearch{hit: r}
+	p, err := NewEngine(src, Config{}).Identify(context.Background(), u)
+	wantIncomplete(t, p, err, r.MBID)
+}
+
+// partialSearch answers a release search with one release hydrated and a
+// lookup refused.
+type partialSearch struct {
+	fakeSource
+	hit *Release
+}
+
+func (s *partialSearch) SearchReleases(context.Context, string, string, int) ([]*Release, error) {
+	return []*Release{s.hit}, fmt.Errorf("providers: musicbrainz release search: 1 of 2 lookups failed: %w", errRefused)
+}
+
+// A gather whose every lookup answered decides as before, and so does one
+// whose refused fingerprint lookup the unit's majority outvoted.
+func TestIdentifyCompleteGatherIsNotIncomplete(t *testing.T) {
+	r := release("Band", "Album", 0, "One", "Two", "Three")
+	r.ReleaseGroupMBID = "g1"
+	u := unitFor("Band", "Album", "One", "Two", "Three")
+	for i := range u.Tracks {
+		u.Tracks[i].Fingerprint = "fp-" + itoa(i)
+	}
+	hit := []FingerprintHit{{RecordingMBID: "r", ReleaseGroupMBIDs: []string{"g1"}, Score: 1}}
+	src := &refusedFirstPrint{fakeSource: fakeSource{
+		fingerprints: map[string][]FingerprintHit{"fp-1": hit, "fp-2": hit},
+		groups:       map[string][]*Release{"g1": {r}},
+		searchHits:   []*Release{r},
+	}}
+	p, err := NewEngine(src, Config{}).Identify(context.Background(), u)
+	if err != nil || p.Incomplete() != nil {
+		t.Fatalf("err %v, incomplete %v, want a complete gather", err, p.Incomplete())
+	}
+	if p.Decision != DecisionAutoApply {
+		t.Fatalf("decision %v at %.3f, want auto-apply", p.Decision, bestDistance(p))
+	}
+}
+
+// refusedFirstPrint refuses the first fingerprint lookup.
+type refusedFirstPrint struct {
+	fakeSource
+	n int
+}
+
+func (s *refusedFirstPrint) LookupFingerprint(ctx context.Context, fp Fingerprint) ([]FingerprintHit, error) {
+	if s.n++; s.n == 1 {
+		return nil, errRefused
+	}
+	return s.fakeSource.LookupFingerprint(ctx, fp)
 }
 
 func TestIdentifyRanksAndCaps(t *testing.T) {
@@ -435,12 +586,13 @@ func TestIdentifySingleNearTiePrefersAnOfficialEdition(t *testing.T) {
 		},
 		{
 			// A file naming no artist compares no artist header, so only
-			// status and the compilation preference separate these.
+			// status and the compilation preference separate these, and
+			// nothing rules out another artist's recording of the title.
 			name: "an official compilation beats a bootleg",
 			editions: []edition{
 				{"a-boot", "Bootleg", false, 200}, {"z-comp", "Official", true, 200},
 			},
-			want: "z-comp", decision: DecisionAutoApply,
+			want: "z-comp", decision: DecisionReview,
 		},
 		{
 			// A tape bootleg listed at the download's length, the album a few
@@ -891,6 +1043,41 @@ func TestATypedTitleSearchesClean(t *testing.T) {
 	}
 }
 
+// A typed title holding " - " is judged as typed, as it is searched: the
+// typed artist against the whole title, never "Pt. 2" against "The Return".
+// An upload titled "Artist - Title" with nothing typed still splits.
+func TestATypedTitleIsJudgedUnsplit(t *testing.T) {
+	whole := songOn("whole", "Composer X", "Pt. 2 - The Return", "r1", 300)
+	tail := songOn("tail", "Composer X", "The Return", "r2", 300)
+	for _, c := range []struct {
+		name  string
+		title string
+		typed *TrackQuery
+		want  string
+	}{
+		{"typed", "Pt. 2 - The Return", &TrackQuery{Artist: "Composer X", Title: "Pt. 2 - The Return"}, "whole"},
+		{"an untyped upload", "Composer X - The Return", nil, "tail"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			src := &fakeSource{recordingHits: map[string][]*Release{"": {whole, tail}}}
+			// As a typed search leaves the track: the typed title in TITLE,
+			// the typed artist in ALBUMARTIST, the channel still in ARTIST.
+			unit := looseSong("Some Channel", c.title, 300)
+			if c.typed != nil {
+				unit.Tracks[0].Tags["ALBUMARTIST"] = c.typed.Artist
+				unit.Tracks[0].Query = c.typed
+			}
+			p, err := NewEngine(src, Config{}).Identify(context.Background(), unit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p.Best() == nil || p.Best().Release.MBID != c.want || p.Best().Distance != 0 {
+				t.Fatalf("best %s at %.3f, want %s at 0", bestMBID(p), bestDistance(p), c.want)
+			}
+		})
+	}
+}
+
 // A search pre-filled from the suggestion asks for the song: the suggestion
 // keeps what names the recording ("(Live at Sin-e)"), which MusicBrainz
 // titles by the song alone, so the phrase as suggested finds nothing.
@@ -1062,8 +1249,8 @@ func TestAcceptBestJudgesAListedRivalOnItsOwnTrack(t *testing.T) {
 }
 
 // An "Artist - Title" upload under the band's channel is judged on the split
-// title and artist; the stored ranking and the matcher's own decision stay on
-// the tags as read.
+// title and artist, and so is the stored ranking and the matcher's own
+// decision: the whole proposal reads the one ranking.
 func TestAcceptBestJudgesTheDerivedTitle(t *testing.T) {
 	rel := songOn("album", "The Band", "Song", "r1", 200)
 	src := &fakeSource{recordingHits: map[string][]*Release{"": {rel, songOn("live", "The Band", "Song (Live)", "r2", 231)}}}
@@ -1073,12 +1260,84 @@ func TestAcceptBestJudgesTheDerivedTitle(t *testing.T) {
 			t.Fatal(err)
 		}
 		cfg := Config{}.withDefaults()
-		if p.Best() == nil || p.Best().Distance <= cfg.BestMatchMaxDistance || p.Decision == DecisionAutoApply {
-			t.Fatalf("%q: raw top %+v decision %v, want the raw score past the floor", title, p.Best(), p.Decision)
+		if p.Best() == nil || p.Best().Distance > cfg.BestMatchMaxDistance {
+			t.Fatalf("%q: stored top %+v, want the judged score within the floor", title, p.Best())
 		}
 		m, v := p.JudgeBest(Config{})
 		if v != BestAcceptable || m == nil || m.Release.MBID != "album" || m != &p.Candidates[0] {
 			t.Fatalf("%q: verdict %v match %v, want the stored album candidate accepted", title, v, m)
+		}
+	}
+}
+
+// A lone download whose title spells "Artist - Title" (the double space kept
+// as delivered) under a channel's name is stored, ranked and decided at the
+// score it would get tagged with the performer and the song.
+func TestLoneTitleReadsAsArtistAndTitle(t *testing.T) {
+	album := songOn("album", "The Band", "Song", "r1", 200)
+	live := songOn("live", "The Band", "Song (Live)", "r2", 231)
+	other := songOn("other", "Someone Else", "Another Song", "r3", 200)
+	src := &fakeSource{recordingHits: map[string][]*Release{"": {other, live, album}}}
+	engine := NewEngine(src, Config{})
+
+	tagged, err := engine.Identify(context.Background(), looseSong("The Band", "Song", 200))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := engine.Identify(context.Background(), looseSong("Channel Records", "The Band  - Song", 200))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Best() == nil || got.Best().Release.MBID != "album" {
+		t.Fatalf("top %+v, want the album", got.Best())
+	}
+	if want := tagged.Best().Distance; got.Best().Distance != want {
+		t.Fatalf("stored distance %.4f, want %.4f as tagged", got.Best().Distance, want)
+	}
+	if got.Decision != DecisionAutoApply {
+		t.Fatalf("decision %v, want auto-apply as tagged (%v)", got.Decision, tagged.Decision)
+	}
+	if m, v := got.JudgeBest(Config{}); v != BestAcceptable || m == nil || m != &got.Candidates[0] {
+		t.Fatalf("verdict %v match %v, want the stored top accepted", v, m)
+	}
+}
+
+// Only a lone track whose title is re-read is scored differently: a unit of
+// several tracks, and a lone track whose title and artist read as tagged,
+// score as the tags are.
+func TestScoringIsUnchangedWhereNothingIsReRead(t *testing.T) {
+	two := release("The Band", "Album", 0, "One", "Two")
+	for _, c := range []struct {
+		name string
+		unit Unit
+		rel  *Release
+	}{
+		{
+			name: "two tracks titled Artist - Title",
+			unit: Unit{Tracks: []Track{
+				{PID: "a", Tags: map[string]string{"ARTIST": "Channel Records", "TITLE": "The Band - One"}, DurationSec: 180},
+				{PID: "b", Tags: map[string]string{"ARTIST": "Channel Records", "TITLE": "The Band - Two"}, DurationSec: 180},
+			}},
+			rel: two,
+		},
+		{
+			name: "one track with no Artist - Title title",
+			unit: looseSong("The Band", "Song", 200),
+			rel:  songOn("album", "The Band", "Song", "r1", 200),
+		},
+	} {
+		src := &fakeSource{recordingHits: map[string][]*Release{"": {c.rel}}, searchHits: []*Release{c.rel}}
+		engine := NewEngine(src, Config{})
+		p, err := engine.Identify(context.Background(), c.unit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.Best() == nil {
+			t.Fatalf("%s: no candidates", c.name)
+		}
+		want := Score(c.unit, c.rel, engine.Config().Weights)
+		if p.Best().Distance != want.Distance {
+			t.Errorf("%s: distance %.4f, want %.4f scored on the tags", c.name, p.Best().Distance, want.Distance)
 		}
 	}
 }
@@ -1292,6 +1551,39 @@ func TestTheMatchersOwnDecisionIgnoresWhatMarksNoCut(t *testing.T) {
 	}
 }
 
+// A note that names no cut lets a lone file apply itself only where nothing
+// else could be it: a session of the song at about its length holds it for a
+// person, though accept-best stops at the note before weighing the session.
+func TestALoneFileMarkingNoCutWaitsBesideASession(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		sessionDur float64
+		want       Decision
+	}{
+		{"no session near its length", 260, DecisionAutoApply},
+		{"a session a second longer", 201, DecisionReview},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			const long = "Nocturne for the Lighthouse Keeper Who Never Saw the Morning Come Ashore"
+			album, session := songOn("album", "Band", long, "r1", 200), songOn("session", "Band", long, "r2", c.sessionDur)
+			album.Title, session.Title = "Album", "Album"
+			src := &fakeSource{searchHits: []*Release{album, session}}
+			u := looseSong("Band", long+" (Explicit)", 200)
+			u.Tracks[0].Tags["ALBUM"] = "Album"
+			p, err := NewEngine(src, Config{}).Identify(context.Background(), u)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bestMBID(p) != "album" || p.Decision != c.want {
+				t.Fatalf("best %s, decision %v at %.4f, want album, %v", bestMBID(p), p.Decision, bestDistance(p), c.want)
+			}
+			if m, v := p.JudgeBest(Config{}); m != nil || v != BestBelowFloor {
+				t.Fatalf("accept-best verdict %v (match %v), want below-floor", v, m != nil)
+			}
+		})
+	}
+}
+
 // A release can hold a title twice (mono and stereo, a bonus take under the
 // plain title): with nothing but a release search behind the candidates, the
 // other track is the rival.
@@ -1340,8 +1632,9 @@ func TestAcceptBestJudgesAnotherTrackOfTheTopsRelease(t *testing.T) {
 	}
 }
 
-// The stored candidates stop at the cap whatever accept-best would take: its
-// top past the cut is answered by JudgeBest, for the caller that asked.
+// The stored candidates stop at the cap, and the top of the one ranking is
+// among them: the album the title names is first however many decoys the
+// search found closer to the title as tagged.
 func TestIdentifyKeepsTheCandidateCap(t *testing.T) {
 	hits := []*Release{songOn("album", "The Band", "Song", "r1", 200)}
 	for i := range 5 {
@@ -1356,15 +1649,12 @@ func TestIdentifyKeepsTheCandidateCap(t *testing.T) {
 	if len(p.Candidates) != 5 {
 		t.Fatalf("stored %d candidates, want the cap of 5", len(p.Candidates))
 	}
-	if slices.ContainsFunc(p.Candidates, func(m Match) bool { return m.Release.MBID == "album" }) {
-		t.Fatal("fixture: the judged top is among the stored five, want it past the cut")
+	if p.Best().Release.MBID != "album" {
+		t.Fatalf("stored top %s, want the album the title names", p.Best().Release.MBID)
 	}
 	m, v := p.JudgeBest(Config{})
-	if v != BestAcceptable || m == nil || m.Release.MBID != "album" || len(m.Pairings) != 1 {
-		t.Fatalf("verdict %v match %v, want the album past the cut, scored on the tags as read", v, m)
-	}
-	if raw := Score(p.Unit, m.Release, Weights{}); m.Distance != raw.Distance {
-		t.Fatalf("accepted match at %.4f, want the raw score %.4f a stored candidate carries", m.Distance, raw.Distance)
+	if v != BestAcceptable || m != &p.Candidates[0] {
+		t.Fatalf("verdict %v match %v, want the stored top accepted", v, m)
 	}
 }
 
@@ -1390,8 +1680,10 @@ func TestIdentifyNamesItsAlbumToTheRecordingSearch(t *testing.T) {
 
 // The matcher's own decision for one file withholds only a cut the titles
 // mark (a live take, a remix, a demo, an edit, a clean or 8D cut that one of
-// them names): a continuation, a bonus track, album version, explicit or
-// original mix note and a remaster note are the distance's to judge.
+// them names, or a bracketed group past the song the search keeps, such as
+// another take): a continuation of the song's own words, a bonus track,
+// album version, explicit or original mix note and a remaster note are the
+// distance's to judge.
 func TestNamesMarkedCut(t *testing.T) {
 	const long = "Nocturne for the Lighthouse Keeper Who Never Saw the Morning Come Ashore"
 	for _, c := range []struct {
@@ -1415,7 +1707,10 @@ func TestNamesMarkedCut(t *testing.T) {
 		{long, long, false},
 		{long, long + " II", false},
 		{long, long + ", Pt. 2", false},
-		{long + " (Take 2)", long, false},
+		{long + " (Take 2)", long, true},
+		{long + " (Take 2)", long + " (Take 3)", true},
+		{long + " (Take 2)", long + " (take 2)", false},
+		{long, long + " (Part 2)", true},
 		{long + " [Bonus Track]", long, false},
 		{long + " (Album Version)", long, false},
 		{long + " (Single Version)", long, false},

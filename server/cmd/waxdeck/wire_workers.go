@@ -144,6 +144,9 @@ func startCurationWorkers(ctx context.Context, group *supervise.Group, svc *serv
 	// entries, ticker as backstop), the health fix drainer, the tool
 	// task runner, the upload janitor, and the health sweep scheduler.
 	group.Go(ctx, "match-worker", func(ctx context.Context) error {
+		// Here, not before the loop's group, so a restart after a panic
+		// releases the job the panic cut too.
+		svc.Ingest.ReleaseMatchLeases(ctx)
 		tick := time.NewTicker(30 * time.Second)
 		defer tick.Stop()
 		for {

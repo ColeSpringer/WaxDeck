@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"log/slog"
 	"math"
 	"net"
 	"path/filepath"
@@ -47,6 +48,7 @@ type coreConfig struct {
 	trustedProxies string
 	corsOrigins    string
 	metricsToken   string
+	logLevel       slog.Level
 }
 
 type streamingConfig struct {
@@ -244,6 +246,8 @@ func parseConfig(fs *flag.FlagSet, args []string, lookupEnv func(string) (string
 		workerTokens     = fs.String("worker-tokens", envOr("WAXDECK_WORKER_TOKENS", ""), "external similarity worker tokens, comma separated (optional; offloads analysis to another machine through the worker API)")
 		workerLocalPaths = env.Bool("worker-local-paths", "WAXDECK_WORKER_LOCAL_PATHS", false, "expose library-relative source paths to similarity workers that mount the library read-only (single-root libraries)")
 
+		logLevel = fs.String("log-level", envOr("WAXDECK_LOG_LEVEL", "info"), "log verbosity: debug, info, warn or error. Debug adds one line per answer a lookup service gives (host, path without its query, status, milliseconds)")
+
 		showVer     = fs.Bool("version", false, "print version and exit")
 		showNotices = fs.Bool("third-party-notices", false, "print the third-party license notices bundled in this binary and exit")
 		ping        = fs.Bool("ping", false, "probe the health endpoint of the server listening on -addr and exit 0 when it answers (the container HEALTHCHECK)")
@@ -361,6 +365,9 @@ func parseConfig(fs *flag.FlagSet, args []string, lookupEnv func(string) (string
 		return nil, err
 	}
 	if cfg.core.sessionCap, err = sessionCapFrom(*sessionCap); err != nil {
+		return nil, err
+	}
+	if cfg.core.logLevel, err = logLevelFrom(*logLevel); err != nil {
 		return nil, err
 	}
 	if cfg.roots.rescanMinutes < 0 {
@@ -506,4 +513,19 @@ func sessionCapFrom(n int) (int, error) {
 		return 0, fmt.Errorf("WAXDECK_SESSION_CAP is %d; want at least 1", n)
 	}
 	return n, nil
+}
+
+// logLevelFrom reads WAXDECK_LOG_LEVEL's four names, in any case.
+func logLevelFrom(name string) (slog.Level, error) {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "debug":
+		return slog.LevelDebug, nil
+	case "info":
+		return slog.LevelInfo, nil
+	case "warn":
+		return slog.LevelWarn, nil
+	case "error":
+		return slog.LevelError, nil
+	}
+	return 0, fmt.Errorf("WAXDECK_LOG_LEVEL is %q; want one of debug, info, warn, error", name)
 }

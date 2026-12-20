@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 )
@@ -302,5 +303,296 @@ func TestListPendingCandidatesPagesNewestFirst(t *testing.T) {
 	}
 	if rest, err := d.ListPendingCandidates(ctx, second[1].CreatedAtNS, second[1].ID, 2); err != nil || len(rest) != 0 {
 		t.Fatalf("past the last page = %+v (err %v), want none", rest, err)
+	}
+}
+
+// identifyingEntry stores a pending entry queued to identify.
+func identifyingEntry(t *testing.T, d *DB, id string) ReviewEntry {
+	t.Helper()
+	e := ReviewEntry{ID: id, Kind: "import", Status: "pending", MediaType: "music", Origin: "acquire",
+		UploadedBy: "us-1", Identifying: true, Payload: "{}", CreatedAtNS: 1}
+	if err := d.InsertReviewEntryLinked(context.Background(), e, nil); err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+// matchAttempts reads an identify job's charged attempts.
+func matchAttempts(t *testing.T, d *DB, id int64) int {
+	t.Helper()
+	var n int
+	if err := d.Reader().QueryRowContext(context.Background(),
+		`SELECT attempts FROM match_queue WHERE id = ?`, id).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// An attempt is charged as its job is leased, so one that never reports
+// back (a panic, a killed process) still counts. A failure charges
+// nothing more; a stale run's rearm owes nothing.
+func TestLeaseMatchChargesTheAttempt(t *testing.T) {
+	d := openTest(t)
+	ctx := context.Background()
+	identifyingEntry(t, d, "rv-1")
+	row, err := d.LeaseMatch(ctx, 10, 1000, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Attempts != 1 || matchAttempts(t, d, row.ID) != 1 {
+		t.Fatalf("after the first lease attempts = %d returned, %d stored; want 1 and 1", row.Attempts, matchAttempts(t, d, row.ID))
+	}
+	if held, err := d.FailMatch(ctx, row.ID, row.Attempts, "refused", 20); err != nil || !held {
+		t.Fatalf("the failure = %v, %v; want it recorded", held, err)
+	}
+	if n := matchAttempts(t, d, row.ID); n != 1 {
+		t.Fatalf("after a failure attempts = %d, want the lease's 1 alone", n)
+	}
+	row, err = d.LeaseMatch(ctx, 30, 1000, 5)
+	if err != nil || row.Attempts != 2 {
+		t.Fatalf("the second lease = %+v, %v; want attempt 2", row, err)
+	}
+	if err := d.RearmMatch(ctx, row.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n := matchAttempts(t, d, row.ID); n != 0 {
+		t.Fatalf("after a rearm attempts = %d, want 0", n)
+	}
+}
+
+// A job out of attempts leaves the queue and closes its entry as
+// exhausted in one write, unless its last attempt still holds the lease.
+func TestExhaustMatchesClosesTheEntryWithItsJob(t *testing.T) {
+	d := openTest(t)
+	ctx := context.Background()
+	identifyingEntry(t, d, "rv-done")
+	identifyingEntry(t, d, "rv-live")
+	if _, err := d.Writer().ExecContext(ctx, `UPDATE match_queue SET attempts = 5, last_error = 'refused',
+		lease_until_ns = CASE entry_id WHEN 'rv-live' THEN 500 ELSE 0 END`); err != nil {
+		t.Fatal(err)
+	}
+	got, err := d.ExhaustMatches(ctx, 100, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []ExhaustedMatch{{EntryID: "rv-done", LastError: "refused", UploadedBy: "us-1", Origin: "acquire"}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("exhausted = %+v, want %+v", got, want)
+	}
+	jobs := func(id string) int {
+		t.Helper()
+		var n int
+		if err := d.Reader().QueryRowContext(ctx, `SELECT COUNT(*) FROM match_queue WHERE entry_id = ?`, id).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	done, err := d.ReviewEntryByID(ctx, "rv-done")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if jobs("rv-done") != 0 || done.Identifying || done.IdentifyFailure != IdentifyExhausted {
+		t.Errorf("exhausted entry: %d jobs, identifying %v, failure %q; want none, false, exhausted",
+			jobs("rv-done"), done.Identifying, done.IdentifyFailure)
+	}
+	live, err := d.ReviewEntryByID(ctx, "rv-live")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if jobs("rv-live") != 1 || !live.Identifying || live.IdentifyFailure != "" {
+		t.Errorf("entry whose last attempt runs: %d jobs, identifying %v, failure %q; want its job kept and identifying",
+			jobs("rv-live"), live.Identifying, live.IdentifyFailure)
+	}
+}
+
+// Exhaustion that cannot close the entry drops no job: an entry marked
+// identifying with no job never stops spinning.
+func TestExhaustMatchesIsAllOrNothing(t *testing.T) {
+	d := openTest(t)
+	ctx := context.Background()
+	identifyingEntry(t, d, "rv-1")
+	for _, q := range []string{
+		`UPDATE match_queue SET attempts = 5`,
+		`CREATE TRIGGER refuse BEFORE UPDATE ON review_entries BEGIN SELECT RAISE(ABORT, 'refused'); END`,
+	} {
+		if _, err := d.Writer().ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := d.ExhaustMatches(ctx, 100, 5); err == nil {
+		t.Fatal("exhaustion stood with its entry's write refused")
+	}
+	var n int
+	if err := d.Reader().QueryRowContext(ctx, `SELECT COUNT(*) FROM match_queue`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("jobs left = %d (%v), want the job kept", n, err)
+	}
+}
+
+// The reason an identification gave up stays through a decision and goes
+// when a new search starts.
+func TestANewSearchClearsTheIdentifyFailure(t *testing.T) {
+	d := openTest(t)
+	ctx := context.Background()
+	identifyingEntry(t, d, "rv-1")
+	if _, err := d.Writer().ExecContext(ctx, `UPDATE match_queue SET attempts = 5`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.ExhaustMatches(ctx, 100, 5); err != nil {
+		t.Fatal(err)
+	}
+	read := func() ReviewEntry {
+		t.Helper()
+		e, err := d.ReviewEntryByID(ctx, "rv-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	e := read()
+	e.Status = "skipped"
+	if err := d.UpdateReviewEntry(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	if got := read().IdentifyFailure; got != IdentifyExhausted {
+		t.Fatalf("after a decision the failure = %q, want it kept", got)
+	}
+	e = read()
+	e.Status, e.Identifying = "pending", true
+	if err := d.ReidentifyReviewEntry(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	if got := read().IdentifyFailure; got != "" {
+		t.Fatalf("after a new search the failure = %q, want it cleared", got)
+	}
+}
+
+// Starting the match worker releases every lease: one process owns the
+// queue, so a lease standing then was a run a stop or a crash cut, whose
+// attempt stays charged.
+func TestReleaseMatchLeasesFreesACutRun(t *testing.T) {
+	d := openTest(t)
+	ctx := context.Background()
+	identifyingEntry(t, d, "rv-1")
+	row, err := d.LeaseMatch(ctx, 10, 1000, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.ReleaseMatchLeases(ctx); err != nil {
+		t.Fatal(err)
+	}
+	again, err := d.LeaseMatch(ctx, 20, 1000, 5)
+	if err != nil || again.ID != row.ID || again.Attempts != 2 {
+		t.Fatalf("lease after the release = %+v, %v; want the cut job again at attempt 2", again, err)
+	}
+}
+
+// entryOfOrigin stores a pending entry of the given origin, queued to identify.
+func entryOfOrigin(t *testing.T, d *DB, id, origin string) {
+	t.Helper()
+	e := ReviewEntry{ID: id, Kind: "import", Status: "pending", MediaType: "music", Origin: origin,
+		Identifying: true, Payload: "{}", CreatedAtNS: 1}
+	if err := d.InsertReviewEntryLinked(context.Background(), e, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// leaseOrder leases until the queue is idle and lists the entries in order.
+func leaseOrder(t *testing.T, d *DB) []string {
+	t.Helper()
+	var got []string
+	for {
+		row, err := d.LeaseMatch(context.Background(), 10, 1000, 5)
+		if errors.Is(err, ErrNotFound) {
+			return got
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, row.EntryID)
+	}
+}
+
+// A download, an upload or a rematch queued behind a scan's backlog is
+// leased first; the scan's jobs follow in age order.
+func TestLeaseMatchTakesInteractiveWorkFirst(t *testing.T) {
+	d := openTest(t)
+	entryOfOrigin(t, d, "scan-1", "scan")
+	entryOfOrigin(t, d, "rematch-1", "rematch")
+	entryOfOrigin(t, d, "scan-2", "scan")
+	entryOfOrigin(t, d, "dl-1", "acquisition")
+	entryOfOrigin(t, d, "up-1", "upload")
+	want := []string{"rematch-1", "dl-1", "up-1", "scan-1", "scan-2"}
+	if got := leaseOrder(t, d); !slices.Equal(got, want) {
+		t.Fatalf("lease order = %v, want %v", got, want)
+	}
+}
+
+// A re-queue never demotes a job a person asked for, and a typed search
+// promotes a scan's queued job.
+func TestEnqueueMatchKeepsTheSmallerPriority(t *testing.T) {
+	d := openTest(t)
+	ctx := context.Background()
+	entryOfOrigin(t, d, "scan-1", "scan")
+	entryOfOrigin(t, d, "dl-1", "acquisition")
+	entryOfOrigin(t, d, "scan-2", "scan")
+	// The scan re-queues the download as background work.
+	if err := enqueueMatch(ctx, d.w, "dl-1", MatchBackground); err != nil {
+		t.Fatal(err)
+	}
+	// A person searches again on scan-2's entry.
+	e, err := d.ReviewEntryByID(ctx, "scan-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.ReidentifyReviewEntry(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"dl-1", "scan-2", "scan-1"}
+	if got := leaseOrder(t, d); !slices.Equal(got, want) {
+		t.Fatalf("lease order = %v, want %v", got, want)
+	}
+}
+
+// Leased and backed-off rows are skipped whatever their priority.
+func TestLeaseMatchSkipsLeasedAndBackedOffInteractiveRows(t *testing.T) {
+	d := openTest(t)
+	ctx := context.Background()
+	entryOfOrigin(t, d, "dl-leased", "acquisition")
+	entryOfOrigin(t, d, "dl-backoff", "acquisition")
+	entryOfOrigin(t, d, "scan-1", "scan")
+	if _, err := d.Writer().ExecContext(ctx, `UPDATE match_queue SET
+		lease_until_ns = CASE entry_id WHEN 'dl-leased' THEN 5000 ELSE 0 END,
+		next_at_ns = CASE entry_id WHEN 'dl-backoff' THEN 5000 ELSE 0 END`); err != nil {
+		t.Fatal(err)
+	}
+	if got := leaseOrder(t, d); !slices.Equal(got, []string{"scan-1"}) {
+		t.Fatalf("lease order = %v, want only scan-1", got)
+	}
+}
+
+// An identify run's fingerprints land only on the payload it read: a
+// search typed meanwhile is not overwritten.
+func TestSwapReviewPayloadWritesOnlyOverWhatWasRead(t *testing.T) {
+	d := openTest(t)
+	ctx := context.Background()
+	e := ReviewEntry{ID: "rv-1", Kind: "import", Status: "pending", MediaType: "music",
+		Identifying: true, Payload: `{"tracks":[{}]}`, CreatedAtNS: 1}
+	if err := d.InsertReviewEntryLinked(ctx, e, nil); err != nil {
+		t.Fatal(err)
+	}
+	printed := `{"tracks":[{"fingerprint":"AQAA"}]}`
+	if ok, err := d.SwapReviewPayload(ctx, e.ID, e.Payload, printed); err != nil || !ok {
+		t.Fatalf("the swap over the payload read = %v, %v", ok, err)
+	}
+	typed := `{"tracks":[{}],"override":{"title":"x"}}`
+	e.Payload = typed
+	if err := d.ReidentifyReviewEntry(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := d.SwapReviewPayload(ctx, e.ID, printed, printed+" "); err != nil || ok {
+		t.Fatalf("the swap over a moved payload = %v, %v; want it refused", ok, err)
+	}
+	if got, err := d.ReviewEntryByID(ctx, e.ID); err != nil || got.Payload != typed {
+		t.Fatalf("payload %q, %v; want the typed search's", got.Payload, err)
 	}
 }

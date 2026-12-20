@@ -1,10 +1,13 @@
 package providers
 
 import (
+	"bytes"
 	"context"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -103,16 +106,152 @@ func TestAcoustIDEmptyKeyShortCircuits(t *testing.T) {
 	}
 }
 
-func TestAcoustIDStatusError(t *testing.T) {
+// acoustRejectedKeyJSON is AcoustID's answer to a key it does not take,
+// such as a user key set where an application key belongs.
+const acoustRejectedKeyJSON = `{"status": "error", "error": {"code": 4, "message": "invalid API key"}}`
+
+// A lookup AcoustID refuses for the request itself (the key, the
+// fingerprint) is a clean miss no later attempt can change, warned about
+// once rather than on every lookup.
+func TestAcoustIDRefusedRequestIsACleanMiss(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+	}{
+		{"rejected with 400", http.StatusBadRequest},
+		{"error status in a 200", http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				w.Write([]byte(acoustRejectedKeyJSON))
+			}))
+			defer srv.Close()
+			var logged bytes.Buffer
+			a := NewAcoustID(AcoustIDConfig{
+				BaseURL: srv.URL, APIKey: "user-key-secret", HTTPClient: srv.Client(), MinInterval: time.Nanosecond,
+				Log: slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelWarn})),
+			})
+			for range 3 {
+				hits, err := a.LookupFingerprint(context.Background(), matchFingerprint())
+				if err != nil || hits != nil {
+					t.Fatalf("hits %+v, err %v, want a clean miss", hits, err)
+				}
+			}
+			out := logged.String()
+			if n := strings.Count(out, "level=WARN"); n != 1 || !strings.Contains(out, "invalid API key") {
+				t.Fatalf("log %q, want one warning naming the refusal", out)
+			}
+			if strings.Contains(out, "user-key-secret") {
+				t.Fatalf("log %q carries the key", out)
+			}
+		})
+	}
+}
+
+// A failing service is an error a later attempt can cure.
+func TestAcoustIDServerErrorFails(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"status": "error", "error": {"message": "invalid API key"}}`))
+		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer srv.Close()
 
-	_, err := testAcoust(srv, "badkey").LookupFingerprint(context.Background(), matchFingerprint())
-	if err == nil || !strings.Contains(err.Error(), "invalid API key") {
-		t.Fatalf("want status error carrying the message, got %v", err)
+	if _, err := testAcoust(srv, "key123").LookupFingerprint(context.Background(), matchFingerprint()); err == nil {
+		t.Fatal("want the failure, got a clean miss")
+	}
+}
+
+// gatherRelease is a three-track album as MusicBrainz answers its lookup.
+const gatherRelease = `{
+  "id": "rel-album", "title": "Album", "date": "2001-05-01",
+  "artist-credit": [{"name": "Band", "joinphrase": ""}],
+  "release-group": {"id": "rg-album", "first-release-date": "2001-05-01", "primary-type": "Album", "secondary-types": []},
+  "status": "Official",
+  "media": [{"tracks": [
+    {"position": 1, "title": "One", "length": 180000, "recording": {"id": "rec-one", "length": 180000}, "artist-credit": [{"name": "Band"}]},
+    {"position": 2, "title": "Two", "length": 181000, "recording": {"id": "rec-two", "length": 181000}, "artist-credit": [{"name": "Band"}]},
+    {"position": 3, "title": "Three", "length": 182000, "recording": {"id": "rec-three", "length": 182000}, "artist-credit": [{"name": "Band"}]}
+  ]}]
+}`
+
+// gatherUnit is that album as tagged files, fingerprinted or not.
+func gatherUnit(prints bool) match.Unit {
+	var u match.Unit
+	for i, title := range []string{"One", "Two", "Three"} {
+		tr := match.Track{
+			PID:  "t" + title,
+			Path: "/lib/Band/Album/" + title + ".flac",
+			Tags: map[string]string{
+				"ARTIST": "Band", "ALBUMARTIST": "Band", "ALBUM": "Album", "TITLE": title,
+				"TRACKNUMBER": strconv.Itoa(i + 1),
+			},
+			DurationSec: float64(180 + i),
+		}
+		if prints {
+			tr.Fingerprint = "AQAA" + title
+		}
+		u.Tracks = append(u.Tracks, tr)
+	}
+	return u
+}
+
+// Only a fingerprint lookup a later attempt can cure leaves the gather
+// incomplete. A key AcoustID rejects costs the album its fingerprint
+// evidence, not its tags and search: it applies as it does without
+// fingerprints.
+func TestFingerprintFailuresAndTheGather(t *testing.T) {
+	mbSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/release":
+			w.Write([]byte(`{"releases": [{"id": "rel-album"}]}`))
+		case "/release/rel-album":
+			w.Write([]byte(gatherRelease))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer mbSrv.Close()
+
+	for _, tc := range []struct {
+		name     string
+		prints   bool
+		status   int
+		body     string
+		complete bool
+	}{
+		{"no fingerprints", false, 0, "", true},
+		{"key rejected", true, http.StatusBadRequest, acoustRejectedKeyJSON, true},
+		{"throttled", true, http.StatusTooManyRequests, "", false},
+		{"service failing", true, http.StatusInternalServerError, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			acSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				w.Write([]byte(tc.body))
+			}))
+			defer acSrv.Close()
+			src := &Source{MB: testMB(mbSrv, time.Nanosecond), Acoust: testAcoust(acSrv, "key123")}
+
+			p, err := match.NewEngine(src, match.Config{}).Identify(context.Background(), gatherUnit(tc.prints))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if best := p.Best(); best == nil || best.Release.MBID != "rel-album" {
+				t.Fatalf("best %+v, want the album", best)
+			}
+			if !tc.complete {
+				if p.Incomplete() == nil || p.Decision != match.DecisionReview {
+					t.Fatalf("incomplete %v, decision %v, want an incomplete gather waiting", p.Incomplete(), p.Decision)
+				}
+				return
+			}
+			if p.Incomplete() != nil || p.Decision != match.DecisionAutoApply {
+				t.Fatalf("incomplete %v, decision %v, want a complete gather applying", p.Incomplete(), p.Decision)
+			}
+		})
 	}
 }
 

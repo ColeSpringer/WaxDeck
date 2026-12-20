@@ -1545,6 +1545,109 @@ func acquisitionCases() []acceptCase {
 	}
 }
 
+// officialVideoCases are downloads titled "Band - Song" under the band's
+// channel of songs the world also holds as a session or a re-recording at
+// about the video's length: only the title's split names the artist, and a
+// near tie between recordings settles nothing.
+func officialVideoCases() []acceptCase {
+	return []acceptCase{
+		{
+			name: "official video of the studio cut beside a session",
+			files: acquiredTrack("video-undertow", 209, map[string]string{
+				"ARTIST": "The Cardinal Waves", "TITLE": "The Cardinal Waves - Undertow (Official Video)",
+			}),
+			wantRecording: "rel-neon-rec-4",
+		},
+		{
+			name: "official video of the session beside the studio cut",
+			files: acquiredTrack("video-undertow-session", 211, map[string]string{
+				"ARTIST": "The Cardinal Waves", "TITLE": "The Cardinal Waves - Undertow",
+			}),
+			wantRecording: "rel-bbc-session-rec-1",
+		},
+		{
+			name: "official audio of the studio cut beside a session, one past the listed page",
+			files: acquiredTrack("video-foglines", 226, map[string]string{
+				"ARTIST": "Marrow and Pine", "TITLE": "Marrow and Pine - Foglines (Official Audio)",
+			}),
+			wantRecording: "rel-hollow-rec-5",
+		},
+		{
+			name: "official video of the original between it and its re-recording",
+			files: acquiredTrack("video-glass", 180.5, map[string]string{
+				"ARTIST": "The Cardinal Waves", "TITLE": "The Cardinal Waves - Glass Coast", "DATE": "2020",
+			}),
+			wantRecording: "rel-neon-rec-2",
+		},
+	}
+}
+
+// TestEvalDecision is the matcher's own decision's precision check over every
+// unit shape the evaluation holds: the corpus's albums, the acquisition-shaped
+// singles and the official videos, under both orders the index may list tied
+// hits in. An auto-apply is right only when it names the wanted recording (a
+// single) or release (an album); a wrong one fails the suite.
+func TestEvalDecision(t *testing.T) {
+	world := buildWorld()
+	var cases []acceptCase
+	for _, c := range corpusCases(world) {
+		cases = append(cases, acceptCase{
+			name: "corpus: " + c.name, files: c.files, wantTop: c.wantTop,
+			noAccept: c.wantTop == "", shouldAccept: c.shouldAuto,
+		})
+	}
+	cases = append(cases, acquisitionCases()...)
+	cases = append(cases, officialVideoCases()...)
+
+	var wrong, autoRight, shouldTotal, shouldHit int
+	for _, c := range cases {
+		hit := true
+		for _, flip := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/ties flipped %v", c.name, flip), func(t *testing.T) {
+				units := Cluster(c.files)
+				if len(units) != 1 {
+					t.Fatalf("case must cluster to one unit, got %d", len(units))
+				}
+				p, err := NewEngine(&worldSource{w: world, flipTies: flip}, Config{}).Identify(context.Background(), units[0])
+				if err != nil {
+					t.Fatal(err)
+				}
+				if p.Decision != DecisionAutoApply {
+					hit = false
+					return
+				}
+				top := p.Best()
+				right := false
+				switch {
+				case c.noAccept:
+				case c.wantRecording != "":
+					right = topRecording(top) == c.wantRecording
+				case c.wantTop != "":
+					right = top.Release.MBID == c.wantTop
+				}
+				if !right {
+					wrong++
+					t.Errorf("wrong auto-apply: %s (recording %s) at %.3f", top.Release.MBID, topRecording(top), top.Distance)
+				} else {
+					autoRight++
+				}
+				hit = hit && right
+			})
+		}
+		if c.shouldAccept {
+			shouldTotal++
+			if hit {
+				shouldHit++
+			}
+		}
+	}
+	t.Logf("decision: %d right auto-applies, %d wrong; %d of %d labelled cases auto-applied right under both orders",
+		autoRight, wrong, shouldHit, shouldTotal)
+	if wrong > 0 {
+		t.Fatalf("%d wrong auto-applies", wrong)
+	}
+}
+
 // topRecording is the recording the match pairs with the unit's first
 // track, "" when it pairs none.
 func topRecording(m *Match) string {
@@ -1556,11 +1659,11 @@ func topRecording(m *Match) string {
 	return ""
 }
 
-// judgedList is the ranking accept-best judges: the re-scored list where the
-// engine kept one, else the stored candidates.
+// judgedList is the ranking accept-best judges: the whole ranking before the
+// cut where the engine kept one, else the stored candidates.
 func judgedList(p *Proposal) []Match {
-	if p.judged != nil {
-		return p.judged
+	if p.found != nil {
+		return p.found
 	}
 	return p.Candidates
 }

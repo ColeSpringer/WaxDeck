@@ -1772,11 +1772,18 @@ class _ReviewRow extends StatelessWidget {
                           child: entry.identifying
                               ? Row(
                                   children: <Widget>[
-                                    const WaxSpinner(),
+                                    if (_stillGlyph case final glyph?)
+                                      WaxIcon(
+                                        glyph,
+                                        size: 16,
+                                        color: colors.textSecondary,
+                                      )
+                                    else
+                                      const WaxSpinner(),
                                     const SizedBox(width: WaxSpace.s8),
                                     Flexible(
                                       child: Text(
-                                        l10n.reviewIdentifying,
+                                        _identifying(l10n),
                                         style: WaxType.caption.copyWith(
                                           color: colors.textSecondary,
                                         ),
@@ -1789,7 +1796,7 @@ class _ReviewRow extends StatelessWidget {
                               : Text(
                                   _summary(l10n, context.waxL10n),
                                   style: WaxType.caption.copyWith(
-                                    color: best == null
+                                    color: _failed || best == null
                                         ? colors.textTertiary
                                         : colors.textSecondary,
                                   ),
@@ -1877,10 +1884,30 @@ class _ReviewRow extends StatelessWidget {
   String _spoken(AppLocalizations l10n, WaxLocalizations wax, String title) =>
       <String>[
         title,
-        entry.identifying ? l10n.reviewIdentifying : _summary(l10n, wax),
+        entry.identifying ? _identifying(l10n) : _summary(l10n, wax),
         _originLabel(l10n, wax, entry),
         if (_showsDuplicates) l10n.reviewDuplicateCount(entry.duplicateCount),
       ].join(', ');
+
+  /// The glyph of an identifying entry that is waiting, its turn or a retry.
+  /// Only a running lookup spins, and a state this build does not know
+  /// reads as running.
+  WaxGlyph? get _stillGlyph => switch (entry.identifyState) {
+    'queued' => WaxIcons.hourglass,
+    'retrying' => WaxIcons.refresh,
+    _ => null,
+  };
+
+  /// The second line's words and the spoken label while identifying.
+  String _identifying(AppLocalizations l10n) => switch (entry.identifyState) {
+    'queued' => l10n.reviewIdentifyingQueued,
+    'retrying' => l10n.reviewIdentifyingRetrying,
+    _ => l10n.reviewIdentifying,
+  };
+
+  /// A pending entry whose search got no answer.
+  bool get _failed =>
+      entry.status == 'pending' && (entry.identifyFailure?.isNotEmpty ?? false);
 
   /// The row's second line: how many files and the best candidate, led
   /// on a decided row by how it was decided. In a chip beside the origin
@@ -1889,7 +1916,11 @@ class _ReviewRow extends StatelessWidget {
   /// line's tail gives way.
   String _summary(AppLocalizations l10n, WaxLocalizations wax) {
     final best = entry.best;
-    final summary = best == null
+    // A search that got no answer leaves the earlier best in place, so the
+    // failure is said over it: the row must not read as the search's result.
+    final summary = _failed
+        ? l10n.reviewRowIdentifyFailed(entry.trackCount)
+        : best == null
         ? l10n.reviewRowNoCandidates(entry.trackCount)
         : l10n.reviewRowBest(entry.trackCount, bestLine(l10n, wax, best));
     return entry.status == 'pending'

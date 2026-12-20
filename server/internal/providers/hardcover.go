@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -14,6 +15,8 @@ import (
 // HardcoverConfig configures the Hardcover audiobook provider. Zero
 // values take the documented defaults.
 type HardcoverConfig struct {
+	// Log receives a Debug line per network answer; nil logs nothing.
+	Log *slog.Logger
 	// BaseURL defaults to "https://api.hardcover.app/v1/graphql".
 	BaseURL string
 	// Token is the Hardcover API token, required for use; when empty,
@@ -62,7 +65,7 @@ func NewHardcover(cfg HardcoverConfig) *Hardcover {
 	h := &Hardcover{
 		base: strings.TrimRight(base, "/"),
 		ttl:  ttl,
-		core: newCore(cfg.HTTPClient, ua, interval),
+		core: withLog(newCore(cfg.HTTPClient, ua, interval), cfg.Log),
 	}
 	if cfg.Token != "" {
 		h.core.authorization = "Bearer " + cfg.Token

@@ -426,3 +426,16 @@ func TestRecordingQuerySearchesTheSong(t *testing.T) {
 		}
 	}
 }
+
+// A YouTube title with a doubled space before the dash still splits into the
+// performer and the song the search asks for.
+func TestRecordingQuerySplitsADoubleSpacedTitle(t *testing.T) {
+	tr := Track{Tags: map[string]string{
+		"ARTIST": "tommy oeffling",
+		"TITLE":  "tommy oeffling  - Daily on Eggshells (Official Video)",
+	}}
+	artist, title, _, ok := recordingQuery(tr)
+	if !ok || artist != "tommy oeffling" || title != "Daily on Eggshells" {
+		t.Fatalf("recordingQuery = (%q, %q, %v), want tommy oeffling / Daily on Eggshells", artist, title, ok)
+	}
+}

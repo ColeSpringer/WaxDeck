@@ -528,7 +528,7 @@ func TestAScanEntrysIdentificationRunsNoTally(t *testing.T) {
 	}
 	scan := open(reviewOriginScan)
 	after := eventTail(t, ctx, svc, admin)
-	svc.Ingest.finishIdentifyEmpty(ctx, scan, "")
+	svc.Ingest.notifyReview(ctx, scan, "", reviewOriginScan, reviewMayJoin)
 	if n := tallies.Load(); n != 0 {
 		t.Errorf("a scan entry's identification ran %d tallies, want none", n)
 	}
@@ -539,7 +539,7 @@ func TestAScanEntrysIdentificationRunsNoTally(t *testing.T) {
 	if !marked {
 		t.Error("the scan entry's review marker never went")
 	}
-	svc.Ingest.finishIdentifyEmpty(ctx, open(reviewOriginUpload), "")
+	svc.Ingest.notifyReview(ctx, open(reviewOriginUpload), "", reviewOriginUpload, reviewMayJoin)
 	if tallies.Load() == 0 {
 		t.Error("an upload's identification ran no tally, want its inbox recounted")
 	}

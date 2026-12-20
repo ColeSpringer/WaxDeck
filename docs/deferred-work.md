@@ -359,15 +359,6 @@ Every entry carries a gate tag saying what actually blocks it:
   owner left it out of the review overhaul as its natural next step, to
   be built when the owner says.
 
-- `[in-repo]` **A download titled "Artist - Title" scores low until
-  searched.** Its candidates are scored on the tags as delivered, so
-  when the title spells "Artist - Title" (often under a VEVO or label
-  channel's name) the right release can read about 45% until a search
-  names the performer, and 100% after. A small change closes it: score
-  the one file as its title reads, as accept-best already does
-  (`judgedUnit` in `server/internal/match/engine.go`). Waiting for the
-  owner's word, since scoring stayed out of the review queue work.
-
 ## Localization
 
 - `[in-repo]` **RTL is uncertified.** It rides the first Arabic or

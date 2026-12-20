@@ -827,6 +827,9 @@ const baselineSchema = `
 		artist         TEXT    NOT NULL DEFAULT '',
 		track_count    INTEGER NOT NULL DEFAULT 0,
 		identifying    INTEGER NOT NULL DEFAULT 1,
+		-- Why the last identification ended with no answer: empty for
+		-- none, 'exhausted' when every attempt failed.
+		identify_failure TEXT  NOT NULL DEFAULT '',
 		best_mbid      TEXT    NOT NULL DEFAULT '',
 		best_title     TEXT    NOT NULL DEFAULT '',
 		best_artist    TEXT    NOT NULL DEFAULT '',
@@ -859,6 +862,10 @@ const baselineSchema = `
 	CREATE TABLE match_queue (
 		id             INTEGER PRIMARY KEY,
 		entry_id       TEXT    NOT NULL UNIQUE,
+		-- 0 is interactive work (an upload, a download, a rematch, a typed
+		-- search, a reopen), 1 is background work (a scan); the worker
+		-- leases by priority, then age.
+		priority       INTEGER NOT NULL DEFAULT 1,
 		attempts       INTEGER NOT NULL DEFAULT 0,
 		lease_until_ns INTEGER NOT NULL DEFAULT 0,
 		next_at_ns     INTEGER NOT NULL DEFAULT 0,

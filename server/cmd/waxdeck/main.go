@@ -59,7 +59,7 @@ func run(fs *flag.FlagSet, args []string, lookupEnv func(string) (string, bool))
 		return nil
 	}
 
-	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: cfg.core.logLevel}))
 	// Settings the server cannot run with fail the start here, before
 	// anything is opened or started, as a held port does below: found once
 	// the catalog's workers run, they would wait those out (and hold the

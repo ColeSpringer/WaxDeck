@@ -884,7 +884,7 @@ func TestTheIdentifyWorkerLeavesAPictureRecordedSinceItsRead(t *testing.T) {
 	}
 	release()
 	fillsDone(svc)
-	if err := svc.Ingest.identifyEntry(ctx, &leased); err != nil {
+	if _, err := svc.Ingest.identifyEntry(ctx, &leased, func() context.Context { return ctx }, false); err != nil {
 		t.Fatal(err)
 	}
 	e, err := svc.db.ReviewEntryByID(ctx, id)

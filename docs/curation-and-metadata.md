@@ -263,16 +263,19 @@ track picking among near-tied releases (the album, its deluxe, every
 compilation carrying the recording) is the kind of wrong-release risk
 a person should accept deliberately. A per-library "auto-apply
 confident singles" switch - beside the matching mode in the review
-queue's menu - opts in, and even then singles apply themselves only at
-a stricter confidence than albums, and never to a recording titled as
+queue's menu - opts in, and even then a single applies itself only at
+a stricter confidence than albums, never to a recording titled as
 another cut than the file (a live take, a remix, a demo, an edit, a
-clean or 8D cut that only one of them names; a bonus track, album
-version, explicit or original mix note, or a title that only continues
-the other, is no cut there). An upload or URL acquisition names no
-library until import places it; the mode and the switch reach those
-through the one library that could hold the music, so on a server with
-several music libraries they follow `auto` (or `off`, when every one of
-them is) and singles always queue.
+clean or 8D cut, or another take or part such as "(Take 2)", that only
+one of them names; a bonus track, album version, explicit or original
+mix note, or a title that only continues the other's words, is no cut
+there), and never while a session, a re-recording or another track at
+about its length could be the file instead, as accepting the best match
+(below) judges that. An upload
+or URL acquisition names no library until import places it; the mode
+and the switch reach those through the one library that could hold the
+music, so on a server with several music libraries they follow `auto`
+(or `off`, when every one of them is) and singles always queue.
 
 An upload or acquisition can also ask to **accept the best match** (a
 second switch under Identify in both sheets, seeded from an account
@@ -311,8 +314,17 @@ Matching needs the network. MusicBrainz lookups are paced to their
 etiquette (one request per second) and cached; AcoustID fingerprint
 evidence requires an API key (`WAXDECK_ACOUSTID_KEY`) and the
 `fpcalc` binary, and matching degrades gracefully to tag and search
-evidence without them. `WAXDECK_MATCHING=false` disables the engine
-entirely.
+evidence without them or with a key AcoustID rejects (logged once as a
+warning). `WAXDECK_MATCHING=false` disables the engine
+entirely. A request a busy service refuses (429 or 503) is asked again
+after the wait it names, up to four more times, unless the caller's
+time would run out first. A lookup that still fails in a way a later
+try can cure (refused as busy, timed out, unreachable or failing on the
+service's side) while other evidence found candidates leaves the
+identification incomplete: nothing is applied and it is tried again later, up to five
+attempts, the last of which keeps what was found for review, with
+accepting the best match withheld as unable to rule another recording
+out.
 
 ## Uploads
 

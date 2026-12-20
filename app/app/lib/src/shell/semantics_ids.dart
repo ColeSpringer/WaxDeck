@@ -933,9 +933,12 @@ abstract final class SemanticsIds {
   static const String reviewDuplicate = 'review-duplicate';
   static String reviewDuplicateRow(Object index) => 'review-duplicate-$index';
   static String reviewFilter(Object name) => 'review-filter-$name';
+  static const String reviewIdentifyFailed = 'review-identify-failed';
   static String reviewIdentifyField(Object name) => 'review-identify-$name';
   static const String reviewIdentifyGroup = 'review-identify-group';
+  static const String reviewIdentifyRetry = 'review-identify-retry';
   static const String reviewIdentifySkipped = 'review-identify-skipped';
+  static const String reviewIdentifyState = 'review-identify-state';
   static const String reviewIdentifySubmit = 'review-identify-submit';
   static const String reviewIdentifyToggle = 'review-identify-toggle';
   static const String reviewMedium = 'review-medium';

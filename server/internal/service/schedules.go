@@ -187,7 +187,7 @@ func (l *Integrations) RunPrune(ctx context.Context) error {
 		// than a receipt and deleting it re-opens the work. Long enough
 		// that a file broken for good costs about five attempts a week
 		// rather than thrashing, short enough that an outage heals within
-		// days of ending. The contrast is DropExhaustedMatches, which
+		// days of ending. The contrast is ExhaustMatches, which
 		// drops immediately: there the review entry records the give-up,
 		// so nothing is lost by clearing the queue row at once.
 		keepExhaustedAnalysis = 7 * 24 * time.Hour

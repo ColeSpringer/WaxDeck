@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // DecodeNote is what fpcalc prints for a damaged frame.
@@ -39,6 +40,16 @@ func WriteLogging(t testing.TB, stdout, stderr string, code int) (bin, calls str
 func WriteHanging(t testing.TB) string {
 	t.Helper()
 	bin, _ := writeScript(t, "", "", 0, func(_, _ string) string { return "exec sleep 60\n" })
+	return bin
+}
+
+// WriteSlow is Write for a stand-in that takes delay before it prints,
+// as fpcalc does on a long file or slow hardware.
+func WriteSlow(t testing.TB, stdout string, delay time.Duration) string {
+	t.Helper()
+	bin, _ := writeScript(t, stdout, "", 0, func(_, _ string) string {
+		return fmt.Sprintf("sleep %.3f\n", delay.Seconds())
+	})
 	return bin
 }
 

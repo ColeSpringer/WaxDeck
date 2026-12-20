@@ -137,6 +137,14 @@ Read by compose itself, not the server. Paths resolve beside
   cannot act as somebody's signed-in session.
 - `WAXDECK_METRICS_TOKEN`: bearer token protecting `GET /metrics`
   (Prometheus). Unset leaves the endpoint off.
+- `WAXDECK_LOG_LEVEL`: `debug`, `info`, `warn`, or `error`; default
+  `info`. Any other value refuses to start. `debug` adds one line for
+  every answer an outside lookup service gives (host, path without its
+  query string, status, milliseconds), which is how to see why
+  identification or a cover keeps failing. A 429 or 503 line also
+  carries the Retry-After the service sent, the wait applied before the
+  service is asked again, any X-RateLimit headers and the first 200
+  bytes of the body.
 
 ## Library
 
@@ -354,8 +362,11 @@ deployment whose only way out is a proxy loses those.
 
 - `WAXDECK_MATCHING` (default `true`): identify new and uploaded music
   against MusicBrainz (paced background lookups).
-- `WAXDECK_ACOUSTID_KEY`: AcoustID API key; empty disables fingerprint
-  evidence in matching.
+- `WAXDECK_ACOUSTID_KEY`: AcoustID application API key (the one an
+  application registered at acoustid.org gets, not the user API key);
+  empty disables fingerprint evidence in matching. A key AcoustID
+  rejects is logged once as a warning, and matching goes on without
+  fingerprint evidence.
 - `WAXDECK_FANARTTV_KEY`: fanart.tv API key; empty leaves that artwork
   provider unconfigured. It answers art by role, so it supplies disc art
   and artist backgrounds as well as front covers. It knows release

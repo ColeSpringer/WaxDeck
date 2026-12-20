@@ -1786,8 +1786,7 @@ func TestAcceptBestAppliesASingleWithSinglesOff(t *testing.T) {
 }
 
 // An official video titled "Artist - Title" under the band's channel is
-// judged on the title and artist it splits into, while the stored best
-// stays scored on the tags as read.
+// scored and judged on the title and artist it splits into.
 func TestAcceptBestAppliesAnArtistTitleUpload(t *testing.T) {
 	t.Parallel()
 	h, src := acceptBestHarness(t, obviousRelease()...)

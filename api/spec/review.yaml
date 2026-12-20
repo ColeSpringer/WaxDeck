@@ -925,6 +925,26 @@ components:
             True while the identify pipeline still runs for this
             entry; candidates and the best summary fill in when it
             finishes (the entry invalidates over the event channel).
+        identifyState:
+          type: string
+          description: >
+            Where an identifying entry's job stands while `identifying`
+            is true. `queued` waits its turn, `running` is being
+            identified now, `retrying` waits out a pause after a failed
+            attempt before it runs again. Absent when `identifying` is
+            false.
+            A string, not a closed enum.
+        identifyFailure:
+          type: string
+          description: >
+            Set when the last identification ended with no answer
+            because every attempt failed (a lookup service refused,
+            failed or did not answer, or an attempt ran out of time).
+            Candidates the entry still shows come from an earlier
+            search, an empty list is no finding, and a new search may
+            answer. Value `exhausted`. Absent otherwise, and cleared
+            when a new search starts.
+            A string, not a closed enum.
         best:
           $ref: "#/components/schemas/CandidateSummary"
         appliedMbid:
@@ -1315,7 +1335,7 @@ components:
                 recording, or it counted more recordings than it listed
                 and either the last it listed matched as well as the
                 top's recording or the top's recording was not among
-                those listed);
+                those listed, or a lookup the search needed failed);
                 `no-candidates`, nothing was found. Present only on a
                 pending entry whose last identification did not apply a
                 match for one of those reasons. Absent

@@ -16,24 +16,28 @@ const reviewStatusDecided = "decided"
 // documents owned by the service layer: the unit's tracks and scored
 // candidates, and the pre-apply field values a revert restores.
 type ReviewEntry struct {
-	ID             string
-	Kind           string
-	Status         string
-	MediaType      string
-	Origin         string
-	LibraryPID     string
-	UploadedBy     string
-	Title          string
-	Artist         string
-	TrackCount     int
-	Identifying    bool
-	BestMBID       string
-	BestTitle      string
-	BestArtist     string
-	BestYear       int
-	BestSimilarity float64
-	AppliedMBID    string
-	Auto           bool
+	ID          string
+	Kind        string
+	Status      string
+	MediaType   string
+	Origin      string
+	LibraryPID  string
+	UploadedBy  string
+	Title       string
+	Artist      string
+	TrackCount  int
+	Identifying bool
+	// IdentifyFailure is why the last identification ended with no
+	// answer: empty for none, IdentifyExhausted when every attempt
+	// failed. A write setting Identifying clears it.
+	IdentifyFailure string
+	BestMBID        string
+	BestTitle       string
+	BestArtist      string
+	BestYear        int
+	BestSimilarity  float64
+	AppliedMBID     string
+	Auto            bool
 	// AcceptedBest marks an auto apply the submission asked for, which
 	// the calibration counters leave out.
 	AcceptedBest bool
@@ -49,14 +53,14 @@ type ReviewEntry struct {
 }
 
 const reviewCols = `id, kind, status, media_type, origin, library_pid, uploaded_by,
-	title, artist, track_count, identifying, best_mbid, best_title, best_artist,
+	title, artist, track_count, identifying, identify_failure, best_mbid, best_title, best_artist,
 	best_year, best_similarity, applied_mbid, auto, accepted_best, payload, snapshot,
 	created_at_ns, decided_at_ns, decided_by, art_ref`
 
 func scanReview(row interface{ Scan(...any) error }) (ReviewEntry, error) {
 	var e ReviewEntry
 	err := row.Scan(&e.ID, &e.Kind, &e.Status, &e.MediaType, &e.Origin, &e.LibraryPID,
-		&e.UploadedBy, &e.Title, &e.Artist, &e.TrackCount, &e.Identifying, &e.BestMBID,
+		&e.UploadedBy, &e.Title, &e.Artist, &e.TrackCount, &e.Identifying, &e.IdentifyFailure, &e.BestMBID,
 		&e.BestTitle, &e.BestArtist, &e.BestYear, &e.BestSimilarity, &e.AppliedMBID,
 		&e.Auto, &e.AcceptedBest, &e.Payload, &e.Snapshot, &e.CreatedAtNS, &e.DecidedAtNS, &e.DecidedBy, &e.ArtRef)
 	return e, err
@@ -72,12 +76,21 @@ type execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
+// identifyFailureOf is the failure e's row is written with: none while it
+// is identifying, which is a new search under way.
+func identifyFailureOf(e ReviewEntry) string {
+	if e.Identifying {
+		return ""
+	}
+	return e.IdentifyFailure
+}
+
 func insertReviewEntry(ctx context.Context, x execer, e ReviewEntry) error {
 	_, err := x.ExecContext(ctx, `
 		INSERT INTO review_entries (`+reviewCols+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		e.ID, e.Kind, e.Status, e.MediaType, e.Origin, e.LibraryPID, e.UploadedBy,
-		e.Title, e.Artist, e.TrackCount, e.Identifying, e.BestMBID, e.BestTitle,
+		e.Title, e.Artist, e.TrackCount, e.Identifying, identifyFailureOf(e), e.BestMBID, e.BestTitle,
 		e.BestArtist, e.BestYear, e.BestSimilarity, e.AppliedMBID, e.Auto, e.AcceptedBest, e.Payload,
 		e.Snapshot, e.CreatedAtNS, e.DecidedAtNS, e.DecidedBy, e.ArtRef)
 	if err != nil {
@@ -108,7 +121,7 @@ func (d *DB) InsertReviewEntryLinked(ctx context.Context, e ReviewEntry, uploadI
 		return err
 	}
 	if e.Identifying {
-		if err := enqueueMatch(ctx, tx, e.ID); err != nil {
+		if err := enqueueMatch(ctx, tx, e.ID, matchPriorityOf(e.Origin)); err != nil {
 			return err
 		}
 	}
@@ -143,16 +156,29 @@ func (d *DB) ReviewEntryByID(ctx context.Context, id string) (ReviewEntry, error
 // UpdateIdentifyResult writes one identify run's result, compare-and-set
 // on the payload it was handed: the row is editable while the engine
 // works, and a full-row write would revert a decision taken meanwhile.
-// ok is false when the row moved; nothing was written.
+// A result clears the failure of an earlier identification. ok is false
+// when the row moved; nothing was written.
 func (d *DB) UpdateIdentifyResult(ctx context.Context, e ReviewEntry, wasPayload string) (bool, error) {
 	res, err := d.w.ExecContext(ctx, `
-		UPDATE review_entries SET identifying = ?, best_mbid = ?, best_title = ?,
+		UPDATE review_entries SET identifying = ?, identify_failure = '', best_mbid = ?, best_title = ?,
 			best_artist = ?, best_year = ?, best_similarity = ?, payload = ?
 		WHERE id = ? AND status = ? AND payload = ?`,
 		e.Identifying, e.BestMBID, e.BestTitle, e.BestArtist, e.BestYear,
 		e.BestSimilarity, e.Payload, e.ID, e.Status, wasPayload)
 	if err != nil {
 		return false, fmt.Errorf("db: writing identify result: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+// SwapReviewPayload sets a pending entry's payload to now where it still
+// is was, touching nothing else. ok is false when it was not.
+func (d *DB) SwapReviewPayload(ctx context.Context, id, was, now string) (bool, error) {
+	res, err := d.w.ExecContext(ctx, `UPDATE review_entries SET payload = ?
+		WHERE id = ? AND status = 'pending' AND payload = ?`, now, id, was)
+	if err != nil {
+		return false, fmt.Errorf("db: writing a review entry's payload: %w", err)
 	}
 	n, _ := res.RowsAffected()
 	return n > 0, nil
@@ -274,7 +300,7 @@ func (d *DB) ReidentifyReviewEntry(ctx context.Context, e ReviewEntry) error {
 		return fmt.Errorf("db: queuing review entry to identify: %w", err)
 	}
 	defer tx.Rollback()
-	if err := enqueueMatch(ctx, tx, e.ID); err != nil {
+	if err := enqueueMatch(ctx, tx, e.ID, MatchInteractive); err != nil {
 		return err
 	}
 	if err := updateReviewEntry(ctx, tx, e, false); err != nil {
@@ -291,11 +317,11 @@ func (d *DB) ReidentifyReviewEntry(ctx context.Context, e ReviewEntry) error {
 func updateReviewEntry(ctx context.Context, x execer, e ReviewEntry, withArt bool) error {
 	set := `kind = ?, status = ?, media_type = ?, origin = ?,
 			library_pid = ?, uploaded_by = ?, title = ?, artist = ?, track_count = ?,
-			identifying = ?, best_mbid = ?, best_title = ?, best_artist = ?,
+			identifying = ?, identify_failure = ?, best_mbid = ?, best_title = ?, best_artist = ?,
 			best_year = ?, best_similarity = ?, applied_mbid = ?, auto = ?,
 			accepted_best = ?, payload = ?, snapshot = ?, decided_at_ns = ?, decided_by = ?`
 	args := []any{e.Kind, e.Status, e.MediaType, e.Origin, e.LibraryPID, e.UploadedBy, e.Title,
-		e.Artist, e.TrackCount, e.Identifying, e.BestMBID, e.BestTitle, e.BestArtist,
+		e.Artist, e.TrackCount, e.Identifying, identifyFailureOf(e), e.BestMBID, e.BestTitle, e.BestArtist,
 		e.BestYear, e.BestSimilarity, e.AppliedMBID, e.Auto, e.AcceptedBest, e.Payload, e.Snapshot,
 		e.DecidedAtNS, e.DecidedBy}
 	if withArt {
@@ -558,37 +584,62 @@ func (d *DB) PendingReviewUnits(ctx context.Context) ([]PendingReviewUnit, error
 	return out, rows.Err()
 }
 
-// enqueueMatch queues an entry for the identify worker. Re-queueing an
-// already queued entry keeps its row.
-func enqueueMatch(ctx context.Context, x execer, entryID string) error {
+// An identify job's priority: the worker leases the smaller first.
+const (
+	// MatchInteractive is work a person is waiting on: an upload, a
+	// download, a rematch, a typed search, a reopen.
+	MatchInteractive = 0
+	// MatchBackground is work no one waits on: a library scan.
+	MatchBackground = 1
+)
+
+// matchPriorityOf is the priority a new entry's job takes from its
+// origin: background for a scan, interactive for the rest.
+func matchPriorityOf(origin string) int {
+	switch origin {
+	case "scan":
+		return MatchBackground
+	}
+	return MatchInteractive
+}
+
+// enqueueMatch queues an entry for the identify worker at a priority.
+// Re-queueing an already queued entry keeps its row and the smaller
+// of its stored and new priority, so background work never demotes a
+// job a person asked for.
+func enqueueMatch(ctx context.Context, x execer, entryID string, priority int) error {
 	// A queued entry has its backoff cleared: both callers are fresh
 	// intent. The lease is left alone, so a running job is never stolen.
 	_, err := x.ExecContext(ctx, `
-		INSERT INTO match_queue (entry_id) VALUES (?)
+		INSERT INTO match_queue (entry_id, priority) VALUES (?, ?)
 		ON CONFLICT (entry_id) DO UPDATE SET
-			attempts = 0, next_at_ns = 0, last_error = ''`, entryID)
+			priority = MIN(match_queue.priority, excluded.priority),
+			attempts = 0, next_at_ns = 0, last_error = ''`, entryID, priority)
 	if err != nil {
 		return fmt.Errorf("db: queuing match: %w", err)
 	}
 	return nil
 }
 
-// MatchQueueRow is one queued identify job.
+// MatchQueueRow is one queued identify job. Attempts counts the leases
+// it was charged, the current one included.
 type MatchQueueRow struct {
 	ID       int64
 	EntryID  string
 	Attempts int
 }
 
-// LeaseMatch claims the oldest lease-free identify job; ErrNotFound
-// when the queue is idle.
+// LeaseMatch claims the lease-free identify job with the smallest
+// priority, the oldest of those, and charges it the attempt, answering
+// the charged count: an attempt that never reports back (a panic, a
+// killed process) has been counted. ErrNotFound when the queue is idle.
 func (d *DB) LeaseMatch(ctx context.Context, nowNS, leaseNS int64, maxAttempts int) (MatchQueueRow, error) {
 	row := d.w.QueryRowContext(ctx, `
-		UPDATE match_queue SET lease_until_ns = ? + ?
+		UPDATE match_queue SET lease_until_ns = ? + ?, attempts = attempts + 1
 		WHERE id = (
 			SELECT id FROM match_queue
 			WHERE lease_until_ns < ? AND next_at_ns <= ? AND attempts < ?
-			ORDER BY id LIMIT 1
+			ORDER BY priority, id LIMIT 1
 		)
 		RETURNING id, entry_id, attempts`,
 		nowNS, leaseNS, nowNS, nowNS, maxAttempts)
@@ -627,25 +678,52 @@ func (d *DB) CompleteMatch(ctx context.Context, id int64) error {
 	return nil
 }
 
-// FailMatch records a failed attempt and holds the row until retryAtNS.
-// The lease is released rather than stamped with the retry deadline:
-// lease_until_ns means "somebody holds this", next_at_ns means "not
-// before", and conflating them made a re-queue unable to clear one
-// without stealing the other.
-func (d *DB) FailMatch(ctx context.Context, id int64, msg string, retryAtNS int64) error {
-	_, err := d.w.ExecContext(ctx, `
-		UPDATE match_queue SET attempts = attempts + 1, lease_until_ns = 0,
-			next_at_ns = ?, last_error = ?
-		WHERE id = ?`, retryAtNS, msg, id)
+// FailMatch releases a failed attempt's lease and, when the job still
+// holds the charged attempts the lease answered, records the error and
+// holds the row until retryAtNS. A job re-queued during the run (its
+// attempts zeroed) is a new search the old run's failure does not hold
+// back; held is false then. The lease is released rather than stamped
+// with the retry deadline: lease_until_ns means "somebody holds this",
+// next_at_ns means "not before", and conflating them made a re-queue
+// unable to clear one without stealing the other.
+func (d *DB) FailMatch(ctx context.Context, id int64, charged int, msg string, retryAtNS int64) (held bool, err error) {
+	err = d.w.QueryRowContext(ctx, `
+		UPDATE match_queue SET lease_until_ns = 0,
+			next_at_ns = CASE WHEN attempts = ? THEN ? ELSE next_at_ns END,
+			last_error = CASE WHEN attempts = ? THEN ? ELSE last_error END
+		WHERE id = ?
+		RETURNING attempts = ?`, charged, retryAtNS, charged, msg, id, charged).Scan(&held)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
 	if err != nil {
-		return fmt.Errorf("db: failing match: %w", err)
+		return false, fmt.Errorf("db: failing match: %w", err)
+	}
+	return held, nil
+}
+
+// RenewMatchLease holds a leased job until untilNS.
+func (d *DB) RenewMatchLease(ctx context.Context, id, untilNS int64) error {
+	if _, err := d.w.ExecContext(ctx, `UPDATE match_queue SET lease_until_ns = ? WHERE id = ?`, untilNS, id); err != nil {
+		return fmt.Errorf("db: renewing match lease: %w", err)
 	}
 	return nil
 }
 
-// RearmMatch puts a leased job straight back in the queue: same row, no
-// attempt charged, immediately re-leasable. One statement, because an
-// absent job leaves the entry identifying with nothing to clear it.
+// ReleaseMatchLeases releases every identify job's lease. One process
+// owns the queue, so a lease standing as its worker starts is a run a
+// stop or a crash cut; its attempt stays charged.
+func (d *DB) ReleaseMatchLeases(ctx context.Context) error {
+	if _, err := d.w.ExecContext(ctx, `UPDATE match_queue SET lease_until_ns = 0 WHERE lease_until_ns != 0`); err != nil {
+		return fmt.Errorf("db: releasing match leases: %w", err)
+	}
+	return nil
+}
+
+// RearmMatch puts a leased job straight back in the queue: same row,
+// its attempts zeroed (the lease's charge with them), immediately
+// re-leasable. One statement, because an absent job leaves the entry
+// identifying with nothing to clear it.
 func (d *DB) RearmMatch(ctx context.Context, id int64) error {
 	_, err := d.w.ExecContext(ctx, `
 		UPDATE match_queue SET attempts = 0, lease_until_ns = 0,
@@ -657,22 +735,105 @@ func (d *DB) RearmMatch(ctx context.Context, id int64) error {
 	return nil
 }
 
-// DropExhaustedMatches removes jobs out of attempts, marking their
-// entries as no longer identifying so they do not spin forever.
-func (d *DB) DropExhaustedMatches(ctx context.Context, maxAttempts int) ([]string, error) {
-	rows, err := d.w.QueryContext(ctx, `
-		DELETE FROM match_queue WHERE attempts >= ? RETURNING entry_id`, maxAttempts)
-	if err != nil {
+// ExhaustedMatch is an entry whose identify job ran out of attempts.
+type ExhaustedMatch struct {
+	EntryID    string
+	LastError  string
+	UploadedBy string
+	Origin     string
+}
+
+// IdentifyExhausted is the failure of an identification whose every
+// attempt failed.
+const IdentifyExhausted = "exhausted"
+
+// ExhaustMatches removes the identify jobs out of attempts whose last
+// lease has lapsed (one still running is left to end), and closes each
+// of their entries still pending and identifying as IdentifyExhausted,
+// in one transaction: an entry is never left identifying with no job. It
+// answers the entries it closed.
+func (d *DB) ExhaustMatches(ctx context.Context, nowNS int64, maxAttempts int) ([]ExhaustedMatch, error) {
+	fail := func(err error) ([]ExhaustedMatch, error) {
 		return nil, fmt.Errorf("db: dropping exhausted matches: %w", err)
 	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("db: scanning exhausted match: %w", err)
-		}
-		out = append(out, id)
+	tx, err := d.w.BeginTx(ctx, nil)
+	if err != nil {
+		return fail(err)
 	}
-	return out, rows.Err()
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, `
+		DELETE FROM match_queue WHERE attempts >= ? AND lease_until_ns < ?
+		RETURNING entry_id, last_error`, maxAttempts, nowNS)
+	if err != nil {
+		return fail(err)
+	}
+	var dropped []ExhaustedMatch
+	for rows.Next() {
+		var m ExhaustedMatch
+		if err := rows.Scan(&m.EntryID, &m.LastError); err != nil {
+			rows.Close()
+			return fail(err)
+		}
+		dropped = append(dropped, m)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return fail(err)
+	}
+	var out []ExhaustedMatch
+	for _, m := range dropped {
+		err := tx.QueryRowContext(ctx, `
+			UPDATE review_entries SET identifying = 0, identify_failure = ?
+			WHERE id = ? AND status = 'pending' AND identifying = 1
+			RETURNING uploaded_by, origin`, IdentifyExhausted, m.EntryID).Scan(&m.UploadedBy, &m.Origin)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return fail(err)
+		}
+		out = append(out, m)
+	}
+	if err := tx.Commit(); err != nil {
+		return fail(err)
+	}
+	return out, nil
+}
+
+// MatchJob is where an entry's identify job stands: held by a run until
+// LeaseUntilNS, held back by a failed attempt until NextAtNS.
+type MatchJob struct {
+	LeaseUntilNS int64
+	NextAtNS     int64
+}
+
+// MatchJobs reads the identify jobs of the given entries, by entry; an
+// entry with no job is absent.
+func (d *DB) MatchJobs(ctx context.Context, entryIDs []string) (map[string]MatchJob, error) {
+	out := map[string]MatchJob{}
+	const chunkSize = 500
+	for start := 0; start < len(entryIDs); start += chunkSize {
+		chunk := entryIDs[start:min(start+chunkSize, len(entryIDs))]
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+		rows, err := d.r.QueryContext(ctx, `SELECT entry_id, lease_until_ns, next_at_ns FROM match_queue
+			WHERE entry_id IN (?`+strings.Repeat(", ?", len(chunk)-1)+`)`, args...)
+		if err != nil {
+			return nil, fmt.Errorf("db: reading identify jobs: %w", err)
+		}
+		for rows.Next() {
+			var id string
+			var j MatchJob
+			if err := rows.Scan(&id, &j.LeaseUntilNS, &j.NextAtNS); err != nil {
+				rows.Close()
+				return nil, fmt.Errorf("db: reading identify jobs: %w", err)
+			}
+			out[id] = j
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return nil, fmt.Errorf("db: reading identify jobs: %w", err)
+		}
+	}
+	return out, nil
 }

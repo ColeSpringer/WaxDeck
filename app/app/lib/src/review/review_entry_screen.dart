@@ -306,6 +306,22 @@ Future<void> _revertDecided(
 );
 
 class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
+  /// Whether the folded search is open, null until someone toggles it.
+  /// Held here because the failure line offers its own Search again only
+  /// while the fold is shut: one clear way to retry on screen.
+  final _searchOpen = ValueNotifier<bool?>(null);
+
+  /// Whether the fold opened with a stored override when it first showed.
+  /// Only that decides it, and only until a toggle: an override cleared or
+  /// arriving later never moves it.
+  bool? _openAtMount;
+
+  @override
+  void dispose() {
+    _searchOpen.dispose();
+    super.dispose();
+  }
+
   /// Whether a decision made here has landed while the detail drawn still
   /// reads the entry pending: the entry's lock is free once it lands, and
   /// a second press as the view moves off would send it again, for the
@@ -476,6 +492,30 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
         PendingAction.reviewAction(widget.entryId, action),
       ], work);
 
+  /// Runs the search the entry last ran again: its stored override, or
+  /// empty fields, which re-run the plain derivation.
+  Future<void> _searchAgain(ReviewEntryDetail detail) =>
+      _claim(_searchWork, () async {
+        final l10n = context.l10n;
+        final messenger = ref.read(shellMessengerProvider);
+        final stored = detail.identifyOverride;
+        try {
+          await ref
+              .read(reviewEntryProvider(widget.entryId).notifier)
+              .reidentify(
+                artist: stored?.artist ?? '',
+                album: stored?.album ?? '',
+                title: detail.trackCount == 1 ? (stored?.title ?? '') : '',
+              );
+        } on WaxDeckApiException catch (e) {
+          messenger.show(
+            explainError(l10n, e),
+            channel: ShellChannel.review,
+            interrupts: true,
+          );
+        }
+      });
+
   /// The targets are read only for an entry that names a library: no
   /// other entry's media depend on them. A failed read knows no library,
   /// so the server's answer decides.
@@ -564,6 +604,68 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
   static const double _focusBar = 2;
   static const double _focusTable = 3;
 
+  /// The entry's identification ended with no answer. Its Search again
+  /// gives way to the folded search's own once that is open, and a decided
+  /// entry only names the failure.
+  Widget _failure(
+    ReviewEntryDetail detail, {
+    required bool searchable,
+    required bool openAtMount,
+    required bool busy,
+    required bool searching,
+    required bool compact,
+  }) {
+    final l10n = context.l10n;
+    return ValueListenableBuilder<bool?>(
+      valueListenable: _searchOpen,
+      builder: (context, open, _) {
+        final foldOpen = searchable && (open ?? openAtMount);
+        final offersRetry = searchable && !foldOpen;
+        final onAction = busy ? null : () => _searchAgain(detail);
+        if (!compact) {
+          return EmptyState(
+            glyph: WaxIcons.warning,
+            title: l10n.reviewIdentifyFailedTitle,
+            semanticsId: SemanticsIds.reviewIdentifyFailed,
+            actionLabel: offersRetry ? l10n.reviewSearchAgain : null,
+            actionSemanticsId: SemanticsIds.reviewIdentifyRetry,
+            actionBusy: searching,
+            onAction: onAction,
+          );
+        }
+        final colors = WaxColors.of(context);
+        return Semantics(
+          identifier: SemanticsIds.reviewIdentifyFailed,
+          container: true,
+          explicitChildNodes: true,
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: WaxSpace.s8),
+            child: Row(
+              children: <Widget>[
+                WaxIcon(WaxIcons.warning, size: 16, color: colors.textTertiary),
+                const SizedBox(width: WaxSpace.s8),
+                Expanded(
+                  child: Text(
+                    l10n.reviewIdentifyFailedTitle,
+                    style: WaxType.body.copyWith(color: colors.textPrimary),
+                  ),
+                ),
+                if (offersRetry)
+                  WaxButton(
+                    label: l10n.reviewSearchAgain,
+                    kind: WaxButtonKind.text,
+                    semanticsId: SemanticsIds.reviewIdentifyRetry,
+                    busy: searching,
+                    onPressed: onAction,
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   Widget _body(BuildContext context, ReviewEntryDetail detail) {
     final colors = WaxColors.of(context);
     final l10n = context.l10n;
@@ -577,6 +679,12 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
     // immediately for anything else, so the medium the switch shows
     // decides it.
     final searchable = detail.status == 'pending' && medium == MediaType.music;
+    final failed = detail.identifyFailure?.isNotEmpty ?? false;
+    if (searchable) _openAtMount ??= detail.identifyOverride != null;
+    final openAtMount = _openAtMount ?? false;
+    final searching = ref
+        .watch(pendingActionsProvider)
+        .contains(PendingAction.reviewAction(widget.entryId, _searchWork));
     return ListView(
       padding: const EdgeInsets.all(ReviewEntryView._bodyPadding),
       children: <Widget>[
@@ -627,22 +735,13 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
         ],
         if (detail.identifying) ...<Widget>[
           const SizedBox(height: WaxSpace.s16),
-          Row(
-            children: <Widget>[
-              const WaxSpinner(),
-              const SizedBox(width: WaxSpace.s8),
-              Expanded(
-                child: Text(
-                  l10n.reviewIdentifyingLong,
-                  style: WaxType.bodySmall.copyWith(
-                    color: colors.textSecondary,
-                  ),
-                ),
-              ),
-            ],
-          ),
+          _IdentifyingLine(state: detail.identifyState),
         ],
-        if (detail.status == 'pending' && detail.acceptBestWithheld != null)
+        // A lookup that got no answer found nothing and ruled nothing out, so
+        // the no-match line stays out, as the empty list's own wording does.
+        if (detail.status == 'pending' &&
+            detail.acceptBestWithheld != null &&
+            !failed)
           switch (_acceptBestWithheldText(l10n, detail.acceptBestWithheld!)) {
             final text? => Padding(
               padding: const EdgeInsets.only(top: WaxSpace.s16),
@@ -680,12 +779,33 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
                     : l10n.reviewSkippedDecidedEmptyMessage,
               ),
             )
+          else if (failed)
+            _failure(
+              detail,
+              searchable: searchable,
+              openAtMount: openAtMount,
+              busy: busy,
+              searching: searching,
+              compact: false,
+            )
           else
             // No sentence: the rows under it are the ways out.
             EmptyState(
               glyph: WaxIcons.search,
               title: l10n.reviewNoCandidatesTitle,
-            ),
+            )
+        // A search that got no answer leaves the earlier candidates in
+        // place, so the failure is said above them instead of letting them
+        // read as what the search found.
+        else if (failed && !detail.identifying && detail.status == 'pending')
+          _failure(
+            detail,
+            searchable: searchable,
+            openAtMount: openAtMount,
+            busy: busy,
+            searching: searching,
+            compact: true,
+          ),
         ReviewAnswers(
           detail: detail,
           medium: medium,
@@ -700,6 +820,8 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
             entryId: widget.entryId,
             stored: detail.identifyOverride,
             suggested: detail.suggested,
+            open: _searchOpen,
+            openAtMount: openAtMount,
             identifying: detail.identifying,
             // A track title names one track, so the server ignores it
             // on a unit of several. Not drawn where it would do
@@ -930,6 +1052,45 @@ class _ActionBar extends StatelessWidget {
   }
 }
 
+/// What an identifying entry says about where its job stands. Only a
+/// running lookup spins: a queued one and one waiting to retry hold a
+/// still glyph. A state this build does not know reads as running.
+class _IdentifyingLine extends StatelessWidget {
+  const _IdentifyingLine({required this.state});
+
+  final String? state;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = WaxColors.of(context);
+    final l10n = context.l10n;
+    final (glyph, text) = switch (state) {
+      'queued' => (WaxIcons.hourglass, l10n.reviewIdentifyingQueuedLong),
+      'retrying' => (WaxIcons.refresh, l10n.reviewIdentifyingRetryingLong),
+      _ => (null, l10n.reviewIdentifyingLong),
+    };
+    return Semantics(
+      identifier: SemanticsIds.reviewIdentifyState,
+      container: true,
+      child: Row(
+        children: <Widget>[
+          if (glyph == null)
+            const WaxSpinner()
+          else
+            WaxIcon(glyph, size: 16, color: colors.textSecondary),
+          const SizedBox(width: WaxSpace.s8),
+          Expanded(
+            child: Text(
+              text,
+              style: WaxType.bodySmall.copyWith(color: colors.textSecondary),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Type what to search for when the files' tags are not what the
 /// release is called. Folded under the answers, and open from the start
 /// only when something is stored, which is the only way to see and undo
@@ -940,6 +1101,8 @@ class _IdentifySearch extends ConsumerStatefulWidget {
     required this.entryId,
     required this.stored,
     required this.suggested,
+    required this.open,
+    required this.openAtMount,
     required this.identifying,
     required this.oneTrack,
   });
@@ -953,6 +1116,15 @@ class _IdentifySearch extends ConsumerStatefulWidget {
   /// fields [stored] leaves empty, and says so above them: a guess
   /// offered as a starting point, not something anybody asserted.
   final ReviewOverride? suggested;
+
+  /// Whether the fold is open, null until someone toggles it. Shared with
+  /// the failure line above, which drops its own Search again while this
+  /// one shows.
+  final ValueNotifier<bool?> open;
+
+  /// What the fold shows until [open] is set: whether an override was
+  /// stored when it first showed, the only way to see and undo it.
+  final bool openAtMount;
 
   /// Identification is running, so a second Search again would queue
   /// behind the first for no benefit.
@@ -973,7 +1145,19 @@ class _IdentifySearchState extends ConsumerState<_IdentifySearch>
     ..addListener(updateKeepAlive);
   late final _title = TextEditingController(text: _seedOf(widget, _titleOf))
     ..addListener(updateKeepAlive);
-  late bool _open = widget.stored != null;
+  bool get _open => widget.open.value ?? widget.openAtMount;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.open.addListener(_onOpenChanged);
+  }
+
+  void _onOpenChanged() {
+    if (!mounted) return;
+    setState(() {});
+    updateKeepAlive();
+  }
 
   /// Kept while scrolled away when open or edited: the list drops a row
   /// out of view, which would fold the search and reseed its fields.
@@ -1023,6 +1207,7 @@ class _IdentifySearchState extends ConsumerState<_IdentifySearch>
 
   @override
   void dispose() {
+    widget.open.removeListener(_onOpenChanged);
     _artist.dispose();
     _album.dispose();
     _title.dispose();
@@ -1077,10 +1262,7 @@ class _IdentifySearchState extends ConsumerState<_IdentifySearch>
             kind: WaxButtonKind.text,
             icon: _open ? WaxIcons.collapse : WaxIcons.forward,
             semanticsId: SemanticsIds.reviewIdentifyToggle,
-            onPressed: () {
-              setState(() => _open = !_open);
-              updateKeepAlive();
-            },
+            onPressed: () => widget.open.value = !_open,
           ),
           if (_open) ...<Widget>[
             const SizedBox(height: WaxSpace.s8),

@@ -47,6 +47,12 @@ func reviewEntryJSON(e service.ReviewEntryDTO) ReviewEntry {
 	if e.Revertible {
 		out.Revertible = new(true)
 	}
+	if e.IdentifyState != "" {
+		out.IdentifyState = new(e.IdentifyState)
+	}
+	if e.IdentifyFailure != "" {
+		out.IdentifyFailure = new(e.IdentifyFailure)
+	}
 	out.FiledName = reviewNameJSON(e.FiledName)
 	// The catalog cover the entry names (the album or book staged files
 	// join, or once filed its first item or the book its parts joined),
@@ -105,12 +111,14 @@ func reviewDetailJSON(d service.ReviewDetailDTO) ReviewEntryDetail {
 		CreatedAt: base.CreatedAt, Title: base.Title, Artist: base.Artist,
 		LibraryPid: base.LibraryPid, UploadedBy: base.UploadedBy, AppliedMbid: base.AppliedMbid,
 		DecidedAt: base.DecidedAt, DecidedBy: base.DecidedBy, Best: base.Best,
-		DuplicateCount: base.DuplicateCount,
-		Revertible:     base.Revertible,
-		FiledName:      base.FiledName,
-		ArtUrl:         base.ArtUrl,
-		Tracks:         make([]ReviewTrack, 0, len(d.Tracks)),
-		Candidates:     make([]ReviewCandidate, 0, len(d.Candidates)),
+		DuplicateCount:  base.DuplicateCount,
+		Revertible:      base.Revertible,
+		IdentifyState:   base.IdentifyState,
+		IdentifyFailure: base.IdentifyFailure,
+		FiledName:       base.FiledName,
+		ArtUrl:          base.ArtUrl,
+		Tracks:          make([]ReviewTrack, 0, len(d.Tracks)),
+		Candidates:      make([]ReviewCandidate, 0, len(d.Candidates)),
 	}
 	if d.UploadedByName != "" {
 		out.UploadedByName = new(d.UploadedByName)

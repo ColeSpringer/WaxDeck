@@ -2,7 +2,6 @@ package match
 
 import (
 	"context"
-	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -84,10 +83,10 @@ func NewEngine(source CandidateSource, cfg Config) *Engine {
 // Config is the engine's configuration with its defaults filled in.
 func (e *Engine) Config() Config { return e.cfg }
 
-// Identify gathers candidates for a unit, scores them, and decides.
-// Provider errors degrade softly: as long as any evidence path yielded
-// candidates the engine proceeds, and only an entirely failed gather
-// returns the error.
+// Identify gathers candidates for a unit, scores them, and decides. An
+// entirely failed gather returns the error. One where a lookup failed while
+// other paths found candidates ranks what was found and is marked
+// incomplete (Proposal.Incomplete), so it is reviewed rather than applied.
 func (e *Engine) Identify(ctx context.Context, unit Unit) (*Proposal, error) {
 	var (
 		candidates []*Release
@@ -183,9 +182,11 @@ func (e *Engine) Identify(ctx context.Context, unit Unit) (*Proposal, error) {
 		return nil, firstErr
 	}
 
-	proposal := &Proposal{Unit: unit, capped: capped, listed: listed, unlisted: unlisted, pageEnd: pageEnd, weights: e.cfg.Weights}
+	// One ranking serves the stored candidates, the matcher's decision and
+	// accept-best: all score the unit as judgedUnit reads it.
+	proposal := &Proposal{Unit: unit, judgedUnit: judgedUnit(unit), capped: capped, listed: listed, unlisted: unlisted, pageEnd: pageEnd, weights: e.cfg.Weights, incomplete: firstErr}
 	for _, r := range candidates {
-		proposal.Candidates = append(proposal.Candidates, Score(unit, r, e.cfg.Weights))
+		proposal.Candidates = append(proposal.Candidates, Score(proposal.judgedUnit, r, e.cfg.Weights))
 	}
 	rankMatches(proposal.Candidates, tagged)
 	minDist := 0.0
@@ -195,9 +196,6 @@ func (e *Engine) Identify(ctx context.Context, unit Unit) (*Proposal, error) {
 	if len(unit.Tracks) == 1 {
 		reorderNearTies(proposal.Candidates, tagged)
 	}
-	rejudged := false
-	proposal.judgedUnit, rejudged = judgedUnit(unit)
-	proposal.judged = e.judgedRanking(proposal.judgedUnit, rejudged, proposal.Candidates, tagged)
 	// Accept-best reads the whole ranking; what is stored stops at the cut.
 	proposal.found = proposal.Candidates
 	if limit := e.cfg.MaxCandidates; len(proposal.Candidates) > limit {
@@ -211,20 +209,34 @@ func (e *Engine) Identify(ctx context.Context, unit Unit) (*Proposal, error) {
 	switch {
 	case len(proposal.Candidates) == 0:
 		proposal.Decision = DecisionNoMatch
-	case proposal.Candidates[0].Distance <= threshold && proposal.Candidates[0].Distance == minDist &&
-		!proposal.topNamesMarkedCut(&proposal.Candidates[0]):
+	case proposal.incomplete == nil && proposal.Candidates[0].Distance <= threshold && proposal.Candidates[0].Distance == minDist &&
+		proposal.loneTopAcceptable(e.cfg):
 		// The minDist term guards the reorder: a candidate promoted
 		// past a strictly closer one is a display preference, and
 		// applying it unseen would spend precision on a tiebreak. An
 		// exact tie still auto-applies - the promoted candidate is as
-		// close as any. A lone track titled as another cut than the
-		// top's recording (namesMarkedCut: a live take, a remix, a demo,
-		// an edit) is reviewed however close it scores.
+		// close as any.
 		proposal.Decision = DecisionAutoApply
 	default:
 		proposal.Decision = DecisionReview
 	}
 	return proposal, nil
+}
+
+// loneTopAcceptable reports whether the matcher may apply a one-track unit's
+// top unseen. Not while accept-best's identity checks leave another recording
+// possible (identityAmbiguous): a lone track's distance cannot tell its
+// recording from a session, a re-recording or a twin track at the same
+// length. Nor where the titles mark another cut (namesMarkedCut: a live take,
+// a remix, a demo, an edit). A note naming no cut ("(Explicit)", "(Album
+// Version)", "[Bonus Track]") is the distance's to judge here, though
+// accept-best waits on it. Any other unit passes.
+func (p *Proposal) loneTopAcceptable(cfg Config) bool {
+	if len(p.Unit.Tracks) != 1 {
+		return true
+	}
+	ranked := p.ranking()
+	return !p.oneTrackTitles(&ranked[0], namesMarkedCut) && !p.identityAmbiguous(ranked, cfg)
 }
 
 // rankMatches orders by distance. An exact tie (editions sharing one
@@ -259,34 +271,17 @@ func official(r *Release) bool {
 	return r.Status == "" || r.Status == "Official"
 }
 
-// judgedUnit is the unit accept-best judges: a one-track unit re-read as
-// judgedTrack derives it (an upload titled "Artist - Title" under a channel's
-// name reads far from every release as tagged), any other as it is. changed
-// says the re-reading differs.
-func judgedUnit(unit Unit) (judged Unit, changed bool) {
+// judgedUnit is the unit the proposal scores and judges: a one-track unit
+// re-read as judgedTrack derives it (an upload titled "Artist - Title" under a
+// channel's name reads far from every release as tagged), any other as it is.
+func judgedUnit(unit Unit) Unit {
 	if len(unit.Tracks) != 1 {
-		return unit, false
+		return unit
 	}
 	if t, ok := judgedTrack(unit.Tracks[0]); ok {
-		return Unit{Key: unit.Key, Tracks: []Track{t}}, true
+		return Unit{Key: unit.Key, Tracks: []Track{t}}
 	}
-	return unit, false
-}
-
-// judgedRanking is the whole ranking accept-best judges, re-scored on judged
-// where that differs from the unit (rejudged). The stored ranking and the
-// matcher's own decision stay on the tags as read.
-func (e *Engine) judgedRanking(judged Unit, rejudged bool, ranked []Match, tagged string) []Match {
-	if !rejudged {
-		return slices.Clone(ranked)
-	}
-	out := make([]Match, len(ranked))
-	for i, m := range ranked {
-		out[i] = Score(judged, m.Release, e.cfg.Weights)
-	}
-	rankMatches(out, tagged)
-	reorderNearTies(out, tagged)
-	return out
+	return unit
 }
 
 // Without the missing penalty a lone track scores nearly alike on
@@ -363,7 +358,8 @@ func headerAgreement(m Match) int {
 // voted groups (majority holder first, at most three). Stopping at
 // majority keeps provider spend low and makes the unit's stragglers
 // bind to the consensus candidate through assignment instead of issuing
-// their own lookups.
+// their own lookups. A failed lookup is the error only where no majority
+// formed: one the majority outvoted could not have changed its group.
 func (e *Engine) fingerprintConsensus(ctx context.Context, unit Unit) ([]string, error) {
 	votes := make(map[string]int)
 	var firstErr error
@@ -399,6 +395,7 @@ func (e *Engine) fingerprintConsensus(ctx context.Context, unit Unit) ([]string,
 			}
 		}
 		if leader, count := topVote(votes); leader != "" && count >= majority {
+			firstErr = nil
 			break
 		}
 	}
@@ -458,8 +455,8 @@ const (
 	// track of a one-track unit's top release, under the same title, scores
 	// within the margin in its place; the top names no recording beside
 	// other candidates; a search hydrated one recording and left releases
-	// out, or its page ended inside the top's score; or no artist was
-	// compared.
+	// out, or its page ended inside the top's score; no artist was
+	// compared; or a lookup the gather needed failed (Proposal.Incomplete).
 	BestAmbiguous
 )
 
@@ -482,8 +479,7 @@ func (v BestVerdict) String() string {
 const bestEpsilon = 1e-9
 
 // JudgeBest judges the ranked top as a best match to take without
-// review, on the whole ranking the gather found (re-scored on the derived
-// artist and title for a one-track unit). The margin is measured on
+// review, on the whole ranking the gather found. The margin is measured on
 // identity, not edition: a lone track scores nearly alike on every release
 // carrying its recording, and that choice is the near-tie reorder's, so only
 // a candidate naming another recording can make the top ambiguous -
@@ -492,29 +488,50 @@ const bestEpsilon = 1e-9
 // (pastThePage), and another track of the top's own release under the same
 // title (twinTrackWithin). So can no evidence of identity: a top naming no
 // recording beside other candidates, a capped recording search where nothing
-// names another recording, or no artist on one side (comparesArtists). A top
+// names another recording, or no artist on one side (comparesArtists); and so
+// can a gather a failed lookup left incomplete. A top
 // whose recording is titled as another cut of the song than the unit
 // (topNamesAnotherCut) is outside the floor whatever its distance: a word
 // prefix, a "[Bonus Track]" or "(Album Version)" note and a continuation
 // ("II", "(Take 2)") all count, since taking a match unseen errs toward
-// waiting. The match returned is scored on the tags as read, as a stored
-// candidate is, and may sit past the stored cut: it is what gets applied.
+// waiting. The match returned is the ranking's top, which is the first stored
+// candidate: it is what gets applied.
 func (p *Proposal) JudgeBest(cfg Config) (*Match, BestVerdict) {
 	cfg = cfg.withDefaults()
-	ranked := p.judged
-	if ranked == nil {
-		ranked = p.Candidates
-	}
+	ranked := p.ranking()
 	if len(ranked) == 0 {
 		return nil, BestNoCandidates
+	}
+	if p.incomplete != nil {
+		return nil, BestAmbiguous
 	}
 	top := &ranked[0]
 	if top.Distance > cfg.BestMatchMaxDistance+bestEpsilon || p.topNamesAnotherCut(top) {
 		return nil, BestBelowFloor
 	}
+	if p.identityAmbiguous(ranked, cfg) {
+		return nil, BestAmbiguous
+	}
+	return top, BestAcceptable
+}
+
+// ranking is the whole ranking the gather found, of which the stored
+// candidates are the head.
+func (p *Proposal) ranking() []Match {
+	if p.found == nil {
+		return p.Candidates
+	}
+	return p.found
+}
+
+// identityAmbiguous is JudgeBest's identity check on a non-empty ranking's
+// top, whatever its distance and title: whether nothing rules another
+// recording out (BestAmbiguous).
+func (p *Proposal) identityAmbiguous(ranked []Match, cfg Config) bool {
+	top := &ranked[0]
 	if !p.comparesArtists(top) || (len(ranked) > 1 && len(pairedRecordings(top)) == 0) ||
 		p.twinTrackWithin(top, cfg.BestMatchMargin-bestEpsilon) {
-		return nil, BestAmbiguous
+		return true
 	}
 	rival := false
 	others := append(slices.Clone(ranked[1:]), p.listedRivals(top)...)
@@ -522,19 +539,12 @@ func (p *Proposal) JudgeBest(cfg Config) (*Match, BestVerdict) {
 		other := &others[i]
 		if namesDifferentRecording(top, other) {
 			if other.Distance-top.Distance < cfg.BestMatchMargin-bestEpsilon {
-				return nil, BestAmbiguous
+				return true
 			}
 			rival = true
 		}
 	}
-	if p.pastThePage(top) || (!rival && p.capped) {
-		return nil, BestAmbiguous
-	}
-	stored := p.storedFor(top)
-	if stored == nil {
-		return nil, BestAmbiguous
-	}
-	return stored, BestAcceptable
+	return p.pastThePage(top) || (!rival && p.capped)
 }
 
 // listedRivals scores each recording a search listed but did not hydrate as
@@ -588,27 +598,6 @@ func (p *Proposal) pastThePage(top *Match) bool {
 		}
 	}
 	return true
-}
-
-// storedFor is the candidate as the gather scored it, on the tags as read,
-// holding m's release and pairing the same recordings; nil when that scoring
-// paired it otherwise.
-func (p *Proposal) storedFor(m *Match) *Match {
-	found := p.found
-	if found == nil {
-		found = p.Candidates
-	}
-	want := pairedRecordings(m)
-	for i := range found {
-		c := &found[i]
-		if c.Release.MBID == m.Release.MBID {
-			if maps.Equal(pairedRecordings(c), want) {
-				return c
-			}
-			return nil
-		}
-	}
-	return nil
 }
 
 // judgedAs is the unit accept-best reads: judgedUnit where Identify set one.
@@ -700,14 +689,9 @@ func pairedRecordings(m *Match) map[int]string {
 // judged on and the title of the recording top pairs it with. A search asks
 // for the song alone, so a live or clean upload reaches the studio recording
 // by design; this is what keeps accept-best from taking it for it. The
-// matcher's own decision reads the narrower topNamesMarkedCut.
+// matcher's own decision reads the narrower namesMarkedCut.
 func (p *Proposal) topNamesAnotherCut(top *Match) bool {
 	return p.oneTrackTitles(top, namesAnotherCut)
-}
-
-// topNamesMarkedCut is namesMarkedCut for the same two titles.
-func (p *Proposal) topNamesMarkedCut(top *Match) bool {
-	return p.oneTrackTitles(top, namesMarkedCut)
 }
 
 // oneTrackTitles applies differ to a one-track unit's judged title and the
@@ -742,15 +726,18 @@ func namesAnotherCut(judged, listed string) bool {
 // namesMarkedCut is the matcher's own cut check for one file: the titles
 // differ in a group after the song that names a cut (sourcenoise.NamesCut),
 // a live take, a remix, a demo, an edit, a clean or 8D cut that only one of
-// them names or each names otherwise. A continuation, a bonus track, album
-// version, explicit or original mix note and a remaster note leave the
-// distance to judge.
+// them names or each names otherwise, or in a bracketed group ending the
+// song itself ("(Take 2)", "(Part 2)"). A continuation of the song's words
+// ("II", "Op. 27"), a bonus track, album version, explicit or original mix
+// note and a remaster note leave the distance to judge.
 func namesMarkedCut(judged, listed string) bool {
 	return !slices.Equal(cutGroups(judged), cutGroups(listed))
 }
 
 // cutGroups is what follows the song in a title, read as songAndRest reads
-// one, group by group: the groups naming a cut, normalized and sorted.
+// one, group by group: the groups naming a cut, normalized and sorted, and
+// the song's own closing group where it has one, which the search keeps as
+// naming no recording it knows of.
 func cutGroups(title string) []string {
 	s := judgedTitle(sourcenoise.VersionTails(stripFeat(title)))
 	core := sourcenoise.CoreTitle(s)
@@ -759,6 +746,9 @@ func cutGroups(title string) []string {
 	}
 	rest := strings.TrimSpace(s[len(core):])
 	var out []string
+	if start, inner, ok := sourcenoise.TrailingGroup(core); ok && start > 0 {
+		out = append(out, normalize(inner))
+	}
 	for rest != "" {
 		start, inner, ok := sourcenoise.TrailingGroup(rest)
 		if !ok {

@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -228,5 +229,34 @@ func TestEveryVariableTheConfigReadsIsDocumented(t *testing.T) {
 		if !strings.Contains(string(doc), "`"+key+"`") {
 			t.Errorf("parseConfig reads %s, which docs/configuration.md does not document", key)
 		}
+	}
+}
+
+// The log level is read from its variable, defaults to info, and a value
+// outside the four names refuses the start naming the variable.
+func TestLogLevel(t *testing.T) {
+	for _, c := range []struct {
+		value string
+		want  slog.Level
+	}{
+		{"", slog.LevelInfo},
+		{"debug", slog.LevelDebug},
+		{"info", slog.LevelInfo},
+		{"warn", slog.LevelWarn},
+		{"error", slog.LevelError},
+		{"DEBUG", slog.LevelDebug},
+	} {
+		vars := map[string]string{}
+		if c.value != "" {
+			vars["WAXDECK_LOG_LEVEL"] = c.value
+		}
+		cfg, err := parseWith(nil, vars)
+		if err != nil || cfg.core.logLevel != c.want {
+			t.Errorf("%q: level %v, err %v; want %v", c.value, cfg, err, c.want)
+		}
+	}
+	_, err := parseWith(nil, map[string]string{"WAXDECK_LOG_LEVEL": "verbose"})
+	if err == nil || !strings.Contains(err.Error(), "WAXDECK_LOG_LEVEL") || !strings.Contains(err.Error(), "debug, info, warn, error") {
+		t.Errorf("unknown level: err = %v, want a refusal naming the variable and the accepted values", err)
 	}
 }

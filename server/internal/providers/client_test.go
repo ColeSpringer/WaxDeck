@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -14,6 +16,13 @@ import (
 
 	"github.com/colespringer/waxbin/art"
 )
+
+// A refusal without a readable Retry-After pushes its host a millisecond
+// here, so a test need not wait out the real push on each retry.
+func TestMain(m *testing.M) {
+	throttleFallback = time.Millisecond
+	os.Exit(m.Run())
+}
 
 func TestCoreThrottledSentinel(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -316,5 +325,280 @@ func TestCoreCacheIsBoundedByBytes(t *testing.T) {
 	c.forgetPrefix(srv.URL)
 	if n, size := held(); n != 0 || size != 0 || c.cacheBytes != 0 {
 		t.Fatalf("after forgetting: %d entries, %d bytes, counted %d", n, size, c.cacheBytes)
+	}
+}
+
+// throttledServer answers every request with status and, when set, a
+// Retry-After header.
+func throttledServer(t *testing.T, status int, retryAfter string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if retryAfter != "" {
+			w.Header().Set("Retry-After", retryAfter)
+		}
+		w.WriteHeader(status)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// hostAhead is how far past now the host's next slot sits.
+func hostAhead(c *core, srv *httptest.Server) time.Duration {
+	host := strings.TrimPrefix(srv.URL, "http://")
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	h := c.hosts[host]
+	if h == nil {
+		return -1
+	}
+	return time.Until(h.next)
+}
+
+func TestCoreThrottledAnswerPushesTheHost(t *testing.T) {
+	inTwenty := time.Now().Add(20 * time.Second).UTC().Format(http.TimeFormat)
+	for _, tc := range []struct {
+		name       string
+		status     int
+		retryAfter string
+		want       time.Duration
+	}{
+		{"seconds", http.StatusServiceUnavailable, "30", 30 * time.Second},
+		{"http date", http.StatusServiceUnavailable, inTwenty, 20 * time.Second},
+		{"clamped to the cap", http.StatusServiceUnavailable, "86400", 60 * time.Second},
+		{"clamped to the floor", http.StatusServiceUnavailable, "0", 1 * time.Second},
+		{"absent", http.StatusServiceUnavailable, "", throttleFallback},
+		{"unreadable", http.StatusServiceUnavailable, "soon", throttleFallback},
+		{"too many requests", http.StatusTooManyRequests, "30", 30 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := throttledServer(t, tc.status, tc.retryAfter)
+			c := newCore(srv.Client(), "test-agent", time.Nanosecond)
+			// A budget too short for the push is not waited out.
+			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+			defer cancel()
+			if _, _, err := c.get(ctx, srv.URL+"/x", 0); !errors.Is(err, ErrThrottled) {
+				t.Fatalf("err = %v, want ErrThrottled", err)
+			}
+			got := hostAhead(c, srv)
+			if got > tc.want || got < tc.want-1500*time.Millisecond {
+				t.Fatalf("next is %v ahead, want about %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCorePushedHostMakesTheNextRequestWait(t *testing.T) {
+	var sent atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if sent.Add(1) == 1 {
+			w.Header().Set("Retry-After", "30")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Write([]byte("{}"))
+	}))
+	defer srv.Close()
+	c := newCore(srv.Client(), "test-agent", time.Nanosecond)
+	first, cancelFirst := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancelFirst()
+	if _, _, err := c.get(first, srv.URL+"/x", 0); !errors.Is(err, ErrThrottled) {
+		t.Fatalf("err = %v, want ErrThrottled", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, _, err := c.get(ctx, srv.URL+"/x", 0); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want the context's deadline", err)
+	}
+	if n := sent.Load(); n != 1 {
+		t.Fatalf("%d requests sent, want the second held back", n)
+	}
+}
+
+func TestCoreSmallerRetryAfterNeverPullsNextIn(t *testing.T) {
+	srv := throttledServer(t, http.StatusServiceUnavailable, "2")
+	c := newCore(srv.Client(), "test-agent", time.Nanosecond)
+	host := strings.TrimPrefix(srv.URL, "http://")
+	if err := c.pace(context.Background(), host); err != nil {
+		t.Fatal(err)
+	}
+	c.pushHost(host, 30*time.Second)
+	c.pushHost(host, 2*time.Second)
+	if got := hostAhead(c, srv); got < 28*time.Second {
+		t.Fatalf("next is %v ahead after a smaller push, want it kept near 30s", got)
+	}
+}
+
+func TestCoreLogsNetworkAnswersWithoutTheQuery(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("{}"))
+	}))
+	defer srv.Close()
+	var logged bytes.Buffer
+	c := newCore(srv.Client(), "test-agent", time.Nanosecond)
+	c.log = slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	for range 2 {
+		if _, _, err := c.get(context.Background(), srv.URL+"/ws/2/release?apikey=SECRET", time.Minute); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := logged.String()
+	if n := strings.Count(out, "level=DEBUG"); n != 1 {
+		t.Fatalf("%d debug lines, want one (the second answer came from the cache):\n%s", n, out)
+	}
+	for _, want := range []string{"path=/ws/2/release", "status=200", "ms="} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("log %q lacks %q", out, want)
+		}
+	}
+	if strings.Contains(out, "SECRET") || strings.Contains(out, "apikey") {
+		t.Fatalf("log %q carries the query", out)
+	}
+	srv.Close()
+	logged.Reset()
+	if _, _, err := c.get(context.Background(), srv.URL+"/gone?api_key=secret", 0); err == nil {
+		t.Fatal("want a transport error")
+	}
+	if out := logged.String(); !strings.Contains(out, "level=DEBUG") || !strings.Contains(out, "err=") || strings.Contains(out, "status=") {
+		t.Fatalf("log %q, want one debug line with the error and no status", out)
+	}
+	if out := logged.String(); strings.Contains(out, "secret") || strings.Contains(out, "api_key") {
+		t.Fatalf("log %q carries the query", out)
+	}
+}
+
+func TestCoreLogsWhatATrafficLimitSaysAboutItself(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "30")
+		w.Header().Set("X-RateLimit-Limit", "1")
+		w.Header().Set("X-RateLimit-Remaining", "0")
+		w.Header().Set("X-RateLimit-Reset", "1700000000")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		w.Write([]byte("Your requests are\nbeing throttled\t" + strings.Repeat("x", 400)))
+	}))
+	defer srv.Close()
+	var logged bytes.Buffer
+	c := newCore(srv.Client(), "test-agent", time.Nanosecond)
+	c.log = slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, _, err := c.get(ctx, srv.URL+"/x?key=secret", 0); !errors.Is(err, ErrThrottled) {
+		t.Fatalf("err = %v, want ErrThrottled", err)
+	}
+	out := logged.String()
+	if n := strings.Count(out, "\n"); n != 1 {
+		t.Fatalf("log has %d lines, want one:\n%s", n, out)
+	}
+	for _, want := range []string{"status=503", "retry_after=30", "push=30s", "x-ratelimit-limit=1", "x-ratelimit-remaining=0", "x-ratelimit-reset=1700000000", "Your requests are being throttled"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log %q lacks %q", out, want)
+		}
+	}
+	if strings.Contains(out, strings.Repeat("x", 201)) || strings.Contains(out, "secret") {
+		t.Errorf("log %q has more than 200 body bytes or the query", out)
+	}
+}
+
+// refusingServer answers the first refusals requests with 503 and no
+// Retry-After, then 200, counting what it was sent.
+func refusingServer(t *testing.T, refusals int64, sent *atomic.Int64) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if sent.Add(1) <= refusals {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			w.Write([]byte("The MusicBrainz web server is currently busy. Please try again later."))
+			return
+		}
+		w.Write([]byte(`{"ok":true}`))
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// A host shedding load refuses some requests and answers the rest, so a
+// refused one is asked again after the host's push rather than failing.
+func TestCoreRetriesARefusalInPlace(t *testing.T) {
+	var sent atomic.Int64
+	srv := refusingServer(t, 1, &sent)
+	c := newCore(srv.Client(), "test-agent", time.Nanosecond)
+	body, status, err := c.get(context.Background(), srv.URL+"/x", 0)
+	if err != nil || status != http.StatusOK || string(body) != `{"ok":true}` {
+		t.Fatalf("got %q, %d, %v; want the second answer", body, status, err)
+	}
+	if n := sent.Load(); n != 2 {
+		t.Fatalf("%d requests sent, want 2", n)
+	}
+}
+
+func TestCoreGivesUpAfterFourRetries(t *testing.T) {
+	var sent atomic.Int64
+	srv := refusingServer(t, 100, &sent)
+	var logged bytes.Buffer
+	c := newCore(srv.Client(), "test-agent", time.Nanosecond)
+	c.log = slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	if _, _, err := c.get(context.Background(), srv.URL+"/x", 0); !errors.Is(err, ErrThrottled) {
+		t.Fatalf("err = %v, want ErrThrottled", err)
+	}
+	if n := sent.Load(); n != 5 {
+		t.Fatalf("%d requests sent, want the first and four retries", n)
+	}
+	if n := strings.Count(logged.String(), "provider throttled"); n != 5 {
+		t.Fatalf("%d throttle lines, want one per refusal:\n%s", n, logged.String())
+	}
+}
+
+// refusedFor answers every request 503 with the given Retry-After,
+// counting what it was sent.
+func refusedFor(t *testing.T, retryAfter string, sent *atomic.Int64) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sent.Add(1)
+		w.Header().Set("Retry-After", retryAfter)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// A budget that ends before a refused retry could be pushed again (the
+// podcast directory's ten seconds against a five-second push) answers the
+// throttle at once rather than spending itself in the wait.
+func TestCoreShortBudgetAnswersTheThrottleAtOnce(t *testing.T) {
+	var sent atomic.Int64
+	srv := refusedFor(t, "5", &sent)
+	c := newCore(srv.Client(), "test-agent", time.Nanosecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	began := time.Now()
+	_, _, err := c.get(ctx, srv.URL+"/x", 0)
+	if !errors.Is(err, ErrThrottled) || ctx.Err() != nil {
+		t.Fatalf("err = %v, ctx %v, want ErrThrottled with the budget left", err, ctx.Err())
+	}
+	if took := time.Since(began); took > 2*time.Second {
+		t.Fatalf("returned after %v, want at once", took)
+	}
+	if n := sent.Load(); n != 1 {
+		t.Fatalf("%d requests sent, want no retry", n)
+	}
+}
+
+// A context that ends while a refusal is waited out stops at once, and its
+// error still reads as the throttle.
+func TestCoreRetryWaitEndsWithTheContext(t *testing.T) {
+	var sent atomic.Int64
+	srv := refusedFor(t, "30", &sent)
+	c := newCore(srv.Client(), "test-agent", time.Nanosecond)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	time.AfterFunc(50*time.Millisecond, cancel)
+	began := time.Now()
+	_, _, err := c.get(ctx, srv.URL+"/x", 0)
+	if !errors.Is(err, ErrThrottled) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want both the throttle and the context's end", err)
+	}
+	if took := time.Since(began); took > 5*time.Second {
+		t.Fatalf("returned after %v, want as the context ended", took)
+	}
+	if n := sent.Load(); n != 1 {
+		t.Fatalf("%d requests sent, want the retry held back", n)
 	}
 }

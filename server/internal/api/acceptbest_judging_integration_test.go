@@ -55,10 +55,10 @@ func TestAcceptBestJudgesADownloadByItsUploadDateAsACeiling(t *testing.T) {
 	}
 }
 
-// A download judged on the artist and title its title splits into can find
-// its best past the candidates the tags as read rank first: that best is
-// stored with them, so it can be applied.
-func TestAcceptBestAppliesABestPastTheStoredCandidates(t *testing.T) {
+// A download scored on the artist and title its title splits into ranks its
+// best first, however many decoys the tags as read would rank above it: the
+// best is among the five stored candidates, asked or not.
+func TestAcceptBestAppliesABestAmongTheStoredCandidates(t *testing.T) {
 	t.Parallel()
 	releases := obviousRelease()
 	for i := range 5 {
@@ -77,13 +77,12 @@ func TestAcceptBestAppliesABestPastTheStoredCandidates(t *testing.T) {
 		t.Fatalf("entry = %s applied %v withheld %q with %d candidates, want auto-applied rel-obvious",
 			e.Status, e.AppliedMbid, withheld(e), len(e.Candidates))
 	}
-	if len(e.Candidates) != 6 {
-		t.Fatalf("stored %d candidates, want the five as read and the best past them", len(e.Candidates))
+	if len(e.Candidates) != 5 || e.Candidates[0].Mbid != "rel-obvious" {
+		t.Fatalf("stored %d candidates, want the five with rel-obvious first: %+v", len(e.Candidates), e.Candidates)
 	}
 
-	// Not asked, the entry stores the five alone.
 	quiet := acquireVideo(t, h, src, "quiet", "Hold Steady State", "Hold Steady State - Quiet Wire", nil)
-	if len(quiet.Candidates) != 5 {
-		t.Fatalf("an entry that did not ask stored %d candidates, want 5", len(quiet.Candidates))
+	if len(quiet.Candidates) != 5 || quiet.Candidates[0].Mbid != "rel-obvious" {
+		t.Fatalf("an entry that did not ask stored %d candidates, want the five with rel-obvious first", len(quiet.Candidates))
 	}
 }

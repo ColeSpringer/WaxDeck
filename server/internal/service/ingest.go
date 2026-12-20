@@ -121,6 +121,9 @@ type Ingest struct {
 	// acquireItemBound bounds one item's fetch in an acquisition or a
 	// sync; zero is acquireItemTimeout. A test shortens it.
 	acquireItemBound time.Duration
+	// identifyJobBound bounds one identify job; zero is
+	// identifyJobTimeout. A test shortens it.
+	identifyJobBound time.Duration
 	// acquireItemCap is how many items one acquisition takes at most; zero
 	// is acquireMaxItems. A test lowers it.
 	acquireItemCap int

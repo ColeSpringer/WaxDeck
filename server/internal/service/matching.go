@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -797,6 +798,11 @@ const reviewInboxKey = "review-ready"
 // sent in. A scan's or a rematch's queue is worked from the queue itself.
 var reviewInboxOrigins = []string{reviewOriginUpload, reviewOriginAcquire}
 
+// reviewMarkedOrigins are the entries whose identify job sends review
+// markers as it runs and retries: what somebody sent in or asked to
+// rematch, and so waits on.
+var reviewMarkedOrigins = []string{reviewOriginUpload, reviewOriginAcquire, reviewOriginRematch}
+
 // syncReviewInbox sets the review-ready row of each recipient, and of
 // every account already holding an open one, to how many entries wait for
 // it, recomputed from the queue in the scope the account has now: every
@@ -863,9 +869,10 @@ func (l *Ingest) syncReviewInbox(ctx context.Context, recipients []string, joine
 }
 
 // notifyIdentified announces one finished identification in whichever of
-// its two terminal shapes it landed: waiting for a decision, or already
-// filed. Emitted here, not at entry open, so the re-read sees an
-// auto-apply that landed in between; scan and rematch stay silent.
+// its two terminal shapes it landed: waiting for a decision (found or
+// given up), or already filed. Emitted here, not at entry open, so the
+// re-read sees an auto-apply that landed in between; scan and rematch
+// stay silent.
 func (l *Ingest) notifyIdentified(ctx context.Context, entryID string) {
 	entry, err := l.db.ReviewEntryByID(ctx, entryID)
 	if err != nil {
@@ -1250,10 +1257,14 @@ func (l *Ingest) notifyReviewReady(ctx context.Context, entry *wdb.ReviewEntry) 
 }
 
 // reviewReadyBody says why one entry waits for a decision: identification
-// finished, or a declined import could not land on its own, and how much
-// of it did.
+// finished or gave up, or a declined import could not land on its own,
+// and how much of it did.
 func (l *Ingest) reviewReadyBody(ctx context.Context, entry *wdb.ReviewEntry) string {
 	what := entryWhat(entry.Artist, entry.Title, entry.TrackCount)
+	if entry.IdentifyFailure == wdb.IdentifyExhausted {
+		return what + " could not be identified because the lookup services did not answer. " +
+			"A new search can be started from the review queue."
+	}
 	var payload reviewPayload
 	if json.Unmarshal([]byte(entry.Payload), &payload) != nil || !payload.IdentifyDeclined {
 		return what + " finished identification and waits for a decision."
@@ -1737,22 +1748,32 @@ func (l *Ingest) SetLibraryMatching(ctx context.Context, uc *UserCtx, apiLibrary
 	return nil
 }
 
-// DrainMatchQueue runs one identify job; true means it did work.
+// The identify queue's bounds. A job holds its lease past its deadline,
+// so a run cut at the deadline is never leased twice.
+const (
+	identifyLease       = 10 * time.Minute
+	identifyJobTimeout  = 5 * time.Minute
+	maxIdentifyAttempts = 5
+)
+
+// Where an identifying entry's job stands, as its DTO says.
+const (
+	identifyQueued   = "queued"
+	identifyRunning  = "running"
+	identifyRetrying = "retrying"
+)
+
+// DrainMatchQueue runs one identify job; true means it did work. The
+// lease charges the attempt, the lookups run under the job's deadline,
+// and the result write and the queue writes recording the outcome run
+// under ctx.
 func (l *Ingest) DrainMatchQueue(ctx context.Context) bool {
 	if l.library.Maintenance() {
 		return false
 	}
 	now := time.Now()
-	const (
-		lease       = 10 * time.Minute
-		maxAttempts = 5
-	)
-	if ids, err := l.db.DropExhaustedMatches(ctx, maxAttempts); err == nil {
-		for _, id := range ids {
-			l.finishIdentifyEmpty(ctx, id, "identification gave up after repeated provider failures")
-		}
-	}
-	row, err := l.db.LeaseMatch(ctx, now.UnixNano(), int64(lease), maxAttempts)
+	l.exhaustMatches(ctx, now)
+	row, err := l.db.LeaseMatch(ctx, now.UnixNano(), int64(identifyLease), maxIdentifyAttempts)
 	if err != nil {
 		if !errors.Is(err, wdb.ErrNotFound) {
 			l.log.Warn("leasing match work", "err", err)
@@ -1769,60 +1790,126 @@ func (l *Ingest) DrainMatchQueue(ctx context.Context) bool {
 		_ = l.db.CompleteMatch(ctx, row.ID)
 		return true
 	}
-	if err := l.identifyEntry(ctx, &entry); err != nil {
-		if errors.Is(err, errIdentifyStale) {
-			// One statement, so the job is never briefly absent: an
-			// entry marked identifying with nothing queued never
-			// recovers.
-			if rerr := l.db.RearmMatch(ctx, row.ID); rerr != nil {
-				l.log.Warn("rearming a stale match", "entry", entry.ID, "err", rerr)
-			}
-			return true
+	l.markReview(ctx, &entry)
+	// The deadline starts with the lookups, after the files' fingerprints
+	// (each fpcalc run bounded on its own), and the lease is taken afresh
+	// then to cover them. The lease outlasts the deadline, so the result
+	// write after lookups the deadline cut still holds it.
+	var jobCtx context.Context
+	cancel := func() {}
+	defer func() { cancel() }()
+	startLookups := func() context.Context {
+		start := time.Now()
+		if err := l.db.RenewMatchLease(ctx, row.ID, start.Add(identifyLease).UnixNano()); err != nil {
+			l.log.Warn("renewing an identify lease", "entry", entry.ID, "err", err)
 		}
+		jobCtx, cancel = context.WithTimeout(ctx, cmp.Or(l.identifyJobBound, identifyJobTimeout))
+		return jobCtx
+	}
+	n, err := l.identifyEntry(ctx, &entry, startLookups, row.Attempts >= maxIdentifyAttempts)
+	ended := func(outcome string, args ...any) {
+		l.log.Info("identify job ended", append([]any{"entry", entry.ID, "attempt", row.Attempts,
+			"ms", time.Since(now).Milliseconds(), "outcome", outcome}, args...)...)
+	}
+	switch {
+	case err == nil:
+		ended("identified", "candidates", n)
+		if l.identifiedHook != nil {
+			l.identifiedHook(entry.ID)
+		}
+		if err := l.db.CompleteMatch(ctx, row.ID); err != nil {
+			l.log.Warn("completing match work", "entry", entry.ID, "err", err)
+		}
+	case errors.Is(err, errIdentifyStale):
+		// One statement, so the job is never briefly absent: an
+		// entry marked identifying with nothing queued never
+		// recovers.
+		if rerr := l.db.RearmMatch(ctx, row.ID); rerr != nil {
+			l.log.Warn("rearming a stale match", "entry", entry.ID, "err", rerr)
+		}
+		ended("rearmed as stale")
+		l.markReview(ctx, &entry)
+	default:
 		retry := time.Now().Add(backoffFor(row.Attempts)).UnixNano()
-		if ferr := l.db.FailMatch(ctx, row.ID, err.Error(), retry); ferr != nil {
+		held, ferr := l.db.FailMatch(ctx, row.ID, row.Attempts, err.Error(), retry)
+		if ferr != nil {
 			l.log.Warn("recording match failure", "entry", entry.ID, "err", ferr)
 		}
-		l.log.Warn("identify failed", "entry", entry.ID, "attempt", row.Attempts+1, "err", err)
-		return true
-	}
-	if l.identifiedHook != nil {
-		l.identifiedHook(entry.ID)
-	}
-	if err := l.db.CompleteMatch(ctx, row.ID); err != nil {
-		l.log.Warn("completing match work", "entry", entry.ID, "err", err)
+		outcome := "failed"
+		if ctx.Err() == nil && jobCtx != nil && errors.Is(jobCtx.Err(), context.DeadlineExceeded) {
+			outcome = "timed out"
+		}
+		ended(outcome, "err", err)
+		if held && row.Attempts >= maxIdentifyAttempts {
+			// The last attempt: closed now rather than read as retrying.
+			l.exhaustMatches(ctx, time.Now())
+		} else {
+			// Retrying, or queued again by a search typed during the run.
+			l.markReview(ctx, &entry)
+		}
 	}
 	return true
 }
 
-func backoffFor(attempts int) time.Duration {
-	return min(time.Minute<<attempts, 30*time.Minute)
+// ReleaseMatchLeases releases every identify job's lease, as the match
+// worker starts: a lease standing then is a run a stop, a crash or a
+// panic cut, which would otherwise read running and wait out the lease.
+// The cut attempt stays charged.
+func (l *Ingest) ReleaseMatchLeases(ctx context.Context) {
+	if err := l.db.ReleaseMatchLeases(ctx); err != nil {
+		l.log.Warn("releasing identify leases", "err", err)
+	}
 }
 
-// finishIdentifyEmpty closes identification with no candidates.
-func (l *Ingest) finishIdentifyEmpty(ctx context.Context, entryID, note string) {
-	entry, err := l.db.ReviewEntryByID(ctx, entryID)
+// backoffFor is how long a job waits after its n-th failed attempt:
+// 1, 2, 4, 8 minutes, capped.
+func backoffFor(n int) time.Duration {
+	return min(time.Minute<<max(n-1, 0), 30*time.Minute)
+}
+
+// exhaustMatches drops the jobs out of attempts and closes their entries
+// with no candidates, then tells their screens and announces the end.
+func (l *Ingest) exhaustMatches(ctx context.Context, now time.Time) {
+	closed, err := l.db.ExhaustMatches(ctx, now.UnixNano(), maxIdentifyAttempts)
 	if err != nil {
+		l.log.Warn("closing exhausted identifications", "err", err)
 		return
 	}
-	entry.Identifying = false
-	if err := l.db.UpdateReviewEntry(ctx, entry); err != nil {
-		l.log.Warn("closing identification", "entry", entryID, "err", err)
+	for _, m := range closed {
+		l.log.Info("identification exhausted", "entry", m.EntryID, "outcome", wdb.IdentifyExhausted, "err", m.LastError)
+		l.notifyReview(ctx, m.EntryID, m.UploadedBy, m.Origin, reviewMayJoin)
+		l.notifyIdentified(ctx, m.EntryID)
+	}
+}
+
+// markReview sends the entry's review marker to its recipients, and
+// nothing to the inbox: its identify job moved, which no count reads.
+// Only for an entry somebody sent in or asked to rematch and waits on;
+// a scan's is marked when it ends.
+func (l *Ingest) markReview(ctx context.Context, e *wdb.ReviewEntry) {
+	if !slices.Contains(reviewMarkedOrigins, e.Origin) {
 		return
 	}
-	if note != "" {
-		l.log.Info("identification closed without candidates", "entry", entryID, "note", note)
+	for _, id := range distinctIDs(l.reviewRecipients(ctx, e.UploadedBy)) {
+		l.emitUserEvent(ctx, id, eventReview, e.ID)
 	}
-	l.notifyReview(ctx, entry.ID, entry.UploadedBy, entry.Origin, reviewMayJoin)
-	l.notifyIdentified(ctx, entry.ID)
 }
 
 // identifyEntry runs the engine for one entry and applies the
-// confident outcome when the library's mode allows it.
-func (l *Ingest) identifyEntry(ctx context.Context, entry *wdb.ReviewEntry) error {
+// confident outcome when the library's mode allows it. The files'
+// fingerprints are read under ctx, and stored before the lookups so a
+// failed attempt's retry reuses them. startLookups then answers the
+// context of the job's deadline, which only the engine runs under: the
+// gate reads and the result write after it run under ctx, so a last
+// attempt the deadline cut still stores what it found. They stay inside
+// the lease, which startLookups renewed for longer than the deadline. A
+// gather a failed lookup left incomplete fails the attempt so the job
+// retries, unless last says it is the final one, which stores what was
+// found for a person. It answers how many candidates it stored.
+func (l *Ingest) identifyEntry(ctx context.Context, entry *wdb.ReviewEntry, startLookups func() context.Context, last bool) (int, error) {
 	var payload reviewPayload
 	if err := json.Unmarshal([]byte(entry.Payload), &payload); err != nil {
-		return fmt.Errorf("decoding payload: %w", err)
+		return 0, fmt.Errorf("decoding payload: %w", err)
 	}
 	// An entry naming no library is governed by where it would land, so a
 	// destination set to off is not identified through an upload.
@@ -1836,25 +1923,45 @@ func (l *Ingest) identifyEntry(ctx context.Context, entry *wdb.ReviewEntry) erro
 			entry.Payload = marshalJSON(payload)
 		}
 		if err := l.db.UpdateReviewEntry(ctx, *entry); err != nil {
-			return err
+			return 0, err
 		}
 		if dropped {
 			l.waitingForCatalog.Delete(entry.ID)
 		}
 		l.notifyReview(ctx, entry.ID, entry.UploadedBy, entry.Origin, reviewMayJoin)
 		l.notifyIdentified(ctx, entry.ID)
-		return nil
+		return 0, nil
 	}
 
+	// The row as it was leased. The writes below are conditional on it,
+	// so a decision or a re-identify landing mid-run is not overwritten
+	// by this one.
+	wasPayload := entry.Payload
 	tracks := l.matchTracks(ctx, payload.Tracks)
-	// Persist computed fingerprints so a retry does not respawn fpcalc.
+	printed := false
 	for i := range tracks {
+		printed = printed || payload.Tracks[i].Fingerprint != tracks[i].Fingerprint
 		payload.Tracks[i].Fingerprint = tracks[i].Fingerprint
 	}
-	// The row as it was leased. The write at the end is conditional on
-	// it, so a decision or a re-identify landing mid-run is not
-	// overwritten by this one.
-	wasPayload := entry.Payload
+	// Stored before the lookups, so a retry after a failed attempt runs
+	// no fpcalc for these files.
+	if printed {
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			return 0, err
+		}
+		wrote, err := l.db.SwapReviewPayload(ctx, entry.ID, wasPayload, string(raw))
+		switch {
+		case err != nil:
+			l.log.Warn("storing an entry's fingerprints", "entry", entry.ID, "err", err)
+		case !wrote:
+			return 0, errIdentifyStale
+		default:
+			wasPayload = string(raw)
+			entry.Payload = wasPayload
+		}
+	}
+	jobCtx := startLookups()
 	if entry.Origin == reviewOriginAcquire {
 		markUploadDates(tracks)
 	}
@@ -1864,9 +1971,15 @@ func (l *Ingest) identifyEntry(ctx context.Context, entry *wdb.ReviewEntry) erro
 	if len(units) == 1 {
 		unit = units[0]
 	}
-	proposal, err := l.engine.Identify(ctx, unit)
+	proposal, err := l.engine.Identify(jobCtx, unit)
 	if err != nil {
-		return fmt.Errorf("identifying: %w", err)
+		return 0, fmt.Errorf("identifying: %w", err)
+	}
+	if err := proposal.Incomplete(); err != nil {
+		if !last {
+			return 0, fmt.Errorf("identifying: a lookup failed beside the candidates found: %w", err)
+		}
+		l.log.Info("identify gather incomplete on the last attempt, stored for review", "entry", entry.ID, "err", err)
 	}
 
 	// The cluster may have reordered tracks; map pairings back to the
@@ -1909,8 +2022,6 @@ func (l *Ingest) identifyEntry(ctx context.Context, entry *wdb.ReviewEntry) erro
 	// A unit duplicating the library waits for a person: what to do with
 	// a second copy is theirs to say, and importing is one-way.
 	duplicate := (autoApply || asking) && l.entryHasFlaggedDuplicate(ctx, entry.ID)
-	// The accepted candidate need not be the stored top: a one-track unit is
-	// judged on the artist and title its tags derive to.
 	acceptMBID := ""
 	payload.AcceptBestWithheld = ""
 	// This run decides afresh what to apply.
@@ -1919,15 +2030,6 @@ func (l *Ingest) identifyEntry(ctx context.Context, entry *wdb.ReviewEntry) erro
 		best, verdict := proposal.JudgeBest(l.engine.Config())
 		if verdict == match.BestAcceptable {
 			acceptMBID = best.Release.MBID
-			// Judged on what its title splits into, the best can rank past
-			// the stored cut; it is stored to be applied.
-			stored := false
-			for _, c := range payload.Candidates {
-				stored = stored || c.MBID == acceptMBID
-			}
-			if !stored {
-				payload.Candidates = append(payload.Candidates, candidateDoc(best, unit, indexOf))
-			}
 		} else {
 			payload.AcceptBestWithheld = verdict.String()
 		}
@@ -1936,7 +2038,7 @@ func (l *Ingest) identifyEntry(ctx context.Context, entry *wdb.ReviewEntry) erro
 	autoApply = autoApply && !duplicate
 	raw, err := json.Marshal(payload)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	// Conditional on the row this run was handed: the entry stays
 	// editable while the engine works, so a full-row write would undo a
@@ -1944,10 +2046,10 @@ func (l *Ingest) identifyEntry(ctx context.Context, entry *wdb.ReviewEntry) erro
 	entry.Payload = string(raw)
 	wrote, err := l.db.UpdateIdentifyResult(ctx, *entry, wasPayload)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if !wrote {
-		return errIdentifyStale
+		return 0, errIdentifyStale
 	}
 	if dropped {
 		l.waitingForCatalog.Delete(entry.ID)
@@ -1979,7 +2081,7 @@ func (l *Ingest) identifyEntry(ctx context.Context, entry *wdb.ReviewEntry) erro
 	l.coversNamed(entry.ID, payload.Candidates)
 	l.notifyReview(ctx, entry.ID, entry.UploadedBy, entry.Origin, reviewMayJoin)
 	l.notifyIdentified(ctx, entry.ID)
-	return nil
+	return len(payload.Candidates), nil
 }
 
 // autoApplyEntry applies an identification's confident candidate mbid,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -15,6 +16,8 @@ import (
 // GoogleBooksConfig configures the Google Books provider. Zero values
 // take the documented defaults.
 type GoogleBooksConfig struct {
+	// Log receives a Debug line per network answer; nil logs nothing.
+	Log *slog.Logger
 	// BaseURL defaults to "https://www.googleapis.com".
 	BaseURL string
 	// APIKey is optional: the volumes endpoint answers without one, and
@@ -63,7 +66,7 @@ func NewGoogleBooks(cfg GoogleBooksConfig) *GoogleBooks {
 		base:   strings.TrimRight(base, "/"),
 		apiKey: cfg.APIKey,
 		ttl:    ttl,
-		core:   newCore(cfg.HTTPClient, ua, interval),
+		core:   withLog(newCore(cfg.HTTPClient, ua, interval), cfg.Log),
 	}
 }
 

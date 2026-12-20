@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -314,6 +315,22 @@ func TestMusicBrainzSearchBadRequestIsCleanMiss(t *testing.T) {
 	}
 	if rels != nil {
 		t.Fatalf("want no releases, got %d", len(rels))
+	}
+}
+
+// MusicBrainz answers 400 to a release id that is no MBID (a tag edited by
+// hand or holding two ids): no later lookup answers it otherwise.
+func TestMusicBrainzReleaseBadRequestIsCleanMiss(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte(`{"error": "Invalid mbid."}`))
+	}))
+	defer srv.Close()
+
+	rel, err := testMB(srv, time.Nanosecond).ReleaseByMBID(context.Background(), "not-an-mbid")
+	if err != nil || rel != nil {
+		t.Fatalf("release %+v, err %v, want a clean miss", rel, err)
 	}
 }
 
@@ -1188,23 +1205,18 @@ func TestMusicBrainzGroupBrowseNotFoundIsCleanMiss(t *testing.T) {
 }
 
 // TestMusicBrainzGroupBrowseLaterPageFails: MusicBrainz answers 503 when
-// overloaded, and identification goes on with what any path found, so a
-// later page's failure keeps the pages read before it and logs the cut.
+// overloaded, so a later page's failure answers the pages read before it
+// beside the error naming the group and the page.
 func TestMusicBrainzGroupBrowseLaterPageFails(t *testing.T) {
 	var asked []string
 	srv := mbGroupPages(t, &asked, map[string]int{"3": http.StatusServiceUnavailable})
 	defer srv.Close()
-	var logged bytes.Buffer
-	mb := NewMusicBrainz(MusicBrainzConfig{
-		BaseURL: srv.URL, HTTPClient: srv.Client(), MinInterval: time.Nanosecond,
-		Log: slog.New(slog.NewTextHandler(&logged, nil)),
-	})
-
-	rels, err := mb.ReleasesByGroup(context.Background(), "b1392450-e666-3926-a536-22c65f834433")
-	if err != nil {
-		t.Fatalf("503 on page 2: err %v, want the first page kept", err)
+	rels, err := testMB(srv, time.Nanosecond).ReleasesByGroup(context.Background(), "b1392450-e666-3926-a536-22c65f834433")
+	if !errors.Is(err, ErrThrottled) || !strings.Contains(err.Error(), "b1392450-e666-3926-a536-22c65f834433") || !strings.Contains(err.Error(), "offset 3") {
+		t.Fatalf("503 on page 2: err %v, want the refusal naming the group and the page", err)
 	}
-	if want := []string{"0", "3"}; !slices.Equal(asked, want) {
+	// The refused page is asked again four times before the browse gives up.
+	if want := []string{"0", "3", "3", "3", "3", "3"}; !slices.Equal(asked, want) {
 		t.Fatalf("offsets asked = %v, want %v", asked, want)
 	}
 	var got []string
@@ -1214,9 +1226,6 @@ func TestMusicBrainzGroupBrowseLaterPageFails(t *testing.T) {
 	want := []string{"52709206-8816-3c12-9ff6-f957f2f1eecf", "541a0976-ca45-3c0f-89e5-26bc376f58d1", "16f227a1-fa4a-4d7e-bba2-6a8ca18c33a8"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("releases = %v, want page one's %v", got, want)
-	}
-	if line := logged.String(); !strings.Contains(line, "b1392450-e666-3926-a536-22c65f834433") || !strings.Contains(line, "offset=3") {
-		t.Fatalf("log = %q, want the group and the failed page's offset", line)
 	}
 }
 
@@ -1251,5 +1260,128 @@ func TestMusicBrainzGroupBrowseCancelledIsAnError(t *testing.T) {
 	rels, err := testMB(srv, time.Nanosecond).ReleasesByGroup(ctx, "b1392450-e666-3926-a536-22c65f834433")
 	if err == nil || rels != nil {
 		t.Fatalf("cancelled after page 1: got %d releases, err %v, want an error and no list", len(rels), err)
+	}
+}
+
+// mbHydrationServer answers a recording and a release search listing the
+// release ids and the lookups by status: an id missing from status answers
+// 200 with a one-track release.
+func mbHydrationServer(t *testing.T, ids []string, status map[string]int) *httptest.Server {
+	t.Helper()
+	var hits []string
+	for _, id := range ids {
+		hits = append(hits, fmt.Sprintf(`{"id": %q}`, id))
+	}
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/recording":
+			fmt.Fprintf(w, `{"count": 1, "recordings": [{"id": "rec", "score": 100, "title": "Song", "length": 200000,
+				"artist-credit": [{"name": "Band"}], "releases": [%s]}]}`, strings.Join(hits, ","))
+		case r.URL.Path == "/release":
+			fmt.Fprintf(w, `{"releases": [%s]}`, strings.Join(hits, ","))
+		default:
+			id := strings.TrimPrefix(r.URL.Path, "/release/")
+			if code := status[id]; code != 0 {
+				w.WriteHeader(code)
+				return
+			}
+			fmt.Fprintf(w, `{"id": %q, "title": "T", "media": [{"tracks": [{"position": 1, "title": "Song", "recording": {"id": "rec"}}]}]}`, id)
+		}
+	}))
+}
+
+func mbLogged(srv *httptest.Server) (*MusicBrainz, *bytes.Buffer) {
+	var logged bytes.Buffer
+	m := NewMusicBrainz(MusicBrainzConfig{
+		BaseURL: srv.URL, HTTPClient: srv.Client(), MinInterval: time.Nanosecond,
+		Log: slog.New(slog.NewTextHandler(&logged, nil)),
+	})
+	return m, &logged
+}
+
+// A listing that answered while every release lookup behind it failed is not
+// a miss: the error comes back so identification retries.
+func TestMusicBrainzSearchRecordingsEveryLookupFails(t *testing.T) {
+	srv := mbHydrationServer(t, []string{"r1", "r2"}, map[string]int{"r1": http.StatusServiceUnavailable, "r2": http.StatusServiceUnavailable})
+	defer srv.Close()
+
+	res, err := testMB(srv, time.Nanosecond).SearchRecordings(context.Background(), "Band", "Song", "", "")
+	if err == nil || !strings.Contains(err.Error(), "recording search") || !errors.Is(err, ErrThrottled) {
+		t.Fatalf("err = %v, want the first lookup's failure naming the recording search", err)
+	}
+	if len(res.Releases) != 0 {
+		t.Fatalf("releases = %d, want none", len(res.Releases))
+	}
+}
+
+func TestMusicBrainzSearchRecordingsSomeLookupsFail(t *testing.T) {
+	srv := mbHydrationServer(t, []string{"r1", "r2"}, map[string]int{"r1": http.StatusServiceUnavailable})
+	defer srv.Close()
+	mb, logged := mbLogged(srv)
+
+	res, err := mb.SearchRecordings(context.Background(), "Band", "Song", "", "")
+	if err == nil || !strings.Contains(err.Error(), "recording search") || !strings.Contains(err.Error(), "1 of 2 lookups") || !errors.Is(err, ErrThrottled) {
+		t.Fatalf("one lookup failing: err %v, want the failure counted beside the release kept", err)
+	}
+	if len(res.Releases) != 1 || res.Releases[0].MBID != "r2" {
+		t.Fatalf("releases = %+v, want r2 alone", res.Releases)
+	}
+	if strings.Contains(logged.String(), "level=WARN") {
+		t.Fatalf("log = %q, want the failure left to the caller", logged.String())
+	}
+}
+
+func TestMusicBrainzSearchRecordingsNotFoundLookupIsASkip(t *testing.T) {
+	srv := mbHydrationServer(t, []string{"r1", "r2"}, map[string]int{"r1": http.StatusNotFound})
+	defer srv.Close()
+	mb, logged := mbLogged(srv)
+
+	res, err := mb.SearchRecordings(context.Background(), "Band", "Song", "", "")
+	if err != nil || len(res.Releases) != 1 {
+		t.Fatalf("got %d releases, err %v, want one release and no error", len(res.Releases), err)
+	}
+	if logged.Len() != 0 {
+		t.Fatalf("log = %q, want nothing for a lookup that answered not found", logged.String())
+	}
+}
+
+func TestMusicBrainzSearchRecordingsOnlyNotFoundIsAMiss(t *testing.T) {
+	srv := mbHydrationServer(t, []string{"r1"}, map[string]int{"r1": http.StatusNotFound})
+	defer srv.Close()
+
+	res, err := testMB(srv, time.Nanosecond).SearchRecordings(context.Background(), "Band", "Song", "", "")
+	if err != nil || len(res.Releases) != 0 {
+		t.Fatalf("got %d releases, err %v, want a clean miss", len(res.Releases), err)
+	}
+}
+
+func TestMusicBrainzSearchReleasesEveryLookupFails(t *testing.T) {
+	srv := mbHydrationServer(t, []string{"r1", "r2"}, map[string]int{"r1": http.StatusServiceUnavailable, "r2": http.StatusServiceUnavailable})
+	defer srv.Close()
+
+	rels, err := testMB(srv, time.Nanosecond).SearchReleases(context.Background(), "Band", "Album", 3)
+	if err == nil || !strings.Contains(err.Error(), "release search") || !errors.Is(err, ErrThrottled) {
+		t.Fatalf("err = %v, want the first lookup's failure naming the release search", err)
+	}
+	if len(rels) != 0 {
+		t.Fatalf("releases = %d, want none", len(rels))
+	}
+}
+
+func TestMusicBrainzSearchReleasesSomeLookupsFail(t *testing.T) {
+	srv := mbHydrationServer(t, []string{"r1", "r2"}, map[string]int{"r1": http.StatusServiceUnavailable})
+	defer srv.Close()
+	mb, logged := mbLogged(srv)
+
+	rels, err := mb.SearchReleases(context.Background(), "Band", "Album", 3)
+	if err == nil || !strings.Contains(err.Error(), "release search") || !strings.Contains(err.Error(), "1 of 2 lookups") || !errors.Is(err, ErrThrottled) {
+		t.Fatalf("one lookup failing: err %v, want the failure counted beside the release kept", err)
+	}
+	if len(rels) != 1 || rels[0].MBID != "r2" {
+		t.Fatalf("releases = %+v, want r2 alone", rels)
+	}
+	if strings.Contains(logged.String(), "level=WARN") {
+		t.Fatalf("log = %q, want the failure left to the caller", logged.String())
 	}
 }

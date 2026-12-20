@@ -59,7 +59,7 @@ func newServiceConfig(ctx context.Context, cfg *config, secret []byte, store *db
 	// One Deezer client, shared: radio's artwork rung and every
 	// enrichment rung go at api.deezer.com, and more clients would be
 	// that many unpaced callers.
-	deezer := waxproviders.NewDeezer(waxproviders.DeezerConfig{UserAgent: agent})
+	deezer := waxproviders.NewDeezer(waxproviders.DeezerConfig{Log: log, UserAgent: agent})
 	enrichProviders, err := buildEnrichmentProviders(ctx, cfg.matching, agent, deezer, log)
 	if err != nil {
 		return service.Config{}, err
@@ -115,7 +115,7 @@ func newServiceConfig(ctx context.Context, cfg *config, secret []byte, store *db
 		// approval covers, so all of them share its pace: one request every
 		// 1.1 s, a floor WaxDeck keeps of its own accord, not a limit the
 		// archive sets. A second client would keep a second pace beside it.
-		coverArt := waxproviders.NewCoverArt(waxproviders.CoverArtConfig{BaseURL: cfg.matching.coverArtBase, UserAgent: agent})
+		coverArt := waxproviders.NewCoverArt(waxproviders.CoverArtConfig{Log: log, BaseURL: cfg.matching.coverArtBase, UserAgent: agent})
 		svcCfg.ReleaseCovers = coverArt
 		// The ISRC upgrade and the archive half of the rung above ride the
 		// same paced client as matching: a second would be an unthrottled

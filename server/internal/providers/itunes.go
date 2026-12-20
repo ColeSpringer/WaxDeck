@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -16,6 +17,8 @@ import (
 // ITunesConfig configures the iTunes cover provider. Zero values take
 // the documented defaults.
 type ITunesConfig struct {
+	// Log receives a Debug line per network answer; nil logs nothing.
+	Log *slog.Logger
 	// BaseURL defaults to "https://itunes.apple.com" (key-free API).
 	BaseURL string
 	// UserAgent defaults to the WaxDeck identifying string.
@@ -58,7 +61,7 @@ func NewITunes(cfg ITunesConfig) *ITunes {
 	return &ITunes{
 		base: strings.TrimRight(base, "/"),
 		ttl:  ttl,
-		core: newCore(cfg.HTTPClient, ua, interval),
+		core: withLog(newCore(cfg.HTTPClient, ua, interval), cfg.Log),
 	}
 }
 

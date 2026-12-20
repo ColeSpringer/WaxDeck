@@ -739,6 +739,125 @@ void main() {
       expect(label(tester, 'rv-2'), 'Mystery Tape, Identifying, Acquired');
     });
 
+    testWidgets('a failed re-search wins over the best it kept', (
+      tester,
+    ) async {
+      final repo = FakeRepository()
+        ..reviewEntries = [
+          testReviewEntry(
+            'rv-1',
+            title: 'Kept Tape',
+            trackCount: 1,
+            best: _best,
+            identifyFailure: 'exhausted',
+          ),
+        ];
+      await _pump(tester, appContainer(repo: repo));
+      await tester.pump();
+      await tester.pump();
+
+      expect(
+        find.descendant(
+          of: _row('rv-1'),
+          matching: find.text('1 track, could not identify'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        label(tester, 'rv-1'),
+        'Kept Tape by The Cardinal Waves, 1 track, could not identify, Music',
+      );
+    });
+
+    testWidgets('an identifying row says where its identification stands, '
+        'and a failed one says so', (tester) async {
+      final repo = FakeRepository()
+        ..reviewEntries = [
+          testReviewEntry(
+            'rv-1',
+            title: 'Waiting Tape',
+            identifying: true,
+            identifyState: 'queued',
+          ),
+          testReviewEntry(
+            'rv-2',
+            title: 'Running Tape',
+            identifying: true,
+            identifyState: 'running',
+          ),
+          testReviewEntry(
+            'rv-3',
+            title: 'Retrying Tape',
+            identifying: true,
+            identifyState: 'retrying',
+          ),
+          testReviewEntry(
+            'rv-4',
+            title: 'Failed Tape',
+            trackCount: 1,
+            identifyFailure: 'exhausted',
+          ),
+        ];
+      await _pump(tester, appContainer(repo: repo));
+      // No pumpAndSettle: a running row's spinner animates forever.
+      await tester.pump();
+      await tester.pump();
+
+      expect(
+        find.descendant(of: _row('rv-1'), matching: find.byType(WaxSpinner)),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: _row('rv-2'), matching: find.byType(WaxSpinner)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: _row('rv-3'), matching: find.byType(WaxSpinner)),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: _row('rv-1'),
+          matching: find.text('Waiting to identify'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: _row('rv-2'), matching: find.text('Identifying')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: _row('rv-3'),
+          matching: find.text('Lookup failed, retrying in a few minutes'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: _row('rv-4'),
+          matching: find.text('1 track, could not identify'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        label(tester, 'rv-1'),
+        'Waiting Tape by The Cardinal Waves, Waiting to identify, Music',
+      );
+      expect(
+        label(tester, 'rv-2'),
+        'Running Tape by The Cardinal Waves, Identifying, Music',
+      );
+      expect(
+        label(tester, 'rv-3'),
+        'Retrying Tape by The Cardinal Waves, Lookup failed, retrying in a few minutes, Music',
+      );
+      expect(
+        label(tester, 'rv-4'),
+        'Failed Tape by The Cardinal Waves, 1 track, could not identify, Music',
+      );
+    });
+
     testWidgets('a decided row leads its second line with how it was decided', (
       tester,
     ) async {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -16,6 +17,8 @@ import (
 // OpenLibraryConfig configures the Open Library provider. Zero values
 // take the documented defaults.
 type OpenLibraryConfig struct {
+	// Log receives a Debug line per network answer; nil logs nothing.
+	Log *slog.Logger
 	// BaseURL defaults to "https://openlibrary.org" (key-free API).
 	BaseURL string
 	// UserAgent defaults to the WaxDeck identifying string.
@@ -59,7 +62,7 @@ func NewOpenLibrary(cfg OpenLibraryConfig) *OpenLibrary {
 	return &OpenLibrary{
 		base: strings.TrimRight(base, "/"),
 		ttl:  ttl,
-		core: newCore(cfg.HTTPClient, ua, interval),
+		core: withLog(newCore(cfg.HTTPClient, ua, interval), cfg.Log),
 	}
 }
 

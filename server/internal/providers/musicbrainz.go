@@ -30,8 +30,7 @@ type MusicBrainzConfig struct {
 	MinInterval time.Duration
 	// CacheTTL defaults to 7 days (release data is stable).
 	CacheTTL time.Duration
-	// Log records a release-group browse cut short by a failed page (nil
-	// discards).
+	// Log receives a Debug line for each answer (nil discards).
 	Log *slog.Logger
 }
 
@@ -42,7 +41,6 @@ type MusicBrainz struct {
 	base string
 	ttl  time.Duration
 	core *core
-	log  *slog.Logger
 }
 
 // NewMusicBrainz builds a client from cfg, applying defaults for zero
@@ -68,11 +66,12 @@ func NewMusicBrainz(cfg MusicBrainzConfig) *MusicBrainz {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
+	core := newCore(cfg.HTTPClient, ua, interval)
+	core.log = log
 	return &MusicBrainz{
 		base: strings.TrimRight(base, "/"),
 		ttl:  ttl,
-		core: newCore(cfg.HTTPClient, ua, interval),
-		log:  log,
+		core: core,
 	}
 }
 
@@ -144,8 +143,8 @@ type mbSearchRelease struct {
 	ReleaseGroup *mbReleaseGroup `json:"release-group"`
 }
 
-// ReleaseByMBID fetches one release with its tracklist. A 404 is a clean
-// miss: (nil, nil).
+// ReleaseByMBID fetches one release with its tracklist. A 404, or a 400 for
+// an id that is no MBID, is a clean miss: (nil, nil).
 func (m *MusicBrainz) ReleaseByMBID(ctx context.Context, mbid string) (*match.Release, error) {
 	q := url.Values{}
 	q.Set("inc", "recordings artist-credits release-groups labels")
@@ -157,7 +156,7 @@ func (m *MusicBrainz) ReleaseByMBID(ctx context.Context, mbid string) (*match.Re
 	}
 	switch status {
 	case http.StatusOK:
-	case http.StatusNotFound:
+	case http.StatusNotFound, http.StatusBadRequest:
 		return nil, nil
 	default:
 		return nil, fmt.Errorf("providers: musicbrainz release %s: status %d", mbid, status)
@@ -214,10 +213,9 @@ const mbBrowseMaxPages = 10
 // included (the browse endpoint honors inc=recordings per release), one
 // page per paced request until the group is read or the page bound is
 // reached. A failed first page fails the browse (a 404 is a clean miss).
-// A later page's failure is logged and the editions read before it are
-// returned: identification ranks whatever its paths found and retries only
-// when they found nothing, so failing the browse would drop the first page
-// too. A cancelled context is always the error.
+// A later page's failure answers the editions read before it beside the
+// error, so identification can rank them and still know the browse was cut
+// short. A cancelled context is always the error alone.
 func (m *MusicBrainz) ReleasesByGroup(ctx context.Context, rgMBID string) ([]*match.Release, error) {
 	q := url.Values{}
 	q.Set("release-group", rgMBID)
@@ -256,9 +254,7 @@ func (m *MusicBrainz) ReleasesByGroup(ctx context.Context, rgMBID string) ([]*ma
 			if page == 0 || ctx.Err() != nil {
 				return nil, err
 			}
-			m.log.Warn("musicbrainz release group browse cut short, ranking the editions read",
-				"group", rgMBID, "offset", offset, "read", len(out), "err", err)
-			return out, nil
+			return out, fmt.Errorf("providers: musicbrainz release group %s cut short at offset %d: %w", rgMBID, offset, err)
 		}
 		for i := range parsed.Releases {
 			out = append(out, mapMBRelease(&parsed.Releases[i], rgMBID))
@@ -293,8 +289,10 @@ func reduceReleasePage(body []byte) ([]byte, error) {
 
 // SearchReleases finds releases by album artist and title text. Search
 // results carry no recordings, so the top hits are hydrated through
-// ReleaseByMBID (cached and paced); hits that fail to hydrate are
-// skipped. A 400 (bad lucene edge case) or 404 is a clean miss.
+// ReleaseByMBID (cached and paced). A hit that answers not found is skipped.
+// A hit whose lookup fails is skipped, and the releases that hydrated are
+// returned beside the failure (hydrationOutcome). A 400 (bad lucene edge
+// case) or 404 is a clean miss.
 func (m *MusicBrainz) SearchReleases(ctx context.Context, artist, album string, trackCount int) ([]*match.Release, error) {
 	_ = trackCount // reserved for search refinement; the engine scores tracklists itself
 	query := "release:" + luceneQuote(album)
@@ -326,6 +324,7 @@ func (m *MusicBrainz) SearchReleases(ctx context.Context, artist, album string, 
 		return nil, fmt.Errorf("providers: decode musicbrainz search: %w", err)
 	}
 	var out []*match.Release
+	var hy hydrationFailures
 	for i, hit := range parsed.Releases {
 		if i >= 5 {
 			break
@@ -335,13 +334,41 @@ func (m *MusicBrainz) SearchReleases(ctx context.Context, artist, album string, 
 			if ctx.Err() != nil {
 				return nil, fmt.Errorf("providers: musicbrainz search hydration: %w", ctx.Err())
 			}
+			hy.add(err)
 			continue
 		}
+		hy.lookups++
 		if rel != nil {
 			out = append(out, rel)
 		}
 	}
-	return out, nil
+	return out, hy.outcome("release search")
+}
+
+// hydrationFailures counts the release lookups behind a search that failed
+// (a lookup answering not found is a miss, not a failure) and keeps the
+// first error.
+type hydrationFailures struct {
+	lookups, failed int
+	first           error
+}
+
+func (h *hydrationFailures) add(err error) {
+	h.lookups++
+	h.failed++
+	if h.first == nil {
+		h.first = err
+	}
+}
+
+// outcome is the error a search answers beside the releases it hydrated: nil
+// when every lookup answered, else how many failed and the first failure, so
+// a caller neither reads a miss nor takes a partial answer for a whole one.
+func (h hydrationFailures) outcome(search string) error {
+	if h.failed == 0 {
+		return nil
+	}
+	return fmt.Errorf("providers: musicbrainz %s hydration: %d of %d lookups failed: %w", search, h.failed, h.lookups, h.first)
 }
 
 // namedBoost is the Lucene boost on the named title's phrase in a recording
@@ -436,8 +463,9 @@ func reduceRecordingSearch(body []byte, album string) ([]byte, error) {
 // recording's releases ranked as covers are (album, single, the rest,
 // compilations behind). Every listed recording is answered as well, with its
 // score, from the same listing; and whether releases were listed that were
-// not hydrated, and hits counted that were not listed. A 400 (bad lucene edge
-// case) or 404 is a clean miss.
+// not hydrated, and hits counted that were not listed. A lookup that fails is
+// skipped, and what hydrated is returned beside the failure; a 400 (bad
+// lucene edge case) or 404 is a clean miss.
 func (m *MusicBrainz) SearchRecordings(ctx context.Context, artist, title, named, album string) (match.RecordingSearch, error) {
 	var res match.RecordingSearch
 	if strings.TrimSpace(title) == "" {
@@ -491,19 +519,22 @@ func (m *MusicBrainz) SearchRecordings(ctx context.Context, artist, title, named
 	}
 	ids := match.SpreadReleases(hits, named, album)
 	res.Capped = listing.Releases > len(ids)
+	var hy hydrationFailures
 	for _, id := range ids {
 		rel, err := m.ReleaseByMBID(ctx, id)
 		if err != nil {
 			if ctx.Err() != nil {
 				return match.RecordingSearch{}, fmt.Errorf("providers: musicbrainz recording hydration: %w", ctx.Err())
 			}
+			hy.add(err)
 			continue
 		}
+		hy.lookups++
 		if rel != nil {
 			res.Releases = append(res.Releases, rel)
 		}
 	}
-	return res, nil
+	return res, hy.outcome("recording search")
 }
 
 // ReleaseMBIDsForRecording answers the releases an announced artist and
