@@ -42,6 +42,6 @@
   "authSignupReady": "Tu cuenta {username} está lista: inicia sesión con ella.",
   "authSsoFailed": "El inicio de sesión único no se ha completado. Inténtalo de nuevo.",
   "authTagline": "Música, pódcast y audiolibros",
-  "authTimedOut": "El inicio de sesión ha tardado demasiado; inténtalo de nuevo",
+  "authTimedOut": "El inicio de sesión ha tardado demasiado. Inténtalo de nuevo.",
   "authUsername": "Nombre de usuario"
 }

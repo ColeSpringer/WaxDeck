@@ -9,7 +9,7 @@
   "@searchAddStation": {
     "description": "Button on a directory result that adds that station to this server."
   },
-  "searchDirectoryDegraded": "Directory unreachable; add a station by URL in Radio",
+  "searchDirectoryDegraded": "Directory unreachable. Add a station by URL in Radio.",
   "@searchDirectoryDegraded": {
     "description": "Banner under the stations this server already has, when the public directory could not be reached: the cause, and where the way out is (Radio's add-station dialog takes a stream URL). Its one action is Retry."
   },
@@ -107,7 +107,7 @@
       }
     }
   },
-  "searchPodcastDirectoryDegraded": "Podcast directory unreachable; subscribe by feed URL in Podcasts",
+  "searchPodcastDirectoryDegraded": "Podcast directory unreachable. Subscribe by feed URL in Podcasts.",
   "@searchPodcastDirectoryDegraded": {
     "description": "Banner beside the library's own episodes when the public podcast directory could not be reached: the cause, and where the way out is (Podcasts' subscribe dialog takes a feed URL). Its one action is Retry."
   },
@@ -177,7 +177,7 @@
   "@searchTopResult": {
     "description": "Heading over the one artist or album whose name is the search, shown above the result groups."
   },
-  "searchTruncated": "More matches exist; refine your search",
+  "searchTruncated": "More matches exist. Refine your search.",
   "@searchTruncated": {
     "description": "Note under the results when the server capped how many it answered with."
   },

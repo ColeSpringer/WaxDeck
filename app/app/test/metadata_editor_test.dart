@@ -2101,7 +2101,7 @@ void main() {
     expect(
       find.text(
         'NARRATOR is stored as its own field, not as a custom tag. A tag '
-        'cannot make an item an audiobook; change its kind instead.',
+        'cannot make an item an audiobook. Change its kind instead.',
       ),
       findsOneWidget,
     );
@@ -2124,7 +2124,7 @@ void main() {
           MediaType.audiobook,
           'mediatype',
           'MEDIATYPE is stored as its own field, not as a custom tag. A tag '
-              'cannot change what an item is; change its kind instead.',
+              'cannot change what an item is. Change its kind instead.',
         ),
         (
           'ep-1',
@@ -3235,7 +3235,7 @@ void main() {
     await tester.pumpAndSettle();
     // The one line says why fetching can still help; no tip repeats it.
     expect(
-      find.text('Nothing new; built-in sources may still fill gaps'),
+      find.text('Nothing new. Built-in sources may still fill gaps.'),
       findsOneWidget,
     );
     expect(

@@ -1,6 +1,6 @@
 import { test, expect, type SpecPage } from './fixtures';
-import { T, clickThrough } from './driver';
-import { typeInto } from './driver/gestures';
+import { DEST, T, clickThrough } from './driver';
+import { clickOnceThrough, typeInto } from './driver/gestures';
 import { SemanticsIds } from './semantics-ids';
 import type { components } from './api-types';
 
@@ -106,6 +106,34 @@ test('smoke check: the arrow after a tab tap returns to the tab left', async ({ 
 
   await app.nav.arrow('podcasts');
   await app.nav.expectAt('podcasts');
+});
+
+test('Home past an album opened from its pinned shelf shows Home on the first press', async ({
+  app,
+}) => {
+  // The pinned card pushes the album over Home, so Home's tab holds it, and
+  // the nav leaves it there. Home then shows Home, not that album under a `/`
+  // address. Pressed once: a second press always went home, and the URL is
+  // `/` either way, so the screen is what tells.
+  const { items } = await app.api.get('/library/items', {
+    query: { mediaType: 'music', limit: 50 },
+  });
+  const album = items.find((item) => item.albumPid)?.albumPid;
+  expect(album, 'a track on an album').toBeDefined();
+  const prefs = await app.api.get('/users/me/prefs');
+  await app.api.put('/users/me/prefs', { data: { ...prefs, pinned: [album!] } });
+
+  await app.nav.enter('home');
+  await app.home.revealShelf('pinned');
+  await clickThrough(app.home.card('pinned', album!), app.music.entityPlay());
+  await app.nav.to('albums');
+
+  await clickOnceThrough(app.shell.destination('home'), DEST.home.arrival(app.page));
+  await expect(app.music.entityPlay()).toBeHidden();
+
+  await app.nav.back('albums');
+  await app.nav.forward('home');
+  await expect(app.music.entityPlay()).toBeHidden();
 });
 
 test('a browser back to the link the tab opened on leaves nothing behind it', async ({

@@ -177,6 +177,14 @@ extension WaxFormats on AppLocalizations {
       ? unitCountOver(_decimalFormat(localeName).format(99))
       : _decimalFormat(localeName).format(count);
 
+  /// Independent clauses read as sentences: "1 added to the queue. 2 had
+  /// no audio to stream yet".
+  ///
+  /// For messages built from several counts or lines that each stand
+  /// alone and may themselves hold commas, so a comma join would blur
+  /// where one ends. The same in every locale.
+  String sentences(Iterable<String> clauses) => clauses.join('. ');
+
   /// A size in the largest unit that leaves a number worth reading:
   /// "512 B", "640 KB", "12.4 MB", "1.5 GB".
   ///

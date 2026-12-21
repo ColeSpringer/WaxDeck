@@ -595,7 +595,6 @@ abstract final class SemanticsIds {
   // organize: Organize: previews, duplicates, and upgrade groups.
   static const String adminOrganize = 'admin-organize';
   static const String organizeApply = 'organize-apply';
-  static const String organizeConfirm = 'organize-confirm';
   static const String organizeDiscard = 'organize-discard';
   static const String organizeHistory = 'organize-history';
   static const String organizeHistoryMore = 'organize-history-more';
@@ -626,10 +625,10 @@ abstract final class SemanticsIds {
   static const String organizeProfileSheet = 'organize-profile-sheet';
   static const String organizeProfileTagWrite = 'organize-profile-tag-write';
   static const String organizeReport = 'organize-report';
+  static const String organizeReportUndo = 'organize-report-undo';
   static String organizeRow(Object from) => 'organize-row-$from';
   static String organizeRowDetail(Object from) => 'organize-row-detail-$from';
   static String organizeUndo(Object jobPid) => 'organize-undo-$jobPid';
-  static const String organizeUndoConfirm = 'organize-undo-confirm';
 
   // player: Playback surfaces: transport, stars and ratings, speed, chapters, bookmarks, sleep timer, notes and transcript, lyrics, the visualizer, and car mode.
   static const String addToPlaylist = 'add-to-playlist';

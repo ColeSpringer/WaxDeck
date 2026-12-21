@@ -88,6 +88,18 @@ Every entry carries a gate tag saying what actually blocks it:
   field on the list can still be lost for its operator or value, which
   only the export report answers.
 
+- `[decision]` **Leaving an editor drops what was typed in it, unasked**
+  (2026-12-21). The item editor and the playlist rule editor keep a draft
+  only while their page stands. Their own back arrow, the browser's back,
+  a move that replaces the page, and a tab tap that clears another
+  section's pages off a tab's saved stack all drop an unsaved draft
+  without asking. Only the item editor's own door to a review entry asks
+  first (`confirmDiscardEdits` in `metadata/metadata_screen.dart`).
+  Keeping drafts takes an app-wide guard: editors report unsaved changes
+  to the shell, and back, tab taps and the history's restore ask before
+  they take such a page away. Held at the owner's word; lifts when the
+  owner wants drafts kept.
+
 - `[in-repo]` **A platform call that never answers wedges the player
   until restart.** `JustAudioEngine` bounds loads, window edits, and a
   replay, and a load stuck behind a held edit reports the transport, but

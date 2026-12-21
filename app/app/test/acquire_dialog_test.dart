@@ -424,6 +424,25 @@ void main() {
         expect(message(container), contains('Long Division'));
       });
 
+      testWidgets('quotes a title that ends in its own punctuation', (
+        tester,
+      ) async {
+        final repo = _repo()
+          ..acquireItemTitle = 'Help!'
+          ..acquireSource = 'video';
+        final container = appContainer(repo: repo);
+        await _open(tester, container, locale);
+        await _type(tester, _video);
+        await _send(tester);
+
+        final text = message(container)!;
+        expect(text, contains('"Help!". '));
+        expect(text, isNot(contains('!.')));
+        if (locale.languageCode == 'en') {
+          expect(text, 'Downloading "Help!". Appears in review when ready.');
+        }
+      });
+
       testWidgets('names the count the source states, and the cap past it', (
         tester,
       ) async {
@@ -445,6 +464,28 @@ void main() {
           await _type(tester, 'https://tube.example/playlist?list=PL$count');
           await _send(tester);
           expect(message(container), said, reason: '$count videos');
+        }
+      });
+
+      testWidgets('puts one full stop between the queued and count sentences', (
+        tester,
+      ) async {
+        final queued = l10n.uploadsAcquireQueuedTitled(
+          'playlist',
+          'Night Drive',
+        );
+        for (final count in [40, 500]) {
+          final repo = _repo()
+            ..acquireItemTitle = 'Night Drive'
+            ..acquireSource = 'playlist'
+            ..acquireVideoCount = count;
+          final container = appContainer(repo: repo);
+          await _open(tester, container, locale);
+          await _type(tester, 'https://tube.example/playlist?list=PL$count');
+          await _send(tester);
+          final said = message(container);
+          expect(said, startsWith('$queued '), reason: '$count videos');
+          expect(said, isNot(contains('..')), reason: '$count videos');
         }
       });
 

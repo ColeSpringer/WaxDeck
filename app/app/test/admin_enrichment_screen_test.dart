@@ -323,7 +323,9 @@ void main() {
     expect(find.text('No pass has finished yet.'), findsNothing);
   });
 
-  testWidgets('prunes the cache by age once the word is typed', (tester) async {
+  testWidgets('prunes the cache by age once the dialog is confirmed', (
+    tester,
+  ) async {
     final (:repo, :container) = _setUp(tester);
     repo.pruneEnrichmentCacheResult = const EnrichmentCachePruneResult(
       removed: 1,
@@ -334,17 +336,29 @@ void main() {
     await tester.pumpAndSettle();
     await _tap(tester, SemanticsIds.enrichmentCachePrune);
     expect(repo.pruneEnrichmentCacheCalls, isEmpty);
+    expect(_id(SemanticsIds.confirmField), findsNothing);
 
-    await tester.enterText(_id(SemanticsIds.confirmField), 'PRUNE');
-    await tester.pumpAndSettle();
     await _tap(tester, SemanticsIds.confirmAccept);
 
+    expect(repo.pruneEnrichmentCacheCalls, hasLength(1));
     expect(repo.pruneEnrichmentCacheCalls.single.olderThanSeconds, 30 * 86400);
     expect(repo.pruneEnrichmentCacheCalls.single.maxBytes, isNull);
     expect(
       shellMessageText(container.read(shellMessagesProvider)),
       startsWith('1 answer pruned,'),
     );
+  });
+
+  testWidgets('cancelling the prune dialog sends nothing', (tester) async {
+    final (:repo, :container) = _setUp(tester);
+    await _pumpScreen(tester, container);
+    await tester.enterText(_id(SemanticsIds.enrichmentCacheOlderThan), '30');
+    await tester.pumpAndSettle();
+    await _tap(tester, SemanticsIds.enrichmentCachePrune);
+    await _tap(tester, SemanticsIds.confirmCancel);
+
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(repo.pruneEnrichmentCacheCalls, isEmpty);
   });
 
   testWidgets('coverage reads each class against its total', (tester) async {
@@ -439,7 +453,7 @@ void main() {
     expect(
       find.text(
         'Stopped early: Lyrics, Release-group artwork. Their sources failed '
-        'three times; asked again next pass.',
+        'three times. Asked again next pass.',
       ),
       findsOneWidget,
     );
@@ -504,7 +518,7 @@ void main() {
     tester,
   ) async {
     await _pump(tester);
-    expect(find.text('Everything again; slow on a large library'), findsOne);
+    expect(find.text('Everything again. Slow on a large library.'), findsOne);
     expect(find.text('What has no answer yet'), findsNothing);
     expect(find.text('Only chosen phases'), findsNothing);
   });
@@ -666,8 +680,6 @@ void main() {
     await tester.enterText(_id(SemanticsIds.enrichmentCacheOlderThan), '30');
     await tester.pumpAndSettle();
     await _tap(tester, SemanticsIds.enrichmentCachePrune);
-    await tester.enterText(_id(SemanticsIds.confirmField), 'PRUNE');
-    await tester.pumpAndSettle();
 
     // The screen's own route goes from under the dialog, as Back does.
     final screen = tester.element(find.byType(EnrichmentScreen));

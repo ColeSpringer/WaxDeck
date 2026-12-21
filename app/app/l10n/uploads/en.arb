@@ -21,17 +21,17 @@
   "@uploadsAcquirePlaylistHelp": {
     "description": "Info on the whole-playlist switch: what leaving it off does."
   },
-  "uploadsAcquireQueued": "Downloading; appears in review when ready",
+  "uploadsAcquireQueued": "Downloading. Appears in review when ready.",
   "@uploadsAcquireQueued": {
     "description": "Snackbar after asking the server to download from a URL."
   },
-  "uploadsAcquireQueuedCount": "{count, plural, =1{{queued}. YouTube lists 1 video.} other{{queued}. YouTube lists about {count} videos.}}",
+  "uploadsAcquireQueuedCount": "{count, plural, =1{{queued} YouTube lists 1 video.} other{{queued} YouTube lists about {count} videos.}}",
   "@uploadsAcquireQueuedCount": {
-    "description": "Snackbar after a playlist or channel download was queued and the source stated how many videos it holds. {queued} is the queued message without its full stop; {count} is the stated count, which can differ from what downloads.",
+    "description": "Snackbar after a playlist or channel download was queued and the source stated how many videos it holds. {queued} is the queued message, a whole sentence that ends in its own full stop and is followed by the next sentence after a space; {count} is the stated count, which can differ from what downloads.",
     "placeholders": {
       "queued": {
         "type": "String",
-        "example": "Downloading playlist Night Drive Mix; appears in review when ready"
+        "example": "Downloading playlist \"Night Drive Mix\". Appears in review when ready."
       },
       "count": {
         "type": "int",
@@ -40,13 +40,13 @@
       }
     }
   },
-  "uploadsAcquireQueuedPastCap": "{queued}. YouTube lists about {count} videos; only the first {cap} download.",
+  "uploadsAcquireQueuedPastCap": "{queued} YouTube lists about {count} videos. Only the first {cap} download.",
   "@uploadsAcquireQueuedPastCap": {
-    "description": "Snackbar after a playlist or channel download was queued whose source states more videos than one download takes. {queued} is the queued message without its full stop; {count} is the stated count; {cap} is how many download.",
+    "description": "Snackbar after a playlist or channel download was queued whose source states more videos than one download takes. {queued} is the queued message, a whole sentence that ends in its own full stop and is followed by the next sentence after a space; {count} is the stated count; {cap} is how many download.",
     "placeholders": {
       "queued": {
         "type": "String",
-        "example": "Downloading playlist Night Drive Mix; appears in review when ready"
+        "example": "Downloading playlist \"Night Drive Mix\". Appears in review when ready."
       },
       "count": {
         "type": "int",
@@ -60,7 +60,7 @@
       }
     }
   },
-  "uploadsAcquireQueuedTitled": "{source, select, playlist{Downloading playlist {title}; appears in review when ready} channel{Downloading channel {title}; appears in review when ready} other{Downloading {title}; appears in review when ready}}",
+  "uploadsAcquireQueuedTitled": "{source, select, playlist{Downloading playlist \"{title}\". Appears in review when ready.} channel{Downloading channel \"{title}\". Appears in review when ready.} other{Downloading \"{title}\". Appears in review when ready.}}",
   "@uploadsAcquireQueuedTitled": {
     "description": "Snackbar after a download from a URL was queued and the server named what it is. {source} is playlist, channel or video; {title} is its name.",
     "placeholders": {
@@ -302,7 +302,7 @@
   "@uploadsIdentifyMusic": {
     "description": "The switch that matches music against the MusicBrainz catalogue before filing it. MusicBrainz is a service name and stays."
   },
-  "uploadsIdentifyMusicHelp": "Matches it against MusicBrainz; off files it with the tags it has, unreviewed",
+  "uploadsIdentifyMusicHelp": "Matches it against MusicBrainz. When off, files it with its own tags, unreviewed.",
   "@uploadsIdentifyMusicHelp": {
     "description": "Info on the identify switch for music."
   },
@@ -310,11 +310,11 @@
   "@uploadsIdentifyOther": {
     "description": "The same switch for a book, where there is no catalogue to match against, so all it decides is whether the submission waits."
   },
-  "uploadsIdentifyOtherHelp": "Waits for your review; off files it with the tags it has",
+  "uploadsIdentifyOtherHelp": "Waits for your review. When off, files it with its own tags.",
   "@uploadsIdentifyOtherHelp": {
     "description": "Info on the review-before-adding switch."
   },
-  "uploadsIdentifying": "{count, plural, =1{Uploaded 1 file; identifying it} other{Uploaded {count} files; identifying them}}",
+  "uploadsIdentifying": "{count, plural, =1{Uploaded 1 file. Identifying it.} other{Uploaded {count} files. Identifying them.}}",
   "@uploadsIdentifying": {
     "description": "Raised after an identify-on upload finishes: what arrived is in the review queue rather than on the shelves, and this is what says so. Counts what actually uploaded, not what was picked.",
     "placeholders": {
@@ -352,7 +352,7 @@
   "@uploadsMediaMusic": {
     "description": "Medium choice on the upload dialogs."
   },
-  "uploadsNoPermissionEmptyMessage": "Uploading needs a permission; ask an administrator.",
+  "uploadsNoPermissionEmptyMessage": "Uploading needs a permission. Ask an administrator.",
   "@uploadsNoPermissionEmptyMessage": {
     "description": "Line under the uploads screen's empty title for an account without the upload right: the cause and the next step."
   },
@@ -424,7 +424,7 @@
   "@uploadsSessionsTitle": {
     "description": "Row in the add sheet that opens the upload sessions list. The list is not a navigation destination, so this is its lasting door."
   },
-  "uploadsSkippedDrm": "{count, plural, =1{Skipped 1 Audible file; DRM audio can't be played} other{Skipped {count} Audible files; DRM audio can't be played}}",
+  "uploadsSkippedDrm": "{count, plural, =1{Skipped 1 Audible file. DRM audio can't be played.} other{Skipped {count} Audible files. DRM audio can't be played.}}",
   "@uploadsSkippedDrm": {
     "description": "Raised when a folder pick or a drop filtered out Audible files. Says why they can never upload, instead of the silence that made the folder pick look broken.",
     "placeholders": {

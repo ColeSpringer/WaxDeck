@@ -13,7 +13,7 @@
   },
   "organizeApply": "Apply",
   "@organizeApply": {
-    "description": "Runs the move. Both the confirming button and the button that opens the confirmation."
+    "description": "Runs the previewed moves at once."
   },
   "organizeBuiltInProfile": "{name} (built in)",
   "@organizeBuiltInProfile": {
@@ -36,18 +36,6 @@
   "organizeColumnWhy": "Why",
   "@organizeColumnWhy": {
     "description": "Column heading for why a move is held back."
-  },
-  "organizeConfirmBody": "Files move on the server. Anything else pointing at the old paths breaks.",
-  "@organizeConfirmBody": {
-    "description": "Body of the typed confirmation before files are moved."
-  },
-  "organizeConfirmOwnWord": "ORGANIZE",
-  "@organizeConfirmOwnWord": {
-    "description": "The word typed to confirm an apply that lays out each library by its own profile; typed as shown, so keep it one plain word."
-  },
-  "organizeConfirmTitle": "Apply organize profile?",
-  "@organizeConfirmTitle": {
-    "description": "Title of the typed confirmation before files are moved."
   },
   "organizeDirsPruned": "{count, plural, =1{1 emptied folder removed} other{{count} emptied folders removed}}",
   "@organizeDirsPruned": {
@@ -317,7 +305,7 @@
   "@organizeProfileNameLabel": {
     "description": "Field for a new profile's name."
   },
-  "organizeProfileNameTaken": "A profile named {name} exists; edit it instead.",
+  "organizeProfileNameTaken": "A profile named {name} exists. Edit it instead.",
   "@organizeProfileNameTaken": {
     "description": "Under the name field of a new profile whose name is already used.",
     "placeholders": {
@@ -455,19 +443,7 @@
   },
   "organizeUndo": "Undo moves",
   "@organizeUndo": {
-    "description": "A run's control in the history: moves the files it moved back where it found them, behind a typed confirmation."
-  },
-  "organizeUndoConfirmBody": "Every moved file goes back, with sidecars; files moved again stay put.",
-  "@organizeUndoConfirmBody": {
-    "description": "Body of the typed confirmation before a run is undone."
-  },
-  "organizeUndoConfirmTitle": "Undo this run?",
-  "@organizeUndoConfirmTitle": {
-    "description": "Title of the typed confirmation before a run is undone."
-  },
-  "organizeUndoWord": "UNDO",
-  "@organizeUndoWord": {
-    "description": "The word typed to confirm an undo; typed as shown, so keep it one plain word."
+    "description": "A run's control in the history and in its result: moves the files it moved back where it found them."
   },
   "organizeUndone": "{count, plural, =1{1 file moved back} other{{count} files moved back}}",
   "@organizeUndone": {

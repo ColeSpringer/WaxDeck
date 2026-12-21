@@ -120,13 +120,21 @@ enum AdminSection {
 /// highlight across a move between sections, and a screen only has to
 /// know how to be a page.
 class AdminConsole extends ConsumerWidget {
-  const AdminConsole({required this.child, required this.location, super.key});
+  const AdminConsole({
+    required this.child,
+    required this.location,
+    this.query = '',
+    super.key,
+  });
 
   final Widget child;
 
   /// The matched location, from the router rather than a listener, so the
   /// highlight cannot disagree with what is on screen.
   final String location;
+
+  /// The location's query, which a page can use for a view of its own.
+  final String query;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -154,7 +162,7 @@ class AdminConsole extends ConsumerWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          _SectionList(location: location),
+          _SectionList(location: location, query: query),
           const WaxHairline.vertical(),
           // A boundary, like the shell frame's content region: `child` is
           // a navigator, and the `ModalBarrier` in its route would
@@ -198,15 +206,17 @@ class _AdminForbidden extends StatelessWidget {
 
 /// The console's second-level navigation, grouped.
 class _SectionList extends StatelessWidget {
-  const _SectionList({required this.location});
+  const _SectionList({required this.location, required this.query});
 
   final String location;
+  final String query;
 
   @override
   Widget build(BuildContext context) {
     final colors = WaxColors.of(context);
     final l10n = context.l10n;
     final active = AdminSection.forLocation(location);
+    final here = query.isEmpty ? location : '$location?$query';
     return Container(
       width: 224,
       color: colors.surface1,
@@ -229,7 +239,11 @@ class _SectionList extends StatelessWidget {
               ),
             for (final section in AdminSection.values)
               if (section.group == group)
-                _SectionRow(section: section, selected: section == active),
+                _SectionRow(
+                  section: section,
+                  selected: section == active,
+                  showing: section.location == here,
+                ),
           ],
         ],
       ),
@@ -238,10 +252,19 @@ class _SectionList extends StatelessWidget {
 }
 
 class _SectionRow extends StatelessWidget {
-  const _SectionRow({required this.section, required this.selected});
+  const _SectionRow({
+    required this.section,
+    required this.selected,
+    required this.showing,
+  });
 
   final AdminSection section;
   final bool selected;
+
+  /// The console is at this row's own location, query and all. Not
+  /// [selected], which a drill-in beneath the row is too, nor the row's
+  /// path with a query, which can be a view of the page's own.
+  final bool showing;
 
   @override
   Widget build(BuildContext context) {
@@ -257,7 +280,11 @@ class _SectionRow extends StatelessWidget {
         color: selected ? colors.accentContainer : Colors.transparent,
         borderRadius: WaxRadius.chip,
         surface: colors.surface1,
-        onPressed: () => context.go(section.location),
+        // At its own location the row stays put: a `go` would write a
+        // second browser entry of what is already showing.
+        onPressed: showing
+            ? () => context.swap(section.location)
+            : () => context.go(section.location),
         child: Padding(
           padding: const EdgeInsets.symmetric(
             horizontal: WaxSpace.s12,

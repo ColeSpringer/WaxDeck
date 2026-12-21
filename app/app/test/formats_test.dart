@@ -202,4 +202,26 @@ void main() {
       expect(es.formatBytes(1023 * 1024), '1.023 KB');
     });
   });
+
+  group('sentences', () {
+    test('joins independent clauses with a full stop, the same in es', () {
+      expect(
+        en.sentences(['1 added to the queue', '2 had no audio to stream yet']),
+        '1 added to the queue. 2 had no audio to stream yet',
+      );
+      expect(
+        es.sentences(['1 añadido a la cola', '2 sin audio']),
+        '1 añadido a la cola. 2 sin audio',
+      );
+    });
+
+    test('keeps the commas inside a clause and a lone clause as it is', () {
+      expect(
+        en.sentences(['FLAC, lossless, 44.1 kHz', 'MP3, 128 kbps']),
+        'FLAC, lossless, 44.1 kHz. MP3, 128 kbps',
+      );
+      expect(en.sentences(['1 added to the queue']), '1 added to the queue');
+      expect(en.sentences(const <String>[]), '');
+    });
+  });
 }

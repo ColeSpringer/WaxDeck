@@ -21,7 +21,7 @@
   "statsCardNoDestination": "Aquí no hay dónde guardar imágenes",
   "statsCardNoExport": "Esta versión no puede guardar imágenes, así que las tarjetas son solo una vista previa.",
   "statsCardPreviewSpoken": "{format, select, story{Tarjeta de historia, para una historia a pantalla completa} square{Tarjeta cuadrada, para una publicación o un mensaje} other{Tarjeta para compartir}}",
-  "statsCardPrivacyHelp": "Se dibujan aquí y no se envían a ninguna parte; compartirlas es cosa tuya.",
+  "statsCardPrivacyHelp": "Se dibujan aquí y no se envían a ninguna parte. Compartirlas es cosa tuya.",
   "statsCardSaveUnsupported": "Esta versión no puede guardar imágenes",
   "statsCardSaved": "Guardada en {where}",
   "statsCardShareRefused": "La hoja de compartir ha rechazado la imagen",

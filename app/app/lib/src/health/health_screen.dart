@@ -138,13 +138,11 @@ class HealthScreen extends ConsumerWidget {
     // Read before the confirm, as a merge's are.
     final messenger = ref.read(shellMessengerProvider);
     final upgrades = ref.read(upgradesProvider.notifier);
-    final confirmed = await showTypedConfirm(
+    final confirmed = await showPlainConfirm(
       context,
       title: l10n.healthResolveTitle,
       message: l10n.healthResolveBody,
-      confirmWord: l10n.healthResolveWord,
       confirmLabel: l10n.healthResolveAction,
-      fieldSemanticsId: SemanticsIds.confirmField,
       confirmSemanticsId: SemanticsIds.confirmAccept,
       cancelSemanticsId: SemanticsIds.confirmCancel,
     );
@@ -603,13 +601,19 @@ class _UpgradesSection extends ConsumerWidget {
     return l10n.healthMemberInFile(quality, name);
   }
 
-  static String _quality(AppLocalizations l10n, UpgradeMember member) => [
-    member.codec,
-    if (member.bitrate != null) l10n.unitKbps(member.bitrate!),
-    if (member.lossless) l10n.healthLossless,
-    if (member.lossless && member.sampleRate != null)
-      l10n.formatSampleRate(member.sampleRate!),
-  ].join(', ');
+  /// The codec, then what is known of it in parentheses: "mp3 (320 kbps)",
+  /// "flac (lossless, 44.1 kHz)", or the codec alone when nothing else is.
+  static String _quality(AppLocalizations l10n, UpgradeMember member) {
+    final details = [
+      if (member.bitrate != null) l10n.unitKbps(member.bitrate!),
+      if (member.lossless) l10n.healthLossless,
+      if (member.lossless && member.sampleRate != null)
+        l10n.formatSampleRate(member.sampleRate!),
+    ];
+    return details.isEmpty
+        ? member.codec
+        : l10n.healthQuality(member.codec, details.join(', '));
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -700,7 +704,7 @@ String _trashing(AppLocalizations l10n, UpgradeGroup group) {
   return group.members
       .where((m) => m.filePid != keeping)
       .map((m) => _UpgradesSection._memberLine(l10n, m, group))
-      .join('; ');
+      .join(', ');
 }
 
 /// The paginated failing items behind one health rule.

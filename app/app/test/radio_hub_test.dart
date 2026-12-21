@@ -1316,7 +1316,7 @@ void main() {
 
       expect(find.text('Night Jazz'), findsOneWidget);
       expect(
-        find.text('Directory unreachable; add a station by URL in Radio'),
+        find.text('Directory unreachable. Add a station by URL in Radio.'),
         findsOneWidget,
       );
       // The directory's own retry policy outranks the container's, and a

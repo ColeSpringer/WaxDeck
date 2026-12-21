@@ -301,7 +301,7 @@ void main() {
 
     // The flag is the feeds'; music carries none, so off hides no music.
     expect(
-      infoTipHolding('Podcasts only; music needs a content deny rule'),
+      infoTipHolding('Podcasts only. Music needs a content deny rule.'),
       findsOneWidget,
     );
   });

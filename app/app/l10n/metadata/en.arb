@@ -30,7 +30,7 @@
   "@metadataBulkLeaveAsIs": {
     "description": "The default choice for a boolean field in the bulk form: the batch does not touch it."
   },
-  "metadataBulkLockNote": "Saving locks edited fields; max 1,000 items.",
+  "metadataBulkLockNote": "Saving locks edited fields. Max 1,000 items.",
   "@metadataBulkLockNote": {
     "description": "Caption under the bulk form stating what the endpoint always does: it locks what it writes, and it caps the batch."
   },
@@ -538,7 +538,7 @@
   "@metadataOriginUrl": {
     "description": "Field in the origin sheet: where the item came from."
   },
-  "metadataOriginUrlHelp": "Shown redacted; editing it replaces the stored address.",
+  "metadataOriginUrlHelp": "Shown redacted. Editing it replaces the stored address.",
   "@metadataOriginUrlHelp": {
     "description": "Help line under the Address field of the origin sheet: the box holds a redacted address, and editing it replaces the stored one (sign-in parts included); a save that leaves the box alone keeps it."
   },
@@ -558,11 +558,11 @@
   "@metadataPreviewApply": {
     "description": "Confirms the enrichment preview sheet: commits exactly the previewed values."
   },
-  "metadataPreviewBuiltinsHelp": "The server's built-in sources cannot be previewed; applying may still fill remaining gaps from them.",
+  "metadataPreviewBuiltinsHelp": "The server's built-in sources cannot be previewed. Applying may still fill remaining gaps from them.",
   "@metadataPreviewBuiltinsHelp": {
     "description": "Info tip beside the enrichment preview sheet's title when the preview has rows: the catalog's key-free sources fetch-and-write in one pass, so their answers only show up after an apply."
   },
-  "metadataPreviewEmptyMessage": "Nothing new; built-in sources may still fill gaps",
+  "metadataPreviewEmptyMessage": "Nothing new. Built-in sources may still fill gaps.",
   "@metadataPreviewEmptyMessage": {
     "description": "The enrichment preview sheet's line when the providers proposed nothing, above the per-artifact reasons and over its Fetch anyway button: the catalog's key-free sources cannot be previewed, so a fetch may still fill gaps."
   },
@@ -750,7 +750,7 @@
       }
     }
   },
-  "metadataTagReservedBookKind": "{key} is stored as its own field, not as a custom tag. A tag cannot change what an item is; change its kind instead.",
+  "metadataTagReservedBookKind": "{key} is stored as its own field, not as a custom tag. A tag cannot change what an item is. Change its kind instead.",
   "@metadataTagReservedBookKind": {
     "description": "Refusal under the custom-tag key input for MEDIATYPE on an audiobook. 'Change its kind' points at Treat as music.",
     "placeholders": {
@@ -768,7 +768,7 @@
       }
     }
   },
-  "metadataTagReservedKind": "{key} is stored as its own field, not as a custom tag. A tag cannot make an item an audiobook; change its kind instead.",
+  "metadataTagReservedKind": "{key} is stored as its own field, not as a custom tag. A tag cannot make an item an audiobook. Change its kind instead.",
   "@metadataTagReservedKind": {
     "description": "Refusal under the custom-tag key input for NARRATOR or MEDIATYPE on a music track, keys a person types hoping to make it an audiobook. 'Change its kind' points at Treat as audiobook.",
     "placeholders": {
@@ -863,7 +863,7 @@
       }
     }
   },
-  "metadataWriteBackHelp": "Also rewrites the tags embedded in the backing files; saved lyrics also write their .lrc sidecar",
+  "metadataWriteBackHelp": "Also rewrites the tags embedded in the backing files. Saved lyrics also write their .lrc sidecar.",
   "@metadataWriteBackHelp": {
     "description": "Info tip beside the write-tags switch."
   },

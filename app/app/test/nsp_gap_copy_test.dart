@@ -94,11 +94,11 @@ void main() {
     final starred = gap('unsupported_field', field: 'starred');
     expect(
       nspGapSentence(en, starred, export: false),
-      '"starred" is not an NSP field; NSP calls the star "loved".',
+      '"starred" is not an NSP field. NSP calls the star "loved".',
     );
     expect(
       nspGapSentence(es, starred, export: false),
-      '"starred" no es un campo de NSP; allí los favoritos se llaman "loved".',
+      '"starred" no es un campo de NSP. Allí los favoritos se llaman "loved".',
     );
   });
 

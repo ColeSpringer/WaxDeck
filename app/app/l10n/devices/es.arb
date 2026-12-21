@@ -9,7 +9,7 @@
   "devicesBaseReachable": "accesible",
   "devicesBaseUnreachable": "no accesible",
   "devicesCastBlurb": "Direcciones que probará un dispositivo de transmisión, en orden.",
-  "devicesCastHelp": "El servidor las ha comprobado por su cuenta; un altavoz en otra red aún puede fallar.",
+  "devicesCastHelp": "El servidor las ha comprobado por su cuenta. Un altavoz en otra red aún puede fallar.",
   "devicesCastingOverline": "Transmisión",
   "devicesCheckError": "No se ha podido comprobar",
   "devicesConnectionCheck": "Comprobación de la conexión",

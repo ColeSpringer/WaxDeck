@@ -645,7 +645,7 @@ void main() {
       );
     await _pump(tester, repository, initialQuery: 'night');
 
-    expect(find.textContaining('refine your search'), findsOneWidget);
+    expect(find.textContaining('Refine your search'), findsOneWidget);
   });
 
   testWidgets('an empty query offers what was searched before', (tester) async {
@@ -971,7 +971,7 @@ void main() {
     final card = tester.widget<ErrorState>(find.byType(ErrorState));
     expect(
       card.message,
-      'The station directory did not answer; add a station by its stream '
+      'The station directory did not answer. Add a station by its stream '
       'URL in Radio.',
     );
     expect(card.detail, isNull);
@@ -1006,7 +1006,7 @@ void main() {
     expect(find.text('Night Shift Ep. 4'), findsOneWidget);
     expect(
       find.text(
-        'Podcast directory unreachable; subscribe by feed URL in Podcasts',
+        'Podcast directory unreachable. Subscribe by feed URL in Podcasts.',
       ),
       findsOneWidget,
     );

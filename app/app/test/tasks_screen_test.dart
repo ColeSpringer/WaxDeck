@@ -85,6 +85,21 @@ class _PagedTasks extends FakeRepository {
   }
 }
 
+/// Answers the task list with a refusal, which Riverpod does not retry.
+class _RefusedTasks extends FakeRepository {
+  _RefusedTasks({super.sessionState});
+
+  @override
+  Future<ToolTaskPage> listToolTasks({String? cursor, int? limit}) =>
+      Future<ToolTaskPage>.error(
+        const WaxDeckApiException(
+          code: 'forbidden',
+          message: 'no',
+          statusCode: 403,
+        ),
+      );
+}
+
 /// Holds every tool task sweep until [release] completes.
 class _HeldSweep extends FakeRepository {
   _HeldSweep({super.sessionState});
@@ -106,6 +121,8 @@ const _admin = WaxDeckUser(
   roles: ['admin'],
 );
 
+const _adminSession = SessionState(authenticated: true, user: _admin);
+
 void main() {
   testWidgets('a refresh redraws the tasks it already has', (tester) async {
     // Through the shared face, which decides from the value rather than
@@ -122,6 +139,7 @@ void main() {
     await _pump(tester, repo);
     expect(find.byType(AsyncSliverFace<ToolTasksState>), findsOneWidget);
     expect(_row('tt-1'), findsOneWidget);
+    expect(find.text('Tasks'), findsOneWidget);
 
     final gate = Completer<void>();
     repo.listToolTasksGate = gate;
@@ -982,7 +1000,7 @@ void main() {
       false,
     ], reason: 'a member has one sweep, and it is their own');
     expect(shellMessageText(raisedMessage(tester)), 'Cleared 2 tasks');
-    expect(find.text('No tool tasks'), findsOneWidget);
+    expect(find.text('No tasks'), findsOneWidget);
     expect(find.textContaining('report their progress'), findsNothing);
   });
 
@@ -1060,7 +1078,7 @@ void main() {
 
       expect(repo.clearFinishedToolTaskScopes, [true]);
       expect(shellMessageText(raisedMessage(tester)), 'Cleared 2 tasks');
-      expect(find.text('No tool tasks'), findsOneWidget);
+      expect(find.text('No tasks'), findsOneWidget);
     });
   });
 
@@ -1577,7 +1595,62 @@ void main() {
   testWidgets('an empty task list shows the empty state', (tester) async {
     await pumpApp(tester, const TasksScreen());
 
-    expect(find.text('No tool tasks'), findsOneWidget);
+    expect(find.text('No tasks'), findsOneWidget);
+  });
+
+  group('under the library jobs, the task list names itself', () {
+    FakeRepository adminWithJob() =>
+        FakeRepository(
+            sessionState: const SessionState(authenticated: true, user: _admin),
+          )
+          ..jobs = [
+            Job(
+              pid: 'jb-scan',
+              kind: 'scan',
+              state: 'done',
+              startedAt: DateTime.utc(2026, 9, 29, 10),
+              finishedAt: DateTime.utc(2026, 9, 29, 10, 5),
+            ),
+          ];
+
+    testWidgets('an empty list reads No tool tasks beneath its heading', (
+      tester,
+    ) async {
+      await _pump(tester, adminWithJob());
+
+      expect(_job('jb-scan'), findsOneWidget);
+      expect(find.text('Tool tasks'), findsOneWidget);
+      expect(find.text('No tool tasks'), findsOneWidget);
+      expect(find.text('No tasks'), findsNothing);
+    });
+
+    testWidgets('a failed read reads Could not load tool tasks', (
+      tester,
+    ) async {
+      final repo = _RefusedTasks(sessionState: _adminSession)
+        ..jobs = adminWithJob().jobs;
+      await _pump(tester, repo);
+
+      expect(_job('jb-scan'), findsOneWidget);
+      expect(find.text('Could not load tool tasks'), findsOneWidget);
+      expect(find.text('Could not load tasks'), findsNothing);
+    });
+
+    testWidgets('a member with no heading keeps the plain wording', (
+      tester,
+    ) async {
+      await _pump(tester, FakeRepository());
+      expect(find.text('Tool tasks'), findsNothing);
+      expect(find.text('No tasks'), findsOneWidget);
+    });
+
+    testWidgets('a member whose read failed keeps the plain wording', (
+      tester,
+    ) async {
+      await _pump(tester, _RefusedTasks());
+      expect(find.text('Could not load tasks'), findsOneWidget);
+      expect(find.text('Could not load tool tasks'), findsNothing);
+    });
   });
 
   testWidgets('book merge and split stay reachable through the repository', (

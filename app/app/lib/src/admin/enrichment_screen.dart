@@ -707,8 +707,8 @@ class _ResponseCacheState extends ConsumerState<_ResponseCache> {
         : (value: parsed, bad: false);
   }
 
-  /// Pruning takes the typed word: what goes is asked for again, one
-  /// request at a time, the next time a pass needs it.
+  /// Pruning asks plainly: what goes is asked for again, one request at a
+  /// time, the next time a pass needs it.
   Future<void> _prune() async {
     final messenger = ref.read(shellMessengerProvider);
     final l10n = context.l10n;
@@ -723,13 +723,11 @@ class _ResponseCacheState extends ConsumerState<_ResponseCache> {
           : null;
     });
     if (days.bad || megabytes.bad) return;
-    final confirmed = await showTypedConfirm(
+    final confirmed = await showPlainConfirm(
       context,
       title: l10n.adminEnrichmentCachePruneTitle,
       message: l10n.adminEnrichmentCachePruneBody,
-      confirmWord: l10n.adminEnrichmentCachePruneWord,
       confirmLabel: l10n.adminEnrichmentCachePrune,
-      fieldSemanticsId: SemanticsIds.confirmField,
       confirmSemanticsId: SemanticsIds.confirmAccept,
       cancelSemanticsId: SemanticsIds.confirmCancel,
     );

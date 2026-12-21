@@ -191,7 +191,7 @@
       }
     }
   },
-  "podcastFilterActiveHelp": "New arrivals only; nothing already fetched is removed",
+  "podcastFilterActiveHelp": "New arrivals only. Nothing already fetched is removed.",
   "@podcastFilterActiveHelp": {
     "description": "What the auto-download filter does, with the switch on."
   },
@@ -289,7 +289,7 @@
   "@podcastMarkOlderAll": {
     "description": "How far back the mark-older dialog reaches: the whole backlog."
   },
-  "podcastMarkOlderBody": "Overwrites positions on episodes you started; nothing is deleted",
+  "podcastMarkOlderBody": "Overwrites positions on episodes you started. Nothing is deleted.",
   "@podcastMarkOlderBody": {
     "description": "What the mark-older dialog does, said before it is run."
   },
@@ -555,7 +555,7 @@
   "@podcastReadingBacklog": {
     "description": "Shown under an indeterminate bar while the episodes to mark are still being counted."
   },
-  "podcastRefreshPaused": "Refresh paused after repeated failures; checking for episodes resumes it",
+  "podcastRefreshPaused": "Refresh paused after repeated failures. Checking for episodes resumes it.",
   "@podcastRefreshPaused": {
     "description": "Banner on a show whose feed the server has stopped polling."
   },
@@ -577,7 +577,7 @@
   "@podcastRemoveFiles": {
     "description": "Unfollows the show and trashes what was downloaded for it."
   },
-  "podcastRemovedFromServer": "Removed from server; your progress is kept",
+  "podcastRemovedFromServer": "Removed from server. Your progress is kept.",
   "@podcastRemovedFromServer": {
     "description": "Snackbar after dropping one episode's downloaded bytes."
   },
@@ -591,7 +591,7 @@
       }
     }
   },
-  "podcastRetentionHelp": "Empty uses the server default; 0 keeps all",
+  "podcastRetentionHelp": "Empty uses the server default. 0 keeps all.",
   "@podcastRetentionHelp": {
     "description": "Help under the retention field."
   },

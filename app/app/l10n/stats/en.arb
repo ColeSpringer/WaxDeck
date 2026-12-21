@@ -89,7 +89,7 @@
       }
     }
   },
-  "statsCardPrivacyHelp": "Drawn here and never sent anywhere; sharing is your choice.",
+  "statsCardPrivacyHelp": "Drawn here and never sent anywhere. Sharing is your choice.",
   "@statsCardPrivacyHelp": {
     "description": "Info tip on the share cards heading: the card is drawn on this device and nothing is uploaded; where it goes is the listener's call."
   },

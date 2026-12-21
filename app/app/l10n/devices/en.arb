@@ -39,7 +39,7 @@
   "@devicesCastBlurb": {
     "description": "Under the connection check heading: the addresses a cast device will try."
   },
-  "devicesCastHelp": "The server checked these itself; a speaker on another network may still fail.",
+  "devicesCastHelp": "The server checked these itself. A speaker on another network may still fail.",
   "@devicesCastHelp": {
     "description": "Info tip on the connection check heading: the server checking itself is not the speaker checking, and a reader deciding what to fix needs to know which of the two this is."
   },

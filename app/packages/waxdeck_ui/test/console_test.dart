@@ -1414,4 +1414,44 @@ void main() {
     await tester.pumpAndSettle();
     expect(answer, isTrue);
   });
+
+  testWidgets('a plain confirmation has no field and answers both ways', (
+    tester,
+  ) async {
+    bool? answer;
+    await _pump(
+      tester,
+      Builder(
+        builder: (context) => WaxButton(
+          label: 'Prune',
+          onPressed: () async {
+            answer = await showPlainConfirm(
+              context,
+              title: 'Prune the cache?',
+              message: 'Pruned answers are asked for again.',
+              confirmLabel: 'Prune cache',
+              confirmSemanticsId: 'confirm-go',
+              cancelSemanticsId: 'confirm-cancel',
+            );
+          },
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Prune'));
+    await tester.pumpAndSettle();
+    expect(find.text('Prune the cache?'), findsOneWidget);
+    expect(find.text('Pruned answers are asked for again.'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+
+    await tester.tap(find.bySemanticsIdentifier('confirm-cancel'));
+    await tester.pumpAndSettle();
+    expect(answer, isFalse);
+
+    await tester.tap(find.text('Prune'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsIdentifier('confirm-go'));
+    await tester.pumpAndSettle();
+    expect(answer, isTrue);
+  });
 }

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:waxdeck/src/admin/admin_console.dart';
 import 'package:waxdeck/src/admin/user_edit_screen.dart';
 import 'package:waxdeck/src/admin/users_screen.dart';
 import 'package:waxdeck/src/auth/auth_controller.dart';
@@ -33,6 +34,7 @@ import 'package:waxdeck/src/music/listing_screen.dart';
 import 'package:waxdeck/src/music/music_controllers.dart';
 import 'package:waxdeck/src/notifications/notifications_controller.dart';
 import 'package:waxdeck/src/notifications/notifications_screen.dart';
+import 'package:waxdeck/src/organize/organize_screen.dart';
 import 'package:waxdeck/src/player/now_playing_controller.dart';
 import 'package:waxdeck/src/player/player_screen.dart';
 import 'package:waxdeck/src/playlists/playlist_screen.dart';
@@ -2801,6 +2803,31 @@ void main() {
       expect(browser.backs, 2);
       expect(browser.entries, hasLength(entries), reason: 'no entry minted');
     });
+  });
+
+  testWidgets('Home past an album opened from it shows Home, and the browser '
+      'back and forward walk to the album left and Home again', (tester) async {
+    final (container, browser) = await _pumpTab(tester);
+    final albumA = WaxRoute.musicBucket(MusicDimension.albums, _albumPid);
+    final albumB = WaxRoute.musicBucket(MusicDimension.albums, _otherAlbumPid);
+    unawaited(_router(container).push<void>(albumA));
+    await tester.pumpAndSettle();
+    await _tapNav(tester, WaxNavTarget.albums);
+    await _go(tester, container, albumB);
+
+    await _tapNav(tester, WaxNavTarget.home);
+    expect(find.byType(HomeScreen), findsOneWidget);
+    expect(find.byType(AlbumScreen), findsNothing);
+    expect(_location(container), WaxRoute.home);
+
+    await _browserBack(tester, browser);
+    expect(find.byType(AlbumScreen), findsOneWidget);
+    expect(_location(container), albumB);
+
+    await _browserForward(tester, browser);
+    expect(find.byType(HomeScreen), findsOneWidget);
+    expect(find.byType(AlbumScreen), findsNothing);
+    expect(_location(container), WaxRoute.home);
   });
 
   group('a delete on a page a tab tap restored', () {
@@ -5727,6 +5754,7 @@ void main() {
   group('a delete under the full player of an item editor gone to by its '
       'link', () {
     const pid = 'tr-01JZX5N8QW3F4V9T2B7KDTRACK1';
+    const other = 'tr-01JZX5N8QW3F4V9T2B7KDTRACK2';
 
     for (final native in <bool>[false, true]) {
       final how = native ? 'natively' : 'in a browser tab';
@@ -5884,9 +5912,12 @@ void main() {
         expect(history.pagelessOnTop, isFalse);
       });
 
-      testWidgets('with a page pushed over it in its branch, that page goes on '
-          'with its visit: a move elsewhere does not close it $how', (
-        tester,
+      /// The editor gone to by its link, deleted while [push] is pushed
+      /// over it, which moves to Home with its visit, then a move to
+      /// search. What [push]'s opener hears.
+      Future<(ProviderContainer, List<Object?>)> deletedUnder(
+        WidgetTester tester,
+        String push,
       ) async {
         final (container, _) = await _pumpTab(
           tester,
@@ -5896,6 +5927,7 @@ void main() {
         final gate = Completer<void>();
         _repo(container)
           ..libraryItems.add(testItem(pid, title: 'Long Division'))
+          ..libraryItems.add(testItem(other, title: 'Salt Harbour'))
           ..deleteItemsGate = gate;
         unawaited(
           confirmDeleteItem(
@@ -5909,11 +5941,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         final heard = <Object?>[];
-        unawaited(
-          _router(container)
-              .push<Object?>(WaxRoute.notifications)
-              .then(heard.add),
-        );
+        unawaited(_router(container).push<Object?>(push).then(heard.add));
         await tester.pumpAndSettle();
         gate.complete();
         await tester.pumpAndSettle();
@@ -5923,9 +5951,39 @@ void main() {
 
         expect(tester.takeException(), isNull);
         expect(heard, isEmpty, reason: 'its opener still waits on it');
+        return (container, heard);
+      }
+
+      testWidgets('with a page pushed over it in its branch, that page goes on '
+          'with its visit: a move elsewhere does not close it $how', (
+        tester,
+      ) async {
+        // Another item's editor, which Home keeps.
+        final (container, heard) = await deletedUnder(
+          tester,
+          WaxRoute.metadata(other),
+        );
+
         await _tapNav(tester, WaxNavTarget.home);
-        expect(find.byType(NotificationsScreen), findsOneWidget);
-        expect(heard, isEmpty);
+
+        expect(tester.takeException(), isNull);
+        expect(find.byType(MetadataScreen), findsOneWidget);
+        expect(find.byType(HomeScreen), findsNothing);
+        expect(_pushes(container), <String>[WaxRoute.metadata(other)]);
+        expect(heard, isEmpty, reason: 'its opener still waits on it');
+      });
+
+      testWidgets('with a page another tab lights pushed over it in its '
+          'branch, Home comes back without it, and its opener hears it '
+          'close $how', (tester) async {
+        final (_, heard) = await deletedUnder(tester, WaxRoute.notifications);
+
+        await _tapNav(tester, WaxNavTarget.home);
+
+        expect(tester.takeException(), isNull);
+        expect(find.byType(HomeScreen), findsOneWidget);
+        expect(find.byType(NotificationsScreen), findsNothing);
+        expect(heard, <Object?>[null]);
       });
     }
   });
@@ -9034,6 +9092,502 @@ void main() {
       expect(browser.index, 2);
       expect(entriesOf(browser), entries, reason: 'still held');
       browser.drop();
+    });
+  });
+
+  group('back after an organize run applied in place', () {
+    const pathRule = HealthSummary(
+      score: 90,
+      totalItems: 10,
+      evaluatedItems: 10,
+      rules: [
+        HealthRuleCount(
+          rule: 'path-mismatch',
+          label: 'File path does not match the organize profile',
+          failing: 1,
+          fixable: true,
+        ),
+      ],
+    );
+    const plan = OrganizePlan(
+      profile: '',
+      totalActions: 1,
+      actions: [
+        OrganizeAction(itemPid: 'tr-1', from: '/old/a.flac', to: '/a.flac'),
+      ],
+    );
+    const report = OrganizeReport(
+      moved: 1,
+      skipped: 0,
+      failed: 0,
+      jobPid: 'jb-1',
+    );
+
+    /// The tab with a misplaced file and a plan that moves it. A link the
+    /// app opens on runs its dry run as the app loads, before these are
+    /// set, so that plan is the fake's empty one.
+    Future<(ProviderContainer, FakeBrowser)> open(
+      WidgetTester tester, {
+      String? at,
+      FakeBrowser? reloading,
+    }) async {
+      final (container, browser) = await _pumpTab(
+        tester,
+        at: at,
+        reloading: reloading,
+      );
+      _repo(container)
+        ..healthSummary = pathRule
+        ..organizePlanResult = plan
+        ..organizeReportResult = report;
+      return (container, browser);
+    }
+
+    /// The steps a case took, said when it fails.
+    void note(String step, ProviderContainer container, FakeBrowser browser) {
+      final history = container.read(waxHistoryProvider)!;
+      final line =
+          '$step: at ${_location(container)}, entries '
+          '${[for (final e in browser.entries) e.location]}, index '
+          '${browser.index}, back recorded ${history.canGoBack}, '
+          'left ${browser.left}, dry runs '
+          '${_repo(container).previewOrganizeCalls.length}';
+      printOnFailure(line);
+    }
+
+    Future<void> tapId(WidgetTester tester, String id) async {
+      final target = find.bySemanticsIdentifier(id);
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> section(WidgetTester tester, AdminSection section) =>
+        tapId(tester, section.semanticsId);
+
+    /// Apply, which runs at once, until the report shows.
+    Future<void> apply(WidgetTester tester) async {
+      await tapId(tester, SemanticsIds.organizeApply);
+      expect(
+        find.bySemanticsIdentifier(SemanticsIds.organizeReport),
+        findsOneWidget,
+      );
+    }
+
+    /// The console's Organize row, from its dashboard.
+    Future<String> sectionRow(
+      WidgetTester tester,
+      ProviderContainer container,
+      FakeBrowser browser,
+    ) async {
+      await _tapNav(tester, WaxNavTarget.admin);
+      await section(tester, AdminSection.organize);
+      return WaxRoute.admin;
+    }
+
+    /// Health's "Preview moves" on the path rule: one entry, whose dry
+    /// run is asked for once, so the location drops it in place.
+    Future<String> healthDoor(
+      WidgetTester tester,
+      ProviderContainer container,
+      FakeBrowser browser,
+    ) async {
+      await _tapNav(tester, WaxNavTarget.admin);
+      await section(tester, AdminSection.health);
+      final entries = browser.entries.length;
+      final index = browser.index;
+      await tapId(tester, SemanticsIds.healthFixPreview('path-mismatch'));
+      note('door', container, browser);
+      expect(_location(container), WaxRoute.organize);
+      expect(_repo(container).previewOrganizeCalls, hasLength(1));
+      expect(browser.entries, hasLength(entries + 1));
+      expect(browser.index, index + 1);
+      return WaxRoute.health;
+    }
+
+    /// Health's door, then the console's Organize row while its dry run
+    /// shows: the same page, so the same visit and browser entry.
+    Future<String> healthDoorThenRow(
+      WidgetTester tester,
+      ProviderContainer container,
+      FakeBrowser browser,
+    ) async {
+      await healthDoor(tester, container, browser);
+      final entries = browser.entries.length;
+      final index = browser.index;
+      await section(tester, AdminSection.organize);
+      note('row', container, browser);
+      expect(_location(container), WaxRoute.organize);
+      expect(browser.entries, hasLength(entries), reason: 'no new entry');
+      expect(browser.index, index);
+      return WaxRoute.health;
+    }
+
+    /// The console's Organize row, then the same row again, which writes
+    /// nothing.
+    Future<String> sectionRowTwice(
+      WidgetTester tester,
+      ProviderContainer container,
+      FakeBrowser browser,
+    ) async {
+      await sectionRow(tester, container, browser);
+      final entries = [for (final e in browser.entries) e.location];
+      final index = browser.index;
+      await section(tester, AdminSection.organize);
+      note('again', container, browser);
+      expect(
+        [for (final e in browser.entries) e.location],
+        entries,
+        reason: 'no duplicate entry',
+      );
+      expect(browser.index, index);
+      return WaxRoute.admin;
+    }
+
+    final doors =
+        <
+          String,
+          Future<String> Function(WidgetTester, ProviderContainer, FakeBrowser)
+        >{
+          "the console's section row": sectionRow,
+          "Health's preview door": healthDoor,
+          "Health's door, then the console's section row": healthDoorThenRow,
+          "the console's section row tapped twice": sectionRowTwice,
+        };
+
+    for (final reload in <bool>[false, true]) {
+      final again = reload ? 'a reload' : 'the retry';
+
+      testWidgets("opened by Health's preview door while the profiles fail "
+          'to list: the location keeps the ask, and $again plans and spends '
+          'it', (tester) async {
+        final (first, browser) = await open(tester);
+        _repo(first).organizeProfilesError = const WaxDeckApiException(
+          code: 'forbidden',
+          message: 'not an administrator',
+          statusCode: 403,
+        );
+        await _tapNav(tester, WaxNavTarget.admin);
+        await section(tester, AdminSection.health);
+        await tapId(tester, SemanticsIds.healthFixPreview('path-mismatch'));
+        note('door', first, browser);
+        expect(_location(first), WaxRoute.organizePreviewOwn);
+        expect(_repo(first).previewOrganizeCalls, isEmpty);
+        final entries = browser.entries.length;
+
+        var container = first;
+        if (reload) {
+          (container, _) = await open(tester, reloading: browser);
+        } else {
+          _repo(first).organizeProfilesError = null;
+          await tester.tap(
+            find.descendant(
+              of: find.byType(OrganizeScreen),
+              matching: find.widgetWithText(WaxButton, 'Try again'),
+            ),
+          );
+          await tester.pumpAndSettle();
+        }
+        note(again, container, browser);
+
+        expect(_repo(container).previewOrganizeCalls, hasLength(1));
+        expect(_location(container), WaxRoute.organize);
+        expect(browser.entries, hasLength(entries), reason: 'spent in place');
+      });
+    }
+
+    for (final arrow in <bool>[true, false]) {
+      final how = arrow ? 'the arrow' : "the browser's back";
+
+      Future<void> back(WidgetTester tester, FakeBrowser browser) =>
+          arrow ? _back(tester) : _browserBack(tester, browser);
+
+      for (final MapEntry(key: door, value: reach) in doors.entries) {
+        testWidgets('opened by $door: $how goes where it went before the '
+            'run, and forward comes back without a second dry run', (
+          tester,
+        ) async {
+          final (container, browser) = await open(tester);
+          final repo = _repo(container);
+          note('start', container, browser);
+          final before = await reach(tester, container, browser);
+          note('organize', container, browser);
+          final entries = browser.entries.length;
+          final index = browser.index;
+          if (repo.previewOrganizeCalls.isEmpty) {
+            await tapId(tester, SemanticsIds.organizePreview);
+            note('preview', container, browser);
+            expect(
+              browser.entries,
+              hasLength(entries),
+              reason: 'a dry run is no move',
+            );
+            expect(browser.index, index);
+          }
+          await apply(tester);
+          note('applied', container, browser);
+          expect(
+            _location(container),
+            WaxRoute.organize,
+            reason: 'the dry run the location asked for is spent',
+          );
+          expect(
+            browser.entries,
+            hasLength(entries),
+            reason: 'a run applied in place is no move',
+          );
+          expect(browser.index, index);
+          final dryRuns = repo.previewOrganizeCalls.length;
+
+          await back(tester, browser);
+          note('back', container, browser);
+          expect(_location(container), before);
+          expect(find.byType(OrganizeScreen), findsNothing);
+          expect(browser.index, index - 1);
+
+          await _browserForward(tester, browser);
+          note('forward', container, browser);
+          expect(_location(container), WaxRoute.organize);
+          expect(find.byType(OrganizeScreen), findsOneWidget);
+          expect(browser.index, index);
+          expect(
+            repo.previewOrganizeCalls,
+            hasLength(dryRuns),
+            reason: 'the run is applied: a dry run again plans nothing',
+          );
+        });
+      }
+
+      for (final link in <String>[
+        WaxRoute.organize,
+        WaxRoute.organizePreviewOwn,
+      ]) {
+        testWidgets('opened by its link $link: $how goes where it went '
+            'before the run', (tester) async {
+          final (container, browser) = await open(tester, at: link);
+          note('organize', container, browser);
+          final repo = _repo(container);
+          expect(_location(container), WaxRoute.organize);
+          expect(browser.entries, hasLength(1));
+          expect(browser.index, 0);
+          if (link == WaxRoute.organize) {
+            await tapId(tester, SemanticsIds.organizePreview);
+            note('preview', container, browser);
+          }
+          final entries = browser.entries.length;
+          final index = browser.index;
+          await apply(tester);
+          note('applied', container, browser);
+          expect(_location(container), WaxRoute.organize);
+          expect(browser.entries, hasLength(entries));
+          expect(browser.index, index);
+          final dryRuns = repo.previewOrganizeCalls.length;
+
+          await back(tester, browser);
+          note('back', container, browser);
+          if (arrow) {
+            // Nothing recorded behind it: up to the console's front page.
+            expect(_location(container), WaxRoute.admin);
+            expect(find.byType(OrganizeScreen), findsNothing);
+          } else {
+            expect(browser.left, isTrue, reason: 'the page before the app');
+          }
+          expect(repo.previewOrganizeCalls, hasLength(dryRuns));
+        });
+      }
+
+      // A reload starts the visits over, so the arrow has nothing behind
+      // and goes up to the console, as it did before the run.
+      final reloadedBack = arrow ? WaxRoute.admin : WaxRoute.health;
+
+      testWidgets('reloaded on the page Health opened it on: $how goes where '
+          'it went before the run, and forward comes back without a second '
+          'dry run', (tester) async {
+        final (first, browser) = await open(tester);
+        await healthDoor(tester, first, browser);
+        note('organize', first, browser);
+        final organize = _location(first);
+        final (container, _) = await open(tester, reloading: browser);
+        final repo = _repo(container);
+        note('reloaded', container, browser);
+        expect(_location(container), organize);
+        expect(
+          repo.previewOrganizeCalls,
+          isEmpty,
+          reason: 'the dry run was asked for once, and is spent',
+        );
+        await tapId(tester, SemanticsIds.organizePreview);
+        final entries = browser.entries.length;
+        final index = browser.index;
+        await apply(tester);
+        note('applied', container, browser);
+        expect(_location(container), WaxRoute.organize);
+        expect(browser.entries, hasLength(entries));
+        expect(browser.index, index);
+        final dryRuns = repo.previewOrganizeCalls.length;
+
+        await back(tester, browser);
+        note('back', container, browser);
+        expect(_location(container), reloadedBack);
+        expect(find.byType(OrganizeScreen), findsNothing);
+        if (arrow) return;
+        expect(browser.index, index - 1);
+
+        await _browserForward(tester, browser);
+        note('forward', container, browser);
+        expect(_location(container), WaxRoute.organize);
+        expect(browser.index, index);
+        expect(repo.previewOrganizeCalls, hasLength(dryRuns));
+      });
+
+      // A console page whose query is a view of its own: its row is a
+      // move from that view, with a back step to it.
+      testWidgets("from Users' requests, the console's Users row goes to the "
+          'users and $how returns to the requests', (tester) async {
+        final (container, browser) = await open(tester);
+        await _tapNav(tester, WaxNavTarget.admin);
+        await section(tester, AdminSection.users);
+        await tester.tap(find.text('Requests'));
+        await tester.pumpAndSettle();
+        note('requests', container, browser);
+        expect(_location(container), WaxRoute.userRequests);
+        final entries = browser.entries.length;
+        final index = browser.index;
+
+        await section(tester, AdminSection.users);
+        note('users', container, browser);
+        expect(_location(container), WaxRoute.users);
+        expect(browser.entries, hasLength(entries + 1));
+        expect(browser.index, index + 1);
+
+        await back(tester, browser);
+        note('back', container, browser);
+        expect(_location(container), WaxRoute.userRequests);
+        expect(browser.index, index);
+      });
+
+      testWidgets('an undo run on the page Health opened it on: $how goes '
+          'where it went before, and forward comes back without a second '
+          'dry run', (tester) async {
+        final (container, browser) = await open(tester);
+        final repo = _repo(container)
+          ..organizeHistory = [
+            OrganizeBatch(
+              jobPid: 'jb-0',
+              kind: 'organize',
+              state: 'done',
+              startedAt: DateTime.utc(2026, 7, 1, 9),
+              committed: 1,
+              undoable: true,
+            ),
+          ]
+          ..undoOrganizeResult = const OrganizeReport(
+            moved: 1,
+            skipped: 0,
+            failed: 0,
+            jobPid: 'jb-u',
+          );
+        await healthDoor(tester, container, browser);
+        note('organize', container, browser);
+        final entries = browser.entries.length;
+        final index = browser.index;
+        await tapId(tester, SemanticsIds.organizeUndo('jb-0'));
+        note('undone', container, browser);
+        expect(repo.undoOrganizeCalls, ['jb-0']);
+        expect(_location(container), WaxRoute.organize);
+        expect(browser.entries, hasLength(entries));
+        expect(browser.index, index);
+        final dryRuns = repo.previewOrganizeCalls.length;
+
+        await back(tester, browser);
+        note('back', container, browser);
+        expect(_location(container), WaxRoute.health);
+        expect(browser.index, index - 1);
+
+        await _browserForward(tester, browser);
+        note('forward', container, browser);
+        expect(_location(container), WaxRoute.organize);
+        expect(repo.previewOrganizeCalls, hasLength(dryRuns));
+      });
+    }
+
+    // A run that ends once the visitor has gone to another tab leaves them
+    // there: the console is kept, offstage, with the screen in it.
+    for (final undo in <bool>[false, true]) {
+      testWidgets('${undo ? 'an undo' : 'an apply'} that ends after a move '
+          'to another tab leaves the visitor on that tab', (tester) async {
+        final (container, browser) = await open(tester);
+        final gate = Completer<void>();
+        final repo = _repo(container);
+        if (undo) {
+          repo
+            ..undoOrganizeGate = gate
+            ..organizeHistory = [
+              OrganizeBatch(
+                jobPid: 'jb-0',
+                kind: 'organize',
+                state: 'done',
+                startedAt: DateTime.utc(2026, 7, 1, 9),
+                committed: 1,
+                undoable: true,
+              ),
+            ];
+        } else {
+          repo.applyOrganizeGate = gate;
+        }
+        await healthDoor(tester, container, browser);
+        final run = find.bySemanticsIdentifier(
+          undo ? SemanticsIds.organizeUndo('jb-0') : SemanticsIds.organizeApply,
+        );
+        await tester.ensureVisible(run);
+        await tester.pumpAndSettle();
+        await tester.tap(run);
+        await tester.pump();
+        expect(
+          undo ? repo.undoOrganizeCalls : repo.applyOrganizeCalls,
+          hasLength(1),
+        );
+
+        await _tapNav(tester, WaxNavTarget.home);
+        note('home', container, browser);
+        expect(_location(container), WaxRoute.home);
+        final entries = [for (final e in browser.entries) e.location];
+        final index = browser.index;
+
+        gate.complete();
+        await tester.pumpAndSettle();
+        note('ended', container, browser);
+        expect(_location(container), WaxRoute.home);
+        expect([for (final e in browser.entries) e.location], entries);
+        expect(browser.index, index);
+      });
+    }
+
+    // A row is lit by prefix: from a rule's drill-in the lit Health row
+    // is the way up to Health, a move of its own.
+    testWidgets("from a health rule, the console's Health row goes up to "
+        "Health, and the browser's back returns to the rule", (tester) async {
+      final (container, browser) = await open(tester);
+      await _tapNav(tester, WaxNavTarget.admin);
+      await section(tester, AdminSection.health);
+      await tapId(tester, SemanticsIds.health('path-mismatch'));
+      note('rule', container, browser);
+      final rule = WaxRoute.healthRule('path-mismatch');
+      expect(_location(container), rule);
+      final entries = browser.entries.length;
+      final index = browser.index;
+
+      await section(tester, AdminSection.health);
+      note('health', container, browser);
+      expect(_location(container), WaxRoute.health);
+      expect(browser.entries, hasLength(entries + 1));
+      expect(browser.index, index + 1);
+
+      await _browserBack(tester, browser);
+      note('back', container, browser);
+      expect(_location(container), rule);
+      expect(browser.index, index);
     });
   });
 }

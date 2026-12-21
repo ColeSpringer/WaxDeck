@@ -316,7 +316,7 @@ void main() {
     await _tap(tester, SemanticsIds.catalogCheckRepair);
     expect(find.text(_l10n.healthCatalogRepairTitle), findsOneWidget);
     // What a deleting confirmation must say: what goes, and what does not.
-    expect(find.textContaining('your files are not touched'), findsOneWidget);
+    expect(find.textContaining('Your files are not touched'), findsOneWidget);
     await tester.tap(find.bySemanticsIdentifier(SemanticsIds.confirmCancel));
     await tester.pumpAndSettle();
     expect(repo.catalogRepairs, isEmpty, reason: 'cancelled, nothing runs');

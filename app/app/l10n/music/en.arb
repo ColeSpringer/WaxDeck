@@ -70,7 +70,7 @@
   "@musicAlbumEditorTracksTitle": {
     "description": "Section over the track list an album edit reaches."
   },
-  "musicAlbumEditorWriteBackHelp": "Also rewrites the matching tags in every track on this release; media stays here",
+  "musicAlbumEditorWriteBackHelp": "Also rewrites the matching tags in every track on this release. Media stays here.",
   "@musicAlbumEditorWriteBackHelp": {
     "description": "Info tip beside the release editor's write-back switch."
   },
@@ -107,7 +107,7 @@
   "@musicAlbumRewriteConfirmTitle": {
     "description": "Title of the confirmation the rewrite asks before writing."
   },
-  "musicAlbumRewriteHelp": "Rewritten on every track; a name another release has merges the two.",
+  "musicAlbumRewriteHelp": "Rewritten on every track. A name another release has merges the two.",
   "@musicAlbumRewriteHelp": {
     "description": "Line under the rewrite heading: the rename is written to every track, and a taken name merges the two releases."
   },
@@ -248,7 +248,7 @@
   "@musicEntityRenameApply": {
     "description": "Button applying the staged rename to every member."
   },
-  "musicEntityRenameArtistHelp": "Rewritten on every track; a name another artist has merges the two.",
+  "musicEntityRenameArtistHelp": "Rewritten on every track. A name another artist has merges the two.",
   "@musicEntityRenameArtistHelp": {
     "description": "Blurb under the rename heading on an artist: the rename keeps the entity unless the new name is taken."
   },
@@ -269,7 +269,7 @@
       }
     }
   },
-  "musicEntityRenameGroupHelp": "Rewritten on every member; a name another group has merges the two.",
+  "musicEntityRenameGroupHelp": "Rewritten on every member. A name another group has merges the two.",
   "@musicEntityRenameGroupHelp": {
     "description": "The same blurb for a release group, whose keying fields are the album title and its artist."
   },

@@ -1217,7 +1217,7 @@ void main() {
 
     expect(repo.completedBatchIds, hasLength(1));
     expect(repo.membersAtClose, ['staged', 'staged']);
-    expect(_message(tester), 'Uploaded 2 files; identifying them');
+    expect(_message(tester), 'Uploaded 2 files. Identifying them.');
   });
 
   testWidgets('a member still sealing past where thirty rereads used to '
@@ -1254,7 +1254,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(repo.completedBatchIds, hasLength(1));
     expect(repo.membersAtClose, ['staged', 'staged']);
-    expect(_message(tester), 'Uploaded 2 files; identifying them');
+    expect(_message(tester), 'Uploaded 2 files. Identifying them.');
   });
 
   testWidgets('a member whose seal cannot be asked about says the server '
@@ -1348,7 +1348,7 @@ void main() {
       shown.where((m) => m?.startsWith('long-take.flac') ?? false),
       isEmpty,
     );
-    expect(_message(tester), 'Uploaded 1 file; identifying it');
+    expect(_message(tester), 'Uploaded 1 file. Identifying it.');
   });
 
   testWidgets('a picked Audible file is refused before the media-type '
@@ -1366,7 +1366,7 @@ void main() {
     );
     expect(
       _message(tester),
-      "Skipped 1 Audible file; DRM audio can't be played",
+      "Skipped 1 Audible file. DRM audio can't be played.",
     );
     expect(repo.uploadsById, isEmpty);
   });

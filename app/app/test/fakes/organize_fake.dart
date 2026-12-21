@@ -23,11 +23,17 @@ mixin FakeOrganize on FakeRepositoryState implements OrganizeApi {
   final List<({String? profile, List<String>? itemPids})> applyOrganizeCalls =
       [];
 
+  /// Thrown by [listOrganizeProfiles] when set.
+  WaxDeckApiException? organizeProfilesError;
+
   @override
-  Future<OrganizeProfiles> listOrganizeProfiles() async => OrganizeProfiles(
-    profiles: List.of(organizeProfiles),
-    managedLibraries: organizeManagedLibraries,
-  );
+  Future<OrganizeProfiles> listOrganizeProfiles() async {
+    if (organizeProfilesError case final error?) throw error;
+    return OrganizeProfiles(
+      profiles: List.of(organizeProfiles),
+      managedLibraries: organizeManagedLibraries,
+    );
+  }
 
   /// Each saved profile, and each deleted name.
   final List<OrganizeProfile> putOrganizeProfileCalls = [];
@@ -224,9 +230,13 @@ mixin FakeOrganize on FakeRepositoryState implements OrganizeApi {
   );
   final List<String> undoOrganizeCalls = [];
 
+  /// Holds an undo's answer until completed, for the in-flight state.
+  Completer<void>? undoOrganizeGate;
+
   @override
   Future<OrganizeReport> undoOrganize(String jobPid) async {
     undoOrganizeCalls.add(jobPid);
+    await undoOrganizeGate?.future;
     return undoOrganizeResult;
   }
 }

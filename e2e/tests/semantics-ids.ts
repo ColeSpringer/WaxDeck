@@ -571,7 +571,6 @@ export const SemanticsIds = {
   // organize: Organize: previews, duplicates, and upgrade groups.
   adminOrganize: 'admin-organize',
   organizeApply: 'organize-apply',
-  organizeConfirm: 'organize-confirm',
   organizeDiscard: 'organize-discard',
   organizeHistory: 'organize-history',
   organizeHistoryMore: 'organize-history-more',
@@ -596,10 +595,10 @@ export const SemanticsIds = {
   organizeProfileSheet: 'organize-profile-sheet',
   organizeProfileTagWrite: 'organize-profile-tag-write',
   organizeReport: 'organize-report',
+  organizeReportUndo: 'organize-report-undo',
   organizeRow: (from: string | number) => `organize-row-${from}`,
   organizeRowDetail: (from: string | number) => `organize-row-detail-${from}`,
   organizeUndo: (jobPid: string | number) => `organize-undo-${jobPid}`,
-  organizeUndoConfirm: 'organize-undo-confirm',
 
   // player: Playback surfaces: transport, stars and ratings, speed, chapters, bookmarks, sleep timer, notes and transcript, lyrics, the visualizer, and car mode.
   addToPlaylist: 'add-to-playlist',

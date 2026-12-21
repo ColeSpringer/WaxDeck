@@ -99,7 +99,7 @@
   "@adminBackupImportArchive": {
     "description": "Button that picks a backup archive from disk and uploads it."
   },
-  "adminBackupImported": "{fileName} imported; stage its restore",
+  "adminBackupImported": "{fileName} imported. Stage its restore.",
   "@adminBackupImported": {
     "description": "Message after an archive finished uploading. Importing only stores it: restoring is a second, deliberate step.",
     "placeholders": {
@@ -292,10 +292,6 @@
   "adminEnrichmentCachePruneTitle": "Prune the response cache?",
   "@adminEnrichmentCachePruneTitle": {
     "description": "Title of the dialog confirming a cache prune."
-  },
-  "adminEnrichmentCachePruneWord": "PRUNE",
-  "@adminEnrichmentCachePruneWord": {
-    "description": "The word typed to confirm a cache prune."
   },
   "adminEnrichmentCachePruned": "{count, plural, =1{1 answer pruned, {size} freed} other{{count} answers pruned, {size} freed}}",
   "@adminEnrichmentCachePruned": {
@@ -557,7 +553,7 @@
   "@adminEnrichmentRunAll": {
     "description": "Pass mode that re-asks every source about every entity."
   },
-  "adminEnrichmentRunAllHelp": "Everything again; slow on a large library",
+  "adminEnrichmentRunAllHelp": "Everything again. Slow on a large library.",
   "@adminEnrichmentRunAllHelp": {
     "description": "Help under the ask-again-about-everything mode."
   },
@@ -647,7 +643,7 @@
   "@adminEnrichmentStale": {
     "description": "Shown over the enrichment screen when a refresh of its status failed and the last one stays on screen."
   },
-  "adminEnrichmentStalled": "Stopped early: {phases}. Their sources failed three times; asked again next pass.",
+  "adminEnrichmentStalled": "Stopped early: {phases}. Their sources failed three times. Asked again next pass.",
   "@adminEnrichmentStalled": {
     "description": "Under the last run, when phases ended early because every source serving them kept failing.",
     "placeholders": {
@@ -935,7 +931,7 @@
       }
     }
   },
-  "adminGenreAliasesBlurb": "Case, accents, punctuation already fold; list other spellings only.",
+  "adminGenreAliasesBlurb": "Case, accents, punctuation already fold. List other spellings only.",
   "@adminGenreAliasesBlurb": {
     "description": "Line under the aliases field: what folds already, so only other spellings need listing."
   },
@@ -947,7 +943,7 @@
   "@adminGenreAliasesLabel": {
     "description": "Field for the alternative spellings that fold onto this genre."
   },
-  "adminGenreDryRunStarted": "Dry run started; the task report says what would change",
+  "adminGenreDryRunStarted": "Dry run started. The task report says what would change.",
   "@adminGenreDryRunStarted": {
     "description": "Message after a normalization preview started. A dry run changes nothing and only reports."
   },
@@ -999,7 +995,7 @@
   "@adminGenreNormalize": {
     "description": "Button that folds every scanned genre in the catalog onto the vocabulary."
   },
-  "adminGenreNormalizeHelp": "Folds genres onto the vocabulary; new scans already do this, so use it to catch up.",
+  "adminGenreNormalizeHelp": "Folds genres onto the vocabulary. New scans already do this, so use it to catch up.",
   "@adminGenreNormalizeHelp": {
     "description": "Tooltip on the normalize button, saying that normalizing is a catch-up rather than the usual path."
   },
@@ -1007,7 +1003,7 @@
   "@adminGenreNormalizing": {
     "description": "Message after a genre normalization pass started for real."
   },
-  "adminGenreParentHasChildrenHelp": "Genres sit under it; the tree is two levels deep",
+  "adminGenreParentHasChildrenHelp": "Genres sit under it. The tree is two levels deep.",
   "@adminGenreParentHasChildrenHelp": {
     "description": "Line under the parent row, whose picker is disabled, when other genres group under this one: the tree is only two levels deep. No full stop."
   },
@@ -1103,7 +1099,7 @@
   "@adminInviteCreateAction": {
     "description": "Confirming button of the new-invite dialog."
   },
-  "adminInviteCreatedBody": "Share this token; it is shown exactly once.",
+  "adminInviteCreatedBody": "Share this token. It is shown exactly once.",
   "@adminInviteCreatedBody": {
     "description": "Body of the dialog showing a freshly created invite token, warning that it is not shown again."
   },
@@ -1259,7 +1255,7 @@
   "@adminLibraryCreate": {
     "description": "Button that registers the root named in the form above it."
   },
-  "adminLibraryCreated": "Library \"{name}\" created; scanning started",
+  "adminLibraryCreated": "Library \"{name}\" created. Scanning started.",
   "@adminLibraryCreated": {
     "description": "Message after a library was registered. Creating one starts a scan of its root, which is why both halves are said at once.",
     "placeholders": {
@@ -1289,7 +1285,7 @@
       }
     }
   },
-  "adminLibraryFolderFallbackRescan": "Applies to new files; for the rest, Rescan with Re-read unchanged files.",
+  "adminLibraryFolderFallbackRescan": "Applies to new files. For the rest, Rescan with Re-read unchanged files.",
   "@adminLibraryFolderFallbackRescan": {
     "description": "Message after switching on a library's folder naming: new files take it now, and the files already scanned take it on a rescan with the Re-read unchanged files switch on, which the message names."
   },
@@ -1301,7 +1297,7 @@
   "@adminLibraryHoldsTitle": {
     "description": "Row in the add-library form choosing what the root holds."
   },
-  "adminLibraryManagedHelp": "Uploads and Organize write and move files here; set once",
+  "adminLibraryManagedHelp": "Uploads and Organize write and move files here. Set once.",
   "@adminLibraryManagedHelp": {
     "description": "Help line under the add-library form's Catalog-managed switch: what it lets WaxDeck do to the folder, and that it is chosen only when the library is added. No full stop."
   },
@@ -1521,7 +1517,7 @@
   "@adminLibraryRemoveBody": {
     "description": "Body of the remove-library dialog, which asks for the library's name typed back."
   },
-  "adminLibraryRemoveConfigured": "Configured on the server; remove it from WAXDECK_LIBRARY_ROOTS first",
+  "adminLibraryRemoveConfigured": "Configured on the server. Remove it from WAXDECK_LIBRARY_ROOTS first.",
   "@adminLibraryRemoveConfigured": {
     "description": "Why the remove row is off for a library the server's configuration names. WAXDECK_LIBRARY_ROOTS is a setting's name; keep it as is."
   },
@@ -1535,7 +1531,7 @@
       }
     }
   },
-  "adminLibraryRemoving": "Removing \"{name}\"; follow it in Tasks",
+  "adminLibraryRemoving": "Removing \"{name}\". Follow it in Tasks.",
   "@adminLibraryRemoving": {
     "description": "Message once a library's removal started; it runs as a job the Tasks screen lists.",
     "placeholders": {
@@ -1557,7 +1553,7 @@
   "@adminLibraryRescanForce": {
     "description": "Label of the force switch in the rescan confirm dialog."
   },
-  "adminLibraryRescanForceHelp": "Rereads every file, refiled by its tags. Slow; edits kept.",
+  "adminLibraryRescanForceHelp": "Rereads every file, refiled by its tags. Slow. Edits kept.",
   "@adminLibraryRescanForceHelp": {
     "description": "Line under the force switch. Says every file is read again and filed under the artist, album and other names its tags state (what an unfold could not read included), names the cost, and that curated and locked fields survive."
   },
@@ -1605,7 +1601,7 @@
   "@adminMigrateAccountSelf": {
     "description": "The option in the account picker standing for the signed-in administrator's own account."
   },
-  "adminMigrateDryRunHelp": "Report what would match; change nothing",
+  "adminMigrateDryRunHelp": "Report what would match. Change nothing.",
   "@adminMigrateDryRunHelp": {
     "description": "Line under the dry run switch in the import form."
   },
@@ -1733,11 +1729,11 @@
       }
     }
   },
-  "adminRestoreKeyfileMatches": "The secrets keyfile matches; sealed secrets survive.",
+  "adminRestoreKeyfileMatches": "The secrets keyfile matches. Sealed secrets survive.",
   "@adminRestoreKeyfileMatches": {
     "description": "Verdict in the staged-restore dialog when the archive's keyfile is this server's."
   },
-  "adminRestoreKeyfileMismatch": "The secrets keyfile does not match this server; the sealed secrets below are lost.",
+  "adminRestoreKeyfileMismatch": "The secrets keyfile does not match this server. The sealed secrets below are lost.",
   "@adminRestoreKeyfileMismatch": {
     "description": "Verdict in the staged-restore dialog when the archive's keyfile belongs to another server."
   },
@@ -1745,11 +1741,11 @@
   "@adminRestoreLostWithRestore": {
     "description": "Heading over the list of sealed secrets a restore cannot carry across."
   },
-  "adminRestoreNoKeyfile": "The archive has no secrets keyfile; sealed secrets are lost.",
+  "adminRestoreNoKeyfile": "The archive has no secrets keyfile. Sealed secrets are lost.",
   "@adminRestoreNoKeyfile": {
     "description": "Verdict in the staged-restore dialog when the archive carries no keyfile. Sealed secrets are stored credentials the server can only read with the key they were sealed with."
   },
-  "adminRestoreStagedBanner": "A restore of {backupId} is staged; it applies at the next server restart.",
+  "adminRestoreStagedBanner": "A restore of {backupId} is staged. It applies at the next server restart.",
   "@adminRestoreStagedBanner": {
     "description": "Banner at the top of the backups page while a restore is staged. {backupId} identifies the backup.",
     "placeholders": {
@@ -1817,7 +1813,7 @@
   "@adminScheduleEnrich": {
     "description": "Name of the scheduled job that fills missing metadata, artwork and lyrics from external providers."
   },
-  "adminScheduleEnrichBlurb": "Capped at 2000 items a night; a manual run is uncapped",
+  "adminScheduleEnrichBlurb": "Capped at 2000 items a night. A manual run is uncapped.",
   "@adminScheduleEnrichBlurb": {
     "description": "The nightly cap on the scheduled enrichment."
   },
@@ -1951,7 +1947,7 @@
       }
     }
   },
-  "adminServerActivityHelp": "Counts engine sessions, including forced source formats; a gapless queue holds one slot however many renderings are live.",
+  "adminServerActivityHelp": "Counts engine sessions, including forced source formats. A gapless queue holds one slot however many renderings are live.",
   "@adminServerActivityHelp": {
     "description": "Tooltip beside the running-session count: what the number includes and how a gapless queue is counted."
   },
@@ -1995,7 +1991,7 @@
   "@adminServerRadioGroup": {
     "description": "Heading over the settings for internet radio stations."
   },
-  "adminServerReadOnlyHelp": "Refuses every library change; playback keeps working",
+  "adminServerReadOnlyHelp": "Refuses every library change. Playback keeps working.",
   "@adminServerReadOnlyHelp": {
     "description": "Line under the read-only switch, saying what still works while it is on."
   },
@@ -2129,7 +2125,7 @@
   "@adminSidecarFailingStuck": {
     "description": "YouTube sidecar tile value when its own check has failed on more than one check in a row."
   },
-  "adminSidecarFailingStuckCaption": "Still failing; check its container",
+  "adminSidecarFailingStuckCaption": "Still failing. Check its container.",
   "@adminSidecarFailingStuckCaption": {
     "description": "Caption under the YouTube sidecar tile when its check keeps failing: what it replaced does not hold, so the administrator looks at the sidecar's container and its log."
   },
@@ -2451,7 +2447,7 @@
       }
     }
   },
-  "adminTrashEmptiedKept": "Purged {count, plural, =1{1 file} other{{count} files}}, reclaimed {size}; {kept, plural, =1{1 file stays} other{{kept} files stay}} in read-only libraries",
+  "adminTrashEmptiedKept": "Purged {count, plural, =1{1 file} other{{count} files}}, reclaimed {size}. {kept, plural, =1{1 file stays} other{{kept} files stay}} in read-only libraries.",
   "@adminTrashEmptiedKept": {
     "description": "Message after the trash was emptied when read-only libraries kept some entries. {size} is an already-formatted file size.",
     "placeholders": {
@@ -2633,7 +2629,7 @@
   "@adminUserChildPreset": {
     "description": "Button that fills the editor below with the settings a household means by an account for a child."
   },
-  "adminUserChildPresetHelp": "Restricts explicit content, deleting, downloads and uploads; editable below.",
+  "adminUserChildPresetHelp": "Restricts explicit content, deleting, downloads and uploads. Editable below.",
   "@adminUserChildPresetHelp": {
     "description": "Line under the child-account preset button, listing what the preset changes."
   },
@@ -2659,7 +2655,7 @@
   "@adminUserDeletePlaylistsDelete": {
     "description": "Choice in the delete-account dialog: every playlist the account owns is deleted."
   },
-  "adminUserDeletePlaylistsDeleteHelp": "Shared and private alike; others lose access",
+  "adminUserDeletePlaylistsDeleteHelp": "Shared and private alike. Others lose access.",
   "@adminUserDeletePlaylistsDeleteHelp": {
     "description": "Line under the choice that deletes the account's playlists, saying what it costs the people the playlists were shared with."
   },
@@ -2675,7 +2671,7 @@
   "@adminUserDeleteTitle": {
     "description": "Title of the dialog confirming an account deletion."
   },
-  "adminUserDisabledHelp": "Cannot sign in; sessions are revoked",
+  "adminUserDisabledHelp": "Cannot sign in. Sessions are revoked.",
   "@adminUserDisabledHelp": {
     "description": "Line under the disabled switch in the account editor."
   },
@@ -2721,7 +2717,7 @@
   "@adminUserPermDownloadTitle": {
     "description": "Permission switch in the account editor for downloading the stored files."
   },
-  "adminUserPermExplicitHelp": "Podcasts only; music needs a content deny rule",
+  "adminUserPermExplicitHelp": "Podcasts only. Music needs a content deny rule.",
   "@adminUserPermExplicitHelp": {
     "description": "Info tip on the account editor's Explicit content switch: off hides only the podcast shows and episodes their feed flags; music is hidden by a content deny rule further down the form."
   },
@@ -2857,7 +2853,7 @@
   "@adminUsersRejectAction": {
     "description": "Button that refuses a signup request, on the row and in the confirming dialog."
   },
-  "adminUsersRejectBody": "The request is removed; nothing is created.",
+  "adminUsersRejectBody": "The request is removed. Nothing is created.",
   "@adminUsersRejectBody": {
     "description": "Body of the dialog confirming that a signup request is refused."
   },
@@ -2953,7 +2949,7 @@
   "@adminUsersViewLabel": {
     "description": "Segmented control on the users screen choosing which list it shows: the accounts, the signup requests or the invites."
   },
-  "adminWarmingBlurb": "Files appear as indexed; artwork and matching follow.",
+  "adminWarmingBlurb": "Files appear as indexed. Artwork and matching follow.",
   "@adminWarmingBlurb": {
     "description": "Body of the first-hour card. It exists to tell \"still working\" from \"apparently broken\" on a new server."
   },

@@ -188,14 +188,19 @@ class _TasksScreenState extends ConsumerState<TasksScreen>
         ],
         AsyncSliverFace<ToolTasksState>(
           state: tasks,
-          errorTitle: l10n.toolsLoadError,
+          // Beneath the jobs the list has a heading, so the title names it.
+          errorTitle: jobs.isEmpty
+              ? l10n.toolsLoadError
+              : l10n.toolsLoadErrorUnderJobs,
           onRetry: () => ref.invalidate(toolTasksProvider),
           isEmpty: (value) => value.tasks.isEmpty,
           // Under the jobs it keeps its own height; alone, it centres in
           // the screen.
           empty: (context, _) {
             final empty = EmptyState(
-              title: l10n.toolsEmptyTitle,
+              title: jobs.isEmpty
+                  ? l10n.toolsEmptyTitle
+                  : l10n.toolsEmptyTitleUnderJobs,
               glyph: WaxIcons.check,
             );
             return jobs.isEmpty

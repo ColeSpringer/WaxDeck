@@ -998,6 +998,46 @@ Future<bool> showTypedConfirm(
   return confirmed ?? false;
 }
 
+/// The plain two-button confirmation, for an action the server can put
+/// back: the title, what it does, Cancel, and the action.
+Future<bool> showPlainConfirm(
+  BuildContext context, {
+  required String title,
+  required String message,
+  required String confirmLabel,
+  String? confirmSemanticsId,
+  String? cancelSemanticsId,
+}) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) {
+      final colors = WaxColors.of(dialogContext);
+      return AlertDialog(
+        backgroundColor: colors.surface2,
+        title: Text(title),
+        content: WaxProse(
+          message,
+          style: WaxType.body.copyWith(color: colors.textSecondary),
+        ),
+        actions: <Widget>[
+          WaxButton(
+            label: dialogContext.waxL10n.consoleCancel,
+            kind: WaxButtonKind.text,
+            semanticsId: cancelSemanticsId,
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+          ),
+          WaxButton(
+            label: confirmLabel,
+            semanticsId: confirmSemanticsId,
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+          ),
+        ],
+      );
+    },
+  );
+  return confirmed ?? false;
+}
+
 class _TypedConfirmDialog extends StatefulWidget {
   const _TypedConfirmDialog({
     required this.title,

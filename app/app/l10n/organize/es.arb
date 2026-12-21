@@ -8,9 +8,6 @@
   "organizeColumnFrom": "Ahora en",
   "organizeColumnTo": "Se mueve a",
   "organizeColumnWhy": "Motivo",
-  "organizeConfirmBody": "Los archivos se mueven en el servidor. Lo demás que apunte a las rutas antiguas deja de funcionar.",
-  "organizeConfirmOwnWord": "ORGANIZAR",
-  "organizeConfirmTitle": "¿Aplicar el perfil de organización?",
   "organizeDirsPruned": "{count, plural, =1{1 carpeta vaciada eliminada} other{{count} carpetas vaciadas eliminadas}}",
   "organizeDiscard": "Descartar la previsualización",
   "organizeEmptyTitle": "No hay perfiles de organización",
@@ -61,7 +58,7 @@
   "organizeProfileLabel": "Perfil de organización",
   "organizeProfileMusicLabel": "Plantilla de música",
   "organizeProfileNameLabel": "Nombre",
-  "organizeProfileNameTaken": "Ya existe un perfil llamado {name}; edítalo en su lugar.",
+  "organizeProfileNameTaken": "Ya existe un perfil llamado {name}. Edítalo en su lugar.",
   "organizeProfileNew": "Nuevo perfil",
   "organizeProfilePodcastLabel": "Plantilla de pódcasts",
   "organizeProfileSampleBook": "Libro: {path}",
@@ -83,8 +80,5 @@
   "organizeTagWrite": "También se reescriben las etiquetas",
   "organizeTitle": "Organizar los archivos",
   "organizeUndo": "Deshacer movimientos",
-  "organizeUndoConfirmBody": "Cada archivo movido vuelve, con sus archivos acompañantes; los movidos de nuevo se quedan.",
-  "organizeUndoConfirmTitle": "¿Deshacer esta ejecución?",
-  "organizeUndoWord": "DESHACER",
   "organizeUndone": "{count, plural, =1{1 archivo devuelto} other{{count} archivos devueltos}}"
 }

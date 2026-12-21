@@ -501,7 +501,7 @@ void main() {
     expect(engine.playing, isFalse);
     expect(
       shellMessageText(raisedMessage(tester)),
-      'Now in the book; play from here',
+      'Now in the book. Play from here.',
     );
     // An item the server no longer has is nothing to persist, nor to
     // offer back at the next launch.

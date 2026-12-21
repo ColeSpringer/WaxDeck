@@ -43,7 +43,7 @@
   "@healthCatalogGenreTotals": {
     "description": "Row of the catalog check counting genres whose stored totals differ from a recount."
   },
-  "healthCatalogHelp": "Compares the catalog's derived figures with a fresh count from its own records; rarely needed.",
+  "healthCatalogHelp": "Compares the catalog's derived figures with a fresh count from its own records. Rarely needed.",
   "@healthCatalogHelp": {
     "description": "Info on the Catalog check heading, saying what the check compares and that it is seldom needed."
   },
@@ -87,7 +87,7 @@
   "@healthCatalogRepair": {
     "description": "Button that repairs the catalog's derived data, on the Catalog check section and in its confirm dialog."
   },
-  "healthCatalogRepairBody": "Recounts what the check counts and deletes catalog rows nothing uses; your files are not touched. Edits and scans wait meanwhile.",
+  "healthCatalogRepairBody": "Recounts what the check counts and deletes catalog rows nothing uses. Your files are not touched. Edits and scans wait meanwhile.",
   "@healthCatalogRepairBody": {
     "description": "Body of the dialog confirming a catalog repair: what it deletes (catalog rows), that the files stay as they are, and that it holds up writes while it runs."
   },
@@ -221,7 +221,7 @@
   "@healthDiagnosticsLoadError": {
     "description": "Title of the error state when the file diagnostics could not be read."
   },
-  "healthDiagnosticsMore": "{count} shown; there are more",
+  "healthDiagnosticsMore": "{count} shown. There are more.",
   "@healthDiagnosticsMore": {
     "description": "Caption under the diagnostics table when the list is longer than what has been fetched.",
     "placeholders": {
@@ -483,7 +483,7 @@
   "@healthLoadMore": {
     "description": "Button that fetches the next page of diagnostics."
   },
-  "healthLoadMoreFailed": "Could not load more; scroll to retry",
+  "healthLoadMoreFailed": "Could not load more. Scroll to retry.",
   "@healthLoadMoreFailed": {
     "description": "Message when paging further into a rule's failing items failed. Scrolling again retries, which is why it says so."
   },
@@ -497,7 +497,7 @@
     "placeholders": {
       "quality": {
         "type": "String",
-        "example": "vorbis, 320 kbps"
+        "example": "vorbis (320 kbps)"
       },
       "file": {
         "type": "String",
@@ -607,6 +607,20 @@
   "@healthPathMismatch": {
     "description": "Name of the health rule `path-mismatch`."
   },
+  "healthQuality": "{codec} ({details})",
+  "@healthQuality": {
+    "description": "One encoding in a quality-upgrade group: its codec as the server names it, then what is known of it in parentheses. Only used when there are details, which arrive as a comma-separated run.",
+    "placeholders": {
+      "codec": {
+        "type": "String",
+        "example": "mp3"
+      },
+      "details": {
+        "type": "String",
+        "example": "320 kbps"
+      }
+    }
+  },
   "healthResolveAction": "Resolve",
   "@healthResolveAction": {
     "description": "Confirming button of the keep-the-best dialog."
@@ -618,10 +632,6 @@
   "healthResolveTitle": "Keep the best version?",
   "@healthResolveTitle": {
     "description": "Title of the dialog confirming that lesser copies of one recording are trashed."
-  },
-  "healthResolveWord": "resolve",
-  "@healthResolveWord": {
-    "description": "The word typed to confirm keeping the best version. Lower case, and compared against what was typed, so translating it changes what has to be typed."
   },
   "healthRulesEmptyMessage": "Rules appear after a sweep.",
   "@healthRulesEmptyMessage": {

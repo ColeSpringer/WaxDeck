@@ -415,12 +415,12 @@ class _ShowScreenState extends ConsumerState<ShowScreen> {
     ref
         .read(shellMessengerProvider)
         .show(
-          <String>[
+          l10n.sentences(<String>[
             if (playable.isNotEmpty) l10n.podcastQueuedCount(playable.length),
             // An episode whose feed named no audio cannot play, so
             // queueing it would drop an entry that dies on arrival.
             if (refused > 0) l10n.podcastNoAudioCount(refused),
-          ].join('; '),
+          ]),
           channel: ShellChannel.episodes,
         );
   }
@@ -492,10 +492,10 @@ class _ShowScreenState extends ConsumerState<ShowScreen> {
     if (mounted) setState(_selected.clear);
     messenger.show(
       failure ??
-          <String>[
+          l10n.sentences(<String>[
             l10n.podcastMarkedPlayedCount(marked),
             if (skipped > 0) l10n.podcastNoDurationCount(skipped),
-          ].join('; '),
+          ]),
       channel: ShellChannel.episodes,
     );
   }

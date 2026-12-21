@@ -140,7 +140,7 @@ void main() {
     // Chosen once, here: the table offers no switch for it afterwards.
     expect(find.bySemanticsIdentifier(SemanticsIds.libraryManaged), findsOne);
     expect(
-      find.text('Uploads and Organize write and move files here; set once'),
+      find.text('Uploads and Organize write and move files here. Set once.'),
       findsOneWidget,
     );
   });
@@ -314,7 +314,7 @@ void main() {
     // a plain Rescan does not: the message names that switch.
     expect(
       shellMessageText(container.read(shellMessagesProvider)),
-      'Applies to new files; for the rest, Rescan with Re-read unchanged '
+      'Applies to new files. For the rest, Rescan with Re-read unchanged '
       'files.',
     );
   });
@@ -796,7 +796,7 @@ void main() {
     expect(repo.removeLibraryCalls, ['lb-2']);
     expect(
       shellMessageText(container.read(shellMessagesProvider)),
-      'Removing "spare"; follow it in Tasks',
+      'Removing "spare". Follow it in Tasks.',
     );
     expect(
       find.bySemanticsIdentifier(SemanticsIds.libraryRow('lb-2')),
@@ -827,7 +827,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       find.text(
-        'Configured on the server; remove it from WAXDECK_LIBRARY_ROOTS first',
+        'Configured on the server. Remove it from WAXDECK_LIBRARY_ROOTS first.',
       ),
       findsOneWidget,
     );

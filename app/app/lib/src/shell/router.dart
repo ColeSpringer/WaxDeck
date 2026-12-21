@@ -948,6 +948,7 @@ List<RouteBase> shellRoutes() => <RouteBase>[
               restorationId: state.pageKey.value,
               child: AdminConsole(
                 location: state.uri.path,
+                query: state.uri.query,
                 child: ShellMessageNest(child: child),
               ),
             ),

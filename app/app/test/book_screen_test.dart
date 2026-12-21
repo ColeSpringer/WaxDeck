@@ -1634,7 +1634,7 @@ void main() {
       expect(
         shellMessageText(raisedMessage(tester)),
         'The streaming engine is not reachable right now. Originals still '
-        'play; transcoding, gapless playback, voice boost and merging or '
+        'play. Transcoding, gapless playback, voice boost and merging or '
         'splitting files wait for it.',
       );
     });

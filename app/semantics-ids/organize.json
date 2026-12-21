@@ -3,7 +3,6 @@
   "ids": {
     "adminOrganize": "admin-organize",
     "organizeApply": "organize-apply",
-    "organizeConfirm": "organize-confirm",
     "organizeDiscard": "organize-discard",
     "organizeHistory": "organize-history",
     "organizeHistoryMore": "organize-history-more",
@@ -28,9 +27,9 @@
     "organizeProfileSheet": "organize-profile-sheet",
     "organizeProfileTagWrite": "organize-profile-tag-write",
     "organizeReport": "organize-report",
+    "organizeReportUndo": "organize-report-undo",
     "organizeRow": "organize-row-{from}",
     "organizeRowDetail": "organize-row-detail-{from}",
-    "organizeUndo": "organize-undo-{jobPid}",
-    "organizeUndoConfirm": "organize-undo-confirm"
+    "organizeUndo": "organize-undo-{jobPid}"
   }
 }

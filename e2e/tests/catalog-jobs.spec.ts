@@ -367,51 +367,45 @@ test('an album the library reads as music becomes one audiobook', async ({ app }
   await kindChanged(app, [bookPid], 'music');
 });
 
-/// Opens a typed-word confirmation from [trigger], confirms it, and answers
-/// the accepted report. The library watcher scans what a run moved about
-/// ten seconds later, or up to half a minute after that when the run was
-/// still holding the files, so a confirm can land while that scan holds
-/// the file-mutation scope: the dialog then closes on catalog-busy, and
-/// the action is asked for again once the catalog is free.
-async function confirmTyped(
+/// Presses [trigger] and answers the report the action came back with.
+/// The library watcher scans what a run moved about ten seconds later, or
+/// up to half a minute after that when the run was still holding the
+/// files, so a press can land while that scan holds the file-mutation
+/// scope: the action is then refused on catalog-busy, and asked for again
+/// once the catalog is free.
+async function runOrganize(
   app: App,
   trigger: Locator,
-  word: string,
-  confirm: string,
   isAction: (r: Request) => boolean,
+  // Which way the control lies from where the page rests: above for the
+  // plan's and result's buttons, below for a history row's.
+  reach = -600,
 ): Promise<OrganizeReport> {
   const page = app.page;
-  const field = app.admin.control(SemanticsIds.confirmField);
-  const height = page.viewportSize()?.height ?? (await page.evaluate(() => window.innerHeight));
   for (let attempt = 1; ; attempt++) {
-    // Under a report's held files, a history row sits screens past the
-    // fold, further than a notch per try covers in time: one wheel takes
-    // it most of the way, and the fine one lands it.
-    const box = await trigger.boundingBox({ timeout: T.nav });
-    const off = box === null ? 0 : box.y + box.height / 2 - height / 2;
-    if (Math.abs(off) > height) await wheelIntoView(page, trigger, { by: off });
+    // A run's held files make the result screens long, and the control
+    // sits above them: a node the list has not built is wheeled up to.
+    await wheelIntoView(page, trigger, { by: reach });
     await wheelIntoReach(page, trigger);
-    await clickThrough(trigger, field);
-    await typeInto(page, field, word);
     const answered = page.waitForResponse((r) => isAction(r.request()), { timeout: T.fetch });
-    await clickUntilRequested(page, app.admin.control(confirm), isAction);
+    await clickUntilRequested(page, trigger, isAction);
     const response = await answered;
     // The status first: a body that is not JSON would hide it.
     if (response.status() === 409 && (await response.json()).code === 'catalog-busy' && attempt < 3) {
       await catalogIdle(app);
       continue;
     }
-    expect(response.status(), `the ${word} confirm should be accepted`).toBe(200);
+    expect(response.status(), 'the organize action should be accepted').toBe(200);
     return (await response.json()) as OrganizeReport;
   }
 }
 
 // The path rule's bulk fix is an organize pass: Health opens Organize with
-// the dry run under way, the apply asks for the typed word, and the run is
-// in the history, whose undo puts every file back. Asserted on the whole
+// the dry run under way, the apply runs at once, and the run is in the
+// history, whose row's Undo puts every file back. Asserted on the whole
 // library's dry run and on items this test picks from it, which nothing
 // else moves while this serial project runs.
-test('the path rule previews from Organize, applies with the typed word and can be undone', async ({
+test('the path rule previews from Organize, applies at once and can be undone', async ({
   app,
 }) => {
   test.setTimeout(J.journey);
@@ -449,9 +443,7 @@ test('the path rule previews from Organize, applies with the typed word and can 
   let undone = false;
   try {
     const isApply = (r: Request) => r.url().endsWith('/organize/apply') && r.method() === 'POST';
-    applied = (
-      await confirmTyped(app, control(SemanticsIds.organizeApply), 'ORGANIZE', SemanticsIds.organizeConfirm, isApply)
-    ).jobPid;
+    applied = (await runOrganize(app, control(SemanticsIds.organizeApply), isApply)).jobPid;
     expect(applied).toMatch(/^jb-/);
     await expect(control(SemanticsIds.organizeReport)).toBeVisible({ timeout: T.fetch });
     expect(await pending(), 'the picked items should be in place').toBe(0);
@@ -462,13 +454,8 @@ test('the path rule previews from Organize, applies with the typed word and can 
     await wheelIntoView(page, appliedRow);
     await expect(appliedRow).toBeVisible({ timeout: T.fetch });
     const isUndo = (r: Request) => r.url().endsWith('/organize/undo') && r.method() === 'POST';
-    const undo = await confirmTyped(
-      app,
-      control(SemanticsIds.organizeUndo(applied)),
-      'UNDO',
-      SemanticsIds.organizeUndoConfirm,
-      isUndo,
-    );
+    // The run is undone from its history row, the way an earlier run is.
+    const undo = await runOrganize(app, control(SemanticsIds.organizeUndo(applied)), isUndo, 600);
     if (undo.held > 0) {
       // A held file stays where the run put it: the run is undone once
       // more, and a second hold fails here with the holds named.

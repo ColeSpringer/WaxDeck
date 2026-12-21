@@ -7,7 +7,7 @@
   "notifBackupCompletedTitle": "Copia de seguridad terminada",
   "notifBackupFailedHelp": "Ha fallado un intento de copia de seguridad",
   "notifBackupFailedTitle": "Copia de seguridad fallida",
-  "notifCatalogResetHelp": "La actualización reconstruyó el catálogo; añade de nuevo las bibliotecas creadas desde la consola",
+  "notifCatalogResetHelp": "La actualización reconstruyó el catálogo. Añade de nuevo las bibliotecas creadas desde la consola.",
   "notifCatalogResetTitle": "Catálogo recreado",
   "notifEpisodeArrivedHelp": "Un programa al que estás suscrito ha publicado un episodio nuevo",
   "notifEpisodeArrivedRowTitle": "{count, plural, =1{Episodio nuevo} other{{count} novedades de episodios}}",

@@ -180,7 +180,7 @@
       }
     }
   },
-  "libraryDeleteRipShared": "{extra, plural, =1{1 more track is} other{{extra} more tracks are}} cut from the same file as {chosen, plural, =1{the track you picked} other{tracks you picked}}; they are deleted together or not at all.",
+  "libraryDeleteRipShared": "{extra, plural, =1{1 more track is} other{{extra} more tracks are}} cut from the same file as {chosen, plural, =1{the track you picked} other{tracks you picked}}. They are deleted together or not at all.",
   "@libraryDeleteRipShared": {
     "description": "Body of the dialog shown when a delete names only some tracks of a CUE rip: how many more tracks share a file with the ones picked and would go with them. Said of the extra tracks, since among several picked tracks only some may share a file; extra is never zero.",
     "placeholders": {
@@ -493,7 +493,7 @@
   "@libraryKindStillRunning": {
     "description": "Message, with a Tasks action, when a kind change is still running after the dialog stopped watching it (administrators)."
   },
-  "libraryKindStoppedPlaying": "Now in the book; play from here",
+  "libraryKindStoppedPlaying": "Now in the book. Play from here.",
   "@libraryKindStoppedPlaying": {
     "description": "Message when a kind change folded the item playing into a book, which stopped it; the book's screen opens after it."
   },

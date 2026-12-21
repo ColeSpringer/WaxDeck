@@ -1225,7 +1225,7 @@ void main() {
       find.byKey(const Key('lastfm-api-key-field')),
     );
     expect(keyField.controller!.text, 'key-abc');
-    expect(find.text('Stored sealed; never shown again'), findsOneWidget);
+    expect(find.text('Stored sealed. Never shown again.'), findsOneWidget);
 
     await tester.tap(
       find.bySemanticsIdentifier(SemanticsIds.lastfmCredentialsClear),
@@ -1290,7 +1290,7 @@ void main() {
       expect(button(tester).busy, isTrue);
       expect(
         shellMessageText(container.read(shellMessagesProvider)),
-        'Test queued; the outcome shows on the target shortly',
+        'Test queued. The outcome shows on the target shortly.',
       );
 
       await tester.pump(const Duration(seconds: 2));
@@ -1329,7 +1329,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         shellMessageText(container.read(shellMessagesProvider)),
-        'No answer from the test yet; the target shows it when it lands',
+        'No answer from the test yet. The target shows it when it lands.',
       );
       expect(button(tester).busy, isFalse);
     });

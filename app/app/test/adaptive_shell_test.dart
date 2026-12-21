@@ -17,6 +17,8 @@ import 'package:waxdeck/src/music/music_controllers.dart';
 import 'package:waxdeck/src/music/music_hub_screen.dart';
 import 'package:waxdeck/src/home/home_screen.dart';
 import 'package:waxdeck/src/library/item_delete.dart';
+import 'package:waxdeck/src/metadata/release_workbench.dart';
+import 'package:waxdeck/src/music/album_screen.dart';
 import 'package:waxdeck/src/player/deck_bar_host.dart';
 import 'package:waxdeck/src/player/now_playing_controller.dart';
 import 'package:waxdeck/src/player/player_screen.dart';
@@ -852,6 +854,243 @@ void main() {
     );
   });
 
+  group('a tab brings its stack back without the pages another tab '
+      'lights on top', () {
+    final albumA = WaxRoute.musicBucket(MusicDimension.albums, 'al-A');
+    final albumB = WaxRoute.musicBucket(MusicDimension.albums, 'al-B');
+
+    testWidgets('Home after an album opened from it and left sideways', (
+      tester,
+    ) async {
+      // A pinned album opened from Home is filed in Home's branch, and a
+      // sidebar tap leaves it there. Home then answers with Home.
+      final container = await _pumpShell(tester);
+      final router = container.read(routerProvider);
+      expect(find.byType(HomeScreen), findsOneWidget);
+
+      router.push<void>(albumA);
+      await tester.pumpAndSettle();
+      expect(find.byType(AlbumScreen), findsOneWidget);
+      await _tapNav(tester, WaxNavTarget.albums.name);
+      router.go(albumB);
+      await tester.pumpAndSettle();
+
+      await _tapNav(tester, WaxNavTarget.home.name);
+
+      expect(find.byType(HomeScreen), findsOneWidget);
+      expect(find.byType(AlbumScreen), findsNothing);
+      expect(_location(container), WaxRoute.home);
+      expect(_selected(tester), WaxNavTarget.home.name);
+      expect(_stack(router), isNot(contains(albumA)));
+    });
+
+    testWidgets('Home after an album opened from it, its editor opened over '
+        'it and left sideways', (tester) async {
+      // The editor lights Home, but it was opened from the album, which is
+      // Music's: Home drops both.
+      final container = await _pumpShell(tester);
+      final router = container.read(routerProvider);
+
+      router.push<void>(albumA);
+      await tester.pumpAndSettle();
+      unawaited(router.push<void>(WaxRoute.metadata('al-A')));
+      await tester.pumpAndSettle();
+      expect(find.byType(ReleaseWorkbench), findsOneWidget);
+      await _tapNav(tester, WaxNavTarget.music.name);
+
+      await _tapNav(tester, WaxNavTarget.home.name);
+
+      expect(find.byType(HomeScreen), findsOneWidget);
+      expect(find.byType(ReleaseWorkbench), findsNothing);
+      expect(find.byType(AlbumScreen), findsNothing);
+      expect(_location(container), WaxRoute.home);
+      expect(_selected(tester), WaxNavTarget.home.name);
+      expect(_stack(router), isNot(contains(albumA)));
+    });
+
+    testWidgets('Home after an album opened from it, its editor opened over '
+        'it and left from the full player over it', (tester) async {
+      final container = await _pumpShell(tester);
+      final router = container.read(routerProvider);
+      container.read(nowPlayingProvider.notifier).play(
+        [testItem('tr-A', title: 'Salt Harbour')],
+        source: const QueueSource(
+          kind: QueueSourceKind.single,
+          label: 'Salt Harbour',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      router.push<void>(albumA);
+      await tester.pumpAndSettle();
+      unawaited(router.push<void>(WaxRoute.metadata('al-A')));
+      await tester.pumpAndSettle();
+      router.push<void>(WaxRoute.nowPlaying);
+      await tester.pumpAndSettle();
+      router.go(WaxRoute.music);
+      await tester.pumpAndSettle();
+
+      await _tapNav(tester, WaxNavTarget.home.name);
+
+      expect(find.byType(HomeScreen), findsOneWidget);
+      expect(find.byType(ReleaseWorkbench), findsNothing);
+      expect(find.byType(AlbumScreen), findsNothing);
+      expect(find.byType(PlayerScreen), findsNothing);
+      expect(_location(container), WaxRoute.home);
+    });
+
+    testWidgets('Home after an album opened from it and left from the full '
+        'player over it', (tester) async {
+      // The player lies beside the shell, so it neither keeps the album
+      // nor is what Home brings back.
+      final container = await _pumpShell(tester);
+      final router = container.read(routerProvider);
+      container.read(nowPlayingProvider.notifier).play(
+        [testItem('tr-A', title: 'Salt Harbour')],
+        source: const QueueSource(
+          kind: QueueSourceKind.single,
+          label: 'Salt Harbour',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      router.push<void>(albumA);
+      await tester.pumpAndSettle();
+      router.push<void>(WaxRoute.nowPlaying);
+      await tester.pumpAndSettle();
+      expect(find.byType(PlayerScreen), findsOneWidget);
+      router.go(WaxRoute.music);
+      await tester.pumpAndSettle();
+
+      await _tapNav(tester, WaxNavTarget.home.name);
+
+      expect(find.byType(HomeScreen), findsOneWidget);
+      expect(find.byType(AlbumScreen), findsNothing);
+      expect(find.byType(PlayerScreen), findsNothing);
+      expect(_location(container), WaxRoute.home);
+    });
+
+    testWidgets('Music keeps its album and loses the book pushed over it', (
+      tester,
+    ) async {
+      final container = await _pumpShell(tester);
+      final router = container.read(routerProvider);
+
+      router.go(albumA);
+      await tester.pumpAndSettle();
+      router.push<void>(WaxRoute.book(_bookPid));
+      await tester.pumpAndSettle();
+      expect(find.byType(BookScreen), findsOneWidget);
+      await _tapNav(tester, WaxNavTarget.radio.name);
+
+      await _tapNav(tester, WaxNavTarget.music.name);
+
+      expect(find.byType(AlbumScreen), findsOneWidget);
+      expect(find.byType(BookScreen), findsNothing);
+      expect(_location(container), albumA);
+      expect(_selected(tester), WaxNavTarget.albums.name);
+    });
+
+    testWidgets('Books after an album opened over its hub', (tester) async {
+      final container = await _pumpShell(tester);
+      final router = container.read(routerProvider);
+
+      router.go(WaxRoute.books);
+      await tester.pumpAndSettle();
+      router.push<void>(albumA);
+      await tester.pumpAndSettle();
+      expect(find.byType(AlbumScreen), findsOneWidget);
+      await _tapNav(tester, WaxNavTarget.radio.name);
+
+      await _tapNav(tester, WaxNavTarget.books.name);
+
+      expect(find.byType(BooksScreen), findsOneWidget);
+      expect(find.byType(AlbumScreen), findsNothing);
+      expect(_location(container), WaxRoute.books);
+      expect(_selected(tester), WaxNavTarget.books.name);
+    });
+
+    testWidgets('system back climbs to Home, not to the album opened '
+        'from it', (tester) async {
+      final container = await _pumpShell(tester, size: const Size(400, 800));
+      final router = container.read(routerProvider);
+
+      router.push<void>(albumA);
+      await tester.pumpAndSettle();
+      expect(find.byType(AlbumScreen), findsOneWidget);
+      await _tapNav(tester, WaxNavTarget.music.name);
+      expect(find.byType(MusicHubScreen), findsOneWidget);
+
+      await _systemBack(tester);
+
+      expect(find.byType(HomeScreen), findsOneWidget);
+      expect(find.byType(AlbumScreen), findsNothing);
+      expect(_location(container), WaxRoute.home);
+      expect(_stack(router), isNot(contains(albumA)));
+    });
+
+    testWidgets('system back climbs to Home, not to the album or the editor '
+        'opened over it', (tester) async {
+      final container = await _pumpShell(tester, size: const Size(400, 800));
+      final router = container.read(routerProvider);
+
+      router.push<void>(albumA);
+      await tester.pumpAndSettle();
+      unawaited(router.push<void>(WaxRoute.metadata('al-A')));
+      await tester.pumpAndSettle();
+      expect(find.byType(ReleaseWorkbench), findsOneWidget);
+      await _tapNav(tester, WaxNavTarget.music.name);
+      expect(find.byType(MusicHubScreen), findsOneWidget);
+
+      await _systemBack(tester);
+
+      expect(find.byType(HomeScreen), findsOneWidget);
+      expect(find.byType(ReleaseWorkbench), findsNothing);
+      expect(find.byType(AlbumScreen), findsNothing);
+      expect(_location(container), WaxRoute.home);
+      expect(_stack(router), isNot(contains(albumA)));
+    });
+
+    testWidgets('Home after an episode opened from its card, left by '
+        'Podcasts', (tester) async {
+      // The show-less episode lights no tab by its path, but Podcasts'
+      // branch declares it, so it is Podcasts' page and Home drops it.
+      final container = await _pumpShell(tester);
+      final router = container.read(routerProvider);
+      expect(find.byType(HomeScreen), findsOneWidget);
+      // As a podcast card on Home opens it.
+      unawaited(router.push<void>(WaxRoute.episode(_episodePid)));
+      await tester.pumpAndSettle();
+      expect(find.byType(EpisodeScreen), findsOneWidget);
+      await _tapNav(tester, WaxNavTarget.podcasts.name);
+      expect(find.byType(PodcastsScreen), findsOneWidget);
+
+      await _tapNav(tester, WaxNavTarget.home.name);
+
+      expect(find.byType(HomeScreen), findsOneWidget);
+      expect(find.byType(EpisodeScreen), findsNothing);
+      expect(_location(container), WaxRoute.home);
+    });
+
+    testWidgets('system back climbs to Home, not to the episode opened '
+        'from it', (tester) async {
+      final container = await _pumpShell(tester, size: const Size(400, 800));
+      final router = container.read(routerProvider);
+
+      unawaited(router.push<void>(WaxRoute.episode(_episodePid)));
+      await tester.pumpAndSettle();
+      expect(find.byType(EpisodeScreen), findsOneWidget);
+      await _tapNav(tester, WaxNavTarget.music.name);
+      expect(find.byType(MusicHubScreen), findsOneWidget);
+
+      await _systemBack(tester);
+
+      expect(find.byType(HomeScreen), findsOneWidget);
+      expect(find.byType(EpisodeScreen), findsNothing);
+      expect(_location(container), WaxRoute.home);
+    });
+  });
+
   testWidgets('compact reaches settings through the account menu', (
     tester,
   ) async {
@@ -905,6 +1144,45 @@ void main() {
     expect(find.text('Admin console'), findsNothing);
     expect(find.text('App settings'), findsOneWidget);
     expect(find.text('Notifications'), findsOneWidget);
+  });
+
+  testWidgets('the sidebar closes with the lower entries in a fixed order', (
+    tester,
+  ) async {
+    // The rail's More menu and the phone's account menu read the same
+    // list, so one pin on what the frame is handed and one on what the
+    // sidebar draws covers all three.
+    await _pumpShell(tester, size: const Size(1000, 1400));
+    const labels = <String>[
+      'App settings',
+      'Notifications',
+      'Downloads',
+      'Review queue',
+      'Tasks',
+      'Admin console',
+      'Listening stats',
+    ];
+
+    final handed = tester
+        .widget<WaxShellFrame>(find.byType(WaxShellFrame))
+        .secondary
+        .whereType<WaxNavLink>()
+        .map((link) => link.destination.label)
+        .toList();
+    expect(handed, labels);
+
+    final tops = <double>[
+      for (final label in labels)
+        tester
+            .getTopLeft(
+              find.descendant(
+                of: find.byType(WaxSidebar),
+                matching: find.text(label),
+              ),
+            )
+            .dy,
+    ];
+    expect(tops, orderedEquals(<double>[...tops]..sort()));
   });
 
   group('the review queue counts on its destination', () {

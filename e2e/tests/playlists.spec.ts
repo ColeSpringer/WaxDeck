@@ -497,7 +497,7 @@ test('a pasted NSP document is checked, then imports as a rule', async ({ app })
   );
   await clickThrough(app.playlists.importRun(), app.playlists.nspImportPartial());
   await expect(app.playlists.nspImportLossRow(0)).toContainText(
-    '"starred" is not an NSP field; NSP calls the star "loved".',
+    '"starred" is not an NSP field. NSP calls the star "loved".',
   );
   await expect(app.playlists.nspImportKeeps()).toContainText('Genre contains Rock');
   await clickThrough(app.playlists.nspImportPartial(), app.playlists.ruleSummary());

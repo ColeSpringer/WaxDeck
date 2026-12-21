@@ -45,7 +45,7 @@
   "@settingsAppPasswordCreate": {
     "description": "Button that creates the app password."
   },
-  "settingsAppPasswordCreatedBody": "Copy it now; the server stores it sealed and never shows it again.",
+  "settingsAppPasswordCreatedBody": "Copy it now. The server stores it sealed and never shows it again.",
   "@settingsAppPasswordCreatedBody": {
     "description": "Body of the dialog showing a newly created app password."
   },
@@ -161,7 +161,7 @@
   "@settingsAutoRemoveAfterTitle": {
     "description": "Name of the setting for how long a finished episode is kept."
   },
-  "settingsAutoRemoveFinishedHelp": "Episodes only; books and albums stay",
+  "settingsAutoRemoveFinishedHelp": "Episodes only. Books and albums stay.",
   "@settingsAutoRemoveFinishedHelp": {
     "description": "The line under the remove-finished-episodes switch: which downloads it reaches."
   },
@@ -547,9 +547,9 @@
   "@settingsGroupWhereSoundComesOut": {
     "description": "Heading over the settings rows about cast targets and other devices."
   },
-  "settingsIdentifyUploadsHelp": "Asks MusicBrainz; off files uploads unreviewed",
+  "settingsIdentifyUploadsHelp": "Asks MusicBrainz. When off, files uploads unreviewed.",
   "@settingsIdentifyUploadsHelp": {
-    "description": "Help line under the identify-uploads switch: the third party it asks, and that off files uploads as they are, without review. No full stop."
+    "description": "Help line under the identify-uploads switch: the third party it asks, and that off files uploads as they are, without review."
   },
   "settingsIdentifyUploadsKeywords": "musicbrainz, match, identify, upload, tags, acquire",
   "@settingsIdentifyUploadsKeywords": {
@@ -595,7 +595,7 @@
   "@settingsLastfmSecret": {
     "description": "Field for the Last.fm shared secret, which is write-only."
   },
-  "settingsLastfmSecretHelp": "Stored sealed; never shown again",
+  "settingsLastfmSecretHelp": "Stored sealed. Never shown again.",
   "@settingsLastfmSecretHelp": {
     "description": "Help line under the Last.fm secret field once a secret is stored: it is kept sealed and never shown."
   },
@@ -770,7 +770,7 @@
   "@settingsNotifyMinInterval": {
     "description": "Label of the field pacing a notification target; 0 paces nothing."
   },
-  "settingsNotifyMinIntervalHelp": "0 sends everything; events inside the gap wait",
+  "settingsNotifyMinIntervalHelp": "0 sends everything. Events inside the gap wait.",
   "@settingsNotifyMinIntervalHelp": {
     "description": "Helper under the pacing field."
   },
@@ -904,11 +904,11 @@
       }
     }
   },
-  "settingsNotifyTestQueued": "Test queued; the outcome shows on the target shortly",
+  "settingsNotifyTestQueued": "Test queued. The outcome shows on the target shortly.",
   "@settingsNotifyTestQueued": {
     "description": "Snackbar after a test notification has been asked for."
   },
-  "settingsNotifyTestUnanswered": "No answer from the test yet; the target shows it when it lands",
+  "settingsNotifyTestUnanswered": "No answer from the test yet. The target shows it when it lands.",
   "@settingsNotifyTestUnanswered": {
     "description": "Message when a test notification's outcome did not arrive within half a minute; the target's status line shows it once it does."
   },
@@ -944,7 +944,7 @@
   "@settingsPasswordCurrentLabel": {
     "description": "Field for the password being replaced, which the server requires."
   },
-  "settingsPasswordHelp": "Signs out your other devices; app passwords are unaffected",
+  "settingsPasswordHelp": "Signs out your other devices. App passwords are unaffected.",
   "@settingsPasswordHelp": {
     "description": "The line under the change-password row."
   },
@@ -1264,7 +1264,7 @@
   "@settingsStreamQualityAuto": {
     "description": "Streaming quality option: no cap, the original plays directly whenever the server can manage it."
   },
-  "settingsStreamQualityHelp": "Auto sends originals; a cap re-encodes and can turn off gapless playback",
+  "settingsStreamQualityHelp": "Auto sends originals. A cap re-encodes and can turn off gapless playback.",
   "@settingsStreamQualityHelp": {
     "description": "The line under the streaming quality settings, naming the trade a cap makes so it arrives as a known one."
   },
@@ -1372,7 +1372,7 @@
   "@settingsWebGaplessBrowser": {
     "description": "The line under the gapless switch when the browser itself cannot play a rendered queue - no media source, or no format it decodes."
   },
-  "settingsWebGaplessBusy": "Transcoding limit reached; gapless is off for now",
+  "settingsWebGaplessBusy": "Transcoding limit reached. Gapless is off for now.",
   "@settingsWebGaplessBusy": {
     "description": "The line under the gapless switch when the server refused to render the queue because its transcode session limit is reached. Temporary, unlike the other refusals."
   },

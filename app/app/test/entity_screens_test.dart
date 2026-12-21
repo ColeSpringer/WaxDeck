@@ -1116,8 +1116,8 @@ void main() {
       // is another album's.
       expect(
         find.text(
-          '1 more track is cut from the same file as tracks you picked; '
-          'they are deleted together or not at all.',
+          '1 more track is cut from the same file as tracks you picked. '
+          'They are deleted together or not at all.',
         ),
         findsOneWidget,
       );

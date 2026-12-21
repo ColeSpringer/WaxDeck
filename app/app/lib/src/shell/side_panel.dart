@@ -36,6 +36,12 @@ class SidePanelController extends Notifier<WaxPanel?> {
   void toggle(WaxPanel panel) => state = state == panel ? null : panel;
 
   void close() => state = null;
+
+  /// Closes [panel] only when it is the one open, for a control inside
+  /// that panel that leaves the page: a different panel stays.
+  void closeIf(WaxPanel panel) {
+    if (state == panel) state = null;
+  }
 }
 
 final sidePanelProvider = NotifierProvider<SidePanelController, WaxPanel?>(

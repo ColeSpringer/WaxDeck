@@ -214,6 +214,38 @@ void main() {
     }
   });
 
+  testWidgets("a row tap from a view of the row's own page is a move", (
+    tester,
+  ) async {
+    // Users' requests are a view in the query: the Users row leaves it,
+    // and back returns to it rather than to an earlier Users visit.
+    final container = appContainer(
+      repo: FakeRepository(
+        sessionState: const SessionState(authenticated: true, user: _admin),
+      ),
+    );
+    tester.view.physicalSize = const Size(1280, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pumpWholeApp(tester, container: container);
+    final router = container.read(routerProvider);
+    String at() => router.routerDelegate.currentConfiguration.uri.toString();
+    router.go(WaxRoute.users);
+    await tester.pumpAndSettle();
+    router.go(WaxRoute.userRequests);
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.bySemanticsIdentifier(AdminSection.users.semanticsId),
+    );
+    await tester.pumpAndSettle();
+    expect(at(), WaxRoute.users);
+
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.navBack));
+    await tester.pumpAndSettle();
+    expect(at(), WaxRoute.userRequests);
+  });
+
   testWidgets('below sidebar width the console is the page alone', (
     tester,
   ) async {

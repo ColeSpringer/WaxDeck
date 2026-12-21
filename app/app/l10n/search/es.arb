@@ -4,7 +4,7 @@
   "@@x-template": "en.arb",
   "searchAction": "Buscar",
   "searchAddStation": "Añadir una emisora",
-  "searchDirectoryDegraded": "Directorio inaccesible; añade una emisora por URL en Radio",
+  "searchDirectoryDegraded": "Directorio inaccesible. Añade una emisora por URL en Radio.",
   "searchDirectoryErrorTitle": "No se ha podido acceder al directorio",
   "searchDirectoryOverline": "Directorio",
   "searchDirectoryPromptTitle": "Busca en el directorio de emisoras",
@@ -24,7 +24,7 @@
   "searchLibraryOverline": "Biblioteca",
   "searchNoStationsTitle": "Ninguna emisora para \"{query}\"",
   "searchNothingTitle": "Nada para \"{query}\"",
-  "searchPodcastDirectoryDegraded": "Directorio de pódcast inaccesible; suscríbete por URL del feed en Pódcast",
+  "searchPodcastDirectoryDegraded": "Directorio de pódcast inaccesible. Suscríbete por URL del feed en Pódcast.",
   "searchRecentOverline": "Reciente",
   "searchRecentTitle": "Búsquedas recientes",
   "searchScopeAll": "Todo",
@@ -40,6 +40,6 @@
   "searchSubscribed": "Te has suscrito a {name}.",
   "searchTitle": "Buscar",
   "searchTopResult": "Mejor resultado",
-  "searchTruncated": "Hay más coincidencias; afina la búsqueda",
+  "searchTruncated": "Hay más coincidencias. Afina la búsqueda.",
   "searchYourStations": "Tus emisoras"
 }

@@ -165,7 +165,7 @@ void main() {
         find.text('Register at last.fm/api/account/create'),
         findsOneWidget,
       );
-      expect(find.text('Stored sealed; never shown again'), findsOneWidget);
+      expect(find.text('Stored sealed. Never shown again.'), findsOneWidget);
     });
 
     testWidgets('the app password dialog ($lang)', (tester) async {

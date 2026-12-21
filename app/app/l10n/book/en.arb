@@ -51,7 +51,7 @@
   "@bookChapterEditorHelp": {
     "description": "Info tip on the Chapters header: how rows file in playing order and where a new or moved chapter ends."
   },
-  "bookChapterEditorInvalid": "Use distinct stamps like 1:02:03; chapters stay unsaved until fixed",
+  "bookChapterEditorInvalid": "Use distinct stamps like 1:02:03. Chapters stay unsaved until fixed.",
   "@bookChapterEditorInvalid": {
     "description": "Caution on the chapter editor while a start does not parse or the rows are out of order."
   },
@@ -166,7 +166,7 @@
   "@bookMergeAction": {
     "description": "Confirming button of the dialog that merges a book's files into one."
   },
-  "bookMergeBody": "Parts join into one chaptered file; positions carry over. Originals go to the trash unless kept.",
+  "bookMergeBody": "Parts join into one chaptered file. Positions carry over. Originals go to the trash unless kept.",
   "@bookMergeBody": {
     "description": "Body of the dialog confirming a book merge: one chaptered file, positions kept, originals trashed unless kept."
   },
@@ -288,7 +288,7 @@
   "@bookSeriesMergeEmpty": {
     "description": "Shown in the picker when the library holds no other series."
   },
-  "bookSeriesMergeHelp": "Books move to the picked series; this spelling goes away",
+  "bookSeriesMergeHelp": "Books move to the picked series. This spelling goes away.",
   "@bookSeriesMergeHelp": {
     "description": "Line under the merge picker title: books move to the chosen series and this spelling goes away."
   },

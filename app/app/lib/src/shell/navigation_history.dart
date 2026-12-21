@@ -1118,12 +1118,39 @@ class WaxHistory {
   /// rebuilt as a step back rebuilds a visit, without what lay beside the
   /// shell (an overlay, which go_router leaves out of a branch too): where
   /// [forget] took a page of it since, up to that page, and the branch's
-  /// root where nothing of it stays. False, having done nothing, where no
-  /// visit was recorded there, for go_router's own restore.
-  bool showBranch(int branch) {
+  /// root where nothing of it stays. With [keeps], the lowest page whose
+  /// path [keeps] refuses (a page that belongs to another tab) is taken
+  /// off as [forget] takes a page, with everything opened from it above,
+  /// and they leave unseen; the root again where none stays. False,
+  /// having done nothing, where no visit was recorded there, for
+  /// go_router's own restore.
+  bool showBranch(int branch, {bool Function(String path)? keeps}) {
     if (!_lastIn.containsKey(branch)) return false;
     if (_lastIn[branch] case final last?) {
-      if (_rebuild(last) case final list?) {
+      var list = _rebuild(last);
+      if (list != null && keeps != null) {
+        final kept = _peeled(
+          last,
+          keeps,
+          inside: _branchNavigators(list.matches),
+        );
+        if (!identical(kept, last)) {
+          final stays = {...?kept?.pushes};
+          _leaveUnseen(
+            branch,
+            pages: [
+              for (final page in last.pages.skip(kept?.pages.length ?? 0))
+                if (page.location.isNotEmpty) page.key,
+            ],
+            pushes: [
+              for (final push in last.pushes)
+                if (!stays.contains(push)) push,
+            ],
+          );
+          list = kept == null ? null : _rebuild(kept);
+        }
+      }
+      if (list != null) {
         _router.restore(
           RouteMatchList(
             matches: _inShell(list.matches),
@@ -1210,6 +1237,39 @@ class WaxHistory {
       declared = page.location;
     }
     return visit;
+  }
+
+  /// [visit] up to the lowest page whose path [keeps] refuses, taken off
+  /// with everything after it as [_without] takes a page: the pages above
+  /// were opened from it, so they go with it whatever their own paths
+  /// say. A push into a navigator outside [inside] (an overlay beside the
+  /// shell, which a branch leaves out) is passed over, neither kept nor
+  /// refused. Null where no page of its own stays; [visit] itself where
+  /// nothing went.
+  static _Visit? _peeled(
+    _Visit visit,
+    bool Function(String path) keeps, {
+    required Set<GlobalKey<NavigatorState>> inside,
+  }) {
+    // Each page's path, bottom first, null for one passed over.
+    final paths = <String?>[];
+    var pushed = 0;
+    for (final page in visit.pages) {
+      if (page.location.isEmpty) continue;
+      if (!page.pushed) {
+        paths.add(page.location);
+        continue;
+      }
+      final push = visit.pushes[pushed++];
+      paths.add(
+        inside.contains(push.navigator) ? Uri.parse(push.location).path : null,
+      );
+    }
+    final cut = paths.indexWhere((path) => path != null && !keeps(path));
+    if (cut < 0) return visit;
+    // [_without] asks about each page once, bottom first.
+    var at = 0;
+    return _without(visit, (_, _) => at++ == cut);
   }
 
   /// Fires when the list changes with nothing navigating: visits forgotten

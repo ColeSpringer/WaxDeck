@@ -94,13 +94,24 @@ WaxIconButton _fixButton(WidgetTester tester, String rule) =>
       waxControl<WaxIconButton>(SemanticsIds.healthFix(rule)),
     );
 
-/// Types the word a destructive confirmation asks for, then accepts.
+/// Types the word a typed confirmation asks for, then accepts.
 Future<void> _confirm(WidgetTester tester, String word) async {
   await tester.enterText(
     find.bySemanticsIdentifier(SemanticsIds.confirmField),
     word,
   );
   await tester.pumpAndSettle();
+  await tester.tap(find.bySemanticsIdentifier(SemanticsIds.confirmAccept));
+  await tester.pumpAndSettle();
+}
+
+/// Accepts a plain confirmation, which asks for no word.
+Future<void> _accept(WidgetTester tester) async {
+  expect(
+    find.bySemanticsIdentifier(SemanticsIds.confirmField),
+    findsNothing,
+    reason: 'a plain confirmation has no field',
+  );
   await tester.tap(find.bySemanticsIdentifier(SemanticsIds.confirmAccept));
   await tester.pumpAndSettle();
 }
@@ -778,7 +789,7 @@ void main() {
     ];
     await _pump(tester, appContainer(repo: repo));
 
-    expect(find.text('mp3, 192 kbps'), findsOneWidget);
+    expect(find.text('mp3 (192 kbps)'), findsOneWidget);
     final resolve = find.bySemanticsIdentifier(
       SemanticsIds.upgradeResolve('f-flac+f-mp3'),
     );
@@ -786,12 +797,53 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(resolve);
     await tester.pumpAndSettle();
-    await _confirm(tester, 'resolve');
+    await _accept(tester);
 
     expect(repo.resolveUpgradeCalls, hasLength(1));
     expect(repo.resolveUpgradeCalls.single.keepItemPid, 'tr-flac');
     expect(repo.resolveUpgradeCalls.single.removeItemPids, ['tr-mp3']);
     expect(repo.resolveUpgradeCalls.single.removeFilePids, isEmpty);
+  });
+
+  testWidgets('cancelling the resolve dialog sends nothing', (tester) async {
+    final repo = _repo();
+    repo.upgradeGroups = const [
+      UpgradeGroup(
+        members: [
+          UpgradeMember(
+            itemPid: 'tr-flac',
+            filePid: 'f-flac',
+            title: 'Neon Meridian',
+            codec: 'flac',
+            lossless: true,
+            best: true,
+          ),
+          UpgradeMember(
+            itemPid: 'tr-mp3',
+            filePid: 'f-mp3',
+            title: 'Neon Meridian',
+            codec: 'mp3',
+            bitrate: 192,
+            lossless: false,
+            best: false,
+          ),
+        ],
+      ),
+    ];
+    await _pump(tester, appContainer(repo: repo));
+
+    final resolve = find.bySemanticsIdentifier(
+      SemanticsIds.upgradeResolve('f-flac+f-mp3'),
+    );
+    await tester.ensureVisible(resolve);
+    await tester.pumpAndSettle();
+    await tester.tap(resolve);
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.confirmCancel));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(repo.resolveUpgradeCalls, isEmpty);
   });
 
   testWidgets('a resolve refused after some files went lists again', (
@@ -832,7 +884,7 @@ void main() {
     final reads = repo.listUpgradesCalls;
     await tester.tap(resolve);
     await tester.pumpAndSettle();
-    await _confirm(tester, 'resolve');
+    await _accept(tester);
 
     // The server's own count and reason, not "something changed first".
     expect(
@@ -914,8 +966,8 @@ void main() {
     await _pump(tester, appContainer(repo: repo));
 
     // A lossless keeper says how fine it is.
-    expect(find.text('flac, lossless, 96 kHz'), findsOneWidget);
-    expect(find.text('vorbis, 192 kbps'), findsOneWidget);
+    expect(find.text('flac (lossless, 96 kHz)'), findsOneWidget);
+    expect(find.text('vorbis (192 kbps)'), findsOneWidget);
     final resolve = find.bySemanticsIdentifier(
       SemanticsIds.upgradeResolve('f-flac+f-ogg'),
     );
@@ -923,7 +975,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(resolve);
     await tester.pumpAndSettle();
-    await _confirm(tester, 'resolve');
+    await _accept(tester);
 
     final call = repo.resolveUpgradeCalls.single;
     expect(call.keepItemPid, 'tr-1');
@@ -964,7 +1016,58 @@ void main() {
     ];
     await _pump(tester, appContainer(repo: repo));
 
-    expect(find.text('vorbis, 320 kbps in one (1).ogg'), findsOneWidget);
+    expect(find.text('vorbis (320 kbps) in one (1).ogg'), findsOneWidget);
+  });
+
+  testWidgets('the copies to trash read as one list, the kept one beside it', (
+    tester,
+  ) async {
+    final repo = _repo();
+    repo.upgradeGroups = const [
+      UpgradeGroup(
+        members: [
+          UpgradeMember(
+            itemPid: 'tr-1',
+            filePid: 'f-flac',
+            title: 'Neon Meridian',
+            codec: 'flac',
+            sampleRate: 44100,
+            lossless: true,
+            best: true,
+          ),
+          UpgradeMember(
+            itemPid: 'tr-1',
+            filePid: 'f-mp3',
+            title: 'Neon Meridian',
+            codec: 'mp3',
+            bitrate: 320,
+            lossless: false,
+            best: false,
+          ),
+          UpgradeMember(
+            itemPid: 'tr-1',
+            filePid: 'f-aac',
+            title: 'Neon Meridian',
+            codec: 'aac',
+            bitrate: 256,
+            lossless: false,
+            best: false,
+          ),
+          UpgradeMember(
+            itemPid: 'tr-1',
+            filePid: 'f-wav',
+            title: 'Neon Meridian',
+            codec: 'wav',
+            lossless: false,
+            best: false,
+          ),
+        ],
+      ),
+    ];
+    await _pump(tester, appContainer(repo: repo));
+
+    expect(find.text('flac (lossless, 44.1 kHz)'), findsOneWidget);
+    expect(find.text('mp3 (320 kbps), aac (256 kbps), wav'), findsOneWidget);
   });
 
   testWidgets('a refused upgrades listing says so at once and retries', (

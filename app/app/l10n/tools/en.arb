@@ -496,9 +496,13 @@
   "@toolsDismiss": {
     "description": "Accessible name of the control that removes one finished task from the list."
   },
-  "toolsEmptyTitle": "No tool tasks",
+  "toolsEmptyTitle": "No tasks",
   "@toolsEmptyTitle": {
     "description": "Empty state of the tool task list."
+  },
+  "toolsEmptyTitleUnderJobs": "No tool tasks",
+  "@toolsEmptyTitleUnderJobs": {
+    "description": "Empty state of the tool task list when the library jobs show above it under their own heading, so it says which list is empty."
   },
   "toolsEntriesMore": "{count, plural, =1{and 1 more} other{and {count} more}}",
   "@toolsEntriesMore": {
@@ -650,9 +654,13 @@
   "@toolsJobsTitle": {
     "description": "Heading over the catalog's own jobs (scans, enrichment, analysis) on the tasks screen, shown to administrators."
   },
-  "toolsLoadError": "Could not load tool tasks",
+  "toolsLoadError": "Could not load tasks",
   "@toolsLoadError": {
     "description": "Title of the error state when the task list could not be read."
+  },
+  "toolsLoadErrorUnderJobs": "Could not load tool tasks",
+  "@toolsLoadErrorUnderJobs": {
+    "description": "Title of the error state when the task list could not be read and the library jobs show above it under their own heading."
   },
   "toolsOpenReport": "Open the report",
   "@toolsOpenReport": {
@@ -997,9 +1005,9 @@
       }
     }
   },
-  "toolsTitle": "Tool tasks",
+  "toolsTitle": "Tasks",
   "@toolsTitle": {
-    "description": "Title of the screen following long-running library work: merges, splits, downloads, imports."
+    "description": "Title of the tasks screen: the tool tasks (merges, splits, downloads, imports) and, for administrators, the library jobs above them."
   },
   "toolsUnfoldNotReached": "not reached {count}: rescan with Re-read unchanged files to read those it can reach and mark gone ones missing",
   "@toolsUnfoldNotReached": {

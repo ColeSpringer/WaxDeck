@@ -458,8 +458,8 @@ void main() {
     // The write-back consequence rides an info tip beside its switch.
     expect(
       infoTipHolding(
-        'Also rewrites the matching tags in every track on this release; '
-        'media stays here',
+        'Also rewrites the matching tags in every track on this release. '
+        'Media stays here.',
       ),
       findsOneWidget,
     );

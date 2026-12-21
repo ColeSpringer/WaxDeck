@@ -45,7 +45,7 @@
   "@playlistAlreadyIn": {
     "description": "Under a row in the add-to-playlist sheet whose playlist already holds the item. Said rather than only ticked."
   },
-  "playlistConflictBanner": "{reason}. Nothing was changed; this is the list as it stands.",
+  "playlistConflictBanner": "{reason}. Nothing was changed. This is the list as it stands.",
   "@playlistConflictBanner": {
     "description": "Banner after a reorder or a removal the server refused. {reason} is the server's own sentence, unpunctuated, which is the only thing that knows which refusal it was.",
     "placeholders": {
@@ -97,7 +97,7 @@
   "@playlistDelete": {
     "description": "Row in a playlist's overflow menu, and the confirming button of the dialog it opens."
   },
-  "playlistDeleteBody": "It goes for everyone it is shared with; its items stay.",
+  "playlistDeleteBody": "It goes for everyone it is shared with. Its items stay.",
   "@playlistDeleteBody": {
     "description": "Body of the delete-playlist dialog, saying what goes and what does not."
   },
@@ -483,7 +483,7 @@
   "@playlistKindManual": {
     "description": "Chip picking a playlist that holds what is put in it, as opposed to a smart one."
   },
-  "playlistKindSmartHelp": "You write rules next; it updates itself.",
+  "playlistKindSmartHelp": "You write rules next. It updates itself.",
   "@playlistKindSmartHelp": {
     "description": "Line under the kind chips when the smart kind is chosen."
   },
@@ -588,7 +588,7 @@
   "@playlistNspGapBadOffset": {
     "description": "NSP gap sentence, import: the document's offset is not an integer."
   },
-  "playlistNspGapBadOrder": "The order cannot be read; it should be asc or desc.",
+  "playlistNspGapBadOrder": "The order cannot be read. It should be asc or desc.",
   "@playlistNspGapBadOrder": {
     "description": "NSP gap sentence, import: the document's order is not a string."
   },
@@ -740,7 +740,7 @@
   "@playlistNspGapMissingRoot": {
     "description": "NSP gap sentence, import: the document has no root group."
   },
-  "playlistNspGapMultipleRoots": "The document has both an \"all\" and an \"any\" group at its top; it may have only one.",
+  "playlistNspGapMultipleRoots": "The document has both an \"all\" and an \"any\" group at its top. It may have only one.",
   "@playlistNspGapMultipleRoots": {
     "description": "NSP gap sentence, import: the document has two root groups."
   },
@@ -851,7 +851,7 @@
       }
     }
   },
-  "playlistNspGapStarredImport": "{field} is not an NSP field; NSP calls the star \"loved\".",
+  "playlistNspGapStarredImport": "{field} is not an NSP field. NSP calls the star \"loved\".",
   "@playlistNspGapStarredImport": {
     "description": "NSP gap sentence, import: the star under the name an older WaxDeck export used. {field} is quoted as the document spells it.",
     "placeholders": {
@@ -1843,7 +1843,7 @@
   "@playlistSyncModeAppend": {
     "description": "Sync mode that only adds new source entries and never touches manual edits."
   },
-  "playlistSyncModeAppendHelp": "New entries join the end; your edits stay.",
+  "playlistSyncModeAppendHelp": "New entries join the end. Your edits stay.",
   "@playlistSyncModeAppendHelp": {
     "description": "Help line under the mode choice while append is selected."
   },
@@ -1855,7 +1855,7 @@
   "@playlistSyncModeMirror": {
     "description": "Sync mode where membership and order follow the source, keeping removed entries' files."
   },
-  "playlistSyncModeMirrorHelp": "Follows the source; removed entries keep their files.",
+  "playlistSyncModeMirrorHelp": "Follows the source. Removed entries keep their files.",
   "@playlistSyncModeMirrorHelp": {
     "description": "Help line under the mode choice while mirror is selected."
   },
@@ -1863,7 +1863,7 @@
   "@playlistSyncModeMirrorTrash": {
     "description": "Sync mode where membership follows the source and a removed entry's file goes to the recoverable trash."
   },
-  "playlistSyncModeMirrorTrashHelp": "Follows the source; removed files go to recoverable trash.",
+  "playlistSyncModeMirrorTrashHelp": "Follows the source. Removed files go to recoverable trash.",
   "@playlistSyncModeMirrorTrashHelp": {
     "description": "Help line under the mode choice while mirror-and-trash is selected."
   },
@@ -1871,7 +1871,7 @@
   "@playlistSyncNow": {
     "description": "Button that queues a sync run immediately."
   },
-  "playlistSyncPastCap": "{mode, select, append{YouTube lists about {count} videos; a sync adds from the first {cap} alone.} other{YouTube lists about {count} videos, more than the {cap} a mirror can follow: its syncs may fail until the list is shorter or the mode is Append.}}",
+  "playlistSyncPastCap": "{mode, select, append{YouTube lists about {count} videos. A sync adds from the first {cap} alone.} other{YouTube lists about {count} videos, more than the {cap} a mirror can follow: its syncs may fail until the list is shorter or the mode is Append.}}",
   "@playlistSyncPastCap": {
     "description": "Warning in the sync sheet after binding a link whose source states more videos than one sync lists. {mode} is the saved mode (append, mirror or mirror-trash); {count} is the stated count; {cap} is how many entries a sync reads.",
     "placeholders": {
@@ -2019,7 +2019,7 @@
   "@playlistSyncSourceLabel": {
     "description": "Label over the choice of which service an export came from."
   },
-  "playlistSyncSuspended": "Suspended after failures; a successful sync resumes it.",
+  "playlistSyncSuspended": "Suspended after failures. A successful sync resumes it.",
   "@playlistSyncSuspended": {
     "description": "Note in the sync sheet while the schedule is auto-disabled."
   },

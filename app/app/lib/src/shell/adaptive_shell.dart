@@ -144,7 +144,11 @@ enum WaxNavTarget {
   ),
   radio(WaxIcons.radio, WaxRoute.radio, WaxNavSection.primary),
 
-  stats(WaxIcons.stats, WaxRoute.stats, WaxNavSection.secondary),
+  settings(WaxIcons.settings, WaxRoute.settings, WaxNavSection.secondary),
+  // What happened and how this account hears about it. The bell in the
+  // top app bar is the peek; this is the topic, and the only place that
+  // answers the second half.
+  notifications(WaxIcons.bell, WaxRoute.notifications, WaxNavSection.secondary),
   // Native only: the web build keeps nothing offline, so there is no
   // manager to reach and the destination is not offered.
   downloads(
@@ -153,19 +157,15 @@ enum WaxNavTarget {
     WaxNavSection.secondary,
     needsDownloads: true,
   ),
-  // What happened and how this account hears about it. The bell in the
-  // top app bar is the peek; this is the topic, and the only place that
-  // answers the second half.
-  notifications(WaxIcons.bell, WaxRoute.notifications, WaxNavSection.secondary),
-  settings(WaxIcons.settings, WaxRoute.settings, WaxNavSection.secondary),
 
-  // The last three are the ones that maintain the library rather than
-  // listen to it. They were a Curation group, which was a label over a
-  // set nothing but the label held together - the console alone carries
-  // accounts, backups and the audit log, none of which is curation - and
-  // a disclosure to open before any of them could be clicked. They are
-  // rows now, in the order somebody meets them, and the account that
-  // cannot use one is still not offered it.
+  // Review, tasks and the console are the ones that maintain the library
+  // rather than listen to it, and sit together below the listener's own
+  // pages, with Listening stats closing the list below them. They were a
+  // Curation group, which was a label over a set nothing but the label held
+  // together - the console alone carries accounts, backups and the audit
+  // log, none of which is curation - and a disclosure to open before any of
+  // them could be clicked. They are rows now, in the order somebody meets
+  // them, and the account that cannot use one is still not offered it.
   //
   // The review queue keeps an entry of its own rather than living in the
   // console: it is the surface an administrator opens daily, and it is
@@ -193,7 +193,7 @@ enum WaxNavTarget {
     WaxNavSection.secondary,
     needsUpload: true,
   ),
-  // Last, and one entry for the console, which is where the other nine
+  // One entry for the console, which is where the other nine
   // administrative surfaces live. They were nine sidebar rows that told
   // nobody how they related; the console's own section list groups them
   // and says what each is for.
@@ -202,7 +202,10 @@ enum WaxNavTarget {
     WaxRoute.admin,
     WaxNavSection.secondary,
     adminOnly: true,
-  );
+  ),
+
+  // Closes the list: a page to look at, not one to manage anything with.
+  stats(WaxIcons.stats, WaxRoute.stats, WaxNavSection.secondary);
 
   const WaxNavTarget(
     this.glyph,
@@ -383,6 +386,46 @@ WaxNavTarget? activeNavTarget(
   }
   if (best != WaxNavTarget.home || branchIndex == null) return best;
   return waxShellBranches.elementAtOrNull(branchIndex);
+}
+
+/// Whether [path], on screen in [tab]'s [branch], belongs to [tab]: a page
+/// a tab's branch declares is that tab's (a show-less episode is Podcasts'
+/// wherever it was opened), and one the shared branch declares is [tab]'s
+/// where it lights it as [activeNavTarget] does, the tab itself or one of
+/// its indexes.
+bool _belongsToTab(
+  GoRouter router,
+  WaxNavTarget tab,
+  String path,
+  Iterable<WaxNavTarget> visible,
+  int branch,
+) {
+  final declared = _declaringBranch(router, path);
+  if (declared != null && declared < waxShellBranches.length) {
+    return declared == branch;
+  }
+  final lit = activeNavTarget(path, visible, branchIndex: branch);
+  return lit == tab || lit?.parent == tab;
+}
+
+/// The index of the shell branch whose routes declare [path], or null
+/// where the table matches it outside the shell or not at all.
+int? _declaringBranch(GoRouter router, String path) {
+  final list = router.configuration.findMatch(Uri.parse(path));
+  if (list.isError) return null;
+  int? within(List<RouteMatchBase> matches) {
+    for (final match in matches.whereType<ShellRouteMatch>()) {
+      if (match.route case final StatefulShellRoute shell) {
+        return shell.branches.indexWhere(
+          (candidate) => candidate.navigatorKey == match.navigatorKey,
+        );
+      }
+      if (within(match.matches) case final found?) return found;
+    }
+    return null;
+  }
+
+  return within(list.matches);
 }
 
 /// Whether the sidebar is collapsed to an icon rail.
@@ -820,11 +863,18 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
       context.go(target.location);
       return;
     }
-    // Another tab comes back as the history last saw it, which leaves out
-    // a page deleted since; go_router's own copy can still hold one.
-    if (branch != widget.shell.currentIndex &&
-        (WaxHistory.of(GoRouter.of(context))?.showBranch(branch) ?? false)) {
-      return;
+    // Another tab comes back as the history last saw it, without a page
+    // deleted since (go_router's own copy can still hold one) and without
+    // a page that belongs to another tab (an album opened from Home and
+    // left by the sidebar) or anything opened from it, which would show
+    // under this tab's name.
+    if (branch != widget.shell.currentIndex) {
+      final visible = ref.read(shellChromeProvider).visible;
+      final shown = WaxHistory.of(_router)?.showBranch(
+        branch,
+        keeps: (path) => _belongsToTab(_router, target, path, visible, branch),
+      );
+      if (shown ?? false) return;
     }
     // Tapping the tab you are already on returns to its root, which is
     // the convention every tabbed app shares.
@@ -961,9 +1011,16 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
               }),
             );
           case SystemBackAnswer.ladder:
-            // Home as a tab tap shows it, without a page deleted since.
+            // Home as a tab tap shows it, without a page deleted since or
+            // one that belongs to another tab and what was opened from it.
             void home() {
-              if (!(history?.showBranch(0) ?? false)) {
+              final visible = ref.read(shellChromeProvider).visible;
+              final shown = history?.showBranch(
+                0,
+                keeps: (path) =>
+                    _belongsToTab(_router, WaxNavTarget.home, path, visible, 0),
+              );
+              if (!(shown ?? false)) {
                 widget.shell.goBranch(0);
               }
             }

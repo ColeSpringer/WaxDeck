@@ -185,6 +185,24 @@ void main() {
       );
     });
 
+    test('what the app shows is not joined with a semicolon', () {
+      // Prose reads as sentences, which is WaxFormats.sentences. The one
+      // semicolon join left is the genre separator in metadata_form.dart:
+      // data the catalog splits on, so it round-trips.
+      final offenders = <String>[
+        for (final path in _sourcesMatching(const <String>[
+          'lib',
+        ], _semicolonJoin))
+          if (path != 'lib/src/metadata/metadata_form.dart') path,
+      ];
+      expect(
+        offenders,
+        isEmpty,
+        reason:
+            'join clauses with WaxFormats.sentences:\n${offenders.join('\n')}',
+      );
+    });
+
     test('no app host installs the design system list', () {
       // It compiles wherever the barrel reaches but carries no
       // AppLocalizations, so context.l10n fails a null check far from the
@@ -845,6 +863,9 @@ String _topLevel(String code, int open) {
   }
   return out.toString();
 }
+
+/// A `'; '` or `"; "` literal: clauses glued with a semicolon.
+final _semicolonJoin = RegExp(r'''(['"]); \1''');
 
 /// A font family spelled out as a string rather than taken from a token.
 final _namedFace = RegExp(r'''\bfontFamily\s*:[^,;)]*['"]''');

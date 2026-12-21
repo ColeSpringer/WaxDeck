@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
@@ -9,6 +10,8 @@ import '../admin/admin_console.dart';
 import '../l10n/l10n.dart';
 import '../providers.dart';
 import '../shell/async_box_face.dart';
+import '../shell/navigation_history.dart';
+import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/shell_messages.dart';
 import '../sync/catalog_writes.dart';
@@ -106,9 +109,9 @@ class OrganizeHistoryController extends AsyncNotifier<OrganizeHistoryState> {
   }
 }
 
-/// Pick a profile, preview the moves, apply behind a typed confirmation:
-/// this rewrites the library's on-disk layout. Every run is listed with
-/// an undo while the server keeps its journal.
+/// Pick a profile, preview the moves, apply: the run goes at once, as the
+/// preview is the check and the journal makes it undoable. Every run is
+/// listed with an undo while the server keeps its journal.
 class OrganizeScreen extends ConsumerStatefulWidget {
   const OrganizeScreen({super.key, this.previewOnOpen = false});
 
@@ -129,6 +132,10 @@ class _OrganizeScreenState extends ConsumerState<OrganizeScreen> {
   /// would not do what it shows.
   String? _planProfiles;
   OrganizeReport? _report;
+
+  /// [_report] is an apply's, which its result offers to undo. An undo's
+  /// is not: undoing it again would move the files back where they were.
+  var _reportOfApply = false;
   var _busy = false;
 
   /// The apply is the request in flight, not the preview.
@@ -137,10 +144,13 @@ class _OrganizeScreenState extends ConsumerState<OrganizeScreen> {
   /// The preview is the request in flight.
   var _previewing = false;
 
+  /// Counts the location's asks, so only the latest one's listing plans.
+  var _asks = 0;
+
   @override
   void initState() {
     super.initState();
-    if (widget.previewOnOpen) unawaited(_previewOnOpen());
+    if (widget.previewOnOpen) _askedToPreview();
   }
 
   @override
@@ -148,14 +158,44 @@ class _OrganizeScreenState extends ConsumerState<OrganizeScreen> {
     super.didUpdateWidget(oldWidget);
     // The location asked for its dry run over the page already showing:
     // the console keeps the page, and with it this state.
-    if (widget.previewOnOpen && !oldWidget.previewOnOpen) {
-      unawaited(_previewOnOpen());
+    if (widget.previewOnOpen && !oldWidget.previewOnOpen) _askedToPreview();
+  }
+
+  /// Starts the dry run the location asks for. [_preview] spends the ask
+  /// once its request is out, so a listing that fails or a page busy with
+  /// another request leaves it for the retry or a reload.
+  void _askedToPreview() => unawaited(_previewOnOpen());
+
+  /// Spends the ask once the frame is drawn: a back, forward or reload
+  /// onto this visit then opens the page as it is rather than planning
+  /// again, and the console's Organize row meets the location it names.
+  void _spendPreviewAskAfterFrame() {
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => unawaited(_spendPreviewAsk()),
+    );
+  }
+
+  /// Drops the query in place, only while the router still shows this
+  /// visit with it; with no router above (a bare host) nothing to do.
+  Future<void> _spendPreviewAsk() async {
+    if (!mounted) return;
+    final router = GoRouter.maybeOf(context);
+    if (router == null) return;
+    if (WaxHistory.of(router)?.landing case final landing?) await landing;
+    if (!mounted) return;
+    final query =
+        router.routerDelegate.currentConfiguration.uri.queryParameters;
+    if (pageOnTop(router)?.location != WaxRoute.organize ||
+        query[WaxRoute.organizePreviewParam] != WaxRoute.organizeOwnProfiles) {
+      return;
     }
+    context.swap(WaxRoute.organize);
   }
 
   /// Once the profiles are in: a plan made before them would read as laid
   /// out under a set that changed.
   Future<void> _previewOnOpen() async {
+    final ask = ++_asks;
     final OrganizeProfiles listing;
     try {
       listing = await ref.read(organizeProfilesProvider.future);
@@ -163,10 +203,12 @@ class _OrganizeScreenState extends ConsumerState<OrganizeScreen> {
       // The screen says the listing failed, and offers its retry.
       return;
     }
-    if (mounted && listing.managedLibraries > 0) await _preview('');
+    if (!mounted || ask != _asks) return;
+    if (listing.managedLibraries > 0) await _preview('', asked: true);
   }
 
-  Future<void> _preview(String profile) async {
+  /// A dry run of [profile]; [asked] is the location's, whose ask it spends.
+  Future<void> _preview(String profile, {bool asked = false}) async {
     if (_busy) return;
     setState(() {
       _busy = _previewing = true;
@@ -176,9 +218,11 @@ class _OrganizeScreenState extends ConsumerState<OrganizeScreen> {
     final messenger = ref.read(shellMessengerProvider);
     final under = _profilesKey(ref.read(organizeProfilesProvider).value);
     try {
-      final plan = await ref
+      final request = ref
           .read(repositoryProvider)
           .previewOrganize(profile: profile.isEmpty ? null : profile);
+      if (asked) _spendPreviewAskAfterFrame();
+      final plan = await request;
       if (mounted) {
         setState(() {
           // The choice moves with the plan, so Apply runs what is shown:
@@ -201,17 +245,6 @@ class _OrganizeScreenState extends ConsumerState<OrganizeScreen> {
   Future<void> _apply(String profile) async {
     if (_busy) return;
     final l10n = context.l10n;
-    final confirmed = await showTypedConfirm(
-      context,
-      title: l10n.organizeConfirmTitle,
-      message: l10n.organizeConfirmBody,
-      confirmWord: profile.isEmpty ? l10n.organizeConfirmOwnWord : profile,
-      confirmLabel: l10n.organizeApply,
-      fieldSemanticsId: SemanticsIds.confirmField,
-      confirmSemanticsId: SemanticsIds.organizeConfirm,
-      cancelSemanticsId: SemanticsIds.confirmCancel,
-    );
-    if (!confirmed || !mounted) return;
     setState(() => _busy = _applying = true);
     final messenger = ref.read(shellMessengerProvider);
     final writes = ref.read(catalogWritesProvider);
@@ -224,6 +257,7 @@ class _OrganizeScreenState extends ConsumerState<OrganizeScreen> {
       if (mounted) {
         setState(() {
           _report = report;
+          _reportOfApply = true;
           _plan = null;
         });
       } else {
@@ -241,32 +275,20 @@ class _OrganizeScreenState extends ConsumerState<OrganizeScreen> {
     }
   }
 
-  Future<void> _undo(OrganizeBatch run) async {
+  Future<void> _undo(String jobPid) async {
     if (_busy) return;
     final l10n = context.l10n;
-    final confirmed = await showTypedConfirm(
-      context,
-      title: l10n.organizeUndoConfirmTitle,
-      message: l10n.organizeUndoConfirmBody,
-      confirmWord: l10n.organizeUndoWord,
-      confirmLabel: l10n.organizeUndo,
-      fieldSemanticsId: SemanticsIds.confirmField,
-      confirmSemanticsId: SemanticsIds.organizeUndoConfirm,
-      cancelSemanticsId: SemanticsIds.confirmCancel,
-    );
-    if (!confirmed || !mounted) return;
     setState(() => _busy = true);
     final messenger = ref.read(shellMessengerProvider);
     final writes = ref.read(catalogWritesProvider);
     try {
-      final report = await ref
-          .read(repositoryProvider)
-          .undoOrganize(run.jobPid);
+      final report = await ref.read(repositoryProvider).undoOrganize(jobPid);
       writes.landed();
       messenger.show(l10n.organizeUndone(report.moved));
       if (mounted) {
         setState(() {
           _report = report;
+          _reportOfApply = false;
           _plan = null;
         });
       }
@@ -300,7 +322,11 @@ class _OrganizeScreenState extends ConsumerState<OrganizeScreen> {
           AsyncValue(hasError: true) => AsyncFailureCard.from(
             profiles,
             title: l10n.organizeLoadError,
-            onRetry: () => ref.invalidate(organizeProfilesProvider),
+            onRetry: () {
+              ref.invalidate(organizeProfilesProvider);
+              // The location still asks: nothing planned it yet.
+              if (widget.previewOnOpen) _askedToPreview();
+            },
           ),
           _ => const SkeletonShapes(shape: SkeletonShape.list),
         },
@@ -435,13 +461,17 @@ class _OrganizeScreenState extends ConsumerState<OrganizeScreen> {
             onDiscard: _busy ? null : () => setState(() => _plan = null),
           )
         else if (report != null)
-          _ReportView(report: report)
+          _ReportView(
+            report: report,
+            offersUndo: _reportOfApply,
+            onUndo: _busy ? null : () => _undo(report.jobPid),
+          )
         else
           Text(
             l10n.organizeHint,
             style: WaxType.bodySmall.copyWith(color: colors.textSecondary),
           ),
-        _HistorySection(onUndo: _busy ? null : _undo),
+        _HistorySection(onUndo: _busy ? null : (run) => _undo(run.jobPid)),
       ],
     );
   }
@@ -623,9 +653,19 @@ class _HoldsTable extends StatelessWidget {
 
 /// What actually happened, once it has.
 class _ReportView extends StatelessWidget {
-  const _ReportView({required this.report});
+  const _ReportView({
+    required this.report,
+    required this.offersUndo,
+    required this.onUndo,
+  });
 
   final OrganizeReport report;
+
+  /// The report is of a run its undo reverses: an apply, never an undo.
+  final bool offersUndo;
+
+  /// Null while something else is in flight.
+  final VoidCallback? onUndo;
 
   @override
   Widget build(BuildContext context) {
@@ -651,6 +691,19 @@ class _ReportView extends StatelessWidget {
               ),
             ],
           ),
+          // An apply that ran as a job and moved files, as the history's
+          // own rows are undoable.
+          if (offersUndo &&
+              report.jobPid.isNotEmpty &&
+              report.moved > 0) ...<Widget>[
+            const SizedBox(height: WaxSpace.s12),
+            WaxButton(
+              label: l10n.organizeUndo,
+              kind: WaxButtonKind.text,
+              semanticsId: SemanticsIds.organizeReportUndo,
+              onPressed: onUndo,
+            ),
+          ],
           if (report.dirsPruned > 0) ...<Widget>[
             const SizedBox(height: WaxSpace.s12),
             Text(

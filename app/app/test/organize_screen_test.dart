@@ -3,9 +3,11 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/music/entity_facts.dart';
 import 'package:waxdeck/src/organize/organize_screen.dart';
+import 'package:waxdeck/src/shell/routes.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck/src/shell/shell_messages.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
@@ -40,13 +42,30 @@ final class _Invalidations extends ProviderObserver {
   }
 }
 
+/// The screen as the route table builds it: its location's query asks
+/// for the dry run, and a move to another query keeps the page.
+class _Routed extends StatelessWidget {
+  const _Routed();
+
+  @override
+  Widget build(BuildContext context) => OrganizeScreen(
+    previewOnOpen:
+        GoRouterState.of(context)
+            .uri
+            .queryParameters[WaxRoute.organizePreviewParam] ==
+        WaxRoute.organizeOwnProfiles,
+  );
+}
+
 /// Wide enough for the plan to be a table rather than a card list. The
 /// container comes back so a test can leave the screen and return to it
-/// with the providers it left behind.
+/// with the providers it left behind. [routed] hosts [_Routed] at the
+/// screen's own location instead of [screen].
 Future<ProviderContainer> _pump(
   WidgetTester tester,
   FakeRepository repo, {
   Widget screen = const OrganizeScreen(),
+  bool routed = false,
   Locale locale = const Locale('en'),
   List<ProviderObserver>? observers,
 }) {
@@ -55,11 +74,26 @@ Future<ProviderContainer> _pump(
   addTearDown(tester.view.reset);
   return pumpApp(
     tester,
-    screen,
+    routed ? const _Routed() : screen,
     container: appContainer(repo: repo, observers: observers),
-    routed: false,
+    routed: routed,
+    at: routed ? WaxRoute.organize : null,
     locale: locale,
   );
+}
+
+/// The location the router in [tester]'s tree is at.
+String _location(WidgetTester tester) =>
+    GoRouter.of(tester.element(find.byType(OrganizeScreen)))
+        .routerDelegate
+        .currentConfiguration
+        .uri
+        .toString();
+
+/// Moves the router in [tester]'s tree to [location], as the console does.
+Future<void> _go(WidgetTester tester, String location) async {
+  GoRouter.of(tester.element(find.byType(OrganizeScreen))).go(location);
+  await tester.pumpAndSettle();
 }
 
 void main() {
@@ -571,12 +605,6 @@ void main() {
 
     await tester.tap(find.bySemanticsIdentifier(SemanticsIds.organizeApply));
     await tester.pumpAndSettle();
-    await tester.enterText(
-      find.bySemanticsIdentifier(SemanticsIds.confirmField),
-      'ORGANIZE',
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.organizeConfirm));
     await tester.pumpAndSettle();
     expect(find.text(line), findsOneWidget);
   });
@@ -602,12 +630,6 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsIdentifier(SemanticsIds.organizeApply));
     await tester.pumpAndSettle();
-    await tester.enterText(
-      find.bySemanticsIdentifier(SemanticsIds.confirmField),
-      'ORGANIZE',
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.organizeConfirm));
     await tester.pumpAndSettle();
 
     final tile = find.ancestor(
@@ -789,7 +811,7 @@ void main() {
       'flat',
     );
     await tester.pump();
-    expect(find.textContaining('edit it instead'), findsOneWidget);
+    expect(find.textContaining('Edit it instead'), findsOneWidget);
     await tester.tap(
       find.bySemanticsIdentifier(SemanticsIds.organizeProfileSave),
     );
@@ -971,7 +993,7 @@ void main() {
     expect(find.text('/library/waves/b.flac'), findsOneWidget);
   });
 
-  testWidgets('apply requires typing the confirm word', (tester) async {
+  testWidgets('apply runs at once and asks nothing', (tester) async {
     final repo = FakeRepository();
     repo.organizePlanResult = const OrganizePlan(
       profile: 'default',
@@ -981,6 +1003,7 @@ void main() {
       ],
     );
     repo.organizeReportResult = const OrganizeReport(
+      jobPid: 'jb-9',
       moved: 1,
       skipped: 0,
       failed: 1,
@@ -1003,22 +1026,11 @@ void main() {
 
     await tester.tap(find.bySemanticsIdentifier(SemanticsIds.organizePreview));
     await tester.pumpAndSettle();
+    final historyReads = repo.listOrganizeHistoryCalls;
     await tester.tap(find.bySemanticsIdentifier(SemanticsIds.organizeApply));
     await tester.pumpAndSettle();
 
-    // Confirm stays disabled until the exact word is typed.
-    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.organizeConfirm));
-    await tester.pumpAndSettle();
-    expect(repo.applyOrganizeCalls, isEmpty);
-
-    await tester.enterText(
-      find.bySemanticsIdentifier(SemanticsIds.confirmField),
-      'ORGANIZE',
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.organizeConfirm));
-    await tester.pumpAndSettle();
-
+    expect(find.byType(AlertDialog), findsNothing);
     expect(repo.applyOrganizeCalls, hasLength(1));
     expect(repo.applyOrganizeCalls.single.profile, isNull);
     expect(
@@ -1028,6 +1040,143 @@ void main() {
     expect(find.text('Moved'), findsOneWidget);
     expect(find.text('/old/b.flac'), findsOneWidget);
     expect(find.text('target exists'), findsOneWidget);
+    expect(repo.listOrganizeHistoryCalls, greaterThan(historyReads));
+    expect(
+      find.bySemanticsIdentifier(SemanticsIds.organizeUndo('jb-9')),
+      findsOneWidget,
+      reason: 'the history lists the run with its undo',
+    );
+  });
+
+  testWidgets('a second tap on apply while it runs sends nothing', (
+    tester,
+  ) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final repo = FakeRepository()
+      ..applyOrganizeGate = Completer<void>()
+      ..organizePlanResult = const OrganizePlan(
+        profile: 'default',
+        totalActions: 1,
+        actions: [
+          OrganizeAction(itemPid: 'tr-1', from: '/old/a.flac', to: '/a.flac'),
+        ],
+      );
+    await _pump(tester, repo);
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.organizePreview));
+    await tester.pumpAndSettle();
+    final apply = find.bySemanticsIdentifier(SemanticsIds.organizeApply);
+    await tester.tap(apply);
+    await tester.pump();
+    await tester.tap(apply, warnIfMissed: false);
+    await tester.pump();
+
+    expect(repo.applyOrganizeCalls, hasLength(1));
+
+    repo.applyOrganizeGate!.complete();
+    await tester.pumpAndSettle();
+    expect(repo.applyOrganizeCalls, hasLength(1));
+  });
+
+  testWidgets('the result offers undo for a run that moved files', (
+    tester,
+  ) async {
+    final repo = FakeRepository()
+      ..organizePlanResult = const OrganizePlan(
+        profile: 'default',
+        totalActions: 1,
+        actions: [
+          OrganizeAction(itemPid: 'tr-1', from: '/old/a.flac', to: '/a.flac'),
+        ],
+      )
+      ..organizeReportResult = const OrganizeReport(
+        jobPid: 'jb-9',
+        moved: 1,
+        skipped: 0,
+        failed: 0,
+      )
+      ..undoOrganizeResult = const OrganizeReport(
+        jobPid: 'jb-10',
+        moved: 4,
+        skipped: 0,
+        failed: 0,
+      );
+    await _pump(tester, repo);
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.organizePreview));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.organizeApply));
+    await tester.pumpAndSettle();
+
+    final undo = find.bySemanticsIdentifier(SemanticsIds.organizeReportUndo);
+    expect(
+      find.descendant(
+        of: find.bySemanticsIdentifier(SemanticsIds.organizeReport),
+        matching: undo,
+      ),
+      findsOneWidget,
+    );
+    final reads = repo.listOrganizeHistoryCalls;
+    await tester.ensureVisible(undo);
+    await tester.tap(undo);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(repo.undoOrganizeCalls, ['jb-9']);
+    expect(shellMessageText(raisedMessage(tester)), '4 files moved back');
+    expect(repo.listOrganizeHistoryCalls, greaterThan(reads));
+    expect(
+      find.bySemanticsIdentifier(SemanticsIds.organizeReport),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.bySemanticsIdentifier(SemanticsIds.organizeReport),
+        matching: find.text('4'),
+      ),
+      findsOneWidget,
+      reason: 'the undo moved four',
+    );
+    expect(
+      undo,
+      findsNothing,
+      reason:
+          "an undo's own result offers no undo, which would move the "
+          'files back again',
+    );
+  });
+
+  testWidgets('the result offers no undo for a run that moved nothing', (
+    tester,
+  ) async {
+    final repo = FakeRepository()
+      ..organizePlanResult = const OrganizePlan(
+        profile: 'default',
+        totalActions: 1,
+        actions: [
+          OrganizeAction(itemPid: 'tr-1', from: '/old/a.flac', to: '/a.flac'),
+        ],
+      )
+      ..organizeReportResult = const OrganizeReport(
+        jobPid: 'jb-9',
+        moved: 0,
+        skipped: 1,
+        failed: 0,
+      );
+    await _pump(tester, repo);
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.organizePreview));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.organizeApply));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.bySemanticsIdentifier(SemanticsIds.organizeReport),
+      findsOneWidget,
+    );
+    expect(
+      find.bySemanticsIdentifier(SemanticsIds.organizeReportUndo),
+      findsNothing,
+    );
   });
 
   testWidgets('apply is busy until the moves answer', (tester) async {
@@ -1051,12 +1200,6 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsIdentifier(SemanticsIds.organizeApply));
     await tester.pumpAndSettle();
-    await tester.enterText(
-      find.bySemanticsIdentifier(SemanticsIds.confirmField),
-      'ORGANIZE',
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.organizeConfirm));
     await tester.pumpAndSettle();
     WaxButton apply() => tester.widget<WaxButton>(
       waxControl<WaxButton>(SemanticsIds.organizeApply),
@@ -1092,13 +1235,6 @@ void main() {
     await tester.tap(find.bySemanticsIdentifier(SemanticsIds.organizePreview));
     await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsIdentifier(SemanticsIds.organizeApply));
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.bySemanticsIdentifier(SemanticsIds.confirmField),
-      'ORGANIZE',
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.organizeConfirm));
     await tester.pump();
 
     await leaveScreen(tester, container);
@@ -1155,6 +1291,45 @@ void main() {
     );
   });
 
+  testWidgets('a dry run asked for while the profiles fail to list keeps '
+      'the ask, and the retry plans and spends it', (tester) async {
+    final repo = FakeRepository()
+      ..organizeProfilesError = const WaxDeckApiException(
+        code: 'forbidden',
+        message: 'not an administrator',
+        statusCode: 403,
+      )
+      ..organizePlanResult = const OrganizePlan(
+        profile: 'waxbin-native',
+        totalActions: 1,
+        actions: [
+          OrganizeAction(itemPid: 'tr-1', from: 'a.flac', to: 'A/a.flac'),
+        ],
+      );
+    await _pump(tester, repo, routed: true);
+    await tester.pumpAndSettle();
+    // The console keeps the page when its location asks for the dry run.
+    await _go(tester, WaxRoute.organizePreviewOwn);
+    expect(repo.previewOrganizeCalls, isEmpty);
+    expect(
+      _location(tester),
+      WaxRoute.organizePreviewOwn,
+      reason: 'nothing planned, so a reload still asks',
+    );
+
+    repo.organizeProfilesError = null;
+    await tester.tap(find.widgetWithText(WaxButton, 'Try again'));
+    await tester.pumpAndSettle();
+
+    expect(repo.previewOrganizeCalls, hasLength(1));
+    expect(repo.previewOrganizeCalls.single.profile, isNull);
+    expect(
+      find.bySemanticsIdentifier(SemanticsIds.organizePlan),
+      findsOneWidget,
+    );
+    expect(_location(tester), WaxRoute.organize);
+  });
+
   testWidgets('a dry run asked for over a chosen profile selects its own', (
     tester,
   ) async {
@@ -1167,19 +1342,15 @@ void main() {
           OrganizeAction(itemPid: 'tr-1', from: 'a.flac', to: 'A/a.flac'),
         ],
       );
-    final container = await _pump(tester, repo);
+    await _pump(tester, repo, routed: true);
     await tester.tap(
       find.bySemanticsIdentifier(SemanticsIds.organizeProfileOption('flat')),
     );
     await tester.pumpAndSettle();
-    // The console keeps the page when its location asks for the dry run.
-    await mountApp(
-      tester,
-      const OrganizeScreen(previewOnOpen: true),
-      container: container,
-      routed: false,
-    );
-    await tester.pumpAndSettle();
+    // The console keeps the page when its location asks for the dry run,
+    // and the ask is spent in place as the dry run starts.
+    await _go(tester, WaxRoute.organizePreviewOwn);
+    expect(_location(tester), WaxRoute.organize);
     expect(repo.previewOrganizeCalls.single.profile, isNull);
     expect(
       tester
@@ -1191,14 +1362,13 @@ void main() {
 
     await tester.tap(find.bySemanticsIdentifier(SemanticsIds.organizeApply));
     await tester.pumpAndSettle();
-    await tester.enterText(
-      find.bySemanticsIdentifier(SemanticsIds.confirmField),
-      'ORGANIZE',
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.organizeConfirm));
-    await tester.pumpAndSettle();
     expect(repo.applyOrganizeCalls.single.profile, isNull);
+    expect(_location(tester), WaxRoute.organize);
+    expect(
+      find.bySemanticsIdentifier(SemanticsIds.organizeReport),
+      findsOneWidget,
+    );
+    expect(repo.previewOrganizeCalls, hasLength(1));
   });
 
   testWidgets('a dry run that fails keeps the profile and plan shown', (
@@ -1213,7 +1383,7 @@ void main() {
           OrganizeAction(itemPid: 'tr-1', from: 'a.flac', to: 'A/a.flac'),
         ],
       );
-    final container = await _pump(tester, repo);
+    await _pump(tester, repo, routed: true);
     await tester.tap(
       find.bySemanticsIdentifier(SemanticsIds.organizeProfileOption('flat')),
     );
@@ -1226,13 +1396,7 @@ void main() {
       code: 'internal',
       message: 'the catalog is closed',
     );
-    await mountApp(
-      tester,
-      const OrganizeScreen(previewOnOpen: true),
-      container: container,
-      routed: false,
-    );
-    await tester.pumpAndSettle();
+    await _go(tester, WaxRoute.organizePreviewOwn);
     expect(repo.previewOrganizeCalls.map((c) => c.profile), ['flat', null]);
     expect(
       tester
@@ -1247,13 +1411,6 @@ void main() {
     );
 
     await tester.tap(find.bySemanticsIdentifier(SemanticsIds.organizeApply));
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.bySemanticsIdentifier(SemanticsIds.confirmField),
-      'flat',
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.organizeConfirm));
     await tester.pumpAndSettle();
     expect(repo.applyOrganizeCalls.single.profile, 'flat');
   });
@@ -1434,14 +1591,6 @@ void main() {
         find.bySemanticsIdentifier(SemanticsIds.organizeUndo('jb-2')),
       );
       await tester.pumpAndSettle();
-      await tester.enterText(
-        find.bySemanticsIdentifier(SemanticsIds.confirmField),
-        'UNDO',
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(
-        find.bySemanticsIdentifier(SemanticsIds.organizeUndoConfirm),
-      );
       await tester.pumpAndSettle();
       expect(
         find.descendant(
@@ -1455,9 +1604,7 @@ void main() {
     },
   );
 
-  testWidgets('history lists runs and undo needs the typed word', (
-    tester,
-  ) async {
+  testWidgets('history lists runs and undo runs at once', (tester) async {
     final repo = FakeRepository()
       ..organizeHistory = [
         OrganizeBatch(
@@ -1515,33 +1662,7 @@ void main() {
       find.bySemanticsIdentifier(SemanticsIds.organizeUndo('jb-2')),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Undo this run?'), findsOneWidget);
-    // Confirm stays disabled until the exact word is typed.
-    await tester.tap(
-      find.bySemanticsIdentifier(SemanticsIds.organizeUndoConfirm),
-    );
-    await tester.pumpAndSettle();
-    expect(repo.undoOrganizeCalls, isEmpty);
-    await tester.enterText(
-      find.bySemanticsIdentifier(SemanticsIds.confirmField),
-      'UNDONE',
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(
-      find.bySemanticsIdentifier(SemanticsIds.organizeUndoConfirm),
-    );
-    await tester.pumpAndSettle();
-    expect(repo.undoOrganizeCalls, isEmpty, reason: 'a word that is not UNDO');
-
-    await tester.enterText(
-      find.bySemanticsIdentifier(SemanticsIds.confirmField),
-      'UNDO',
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(
-      find.bySemanticsIdentifier(SemanticsIds.organizeUndoConfirm),
-    );
-    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
     expect(repo.undoOrganizeCalls, ['jb-2']);
     expect(shellMessageText(raisedMessage(tester)), '3 files moved back');
     expect(
@@ -1586,12 +1707,6 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsIdentifier(SemanticsIds.organizeApply));
     await tester.pumpAndSettle();
-    await tester.enterText(
-      find.bySemanticsIdentifier(SemanticsIds.confirmField),
-      'ORGANIZE',
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.organizeConfirm));
     await tester.pumpAndSettle();
 
     expect(find.text('2 emptied folders removed'), findsOneWidget);
@@ -1647,14 +1762,6 @@ void main() {
       find.bySemanticsIdentifier(SemanticsIds.organizeUndo('jb-2')),
     );
     await tester.pumpAndSettle();
-    await tester.enterText(
-      find.bySemanticsIdentifier(SemanticsIds.confirmField),
-      'UNDO',
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(
-      find.bySemanticsIdentifier(SemanticsIds.organizeUndoConfirm),
-    );
     await tester.pumpAndSettle();
 
     final report = find.bySemanticsIdentifier(SemanticsIds.organizeReport);
@@ -1754,13 +1861,6 @@ void main() {
     await tester.tap(find.bySemanticsIdentifier(SemanticsIds.organizePreview));
     await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsIdentifier(SemanticsIds.organizeApply));
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.bySemanticsIdentifier(SemanticsIds.confirmField),
-      'ORGANIZE',
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.organizeConfirm));
     await tester.pump();
     await leaveScreen(tester, container);
     await tester.pumpAndSettle();
@@ -1926,15 +2026,8 @@ void main() {
     container.listen(files, (_, _) {});
     await tester.tap(find.bySemanticsIdentifier(SemanticsIds.organizePreview));
     await tester.pumpAndSettle();
-    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.organizeApply));
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.bySemanticsIdentifier(SemanticsIds.confirmField),
-      'ORGANIZE',
-    );
-    await tester.pumpAndSettle();
     swept.seen.clear();
-    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.organizeConfirm));
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.organizeApply));
     await tester.pumpAndSettle();
 
     expect(repo.applyOrganizeCalls, hasLength(1));
@@ -1964,18 +2057,9 @@ void main() {
     final container = await _pump(tester, repo, observers: [swept]);
     final files = itemFilesProvider('tr-1');
     container.listen(files, (_, _) {});
-    await tester.tap(
-      find.bySemanticsIdentifier(SemanticsIds.organizeUndo('jb-2')),
-    );
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.bySemanticsIdentifier(SemanticsIds.confirmField),
-      'UNDO',
-    );
-    await tester.pumpAndSettle();
     swept.seen.clear();
     await tester.tap(
-      find.bySemanticsIdentifier(SemanticsIds.organizeUndoConfirm),
+      find.bySemanticsIdentifier(SemanticsIds.organizeUndo('jb-2')),
     );
     await tester.pumpAndSettle();
 

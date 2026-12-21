@@ -197,7 +197,7 @@
   "@errorListTooLong": {
     "description": "Error sentence for `invalid-request` when the params' reason is list-too-long: a mirror sync, or its preview, of a source playlist longer than one sync reads. Append is the sync mode's label in the sync sheet."
   },
-  "errorLocalChannelOffline": "WaxDeck lost its live connection to the server. It reconnects on its own; try again in a moment.",
+  "errorLocalChannelOffline": "WaxDeck lost its live connection to the server. It reconnects on its own. Try again in a moment.",
   "@errorLocalChannelOffline": {
     "description": "Error sentence for the client's own `local-channel-offline` code: the event socket this device controls playback over is down. Nothing outside WaxDeck failed."
   },
@@ -333,7 +333,7 @@
   "@errorSourceVideoUnavailable": {
     "description": "Error sentence for the spec code `source-refused` when the params' reason is video-unavailable: the video was removed or no longer exists."
   },
-  "errorStationDirectoryUnavailable": "The station directory did not answer; add a station by its stream URL in Radio.",
+  "errorStationDirectoryUnavailable": "The station directory did not answer. Add a station by its stream URL in Radio.",
   "@errorStationDirectoryUnavailable": {
     "description": "Error sentence for the spec code `directory-unavailable` on the search screen's station results, whose one action is Retry: the cause, and the way round it that needs no directory (Radio's add-station dialog takes a stream URL). The podcast directory and the add dialogs keep the plain sentence, since they say their own way out."
   },
@@ -349,7 +349,7 @@
   "@errorStreamStale": {
     "description": "Error sentence for the spec code `stream-stale`: a minted media URL no longer matches the file it points at."
   },
-  "errorStreamingEngine": "The streaming engine is not reachable right now. Originals still play; transcoding, gapless playback, voice boost and merging or splitting files wait for it.",
+  "errorStreamingEngine": "The streaming engine is not reachable right now. Originals still play. Transcoding, gapless playback, voice boost and merging or splitting files wait for it.",
   "@errorStreamingEngine": {
     "description": "Error sentence for `feature-unavailable` when the params name the feature streaming-engine: a request only the streaming engine serves (a queue rendered as one stream, a stream with voice boost, a format or a bitrate, a book merge or split, a CUE split) while the server cannot reach its engine. Temporary: the server retries the engine in the background."
   },

@@ -897,7 +897,7 @@ out of the path rule, as an in-place one is: nothing lays it out. A file
 whose move is held back (its destination taken, or its folder out of
 reach) still counts as misplaced. The path rule is fixed in bulk on the
 Organize screen: **Preview moves** on its row opens Organize with every
-library's dry run under way, and nothing moves until Apply is confirmed
+library's dry run under way, and nothing moves until Apply is pressed
 there. One misplaced file moves from its row in the rule's list with
 **Move into place**, which shows where the file is and where it goes
 before anything moves. Fixing named items, or tags that lag the
@@ -976,45 +976,46 @@ chosen on the Libraries screen, and a pass either uses each library's
 own or one profile for all of them. A profile a library is laid out by
 cannot be deleted until the library moves to another. Organizing works
 within managed libraries only (`WAXDECK_MANAGED_ROOTS` names them);
-with none, the screen says so rather than offering a preview. Preview checks every managed library against the profile, so
-it is worth running even when nothing was changed on purpose: files
-added or moved by hand since the last run show up as moves. A
-read-only library is left as it is and the preview and the result say
-how many were; while the server is read-only every move is held back.
-Moves the catalog cannot make are held back too, and counted: a
-destination another file holds, an item with nothing to file it under,
-a file missing from disk, a cue rip's shared file, a part of a book
-whose other parts cannot move. The preview lists them under the moves,
-each with why. Discard preview drops the plan, and nothing moves until
-Apply is confirmed by typing the profile's name, or ORGANIZE for each
-library's own. Apply runs as a catalog job, listed in Tasks, and the
-result says what moved, what failed and how many folders the moves
-emptied and removed, and lists each file held back with why; the moved
-files leave the path rule when the run ends. A book's other encodings
-move with their parts, each beside its part under the part's name with
-a copy mark, and one an earlier run left elsewhere in the library is
-gathered back. Sidecars (covers, lyrics,
-cue sheets) ride along with their files, moves are crash safe, and
-templates are sandboxed per path segment so they cannot escape the
-library root. WaxDeck never fights an externally managed library:
-organizing is always explicit.
+with none, the screen says so rather than offering a preview. Preview
+checks every managed library against the profile, so it is worth running
+even when nothing was changed on purpose: files added or moved by hand
+since the last run show up as moves. A read-only library is left as it
+is and the preview and the result say how many were; while the server is
+read-only every move is held back. Moves the catalog cannot make are
+held back too, and counted: a destination another file holds, an item
+with nothing to file it under, a file missing from disk, a cue rip's
+shared file, a part of a book whose other parts cannot move. The preview
+lists them under the moves, each with why. Discard preview drops the
+plan, and nothing moves until Apply is pressed, which runs at once with
+nothing to confirm: the preview was the check and the run can be undone.
+Apply runs as a catalog job, listed in Tasks, and the result says what
+moved, what failed and how many folders the moves emptied and removed,
+and lists each file held back with why; the moved files leave the path
+rule when the run ends. A book's other encodings move with their parts,
+each beside its part under the part's name with a copy mark, and one an
+earlier run left elsewhere in the library is gathered back. Sidecars
+(covers, lyrics, cue sheets) ride along with their files, moves are
+crash safe, and templates are sandboxed per path segment so they cannot
+escape the library root. WaxDeck never fights an externally managed
+library: organizing is always explicit.
 
 Every run is journaled. **History** lists the runs the server still
 keeps a journal for, newest first, fifty at a time: **Show older runs**
 lists the next fifty, back to the oldest run the journal holds. **Undo
-moves**, confirmed by typing UNDO, moves a run's files back where it
-found them, with their sidecars and the covers it carried; tags it wrote
-stay. A file moved again since, one the catalog no longer holds, one
-whose old place another file now holds, one gone from disk and one in a
-read-only library stay where they are, and the result lists them with
-why. An undo is a run of its own, listed and undoable in turn, and the
-health counts catch up at the sweep it asks for. A run applied here, and
-every undo, is in the audit log as `organize.apply` or `organize.undo`
-when it ends, with what it moved, even one whose request was gone before
-it did; a path fix's runs are in it as the fix's `health.fix`, with one
-entry when the fix ends, however it ends, naming every job it ran and
-what they moved. The scheduled prune drops a run's journal, and with it
-the undo, once the run is older than the task retention window
+moves**, which runs at once from the history row or from the run's
+result, moves a run's files back where it found them, with their
+sidecars and the covers it carried; tags it wrote stay. A file moved
+again since, one the catalog no longer holds, one whose old place
+another file now holds, one gone from disk and one in a read-only
+library stay where they are, and the result lists them with why. An undo
+is a run of its own, listed and undoable in turn, and the health counts
+catch up at the sweep it asks for. A run applied here, and every undo,
+is in the audit log as `organize.apply` or `organize.undo` when it ends,
+with what it moved, even one whose request was gone before it did; a
+path fix's runs are in it as the fix's `health.fix`, with one entry when
+the fix ends, however it ends, naming every job it ran and what they
+moved. The scheduled prune drops a run's journal, and with it the undo,
+once the run is older than the task retention window
 (`taskRetentionDays`, 30 days by default).
 
 ## Audiobook and CUE tooling

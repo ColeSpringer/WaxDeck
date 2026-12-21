@@ -798,6 +798,26 @@ void _checkTable({
     expect(blank, isEmpty, reason: blank.join('\n'));
   });
 
+  test('no message holds a semicolon', () {
+    // What the app shows reads as sentences, not clauses glued with ";".
+    // Descriptions are developer notes and are not read.
+    final found = <String>[];
+    for (final locale in locales) {
+      final arb = read(locale);
+      for (final key in arb.keys) {
+        final value = arb.value(key);
+        if (value.contains(';')) {
+          found.add('${fileFor(locale)}: $key: "$value"');
+        }
+      }
+    }
+    expect(
+      found,
+      isEmpty,
+      reason: 'use a full stop, comma or colon instead:\n${found.join('\n')}',
+    );
+  });
+
   for (final locale in locales.where((l) => l != 'en')) {
     test('$locale matches the template', () {
       final template = read('en');

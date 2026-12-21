@@ -141,7 +141,7 @@
   "@artworkClearAction": {
     "description": "Confirming button of the clear-artwork dialog. It removes stored content rather than emptying a list, which some languages word differently."
   },
-  "artworkClearFrontBody": "Removes the image; the item falls back to another cover.",
+  "artworkClearFrontBody": "Removes the image. The item falls back to another cover.",
   "@artworkClearFrontBody": {
     "description": "Body of the clear dialog for the front cover, which is the one slot that falls back to something else."
   },
@@ -209,7 +209,7 @@
   "@artworkLockUnpinned": {
     "description": "Confirmation after unpinning a cover."
   },
-  "artworkOneImageOnly": "{slot} takes one image; using {file}",
+  "artworkOneImageOnly": "{slot} takes one image. Using \"{file}\".",
   "@artworkOneImageOnly": {
     "description": "Message after several images were dropped on one slot. {slot} is the slot's name and {file} the one that was taken.",
     "placeholders": {
@@ -311,7 +311,7 @@
       }
     }
   },
-  "artworkSlotsUnreadable": "Could not read which slots this item holds; what is drawn below may be inherited.",
+  "artworkSlotsUnreadable": "Could not read which slots this item holds. What is drawn below may be inherited.",
   "@artworkSlotsUnreadable": {
     "description": "Caution over the artwork grid when the slot listing failed. Inherited means the image belongs to the album or artist rather than to this item."
   },

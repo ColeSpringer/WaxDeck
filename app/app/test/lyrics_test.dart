@@ -41,6 +41,12 @@ void _wide(WidgetTester tester) {
   addTearDown(tester.view.reset);
 }
 
+void _midWidth(WidgetTester tester) {
+  tester.view.physicalSize = const Size(1000, 900);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+}
+
 void _phone(WidgetTester tester) {
   tester.view.physicalSize = const Size(400, 800);
   tester.view.devicePixelRatio = 1;
@@ -484,6 +490,64 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
     expect(find.byType(MetadataScreen), findsOneWidget);
+  });
+
+  for (final (name, size) in [
+    ('docked', _wide),
+    ('laid over the content', _midWidth),
+  ]) {
+    testWidgets('the door from the panel $name closes it', (tester) async {
+      size(tester);
+      final repo = FakeRepository(
+        sessionState: const SessionState(
+          authenticated: true,
+          user: WaxDeckUser(id: 'us-1', username: 'admin', roles: ['admin']),
+        ),
+      );
+      final container = appContainer(
+        repo: repo,
+        engine: FakeEngine(mediaDuration: const Duration(milliseconds: 214000)),
+      );
+      await pumpWholeApp(tester, container: container);
+      PlayerHarness(container).play([testItem(_pid)]);
+      await tester.pumpAndSettle();
+      container.read(sidePanelProvider.notifier).toggle(WaxPanel.lyrics);
+      await tester.pumpAndSettle();
+      expect(find.byType(LyricsPanel), findsOneWidget);
+
+      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.lyricsAdd));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(tester.takeException(), isNull);
+      expect(find.byType(MetadataScreen), findsOneWidget);
+      expect(container.read(sidePanelProvider), isNull);
+      expect(find.byType(LyricsPanel), findsNothing);
+      container.read(queueControllerProvider.notifier).clear();
+      await tester.pump(const Duration(seconds: 1));
+    });
+  }
+
+  testWidgets('and the door leaves a queue panel alone', (tester) async {
+    _wide(tester);
+    final container = playbackContainer(
+      repo: FakeRepository(
+        sessionState: const SessionState(
+          authenticated: true,
+          user: WaxDeckUser(id: 'us-1', username: 'admin', roles: ['admin']),
+        ),
+      ),
+      engine: FakeEngine(mediaDuration: const Duration(milliseconds: 214000)),
+    );
+    PlayerHarness(container).play([testItem(_pid)]);
+    await pumpApp(tester, const LyricsPanel(), container: container);
+    container.read(sidePanelProvider.notifier).toggle(WaxPanel.queue);
+
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.lyricsAdd));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(container.read(sidePanelProvider), WaxPanel.queue);
   });
 
   testWidgets('the panel draws what is playing, not what opened it', (

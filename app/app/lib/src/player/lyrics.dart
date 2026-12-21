@@ -138,24 +138,29 @@ class _Absent extends ConsumerWidget {
       title: l10n.playerNoLyrics,
       actionLabel: admin ? l10n.playerAddLyrics : null,
       actionSemanticsId: admin ? SemanticsIds.lyricsAdd : null,
-      onAction: admin ? () => _openEditor(context, pid) : null,
+      onAction: admin ? () => _openEditor(context, ref, pid) : null,
       semanticsId: SemanticsIds.lyricsSurface,
     );
   }
 }
 
-/// Leaves for the editor, taking the sheet with it where there is one.
+/// Leaves for the editor, taking the sheet or the lyrics panel with it
+/// where there is one.
 ///
 /// A sheet left standing over a pushed screen is what back lands on, and
 /// what it lands on is the words for a track the listener has left. Every
 /// other sheet in the app pops before it pushes.
-void _openEditor(BuildContext context, String pid) {
+void _openEditor(BuildContext context, WidgetRef ref, String pid) {
   final router = GoRouter.of(context);
   // Only when this surface *is* the sheet. The same empty state is drawn
   // in the shell's panel, where the enclosing route is the page
   // underneath and popping it would take a screen the listener is still
   // on. A sheet is a `PopupRoute`; a page is not.
   if (ModalRoute.of(context) is PopupRoute) Navigator.of(context).pop();
+  // The panel would otherwise stay open beside the editor, a third of
+  // the screen for words the listener has just left. A queue panel is
+  // not this surface's to close.
+  ref.read(sidePanelProvider.notifier).closeIf(WaxPanel.lyrics);
   // Pushed, so back returns to what was underneath. The player is an
   // overlay beside the shell, and `pushInShell` leaves it first: a push
   // over it would stack a second shell beside the mounted one.

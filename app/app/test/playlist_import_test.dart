@@ -821,7 +821,7 @@ void main() {
       await check(tester, repo);
 
       expect(
-        find.text('"starred" is not an NSP field; NSP calls the star "loved".'),
+        find.text('"starred" is not an NSP field. NSP calls the star "loved".'),
         findsOneWidget,
       );
       expect(

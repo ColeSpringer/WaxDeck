@@ -1508,7 +1508,7 @@ void main() {
       await _pumpSection(tester, _signedInRepo(), SettingsSection.library);
       // A third party contacted is a consequence the title hides, so it
       // is printed rather than held behind a tip.
-      const sentence = 'Asks MusicBrainz; off files uploads unreviewed';
+      const sentence = 'Asks MusicBrainz. When off, files uploads unreviewed.';
       expect(find.text(sentence), findsOneWidget);
       expect(infoTipHolding(sentence), findsNothing);
     });
