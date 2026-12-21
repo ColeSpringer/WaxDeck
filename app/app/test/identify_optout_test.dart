@@ -86,7 +86,7 @@ void main() {
       reason: 'the account opted out, so the sheet opens off',
     );
     expect(
-      infoTipContaining('with the tags it has'),
+      infoTipContaining('with its own tags'),
       findsOne,
       reason: 'what the switch does is its tip, not a line under it',
     );
