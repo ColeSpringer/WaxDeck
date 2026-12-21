@@ -127,6 +127,21 @@ Each project declares its mode once (the `motion()` helper in the
 config), and the first test in each worker asserts the browser really is
 in it.
 
+## Semantics
+
+The web app builds no semantics tree for a visitor; a screen reader turns
+it on through the engine's placeholder. The driver finds everything
+through that tree, so the fixtures mark every context they open
+(`holdSemantics` in `tests/support/automation.ts`) and the app holds the
+tree from the first frame. A context a spec opens itself calls
+`holdSemantics` too, or every locator times out.
+
+`test.use({ semantics: 'reader' })` leaves the context unmarked: a
+visitor's page until `turnOnSemantics` fires the click a screen reader
+fires at the placeholder. The driver does that after every document it
+loads, so a test under it is a screen-reader user who turned the tree on
+late. A spec on `rawPage` turns it on itself, or never.
+
 ## Gates
 
 ```sh
@@ -146,11 +161,14 @@ as loud as a new violation - so the file stays as the seam for the next
 rule rather than as a tolerance. `--write-baseline` re-seeds it, and is
 only for the commit that adds a rule.
 
-Four spec files are exempt, each with its reason stated in
-`lint/conformance.mjs`, and they are exactly the four that step outside
+Six spec files are exempt, each with its reason stated in
+`lint/conformance.mjs`, and they are exactly the six that step outside
 the driver's page: the accessibility walk (`rawPage`; roles and names
-only, by contract), the desktop loopback (`rawPage`; it drives the IdP's
-own HTML form), and the two perf specs, which open contexts of their
+only, by contract), the visitor's login (`rawPage`; no semantics tree, so
+it types by keyboard and reads the engine's autofill form), the desktop
+loopback (`rawPage`; it drives the IdP's own HTML form), the web speed
+spec (`rawPage`; a visitor's page has no tree to wait on, so only the bare
+sleep is waived), and the two perf specs, which open contexts of their
 own: the web perf gate against its corpus stack, and the theme switch
 probe on the fixture stack, waived only the forced click and the
 numeric timeout. If you need the real `Page`, the question to answer
@@ -185,7 +203,8 @@ containers are up (`FEISHIN_BASE_URL`, `WAXDECK_DEX_SSO`).
 WaxDeck at all, on the build `index.html` hands each: Firefox the wasm
 build, as Chromium, and Safari the JavaScript one it is kept on:
 `engines.spec.ts` (which build was loaded), `ui`, `driver-smoke`,
-`fonts`, `url-strategy`, `music-search` and `prose`. They join when `WAXDECK_E2E_ENGINES=webkit,firefox` names them,
+`fonts`, `url-strategy`, `music-search`, `prose`, `visitor-login` and
+`perf-ui` (which skips itself in WebKit). They join when `WAXDECK_E2E_ENGINES=webkit,firefox` names them,
 which CI's `e2e-engines` job and the soak set, and need the browsers and
 their system libraries first (`npx playwright install --with-deps webkit
 firefox`).
@@ -209,6 +228,18 @@ the browsers there reach the local stack through the connection. Such a
 server keeps its own environment (and drops Firefox's volume preference
 unless started with `--unsafe`), so it needs its own null sink, and a
 virtual display for headed Firefox.
+
+## Web speed
+
+`perf-ui.spec.ts` gates what is a count and reports what is a time. A
+visitor's page (unmarked) must hold no `flt-semantics` node, and the track
+editor in a marked context holds at most its recorded platform views and
+semantics nodes (`EDITOR_CEILINGS`, which only go down). Scroll pacing on
+the tracks index and the track editor and the time of a push, a pop and a
+sidebar switch are reported as test annotations on unmarked contexts, in
+Chromium at 1x and 4x CPU throttling and in Firefox at 1x, and gate
+nothing: the wave runs beside them. The click points are read once per test
+from a marked context.
 
 ## Running
 

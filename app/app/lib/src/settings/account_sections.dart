@@ -60,39 +60,45 @@ class AccountSectionBody extends ConsumerWidget {
     // which is how it came to space its sections closer than the section
     // beside it in the same list.
     final sectionGap = WaxLayout.of(context).sectionGap;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    // Rows under one heading (or none) are grouped so each group is one
+    // section of the column, painting on its own.
+    return SectionColumn(
       children: <Widget>[
         // The leading gap too: `_Group` opens its sibling bodies at the
         // section gap, so a hand-written 16 here is the same body-to-body
         // jump under one app bar that the rest of this fixed.
         SizedBox(height: sectionGap),
-        SettingAnchor(
-          id: 'display-name',
-          child: WaxOptionRow(
-            title: user?.label ?? l10n.settingsAccountSignedIn,
-            subtitle: user?.username,
-            glyph: WaxIcons.settings,
-            semanticsId: SemanticsIds.setting('display-name'),
-          ),
-        ),
-        SettingAnchor(
-          id: 'password',
-          child: WaxSettingRow(
-            title: l10n.settingsPasswordTitle,
-            help: l10n.settingsPasswordHelp,
-            control: WaxButton(
-              label: l10n.settingsPasswordChangeAction,
-              kind: WaxButtonKind.tonal,
-              semanticsId: SemanticsIds.setting('password'),
-              onPressed: user == null
-                  ? null
-                  : () => showDialog<void>(
-                      context: context,
-                      builder: (_) => _PasswordDialog(userId: user.id),
-                    ),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            SettingAnchor(
+              id: 'display-name',
+              child: WaxOptionRow(
+                title: user?.label ?? l10n.settingsAccountSignedIn,
+                subtitle: user?.username,
+                glyph: WaxIcons.settings,
+                semanticsId: SemanticsIds.setting('display-name'),
+              ),
             ),
-          ),
+            SettingAnchor(
+              id: 'password',
+              child: WaxSettingRow(
+                title: l10n.settingsPasswordTitle,
+                help: l10n.settingsPasswordHelp,
+                control: WaxButton(
+                  label: l10n.settingsPasswordChangeAction,
+                  kind: WaxButtonKind.tonal,
+                  semanticsId: SemanticsIds.setting('password'),
+                  onPressed: user == null
+                      ? null
+                      : () => showDialog<void>(
+                          context: context,
+                          builder: (_) => _PasswordDialog(userId: user.id),
+                        ),
+                ),
+              ),
+            ),
+          ],
         ),
         SizedBox(height: sectionGap),
         const ListeningSection(),
@@ -117,18 +123,23 @@ class AccountSectionBody extends ConsumerWidget {
           ),
         ),
         SizedBox(height: sectionGap),
-        SectionHeader(title: l10n.settingsGroupAbout),
-        const SettingAnchor(
-          id: 'about',
-          child: AboutRow(semanticsId: SemanticsIds.aboutRow),
-        ),
-        SizedBox(height: sectionGap),
-        WaxButton(
-          label: l10n.settingsSignOut,
-          kind: WaxButtonKind.destructive,
-          icon: WaxIcons.offline,
-          semanticsId: SemanticsIds.logoutButton,
-          onPressed: () => _signOut(ref),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            SectionHeader(title: l10n.settingsGroupAbout),
+            const SettingAnchor(
+              id: 'about',
+              child: AboutRow(semanticsId: SemanticsIds.aboutRow),
+            ),
+            SizedBox(height: sectionGap),
+            WaxButton(
+              label: l10n.settingsSignOut,
+              kind: WaxButtonKind.destructive,
+              icon: WaxIcons.offline,
+              semanticsId: SemanticsIds.logoutButton,
+              onPressed: () => _signOut(ref),
+            ),
+          ],
         ),
       ],
     );

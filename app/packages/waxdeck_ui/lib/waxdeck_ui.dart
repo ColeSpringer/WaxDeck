@@ -47,6 +47,7 @@ export 'src/components/reading_column.dart';
 export 'src/components/scaffold.dart';
 export 'src/components/screen_reader.dart';
 export 'src/components/secondary_tap.dart';
+export 'src/components/section_column.dart';
 export 'src/components/semantics_slots.dart';
 export 'src/components/settings.dart';
 export 'src/components/sheet.dart';

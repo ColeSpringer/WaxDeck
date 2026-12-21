@@ -211,25 +211,35 @@
       }
     }, 20000);
 
-    // The engine gives a password manager a hidden form beside the
-    // semantics tree, and since Flutter 3.50 screen readers and Tab find
-    // it there: an unnamed Submit button and copies of fields, ahead of
-    // the real ones. Semantics are always on here, so the real fields are
-    // in the semantics tree and the form holds only those copies; hidden
-    // from assistive technology and the Tab order, it still serves
-    // autofill, which reads neither. Copies join a form as fields blur.
+    // The engine gives a password manager a hidden form, and since Flutter
+    // 3.50 screen readers and Tab find it: an unnamed Submit input and
+    // copies of fields, ahead of the real ones. With the semantics tree off
+    // it also holds each field's real input once the field has been typed
+    // in, and the engine leaves it there after focus moves on, still
+    // holding the typed value. With the tree on it holds only the copies
+    // and the submit. Every input in the form is hidden from assistive
+    // technology and the Tab order except the focused one, which is the
+    // field being typed in and must stay visible. Hidden inputs still serve
+    // autofill, which reads neither mark. Never the form itself. The pass
+    // runs on every change to the host and on focus moving, since focus
+    // moves without a DOM change.
     window.addEventListener('flutter-first-frame', function () {
       document.querySelectorAll('flt-text-editing-host').forEach(function (host) {
         var hide = function () {
-          host.querySelectorAll(':scope > form').forEach(function (form) {
-            form.setAttribute('aria-hidden', 'true');
-            form.querySelectorAll('input').forEach(function (input) {
+          host.querySelectorAll(':scope > form input').forEach(function (input) {
+            if (input === document.activeElement) {
+              input.removeAttribute('aria-hidden');
+            } else {
+              input.setAttribute('aria-hidden', 'true');
               input.tabIndex = -1;
-            });
+            }
           });
         };
+        var settle = function () { window.setTimeout(hide, 0); };
         hide();
         new MutationObserver(hide).observe(host, { childList: true, subtree: true });
+        host.addEventListener('focusin', settle);
+        host.addEventListener('focusout', settle);
       });
     });
   </script>

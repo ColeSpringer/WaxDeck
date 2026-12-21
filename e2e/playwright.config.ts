@@ -83,9 +83,12 @@ const browserServer = process.env.WAXDECK_E2E_BROWSER_SERVER;
 // in CI, never a desktop's own. Anything else leaves it headless.
 const firefoxHeaded = ['1', 'true'].includes(process.env.WAXDECK_E2E_FIREFOX_HEADED ?? '');
 
-// The journeys that say whether an engine runs WaxDeck at all.
+// The journeys that say whether an engine runs WaxDeck at all, and the web
+// speed spec: its gates are counts that hold in every engine, and its
+// timings are the only ones taken in Firefox (WebKit skips the spec, Safari
+// stays on the JavaScript build).
 const crossEngine =
-  /[\\/](engines|ui|driver-smoke|fonts|url-strategy|music-search|prose)\.spec\.ts$/;
+  /[\\/](engines|ui|driver-smoke|fonts|url-strategy|music-search|prose|visitor-login|perf-ui)\.spec\.ts$/;
 
 export default defineConfig({
   testDir: './tests',

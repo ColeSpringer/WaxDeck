@@ -16,7 +16,9 @@ import 'artwork_store.dart';
 ///
 /// Warming happens when a scroll stops, never during one: a fling needs
 /// its frames more than the next screenful needs its covers, and a
-/// hundred fetches started under one is how a scroll janks.
+/// hundred fetches started under one is how a scroll janks. A stop is
+/// one the scroll has rested from for [settle], since a mouse wheel ends
+/// a scroll at every notch.
 ///
 /// A scrolling screen owns one and disposes it with itself, rather than
 /// watching one from a provider: a warm in flight when the screen leaves
@@ -28,6 +30,7 @@ class ArtworkPrecacher {
 
   int _generation = 0;
   bool _disposed = false;
+  Timer? _resting;
 
   /// How many warms are in flight at once.
   ///
@@ -38,9 +41,20 @@ class ArtworkPrecacher {
   /// never queue behind the ones that are not.
   static const int _inFlight = 3;
 
+  /// How long a scroll rests before its warm starts.
+  ///
+  /// A mouse wheel ends a scroll at every notch, and in a browser so does
+  /// every step of a trackpad (both arrive as pointer scroll events), so
+  /// a scroll still going reports a stop every few dozen milliseconds.
+  /// Each one warming two viewports ahead put a few thousand fetches
+  /// under a fast wheel down the tracks index. A stop the next one
+  /// supersedes within this never fetches.
+  static const Duration settle = Duration(milliseconds: 200);
+
   /// Warms [urls] - the covers just past the viewport, which the caller
   /// is the one able to name, since it is the one that knows where its
-  /// viewport ends. A second call supersedes the first: the scroll
+  /// viewport ends. Starts once the scroll has rested for [settle]. A
+  /// second call supersedes the first, waiting or in flight: the scroll
   /// moved, and where it stopped is a better guess than where it stopped
   /// before.
   ///
@@ -54,27 +68,41 @@ class ArtworkPrecacher {
   }) {
     if (_disposed || urls.isEmpty) return;
     final generation = ++_generation;
-    unawaited(() async {
-      for (var i = 0; i < urls.length; i += _inFlight) {
-        if (_disposed || generation != _generation) return;
-        final batch = <Future<void>>[];
-        for (var j = i; j < i + _inFlight && j < urls.length; j++) {
-          final url = urls[j];
-          if (url == null || url.isEmpty) continue;
-          batch.add(store.warm(url, px));
-        }
-        try {
-          await Future.wait(batch);
-        } catch (_) {
-          // Nothing is awaiting this loop, so an escaping error would be
-          // an unhandled one. A cover that would not warm is a cover
-          // that gets fetched when it is drawn.
-        }
-      }
-    }());
+    _resting?.cancel();
+    _resting = Timer(
+      settle,
+      () => unawaited(_warm(generation, store, urls, px)),
+    );
   }
 
-  void dispose() => _disposed = true;
+  Future<void> _warm(
+    int generation,
+    ArtworkStore store,
+    List<String?> urls,
+    int px,
+  ) async {
+    for (var i = 0; i < urls.length; i += _inFlight) {
+      if (_disposed || generation != _generation) return;
+      final batch = <Future<void>>[];
+      for (var j = i; j < i + _inFlight && j < urls.length; j++) {
+        final url = urls[j];
+        if (url == null || url.isEmpty) continue;
+        batch.add(store.warm(url, px));
+      }
+      try {
+        await Future.wait(batch);
+      } catch (_) {
+        // Nothing is awaiting this loop, so an escaping error would be
+        // an unhandled one. A cover that would not warm is a cover that
+        // gets fetched when it is drawn.
+      }
+    }
+  }
+
+  void dispose() {
+    _disposed = true;
+    _resting?.cancel();
+  }
 }
 
 /// How far past the built rows a warm reaches, in viewports.

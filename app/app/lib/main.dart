@@ -13,6 +13,7 @@ import 'src/desktop/desktop_ports_io.dart'
     if (dart.library.js_interop) 'src/desktop/desktop_ports_stub.dart';
 import 'src/providers.dart';
 import 'src/shell/automation_semantics.dart';
+import 'src/shell/semantics_placeholder/semantics_placeholder.dart';
 import 'src/shell/url_strategy/url_strategy.dart';
 import 'src/sync/refresh_pacing.dart';
 
@@ -25,9 +26,9 @@ Future<void> main() async {
   // Before anything can decode a cover: this app draws grids of them,
   // and the framework's defaults are sized for apps that draw a few.
   applyArtworkImageCacheBounds();
-  // Browser automation drives the web build through the semantics tree, so
-  // there semantics must be live from the first frame, not gated on a
-  // screen reader announcing itself.
+  // The e2e harness drives the web build through the semantics tree, so a
+  // page it marks holds the tree from the first frame. Everywhere else the
+  // tree waits for a screen reader to turn it on.
   holdSemanticsForAutomation();
   // Points just_audio at mpv on desktop and bounds its player release on the
   // web; no-op on mobile.
@@ -56,6 +57,9 @@ Future<void> main() async {
   // defects they cannot handle on purpose, and until this is installed
   // there is nothing on the other end of that.
   installDefectHandlers(container);
+  // In the app's language before the first frame, since a reader can reach
+  // the web engine's placeholder during the boot screen. No-op off the web.
+  labelSemanticsPlaceholder(container);
   await initMediaSession(container);
   runApp(
     UncontrolledProviderScope(container: container, child: const WaxDeckApp()),

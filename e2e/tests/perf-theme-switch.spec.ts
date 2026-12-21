@@ -1,5 +1,6 @@
 import { test, expect, Page } from './fixtures';
 import { T } from './driver/budgets';
+import { holdSemantics } from './support/automation';
 import { clickToward, rectAtRest } from './driver/gestures';
 import {
   measureThemeSwitchPacing,
@@ -65,6 +66,9 @@ test.describe('theme switch pacing', () => {
         colorScheme: 'light',
       });
       try {
+        // Measured with the automation tree on, the cost a screen-reader
+        // user pays; it is also what finds the controls.
+        await holdSemantics(context);
         const page = await context.newPage();
         expect(await noPreferenceMotion(page), 'motion is not reduced in this context').toBe(
           true,

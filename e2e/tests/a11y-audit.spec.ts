@@ -1,6 +1,7 @@
 import { test, expect } from './fixtures';
 import { T } from './driver';
 import { typeInto } from './driver/gestures';
+import { turnOnSemantics } from './support/automation';
 
 // The screen-reader groundwork audit: complete login, browse, and play
 // using only the accessibility tree (roles and accessible names), never
@@ -9,12 +10,15 @@ import { typeInto } from './driver/gestures';
 // remaining verdict is how real screen readers narrate it on their own
 // platforms.
 //
-// The one spec that asks for `rawPage`, and the reason it may: every
+// A spec that asks for `rawPage`, and the reason it may: every
 // other file drives the app through the driver, whose locators are
 // semantics identifiers - which is precisely the tree this journey is
 // forbidden to use. The exemption is declared in lint/conformance.mjs
 // beside the others.
-test.use({ session: 'signed-out' });
+//
+// Unmarked, as a screen-reader user's page is: the app holds no tree
+// until the reader turns it on, which is the first thing the walk does.
+test.use({ session: 'signed-out', semantics: 'reader' });
 
 test('login, browse, and play are completable through roles and names', async ({
   account,
@@ -23,6 +27,28 @@ test('login, browse, and play are completable through roles and names', async ({
 }) => {
   await libraryReady();
   await page.goto('/');
+
+  // The way in: the engine's placeholder, named in the app's language,
+  // first in the page's reading order, where a screen reader's browse
+  // mode meets it. Not by the browser's own Tab: the app takes the
+  // keyboard into its view as it boots, and Tab moves through the app
+  // (visitor-login.spec.ts). The tree stays off until it is activated.
+  const placeholder = page.getByRole('button', { name: 'Turn on accessibility', exact: true });
+  await expect(placeholder).toHaveCount(1, { timeout: T.nav });
+  // The boot skeleton leaves after the first frame: the app has drawn.
+  await page.locator('#wax-boot').waitFor({ state: 'detached', timeout: T.nav });
+  expect(
+    await page.evaluate(() => {
+      const first = document.body.firstElementChild;
+      return [first?.tagName, first?.getAttribute('tabindex')];
+    }),
+  ).toEqual(['FLT-SEMANTICS-PLACEHOLDER', '0']);
+  expect(
+    await page.evaluate(
+      () => document.querySelector('flt-semantics-host')?.childElementCount ?? 0,
+    ),
+  ).toBe(0);
+  await turnOnSemantics(page);
 
   // Login: labeled text fields and a named button.
   const username = page.getByRole('textbox', { name: 'Username' });

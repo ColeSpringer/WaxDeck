@@ -13,7 +13,6 @@ import '../tokens/radii.dart';
 import '../tokens/spacing.dart';
 import '../tokens/typography.dart';
 import 'controls.dart';
-import 'prose.dart';
 
 /// Holds a value to [max] code points, which is how a server's length
 /// bound counts. It enforces as the framework's own length limit does on
@@ -576,10 +575,12 @@ class _WaxTextFieldState extends State<WaxTextField> {
             ),
             // Excluded for the same reason the label above is: the
             // field carries this string as its hint, and a second node
-            // repeating it is one more stop reading the same words.
+            // repeating it is one more stop reading the same words. Plain
+            // text, not WaxProse: a selectable area costs every frame on
+            // the web, and one line of help is not worth it.
             child: _NoIntrinsicWidth(
               child: ExcludeSemantics(
-                child: WaxProse(
+                child: Text(
                   error ?? helper!,
                   style: WaxType.bodySmall.copyWith(
                     color: error != null ? colors.error : colors.textTertiary,

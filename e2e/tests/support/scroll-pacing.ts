@@ -34,6 +34,12 @@ export interface ScrollPacingOptions {
   /// Pause between wheel events, which is what makes the scroll
   /// human-paced rather than a single jump.
   stepPauseMs?: number;
+  /// Each wheel event's pixels, in order, in place of `steps` events of
+  /// `deltaY`: a form scrolled down and back.
+  deltas?: number[];
+  /// Where the pointer sits while wheeling. The viewport's centre by
+  /// default.
+  at?: { x: number; y: number };
 }
 
 interface Collector {
@@ -84,7 +90,9 @@ export async function measureScrollPacing(
   page: Page,
   options: ScrollPacingOptions = {},
 ): Promise<ScrollPacing> {
-  const { steps = 120, deltaY = 600, stepPauseMs = 100 } = options;
+  const { steps: stepCount = 120, deltaY = 600, stepPauseMs = 100, at } = options;
+  const deltas = options.deltas ?? Array<number>(stepCount).fill(deltaY);
+  const steps = deltas.length;
 
   await page.evaluate(START_COLLECTOR);
   // A context created without an explicit viewport reports none, and the
@@ -93,9 +101,9 @@ export async function measureScrollPacing(
   const viewport =
     page.viewportSize() ??
     (await page.evaluate(() => ({ width: innerWidth, height: innerHeight })));
-  await page.mouse.move(viewport.width / 2, viewport.height / 2);
-  for (let i = 0; i < steps; i++) {
-    await page.mouse.wheel(0, deltaY);
+  await page.mouse.move(at?.x ?? viewport.width / 2, at?.y ?? viewport.height / 2);
+  for (const delta of deltas) {
+    await page.mouse.wheel(0, delta);
     await page.waitForTimeout(stepPauseMs);
   }
   const frames: number[] = await page.evaluate(STOP_COLLECTOR);

@@ -165,24 +165,19 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
   @override
   void initState() {
     super.initState();
-    // Redraws dirty marks and the save bar as the user types.
-    _draft.addListener(_onDraftChanged);
+    // The rows, the sections and the save bar listen to the draft
+    // themselves; the pane only passes the dirtiness on to its host.
+    _draft.changeCount.addListener(_reportDirty);
   }
 
   /// The dirtiness last reported, so [MetadataPane.onDirtyChanged]
   /// fires on the edges rather than on every keystroke.
   var _reportedDirty = false;
 
-  void _onDraftChanged() {
-    if (!mounted) return;
-    setState(() {});
-    _reportDirty();
-  }
-
   void _reportDirty() {
     final onDirty = widget.onDirtyChanged;
     if (onDirty == null) return;
-    final dirty = _dirty;
+    final dirty = _draft.changeCount.value > 0;
     if (dirty != _reportedDirty) {
       _reportedDirty = dirty;
       onDirty(dirty);
@@ -192,7 +187,7 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
   @override
   void dispose() {
     _draft
-      ..removeListener(_onDraftChanged)
+      ..changeCount.removeListener(_reportDirty)
       ..dispose();
     super.dispose();
   }
@@ -379,12 +374,9 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
         ),
       );
     }
-    // One walk of the draft per frame: the bar's count, the dirty
-    // marks, and the section rows all read this same summary.
-    final changes = switch (editor) {
-      AsyncData(:final value) => _draft.changes(value),
-      _ => null,
-    };
+    // The draft measures itself against what is stored here, once per
+    // build; between builds each edit updates only what shows it.
+    if (editor case AsyncData(:final value)) _draft.attach(value);
     final padding = widget.embedded
         ? const EdgeInsets.all(WaxSpace.s16)
         : sizeClass.gutter.add(const EdgeInsets.only(bottom: WaxSpace.s32));
@@ -392,7 +384,7 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
       body: switch (editor) {
         AsyncData(:final value) => SingleChildScrollView(
           padding: padding,
-          child: _body(context, value, changes!, sizeClass),
+          child: _body(context, value, sizeClass),
         ),
         AsyncValue(hasError: true) => Padding(
           padding: padding,
@@ -409,14 +401,19 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
       // an error state (or a skeleton) would be saving against a state
       // the pane is not showing.
       foot: switch (editor) {
-        AsyncData(:final value) => MetadataSaveBar(
-          count: changes!.count,
-          busy: busy,
-          saving: busyBy(_Work.save),
-          onSave: () => _save(value),
-          writeBackFailures: _writeBackFailures,
-          onDismissFailures: () =>
-              setState(() => _writeBackFailures = const []),
+        AsyncData(:final value) => ListenableBuilder(
+          listenable: _draft.changeCount,
+          // Read at build, so a count refreshed silently by a pane
+          // rebuild is never cached away.
+          builder: (context, _) => MetadataSaveBar(
+            count: _draft.changeCount.value,
+            busy: busy,
+            saving: busyBy(_Work.save),
+            onSave: () => _save(value),
+            writeBackFailures: _writeBackFailures,
+            onDismissFailures: () =>
+                setState(() => _writeBackFailures = const []),
+          ),
         ),
         _ => null,
       },
@@ -426,11 +423,10 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
   Widget _body(
     BuildContext context,
     MetadataEditorState state,
-    MetadataChanges changes,
     WaxSizeClass sizeClass,
   ) {
     final left = <Widget>[
-      _fieldsSection(context, state, changes),
+      _fieldsSection(context, state),
       MetadataCreditsSection(state: state, draft: _draft, busy: busy),
       MetadataTagsSection(state: state, draft: _draft, busy: busy),
       if (state.metadata.mediaType == MediaType.audiobook)
@@ -466,10 +462,14 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
       const SizedBox(height: WaxSpace.s32),
       _actionsSection(context, state),
     ];
+    // Each section paints on its own layer (SectionColumn), so a scroll
+    // or a caret blink repaints none of the others.
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        _Header(pid: widget.pid, state: state),
+        RepaintBoundary(
+          child: _Header(pid: widget.pid, state: state),
+        ),
         const SizedBox(height: WaxSpace.s24),
         // Embedded keeps one column whatever the window says: the pane
         // is the narrow half of a split, and the size class describes
@@ -481,40 +481,26 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Expanded(
-                flex: 3,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: left,
-                ),
-              ),
+              Expanded(flex: 3, child: SectionColumn(children: left)),
               const SizedBox(width: WaxSpace.s32),
-              Expanded(
-                flex: 2,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: right,
-                ),
-              ),
+              Expanded(flex: 2, child: SectionColumn(children: right)),
             ],
           )
-        else ...<Widget>[
-          ...left,
-          const SizedBox(height: WaxSpace.s32),
-          ...right,
-        ],
+        else
+          SectionColumn(
+            children: <Widget>[
+              ...left,
+              const SizedBox(height: WaxSpace.s32),
+              ...right,
+            ],
+          ),
       ],
     );
   }
 
   /// The fields, one typed row each, and the switches that shape the
   /// save. No button: the save bar is the button.
-  Widget _fieldsSection(
-    BuildContext context,
-    MetadataEditorState state,
-    MetadataChanges changes,
-  ) {
-    final changed = changes.fields;
+  Widget _fieldsSection(BuildContext context, MetadataEditorState state) {
     final l10n = context.l10n;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -525,7 +511,6 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
             field: field,
             state: state,
             draft: _draft,
-            dirty: changed.containsKey(field.name),
             busy: busy,
             onToggleLock: () => _run(
               _Work.lock,
@@ -604,16 +589,19 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         SectionHeader(title: l10n.metadataReleaseTitle),
-        WaxSettingRow(
-          title: l10n.metadataUnofficialTitle,
-          control: WaxSwitch(
-            label: l10n.metadataUnofficialTitle,
-            value: _draft.unofficialValue(stored: state.metadata.unofficial),
-            semanticsId: SemanticsIds.unofficialSwitch,
-            // Disabled while a save is in flight: a flip back to the
-            // seeded value mid-save reads as untouched once the refetch
-            // lands, and the second decision would be discarded.
-            onChanged: busy ? null : (v) => _draft.setUnofficial(value: v),
+        ListenableBuilder(
+          listenable: _draft.partListenable(MetadataPart.unofficial),
+          builder: (context, _) => WaxSettingRow(
+            title: l10n.metadataUnofficialTitle,
+            control: WaxSwitch(
+              label: l10n.metadataUnofficialTitle,
+              value: _draft.unofficialValue(stored: state.metadata.unofficial),
+              semanticsId: SemanticsIds.unofficialSwitch,
+              // Disabled while a save is in flight: a flip back to the
+              // seeded value mid-save reads as untouched once the refetch
+              // lands, and the second decision would be discarded.
+              onChanged: busy ? null : (v) => _draft.setUnofficial(value: v),
+            ),
           ),
         ),
       ],
@@ -622,67 +610,72 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
 
   Widget _actionsSection(BuildContext context, MetadataEditorState state) {
     final l10n = context.l10n;
-    // A kind change leaves for what the item became, so it waits for
-    // the draft to be saved or dropped rather than discarding it.
-    final kindBlocked = busy || !_draft.changes(state).isEmpty;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         SectionHeader(title: l10n.metadataIdentificationTitle),
-        Wrap(
-          spacing: WaxSpace.s8,
-          runSpacing: WaxSpace.s8,
-          children: <Widget>[
-            WaxButton(
-              label: l10n.metadataRematch,
-              kind: WaxButtonKind.tonal,
-              icon: WaxIcons.search,
-              detail: l10n.metadataRematchHelp,
-              semanticsId: SemanticsIds.metadataRematch,
-              busy: busyBy(_Work.rematch),
-              onPressed: busy ? null : _rematch,
-            ),
-            WaxButton(
-              label: l10n.metadataFetch,
-              kind: WaxButtonKind.tonal,
-              icon: WaxIcons.downloads,
-              detail: l10n.metadataFetchHelp,
-              semanticsId: SemanticsIds.metadataEnrich,
-              busy: busyBy(_Work.enrich),
-              onPressed: busy ? null : () => _enrich(state),
-            ),
-            // What the item is, beside how it is identified: a book read
-            // as music is put right here rather than by editing fields
-            // a track does not have.
-            if (state.metadata.mediaType == MediaType.music)
-              WaxButton(
-                label: l10n.libraryKindToBook,
-                kind: WaxButtonKind.tonal,
-                icon: WaxIcons.audiobooks,
-                semanticsId: SemanticsIds.itemMenuKindBook,
-                onPressed: kindBlocked
-                    ? null
-                    : () => confirmSetKind(
-                        context,
-                        pids: [widget.pid],
-                        to: 'audiobook',
-                      ),
-              )
-            else if (state.metadata.mediaType == MediaType.audiobook)
-              WaxButton(
-                label: l10n.libraryKindToMusic,
-                kind: WaxButtonKind.tonal,
-                icon: WaxIcons.music,
-                semanticsId: SemanticsIds.itemMenuKindMusic,
-                onPressed: kindBlocked
-                    ? null
-                    : () => confirmSetKind(
-                        context,
-                        pids: [widget.pid],
-                        to: 'music',
-                      ),
-              ),
-          ],
+        // A kind change leaves for what the item became, so it waits for
+        // the draft to be saved or dropped rather than discarding it.
+        ListenableBuilder(
+          listenable: _draft.changeCount,
+          builder: (_, _) {
+            final kindBlocked = busy || _draft.changeCount.value > 0;
+            return Wrap(
+              spacing: WaxSpace.s8,
+              runSpacing: WaxSpace.s8,
+              children: <Widget>[
+                WaxButton(
+                  label: l10n.metadataRematch,
+                  kind: WaxButtonKind.tonal,
+                  icon: WaxIcons.search,
+                  detail: l10n.metadataRematchHelp,
+                  semanticsId: SemanticsIds.metadataRematch,
+                  busy: busyBy(_Work.rematch),
+                  onPressed: busy ? null : _rematch,
+                ),
+                WaxButton(
+                  label: l10n.metadataFetch,
+                  kind: WaxButtonKind.tonal,
+                  icon: WaxIcons.downloads,
+                  detail: l10n.metadataFetchHelp,
+                  semanticsId: SemanticsIds.metadataEnrich,
+                  busy: busyBy(_Work.enrich),
+                  onPressed: busy ? null : () => _enrich(state),
+                ),
+                // What the item is, beside how it is identified: a book read
+                // as music is put right here rather than by editing fields
+                // a track does not have.
+                if (state.metadata.mediaType == MediaType.music)
+                  WaxButton(
+                    label: l10n.libraryKindToBook,
+                    kind: WaxButtonKind.tonal,
+                    icon: WaxIcons.audiobooks,
+                    semanticsId: SemanticsIds.itemMenuKindBook,
+                    onPressed: kindBlocked
+                        ? null
+                        : () => confirmSetKind(
+                            context,
+                            pids: [widget.pid],
+                            to: 'audiobook',
+                          ),
+                  )
+                else if (state.metadata.mediaType == MediaType.audiobook)
+                  WaxButton(
+                    label: l10n.libraryKindToMusic,
+                    kind: WaxButtonKind.tonal,
+                    icon: WaxIcons.music,
+                    semanticsId: SemanticsIds.itemMenuKindMusic,
+                    onPressed: kindBlocked
+                        ? null
+                        : () => confirmSetKind(
+                            context,
+                            pids: [widget.pid],
+                            to: 'music',
+                          ),
+                  ),
+              ],
+            );
+          },
         ),
       ],
     );
@@ -879,27 +872,24 @@ class _OriginBlock extends StatelessWidget {
     final colors = WaxColors.of(context);
     final l10n = context.l10n;
     final style = WaxType.caption.copyWith(color: colors.textTertiary);
-    // Selectable either way; for a curator a plain tap still edits, and
-    // the glyph says so.
-    final text = WaxProse.block(
-      onTap: onEdit,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Flexible(child: Text(line, style: style)),
-          if (onEdit != null) ...<Widget>[
-            const SizedBox(width: WaxSpace.s4),
-            WaxIcon(
-              WaxIcons.edit,
-              // The caption's own size through the scaler, so the glyph
-              // stays matched to the words under nonlinear scaling too.
-              size: MediaQuery.textScalerOf(context)
-                  .scale(style.fontSize ?? 12),
-              color: colors.textTertiary,
-            ),
-          ],
+    // Plain text, not selectable: one line, and a selectable area costs
+    // every frame on the web. For a curator a tap edits, and the glyph
+    // says so.
+    final text = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Flexible(child: Text(line, style: style)),
+        if (onEdit != null) ...<Widget>[
+          const SizedBox(width: WaxSpace.s4),
+          WaxIcon(
+            WaxIcons.edit,
+            // The caption's own size through the scaler, so the glyph
+            // stays matched to the words under nonlinear scaling too.
+            size: MediaQuery.textScalerOf(context).scale(style.fontSize ?? 12),
+            color: colors.textTertiary,
+          ),
         ],
-      ),
+      ],
     );
     if (onEdit == null) return text;
     final radius = BorderRadius.circular(WaxRadius.r6);

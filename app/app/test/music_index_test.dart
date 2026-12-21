@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:waxdeck/src/artwork/artwork_precache.dart';
 import 'package:waxdeck/src/books/book_bucket_screen.dart';
 import 'package:waxdeck/src/books/book_dimension.dart';
 import 'package:waxdeck/src/books/books_screen.dart';
@@ -344,6 +346,7 @@ void main() {
     final drawn = artwork.requested.toSet();
     await tester.drag(find.byType(Scrollable).first, const Offset(0, -600));
     await tester.pumpAndSettle();
+    await tester.pump(ArtworkPrecacher.settle);
 
     expect(artwork.warmed, isNotEmpty);
     // Only rows the list had not built when the scroll stopped: the ones
@@ -358,6 +361,42 @@ void main() {
     expect(artwork.warmed.map((w) => w.px).toSet(), <int>{
       MediaListRow.defaultArtSize.ceil(),
     });
+  });
+
+  testWidgets('a mouse wheel still turning warms nothing until it rests', (
+    tester,
+  ) async {
+    // A wheel ends a scroll at every notch, so a fast wheel down a long
+    // list is a stop every few dozen milliseconds: warming at each one
+    // put thousands of fetches under the scroll.
+    final repository = FakeRepository(
+      items: <ItemSummary>[
+        for (var i = 0; i < 200; i++)
+          _track('Track $i', artUrl: '/art/track-$i'),
+      ],
+    );
+    final artwork = FakeArtworkStore();
+    await _pump(
+      tester,
+      const MusicListingScreen(),
+      repository,
+      artwork: artwork,
+    );
+    final wheel = TestPointer(1, PointerDeviceKind.mouse)
+      ..hover(tester.getCenter(find.byType(Scrollable).first));
+    for (var notch = 0; notch < 6; notch++) {
+      await tester.sendEventToBinding(wheel.scroll(const Offset(0, 120)));
+      await tester.pump(const Duration(milliseconds: 40));
+    }
+    expect(artwork.warmed, isEmpty);
+
+    await tester.pump(ArtworkPrecacher.settle);
+    expect(artwork.warmed, isNotEmpty);
+    expect(
+      artwork.warmed.length,
+      artwork.warmed.map((w) => w.url).toSet().length,
+      reason: 'one warm, from where the wheel came to rest',
+    );
   });
 
   testWidgets('the index warms the entity art past its viewport', (
@@ -378,6 +417,7 @@ void main() {
 
     await tester.drag(find.byType(Scrollable).first, const Offset(0, -600));
     await tester.pumpAndSettle();
+    await tester.pump(ArtworkPrecacher.settle);
 
     expect(artwork.warmed, isNotEmpty);
     expect(

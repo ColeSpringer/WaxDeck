@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures';
+import type { App } from './driver';
 
 // The music domain over the real stack: the hub's ways in, an index in
 // both of its orders with the alphabet rail beside the A-to-Z one, a
@@ -50,7 +51,7 @@ test('the sort toggle swaps the index order and the rail with it', async ({ app,
     .toBeTruthy();
 });
 
-test('search answers a typed query and opens what it finds', async ({ app }) => {
+const searchJourney = async ({ app }: { app: App }) => {
   await app.nav.enter('home');
 
   // The sidebar header is where the layout system puts search at this
@@ -75,6 +76,17 @@ test('search answers a typed query and opens what it finds', async ({ app }) => 
 
   // A track hit is a thing to play, not a place to go.
   await app.search.play('tracks', 0);
+};
+
+test('search answers a typed query and opens what it finds', searchJourney);
+
+// The same query typed after the tree was turned on late, as a screen
+// reader does on a page that booted without it.
+test.describe('with the tree turned on late, as a screen reader does', () => {
+  test.use({ semantics: 'reader' });
+  test.skip(({ browserName }) => browserName !== 'chromium', 'the late switch is covered in Chromium');
+
+  test('search answers a typed query and opens what it finds', searchJourney);
 });
 
 test('playlists is reachable from the music section at sidebar width', async ({ app }) => {

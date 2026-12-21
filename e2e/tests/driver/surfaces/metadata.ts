@@ -7,6 +7,7 @@
 import { Locator } from '@playwright/test';
 import { SemanticsIds, sem } from '../../semantics-ids';
 import { Surface } from '../context';
+import { loaded } from '../nav';
 import { T } from '../budgets';
 import { longPressOn, typeInto, wheelIntoReach } from '../gestures';
 
@@ -70,6 +71,7 @@ export class Metadata extends Surface {
   /// Cold-load the artist / release-group editor on one entity pid.
   async openEntityEditor(pid: string): Promise<void> {
     await this.ctx.page.goto(`/metadata/${pid}`);
+    await loaded(this.ctx.page);
     await this.entityEditor().waitFor({ timeout: T.nav });
   }
 
@@ -105,6 +107,7 @@ export class Metadata extends Surface {
   /// Cold-load the workbench on one release and wait for its list.
   async openWorkbench(albumPid: string): Promise<void> {
     await this.ctx.page.goto(`/metadata/${albumPid}`);
+    await loaded(this.ctx.page);
     await this.workbench().waitFor({ timeout: T.nav });
     await this.ctx.page
       .locator(sem(SemanticsIds.workbenchList))

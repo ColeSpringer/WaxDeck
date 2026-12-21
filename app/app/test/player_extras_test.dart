@@ -159,10 +159,10 @@ void main() {
       );
     });
 
-    // The web engine reports accessible navigation to every visitor once
-    // the app holds the semantics tree on, so there it is no reader.
+    // The web engine reports accessible navigation once the app holds the
+    // semantics tree on under browser automation, so there it is no reader.
     testWidgets('but goes away as ever where accessible navigation is held '
-        'on for everyone', (tester) async {
+        'on under browser automation', (tester) async {
       _phone(tester);
       // As the hold on the semantics tree sets it, without the handle a
       // widget test must let go of before its teardowns run.

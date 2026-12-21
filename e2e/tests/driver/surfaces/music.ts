@@ -9,6 +9,7 @@ import {
   semPrefix,
 } from '../../semantics-ids';
 import { Surface } from '../context';
+import { loaded } from '../nav';
 import { T } from '../budgets';
 import { chooseFromMenu, chooseOnce, clickThrough, wheelIntoReach } from '../gestures';
 
@@ -114,6 +115,7 @@ export class Music extends Surface {
     const { albumPid } = await this.ctx.api.get('/items/{pid}', { path: { pid } });
     expect(albumPid, `${pid} should belong to an album`).toBeTruthy();
     await this.ctx.page.goto(`/music/albums/${encodeURIComponent(albumPid!)}`);
+    await loaded(this.ctx.page);
     await this.entityPlay().waitFor({ timeout: T.nav });
   }
 

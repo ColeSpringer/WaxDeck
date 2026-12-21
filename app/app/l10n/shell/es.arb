@@ -70,6 +70,7 @@
   "shellReadOnlyBanner": "Modo de solo lectura: subidas, ediciones y eliminaciones en pausa",
   "shellReconnecting": "Reconectando",
   "shellReload": "Volver a cargar",
+  "shellSemanticsPlaceholder": "Activar la accesibilidad",
   "shellServerOutdated": "El servidor se ha actualizado. Reinicia WaxDeck para ponerte al día.",
   "shellSignOut": "Cerrar sesión",
   "shellWindowTitleItem": "{title} · {artist}",

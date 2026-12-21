@@ -470,8 +470,7 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
     final changed = _changed(curation);
     final artist = widget.entity == EditableEntity.artist;
     return ReadingColumn(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: SectionColumn(
         children: <Widget>[
           // The cover, for the one entity whose picture is its own: a
           // release group draws its releases' art and manages nothing
@@ -489,77 +488,87 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
             ),
             const SizedBox(height: WaxSpace.s24),
           ],
-          SectionHeader(title: l10n.musicAlbumEditorNamesTitle),
-          for (final field in widget.entity.fields) ...<Widget>[
-            if (field == 'type')
-              WaxChoice<String>(
-                label: _labelOf(l10n, field),
-                // Staged over seeded, never the curation map: after
-                // a save the seed already holds what was sent, so
-                // the picker keeps it while the refetch is in
-                // flight instead of snapping to the stale value.
-                value: _typeStaged ?? _typeSeeded ?? '',
-                semanticsId: SemanticsIds.metadataField(field),
-                options: kReleaseGroupTypes,
-                labelFor: (value) => _typeLabelOf(l10n, value),
-                onChanged: _busy
-                    ? null
-                    : (v) => setState(() => _typeStaged = v),
-              )
-            else
-              _EntityFieldRow(
-                label: _labelOf(l10n, field),
-                wire: field,
-                controller: _controllerFor(field, _storedOf(curation, field)),
-                curated: curation[field],
-                dirty: changed.containsKey(field),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              SectionHeader(title: l10n.musicAlbumEditorNamesTitle),
+              for (final field in widget.entity.fields) ...<Widget>[
+                if (field == 'type')
+                  WaxChoice<String>(
+                    label: _labelOf(l10n, field),
+                    // Staged over seeded, never the curation map: after
+                    // a save the seed already holds what was sent, so
+                    // the picker keeps it while the refetch is in
+                    // flight instead of snapping to the stale value.
+                    value: _typeStaged ?? _typeSeeded ?? '',
+                    semanticsId: SemanticsIds.metadataField(field),
+                    options: kReleaseGroupTypes,
+                    labelFor: (value) => _typeLabelOf(l10n, value),
+                    onChanged: _busy
+                        ? null
+                        : (v) => setState(() => _typeStaged = v),
+                  )
+                else
+                  _EntityFieldRow(
+                    label: _labelOf(l10n, field),
+                    wire: field,
+                    controller: _controllerFor(
+                      field,
+                      _storedOf(curation, field),
+                    ),
+                    curated: curation[field],
+                    dirty: changed.containsKey(field),
+                  ),
+                const SizedBox(height: WaxSpace.s12),
+              ],
+              const SizedBox(height: WaxSpace.s12),
+              // The item editor's own switches, down to the semantics
+              // identifiers. Write-back reaches the member files: an
+              // artist's sort, a release group's id.
+              WaxSettingRow(
+                title: l10n.metadataWriteBackTitle,
+                info: artist
+                    ? l10n.musicFieldArtistWriteBackHelp
+                    : l10n.musicFieldReleaseGroupWriteBackHelp,
+                control: WaxSwitch(
+                  label: l10n.metadataWriteBackTitle,
+                  value: _writeBack,
+                  semanticsId: SemanticsIds.metadataWriteback,
+                  onChanged: (v) => setState(() => _writeBack = v),
+                ),
               ),
-            const SizedBox(height: WaxSpace.s12),
-          ],
-          const SizedBox(height: WaxSpace.s12),
-          // The item editor's own switches, down to the semantics
-          // identifiers. Write-back reaches the member files: an
-          // artist's sort, a release group's id.
-          WaxSettingRow(
-            title: l10n.metadataWriteBackTitle,
-            info: artist
-                ? l10n.musicFieldArtistWriteBackHelp
-                : l10n.musicFieldReleaseGroupWriteBackHelp,
-            control: WaxSwitch(
-              label: l10n.metadataWriteBackTitle,
-              value: _writeBack,
-              semanticsId: SemanticsIds.metadataWriteback,
-              onChanged: (v) => setState(() => _writeBack = v),
-            ),
-          ),
-          WaxSettingRow(
-            title: l10n.metadataLockTitle,
-            info: l10n.metadataLockHelp,
-            control: WaxSwitch(
-              label: l10n.metadataLockTitle,
-              value: _lock,
-              semanticsId: SemanticsIds.metadataLock,
-              onChanged: (v) => setState(() => _lock = v),
-            ),
-          ),
-          WaxSettingRow(
-            title: l10n.metadataForceTitle,
-            info: l10n.metadataForceHelp,
-            control: WaxSwitch(
-              label: l10n.metadataForceTitle,
-              value: _force,
-              semanticsId: SemanticsIds.metadataForce,
-              onChanged: (v) => setState(() => _force = v),
-            ),
-          ),
-          const SizedBox(height: WaxSpace.s16),
-          WaxButton(
-            label: changed.isEmpty
-                ? l10n.commonSave
-                : l10n.musicAlbumEditorSaveChanges(changed.length),
-            icon: WaxIcons.check,
-            semanticsId: SemanticsIds.metadataSave,
-            onPressed: changed.isEmpty || _busy ? null : () => _save(changed),
+              WaxSettingRow(
+                title: l10n.metadataLockTitle,
+                info: l10n.metadataLockHelp,
+                control: WaxSwitch(
+                  label: l10n.metadataLockTitle,
+                  value: _lock,
+                  semanticsId: SemanticsIds.metadataLock,
+                  onChanged: (v) => setState(() => _lock = v),
+                ),
+              ),
+              WaxSettingRow(
+                title: l10n.metadataForceTitle,
+                info: l10n.metadataForceHelp,
+                control: WaxSwitch(
+                  label: l10n.metadataForceTitle,
+                  value: _force,
+                  semanticsId: SemanticsIds.metadataForce,
+                  onChanged: (v) => setState(() => _force = v),
+                ),
+              ),
+              const SizedBox(height: WaxSpace.s16),
+              WaxButton(
+                label: changed.isEmpty
+                    ? l10n.commonSave
+                    : l10n.musicAlbumEditorSaveChanges(changed.length),
+                icon: WaxIcons.check,
+                semanticsId: SemanticsIds.metadataSave,
+                onPressed: changed.isEmpty || _busy
+                    ? null
+                    : () => _save(changed),
+              ),
+            ],
           ),
           const SizedBox(height: WaxSpace.s24),
           _renameSection(),

@@ -44,6 +44,15 @@ class MetadataChaptersSection extends ConsumerWidget {
     if (book == null || book.parts.length > 1) {
       return const SizedBox.shrink();
     }
+    // A keystroke in a row's stamp changes the banner and the count, so
+    // the section follows the draft's chapters and nothing else does.
+    return ListenableBuilder(
+      listenable: draft.partListenable(MetadataPart.chapters),
+      builder: (context, _) => _editor(context, l10n),
+    );
+  }
+
+  Widget _editor(BuildContext context, AppLocalizations l10n) {
     final rows = draft.chapterRows(state.metadata.chapters);
     final invalid = !draft.chapterRowsValid;
     return Semantics(

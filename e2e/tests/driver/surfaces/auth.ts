@@ -13,6 +13,7 @@ import {
   typeInto,
 } from '../gestures';
 import { Surface } from '../context';
+import { loaded } from '../nav';
 
 /// Signing in and out.
 ///
@@ -25,6 +26,7 @@ export class Auth extends Surface {
   /// sign in from wherever it puts you.
   async signInViaForm(who: { username: string; password: string } = this.ctx.account) {
     await this.ctx.page.goto('/');
+    await loaded(this.ctx.page);
     await this.signInHere(who);
   }
 
@@ -73,6 +75,7 @@ export class Auth extends Surface {
   async completeSetup(who: { username: string; password: string }) {
     const page = this.ctx.page;
     await page.goto('/');
+    await loaded(page);
     const username = page.locator(sem(SemanticsIds.setupUsername));
     await username.waitFor({ timeout: T.nav });
     await typeInto(page, username, who.username);
@@ -137,6 +140,7 @@ export class Auth extends Surface {
   /// the address bar reads on arrival is part of the assertion.
   async enterLogin() {
     await this.ctx.page.goto('/');
+    await loaded(this.ctx.page);
     await this.expectAtLogin();
   }
 }

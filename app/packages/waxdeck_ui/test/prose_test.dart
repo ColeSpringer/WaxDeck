@@ -32,24 +32,6 @@ Future<void> _dragAcross(
   await tester.pumpAndSettle();
 }
 
-/// A mouse drag of a few pixels from the start of [text]: past the
-/// selection's own slop and well inside a tap's, which is where the
-/// selection has to win or the control under it takes a tap.
-Future<void> _nudge(WidgetTester tester, Finder text) async {
-  final start = tester.getRect(text).centerLeft + const Offset(1, 0);
-  final gesture = await tester.startGesture(
-    start,
-    kind: PointerDeviceKind.mouse,
-  );
-  await tester.pump();
-  for (var step = 1; step <= 3; step++) {
-    await gesture.moveBy(const Offset(2, 0));
-    await tester.pump();
-  }
-  await gesture.up();
-  await tester.pumpAndSettle();
-}
-
 /// What a copy puts on the clipboard, pressed the way a reader does.
 Future<String?> _copy(WidgetTester tester) async {
   String? copied;
@@ -289,8 +271,9 @@ void main() {
     testWidgets('holds the browser menu off while the pointer is over it', (
       tester,
     ) async {
-      // On the web the semantics tree sits over the text, so the
-      // browser's menu opens on a node with nothing to copy.
+      // On the web, under a screen reader or the e2e suite, the semantics
+      // tree sits over the text, so the browser's menu opens on a node
+      // with nothing to copy.
       addTearDown(debugResetBrowserMenu);
       await tester.pumpWidget(
         _host(
@@ -477,25 +460,15 @@ void main() {
     });
   });
 
-  group('selectable help', () {
-    // One per design-system surface that draws help or a message, so a
-    // component that goes back to a bare Text is caught here.
+  group('selectable messages', () {
+    // One per design-system surface that draws a message, so a component
+    // that goes back to a bare Text is caught here.
     final surfaces = <String, Widget>{
-      'setting row': WaxSettingRow(
-        title: 'Pin this cover',
-        help: 'Holds every slot as it is',
-        control: WaxSwitch(value: false, label: 'Pin', onChanged: (_) {}),
-      ),
-      'text field': const WaxTextField(
-        label: 'Name',
-        helperText: 'Holds every slot as it is',
-      ),
       'banner': const WaxBanner(message: 'Holds every slot as it is'),
       'entity header': const EntityHeader(
         title: 'Salt Harbour',
         description: 'Holds every slot as it is',
       ),
-      'artwork caption': const ArtworkCaption('Holds every slot as it is'),
       'empty state': const EmptyState(
         title: 'Nothing here',
         message: 'Holds every slot as it is',
@@ -516,34 +489,43 @@ void main() {
       });
     }
 
-    testWidgets("a radio option's help selects without choosing it", (
-      tester,
-    ) async {
-      final chosen = <int>[];
-      await tester.pumpWidget(
-        _host(
-          WaxRadioGroup<int>(
+    // One-line text is plain: on the web every selectable area mounts a
+    // view that costs each frame.
+    final helpLines = <String, Widget>{
+      'setting row': WaxSettingRow(
+        title: 'Pin this cover',
+        help: 'Holds every slot as it is',
+        control: WaxSwitch(value: false, label: 'Pin', onChanged: (_) {}),
+      ),
+      'text field helper': const WaxTextField(
+        label: 'Name',
+        helperText: 'Holds every slot as it is',
+      ),
+      'text field error': const WaxTextField(
+        label: 'Name',
+        errorText: 'Holds every slot as it is',
+      ),
+      'artwork caption': const ArtworkCaption('Holds every slot as it is'),
+      'radio option': WaxRadioGroup<int>(
+        value: 0,
+        options: const <WaxRadioOption<int>>[
+          WaxRadioOption(
             value: 0,
-            options: const <WaxRadioOption<int>>[
-              WaxRadioOption(
-                value: 0,
-                label: 'Move to trash',
-                help: 'Restorable from the trash screen',
-              ),
-              WaxRadioOption(value: 1, label: 'Delete', help: 'Gone for good'),
-            ],
-            onChanged: chosen.add,
+            label: 'Move to trash',
+            help: 'Holds every slot as it is',
           ),
-        ),
-      );
+        ],
+        onChanged: (_) {},
+      ),
+    };
+    for (final entry in helpLines.entries) {
+      testWidgets('${entry.key} help is plain text', (tester) async {
+        await tester.pumpWidget(_host(entry.value));
 
-      await _dragAcross(tester, find.text('Gone for good'));
-      expect(await _copy(tester), 'Gone for good');
-
-      // A drag short enough to have been a tap is still a selection.
-      await _nudge(tester, find.text('Gone for good'));
-      expect(chosen, isEmpty);
-    });
+        expect(find.text('Holds every slot as it is'), findsOneWidget);
+        expect(find.byType(SelectableRegion), findsNothing, reason: entry.key);
+      });
+    }
 
     testWidgets("a tap on a radio option's help still chooses it", (
       tester,
@@ -566,44 +548,6 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(chosen, <int>[1]);
-    });
-
-    testWidgets('the artwork caption selects under a collapse detector', (
-      tester,
-    ) async {
-      // The player's surface dismisses on a tap and on a vertical drag,
-      // and the caption sits on it.
-      var collapses = 0;
-      await tester.pumpWidget(
-        _host(
-          SizedBox(
-            height: 300,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => collapses++,
-              onVerticalDragEnd: (_) => collapses++,
-              child: const Center(
-                child: ArtworkCaption('From Cover Art Archive'),
-              ),
-            ),
-          ),
-        ),
-      );
-
-      await _dragAcross(tester, find.text('From Cover Art Archive'));
-      expect(await _copy(tester), 'From Cover Art Archive');
-
-      // Nor is a drag short enough to have been a tap taken as one.
-      await _nudge(tester, find.text('From Cover Art Archive'));
-      expect(collapses, 0);
-
-      // A finger's vertical drag is still the surface's.
-      await tester.dragFrom(
-        tester.getCenter(find.text('From Cover Art Archive')),
-        const Offset(0, 120),
-      );
-      await tester.pumpAndSettle();
-      expect(collapses, 1);
     });
   });
 }

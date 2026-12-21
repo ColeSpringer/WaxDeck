@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
@@ -94,6 +95,9 @@ String metadataRoleLabel(AppLocalizations l10n, String role) => switch (role) {
 /// `metadataBulkLockNote`.
 const metadataBulkEditCap = 1000;
 
+/// The one field a genres control stages.
+const _genresField = 'genre';
+
 /// How one field is edited. The wire carries every value as a string;
 /// the type says what control stands in front of that string.
 enum MetadataFieldType { text, count, toggle, genres, choice }
@@ -108,7 +112,7 @@ MetadataFieldType metadataFieldType(String name) => switch (name) {
   'season' ||
   'episode_no' => MetadataFieldType.count,
   'compilation' || 'explicit' || 'pinned' => MetadataFieldType.toggle,
-  'genre' => MetadataFieldType.genres,
+  _genresField => MetadataFieldType.genres,
   'episode_type' => MetadataFieldType.choice,
   _ => MetadataFieldType.text,
 };
@@ -267,10 +271,10 @@ class MetadataChapterRow {
 
   final TextEditingController titleController;
   late final TextEditingController startController;
-  final int? storedStartMs;
-  final int? storedEndMs;
-  final String _seededTitle;
-  final String _seededStartText;
+  int? storedStartMs;
+  int? storedEndMs;
+  String _seededTitle;
+  String _seededStartText;
 
   /// The row's start in milliseconds, or null while the typed stamp
   /// does not parse.
@@ -287,6 +291,19 @@ class MetadataChapterRow {
   bool get _untouched =>
       titleController.text == _seededTitle &&
       startController.text == _seededStartText;
+
+  /// Re-seeds the row to a chapter a save sent, so only what is typed
+  /// after the send differs from its baseline.
+  void _seedTo(ChapterMark sent) {
+    _seededTitle = sent.title ?? '';
+    storedStartMs = sent.startMs;
+    storedEndMs = sent.endMs;
+    if (parseTimecodeMs(startController.text) != sent.startMs) {
+      _seededStartText = formatTimecode(Duration(milliseconds: sent.startMs));
+    } else {
+      _seededStartText = startController.text;
+    }
+  }
 
   void _dispose() {
     titleController.dispose();
@@ -324,6 +341,30 @@ int? parseTimecodeMs(String text) {
   return (seconds * 1000).round();
 }
 
+/// The draft's parts that are not one field: each announces its own
+/// changes, so a section listens to its part rather than to the form.
+enum MetadataPart { credits, tags, chapters, unofficial }
+
+/// A listenable the draft pings by hand.
+class _Ping extends ChangeNotifier {
+  void ping() => notifyListeners();
+}
+
+/// How many changes the draft holds, readable at build and announced
+/// only when the number moves.
+class _ChangeCount extends ChangeNotifier implements ValueListenable<int> {
+  var _value = 0;
+
+  @override
+  int get value => _value;
+
+  void update(int value, {required bool notify}) {
+    if (value == _value) return;
+    _value = value;
+    if (notify) notifyListeners();
+  }
+}
+
 /// The staged edits behind the form: what has been typed, toggled, and
 /// picked but not yet saved.
 ///
@@ -334,7 +375,12 @@ int? parseTimecodeMs(String text) {
 /// the user's and outranks the refetch. After a save the refetch echoes
 /// what was written, staged and stored agree again, and the draft reads
 /// clean without anything being reset by hand.
-class MetadataDraft extends ChangeNotifier {
+///
+/// A change reaches only what shows it. Each field row listens to its own
+/// field ([fieldListenable]), the credits, tags, chapters and release
+/// status to their [MetadataPart], and the save bar to [changeCount], so a
+/// keystroke rebuilds its row and the bar rather than the form.
+class MetadataDraft {
   final _controllers = <String, TextEditingController>{};
   final _seeded = <String, String>{};
   final _toggles = <String, bool>{};
@@ -360,12 +406,64 @@ class MetadataDraft extends ChangeNotifier {
   final _retiredChapterRows = <MetadataChapterRow>[];
   var _nextChapterRowId = 0;
 
+  final _topics = <Object, _Ping>{};
+  final _count = _ChangeCount();
+  MetadataEditorState? _state;
+
+  /// Set while [adopt] rewrites controllers, so the count is measured
+  /// once at its end rather than against a half-adopted draft.
+  var _adopting = false;
+
   /// Whether a row was added or removed since the rows seeded - the
   /// structural half of the untouched rule, which the per-row text
   /// comparison cannot see.
   var _chapterStructureTouched = false;
 
-  @override
+  /// Fires when [field] changes: its text, toggle, choice or genres.
+  Listenable fieldListenable(String field) => _topic(field);
+
+  /// Fires when [part] changes.
+  Listenable partListenable(MetadataPart part) => _topic(part);
+
+  /// The number of staged changes against the state last attached or
+  /// adopted. It moves only when the count does, so the save bar and the
+  /// kind buttons are left alone by a keystroke that stays inside a
+  /// field already counted.
+  ValueListenable<int> get changeCount => _count;
+
+  _Ping _topic(Object key) => _topics.putIfAbsent(key, _Ping.new);
+
+  /// Measures the draft against [state] from build, where nothing may be
+  /// notified: what listens is built after this and reads the new count.
+  void attach(MetadataEditorState state) {
+    _state = state;
+    _refreshCount(notify: false);
+  }
+
+  void _refreshCount({bool notify = true}) {
+    final state = _state;
+    _count.update(state == null ? 0 : changes(state).count, notify: notify);
+  }
+
+  /// Tells whatever shows [topic] that it changed, and the save bar if
+  /// the count moved.
+  void _announce(Object? topic) {
+    if (topic != null) _topics[topic]?.ping();
+    if (!_adopting) _refreshCount();
+  }
+
+  /// A listener for [controller] that announces only a change of text:
+  /// a controller also notifies for a caret move or a composing change,
+  /// none of which alters what is staged.
+  VoidCallback _onText(TextEditingController controller, Object? topic) {
+    var last = controller.text;
+    return () {
+      if (controller.text == last) return;
+      last = controller.text;
+      _announce(topic);
+    };
+  }
+
   void dispose() {
     for (final controller in _controllers.values) {
       controller.dispose();
@@ -381,7 +479,10 @@ class MetadataDraft extends ChangeNotifier {
     // nothing to dispose twice.
     _retiredChapterRows.clear();
     _chapterRows = null;
-    super.dispose();
+    for (final topic in _topics.values) {
+      topic.dispose();
+    }
+    _count.dispose();
   }
 
   /// The controller for a text or count field, seeded on first sight.
@@ -389,8 +490,8 @@ class MetadataDraft extends ChangeNotifier {
     return _controllers.putIfAbsent(field, () {
       _seeded[field] = initial;
       final controller = TextEditingController(text: initial);
-      // Recompute dirtiness (and the save bar) as the user types.
-      controller.addListener(notifyListeners);
+      // Recompute the row's dirtiness (and the save bar) as the user types.
+      controller.addListener(_onText(controller, field));
       return controller;
     });
   }
@@ -403,7 +504,7 @@ class MetadataDraft extends ChangeNotifier {
 
   void setToggle(String field, {required bool value}) {
     _toggles[field] = value;
-    notifyListeners();
+    _announce(field);
   }
 
   String choiceValue(String field, String? stored) {
@@ -414,7 +515,7 @@ class MetadataDraft extends ChangeNotifier {
 
   void setChoice(String field, String value) {
     _choices[field] = value;
-    notifyListeners();
+    _announce(field);
   }
 
   List<String> genresValue(String? stored) {
@@ -427,12 +528,12 @@ class MetadataDraft extends ChangeNotifier {
 
   void setGenres(List<String> genres) {
     _genres = List.of(genres);
-    notifyListeners();
+    _announce(_genresField);
   }
 
   void removeGenre(String name) {
     _genres?.remove(name);
-    notifyListeners();
+    _announce(_genresField);
   }
 
   /// The staged names for one role, seeded from what is stored.
@@ -446,12 +547,12 @@ class MetadataDraft extends ChangeNotifier {
     for (final name in names) {
       if (name.isNotEmpty && !list.contains(name)) list.add(name);
     }
-    notifyListeners();
+    _announce(MetadataPart.credits);
   }
 
   void removeCredit(String role, String name) {
     _credits[role]?.remove(name);
-    notifyListeners();
+    _announce(MetadataPart.credits);
   }
 
   String lyricsValue(String stored) {
@@ -459,7 +560,8 @@ class MetadataDraft extends ChangeNotifier {
       _lyricsSeeded = true;
       _seededLyrics = stored;
       lyrics.text = stored;
-      lyrics.addListener(notifyListeners);
+      // The preview listens to the field itself; only the count follows.
+      lyrics.addListener(_onText(lyrics, null));
     }
     return lyrics.text;
   }
@@ -477,7 +579,7 @@ class MetadataDraft extends ChangeNotifier {
 
   void setUnofficial({required bool value}) {
     _unofficial = value;
-    notifyListeners();
+    _announce(MetadataPart.unofficial);
   }
 
   bool tagRemovalStaged(String key) => _tagRemoves.contains(key);
@@ -498,18 +600,18 @@ class MetadataDraft extends ChangeNotifier {
     final canonical = canonicalMetadataTagKey(key);
     _tagSets[canonical] = List.of(values);
     _tagRemoves.remove(canonical);
-    notifyListeners();
+    _announce(MetadataPart.tags);
   }
 
   void stageTagRemove(String key, {required bool stored}) {
     _tagSets.remove(key);
     if (stored) _tagRemoves.add(key);
-    notifyListeners();
+    _announce(MetadataPart.tags);
   }
 
   void unstageTagRemove(String key) {
     _tagRemoves.remove(key);
-    notifyListeners();
+    _announce(MetadataPart.tags);
   }
 
   MetadataChapterRow _newChapterRow({
@@ -523,8 +625,12 @@ class MetadataDraft extends ChangeNotifier {
       storedStartMs: startMs,
       storedEndMs: endMs,
     );
-    row.titleController.addListener(notifyListeners);
-    row.startController.addListener(notifyListeners);
+    row.titleController.addListener(
+      _onText(row.titleController, MetadataPart.chapters),
+    );
+    row.startController.addListener(
+      _onText(row.startController, MetadataPart.chapters),
+    );
     return row;
   }
 
@@ -559,14 +665,14 @@ class MetadataDraft extends ChangeNotifier {
   void addChapterRow() {
     (_chapterRows ??= []).add(_newChapterRow());
     _chapterStructureTouched = true;
-    notifyListeners();
+    _announce(MetadataPart.chapters);
   }
 
   void removeChapterRow(MetadataChapterRow row) {
     if (_chapterRows?.remove(row) ?? false) {
       _retireChapterRows([row]);
       _chapterStructureTouched = true;
-      notifyListeners();
+      _announce(MetadataPart.chapters);
     }
   }
 
@@ -576,7 +682,7 @@ class MetadataDraft extends ChangeNotifier {
     _retireChapterRows(_chapterRows ?? const []);
     _chapterRows = [];
     _chapterStructureTouched = true;
-    notifyListeners();
+    _announce(MetadataPart.chapters);
   }
 
   /// The staged rows in playing order, which is the order the wire
@@ -662,6 +768,17 @@ class MetadataDraft extends ChangeNotifier {
   /// Without it a fetched title is invisible and reads as a local edit,
   /// so Save offers to write the stale text back over it.
   void adopt(MetadataEditorState state) {
+    _state = state;
+    _adopting = true;
+    try {
+      _adopt(state);
+    } finally {
+      _adopting = false;
+    }
+    _refreshCount();
+  }
+
+  void _adopt(MetadataEditorState state) {
     for (final field in state.kindFields.fields) {
       final stored = state.metadata.fields[field.name];
       switch (metadataFieldType(field.name)) {
@@ -799,35 +916,45 @@ class MetadataDraft extends ChangeNotifier {
     return true;
   }
 
+  /// The wire value [field] would be written as, or null when it holds
+  /// what [state] stores.
+  String? _fieldChange(MetadataEditorState state, String field) {
+    final stored = state.metadata.fields[field];
+    switch (metadataFieldType(field)) {
+      case MetadataFieldType.text || MetadataFieldType.count:
+        final controller = _controllers[field];
+        return controller != null && controller.text != (stored ?? '')
+            ? controller.text
+            : null;
+      case MetadataFieldType.toggle:
+        final staged = _toggles[field];
+        return staged != null && staged != metadataWireBool(stored)
+            ? (staged ? 'true' : 'false')
+            : null;
+      case MetadataFieldType.genres:
+        final staged = _genres;
+        return staged != null &&
+                !_sameList(staged, splitMetadataGenres(stored ?? ''))
+            ? joinMetadataGenres(staged)
+            : null;
+      case MetadataFieldType.choice:
+        final staged = _choices[field];
+        return staged != null && staged != metadataWireChoice(field, stored)
+            ? staged
+            : null;
+    }
+  }
+
+  /// Whether [field] differs from what [state] stores.
+  bool fieldChanged(MetadataEditorState state, String field) =>
+      _fieldChange(state, field) != null;
+
   /// Everything staged that differs from what [state] holds.
   MetadataChanges changes(MetadataEditorState state) {
     final fields = <String, String>{};
     for (final field in state.kindFields.fields) {
-      final stored = state.metadata.fields[field.name];
-      switch (metadataFieldType(field.name)) {
-        case MetadataFieldType.text || MetadataFieldType.count:
-          final controller = _controllers[field.name];
-          if (controller != null && controller.text != (stored ?? '')) {
-            fields[field.name] = controller.text;
-          }
-        case MetadataFieldType.toggle:
-          final staged = _toggles[field.name];
-          if (staged != null && staged != metadataWireBool(stored)) {
-            fields[field.name] = staged ? 'true' : 'false';
-          }
-        case MetadataFieldType.genres:
-          final staged = _genres;
-          if (staged != null &&
-              !_sameList(staged, splitMetadataGenres(stored ?? ''))) {
-            fields[field.name] = joinMetadataGenres(staged);
-          }
-        case MetadataFieldType.choice:
-          final staged = _choices[field.name];
-          if (staged != null &&
-              staged != metadataWireChoice(field.name, stored)) {
-            fields[field.name] = staged;
-          }
-      }
+      final value = _fieldChange(state, field.name);
+      if (value != null) fields[field.name] = value;
     }
 
     final credits = <String, List<String>>{};
@@ -917,17 +1044,42 @@ class MetadataDraft extends ChangeNotifier {
     if (changes.unofficial case final sent?) {
       _seededUnofficial = sent;
     }
-    if (changes.chapters != null) {
+    if (changes.chapters case final sent?) {
       // Committed whole, so the staging is spent: dropping it lets the
       // refetched echo re-seed the rows - which is also what makes a
       // restore settle onto the file's own chapters instead of keeping
-      // an empty list staged against them for ever.
-      _retireChapterRows(_chapterRows ?? const []);
-      _chapterRows = null;
-      _chapterStructureTouched = false;
+      // an empty list staged against them for ever. Rows edited after
+      // the send stay, seeded to what was sent like a field, so only
+      // the later edits count as unsaved.
+      final rows = _orderedChapterRows();
+      final sameCount = rows != null && rows.length == sent.length;
+      var typedSince = !sameCount;
+      if (sameCount) {
+        for (var i = 0; i < rows.length; i++) {
+          if (rows[i].titleController.text.trim() != (sent[i].title ?? '') ||
+              rows[i].startMs != sent[i].startMs) {
+            typedSince = true;
+            break;
+          }
+        }
+      }
+      if (!typedSince) {
+        _retireChapterRows(_chapterRows ?? const []);
+        _chapterRows = null;
+        _chapterStructureTouched = false;
+      } else if (sameCount) {
+        for (var i = 0; i < rows.length; i++) {
+          rows[i]._seedTo(sent[i]);
+        }
+        _chapterStructureTouched = false;
+      }
     }
     // Tags need nothing: they stage as deltas, and adopt drops every
     // entry the refetched store reflects.
+
+    // Dropping or re-seeding the staged chapters moves the count without
+    // an edit.
+    _refreshCount();
   }
 }
 
@@ -940,7 +1092,6 @@ class MetadataFieldRow extends StatelessWidget {
     required this.field,
     required this.state,
     required this.draft,
-    required this.dirty,
     required this.busy,
     required this.onToggleLock,
     this.onAddGenre,
@@ -948,13 +1099,14 @@ class MetadataFieldRow extends StatelessWidget {
 
   final EditableField field;
   final MetadataEditorState state;
-  final MetadataDraft draft;
 
-  /// Whether this field differs from what is stored. Marked on the
-  /// field's source chip rather than only counted on the save bar, so a
-  /// long form says which line is about to be written; a field with no
-  /// stored value and no row has no chip to carry it.
-  final bool dirty;
+  /// Where the row reads what is staged, and what it listens to: it
+  /// rebuilds alone when its own field changes. A field that differs from
+  /// what is stored is marked on its source chip rather than only counted
+  /// on the save bar, so a long form says which line is about to be
+  /// written; a field with no stored value and no row has no chip to
+  /// carry it.
+  final MetadataDraft draft;
 
   /// Whether a save is in flight. The staging controls disable for its
   /// duration: a toggle flipped back mid-save reads as untouched once
@@ -981,9 +1133,15 @@ class MetadataFieldRow extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: draft.fieldListenable(field.name),
+    builder: (context, _) => _row(context),
+  );
+
+  Widget _row(BuildContext context) {
     final colors = WaxColors.of(context);
     final l10n = context.l10n;
+    final dirty = draft.fieldChanged(state, field.name);
     final locked = state.isLocked(field.name);
     // Once: the lock's two names and every control arm below must all
     // say the same field.
@@ -1489,7 +1647,12 @@ class _MetadataCreditsSectionState extends State<MetadataCreditsSection> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.draft.partListenable(MetadataPart.credits),
+    builder: (context, _) => _section(context),
+  );
+
+  Widget _section(BuildContext context) {
     final colors = WaxColors.of(context);
     final l10n = context.l10n;
     final state = widget.state;
@@ -1696,7 +1859,12 @@ class _MetadataTagsSectionState extends State<MetadataTagsSection> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.draft.partListenable(MetadataPart.tags),
+    builder: (context, _) => _section(context),
+  );
+
+  Widget _section(BuildContext context) {
     final l10n = context.l10n;
     final state = widget.state;
     final draft = widget.draft;

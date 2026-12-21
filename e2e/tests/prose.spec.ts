@@ -8,7 +8,9 @@ import { T } from './driver';
 // rebuilt across the switch lost its selection state and threw on the
 // next one, blanking what it was in. A VM test cannot see any of this:
 // the switch exists only in a browser.
-const HELP = 'Off: a handed-over queue waits to be tapped';
+const NAME = 'Prose rebuild';
+const RENAMED = 'Prose rebuild, renamed';
+const EMPTY = 'Nothing in here';
 
 test('prose rebuilt while the browser menu switches neither throws nor blanks', async ({
   app,
@@ -16,32 +18,37 @@ test('prose rebuilt while the browser menu switches neither throws nor blanks', 
 }) => {
   const problems: string[] = [];
   page.on('console', (message) => {
-    if (message.type() === 'error') problems.push(message.text().slice(0, 300));
+    // A plain playlist answers 404 for the mirror source it does not have;
+    // a failed request is not a throw.
+    if (message.type() === 'error' && !message.text().startsWith('Failed to load resource')) {
+      problems.push(message.text().slice(0, 300));
+    }
   });
   page.on('pageerror', (error) => problems.push(`pageerror: ${error.message.slice(0, 300)}`));
 
-  await app.nav.enter('settings');
-  await app.settings.findAndOpen('without asking', 'autoplay', 'autoplay');
-  const toggle = app.settings.setting('autoplay');
-  const help = app.settings.text(HELP);
-  await expect(help).toBeVisible();
+  // An empty playlist's state is prose; one-line help is plain text and
+  // holds no menu. The rename below runs an even number of times, so a
+  // reused stack finds the playlist under its name again.
+  const pid = await app.seed.playlistNamed(NAME);
+  await app.nav.enter('playlists');
+  const prose = app.playlists.text(EMPTY, { exact: true });
+  await app.playlists.openShowing(pid, prose);
+  await expect(prose).toBeVisible();
 
-  // The setting changed elsewhere rebuilds the row the prose is in,
-  // wherever the pointer rests: the prefs event reaches this page. PUT
-  // replaces the whole document, so the rest of it is carried over.
+  // A rename made elsewhere rebuilds the screen the prose is on, wherever
+  // the pointer rests: the change reaches this page over the live stream.
+  let renamed = false;
   const rebuild = async () => {
-    const before = await toggle.getAttribute('aria-checked');
-    const prefs = await app.api.get('/users/me/prefs');
-    await app.api.put('/users/me/prefs', {
-      data: { ...prefs, autoplay: !(prefs.autoplay ?? true) },
-    });
-    await expect(toggle).not.toHaveAttribute('aria-checked', before ?? '', { timeout: T.assert });
+    renamed = !renamed;
+    const name = renamed ? RENAMED : NAME;
+    await app.api.patch('/playlists/{pid}', { path: { pid }, data: { name } });
+    await expect(app.playlists.text(name, { exact: true })).toBeVisible({ timeout: T.assert });
   };
   const menuHeld = (held: boolean) =>
     expect.poll(() => app.shell.browserMenuHeld(), { timeout: T.step }).toBe(held);
 
   for (let round = 0; round < 3; round++) {
-    await app.shell.pointAt(help);
+    await app.shell.pointAt(prose);
     await menuHeld(true);
     await rebuild();
     await app.shell.pointAway();
@@ -49,11 +56,11 @@ test('prose rebuilt while the browser menu switches neither throws nor blanks', 
     await rebuild();
   }
   // And a switch each way after the last rebuild.
-  await app.shell.pointAt(help);
+  await app.shell.pointAt(prose);
   await menuHeld(true);
   await app.shell.pointAway();
   await menuHeld(false);
 
-  await expect(help, 'the prose is still drawn').toBeVisible();
+  await expect(prose, 'the prose is still drawn').toBeVisible();
   expect(problems, 'nothing threw').toEqual([]);
 });

@@ -144,11 +144,12 @@ void main() {
   testWidgets('login, play a track, and the server accounts the play', (
     tester,
   ) async {
-    // Not app.main(): that installs a permanent semantics handle for
-    // browser automation, and flutter_test flags any handle still live at
-    // test end. Build the same tree and hold a disposable handle instead.
-    // The dispose must run inside the body: addTearDown callbacks fire
-    // after the framework's end-of-test handle check.
+    // Not app.main(): this test seeds the server address itself (below).
+    // It finds nodes by semantics identifier, and with no screen reader
+    // nothing turns semantics on, so it holds a handle of its own, which
+    // flutter_test flags if still live at test end. The dispose must run
+    // inside the body: addTearDown callbacks fire after the framework's
+    // end-of-test handle check.
     ensureAudioEngineInitialized();
     // As main() does, before the downloader subscribes: a runner with no
     // NetworkManager makes the stock plugin throw where nothing catches it.

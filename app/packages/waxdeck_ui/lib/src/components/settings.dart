@@ -11,7 +11,6 @@ import 'controls.dart';
 import 'controls/menu_entry.dart';
 import 'info_slot.dart';
 import 'info_tip.dart';
-import 'prose.dart';
 
 /// A settings row: what the setting is, and the control that changes it.
 ///
@@ -91,7 +90,9 @@ class WaxSettingRow extends StatelessWidget {
                 },
                 if (help != null) ...<Widget>[
                   const SizedBox(height: WaxSpace.s4),
-                  WaxProse(
+                  // Plain text, not WaxProse: a selectable area costs every
+                  // frame on the web, and one line of help is not worth it.
+                  Text(
                     help!,
                     style: WaxType.bodySmall.copyWith(
                       color: colors.textTertiary,
@@ -285,16 +286,15 @@ class _WaxRadioRowState<T> extends State<_WaxRadioRow<T>> {
                             ),
                           ),
                           if (option.help != null)
-                            WaxProse(
+                            // Plain text like a setting row's help, so a
+                            // tap on it chooses the option.
+                            Text(
                               option.help!,
                               style: WaxType.bodySmall.copyWith(
                                 color: enabled
                                     ? colors.textTertiary
                                     : colors.textDisabled,
                               ),
-                              // A tap still chooses; the area would
-                              // otherwise take it from the row.
-                              onTap: widget.onSelect,
                             ),
                         ],
                       ),

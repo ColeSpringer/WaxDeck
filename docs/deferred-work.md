@@ -252,14 +252,24 @@ Every entry carries a gate tag saying what actually blocks it:
   which named it a deferred feature rather than part of the slice that
   found it; it is built when the owner schedules it.
 - `[third-party]` **Every selectable area on desktop web mounts a
-  context-menu view nothing uses.** Flutter's `SelectableRegion` puts a
-  platform view over its text for the browser's own menu whenever that
-  menu is on, and in this app the semantics tree sits over it, so it
-  never gets a right-click; `WaxProse` raises its own menu instead. Each
-  help line on a page is one more DOM element, layer and focus node (the
-  focus node is kept out of Tab order). On Android each area likewise
-  asks the platform for its text actions once as it mounts. Wanted from
-  Flutter: a way to build an area without either.
+  context-menu view.** Flutter's `SelectableRegion` puts a platform view
+  over its text for the browser's own menu whenever that menu is on. With
+  the semantics tree off, as every visitor has it until a screen reader
+  turns it on, that view does take a right-click; the app holds the
+  browser's menu off there and `WaxProse` shows its own. Each area is one
+  more DOM element, layer and focus node (kept out of Tab order), and costs
+  every frame. Measured 2026-12-21 in headless Chromium at 1280x720 with
+  4x CPU throttling, scrolling, against a build that turns the browser
+  menu off at startup so no view mounts: the main thread was busy 73%
+  of the time against 59% on the track editor (8 views) and 39% against
+  33% on Playback settings (4); at 6x the editor drew 56 fps against 60.
+  So one-line text is plain (help under a setting, an option or a field,
+  a group's note, an artwork caption, the editor's origin line), and only
+  prose keeps selection: dialog bodies, descriptions, states. On Android
+  each area likewise asks the platform for its text actions once as it
+  mounts. Wanted from Flutter:
+  a way to build an area without either, or a view mounted only when a
+  right-click asks for one.
 - `[third-party]` **The web engine drops a node's e2e handle when the
   node changes role.** Flutter's web semantics builds a new element
   when a node's role changes - a control gaining or losing its adjust
@@ -423,6 +433,23 @@ Every entry carries a gate tag saying what actually blocks it:
   `engines.spec.ts` holds Safari to the JavaScript build. Lifted by a
   WebKit whose footprint at a ratio of 2 drops, measured the same way, or
   by a measurement on a real iPhone that contradicts this one.
+- `[third-party]` **In Firefox, every web frame is read back to the CPU
+  before it is shown.** Firefox visitors run the wasm build, whose
+  renderer draws on a worker into an OffscreenCanvas and hands each
+  frame to the page with `transferToImageBitmap`. Firefox runs WebGL out
+  of process and makes that bitmap with a synchronous pixel readback
+  (`PWebGL::Msg_ReadPixels` in the Gecko profiler), so each frame waits
+  for its drawing to finish and copies the whole canvas (3.7 MB at
+  1280x720, four times that at a pixel ratio of 2). Measured 2026-12-21
+  in Playwright's Firefox 155 on software GL: scrolling the tracks index
+  fast, the worker spends 47% of the time blocked in it and 10% copying,
+  and 32% on the first Home visit. Chromium on software GL spends 40% of
+  its worker in the same call, so this box cannot say how much of it a
+  GPU desktop keeps. The JavaScript build measured slower than the wasm
+  one on every page in Firefox, so nothing in WaxDeck helps meanwhile.
+  Wanted from Flutter: presenting frames in Firefox without the per-frame
+  readback. Lifted by a release that does, or a measurement on a GPU
+  desktop showing it costs nothing.
 - `[in-repo]` **The web engine fetches Noto shards that 404 whenever
   text beats its deferred face.** `FontWarmupInterceptor` starts the CJK
   face (16 MB) or the emoji face (10 MB) when an API response names its
@@ -455,28 +482,6 @@ Every entry carries a gate tag saying what actually blocks it:
   other route: it reverses the rule that rendering never waits on a
   font, and a slow first load still races. Deferred by the owner on
   2026-12-15.
-- `[in-repo]` **Every web visitor carries the semantics tree that browser
-  automation needs.** `holdSemanticsForAutomation`
-  (`shell/automation_semantics.dart`) turns semantics on from the first
-  frame on the web, because the e2e suite drives the app through
-  `flt-semantics-identifier`, so the engine keeps a DOM node in step with
-  every semantics node on every frame, for everyone. Measured 2026-12-17
-  on a 5,000-item tracks index in headless Chromium at 1280x720, 120
-  wheel steps, eight runs per build in alternating order on a quiet
-  machine: unthrottled, both builds hold the 60 fps cap (59.8 against
-  60.0, no long frames). With Chromium's CPU throttling at 4x, standing
-  in for a slow laptop or a phone's browser, the build holding semantics
-  drew 28.3 fps against 35.9 without it, with 23.8% of frames over 50 ms
-  against 16.4% (95th percentile 100 ms against 83 ms). Wanted: the e2e
-  harness turning semantics on for its own pages (Flutter's accessibility
-  placeholder, or a switch only test builds read) and the app holding
-  nothing. The change has to recheck what assumes the tree is always on:
-  the login's password-manager fill and the observer `web/index.html`
-  runs over its hidden form (see the autofill entry below),
-  `a11y-audit.spec.ts`, and a screen reader, which would then turn the
-  tree on through Flutter's placeholder button as on any Flutter web app.
-  Message timing needs nothing: `WaxScreenReader` reads accessible
-  navigation as a screen reader again once nothing holds the tree.
 - `[decision]` **CI runs the engine at the go.mod pin, not the image
   users pull** (2026-11-06). `deploy/compose.yaml` names WaxFlow's own
   image, which does not exist yet, so the compose job builds the stock
@@ -549,17 +554,20 @@ Every entry carries a gate tag saying what actually blocks it:
 
 - `[third-party]` **The web engine shows screen readers its hidden autofill
   form.** Since Flutter 3.50 (flutter/flutter#187108, which links
-  semantics-mode text fields to a hidden `<form>` so a password manager
-  can fill a whole login), that form sits in `<flt-text-editing-host>`,
-  ahead of the semantics tree, and nothing hides it from assistive
-  technology or the Tab order: a screen reader meets an unnamed Submit
-  button and a copy of a field before the real ones. `web/index.html`
-  marks those forms `aria-hidden` and their inputs `tabindex=-1` as
-  they appear (autofill reads neither, and with semantics always on
-  the real fields are in the semantics tree), and `a11y-audit.spec.ts`
-  asserts the login page shows none of it. Wanted from Flutter: the
-  engine hiding the form itself. Retire the observer when a release
-  does, by deleting it and seeing that spec stay green.
+  text fields to a hidden `<form>` so a password manager can fill a
+  whole login), that form sits in `<flt-text-editing-host>`, and nothing
+  hides it from assistive technology or the Tab order: a screen reader
+  meets an unnamed Submit input and copies of fields ahead of the real
+  ones. `web/index.html` marks every input in the form `aria-hidden`
+  and `tabindex=-1` except the one being typed in, as the form changes
+  and as focus moves, never the form itself (with the semantics tree
+  off, every visitor until a screen reader turns it on, each field's
+  real input joins the form and stays there after focus leaves it), and
+  autofill reads neither mark. A screen-reader user meets the form once
+  the tree is on, and `a11y-audit.spec.ts` asserts the login page then
+  shows none of it. Wanted from Flutter: the engine hiding the form
+  itself. Retire the observer when a release does, by deleting it and
+  seeing that spec stay green.
 - `[third-party]` **`make test-app-chrome` cannot run on Windows.**
   flutter_tools' own test server answers every CanvasKit request with a
   404: `_localCanvasKitHandler` gates on
@@ -578,6 +586,14 @@ Every entry carries a gate tag saying what actually blocks it:
   alone, which rejects web devices outright. If the flag does go, these
   suites move to `flutter drive` plus chromedriver, or into the
   Playwright suite under `e2e/`.
+- `[in-repo]` **The perf timings are reported, not gated.** `perf-ui.spec.ts`
+  records scroll pacing on the tracks index and the track editor, and the
+  time of a push, a pop and a sidebar switch, as test annotations in CI's
+  Playwright report: Chromium in `wave` at full speed and at four times
+  slower, Firefox in the engines job. They are not assertions because a
+  timing is measured beside whatever else the runner is doing. Wanted:
+  a budget for each, set from the spread a run of green CI builds shows.
+  Unblocked by enough CI runs to see that spread.
 
 ## Discovery and stats
 

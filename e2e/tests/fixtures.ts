@@ -28,6 +28,7 @@ import {
   signInDevice,
 } from './accounts';
 import { App, createApp } from './driver';
+import { asReader, holdSemantics } from './support/automation';
 import { Api } from './driver/api';
 import { T } from './driver/budgets';
 
@@ -155,10 +156,22 @@ export type SpecPage = Pick<
 ///   subject is a server that has no accounts yet.
 export type SessionMode = 'planted' | 'signed-out' | 'virgin';
 
+/// Whether the app holds its semantics tree (support/automation.ts).
+///
+/// - `held` (the default): every context is marked, so the app holds the
+///   tree from the first frame and the driver finds what it drives.
+/// - `reader`: unmarked, a visitor's page until something turns the tree
+///   on as a screen reader does. The driver does that in every document
+///   it loads, so a test under it is the late switch a screen-reader user
+///   makes. A spec on `rawPage` turns it on itself, or never.
+export type SemanticsMode = 'held' | 'reader';
+
 interface SpecOptions {
   /// What the browser knows about this test's account when it opens.
   /// Declared per file with `test.use({ session: ... })`.
   session: SessionMode;
+  /// Declared per file or per `describe` with `test.use({ semantics: ... })`.
+  semantics: SemanticsMode;
 }
 
 interface SpecFixtures {
@@ -228,6 +241,11 @@ interface SpecWorkerFixtures {
   libraryReady: () => Promise<void>;
 }
 
+const markSemantics = async (context: BrowserContext, mode: SemanticsMode) => {
+  if (mode === 'held') await holdSemantics(context);
+  else asReader(context);
+};
+
 /// Runs `work` at most once, whatever the arrival order of its callers.
 const once = <T>(work: () => Promise<T>): (() => Promise<T>) => {
   let started: Promise<T> | undefined;
@@ -242,6 +260,7 @@ const workerBaseURL = (info: { project: { use: { baseURL?: string } } }) =>
 
 const extended = base.extend<SpecFixtures & SpecOptions, SpecWorkerFixtures>({
   session: ['planted', { option: true }],
+  semantics: ['held', { option: true }],
 
   adminToken: [
     async ({ playwright }, use, workerInfo) => {
@@ -326,10 +345,11 @@ const extended = base.extend<SpecFixtures & SpecOptions, SpecWorkerFixtures>({
   // The project's own `use` options - the viewport, the motion mode -
   // still apply: inside the test runner `browser.newContext` is the
   // instrumented one, which merges them in and wires up tracing.
-  context: async ({ browser, account, session }, use) => {
+  context: async ({ browser, account, session, semantics }, use) => {
     const context = await browser.newContext(
       session === 'planted' ? { storageState: account.storageState } : {},
     );
+    await markSemantics(context, semantics);
     await use(context);
     await context.close();
   },
@@ -361,7 +381,7 @@ const extended = base.extend<SpecFixtures & SpecOptions, SpecWorkerFixtures>({
   },
 
   device: async (
-    { browser, playwright, baseURL, account, api, libraryReady, session },
+    { browser, playwright, baseURL, account, api, libraryReady, session, semantics },
     use,
   ) => {
     if (session !== 'virgin') await libraryReady();
@@ -379,6 +399,7 @@ const extended = base.extend<SpecFixtures & SpecOptions, SpecWorkerFixtures>({
         storageState === undefined ? {} : { storageState },
       );
       opened.push(context);
+      await markSemantics(context, semantics);
       return createApp({
         page: await context.newPage(),
         api: as === account ? api : api.as(as.token),

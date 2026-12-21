@@ -4,7 +4,7 @@ import { expect, Locator } from '@playwright/test';
 import { SemanticsIds, sem } from '../../semantics-ids';
 import { Surface } from '../context';
 import { T } from '../budgets';
-import { DEST } from '../nav';
+import { DEST, loaded } from '../nav';
 import { rectAtRest, typeOnce, wheelIntoReach, wheelIntoView } from '../gestures';
 
 export class Admin extends Surface {
@@ -52,6 +52,7 @@ export class Admin extends Surface {
       if (await settled.isVisible()) return;
       if (!(await skip.isVisible())) {
         await page.goto(DEST.admin.path);
+        await loaded(page);
         await DEST.admin.arrival(page).waitFor({ timeout: T.nav });
         if (await settled.isVisible()) return;
         await skip.waitFor({ timeout: T.step });

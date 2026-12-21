@@ -1,5 +1,6 @@
 import { test, expect, APIRequestContext, Browser, Locator, Page } from './fixtures';
 import { clickThrough, typeInto } from './driver/gestures';
+import { holdSemantics } from './support/automation';
 import { measureScrollPacing, reportScrollPacing, ScrollPacing } from './support/scroll-pacing';
 import { SemanticsIds, SemanticsIdPrefixes, sem, semPrefix } from './semantics-ids';
 
@@ -95,6 +96,9 @@ async function measuring(
 ): Promise<void> {
   const context = await browser.newContext();
   try {
+    // Measured with the automation tree on, the cost a screen-reader user
+    // pays; it is also what finds the controls.
+    await holdSemantics(context);
     await body(await context.newPage());
   } finally {
     await context.close();

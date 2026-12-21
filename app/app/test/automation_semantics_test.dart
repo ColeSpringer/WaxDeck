@@ -61,10 +61,10 @@ void main() {
   );
 
   testWidgets(
-    'the web build holds semantics from the first frame',
+    'a page the harness marks holds the tree from the first frame',
     semanticsEnabled: false,
     (tester) async {
-      final hold = holdSemanticsForAutomation(web: true);
+      final hold = holdSemanticsForAutomation(web: true, requested: true);
       final enabled = SemanticsBinding.instance.semanticsEnabled;
       // Which makes accessible navigation no sign of a screen reader, for
       // as long as it is held.
@@ -74,6 +74,21 @@ void main() {
       expect(enabled, isTrue);
       expect(heldForAutomation, isTrue);
       expect(WaxScreenReader.heldForAutomation, isFalse);
+    },
+  );
+
+  testWidgets(
+    'an unmarked web page holds nothing, so accessible navigation means a '
+    'reader again',
+    semanticsEnabled: false,
+    (tester) async {
+      final hold = holdSemanticsForAutomation(web: true, requested: false);
+      final enabled = SemanticsBinding.instance.semanticsEnabled;
+      final heldForAutomation = WaxScreenReader.heldForAutomation;
+      hold?.dispose();
+      expect(hold, isNull);
+      expect(enabled, isFalse);
+      expect(heldForAutomation, isFalse);
     },
   );
 

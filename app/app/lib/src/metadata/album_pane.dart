@@ -233,31 +233,35 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
       explicitChildNodes: true,
       identifier: SemanticsIds.albumEditor,
       child: ReadingColumn(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: SectionColumn(
           children: <Widget>[
-            _AlbumSummary(pid: widget.pid, album: album),
-            // The release group's own editor, one hop up: sort, MBID,
-            // and type live on the group rather than this edition, and
-            // this pane is already administrators-only.
-            if (album.releaseGroupPid case final rgPid?) ...<Widget>[
-              const SizedBox(height: WaxSpace.s8),
-              WaxPill(
-                label: context.l10n.musicAlbumEditReleaseGroup,
-                semanticsId: SemanticsIds.albumEditReleaseGroup,
-                onPressed: () {
-                  // On the compact workbench this pane is a bottom
-                  // sheet; it closes before the push, or Back from the
-                  // editor lands on the still-open sheet. The router is
-                  // taken first because the pop unmounts this context.
-                  final router = GoRouter.of(context);
-                  if (ModalRoute.of(context) is PopupRoute) {
-                    Navigator.of(context).pop();
-                  }
-                  unawaited(router.push<void>(WaxRoute.metadata(rgPid)));
-                },
-              ),
-            ],
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                _AlbumSummary(pid: widget.pid, album: album),
+                // The release group's own editor, one hop up: sort, MBID,
+                // and type live on the group rather than this edition, and
+                // this pane is already administrators-only.
+                if (album.releaseGroupPid case final rgPid?) ...<Widget>[
+                  const SizedBox(height: WaxSpace.s8),
+                  WaxPill(
+                    label: context.l10n.musicAlbumEditReleaseGroup,
+                    semanticsId: SemanticsIds.albumEditReleaseGroup,
+                    onPressed: () {
+                      // On the compact workbench this pane is a bottom
+                      // sheet; it closes before the push, or Back from the
+                      // editor lands on the still-open sheet. The router is
+                      // taken first because the pop unmounts this context.
+                      final router = GoRouter.of(context);
+                      if (ModalRoute.of(context) is PopupRoute) {
+                        Navigator.of(context).pop();
+                      }
+                      unawaited(router.push<void>(WaxRoute.metadata(rgPid)));
+                    },
+                  ),
+                ],
+              ],
+            ),
             const SizedBox(height: WaxSpace.s24),
             // The cover, through the same grid the item editor uses -
             // set, clear, the provenance mark, and the pin that
@@ -314,48 +318,55 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
               ],
             ),
             const SizedBox(height: WaxSpace.s24),
-            SectionHeader(title: l10n.musicAlbumEditorWriteTitle),
-            // The item editor's own switches, down to the semantics
-            // identifiers, so they read its keys. Only the write-back
-            // help differs.
-            WaxSettingRow(
-              title: l10n.metadataWriteBackTitle,
-              info: l10n.musicAlbumEditorWriteBackHelp,
-              control: WaxSwitch(
-                label: l10n.metadataWriteBackTitle,
-                value: _writeBack,
-                semanticsId: SemanticsIds.metadataWriteback,
-                onChanged: (v) => setState(() => _writeBack = v),
-              ),
-            ),
-            WaxSettingRow(
-              title: l10n.metadataLockTitle,
-              info: l10n.metadataLockHelp,
-              control: WaxSwitch(
-                label: l10n.metadataLockTitle,
-                value: _lock,
-                semanticsId: SemanticsIds.metadataLock,
-                onChanged: (v) => setState(() => _lock = v),
-              ),
-            ),
-            WaxSettingRow(
-              title: l10n.metadataForceTitle,
-              info: l10n.metadataForceHelp,
-              control: WaxSwitch(
-                label: l10n.metadataForceTitle,
-                value: _force,
-                semanticsId: SemanticsIds.metadataForce,
-                onChanged: (v) => setState(() => _force = v),
-              ),
-            ),
-            const SizedBox(height: WaxSpace.s16),
-            WaxButton(
-              label: changed.isEmpty
-                  ? l10n.commonSave
-                  : l10n.musicAlbumEditorSaveChanges(changed.length),
-              icon: WaxIcons.check,
-              semanticsId: SemanticsIds.metadataSave,
-              onPressed: changed.isEmpty || _busy ? null : () => _save(changed),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                SectionHeader(title: l10n.musicAlbumEditorWriteTitle),
+                // The item editor's own switches, down to the semantics
+                // identifiers, so they read its keys. Only the write-back
+                // help differs.
+                WaxSettingRow(
+                  title: l10n.metadataWriteBackTitle,
+                  info: l10n.musicAlbumEditorWriteBackHelp,
+                  control: WaxSwitch(
+                    label: l10n.metadataWriteBackTitle,
+                    value: _writeBack,
+                    semanticsId: SemanticsIds.metadataWriteback,
+                    onChanged: (v) => setState(() => _writeBack = v),
+                  ),
+                ),
+                WaxSettingRow(
+                  title: l10n.metadataLockTitle,
+                  info: l10n.metadataLockHelp,
+                  control: WaxSwitch(
+                    label: l10n.metadataLockTitle,
+                    value: _lock,
+                    semanticsId: SemanticsIds.metadataLock,
+                    onChanged: (v) => setState(() => _lock = v),
+                  ),
+                ),
+                WaxSettingRow(
+                  title: l10n.metadataForceTitle,
+                  info: l10n.metadataForceHelp,
+                  control: WaxSwitch(
+                    label: l10n.metadataForceTitle,
+                    value: _force,
+                    semanticsId: SemanticsIds.metadataForce,
+                    onChanged: (v) => setState(() => _force = v),
+                  ),
+                ),
+                const SizedBox(height: WaxSpace.s16),
+                WaxButton(
+                  label: changed.isEmpty
+                      ? l10n.commonSave
+                      : l10n.musicAlbumEditorSaveChanges(changed.length),
+                  icon: WaxIcons.check,
+                  semanticsId: SemanticsIds.metadataSave,
+                  onPressed: changed.isEmpty || _busy
+                      ? null
+                      : () => _save(changed),
+                ),
+              ],
             ),
             const SizedBox(height: WaxSpace.s32),
             _rewriteSection(),

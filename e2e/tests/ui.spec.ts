@@ -4,9 +4,9 @@ import { isNoCover, isNoCoverEcho } from './support/artwork';
 
 // The first-party web UI journey: log in through the real login form,
 // walk the chrome to the tracks index, open the player, and observe the
-// stream actually being fetched through the media proxy. The flutter app
-// enables semantics at startup; widgets carry flt-semantics-identifier
-// attributes for exactly this suite.
+// stream actually being fetched through the media proxy. The fixtures
+// ask the app to hold its semantics tree; widgets carry
+// flt-semantics-identifier attributes for exactly this suite.
 //
 // One of the few specs that still drives the door. Everywhere else the
 // session is planted as a cookie and the app opens signed in; here the
@@ -89,6 +89,18 @@ test('login, browse the grid, and play a track', async ({ app, page }) => {
       { timeout: T.fetch, message: 'completed playback should be accounted as a play' },
     )
     .toBeTruthy();
+});
+
+// A screen-reader user meets the door as a visitor's page and turns the
+// tree on there, so the fields come to the engine after it is on. The
+// engines' visitor path is visitor-login.spec.ts.
+test.describe('with the tree turned on late, as a screen reader does', () => {
+  test.use({ semantics: 'reader' });
+  test.skip(({ browserName }) => browserName !== 'chromium', 'the late switch is covered in Chromium');
+
+  test('login', async ({ app }) => {
+    await app.auth.signInViaForm();
+  });
 });
 
 // Pull-down and a 40 px chevron were the only ways down, which is a

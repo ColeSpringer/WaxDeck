@@ -858,7 +858,7 @@ class _PlayerScaffoldState extends State<PlayerScaffold>
           const SizedBox(height: WaxSpace.s8),
           // The line `_captionAllowance` reserved, blank without a caption
           // (a zero-width space is one line of its type), and one widget
-          // either way, so a flip is a new string, not a new area.
+          // either way, so a flip is a new string, not a new widget.
           ExcludeSemantics(
             excluding: caption == null,
             child: ArtworkCaption(

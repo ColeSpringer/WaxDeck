@@ -4,6 +4,7 @@
 import { Locator } from '@playwright/test';
 import { SemanticsIds, sem } from '../../semantics-ids';
 import { Surface } from '../context';
+import { loaded } from '../nav';
 import { T } from '../budgets';
 import {
   chooseFromMenu,
@@ -42,6 +43,7 @@ export class Settings extends Surface {
   /// something you can send somebody.
   async enterSection(name: string, showing: Locator): Promise<void> {
     await this.ctx.page.goto(`/settings/${name}`);
+    await loaded(this.ctx.page);
     await showing.waitFor({ timeout: T.nav });
   }
 

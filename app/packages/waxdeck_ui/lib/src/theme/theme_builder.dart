@@ -1,5 +1,6 @@
 import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoPageTransitionsBuilder;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -66,6 +67,7 @@ ThemeData buildWaxTheme({
   WaxDensity density = WaxDensity.comfortable,
   bool artworkGlow = true,
   WaxCaptionMode captions = WaxCaptionMode.always,
+  bool web = kIsWeb,
 }) {
   // Glow strength is a token, so turning it off is zeroing the token
   // rather than a parameter threaded through the backdrop and every
@@ -303,14 +305,50 @@ ThemeData buildWaxTheme({
       selectionColor: colors.accent.withValues(alpha: 0.32),
       selectionHandleColor: colors.accent,
     ),
-    pageTransitionsTheme: const PageTransitionsTheme(
-      builders: <TargetPlatform, PageTransitionsBuilder>{
-        TargetPlatform.android: FadeForwardsPageTransitionsBuilder(),
-        TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
-        TargetPlatform.linux: FadeForwardsPageTransitionsBuilder(),
-        TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
-        TargetPlatform.windows: FadeForwardsPageTransitionsBuilder(),
-      },
-    ),
+    pageTransitionsTheme: web
+        ? const PageTransitionsTheme(
+            builders: <TargetPlatform, PageTransitionsBuilder>{
+              TargetPlatform.android: _WebFadePageTransitionsBuilder(),
+              TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+              TargetPlatform.linux: _WebFadePageTransitionsBuilder(),
+              TargetPlatform.macOS: _WebFadePageTransitionsBuilder(),
+              TargetPlatform.windows: _WebFadePageTransitionsBuilder(),
+            },
+          )
+        : const PageTransitionsTheme(
+            builders: <TargetPlatform, PageTransitionsBuilder>{
+              TargetPlatform.android: FadeForwardsPageTransitionsBuilder(),
+              TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+              TargetPlatform.linux: FadeForwardsPageTransitionsBuilder(),
+              TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
+              TargetPlatform.windows: FadeForwardsPageTransitionsBuilder(),
+            },
+          ),
+  );
+}
+
+/// The web page transition on every platform but iOS: the incoming page
+/// fades in over the outgoing one, which stays as it is, and a pop fades the
+/// leaving page out over the one it reveals. The web cannot snapshot a page,
+/// so a transition that animates both pages re-rasters two live trees under
+/// opacity every frame. iOS (iPadOS included) keeps Cupertino's slide, which
+/// uses no opacity layers and is the edge-swipe back gesture of an installed
+/// home-screen app.
+class _WebFadePageTransitionsBuilder extends PageTransitionsBuilder {
+  const _WebFadePageTransitionsBuilder();
+
+  @override
+  Duration get transitionDuration => const Duration(milliseconds: 150);
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) => FadeTransition(
+    opacity: animation.drive(CurveTween(curve: Curves.easeOut)),
+    child: child,
   );
 }

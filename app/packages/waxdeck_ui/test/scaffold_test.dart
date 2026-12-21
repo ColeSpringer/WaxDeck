@@ -1,5 +1,6 @@
 import 'dart:ui' as ui;
 
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
@@ -584,6 +585,40 @@ void main() {
       );
       expect(tester.getRect(find.byType(WaxFab)), bare);
     });
+  });
+
+  testWidgets('a scroll repaints none of the body', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildWaxTheme(),
+        home: const WaxScaffold(
+          title: 'Health',
+          body: ColoredBox(
+            key: Key('body'),
+            color: Color(0xFF336699),
+            child: SizedBox(height: 3000),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    var above = tester.renderObject(find.byKey(const Key('body'))).parent;
+    while (above != null && !above.isRepaintBoundary) {
+      above = above.parent;
+    }
+    expect(above, isA<RenderRepaintBoundary>());
+    final body = above! as RenderRepaintBoundary;
+    final together = body.debugSymmetricPaintCount;
+
+    final position = tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position;
+    position.jumpTo(400);
+    await tester.pump();
+
+    // A body painted along with the scroll counts as painted together.
+    expect(position.pixels, 400);
+    expect(body.debugSymmetricPaintCount, together);
   });
 }
 

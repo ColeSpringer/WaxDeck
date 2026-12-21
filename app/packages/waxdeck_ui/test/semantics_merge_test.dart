@@ -1132,6 +1132,7 @@ const _nonInteractive = <String>{
   'ProgressRing',
   'ReadingColumn',
   'ReservedSize',
+  'SectionColumn',
   'SkeletonShapes',
   'WaxBackdrop',
   'WaxBrandBlock',

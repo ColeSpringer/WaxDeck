@@ -241,7 +241,7 @@ void main() {
 
     expect(
       shellMessageText(container.read(shellMessagesProvider)),
-      'Purged 1 file, reclaimed 2.0 MB; 1 file stays in read-only libraries',
+      'Purged 1 file, reclaimed 2.0 MB. 1 file stays in read-only libraries.',
     );
     expect(repo.trashEntries.map((e) => e.id), ['ts-2']);
   });

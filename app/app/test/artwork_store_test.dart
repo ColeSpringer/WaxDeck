@@ -409,9 +409,36 @@ void main() {
         urls: <String?>['c', null, 'd'],
         px: 300,
       );
-      await pumpEventQueue();
+      await _settled();
       expect(store.warmed, <String>['c', 'd']);
       expect(store.pixels, <int>[300, 300]);
+    });
+
+    test(
+      'a scroll still going warms nothing, and warms once it rests',
+      () async {
+        // A mouse wheel ends a scroll at every notch, so a fast wheel
+        // reports a stop every few dozen milliseconds. Only where it came
+        // to rest is worth fetching.
+        final store = _RecordingStore();
+        final precacher = ArtworkPrecacher();
+        for (final notch in <String>['a', 'b', 'c']) {
+          precacher.warmAhead(store: store, urls: <String?>[notch], px: 64);
+          await pumpEventQueue();
+        }
+        expect(store.warmed, isEmpty);
+        await _settled();
+        expect(store.warmed, <String>['c']);
+      },
+    );
+
+    test('a precacher disposed while a scroll rests warms nothing', () async {
+      final store = _RecordingStore();
+      ArtworkPrecacher()
+        ..warmAhead(store: store, urls: <String?>['a'], px: 64)
+        ..dispose();
+      await _settled();
+      expect(store.warmed, isEmpty);
     });
 
     test('a later scroll supersedes the run in flight', () async {
@@ -422,10 +449,10 @@ void main() {
         urls: <String?>['a', 'b', 'c', 'd', 'e', 'f'],
         px: 64,
       );
-      await pumpEventQueue();
+      await _settled();
       precacher.warmAhead(store: store, urls: <String?>['x', 'y'], px: 64);
       store.release();
-      await pumpEventQueue();
+      await _settled();
       // The first run got no further than the batch it was blocked on:
       // where the scroll stopped last is the better guess, and the rest
       // of the old window is never asked for.
@@ -440,7 +467,7 @@ void main() {
         urls: <String?>['a', 'b', 'c', 'd', 'e', 'f'],
         px: 64,
       );
-      await pumpEventQueue();
+      await _settled();
       precacher.dispose();
       store.release();
       await pumpEventQueue();
@@ -456,7 +483,7 @@ void main() {
         urls: <String?>['a', 'b', 'c', 'd'],
         px: 64,
       );
-      await pumpEventQueue();
+      await _settled();
       expect(store.warmed, <String>['a', 'b', 'c', 'd']);
     });
   });
@@ -513,6 +540,15 @@ void main() {
       expect(await fetchArtwork(dio, '$_art?size=256'), isNull);
     });
   });
+}
+
+/// Past the rest a scroll needs before its warm starts, and the warm's
+/// own work done.
+Future<void> _settled() async {
+  await Future<void>.delayed(
+    ArtworkPrecacher.settle + const Duration(milliseconds: 50),
+  );
+  await pumpEventQueue();
 }
 
 /// Reaches the base store's bookkeeping, which is protected because

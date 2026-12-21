@@ -44,6 +44,7 @@ const ADMIN_SHAPES = [
   'metadata-workbench',
   'navigation',
   'notifications',
+  'perf-ui',
   'playlist-sync',
   'review-matching',
   'review-queue',
@@ -54,13 +55,15 @@ const ADMIN_SHAPES = [
 // Each exemption states its reason, so that the set is auditable and
 // nothing is quietly unaccounted for.
 //
-// The four spec exemptions are the files that step outside the driver's
-// page: two ask for `rawPage` by name, and the two perf specs open browser
-// contexts of their own. That is the whole set, and it is meant to stay
+// The six spec exemptions are the files that step outside the driver's
+// page: four ask for `rawPage` by name (the web speed spec among them), and
+// the perf specs open browser contexts of their own. The web speed spec
+// does both. That is the whole set, and it is meant to stay
 // that way: a migrated spec drives the app through the driver, and a file
 // that needs the real `Page` is one whose subject is not the app -
 // somebody else's HTML form, the canvas itself, the accessibility tree the
-// driver is forbidden to use, or the platform's own instrumentation.
+// driver is forbidden to use, a visitor's page with no tree to drive, or
+// the platform's own instrumentation.
 //
 // An exemption names the rules it waives rather than waiving all of
 // them. A blanket skip is how `hand-typed-identifier` - which CLAUDE.md
@@ -81,6 +84,12 @@ const EXEMPT = [
     ['force-click', 'numeric-timeout'],
     'a roles-and-names-only journey is its contract',
   ],
+  [
+    'tests/visitor-login.spec.ts',
+    [],
+    "a visitor's page holds no semantics tree for the driver to find: it types by " +
+      "keyboard and reads the engine's autofill form",
+  ],
   // Ahead of the perf- prefix, which would otherwise take it: the first
   // match wins.
   [
@@ -88,6 +97,12 @@ const EXEMPT = [
     ['force-click', 'numeric-timeout'],
     'its own context with motion unreduced, on the fixture stack: the measured ' +
       'click is a pick made inside the timing window, and the probe outlasts every budget tier',
+  ],
+  [
+    'tests/perf-ui.spec.ts',
+    ['raw-sleep'],
+    "a visitor's page holds no semantics tree to wait on: arrival is the network going " +
+      'quiet and a fixed settle, and the timed gestures are paced by the clock',
   ],
   [
     'tests/perf-',

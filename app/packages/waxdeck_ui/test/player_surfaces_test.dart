@@ -1995,7 +1995,7 @@ void main() {
       },
     );
 
-    testWidgets('a caption that comes and goes keeps its selection area', (
+    testWidgets('a caption that comes and goes mounts no selection area', (
       tester,
     ) async {
       Widget face(String? caption) => SizedBox(
@@ -2009,7 +2009,7 @@ void main() {
         ),
       );
       await _pumpAt(tester, face(null), size: const Size(420, 880));
-      final area = tester.state(find.byType(SelectableRegion));
+      expect(find.byType(SelectableRegion), findsNothing);
 
       await _pumpAt(
         tester,
@@ -2017,7 +2017,8 @@ void main() {
         size: const Size(420, 880),
       );
       expect(find.text('From the Cover Art Archive'), findsOneWidget);
-      expect(tester.state(find.byType(SelectableRegion)), same(area));
+      // One line, so plain text: a selectable area costs every web frame.
+      expect(find.byType(SelectableRegion), findsNothing);
     });
 
     testWidgets('the space around the artwork drags too', (tester) async {

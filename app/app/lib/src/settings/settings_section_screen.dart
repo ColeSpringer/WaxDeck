@@ -61,6 +61,8 @@ class SettingsSectionScreen extends ConsumerWidget {
             // Past the reading width a row's sentence and its control
             // drift too far apart to read as one. `ReadingColumn` and not
             // `ConstrainedBox`, which a sliver resolves back to full.
+            // Each body is a `SectionColumn` of its groups, so a scroll
+            // repaints none of them.
             child: ReadingColumn(
               child: WantedSetting(
                 id: setting,
@@ -198,7 +200,9 @@ class _Group extends StatelessWidget {
           SettingGroupNote(
             child: Padding(
               padding: const EdgeInsets.only(bottom: WaxSpace.s8),
-              child: WaxProse(
+              // One line, so plain text like a row's help: a selectable
+              // area costs every frame on the web.
+              child: Text(
                 note,
                 style: WaxType.bodySmall.copyWith(
                   color: WaxColors.of(context).textTertiary,
@@ -276,8 +280,7 @@ class _PlaybackBody extends ConsumerWidget {
     final crossfade = rowFor('crossfade', l10n.settingsCrossfadeHelp);
     final replayGain = rowFor('replay-gain');
     final webGapless = kIsWeb ? rowFor('web-gapless') : null;
-    final body = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    final body = SectionColumn(
       children: <Widget>[
         _Group(
           title: l10n.settingsGroupSpokenWord,
@@ -677,8 +680,7 @@ class _LibraryBody extends ConsumerWidget {
     final l10n = context.l10n;
     final prefs = ref.watch(prefsControllerProvider).value;
     final prefsController = ref.read(prefsControllerProvider.notifier);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return SectionColumn(
       children: <Widget>[
         _Group(
           title: l10n.settingsGroupBrowsing,
@@ -855,8 +857,7 @@ class _DownloadsBody extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return SectionColumn(
       children: <Widget>[
         if (!kIsWeb) ...<Widget>[
           _Group(
@@ -981,8 +982,7 @@ class _DevicesBody extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return SectionColumn(
       children: <Widget>[
         _Group(
           title: l10n.settingsGroupWhereSoundComesOut,
@@ -1026,8 +1026,7 @@ class _IntegrationsBody extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     final prefs = ref.watch(prefsControllerProvider).value;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return SectionColumn(
       children: <Widget>[
         // The registry names the group; the controls inside it keep the
         // per-service handles the e2e suite already steers by.
@@ -1156,8 +1155,7 @@ class _AppearanceBody extends ConsumerWidget {
       _systemLocaleTag,
       for (final locale in appSupportedLocales) locale.toLanguageTag(),
     ];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return SectionColumn(
       children: <Widget>[
         // Untitled: a heading over one row says that row's title twice.
         // Its scope tip says the language follows the account, unlike
@@ -1290,8 +1288,7 @@ class _AccessibilityBody extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     final platformReduced = MediaQuery.disableAnimationsOf(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return SectionColumn(
       children: <Widget>[
         _Group(
           title: l10n.settingsGroupMotion,
@@ -1330,8 +1327,7 @@ class _ServerBody extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return SectionColumn(
       children: <Widget>[
         _Group(
           title: l10n.settingsServerSummaryTitle,

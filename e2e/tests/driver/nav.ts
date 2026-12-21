@@ -24,6 +24,7 @@
 
 import { expect, Locator, Page } from '@playwright/test';
 import { SemanticsIds, sem } from '../semantics-ids';
+import { isReader, turnOnSemantics } from '../support/automation';
 import { T } from './budgets';
 import {
   clickOnceThrough,
@@ -32,6 +33,13 @@ import {
   pressTwice,
   submitThrough,
 } from './gestures';
+
+/// After every document the driver loads. A screen reader's page
+/// (`semantics: 'reader'`) holds no tree until its reader turns it on,
+/// so that happens here, before anything looks for a control.
+export async function loaded(page: Page): Promise<void> {
+  if (isReader(page)) await turnOnSemantics(page);
+}
 
 /// A destination: the location a stranger can open, the control that
 /// proves the screen is up, and - when the chrome can reach it - the
@@ -192,6 +200,7 @@ export const DEST = {
     arrival: at(SemanticsIds.radioSaved),
     walk: async (page) => {
       await page.goto('/radio');
+      await loaded(page);
       await at(SemanticsIds.radioHub)(page).waitFor({ timeout: T.nav });
       await page.locator(sem(SemanticsIds.radioSavedOpen)).click();
       await at(SemanticsIds.radioSaved)(page).waitFor({ timeout: T.nav });
@@ -291,6 +300,7 @@ export class Nav {
     if (served !== null && served.status() >= 400) {
       throw new Error(`${entry.path} answered ${served.status()}, not the app`);
     }
+    await loaded(this.page);
     const arrival = entry.arrival(this.page);
     if (options.within !== undefined) {
       await this.page
@@ -511,6 +521,7 @@ export class Nav {
   /// wants the nav tier.
   async reload(arriveAt?: Destination | Locator): Promise<void> {
     await this.page.reload();
+    await loaded(this.page);
     const arrival =
       arriveAt === undefined
         ? this.page.locator(sem(SemanticsIds.navRegion))
@@ -524,6 +535,7 @@ export class Nav {
   /// deep link into an entity. `arrival` is what proves it landed.
   async open(location: string, arrival: Locator): Promise<void> {
     await this.page.goto(location);
+    await loaded(this.page);
     await arrival.waitFor({ timeout: T.nav });
   }
 }

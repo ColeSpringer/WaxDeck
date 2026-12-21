@@ -274,47 +274,58 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
     final l10n = context.l10n;
     return SingleChildScrollView(
       padding: const EdgeInsets.all(WaxSpace.s16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: SectionColumn(
         children: <Widget>[
-          SectionHeader(title: l10n.metadataBulkTitle(widget.pids.length)),
-          for (final field in seed.kindFields.fields) ...<Widget>[
-            _fieldRow(seed, field.name, staged),
-            const SizedBox(height: WaxSpace.s12),
-          ],
-          const SizedBox(height: WaxSpace.s8),
-          WaxSettingRow(
-            title: l10n.metadataWriteBackTitle,
-            info: l10n.metadataWriteBackHelp,
-            control: WaxSwitch(
-              label: l10n.metadataWriteBackTitle,
-              value: _writeBack,
-              semanticsId: SemanticsIds.metadataWriteback,
-              onChanged: _busy ? null : (v) => setState(() => _writeBack = v),
-            ),
-          ),
-          WaxSettingRow(
-            title: l10n.metadataBulkLockedPolicy,
-            control: WaxChoice<BulkLockedPolicy>(
-              label: l10n.metadataBulkLockedPolicy,
-              value: _policy,
-              semanticsId: SemanticsIds.workbenchBulkLockedPolicy,
-              options: BulkLockedPolicy.values,
-              labelFor: (policy) => switch (policy) {
-                BulkLockedPolicy.fail => l10n.metadataBulkLockedFail,
-                BulkLockedPolicy.skip => l10n.metadataBulkLockedSkip,
-                BulkLockedPolicy.force => l10n.metadataBulkLockedForce,
-              },
-              onChanged: _busy ? null : (v) => setState(() => _policy = v),
-            ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              SectionHeader(title: l10n.metadataBulkTitle(widget.pids.length)),
+              for (final field in seed.kindFields.fields) ...<Widget>[
+                _fieldRow(seed, field.name, staged),
+                const SizedBox(height: WaxSpace.s12),
+              ],
+            ],
           ),
           const SizedBox(height: WaxSpace.s8),
-          // What the endpoint always does, said where the save is
-          // decided: it locks what it writes, and one batch stops at a
-          // thousand items.
-          WaxProse(
-            l10n.metadataBulkLockNote,
-            style: WaxType.caption.copyWith(color: colors.textTertiary),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              WaxSettingRow(
+                title: l10n.metadataWriteBackTitle,
+                info: l10n.metadataWriteBackHelp,
+                control: WaxSwitch(
+                  label: l10n.metadataWriteBackTitle,
+                  value: _writeBack,
+                  semanticsId: SemanticsIds.metadataWriteback,
+                  onChanged: _busy
+                      ? null
+                      : (v) => setState(() => _writeBack = v),
+                ),
+              ),
+              WaxSettingRow(
+                title: l10n.metadataBulkLockedPolicy,
+                control: WaxChoice<BulkLockedPolicy>(
+                  label: l10n.metadataBulkLockedPolicy,
+                  value: _policy,
+                  semanticsId: SemanticsIds.workbenchBulkLockedPolicy,
+                  options: BulkLockedPolicy.values,
+                  labelFor: (policy) => switch (policy) {
+                    BulkLockedPolicy.fail => l10n.metadataBulkLockedFail,
+                    BulkLockedPolicy.skip => l10n.metadataBulkLockedSkip,
+                    BulkLockedPolicy.force => l10n.metadataBulkLockedForce,
+                  },
+                  onChanged: _busy ? null : (v) => setState(() => _policy = v),
+                ),
+              ),
+              const SizedBox(height: WaxSpace.s8),
+              // What the endpoint always does, said where the save is
+              // decided: it locks what it writes, and one batch stops at a
+              // thousand items.
+              WaxProse(
+                l10n.metadataBulkLockNote,
+                style: WaxType.caption.copyWith(color: colors.textTertiary),
+              ),
+            ],
           ),
           const SizedBox(height: WaxSpace.s16),
         ],

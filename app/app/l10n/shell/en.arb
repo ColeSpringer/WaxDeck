@@ -307,6 +307,10 @@
   "@shellReload": {
     "description": "Action on the update banner, offered only where the page can reload itself."
   },
+  "shellSemanticsPlaceholder": "Turn on accessibility",
+  "@shellSemanticsPlaceholder": {
+    "description": "Web only: label of the hidden button a screen reader activates to turn on the app's accessibility tree, the first thing it reaches on the page."
+  },
   "shellServerOutdated": "The server was updated. Restart WaxDeck to catch up.",
   "@shellServerOutdated": {
     "description": "Banner when the server moved on and this build cannot reload itself."

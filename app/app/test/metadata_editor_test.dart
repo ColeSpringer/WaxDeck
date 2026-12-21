@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -142,6 +143,15 @@ List<ShellMessage> _raised(ProviderContainer container) {
   });
   addTearDown(heard.close);
   return raised;
+}
+
+/// The nearest repaint boundary above [node].
+RenderObject _boundaryAbove(RenderObject node) {
+  var above = node.parent;
+  while (above != null && !above.isRepaintBoundary) {
+    above = above.parent;
+  }
+  return above!;
 }
 
 /// Presses the save bar's button and settles.
@@ -697,7 +707,7 @@ void main() {
       find.descendant(
         of: find.ancestor(
           of: find.text('Origin: a podcast feed'),
-          matching: find.byType(WaxProse),
+          matching: find.byType(Row),
         ),
         matching: find.byWidgetPredicate(
           (w) => w is WaxIcon && w.glyph == WaxIcons.edit,
@@ -713,6 +723,14 @@ void main() {
       findsNothing,
     );
     expect(find.bySemanticsIdentifier(SemanticsIds.originEdit), findsNothing);
+    // One line, so plain text: a selectable area costs every web frame.
+    expect(
+      find.ancestor(
+        of: find.text('Origin: a podcast feed'),
+        matching: find.byType(SelectableRegion),
+      ),
+      findsNothing,
+    );
   });
 
   testWidgets('an origin with no shareable address still names its kind', (
@@ -1228,6 +1246,120 @@ void main() {
     expect(find.text('Open artist'), findsNothing);
     expect(find.text('Open album'), findsNothing);
     expect(find.text('Open release group'), findsNothing);
+  });
+
+  testWidgets('a scroll repaints none of the form sections', (tester) async {
+    // Short enough that the form scrolls.
+    tester.view.physicalSize = const Size(800, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pumpApp(
+      tester,
+      const MetadataScreen(pid: 'tr-1'),
+      container: _container(_repo()),
+    );
+    final pane = find.byType(MetadataPane);
+    final headers = find
+        .descendant(of: pane, matching: find.byType(SectionHeader))
+        .evaluate()
+        .toList();
+    final sections = {
+      for (final header in headers) _boundaryAbove(header.renderObject!),
+    };
+    expect(sections, everyElement(isA<RenderRepaintBoundary>()));
+    // One boundary per section, not one around the whole form.
+    expect(sections, hasLength(headers.length));
+    final boundaries = sections.cast<RenderRepaintBoundary>();
+    final together = [for (final b in boundaries) b.debugSymmetricPaintCount];
+    final apart = [for (final b in boundaries) b.debugAsymmetricPaintCount];
+
+    final position = tester
+        .state<ScrollableState>(
+          find.descendant(of: pane, matching: find.byType(Scrollable)).first,
+        )
+        .position;
+    expect(position.maxScrollExtent, greaterThan(200));
+    position.jumpTo(200);
+    await tester.pump();
+
+    // The scroll painted the viewport, which reused every section's
+    // layer; a section painted with it would count as painted together.
+    expect(position.pixels, 200);
+    expect([for (final b in boundaries) b.debugSymmetricPaintCount], together);
+    final after = [for (final b in boundaries) b.debugAsymmetricPaintCount];
+    for (var i = 0; i < after.length; i++) {
+      expect(after[i], greaterThan(apart[i]));
+    }
+  });
+
+  group('typing in a field', () {
+    Future<Finder> focused(WidgetTester tester) async {
+      await _pump(tester, _container(_repo()));
+      final title = find.descendant(
+        of: _field('title'),
+        matching: find.byType(EditableText),
+      );
+      // Focus first, so the recorded edit is the keystroke alone.
+      await tester.showKeyboard(title);
+      await tester.pump();
+      return title;
+    }
+
+    /// The widgets rebuilt by [edit] and the frame that follows it.
+    Future<List<Widget>> rebuiltBy(
+      WidgetTester tester,
+      Future<void> Function() edit,
+    ) async {
+      final rebuilt = <Widget>[];
+      debugOnRebuildDirtyWidget = (element, _) => rebuilt.add(element.widget);
+      addTearDown(() => debugOnRebuildDirtyWidget = null);
+      await edit();
+      await tester.pump();
+      debugOnRebuildDirtyWidget = null;
+      return rebuilt;
+    }
+
+    testWidgets('a keystroke rebuilds one row', (tester) async {
+      final title = await focused(tester);
+      final rebuilt = await rebuiltBy(
+        tester,
+        () => tester.enterText(title, 'Old Titles'),
+      );
+
+      // Its own row and the save bar, whose count moved.
+      expect(rebuilt.whereType<MetadataSaveBar>(), isNotEmpty);
+      expect(
+        {
+          for (final field in rebuilt.whereType<WaxTextField>())
+            field.semanticsId,
+        },
+        {SemanticsIds.metadataField('title')},
+      );
+      // Nothing around the row: not the pane, its sections, or the
+      // other rows.
+      expect(rebuilt.whereType<MetadataPane>(), isEmpty);
+      expect(rebuilt.whereType<MetadataCreditsSection>(), isEmpty);
+      expect(rebuilt.whereType<MetadataTagsSection>(), isEmpty);
+      expect(rebuilt.whereType<ArtworkManager>(), isEmpty);
+      expect(rebuilt.whereType<SectionHeader>(), isEmpty);
+    });
+
+    testWidgets('a caret move rebuilds nothing', (tester) async {
+      await focused(tester);
+      final rebuilt = await rebuiltBy(
+        tester,
+        () async => tester.testTextInput.updateEditingValue(
+          const TextEditingValue(
+            text: 'Old Title',
+            selection: TextSelection.collapsed(offset: 3),
+          ),
+        ),
+      );
+
+      expect(rebuilt.whereType<MetadataSaveBar>(), isEmpty);
+      expect(rebuilt.whereType<WaxTextField>(), isEmpty);
+      expect(rebuilt.whereType<MetadataPane>(), isEmpty);
+    });
   });
 
   testWidgets('builds the field form from the kind vocabulary', (tester) async {
@@ -3112,6 +3244,92 @@ void main() {
     // The first chapter's stored end (61500) no longer fits before the
     // insert, so it re-derives; the tail stays open-ended.
     expect(sent.map((c) => c.endMs).toList(), [30000, 61500, null]);
+  });
+
+  testWidgets(
+    'a chapter save with no typing during it leaves nothing to save',
+    (tester) async {
+      final repo = _bookRepo();
+      await _pump(tester, _container(repo), pid: 'bk-1');
+      final chapterTitle = find.bySemanticsIdentifier(
+        SemanticsIds.bookChapterEditorTitle(0),
+      );
+      await tester.enterText(
+        find.bySemanticsIdentifier(SemanticsIds.metadataField('title')),
+        'The Longer Walk',
+      );
+      await tester.enterText(chapterTitle, 'Prologue');
+      await tester.pump();
+      final gate = repo.editItemMetadataGate = Completer<void>();
+      final button = waxControl<WaxButton>(SemanticsIds.metadataSave);
+      await tester.ensureVisible(button);
+      await tester.pumpAndSettle();
+      await tester.tap(button);
+      await tester.pump();
+      gate.complete();
+      await tester.pumpAndSettle();
+
+      // The save committed the chapters and dropped the staged rows, so
+      // nothing is left to save and nothing blocks a kind change.
+      final bar = tester.widget<WaxButton>(button);
+      expect(bar.label, AppLocalizationsEn().commonSave);
+      expect(bar.onPressed, isNull);
+      expect(
+        tester
+            .widget<WaxButton>(
+              waxControl<WaxButton>(SemanticsIds.itemMenuKindMusic),
+            )
+            .onPressed,
+        isNotNull,
+      );
+    },
+  );
+
+  testWidgets('a chapter title typed while its save runs stays unsaved', (
+    tester,
+  ) async {
+    final repo = _bookRepo();
+    await _pump(tester, _container(repo), pid: 'bk-1');
+    final chapterTitle = find.bySemanticsIdentifier(
+      SemanticsIds.bookChapterEditorTitle(0),
+    );
+    await tester.enterText(
+      find.bySemanticsIdentifier(SemanticsIds.metadataField('title')),
+      'The Longer Walk',
+    );
+    await tester.enterText(chapterTitle, 'Prologue');
+    await tester.pump();
+    final gate = repo.editItemMetadataGate = Completer<void>();
+    final button = waxControl<WaxButton>(SemanticsIds.metadataSave);
+    await tester.ensureVisible(button);
+    await tester.pumpAndSettle();
+    await tester.tap(button);
+    await tester.pump();
+
+    // The chapter fields stay open while the save runs.
+    await tester.enterText(chapterTitle, 'Prologue again');
+    await tester.pump();
+    gate.complete();
+    await tester.pumpAndSettle();
+
+    // Only the later text is a change: it stays in the row, the bar
+    // offers it, and the kind buttons stay blocked as for any edit.
+    expect(find.text('Prologue again'), findsOneWidget);
+    final bar = tester.widget<WaxButton>(button);
+    expect(bar.label, 'Save 1 change');
+    expect(bar.onPressed, isNotNull);
+    expect(
+      tester
+          .widget<WaxButton>(
+            waxControl<WaxButton>(SemanticsIds.itemMenuKindMusic),
+          )
+          .onPressed,
+      isNull,
+    );
+
+    repo.editItemMetadataGate = null;
+    await _saveNow(tester);
+    expect(repo.chapterEditsByPid['bk-1']!.first.title, 'Prologue again');
   });
 
   testWidgets('removing a chapter drops it from the save', (tester) async {

@@ -9,9 +9,12 @@ import 'package:material_ui/material_ui.dart';
 import '../tokens/typography.dart';
 import 'secondary_tap.dart';
 
-/// Prose a reader can select and copy: a help line, a state's sentence,
-/// a dialog's message. Prose only, never a form: a selection takes focus,
-/// and with it a field's caret.
+/// Prose a reader can select and copy: a state's sentence, a dialog's
+/// message, a description. Prose only, never a form: a selection takes
+/// focus, and with it a field's caret. One-line text stays plain: help
+/// under a setting, an option or a field, a settings group's note, an
+/// artwork caption, the editor's origin line. On the web each area costs
+/// every frame, and nobody copies such a line.
 class WaxProse extends StatefulWidget {
   /// One run of text.
   const WaxProse(

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck/src/auth/auth_controller.dart';
@@ -144,6 +145,15 @@ void _tallWindow(WidgetTester tester) {
   tester.view.physicalSize = const Size(1000, 2400);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
+}
+
+/// The nearest repaint boundary above [node].
+RenderObject _boundaryAbove(RenderObject node) {
+  var above = node.parent;
+  while (above != null && !above.isRepaintBoundary) {
+    above = above.parent;
+  }
+  return above!;
 }
 
 void main() {
@@ -1337,6 +1347,40 @@ void main() {
   });
 
   group('the playback section', () {
+    testWidgets('a scroll repaints none of its groups', (tester) async {
+      await _pumpSection(tester, _signedInRepo(), SettingsSection.playback);
+      final screen = find.byType(SettingsSectionScreen);
+      final headers = find
+          .descendant(of: screen, matching: find.byType(SectionHeader))
+          .evaluate()
+          .toList();
+      final groups = {
+        for (final header in headers) _boundaryAbove(header.renderObject!),
+      };
+      expect(groups, everyElement(isA<RenderRepaintBoundary>()));
+      // One boundary per group, not one around the whole section.
+      expect(groups, hasLength(headers.length));
+      final boundaries = groups.cast<RenderRepaintBoundary>();
+      final together = [for (final b in boundaries) b.debugSymmetricPaintCount];
+
+      final position = tester
+          .state<ScrollableState>(
+            find
+                .descendant(of: screen, matching: find.byType(Scrollable))
+                .first,
+          )
+          .position;
+      expect(position.maxScrollExtent, greaterThan(200));
+      position.jumpTo(200);
+      await tester.pump();
+
+      // A group painted along with the scroll counts as painted together.
+      expect(position.pixels, 200);
+      expect([
+        for (final b in boundaries) b.debugSymmetricPaintCount,
+      ], together);
+    });
+
     testWidgets('the skip intervals store and read back', (tester) async {
       _tallWindow(tester);
       final repo = _signedInRepo();

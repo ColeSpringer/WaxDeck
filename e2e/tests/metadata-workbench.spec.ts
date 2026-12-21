@@ -353,7 +353,7 @@ test('the workbench edits a member, bulk-writes the pair, and renames the releas
   }
 });
 
-test('an artist renamed from their page reads under the new name on the page and in the index behind it', async ({ app }) => {
+const artistRename = async ({ app }: { app: App }) => {
   test.setTimeout(J.journey);
   const stamp = Date.now().toString(36);
   const { trackPids } = await ownAlbum(app, stamp);
@@ -361,14 +361,16 @@ test('an artist renamed from their page reads under the new name on the page and
   // An artist of this run's own, since an artist is keyed by name and
   // the fixture's is every run's: the pair is credited to a name only
   // this run has, which makes the artist the rename below is free to
-  // move. Named to file at the top of the index.
+  // move. Named to file at the top of the index. Forced, because the
+  // pair may come from this journey's run before, whose rename locked
+  // the artist.
   const artist = `A Workbench Artist ${stamp}`;
   const artistRenamed = `A Workbench Renamed ${stamp}`;
   for (const pid of trackPids) {
     await retryCatalogBusy(() =>
       app.api.patch('/items/{pid}/metadata', {
         path: { pid },
-        data: { fields: { artist } },
+        data: { fields: { artist }, force: true },
       }),
     );
   }
@@ -430,4 +432,14 @@ test('an artist renamed from their page reads under the new name on the page and
       }),
     );
   }
+};
+
+test('an artist renamed from their page reads under the new name on the page and in the index behind it', artistRename);
+
+// The same rename typed and applied after the tree was turned on late, as
+// a screen reader does on a page that booted without it.
+test.describe('with the tree turned on late, as a screen reader does', () => {
+  test.use({ semantics: 'reader' });
+
+  test('an artist renamed from their page reads under the new name on the page and in the index behind it', artistRename);
 });

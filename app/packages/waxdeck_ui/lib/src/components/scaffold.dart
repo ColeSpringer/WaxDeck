@@ -328,8 +328,12 @@ class WaxScaffold extends StatelessWidget {
                                     ],
                                   ),
                                 ),
+                                // Its own layer: scrolling moves the
+                                // body rather than painting it again.
                                 if (body != null)
-                                  SliverToBoxAdapter(child: body),
+                                  SliverToBoxAdapter(
+                                    child: RepaintBoundary(child: body),
+                                  ),
                                 ...?slivers,
                                 if (fill case final fill?)
                                   SliverFillRemaining(

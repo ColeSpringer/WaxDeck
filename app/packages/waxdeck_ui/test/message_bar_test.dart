@@ -423,7 +423,7 @@ void main() {
   });
 
   testWidgets('rises as ever where the app holds accessible navigation on '
-      'for everyone', (tester) async {
+      'under browser automation', (tester) async {
     tester.platformDispatcher.accessibilityFeaturesTestValue =
         const FakeAccessibilityFeatures(accessibleNavigation: true);
     addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);

@@ -3382,10 +3382,11 @@ void main() {
     });
   });
 
-  // The web engine reports accessible navigation to every visitor once
-  // the app holds the semantics tree on for automation, so there it is
-  // no screen reader.
-  group('an offer where accessible navigation is held on for everyone', () {
+  // The web engine reports accessible navigation once the app holds the
+  // semantics tree on under browser automation, so there it is no screen
+  // reader.
+  group('an offer where accessible navigation is held on under browser '
+      'automation', () {
     const text = 'Decided 1 entry';
 
     /// The whole app with accessible navigation reported, the semantics

@@ -9,7 +9,6 @@ import '../tokens/radii.dart';
 import '../tokens/spacing.dart';
 import '../tokens/typography.dart';
 import 'controls.dart';
-import 'prose.dart';
 import 'secondary_tap.dart';
 import 'view_data.dart';
 
@@ -594,7 +593,9 @@ class ArtworkCaption extends StatelessWidget {
     final style = WaxType.caption.copyWith(
       color: emphasis ? colors.textSecondary : colors.textTertiary,
     );
-    Widget prose(String line) => WaxProse(
+    // Plain text, not WaxProse: one line, and a selectable area costs
+    // every frame on the web.
+    Widget prose(String line) => Text(
       line,
       textAlign: align,
       style: style,

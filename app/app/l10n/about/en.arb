@@ -17,6 +17,18 @@
   "@aboutLicensingTitle": {
     "description": "Heading over the licence notices."
   },
+  "aboutRendererJs": "JavaScript build (CanvasKit)",
+  "@aboutRendererJs": {
+    "description": "Value of the renderer row on the JavaScript web build. CanvasKit is the renderer's name."
+  },
+  "aboutRendererLabel": "Renderer",
+  "@aboutRendererLabel": {
+    "description": "Label of which web renderer this page runs, shown on the web only."
+  },
+  "aboutRendererWasm": "WebAssembly build (skwasm)",
+  "@aboutRendererWasm": {
+    "description": "Value of the renderer row on the WebAssembly web build. skwasm is the renderer's name."
+  },
   "aboutRowTitle": "About WaxDeck",
   "@aboutRowTitle": {
     "description": "Row in settings opening the About page. WaxDeck is the product name and stays."
@@ -44,6 +56,18 @@
         "example": "1.0.2"
       }
     }
+  },
+  "aboutThreadsLabel": "Threads",
+  "@aboutThreadsLabel": {
+    "description": "Label of whether the WebAssembly renderer draws on worker threads, shown on the WebAssembly web build only."
+  },
+  "aboutThreadsOff": "Off, the page is not cross-origin isolated (needs https or localhost)",
+  "@aboutThreadsOff": {
+    "description": "Value of the threads row when the page is not cross-origin isolated, with the reason."
+  },
+  "aboutThreadsOn": "On",
+  "@aboutThreadsOn": {
+    "description": "Value of the threads row when the page is cross-origin isolated."
   },
   "aboutTitle": "About",
   "@aboutTitle": {

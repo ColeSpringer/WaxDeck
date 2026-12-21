@@ -16,7 +16,7 @@ import {
   wheelIntoReach,
   wheelIntoView,
 } from '../gestures';
-import { DEST, Destination } from '../nav';
+import { DEST, Destination, loaded } from '../nav';
 
 /// The shelves drawn by ItemShelf, whose cards raise the shared item
 /// menu. The other shelves' cards do not - downloaded and episodes carry
@@ -155,6 +155,7 @@ export class Home extends Surface {
         // the app had not finished starting.
         if (!(await control.isVisible())) {
           await page.goto(DEST.home.path);
+          await loaded(page);
           await control.waitFor({ timeout: T.nav });
         }
         await control.click({ timeout: T.step, force: true });

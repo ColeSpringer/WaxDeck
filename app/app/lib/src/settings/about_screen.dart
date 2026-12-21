@@ -7,6 +7,7 @@ import '../shell/app_version.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/server_health.dart';
+import '../shell/web_runtime_info.dart';
 
 /// The row that opens About, for the two places that offer it.
 ///
@@ -58,6 +59,7 @@ class AboutScreen extends ConsumerWidget {
     // it takes the same rhythm rather than a hand-written neighbour of it.
     final sectionGap = WaxLayout.of(context).sectionGap;
     final l10n = context.l10n;
+    final runtime = ref.watch(webRuntimeInfoProvider);
     return WaxScaffold(
       title: l10n.aboutTitle,
       largeTitle: false,
@@ -113,6 +115,20 @@ class AboutScreen extends ConsumerWidget {
                       value: '...',
                     ),
                   },
+                  if (runtime.web)
+                    MonoDetailRow(
+                      label: l10n.aboutRendererLabel,
+                      value: runtime.wasm
+                          ? l10n.aboutRendererWasm
+                          : l10n.aboutRendererJs,
+                    ),
+                  if (runtime.web && runtime.wasm)
+                    MonoDetailRow(
+                      label: l10n.aboutThreadsLabel,
+                      value: runtime.threads
+                          ? l10n.aboutThreadsOn
+                          : l10n.aboutThreadsOff,
+                    ),
                   SizedBox(height: sectionGap),
                   SectionHeader(title: l10n.aboutLicensingTitle),
                   WaxOptionRow(
