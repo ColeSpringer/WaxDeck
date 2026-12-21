@@ -721,13 +721,16 @@ test('a download canceled part way reads Canceled and keeps what it staged', asy
     .toBe(true);
 
   await app.nav.enter('tasks');
-  await expect(app.uploads.taskRow(queued.id)).toBeVisible();
+  // Library jobs list above the tasks and grow with every catalog job the
+  // suite runs, so the row can start below what the list lays out, with no
+  // node until it is wheeled to.
+  const row = app.uploads.taskRow(queued.id);
+  await wheelIntoView(app.page, row, { by: 300 });
   await app.uploads.cancelTask(queued.id);
 
   // It stops and says so, whichever way the wind-down went. The row's
   // words are the name of the group inside it; follow the row as other
   // jobs move it.
-  const row = app.uploads.taskRow(queued.id);
   await wheelIntoView(app.page, row.getByRole('group').first(), {
     by: 300,
     settled: row.getByRole('group', { name: /Canceled/ }),
