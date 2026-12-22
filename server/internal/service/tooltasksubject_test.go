@@ -162,9 +162,8 @@ func TestACanceledAcquisitionNamesItsEntries(t *testing.T) {
 	t.Run("waiting", func(t *testing.T) {
 		t.Parallel()
 		src := &stagingSource{}
-		src.stall.Store(true)
+		src.answerThree(func(context.Context) error { return waxtap.ErrRateLimited })
 		ctx, svc, uc := acquireFixture(t, src)
-		svc.Ingest.acquireItemBound = 300 * time.Millisecond
 		task, err := svc.Ingest.StartAcquisition(ctx, uc, "https://tube.example/playlist?list=PLthree", false, "music", "", "", nil, nil)
 		if err != nil {
 			t.Fatal(err)

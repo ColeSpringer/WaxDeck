@@ -440,15 +440,17 @@ class _ComponentsPageState extends State<ComponentsPage> {
               ),
               const SizedBox(height: WaxSpace.s8),
               WaxPickRow<String>(
-                value: 'unofficial',
+                value: 'delivered',
                 leading: ArtworkImage(
                   size: 48,
                   artwork: art.of('The Quiet Part'),
                   monogram: '',
                 ),
-                name: 'Salt Harbour, Nightjar',
-                detail: 'Unofficial release: edit, remix or mix',
-                semanticLabel: 'Salt Harbour by Nightjar, unofficial release',
+                name: 'Nightjar - Salt Harbour (Official), Tidal Works',
+                detail: 'As delivered',
+                semanticLabel:
+                    'Nightjar - Salt Harbour (Official) by Tidal Works, '
+                    'as delivered',
               ),
             ],
           ),

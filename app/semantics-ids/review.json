@@ -13,11 +13,10 @@
     "matchingSingles": "matching-singles-{libraryPid}",
     "reviewAcceptBestWithheld": "review-accept-best-withheld",
     "reviewAddCopy": "review-add-copy",
+    "reviewAnswerDelivered": "review-answer-delivered",
     "reviewAnswerSuggested": "review-answer-suggested",
-    "reviewAnswerUnofficial": "review-answer-unofficial",
     "reviewAnswers": "review-answers",
     "reviewApprove": "review-approve",
-    "reviewAsIs": "review-as-is",
     "reviewBulkApprove": "review-bulk-approve",
     "reviewBulkAsIs": "review-bulk-as-is",
     "reviewBulkSkip": "review-bulk-skip",
@@ -44,6 +43,8 @@
     "reviewSelectToggle": "review-select-toggle",
     "reviewSkip": "review-skip",
     "reviewSplitter": "review-splitter",
+    "reviewUnofficialSwitch": "review-unofficial-switch",
+    "reviewUnofficialTag": "review-unofficial-tag",
     "trackMenu": "track-menu-{pid}"
   }
 }

@@ -18,12 +18,12 @@ import 'fakes.dart';
 Finder _row(String id) =>
     find.bySemanticsIdentifier(SemanticsIds.reviewRow(id));
 
-/// Every decided status, in a download's row with a picture, by row: a
-/// Keep as is filed under the suggested name has words of its own.
+/// Every decided status, in a download's row with a picture, by row: an
+/// as-is filed under the suggested name has words of its own.
 const _statuses = <(String, String, String)>[
   ('applied', 'applied', 'Aplicada'),
   ('auto-applied', 'auto-applied', 'Aplicada automáticamente'),
-  ('as-is', 'as-is', 'Conservada tal cual'),
+  ('as-is', 'as-is', 'Conservada como llegó'),
   ('suggested', 'as-is', 'Nombre sugerido'),
   ('unofficial', 'unofficial', 'Lanzamiento no oficial'),
   ('skipped', 'skipped', 'Omitida'),

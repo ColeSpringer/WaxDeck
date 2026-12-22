@@ -105,27 +105,29 @@ func (p *Provider) readManifest(ctx context.Context, rawURL string) (*manifest, 
 	return &m, nil
 }
 
-// LinkShape decides a link's shape from its path, an /audio/ entry being
-// a video and anything else a list. A link to another host is not this
+// LinkShape decides what a link names from its path, an /audio/ entry
+// being the video of that id and anything else a list. A link to another host is not this
 // source's.
-func (p *Provider) LinkShape(rawURL string, _ bool) (string, error) {
+func (p *Provider) LinkShape(rawURL string, _ bool) (syncsource.Link, error) {
 	if !p.ownsURL(rawURL) {
-		return "", &syncsource.Refusal{Reason: syncsource.ReasonUnsupportedURL}
+		return syncsource.Link{}, &syncsource.Refusal{Reason: syncsource.ReasonUnsupportedURL}
 	}
-	if u, err := url.Parse(rawURL); err == nil && strings.HasPrefix(u.Path, "/audio/") {
-		return syncsource.ShapeVideo, nil
+	if u, err := url.Parse(rawURL); err == nil {
+		if id, ok := strings.CutPrefix(u.Path, "/audio/"); ok {
+			return syncsource.Link{Shape: syncsource.ShapeVideo, VideoID: id}, nil
+		}
 	}
-	return syncsource.ShapePlaylist, nil
+	return syncsource.Link{Shape: syncsource.ShapePlaylist}, nil
 }
 
 // Probe decides a link's shape as LinkShape does and reads a list's
 // manifest.
 func (p *Provider) Probe(ctx context.Context, rawURL string, wantPlaylist bool) (syncsource.AcquireTarget, error) {
-	shape, err := p.LinkShape(rawURL, wantPlaylist)
-	if err != nil || shape == syncsource.ShapeVideo {
-		return syncsource.AcquireTarget{Shape: shape}, err
+	link, err := p.LinkShape(rawURL, wantPlaylist)
+	target := syncsource.AcquireTarget{Shape: link.Shape}
+	if err != nil || link.Shape == syncsource.ShapeVideo {
+		return target, err
 	}
-	target := syncsource.AcquireTarget{Shape: shape}
 	m, err := p.readManifest(ctx, rawURL)
 	if err != nil {
 		return target, err
@@ -186,7 +188,8 @@ func (p *Provider) Fetch(ctx context.Context, freq source.FetchRequest, w io.Wri
 // the video title (the stub has no description), then streams it to w. The
 // format is ignored: the stub cannot transcode. The provenance timestamp
 // makes each fetch's bytes differ, as the real bridge's do. The bytes it
-// reads are reported as downloading, and the tag pass as processing.
+// reads are reported as downloading, and the tag pass as processing. Audio
+// that is not there is a video the source no longer has, which is refused.
 func (p *Provider) FetchWith(ctx context.Context, freq source.FetchRequest, w io.Writer, opts syncsource.FetchOptions) (*source.FetchResult, error) {
 	if !p.ownsURL(freq.URL) {
 		return nil, &syncsource.Refusal{Reason: syncsource.ReasonUnsupportedURL, Err: errors.New("stubsource: not this source's URL")}
@@ -200,7 +203,11 @@ func (p *Provider) FetchWith(ctx context.Context, freq source.FetchRequest, w io
 		return nil, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound, http.StatusGone:
+		return nil, &syncsource.Refusal{Reason: "video-unavailable", Err: fmt.Errorf("stubsource: audio answered %d", resp.StatusCode)}
+	default:
 		return nil, fmt.Errorf("stubsource: audio answered %d", resp.StatusCode)
 	}
 	ctype := resp.Header.Get("Content-Type")

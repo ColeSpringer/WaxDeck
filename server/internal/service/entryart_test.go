@@ -257,7 +257,7 @@ func TestAFiledUnitKeepsItsPictureThroughAnAlbumMerge(t *testing.T) {
 	offerCandidate(t, f.ctx, f.svc, id, candidateOver(rematchRelease, rematchGroup, "Second Cut", "Third Cut"))
 	first := pendingMatch(t, f.ctx, f.svc, candidateOver(approvedRelease, approvedGroup, "First Cut"), f.items[0])
 	for _, e := range []string{first.ID, id} {
-		if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e, "approve", "", "", false); err != nil {
+		if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e, "approve", "", "", nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -367,7 +367,7 @@ func TestAnUntaggedScanShowsNoArtistPhoto(t *testing.T) {
 
 // A decision that lands an import's files moves its art to the item of
 // the first of them, for one file or several, and lets the stored
-// rendition go: Keep as is, Unofficial and Approve alike.
+// rendition go: as-is, unofficial and approve alike.
 func TestALandingDecisionMovesTheArtToTheLibrary(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -399,7 +399,7 @@ func TestALandingDecisionMovesTheArtToTheLibrary(t *testing.T) {
 			if tc.action == "approve" {
 				mbid = "rel-cut"
 			}
-			got, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, tc.action, mbid, "", false)
+			got, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, tc.action, mbid, "", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -459,7 +459,7 @@ func TestAFailedLandingKeepsTheStagedPicture(t *testing.T) {
 	pic := pictured(t, first, 90)
 	id := pendingUnit(t, ctx, svc, uc, first, second)
 	landingFirstOnly(svc)
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false); err == nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil); err == nil {
 		t.Fatal("the decision stood")
 	}
 	if _, p := decidedEntry(t, ctx, svc, id); p.Tracks[0].PID == "" {
@@ -485,7 +485,7 @@ func TestTheStagedFilesGoingClearsTheArt(t *testing.T) {
 			id := up.ReviewEntryID
 			switch how {
 			case "discard":
-				if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "discard", "", "", false); err != nil {
+				if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "discard", "", "", nil); err != nil {
 					t.Fatal(err)
 				}
 			case "expiry":
@@ -529,7 +529,7 @@ func TestASkipKeepsThePictureForAReopen(t *testing.T) {
 	path := unitTrack(t, t.TempDir(), "skip", "Skipped", "1")
 	pic := pictured(t, path, 110)
 	id := uploadPathAsking(t, ctx, svc, uc, path, true, "").ReviewEntryID
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "skip", "", "", false); err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "skip", "", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := entryArtRef(t, ctx, svc, id); got != "entry:"+art.Hash(pic) {
@@ -789,8 +789,8 @@ func TestAnExpiredBatchReadsItsPicturesAfterItsLock(t *testing.T) {
 
 // A decision racing a batch's picture fill keeps its own reference.
 // Taken while the fill holds a picture it stored and has not recorded: a
-// skip keeps the picture for a reopen, a discard has none and Keep as is
-// the item, the stored picture let go. Keep as is that read the entry
+// skip keeps the picture for a reopen, a discard has none and as-is
+// the item, the stored picture let go. An as-is that read the entry
 // before the fill recorded its picture lets the recorded picture go as
 // its files land.
 func TestADecisionRacingThePictureFillKeepsItsOwnReference(t *testing.T) {
@@ -816,7 +816,7 @@ func TestADecisionRacingThePictureFillKeepsItsOwnReference(t *testing.T) {
 				}
 				decided := make(chan error, 1)
 				go func() {
-					_, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, tc.action, "", "", false)
+					_, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, tc.action, "", "", nil)
 					decided <- err
 				}()
 				<-planning
@@ -830,7 +830,7 @@ func TestADecisionRacingThePictureFillKeepsItsOwnReference(t *testing.T) {
 					t.Fatal(err)
 				}
 			} else {
-				if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, tc.action, "", "", false); err != nil {
+				if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, tc.action, "", "", nil); err != nil {
 					t.Fatal(err)
 				}
 				release()
@@ -1081,7 +1081,7 @@ func TestADownloadsEntryPassesItsPicturesAsStandIns(t *testing.T) {
 			t.Errorf("file %d = %+v, want %s standing in, from %q", i, f, doc.Path, doc.SourceURL)
 		}
 	}
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false); err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()
@@ -1124,7 +1124,7 @@ func TestABareUploadJoiningAnAlbumShowsTheAlbumsCover(t *testing.T) {
 	if pid, got := listedArt(t, ctx, svc, uc, id); pid != album || got != hash {
 		t.Errorf("listed art = %q %q, want %q %q", pid, got, album, hash)
 	}
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false); err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	it := entryItem(t, ctx, svc, id)
@@ -1165,7 +1165,7 @@ func TestABarePartJoiningABookShowsItsCoverOnlyToWhoCanOpenIt(t *testing.T) {
 	first := tomePart(t, t.TempDir(), "tome-1", "Part One", "1", 2*time.Second)
 	pictured(t, first, 254)
 	held := pendingUnitOf(t, ctx, svc, admin, "audiobook", first)
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, admin, held, "as-is", "", "", false); err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, admin, held, "as-is", "", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	book := apiPID(PrefixBook, landedBook(t, ctx, svc, held).PID)
@@ -1207,7 +1207,7 @@ func TestAFiledPartKeepsTheBooksCover(t *testing.T) {
 	first := tomePart(t, t.TempDir(), "tome-1", "Part One", "1", 2*time.Second)
 	pictured(t, first, 254)
 	held := pendingUnitOf(t, ctx, svc, admin, "audiobook", first)
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, admin, held, "as-is", "", "", false); err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, admin, held, "as-is", "", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	book := apiPID(PrefixBook, landedBook(t, ctx, svc, held).PID)
@@ -1220,7 +1220,7 @@ func TestAFiledPartKeepsTheBooksCover(t *testing.T) {
 	if pid, got := listedArt(t, ctx, svc, admin, id); pid != book || got != hash {
 		t.Fatalf("waiting, the part lists art %q %q, want the book's %q %q", pid, got, book, hash)
 	}
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, admin, id, "as-is", "", "", false); err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, admin, id, "as-is", "", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := entryArtRef(t, ctx, svc, id); got != book {
@@ -1240,7 +1240,7 @@ func TestAFiledEntrysCoverIsShownOnlyToWhoCanOpenIt(t *testing.T) {
 	_, hash := joinedAlbum(t, ctx, svc, admin)
 	uploader := grantedUploader(t, ctx, svc, "joiner", "other")
 	id := uploadPathAsking(t, ctx, svc, uploader, unitTrack(t, t.TempDir(), "joins", "Joining Song", "2"), true, "").ReviewEntryID
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, admin, id, "as-is", "", "", false); err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, admin, id, "as-is", "", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	track := apiPID(PrefixTrack, entryItem(t, ctx, svc, id).PID)
@@ -1263,7 +1263,7 @@ func TestAGrantedUploaderSeesAWaitingAndAFiledEntrysArt(t *testing.T) {
 	album, hash := joinedAlbum(t, ctx, svc, admin)
 	uploader := grantedUploader(t, ctx, svc, "reacher", "lib")
 	filed := uploadPathAsking(t, ctx, svc, uploader, unitTrack(t, t.TempDir(), "joins", "Joining Song", "2"), true, "").ReviewEntryID
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, admin, filed, "as-is", "", "", false); err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, admin, filed, "as-is", "", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	waiting := uploadPathAsking(t, ctx, svc, uploader, unitTrack(t, t.TempDir(), "waits", "Waiting Song", "3"), true, "").ReviewEntryID

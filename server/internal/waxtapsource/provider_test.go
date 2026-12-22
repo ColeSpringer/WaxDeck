@@ -2268,6 +2268,14 @@ func TestProbeDecidesTheShapeFromTheLink(t *testing.T) {
 			if got.Shape != tc.shape {
 				t.Errorf("shape = %q, want %q", got.Shape, tc.shape)
 			}
+			// A video's id is the one its list's entry goes by.
+			want := syncsource.Link{Shape: tc.shape}
+			if tc.shape == syncsource.ShapeVideo {
+				want.VideoID = id
+			}
+			if link, err := p.LinkShape(tc.link, tc.wantPlaylist); err != nil || link != want {
+				t.Errorf("the link alone names %+v (%v), want %+v", link, err, want)
+			}
 			if tc.shape == syncsource.ShapeVideo {
 				if len(f.infoCalls) != 1 || len(f.enumURLs) != 0 || got.Title == "" {
 					t.Errorf("a video asked %d lookups and %d listings, titled %q; want one lookup and its title", len(f.infoCalls), len(f.enumURLs), got.Title)
@@ -2478,6 +2486,38 @@ func TestEnumerateOnceSaysWhenItStoppedAtTheCap(t *testing.T) {
 		}
 		if cut != tc.cut || len(en.Feed.Episodes) != min(tc.max, 3) {
 			t.Errorf("cap %d: %d listed, cut %v; want cut %v", tc.max, len(en.Feed.Episodes), cut, tc.cut)
+		}
+	}
+}
+
+// A one-shot listing names each entry it leaves out, in place among those
+// it keeps and with what the source would refuse it for.
+func TestEnumerateOnceNamesWhatItLeavesOut(t *testing.T) {
+	f := channelFake(6)
+	f.playlist.Entries[1].LiveStatus = waxtap.LiveNow
+	f.playlist.Entries[2].LiveStatus = waxtap.LiveUpcoming
+	f.infoErrs = map[string]error{f.playlist.Entries[4].VideoID: waxtap.ErrMembersOnly, f.playlist.Entries[5].VideoID: waxtap.ErrLiveNotStarted}
+	p := testProviderWith(t, f, nil, nil)
+	var got []syncsource.LeftOut
+	en, err := p.EnumerateOnce(context.Background(), source.Request{URL: "u"},
+		syncsource.EnumerateOptions{OnLeftOut: func(e syncsource.LeftOut) { got = append(got, e) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(en.Feed.Episodes) != 2 {
+		t.Fatalf("%d listed, want the two the source delivers", len(en.Feed.Episodes))
+	}
+	want := []struct {
+		entry, after int
+		err          error
+	}{{1, 1, waxtap.ErrLiveContent}, {2, 1, waxtap.ErrLiveNotStarted}, {4, 2, waxtap.ErrMembersOnly}, {5, 2, waxtap.ErrLiveNotStarted}}
+	if len(got) != len(want) {
+		t.Fatalf("left out %+v, want %d entries", got, len(want))
+	}
+	for i, w := range want {
+		e := f.playlist.Entries[w.entry]
+		if g := got[i]; g.ID != e.VideoID || g.Title != e.Title || g.After != w.after || !errors.Is(g.Err, w.err) {
+			t.Errorf("left out %+v, want %s (%q) after %d for %v", g, e.VideoID, e.Title, w.after, w.err)
 		}
 	}
 }

@@ -240,7 +240,7 @@ type reviewPayload struct {
 	// Suggested is what the matching parse read out of a loose
 	// acquisition's source title, offered to the reviewer as a starting
 	// point. With Override it makes the suggested name (suggestedNameFor),
-	// which an unofficial decision, or Keep as is with useSuggested, writes.
+	// which an unofficial decision, or an as-is one with useSuggested, writes.
 	Suggested *reviewOverride `json:"suggested,omitempty"`
 	// SearchCut records that a skip landed while the entry was being
 	// identified, which leaves that search unrun: reopening the entry
@@ -2701,7 +2701,7 @@ func (l *Ingest) writeArtistLists(ctx context.Context, order []model.PID, lists 
 // the tags it set back as they were, and the release ids and fronts an
 // approval replaced. An acquired music track left with no album then
 // gets the single's album an unmatched download is given, so the tracks
-// read as Keep as is would have left them.
+// read as a plain as-is decision would have left them.
 func (l *Ingest) revertEntry(ctx context.Context, entry *wdb.ReviewEntry, decidedBy string) error {
 	switch entry.Status {
 	case reviewApplied, reviewAutoApplied, reviewUnofficial, reviewAsIs:

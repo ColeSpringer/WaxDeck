@@ -283,7 +283,7 @@ test('a browser back passes over an entry the app forgot', async ({ app, page })
         message: 'k should open the upper entry in place',
       })
       .toContain(upper);
-    await app.review.asIs().waitFor({ timeout: T.assert });
+    await app.review.approveButton().waitFor({ timeout: T.assert });
     await app.review.press('s');
     await expect
       .poll(

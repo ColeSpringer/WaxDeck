@@ -144,7 +144,11 @@ abstract interface class ToolsApi {
   /// repair and an import stop between items and keep what they did, their
   /// `summary` counting it; a canceled acquisition lists the review entries it
   /// opened in `resultPids` and `summary.entries`, and a canceled playlist sync
-  /// in `resultPids`, as a done one does. A book merge or split, or a CUE
+  /// in `resultPids`, as a done one does. Canceling a playlist sync, or the
+  /// download a synced playlist was made with, also holds that playlist's
+  /// downloads: what is downloaded already still joins it as it lands, and
+  /// nothing more is fetched before one interval after the cancel, or until
+  /// `syncPlaylistSource` asks for a sync. A book merge or split, or a CUE
   /// split, can be canceled until it starts moving library files; from then on,
   /// running or waiting, it answers `conflict` with `params.reason`
   /// `task-committed`, and the task finishes, or puts things back, on its own.

@@ -372,21 +372,37 @@ void main() {
       expect(call.mediaType, 'music');
     });
 
-    testWidgets('an unofficial release then Approve sends it alone', (
+    for (final (pick, flag) in const [
+      (ReviewSuggestedAnswer(), true),
+      (ReviewDeliveredAnswer(), false),
+    ]) {
+      testWidgets('the switch on, then Approve, marks $pick', (tester) async {
+        final repo = await pumped(tester, pick: pick);
+        await tapUnofficial(tester);
+        await tester.tap(approve());
+        await tester.pumpAndSettle();
+
+        final call = repo.decideReviewCalls.single;
+        expect(call.action, 'unofficial');
+        expect(call.useSuggested, flag);
+        expect(call.candidateMbid, isNull);
+      });
+    }
+
+    testWidgets('the tags delivered then Approve sends no flag', (
       tester,
     ) async {
-      final repo = await pumped(tester, pick: const ReviewUnofficialAnswer());
-      await tester.tap(approve());
+      final repo = await pumped(tester);
+      await approveDelivered(tester);
       await tester.pumpAndSettle();
 
       final call = repo.decideReviewCalls.single;
-      expect(call.action, 'unofficial');
+      expect(call.action, 'as-is');
       expect(call.useSuggested, isNull);
       expect(call.candidateMbid, isNull);
     });
 
     for (final (id, action) in [
-      (SemanticsIds.reviewAsIs, 'as-is'),
       (SemanticsIds.reviewSkip, 'skip'),
       (SemanticsIds.reviewDiscard, 'discard'),
     ]) {
@@ -409,19 +425,18 @@ void main() {
       );
       await tester.tap(approve());
       await tester.pumpAndSettle();
-      await pickReviewAnswer(tester, const ReviewUnofficialAnswer());
+      await pickReviewAnswer(tester, const ReviewDeliveredAnswer());
+      await tapUnofficial(tester);
 
       repo.reviewError = null;
       await pressRaisedAction(tester);
       expect(
         [for (final c in repo.decideReviewCalls) (c.action, c.useSuggested)],
-        [('as-is', true), ('unofficial', null)],
+        [('as-is', true), ('unofficial', false)],
       );
     });
 
-    testWidgets('the bar reads Approve, Keep as is, Skip, Discard', (
-      tester,
-    ) async {
+    testWidgets('the bar reads Approve, Skip, Discard', (tester) async {
       await pumped(tester);
 
       final order = [
@@ -435,48 +450,78 @@ void main() {
       ];
       expect(order, [
         SemanticsIds.reviewApprove,
-        SemanticsIds.reviewAsIs,
         SemanticsIds.reviewSkip,
         SemanticsIds.reviewDiscard,
       ]);
-      expect(find.text('Mark unofficial'), findsNothing);
-      expect(find.byType(WaxSwitch), findsNothing);
-      expect(find.text('Mono Tides - Long Dive'), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(WaxFootBar),
+          matching: find.byType(WaxSwitch),
+        ),
+        findsNothing,
+      );
     });
 
     testWidgets('with no candidates Approve waits for a pick', (tester) async {
       final repo = await pumped(tester, candidates: const []);
       expect(_button(tester, SemanticsIds.reviewApprove).onPressed, isNull);
 
-      await pickReviewAnswer(tester, const ReviewUnofficialAnswer());
+      await pickReviewAnswer(tester, const ReviewDeliveredAnswer());
       expect(_button(tester, SemanticsIds.reviewApprove).onPressed, isNotNull);
       await tester.tap(approve());
       await tester.pumpAndSettle();
-      expect(repo.decideReviewCalls.single.action, 'unofficial');
+      expect(repo.decideReviewCalls.single.action, 'as-is');
     });
 
-    testWidgets('an audiobook is approved once an unofficial release is '
-        'picked', (tester) async {
+    testWidgets('an audiobook is approved as delivered in one press', (
+      tester,
+    ) async {
       final repo = await pumped(tester);
       await medium(tester, MediaType.audiobook);
-      expect(approve(), findsOneWidget);
-      expect(_button(tester, SemanticsIds.reviewApprove).onPressed, isNull);
-
-      await pickReviewAnswer(tester, const ReviewUnofficialAnswer());
       await tester.tap(approve());
       await tester.pumpAndSettle();
 
       final call = repo.decideReviewCalls.single;
-      expect(call.action, 'unofficial');
+      expect(call.action, 'as-is');
       expect(call.mediaType, 'audiobook');
       expect(call.useSuggested, isNull);
+    });
+
+    testWidgets('the mark on a suggested pick outlives a switch to audiobook '
+        'and back', (tester) async {
+      final repo = await pumped(tester, pick: const ReviewSuggestedAnswer());
+      await tapUnofficial(tester);
+      await medium(tester, MediaType.audiobook);
+      expect(reviewUnofficialOn(tester), isTrue);
+
+      await medium(tester, MediaType.music);
+      await tester.tap(approve());
+      await tester.pumpAndSettle();
+      expect(repo.decideReviewCalls.single.action, 'unofficial');
+      expect(repo.decideReviewCalls.single.useSuggested, isTrue);
+    });
+
+    testWidgets('the mark on and off as an audiobook leaves the best release '
+        'picked for music', (tester) async {
+      final repo = await pumped(tester);
+      await medium(tester, MediaType.audiobook);
+      await tapUnofficial(tester);
+      await tapUnofficial(tester);
+      await medium(tester, MediaType.music);
+      await tester.tap(approve());
+      await tester.pumpAndSettle();
+      expect(repo.decideReviewCalls.single.action, 'approve');
+      expect(repo.decideReviewCalls.single.candidateMbid, 'mb-1');
     });
 
     testWidgets('a suggested pick waits out an audiobook and comes back with '
         'music', (tester) async {
       final repo = await pumped(tester, pick: const ReviewSuggestedAnswer());
       await medium(tester, MediaType.audiobook);
-      expect(_button(tester, SemanticsIds.reviewApprove).onPressed, isNull);
+      expect(
+        find.bySemanticsIdentifier(SemanticsIds.reviewAnswerSuggested),
+        findsNothing,
+      );
 
       await medium(tester, MediaType.music);
       await tester.tap(approve());
@@ -488,7 +533,7 @@ void main() {
     testWidgets('an entry that is an audiobook approves no release', (
       tester,
     ) async {
-      await pumped(
+      final repo = await pumped(
         tester,
         mediaType: MediaType.audiobook,
         pick: const ReviewCatalogAnswer('mb-1'),
@@ -498,7 +543,9 @@ void main() {
         find.bySemanticsIdentifier(SemanticsIds.candidate('mb-1')),
         findsNothing,
       );
-      expect(_button(tester, SemanticsIds.reviewApprove).onPressed, isNull);
+      await tester.tap(approve());
+      await tester.pumpAndSettle();
+      expect(repo.decideReviewCalls.single.action, 'as-is');
     });
 
     testWidgets('every file a copy approves nothing, whatever is picked', (
@@ -506,7 +553,7 @@ void main() {
     ) async {
       await pumped(
         tester,
-        pick: const ReviewUnofficialAnswer(),
+        pick: const ReviewDeliveredAnswer(),
         tracks: const [
           ReviewTrack(
             path: 'a.flac',
@@ -610,14 +657,13 @@ void main() {
       expect(find.text('Decided: Skipped'), findsNothing);
       expect(reopen(), findsNothing);
       expect(
-        find.bySemanticsIdentifier(SemanticsIds.reviewAsIs),
+        find.bySemanticsIdentifier(SemanticsIds.reviewApprove),
         findsOneWidget,
       );
     });
 
-    testWidgets("a skip's Undo reopens it, and a plain Keep as is has none", (
-      tester,
-    ) async {
+    testWidgets("a skip's Undo reopens it, and a decision keeping the tags "
+        'delivered has none', (tester) async {
       final repo = reviewRepoWith(reviewDetail());
       repo.reviewEntries = [
         ...repo.reviewEntries,
@@ -645,7 +691,7 @@ void main() {
 
       router.go(WaxRoute.reviewEntry('rv-1'));
       await tester.pumpAndSettle();
-      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewAsIs));
+      await approveDelivered(tester);
       await tester.pumpAndSettle();
       expect(repo.decideReviewCalls.last.action, 'as-is');
       expect(raisedMessage(tester)!.actionLabel, isNull);
@@ -672,7 +718,7 @@ void main() {
       expect(_button(tester, SemanticsIds.reviewIdentifySubmit).busy, isTrue);
       expect(_button(tester, SemanticsIds.reviewApprove).onPressed, isNull);
       await tester.tap(
-        find.bySemanticsIdentifier(SemanticsIds.reviewAsIs),
+        find.bySemanticsIdentifier(SemanticsIds.reviewSkip),
         warnIfMissed: false,
       );
       await tester.pump();
@@ -761,7 +807,7 @@ void main() {
         );
         await tester.tap(option(MediaType.audiobook));
         await tester.pumpAndSettle();
-        await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewAsIs));
+        await approveDelivered(tester);
         await tester.pumpAndSettle();
 
         expect(repo.decideReviewCalls.single.action, 'as-is');
@@ -807,7 +853,7 @@ void main() {
       final repo = reviewRepoWith(reviewDetail());
       await pumpReviewEntry(tester, repo);
 
-      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewAsIs));
+      await approveDelivered(tester);
       await tester.pumpAndSettle();
 
       expect(repo.decideReviewCalls.single.mediaType, 'music');
@@ -817,7 +863,7 @@ void main() {
       final repo = reviewRepoWith(reviewDetail(mediaType: MediaType.audiobook));
       await pumpReviewEntry(tester, repo);
 
-      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewAsIs));
+      await approveDelivered(tester);
       await tester.pumpAndSettle();
 
       expect(repo.decideReviewCalls.single.mediaType, 'audiobook');
@@ -835,7 +881,7 @@ void main() {
           findsNothing,
           reason: origin,
         );
-        await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewAsIs));
+        await approveDelivered(tester);
         await tester.pumpAndSettle();
         expect(repo.decideReviewCalls.single.mediaType, isNull, reason: origin);
       }
@@ -846,34 +892,18 @@ void main() {
     ) async {
       final repo = reviewRepoWith(reviewDetail());
       await pumpReviewEntry(tester, repo);
-      bool live() =>
-          _button(tester, SemanticsIds.reviewApprove).onPressed != null;
+      final release = find.bySemanticsIdentifier(
+        SemanticsIds.candidate('mb-1'),
+      );
 
-      expect(live(), isTrue);
+      expect(release, findsOneWidget);
       await tester.tap(option(MediaType.audiobook));
       await tester.pumpAndSettle();
-      expect(live(), isFalse);
-      expect(
-        find.bySemanticsIdentifier(SemanticsIds.reviewAsIs),
-        findsOneWidget,
-      );
-      await tester.tap(option(MediaType.music));
+      expect(release, findsNothing);
+      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewApprove));
       await tester.pumpAndSettle();
-      expect(live(), isTrue);
-    });
-
-    testWidgets('an audiobook entry approves none of its candidates', (
-      tester,
-    ) async {
-      final repo = reviewRepoWith(reviewDetail(mediaType: MediaType.audiobook));
-      await pumpReviewEntry(tester, repo);
-
-      // Not offered at all: a catalogue release is music.
-      expect(
-        find.bySemanticsIdentifier(SemanticsIds.candidate('mb-1')),
-        findsNothing,
-      );
-      expect(_button(tester, SemanticsIds.reviewApprove).onPressed, isNull);
+      expect(repo.decideReviewCalls.single.action, 'as-is');
+      expect(repo.decideReviewCalls.single.candidateMbid, isNull);
     });
 
     testWidgets(
@@ -888,7 +918,7 @@ void main() {
         );
         await tester.tap(option(MediaType.audiobook));
         await tester.pumpAndSettle();
-        await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewAsIs));
+        await approveDelivered(tester);
         await tester.pumpAndSettle();
 
         expect(
@@ -896,7 +926,7 @@ void main() {
           'a.flac was already imported as music',
         );
         repo.reviewError = null;
-        await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewAsIs));
+        await approveDelivered(tester);
         await tester.pumpAndSettle();
         expect(repo.decideReviewCalls.last.mediaType, 'audiobook');
       },
@@ -912,7 +942,7 @@ void main() {
         find.bySemanticsIdentifier(SemanticsIds.reviewMedium),
         findsNothing,
       );
-      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewAsIs));
+      await approveDelivered(tester);
       await tester.pumpAndSettle();
       expect(repo.decideReviewCalls.single.mediaType, 'music');
     });
@@ -937,7 +967,7 @@ void main() {
         find.bySemanticsIdentifier(SemanticsIds.reviewMedium),
         findsNothing,
       );
-      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewAsIs));
+      await approveDelivered(tester);
       await tester.pumpAndSettle();
       expect(repo.decideReviewCalls.single.mediaType, 'music');
     });
@@ -970,7 +1000,7 @@ void main() {
         find.bySemanticsIdentifier(SemanticsIds.reviewApprove),
         findsOneWidget,
       );
-      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewAsIs));
+      await approveDelivered(tester);
       await tester.pumpAndSettle();
 
       expect(repo.decideReviewCalls.single.mediaType, 'music');
@@ -1012,7 +1042,7 @@ void main() {
         find.bySemanticsIdentifier(SemanticsIds.reviewMedium),
         findsNothing,
       );
-      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewAsIs));
+      await approveDelivered(tester);
       await tester.pumpAndSettle();
       expect(repo.decideReviewCalls.single.mediaType, 'music');
     });
@@ -1121,7 +1151,7 @@ void main() {
       message: 'a.flac: destination already exists in the library',
       statusCode: 409,
     );
-    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewAsIs));
+    await approveDelivered(tester);
     await tester.pumpAndSettle();
 
     final message = raisedMessage(tester)!;
@@ -1140,7 +1170,7 @@ void main() {
       message: 'a conflicting catalog job is already running',
       statusCode: 409,
     );
-    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewAsIs));
+    await approveDelivered(tester);
     await tester.pumpAndSettle();
     final message = raisedMessage(tester)!;
     expect(
@@ -1162,7 +1192,10 @@ void main() {
     await pumpReviewEntry(tester, repo);
 
     // Upload entries expose Discard next to the standard actions.
-    expect(find.bySemanticsIdentifier(SemanticsIds.reviewAsIs), findsOneWidget);
+    expect(
+      find.bySemanticsIdentifier(SemanticsIds.reviewApprove),
+      findsOneWidget,
+    );
     await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewDiscard));
     await tester.pumpAndSettle();
 
@@ -1441,7 +1474,7 @@ void main() {
       ),
     );
     expect(approve.onPressed, isNull);
-    expect(find.bySemanticsIdentifier(SemanticsIds.reviewAsIs), findsNothing);
+    expect(reviewUnofficialOn(tester), isNull);
     expect(find.text('Add as another copy'), findsOneWidget);
     // An acquisition's staged files can be thrown away too.
     await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewDiscard));
@@ -1493,7 +1526,10 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.bySemanticsIdentifier(SemanticsIds.reviewAsIs), findsOneWidget);
+    expect(
+      find.bySemanticsIdentifier(SemanticsIds.reviewAddCopy),
+      findsNothing,
+    );
     final approve = tester.widget<WaxButton>(
       find.ancestor(
         of: find.bySemanticsIdentifier(SemanticsIds.reviewApprove),
@@ -1813,7 +1849,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(ReviewEntryScreen), findsOneWidget);
 
-    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewAsIs));
+    await approveDelivered(tester);
     await tester.pumpAndSettle();
 
     expect(repo.decideReviewCalls.single.action, 'as-is');
@@ -1843,7 +1879,7 @@ void main() {
     await tester.pumpAndSettle();
     final gate = repo.decideReviewGate = Completer<void>();
 
-    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewAsIs));
+    await approveDelivered(tester);
     await tester.pump();
     router.go(WaxRoute.home);
     await tester.pumpAndSettle();
@@ -1892,7 +1928,7 @@ void main() {
     expect(shellMessageText(raisedMessage(tester)), 'Decision undone');
   });
 
-  testWidgets('a Keep as is filed under the suggested name says so on the '
+  testWidgets('an as-is filed under the suggested name says so on the '
       'decided bar, and a plain one keeps its words', (tester) async {
     await pumpReviewEntry(
       tester,
@@ -1904,13 +1940,13 @@ void main() {
       ),
     );
     expect(find.text('Decided: Suggested name'), findsOneWidget);
-    expect(find.text('Decided: Kept as it was'), findsNothing);
+    expect(find.text('Decided: Kept as delivered'), findsNothing);
 
     await pumpReviewEntry(
       tester,
       reviewRepoWith(reviewDetail(status: 'as-is')),
     );
-    expect(find.text('Decided: Kept as it was'), findsOneWidget);
+    expect(find.text('Decided: Kept as delivered'), findsOneWidget);
   });
 
   testWidgets('applied entries show status and revert', (tester) async {

@@ -68,11 +68,12 @@ ReviewEntryDetail _acquired({
     artist: 'Mono Tides',
     title: 'Long Dive',
   ),
+  List<ReviewCandidate>? candidates = const [],
 }) => reviewDetail(
   origin: 'acquisition',
   suggested: _suggestion,
   suggestedName: suggestedName,
-  candidates: const [],
+  candidates: candidates,
   tracks: const [_video],
 );
 
@@ -136,7 +137,9 @@ final _forms =
     };
 
 ReviewAnswer? _picked(ProviderContainer container) =>
-    container.read(reviewAnswerProvider('rv-1'));
+    container.read(reviewAnswerProvider('rv-1')).answer;
+
+final _tag = find.bySemanticsIdentifier(SemanticsIds.reviewUnofficialTag);
 
 void main() {
   group('the table previews the answer picked', () {
@@ -183,17 +186,49 @@ void main() {
       expect(find.textContaining('(Mono Tides)'), findsNothing);
     });
 
-    testWidgets('Unofficial with a suggestion files it under the suggested '
-        'name', (tester) async {
+    testWidgets('the unofficial switch tags the column and changes no value', (
+      tester,
+    ) async {
       await pumpReviewEntry(tester, reviewRepoWith(_acquired()));
-      await pickReviewAnswer(tester, const ReviewUnofficialAnswer());
+      await pickReviewAnswer(tester, const ReviewSuggestedAnswer());
+      expect(_tag, findsNothing);
 
+      await tapUnofficial(tester);
+      expect(
+        find.descendant(of: _tag, matching: find.text('Unofficial')),
+        findsOneWidget,
+      );
       expect(_inRow(0, '1. Long Dive (Mono Tides)'), findsOneWidget);
+
+      await pickReviewAnswer(tester, const ReviewDeliveredAnswer());
+      expect(_tag, findsOneWidget);
+      expect(
+        _inRow(0, '1. Mono Tides - Long Dive [4K] (TidesVEVO)'),
+        findsNWidgets(2),
+      );
     });
 
-    testWidgets('Unofficial with no suggestion changes no tag', (tester) async {
+    testWidgets('the tag is of the medium chosen', (tester) async {
+      await pumpReviewEntry(tester, reviewRepoWith(_acquired()));
+      await tapUnofficial(tester);
+      WaxDomain domain() => tester
+          .widget<DomainBadge>(
+            find.descendant(of: _tag, matching: find.byType(DomainBadge)),
+          )
+          .domain;
+      expect(domain(), WaxDomain.music);
+      await tester.tap(
+        find.bySemanticsIdentifier(
+          SemanticsIds.reviewMediumOption(MediaType.audiobook.wireName),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(domain(), WaxDomain.audiobooks);
+    });
+
+    testWidgets('the tags delivered, all kept', (tester) async {
       await pumpReviewEntry(tester, reviewRepoWith(reviewDetail()));
-      await pickReviewAnswer(tester, const ReviewUnofficialAnswer());
+      await pickReviewAnswer(tester, const ReviewDeliveredAnswer());
 
       // Each file's own values on both sides, none of them a change.
       final colors = _colors(tester);
@@ -214,8 +249,9 @@ void main() {
       );
     });
 
-    testWidgets("an audiobook's Unofficial changes no tag, a suggestion or "
-        'not', (tester) async {
+    testWidgets('an audiobook keeps its tags, a suggestion or not', (
+      tester,
+    ) async {
       await pumpReviewEntry(tester, reviewRepoWith(_acquired()));
       await tester.tap(
         find.bySemanticsIdentifier(
@@ -223,7 +259,6 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await pickReviewAnswer(tester, const ReviewUnofficialAnswer());
 
       expect(
         _inRow(0, '1. Mono Tides - Long Dive [4K] (TidesVEVO)'),
@@ -277,6 +312,32 @@ void main() {
         _inRow(0, '1. Long Dive (Radio Edit) (Mono Tides)'),
         findsOneWidget,
       );
+      expect(_tag, findsNothing);
+    });
+
+    testWidgets('one decided unofficial under its delivered tags keeps them, '
+        'tagged', (tester) async {
+      await pumpReviewEntry(
+        tester,
+        reviewRepoWith(
+          reviewDetail(
+            status: 'unofficial',
+            origin: 'acquisition',
+            suggested: _suggestion,
+            suggestedName: const ReviewName(
+              artist: 'Mono Tides',
+              title: 'Long Dive',
+            ),
+            candidates: const [],
+            tracks: const [_video],
+          ),
+        ),
+      );
+      expect(
+        _inRow(0, '1. Mono Tides - Long Dive [4K] (TidesVEVO)'),
+        findsNWidgets(2),
+      );
+      expect(_tag, findsOneWidget);
     });
   });
 
@@ -792,24 +853,43 @@ void main() {
       expect(repo.decideReviewCalls.single.useSuggested, isNull);
     });
 
-    testWidgets('u decides an unofficial release alone, whatever is picked', (
-      tester,
-    ) async {
+    for (final (pick, flag) in const [
+      (null, null),
+      (ReviewCatalogAnswer('mb-2'), null),
+      (ReviewSuggestedAnswer(), true),
+      (ReviewDeliveredAnswer(), false),
+    ]) {
+      testWidgets('u marks an unofficial release with $pick picked', (
+        tester,
+      ) async {
+        final repo = reviewRepoWith(
+          _acquired(candidates: pick == null ? const [] : null),
+        );
+        await pumpReviewEntry(tester, repo);
+        if (pick != null) await pickReviewAnswer(tester, pick);
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyU);
+        await tester.pumpAndSettle();
+
+        expect(repo.decideReviewCalls.single.action, 'unofficial');
+        expect(repo.decideReviewCalls.single.useSuggested, flag);
+        expect(repo.decideReviewCalls.single.candidateMbid, isNull);
+      });
+    }
+
+    testWidgets('a with the switch on marks what is picked', (tester) async {
       final repo = reviewRepoWith(_acquired());
       await pumpReviewEntry(tester, repo);
-      await pickReviewAnswer(tester, const ReviewSuggestedAnswer());
+      await tapUnofficial(tester);
 
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyU);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
       await tester.pumpAndSettle();
 
       expect(repo.decideReviewCalls.single.action, 'unofficial');
-      expect(repo.decideReviewCalls.single.useSuggested, isNull);
-      expect(repo.decideReviewCalls.single.candidateMbid, isNull);
+      expect(repo.decideReviewCalls.single.useSuggested, isTrue);
     });
 
-    testWidgets('u does nothing where Unofficial cannot be picked', (
-      tester,
-    ) async {
+    testWidgets('u does nothing where every file is a copy', (tester) async {
       final repo = reviewRepoWith(_allCopies());
       await pumpReviewEntry(tester, repo);
 
@@ -848,10 +928,10 @@ void main() {
         expect(_picked(container), const ReviewCatalogAnswer('mb-2'));
         expect(_inRow(0, 'Unmatched'), findsOneWidget);
 
-        // mb-1, mb-2, then Unofficial: no suggested row on an upload.
+        // mb-1, mb-2, then As delivered: no suggested row on an upload.
         await tester.sendKeyEvent(LogicalKeyboardKey.digit3);
         await tester.pumpAndSettle();
-        expect(_picked(container), const ReviewUnofficialAnswer());
+        expect(_picked(container), const ReviewDeliveredAnswer());
       });
 
       testWidgets("the number pad's digits pick as the top row's do", (

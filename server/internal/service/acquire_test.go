@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -20,6 +21,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/source"
@@ -66,8 +68,18 @@ func (onceSource) Fetch(context.Context, source.FetchRequest, io.Writer) (*sourc
 	return nil, errors.New("not used")
 }
 
-func (onceSource) LinkShape(rawURL string, wantPlaylist bool) (string, error) {
-	return linkShapeOf(rawURL, wantPlaylist)
+func (onceSource) LinkShape(rawURL string, wantPlaylist bool) (syncsource.Link, error) {
+	return linkOf(rawURL, wantPlaylist)
+}
+
+// linkOf is linkShapeOf with the id of the video a link names.
+func linkOf(rawURL string, wantPlaylist bool) (syncsource.Link, error) {
+	shape, err := linkShapeOf(rawURL, wantPlaylist)
+	link := syncsource.Link{Shape: shape}
+	if u, perr := url.Parse(rawURL); perr == nil && shape == syncsource.ShapeVideo {
+		link.VideoID = cmp.Or(u.Query().Get("v"), strings.TrimPrefix(u.Path, "/"))
+	}
+	return link, err
 }
 
 func (onceSource) Probe(_ context.Context, rawURL string, wantPlaylist bool) (syncsource.AcquireTarget, error) {
@@ -231,11 +243,11 @@ func (s *probeSource) Probe(ctx context.Context, url string, wantPlaylist bool) 
 	return target, s.err
 }
 
-func (s *probeSource) LinkShape(rawURL string, wantPlaylist bool) (string, error) {
+func (s *probeSource) LinkShape(rawURL string, wantPlaylist bool) (syncsource.Link, error) {
 	if u, err := url.Parse(rawURL); s.host != "" && (err != nil || u.Host != s.host) {
-		return "", &syncsource.Refusal{Reason: syncsource.ReasonUnsupportedURL}
+		return syncsource.Link{}, &syncsource.Refusal{Reason: syncsource.ReasonUnsupportedURL}
 	}
-	return linkShapeOf(rawURL, wantPlaylist)
+	return linkOf(rawURL, wantPlaylist)
 }
 
 func (s *probeSource) EnumerateOnce(_ context.Context, req source.Request, _ syncsource.EnumerateOptions) (*source.Enumeration, error) {
@@ -520,6 +532,84 @@ func TestASourceThatCannotCheckALinkAcquiresNothing(t *testing.T) {
 	}
 }
 
+// Asking what a link names answers its shape and what the source says of
+// it, and queues nothing.
+func TestAProbeSaysWhatALinkNames(t *testing.T) {
+	t.Parallel()
+	const link = "https://tube.example/watch?v=one&list=PLmix"
+	src := &probeSource{count: 12}
+	ctx, svc, uc := acquireFixture(t, src)
+	for _, tc := range []struct {
+		playlist bool
+		want     syncsource.AcquireTarget
+	}{
+		{false, syncsource.AcquireTarget{Shape: syncsource.ShapeVideo, Title: "One Video"}},
+		{true, syncsource.AcquireTarget{Shape: syncsource.ShapePlaylist, Title: "The List", Count: 12}},
+	} {
+		got, err := svc.Ingest.ProbeAcquisition(ctx, uc, link, tc.playlist)
+		if err != nil || got != tc.want {
+			t.Errorf("probe (playlist=%v) = %+v, %v; want %+v", tc.playlist, got, err, tc.want)
+		}
+	}
+	if tasks := queuedTasks(t, ctx, svc, uc); len(tasks) != 0 {
+		t.Errorf("asking what a link names queued %d tasks", len(tasks))
+	}
+}
+
+// A verdict on the link refuses the question as it refuses the download.
+func TestAProbeRefusesOnTheSourcesVerdict(t *testing.T) {
+	t.Parallel()
+	src := &probeSource{err: catalogerr.Wrap(catalogerr.CodeIO, "probe", &waxtap.PlaylistUnavailableError{Kind: waxtap.PlaylistUnavailablePrivate})}
+	ctx, svc, uc := acquireFixture(t, src)
+	_, err := svc.Ingest.ProbeAcquisition(ctx, uc, "https://tube.example/playlist?list=PLmix", false)
+	if KindOf(err) != KindRefused || RefusalParams(err)["reason"] != "playlist-private" {
+		t.Fatalf("probe = %v (%s, %v), want source-refused for playlist-private", err, KindOf(err), RefusalParams(err))
+	}
+}
+
+// A check with no verdict answers the shape, which the link decides, and
+// nothing the source did not get to say.
+func TestAProbeWithoutAVerdictAnswersTheShape(t *testing.T) {
+	t.Parallel()
+	for name, src := range map[string]*probeSource{
+		"rate limited": {err: catalogerr.Wrap(catalogerr.CodeIO, "probe", waxtap.ErrRateLimited)},
+		"out of time":  {block: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx, svc, uc := acquireFixture(t, src)
+			svc.Ingest.acquireProbeBudget = 50 * time.Millisecond
+			got, err := svc.Ingest.ProbeAcquisition(ctx, uc, "https://tube.example/playlist?list=PLmix", true)
+			if want := (syncsource.AcquireTarget{Shape: syncsource.ShapePlaylist}); err != nil || got != want {
+				t.Errorf("probe = %+v, %v; want %+v", got, err, want)
+			}
+		})
+	}
+}
+
+// Asking needs the upload right, before anything is said of the link, and
+// reaches no private address.
+func TestAProbeNeedsTheRightAndAPublicAddress(t *testing.T) {
+	t.Parallel()
+	const private = "http://127.0.0.1/watch?v=one"
+	src := &probeSource{}
+	ctx, svc, uc := managedUploadFixtureWith(t, func(cfg *Config) {
+		cfg.SourceProviders = []source.Provider{src}
+	})
+	uc.UploadEnabled = false
+	if _, err := svc.Ingest.ProbeAcquisition(ctx, uc, private, false); KindOf(err) != KindForbidden {
+		t.Errorf("probe without the upload right = %v (%s), want forbidden", err, KindOf(err))
+	}
+	uc.UploadEnabled = true
+	_, err := svc.Ingest.ProbeAcquisition(ctx, uc, private, false)
+	if KindOf(err) != KindInvalid || RefusalParams(err)["reason"] != reasonBlockedAddress {
+		t.Errorf("probe of a private address = %v (%s, %v), want it refused as blocked", err, KindOf(err), RefusalParams(err))
+	}
+	if probes, _, _ := src.calls(); len(probes) != 0 {
+		t.Errorf("the source was asked %d times for links that were never checked", len(probes))
+	}
+}
+
 // The run fetches through the source that reads the link, as the check
 // chose it, never the first source running.
 func TestTheRunFetchesThroughTheSourceThatOwnsTheLink(t *testing.T) {
@@ -674,6 +764,16 @@ func storedTask(t *testing.T, ctx context.Context, svc *Library, id string) wdb.
 	return row
 }
 
+// onLastRun has a queued download's next run be its last: every wait on
+// the source is spent.
+func onLastRun(t *testing.T, ctx context.Context, svc *Library, id string) {
+	t.Helper()
+	row := storedTask(t, ctx, svc, id)
+	if err := svc.Tools.editTaskParams(ctx, &row, func(p *toolTaskParams) { p.SourceWaits = toolSourceWaits }); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // drainTaskAt leases and works one task as the worker would at now.
 func drainTaskAt(t *testing.T, ctx context.Context, svc *Library, now time.Time) {
 	t.Helper()
@@ -758,13 +858,11 @@ func TestARateLimitedSourceIsWaitedOutAsItAsks(t *testing.T) {
 	}
 }
 
-// stagingSource lists three videos and fetches each as a few bytes; the
-// stalling one's fetch hangs until its bound runs out while stall is set,
-// and atThree, when set, runs first in the third video's fetch, an error
+// stagingSource lists three videos and fetches each as a few bytes;
+// atThree, when set, runs first in the third video's fetch, an error
 // answering it.
 type stagingSource struct {
 	onceSource
-	stall atomic.Bool
 
 	mu      sync.Mutex
 	fetches map[string]int
@@ -808,10 +906,6 @@ func (s *stagingSource) Fetch(ctx context.Context, req source.FetchRequest, w io
 	s.fetches[req.URL]++
 	atThree := s.atThree
 	s.mu.Unlock()
-	if strings.HasSuffix(req.URL, "=three") && s.stall.Load() {
-		<-ctx.Done()
-		return nil, ctx.Err()
-	}
 	if strings.HasSuffix(req.URL, "=three") && atThree != nil {
 		if err := atThree(ctx); err != nil {
 			return nil, err
@@ -831,15 +925,14 @@ func (s *stagingSource) fetchCounts() map[string]int {
 	return maps.Clone(s.fetches)
 }
 
-// A fetch that hangs to its own bound costs only that item: what staged
-// before it keeps its review entries, the task waits, and the next try
-// fetches only what is left.
-func TestAHungFetchKeepsWhatStagedAndTheRetrySkipsIt(t *testing.T) {
+// A fetch the source let stall costs only that item: what staged before it
+// keeps its review entries, the task waits, and the next try fetches only
+// what is left.
+func TestAStalledFetchKeepsWhatStagedAndTheRetrySkipsIt(t *testing.T) {
 	t.Parallel()
 	src := &stagingSource{}
-	src.stall.Store(true)
+	src.answerThree(func(context.Context) error { return catalogerr.Wrap(catalogerr.CodeIO, "fetch", tapStall{}) })
 	ctx, svc, uc := acquireFixture(t, src)
-	svc.Ingest.acquireItemBound = 300 * time.Millisecond
 	task, err := svc.Ingest.StartAcquisition(ctx, uc, "https://tube.example/playlist?list=PLthree", false, "music", "", "", nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -856,7 +949,7 @@ func TestAHungFetchKeepsWhatStagedAndTheRetrySkipsIt(t *testing.T) {
 	if withEntries != 2 {
 		t.Fatalf("%d staged downloads have review entries, want the two that staged", withEntries)
 	}
-	src.stall.Store(false)
+	src.answerThree(nil)
 	drainTaskAt(t, ctx, svc, time.Now().Add(time.Hour))
 	row = storedTask(t, ctx, svc, task.ID)
 	if row.State != taskStateDone {
@@ -1224,7 +1317,7 @@ func TestADroppedConnectionWaitsThenFailsUnreachable(t *testing.T) {
 		return &net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("read", syscall.ECONNRESET)}
 	})
 	ctx, svc, uc := acquireFixture(t, src)
-	task, err := svc.Ingest.StartAcquisition(ctx, uc, "https://tube.example/playlist?list=PLthree", false, "music", "", "", nil, nil)
+	task, err := svc.Ingest.StartAcquisition(ctx, uc, "https://tube.example/watch?v=three", false, "music", "", "", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1409,14 +1502,14 @@ func TestAFinalRunFailureSaysWhatKindItIs(t *testing.T) {
 			t.Errorf("task = %s, code %q %s (error %q), want it failed as source-refused, playlist-empty", row.State, row.ErrorCode, row.ErrorParams, row.Error)
 		}
 	})
-	t.Run("a verdict mid-list", func(t *testing.T) {
+	t.Run("a verdict mid-book", func(t *testing.T) {
 		t.Parallel()
 		src := &stagingSource{}
 		src.answerThree(func(context.Context) error {
 			return catalogerr.Wrap(catalogerr.CodeIO, "fetch", waxtap.ErrVideoUnavailable)
 		})
 		ctx, svc, uc := acquireFixture(t, src)
-		task, err := svc.Ingest.StartAcquisition(ctx, uc, "https://tube.example/playlist?list=PLthree", false, "music", "", "", nil, nil)
+		task, err := svc.Ingest.StartAcquisition(ctx, uc, "https://tube.example/playlist?list=PLthree", false, "audiobook", "", "", nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1549,4 +1642,17 @@ func TestAStagedTrackReadsEveryArtistItCredits(t *testing.T) {
 			t.Errorf("tracks = %+v, want one by %q", d.Tracks, "Artist C, Artist D")
 		}
 	})
+}
+
+// A name cut to length keeps its last character whole: half of one is
+// changed on its way through JSON, and names a file that is not there.
+func TestALongTitleIsCutBetweenCharacters(t *testing.T) {
+	t.Parallel()
+	for _, title := range []string{"A" + strings.Repeat("音", 60), strings.Repeat("é", 100), "x" + strings.Repeat("Ж", 90), strings.Repeat("a", 119) + "🎵"} {
+		for what, name := range map[string]string{"a download": acquireFileName(title, "audio/mp4", 0), "a merge or split": safeFileName(title)} {
+			if stem := strings.TrimSuffix(name, ".m4a"); !utf8.ValidString(name) || len(stem) > 120 || len(stem) < 117 || !strings.HasPrefix(title, stem) {
+				t.Errorf("%s of %q is named %q", what, title, name)
+			}
+		}
+	}
 }

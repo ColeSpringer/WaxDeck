@@ -537,7 +537,7 @@ func TestATrackShowingABorrowedThumbnailIsTheDownloads(t *testing.T) {
 	cand := approvedCandidate()
 	cand.Pairings[0].Title = "Bare Cut"
 	e := pendingMatch(t, ctx, svc, cand, it)
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, e.ID, "approve", "", "", false); err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, e.ID, "approve", "", "", nil); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
 	prov, err := svc.lib.ArtProvenance(ctx, model.EntityRef{Type: model.ArtTrack, PID: bare}, model.ArtRoleFront)
@@ -628,7 +628,7 @@ func TestAThumbnailOnACoveredAlbumIsStillWanted(t *testing.T) {
 	}
 
 	e := pendingMatch(t, ctx, svc, coveredAlbumCandidate(), it)
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, e.ID, "approve", "", "", false); err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, e.ID, "approve", "", "", nil); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
 	prov, err := svc.lib.ArtProvenance(ctx, model.EntityRef{Type: model.ArtTrack, PID: video}, model.ArtRoleFront)
@@ -648,7 +648,7 @@ func TestRevertingAnApprovalOnACoveredAlbumRestoresTheThumbnail(t *testing.T) {
 	ctx, svc, uc, apiPID, it, thumb := openCoveredAlbumDownload(t, thumbnailPNG(t, 30))
 	album := it.AlbumPID
 	e := pendingMatch(t, ctx, svc, coveredAlbumCandidate(), it)
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, e.ID, "approve", "", "", false); err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, e.ID, "approve", "", "", nil); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
 	if now, err := svc.lib.Get(ctx, it.PID); err != nil || now.AlbumPID != album {

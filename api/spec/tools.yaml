@@ -401,9 +401,13 @@ paths:
         what they did, their `summary` counting it; a canceled
         acquisition lists the review entries it opened in `resultPids`
         and `summary.entries`, and a canceled playlist sync in
-        `resultPids`, as a done one does. A book
-        merge or split, or a CUE split, can be canceled until it starts
-        moving library files; from then on, running or waiting, it
+        `resultPids`, as a done one does. Canceling a playlist sync, or
+        the download a synced playlist was made with, also holds that
+        playlist's downloads: what is downloaded already still joins it
+        as it lands, and nothing more is fetched before one interval
+        after the cancel, or until `syncPlaylistSource` asks for a sync.
+        A book merge or split, or a CUE split, can be canceled until it
+        starts moving library files; from then on, running or waiting, it
         answers `conflict` with `params.reason` `task-committed`, and the
         task finishes, or puts things back, on its own. Canceled before
         then, it removes what it made. A book merge or split's `error`
@@ -658,11 +662,25 @@ components:
             `playlist` or `channel`: how the link was taken) from the
             moment it is queued, with `videoCount` for a playlist or
             channel whose source states one (the count the source
-            states, which can differ from what downloads), and once it
-            has run, `canceled`
-            included, `entries` (the titles of the review entries it
-            opened, in order) and `truncated` (true when the listing
-            stopped at the two-hundred-item cap). A `genre-normalize`
+            states, which can differ from what downloads), and
+            `playlistPid` (the playlist made with it) when there is one.
+            Once it has run, `canceled` included, it carries `entries`
+            (the titles of the review entries it opened, in order) and
+            `truncated` (true when the listing stopped at the
+            two-hundred-item cap), and, each absent when there is none,
+            `imported` (how many of those entries were in the library
+            as it ended, with no review left to wait for), `known` (how
+            many listed videos it left out as held already)
+            and `skipped` (the titles of those left out, in order: a
+            video the source would not deliver, one it asked a sign-in
+            for while others downloaded, one that ran out its own time,
+            and on the last try whatever still failed). A finished
+            `playlist-sync` task carries its run's counts, `added`,
+            `removed`, `trashed`, `queued`, `unavailable` and `missing`,
+            and `imported` as an `acquire` task does. One the owner
+            edited the playlist under carries `conflicted` alone: it
+            changed no membership, and another run follows shortly. A
+            `genre-normalize`
             task carries `dryRun` from the moment it is queued, and an
             `import-` task `target` (the account it imports into, by
             display name, else username) and `dryRun`. A `health-fix`

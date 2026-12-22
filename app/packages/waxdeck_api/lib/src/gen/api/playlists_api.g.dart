@@ -416,7 +416,9 @@ abstract interface class PlaylistsApi {
   /// can pass later. A link to a single video answers 400 `invalid-request`,
   /// since a synced playlist needs a playlist or channel link, and nothing is
   /// bound either. Binding does not sync by itself: the first scheduled run
-  /// comes one interval after the bind, and the sync endpoint runs one now.
+  /// comes one interval after the bind, and the sync endpoint runs one now. A
+  /// playlist made with a download (`AcquisitionRequest.playlistCopy`) syncs
+  /// first as that download ends.
   Future<PlaylistSource> setPlaylistSource(
     String pid, {
     required String mode,
@@ -480,9 +482,10 @@ abstract interface class PlaylistsApi {
   /// successful run re-enables a binding that repeated failures had suspended.
   /// A run already queued or running for this playlist is answered with that
   /// task rather than a second one; one winding down from a cancel is not, and
-  /// a fresh run queues behind it. The run this call queues, and a scheduled
-  /// run still waiting to start that it answers, files `tool-task-failed` for
-  /// the owner if it fails, unless the playlist or its binding was removed
+  /// a fresh run queues behind it. The run downloads what a cancel has held
+  /// (see `cancelToolTask`). The run this call queues, and a scheduled run
+  /// still waiting to start that it answers, files `tool-task-failed` for the
+  /// owner if it fails, unless the playlist or its binding was removed
   /// meanwhile; a scheduled run's failures otherwise file none, and repeated
   /// ones suspend the binding, which says so once. Owner only.
   Future<ToolTask> syncPlaylistSource(String pid);

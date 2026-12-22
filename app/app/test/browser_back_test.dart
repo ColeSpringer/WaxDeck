@@ -1439,7 +1439,7 @@ void main() {
     expect(browser.location, WaxRoute.reviewEntry('rv-1'));
     final entries = browser.entries.length;
 
-    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewAsIs));
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewSkip));
     await tester.pumpAndSettle();
     expect(browser.location, WaxRoute.reviewEntry('rv-2'));
     expect(browser.entries, hasLength(entries), reason: 'no entry minted');
@@ -1469,7 +1469,7 @@ void main() {
 
     Future<void> decide(WidgetTester tester) async {
       expect(find.byType(ReviewEntryScreen), findsOneWidget);
-      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewAsIs));
+      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewSkip));
       await tester.pumpAndSettle();
     }
 
@@ -1560,7 +1560,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewAsIs));
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewSkip));
     await tester.pumpAndSettle();
     expect(_location(container), WaxRoute.review);
     expect(find.bySemanticsIdentifier(SemanticsIds.reviewPane), findsNothing);

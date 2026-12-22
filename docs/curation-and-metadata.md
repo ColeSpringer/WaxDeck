@@ -33,11 +33,13 @@ never touched at all.
 
 Confident matches apply themselves and appear in the queue as
 auto-applied, with a revert button. Everything else waits for review,
-where an entry lists its answers as rows: the ranked candidates, then
-the name suggested for a download where one is offered, then an
-unofficial release. A candidate row shows the release's cover, a match
-percentage and its edition facts: a release MusicBrainz lists as
-unofficial or promotional says so first, then come its year, label,
+where an entry lists the names it can be filed under as rows: the
+ranked candidates, then the name suggested for a download where it
+differs from the one the track carries, then the tags as delivered. A
+switch under the rows marks the entry an unofficial release. A
+candidate row shows the release's cover, a match percentage and its
+edition facts: a release MusicBrainz lists as
+a bootleg or promotional says so first, then come its year, label,
 country, format as MusicBrainz names it ("2xCD"), track count and
 MusicBrainz's own comment, so two editions of one album can be told
 apart. Where fingerprints point at a release group, identification
@@ -47,10 +49,12 @@ an entry keeps, and among editions that score alike the one the files
 are already tagged with ranks first and an official release ranks
 ahead of the others. Picking a row previews it in
 a side-by-side table of current against proposed track metadata, the
-values it would change standing out from those it keeps. Under the
-rows, **Search for something else** searches again for a typed artist
-and album, and for a single file a title. A decided entry shows the row
-it was decided with, picked and read-only.
+values it would change standing out from those it keeps, and the
+table's heading carries an "Unofficial" tag while the switch is on.
+Under the rows, **Search for something else** searches again for a typed
+artist and album, and for a single file a title. A decided entry shows the row
+it was decided with, picked and read-only, and the switch where it was
+marked unofficial.
 
 The percentage reflects what the unit asked for: an album rip is
 charged for every release track it is missing, while a single file
@@ -95,30 +99,35 @@ release. Decisions:
   held under its old name, unless someone set or locked it, and takes
   the release's. A track marked unofficial loses
   the mark, unless MusicBrainz lists the approved release as
-  unofficial too.
+  a bootleg.
 - **The suggested name**, a row offered for a single song downloaded
-  as music, files the track under the artist and title parsed from its
+  as music whose own tags do not read it already, files the track under
+  the artist and title parsed from its
   source title, field by field replaced by what the reviewer last
   searched for (typed text not yet searched is no part of it), and its
   detail line says which of the two it came from. Approved, it is
   written onto the track as the reviewer's own edit, and the row and
   the table show what the track will read.
-- **Unofficial release**, the last row, files the tracks with the tags
-  they carry plus a locked `RELEASESTATUS` custom tag, written into the
-  files too: edits, remixes, mixes and personal recordings that no
-  label released have no canonical release, and marking them says so.
-  A download that offers a suggested name is filed under it.
-  Unofficial content is excluded from match retries, health penalties
+- **As delivered**, the last row, files the tracks with the tags they
+  carry and identifies nothing: on a download that offers a suggested
+  name it reads as the track itself does. A downloaded music track
+  still without an album gets the "<Title> - Single" album described
+  under acquiring from a URL. Where every file is already in the
+  library no row can be picked, and **Add as another copy** adds them.
+- **Unofficial release**, the switch, adds a locked `RELEASESTATUS`
+  custom tag to what the picked name files, written into the files too:
+  edits, remixes, mixes and personal recordings that no label released
+  have no canonical release, and marking them says so. It goes with the
+  suggested name or the tags as delivered: turned on over a release, it
+  moves the pick to the suggested name, or to the tags as delivered
+  where none is offered, and back when it is turned off again. Picking a
+  release turns it off. Unofficial
+  content is excluded from match retries, health penalties
   and every unscoped enrichment pass (the nightly one, an
   administrator's and a health fix's), and a fetch for the item alone
   fills nothing. It stays browsable by the tag and remains fully
   hand-editable. Files that arrive already tagged with a `bootleg`
   release status are treated the same way.
-- **Keep as is** files the tracks with the tags they carry and
-  identifies nothing. A downloaded music track still without an album
-  gets the "<Title> - Single" album described under acquiring from a
-  URL. Where every file is already in the library it reads **Add as
-  another copy**.
 - **Skip** sets the entry aside without touching anything. **Reopen**
   brings it back to pending with its candidates and search, and an
   entry skipped while it was being identified is searched again. An
@@ -130,7 +139,7 @@ release. Decisions:
   partway had already moved into the library stay there, and the
   discard says how many.
 - **Revert** undoes an approval, or a decision that filed the tracks
-  under the suggested name or as an unofficial release: it restores
+  under the suggested name or marked them unofficial: it restores
   what they read before it, in the files as well, the recording id and
   the release ids included, and the locks the fields had. It puts back the cover the approval
   replaced, or removes one it added, and takes off an artist id the
@@ -143,13 +152,13 @@ release. Decisions:
   rebuilt from the files lacks them. A track
   deleted, then brought back by a later upload or download whose
   decision wrote it as its own (an approval, the suggested name or the
-  unofficial release), is that decision's alone: Revert on an earlier
+  unofficial mark), is that decision's alone: Revert on an earlier
   entry leaves it as it is, and an earlier entry left with nothing else
-  to undo has no Revert. A later Keep as is, or a download that
-  declined identification, leaves the track it brought back as it came
-  back, so the earlier entry still reverts it. A plain
-  **Keep as is** has no Revert: the "<Title> - Single" album it gives a
-  download stays until a match or an edit replaces it. A reverted
+  to undo has no Revert. A later decision for the tags as delivered,
+  unmarked, or a download that declined identification, leaves the track
+  it brought back as it came back, so the earlier entry still reverts
+  it. **As delivered**, unmarked, has no Revert: the "<Title> - Single"
+  album it gives a download stays until a match or an edit replaces it. A reverted
   download is unmatched again, so one left without an album gets the
   "<Title> - Single" album. Reverts of entries the matcher applied at its own threshold
   feed the calibration statistic the queue shows, so trust in
@@ -170,8 +179,8 @@ under it. The switch offers only the media the entry's library takes,
 and is left out when that is only the entry's own; once any of the
 unit's files has landed, the unit keeps the medium they landed as. An
 audiobook is offered no candidate and no suggested name (a MusicBrainz
-release is music): **Keep as is**, or **Approve** with its one row, the
-unofficial release, imports it as a book.
+release is music): its one row, the tags as delivered, is picked from
+the start, and **Approve** imports it as a book.
 
 A match applied on its own writes the files the same way. A file in a
 read-only library keeps its tags, which the health rule for tags out of
@@ -180,8 +189,8 @@ with no file that may be written changes only the catalog. A file that
 cannot be written leaves the decision standing and is named in its
 warnings.
 
-The suggested-name and unofficial rows show the picture the entry's own
-files carry, which is what the tracks show once filed that way, and so
+The suggested-name and as-delivered rows show the picture the entry's
+own files carry, which is what the tracks show once filed that way, and so
 does the entry's row in the queue. While the files are staged it is
 read once, when the entry opens: the cover the catalog would file the
 unit with, taken from the files' own pictures (an album's first track
@@ -236,8 +245,12 @@ focus. `j` and `k`, or the arrow keys, move down and up the list, and
 with an entry open beside it they open the next or previous entry in
 its place, so the keys always act on the entry on screen. `a` approves,
 `s` skips and `u` files as an unofficial release. On the open entry
-each is the button it stands for, `a` applying the picked row and doing
-nothing while Approve is unavailable. On a row of the list `a` approves
+`a` and `s` are the buttons they stand for, `a` applying the picked row
+and doing nothing while Approve is unavailable, and `u` is Approve with
+the unofficial switch on: under the entry's own name picked, or, with a
+release or nothing picked, under the suggested name where one is
+offered. On a row of the list `u` does the same with nothing picked,
+and `a` approves
 the ranked best, and answers in words instead where the entry is still
 being identified, is an audiobook or has no candidate. A row with
 possible duplicates opens instead of taking `a` or `u`, so the decision
@@ -246,9 +259,9 @@ opens the row under the cursor, `x` checks it for a bulk decision,
 Ctrl+A or Cmd+A checks every loaded row while selecting, and Escape
 leaves select mode or closes the open entry. An entry on a page of its
 own takes `a`, `s`, `u` and `1` to `9` the same way. Checked entries take
-**Approve**, **Keep as is** or **Skip** together, a bulk approve taking
-each entry's ranked best. What a bulk decision cannot settle is left
-for its own screen and counted by reason: an entry switched to another
+**Approve**, **Keep as delivered** or **Skip** together, a bulk approve
+taking each entry's ranked best. What a bulk decision cannot settle is
+left for its own screen and counted by reason: an entry switched to another
 medium than its own, and for an approve an audiobook, an entry with
 possible duplicates, one still being identified and one with no
 candidate. Entries whose decision failed stay checked. The sidebar's
@@ -351,8 +364,9 @@ deleted since can bring that item back, with its plays and stars. A
 decision by an administrator, or by the uploader whose upload first
 brought it in (an automatic one is the uploader's), takes it as the
 entry's own: an approval, the suggested name and the unofficial
-release write it as they would a new item, over the locks it came back
-with, while Keep as is, and a submission that declines identification,
+mark write it as they would a new item, over the locks it came back
+with, while the tags as delivered, unmarked, and a submission that
+declines identification,
 leave it as it came back, an earlier decision on it still revertible.
 Anyone else's decision leaves it as it was. A unit that duplicates something waits for a decision
 even where matching applies on its own. A submission that declines
@@ -525,6 +539,19 @@ root for the files to land in (`WAXDECK_MANAGED_ROOTS`), and
 Once a playlist or channel is queued, the confirmation says about how
 many videos YouTube lists for it, and past the cap that only the first
 two hundred download.
+
+A music playlist or channel downloads only what you do not have: a video
+an earlier download already put in the library, or that still waits in
+your own review queue, is left out. One you trashed or discarded
+downloads again. A video that was removed, is private or age-restricted,
+or cannot be delivered for another such reason is skipped, and the rest
+of the list goes on. The download's row in Tasks says how many were in
+your library already and which were not available. An audiobook's
+playlist is one book and stops at the first part it cannot get. With
+**Make a playlist from it**, a playlist's download also makes a playlist
+here, as a one-time copy or, with **Keep it in sync**, one that follows
+its source. See "Synced from a source" in the playlists guide.
+
 The download runs as a background task through the acquisition
 bridge, with SponsorBlock cuts and embedded source metadata (title,
 channel, thumbnail) plus provenance tags recording where the audio
@@ -545,14 +572,14 @@ This is where the honest-metadata story matters most: an album's
 playlist with clean titles will often match its release and arrive
 fully tagged, while an unofficial remix or live set may match nothing
 that exists outside that video. Both are first-class outcomes. The
-review queue offers the suggested name and an unofficial release as
-rows beside any candidates, and **Keep as is** keeps the
-source-derived metadata. The suggested name replaces it once the files
+review queue offers the suggested name and the tags as delivered, which
+keep the source-derived metadata, as rows beside any candidates, and a
+switch that marks an unofficial release under either. The suggested
+name replaces that metadata once the files
 land, as a metadata edit would (the suggestion drops upload and
 remaster notes but keeps what marks another cut, so a clean edit or a
 live take is not filed as the plain song, and an artist the track
-already credits, alone or beside others, stays as it is), and so does
-an unofficial release of a download that offers one. Approved to a
+already credits, alone or beside others, stays as it is). Approved to a
 release instead, a download's artist takes the release's MusicBrainz
 id where it holds none and its name matches the release's credit. The
 person who acquired the content keeps item-scoped editing rights over

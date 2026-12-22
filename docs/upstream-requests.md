@@ -238,6 +238,19 @@ note.
   (`internal/coverart` `Square`) exported, which serves the playlist
   cover alone: WaxBin fetches a show's and an episode's image by its
   URL. Shipped workaround: none.
+- **An age-restricted video reads as a sign-in wall.** YouTube answers
+  one with status `LOGIN_REQUIRED` and the reason "Sign in to confirm
+  your age", which `ClassifyPlayability` gives `ErrLoginRequired`, what a
+  bot check ("Sign in to confirm you're not a bot") answers too. So
+  `ErrAgeRestricted` never comes. Real use: `HtVdAasjOgU` and
+  `6kLq3WMV1nU`, looked up on 2026-12-22. A bot check passes and an age
+  gate does not, so WaxDeck tries an age-restricted song's link three
+  more times before it refuses it, and then says the video is private or
+  needs a sign-in, where `age-restricted` is a refusal it gives at once
+  (`acquireReason` in `service/acquire_failures.go`). Wanted:
+  `ErrAgeRestricted` where the reason asks for an age, as the one that
+  says "private" already gives `ErrVideoRestricted`. Shipped workaround:
+  a list skips a video the wall held back while others download.
 
 ## WaxFlow
 

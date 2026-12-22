@@ -14,6 +14,7 @@ import '../home/item_shelf.dart';
 import '../l10n/l10n.dart';
 import '../notifications/notifications_controller.dart';
 import '../player/play_progress.dart';
+import '../playlists/playlists_controller.dart';
 import '../providers.dart';
 import '../settings/settings_registry.dart';
 import '../shell/asked_from.dart';
@@ -23,6 +24,7 @@ import '../shell/paged_scroll.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/shell_messages.dart';
+import '../uploads/add_to_library.dart';
 import 'job_rows.dart';
 import 'tool_tasks_provider.dart';
 
@@ -82,7 +84,7 @@ String _shortUrl(String url) {
   return host + port + path + query;
 }
 
-/// How many entry titles a finished download lists before "and N more".
+/// How many titles a download's row lists before it counts the rest.
 const _entryTitlesShown = 3;
 
 /// Long-running library tool tasks (book merge and split, CUE split,
@@ -342,7 +344,7 @@ class _TaskRow extends ConsumerWidget {
   /// and says they stay. Progress alone says nothing while activity is
   /// reported: it counts the bytes of the item in hand.
   bool get _hasStaged =>
-      (task.type == 'acquire' || task.type == 'playlist-sync') &&
+      _opensEntries &&
       switch (task.activity) {
         final activity? => (activity.itemsDone ?? 0) > 0,
         null => (task.progressPct ?? 0) > 0,
@@ -472,15 +474,43 @@ class _TaskRow extends ConsumerWidget {
     'rule',
   };
 
-  /// The summary as a report, or null when it holds nothing past the keys
-  /// the task was queued with.
+  /// A download's own keys, none of them a report either. Apart from the
+  /// rest because a health fix's `skipped` is part of its report.
+  static const _downloadSummaryKeys = {
+    'videoCount',
+    'playlistPid',
+    'imported',
+    'known',
+    'skipped',
+  };
+
+  /// The summary as a report, or null when it holds no key past those.
   Map<String, Object?>? get _report {
     final summary = task.summary;
-    if (summary == null || summary.keys.every(_queuedSummaryKeys.contains)) {
+    final download = task.type == 'acquire';
+    if (summary == null ||
+        summary.keys.every(
+          (key) =>
+              _queuedSummaryKeys.contains(key) ||
+              (download && _downloadSummaryKeys.contains(key)),
+        )) {
       return null;
     }
     return summary;
   }
+
+  /// Whether what the task downloads opens review entries, its results.
+  bool get _opensEntries =>
+      task.type == 'acquire' || task.type == 'playlist-sync';
+
+  /// How many of its downloads' entries were in the library as it ended, as
+  /// all are where identification was declined: they wait for nobody.
+  int get _imported => _opensEntries
+      ? min(
+          summaryCount(task.summary?['imported']) ?? 0,
+          task.resultPids.length,
+        )
+      : 0;
 
   /// What a finished task produced, said as a fact; null when it
   /// produced nothing to count. The forward glyph says it opens.
@@ -488,7 +518,14 @@ class _TaskRow extends ConsumerWidget {
     if (task.state != 'done') return null;
     final results = task.resultPids;
     if (results.isEmpty) return null;
-    if (task.type == 'acquire') return l10n.toolsReadyForReview(results.length);
+    if (_opensEntries) {
+      final imported = _imported;
+      final waiting = results.length - imported;
+      return [
+        if (imported > 0) l10n.toolsAcquireImported(imported),
+        if (waiting > 0) l10n.toolsReadyForReview(waiting),
+      ].join(', ');
+    }
     return l10n.toolsItemsProduced(results.length);
   }
 
@@ -593,15 +630,26 @@ class _TaskRow extends ConsumerWidget {
     return null;
   }
 
-  /// The titles of the review entries a download opened, in order.
-  List<String> get _entryTitles =>
-      switch ((task.type, task.summary?['entries'])) {
-        ('acquire', final List<Object?> titles) => [
-          for (final title in titles)
-            if (title is String && title.isNotEmpty) title,
-        ],
-        _ => const <String>[],
-      };
+  /// The titles a download's summary lists under [key], in order.
+  List<String> _titles(String key) => switch ((task.type, task.summary?[key])) {
+    ('acquire', final List<Object?> titles) => [
+      for (final title in titles)
+        if (title is String && title.isNotEmpty) title,
+    ],
+    _ => const <String>[],
+  };
+
+  /// What the source would not deliver, the first of them by name; null
+  /// when it delivered all.
+  String? _skippedLine(AppLocalizations l10n) {
+    final titles = _titles('skipped');
+    if (titles.isEmpty) return null;
+    final named = titles.take(_entryTitlesShown).join(', ');
+    final rest = titles.length - _entryTitlesShown;
+    return rest > 0
+        ? l10n.toolsAcquireSkippedMore(named, rest)
+        : l10n.toolsAcquireSkipped(named);
+  }
 
   /// Where a finished task's tap goes, and its name, which the forward
   /// glyph gives a screen reader. Null when it goes nowhere: a running
@@ -622,9 +670,27 @@ class _TaskRow extends ConsumerWidget {
     }
     if (task.state != 'done') return null;
     final results = task.resultPids;
+    // With no entry waiting for a review, a download has only the playlist
+    // made with it to show, and a sync that downloaded its own.
+    final sync = task.type == 'playlist-sync';
+    if (_opensEntries &&
+        results.length == _imported &&
+        !(sync && results.isEmpty)) {
+      final playlist = sync ? task.itemPid : madePlaylist(task);
+      if (playlist == null) return null;
+      // Only one on the caller's own list: an administrator sees every
+      // account's tasks, and a playlist can be deleted since.
+      final held =
+          ref.watch(playlistsProvider).value?.any((p) => p.pid == playlist) ??
+          false;
+      if (!held) return null;
+      return (
+        go: () => context.go(WaxRoute.playlist(playlist)),
+        name: l10n.uploadsAcquirePlaylistOpen,
+      );
+    }
     // An acquisition's results are review entries, so the review queue
-    // is where they went; the same door serves when the entry pids are
-    // in hand and when the server predates reporting them.
+    // is where they went.
     if (task.type == 'acquire' || results.any((pid) => pid.startsWith('rv-'))) {
       return (
         go: () => context.go(WaxRoute.review),
@@ -865,12 +931,16 @@ class _TaskRow extends ConsumerWidget {
         ? const <String>[]
         : results;
     final queuedDetail = _queuedDetail(l10n);
-    final entryTitles = _entryTitles;
+    final entryTitles = _titles('entries');
     final shownTitles = min(entryTitles.length, _entryTitlesShown);
     // What the task opened, less what is drawn; nothing under no titles.
     final unseenEntries = shownTitles == 0 ? 0 : results.length - shownTitles;
     final truncated =
         task.type == 'acquire' && task.summary?['truncated'] == true;
+    final known = task.type == 'acquire'
+        ? summaryCount(summary?['known']) ?? 0
+        : 0;
+    final skipped = _skippedLine(l10n);
     final subject = [
       ?_untitledUrl,
       if (task.itemPid != null) task.itemPid!,
@@ -1044,6 +1114,20 @@ class _TaskRow extends ConsumerWidget {
                         l10n.toolsEntriesMore(unseenEntries),
                         style: WaxType.caption.copyWith(
                           color: colors.textTertiary,
+                        ),
+                      ),
+                    if (known > 0)
+                      Text(
+                        l10n.toolsAcquireKnown(known),
+                        style: WaxType.caption.copyWith(
+                          color: colors.textSecondary,
+                        ),
+                      ),
+                    if (skipped != null)
+                      Text(
+                        skipped,
+                        style: WaxType.caption.copyWith(
+                          color: colors.textSecondary,
                         ),
                       ),
                     if (truncated)

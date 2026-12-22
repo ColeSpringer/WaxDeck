@@ -104,11 +104,7 @@ class _PickerState extends State<_Picker> {
       const SizedBox(height: WaxSpace.s16),
       _row('c', name: 'Long Dive, Mono Tides', detail: 'From the source title'),
       const SizedBox(height: WaxSpace.s8),
-      _row(
-        'd',
-        name: 'Long Dive, Mono Tides',
-        detail: 'Unofficial release: edit, remix or mix',
-      ),
+      _row('d', name: 'Long Dive, Mono Tides', detail: 'As delivered'),
     ],
   );
 }
@@ -399,6 +395,52 @@ void main() {
     expect(_focusedRow(), 'c');
     expectInView('c');
     expect(scroll.offset, offset);
+  });
+
+  group('the empty ring', () {
+    Finder ring(String key) => find.descendant(
+      of: _row(key),
+      matching: find.byWidgetPredicate(
+        (w) =>
+            w is DecoratedBox &&
+            w.decoration is BoxDecoration &&
+            (w.decoration as BoxDecoration).shape == BoxShape.circle,
+      ),
+    );
+
+    List<String> rings(WidgetTester tester) => <String>[
+      for (final key in _keys)
+        if (ring(key).evaluate().isNotEmpty) key,
+    ];
+
+    testWidgets('on every row still to pick, in the slot of the check', (
+      tester,
+    ) async {
+      await tester.pumpWidget(_host(const _Picker()));
+      expect(rings(tester), _keys);
+
+      await _tapRow(tester, 'b');
+      expect(rings(tester), <String>['a', 'c', 'd']);
+      final check = tester.getRect(
+        find.descendant(of: _row('b'), matching: find.byType(WaxIcon)).last,
+      );
+      await _tapRow(tester, 'c');
+      expect(tester.getRect(ring('b')), check);
+    });
+
+    testWidgets('on none that cannot be picked', (tester) async {
+      await tester.pumpWidget(
+        _host(const _Picker(disabled: <String>{'a', 'b'})),
+      );
+      expect(rings(tester), <String>['c', 'd']);
+    });
+
+    testWidgets('on none of a read-only group', (tester) async {
+      await tester.pumpWidget(
+        _host(const _Picker(initial: 'c', readOnly: true)),
+      );
+      expect(rings(tester), isEmpty);
+    });
   });
 
   group('names line up', () {

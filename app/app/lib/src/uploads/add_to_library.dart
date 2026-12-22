@@ -10,6 +10,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import '../auth/auth_controller.dart';
 import '../l10n/l10n.dart';
 import '../notifications/notifications_controller.dart';
+import '../playlists/playlists_controller.dart';
 import '../providers.dart';
 import '../settings/client_settings_providers.dart';
 import '../settings/prefs_controller.dart';
@@ -215,8 +216,12 @@ Future<void> acquireFromUrl(
   // their round trips end to end doubles the wait before the sheet.
   final (seed, targets, remembered) = await _dialogSeeds(ref);
   if (!context.mounted) return;
+  // The playlist last asked for: its name, for the message while the
+  // download has no title of its own yet, and whether it goes on syncing.
+  AcquisitionPlaylistCopy? copy;
   Future<ToolTask> send(AcquireRequest request) async {
     _rememberUploadTarget(container, request.libraryPid);
+    copy = request.playlistCopy;
     final task = await container
         .read(repositoryProvider)
         .createAcquisition(
@@ -227,21 +232,36 @@ Future<void> acquireFromUrl(
           identify: request.identify,
           acceptBestMatch: request.acceptBestMatch,
           libraryPid: request.libraryPid.isEmpty ? null : request.libraryPid,
+          playlistCopy: request.playlistCopy,
         );
     container
       ..invalidate(uploadsProvider)
       ..invalidate(toolTasksProvider);
+    if (request.playlistCopy != null) container.invalidate(playlistsProvider);
     return task;
   }
 
-  void queued(ToolTask task) => messenger.answer(
-    // It runs in the background and lands in review rather than the
-    // library, so the message says where to look.
-    _queuedMessage(l10n, task),
-    actionLabel: l10n.uploadsAcquireTasks,
-    actionSemanticsId: SemanticsIds.acquireTasks,
-    onAction: () => router.go(WaxRoute.tasks),
-  );
+  void queued(ToolTask task) {
+    final playlist = madePlaylist(task);
+    messenger.answer(
+      // It runs in the background and lands in review rather than the
+      // library, so the message says where to look.
+      _queuedMessage(l10n, task, copy),
+      actionLabel: playlist == null
+          ? l10n.uploadsAcquireTasks
+          : l10n.uploadsAcquirePlaylistOpen,
+      actionSemanticsId: playlist == null
+          ? SemanticsIds.acquireTasks
+          : SemanticsIds.acquirePlaylistOpen,
+      onAction: () => router.go(
+        playlist == null ? WaxRoute.tasks : WaxRoute.playlist(playlist),
+      ),
+    );
+  }
+
+  Future<AcquisitionProbe> probe(String url, bool? playlist) => container
+      .read(repositoryProvider)
+      .probeAcquisition(url: url, playlist: playlist);
 
   final task = await showDialog<ToolTask>(
     context: context,
@@ -254,12 +274,13 @@ Future<void> acquireFromUrl(
       targets: targets,
       rememberedTarget: remembered,
       send: send,
+      probe: probe,
       // The dialog closed before the answer: the message is the only
       // place left to say it.
       onUnseen: (outcome) => switch (outcome) {
         final ToolTask task => queued(task),
         final WaxDeckApiException error => messenger.report(
-          explainRefusal(l10n, error),
+          _explainQueueRefusal(l10n, error),
           about: NotificationKind.uploads,
         ),
         _ => null,
@@ -274,17 +295,45 @@ Future<void> acquireFromUrl(
 /// How many items one acquisition downloads at most, the server's cap.
 const _acquireCap = 200;
 
+/// Whether a download was refused for keeping a list too long in sync.
+bool _tooLongToSync(WaxDeckApiException error) =>
+    error.code == 'invalid-request' &&
+    error.params?['reason'] == 'list-too-long';
+
+/// Why a download was not queued. The table words `list-too-long` for the
+/// sync sheet, whose way out this dialog does not have.
+String _explainQueueRefusal(AppLocalizations l10n, WaxDeckApiException error) =>
+    _tooLongToSync(error)
+    ? l10n.uploadsAcquireSyncTooLongRefused
+    : explainRefusal(l10n, error);
+
+/// The playlist made with a download, or null.
+String? madePlaylist(ToolTask task) => switch (task.summary?['playlistPid']) {
+  final String pid when pid.isNotEmpty => pid,
+  _ => null,
+};
+
 /// What was queued, by name when the answer carries one, with the count of
 /// videos the source states for a list and, past the cap, that only the
-/// first of them download.
-String _queuedMessage(AppLocalizations l10n, ToolTask task) {
+/// first of them download. With a playlist made as [copy] asks, it says
+/// that fills, under its own name while the download has no title. One kept
+/// in sync names no cap: its syncs go on past it.
+String _queuedMessage(
+  AppLocalizations l10n,
+  ToolTask task,
+  AcquisitionPlaylistCopy? copy,
+) {
   final title = task.itemTitle?.trim() ?? '';
   final source = task.summary?['source'];
-  final queued = title.isEmpty
+  final made = madePlaylist(task) != null;
+  final queued = made
+      ? l10n.uploadsAcquireQueuedCopy(title.isEmpty ? copy?.name ?? '' : title)
+      : title.isEmpty
       ? l10n.uploadsAcquireQueued
       : l10n.uploadsAcquireQueuedTitled(source is String ? source : '', title);
+  final capped = !(made && (copy?.sync ?? false));
   return switch (task.summary?['videoCount']) {
-    final int count when count > _acquireCap =>
+    final int count when count > _acquireCap && capped =>
       l10n.uploadsAcquireQueuedPastCap(queued, count, _acquireCap),
     final int count when count > 0 => l10n.uploadsAcquireQueuedCount(
       queued,
@@ -755,13 +804,24 @@ typedef AcquireRequest = ({
   bool? identify,
   bool? acceptBestMatch,
   String libraryPid,
+  AcquisitionPlaylistCopy? playlistCopy,
 });
+
+/// How long a link rests before the server is asked what it names.
+const _probeDelay = Duration(milliseconds: 600);
+
+/// The longest name a playlist takes, in code points.
+const _playlistNameMax = 200;
+
+/// A link and the whole-playlist switch, as one question asked of them.
+typedef _Asked = ({String url, bool? playlist});
 
 /// The URL entry dialog.
 ///
 /// It sends the request itself and stays open while the server checks
 /// the link, so a refusal is worded under the field for the person to
-/// correct; it pops the queued task on success.
+/// correct; it pops the queued task on success. While they fill it in, it
+/// asks what the link names, to offer a playlist for a music playlist.
 class AcquireDialog extends StatefulWidget {
   const AcquireDialog({
     super.key,
@@ -771,6 +831,7 @@ class AcquireDialog extends StatefulWidget {
     required this.initialIdentify,
     required this.initialAcceptBest,
     required this.send,
+    required this.probe,
     required this.onUnseen,
     required this.onOutdated,
     this.targets = const [],
@@ -795,6 +856,9 @@ class AcquireDialog extends StatefulWidget {
 
   /// Sends the request; throws [WaxDeckApiException] for a refusal.
   final Future<ToolTask> Function(AcquireRequest request) send;
+
+  /// Asks what a link names; its failures are dropped.
+  final Future<AcquisitionProbe> Function(String url, bool? playlist) probe;
 
   /// Takes the outcome (a [ToolTask] or a [WaxDeckApiException]) when the
   /// dialog is no longer there to show it.
@@ -851,24 +915,92 @@ class _AcquireDialogState extends State<AcquireDialog> {
   String? _failure;
   String? _failureFor;
 
+  /// Whether [_failure] refuses a synced playlist, so is said only while the
+  /// form still asks for one.
+  var _failureNeedsSync = false;
+
   /// The playlist switch; only ever true while the link names both a
   /// video and a playlist.
   var _playlist = false;
 
+  /// The last answer about a link, and what it was asked.
+  ({_Asked asked, AcquisitionProbe probe})? _answer;
+  Timer? _probeTimer;
+  ModalRoute<Object?>? _route;
+
+  // The playlist choices, kept while their group is away.
+  final _nameController = TextEditingController();
+  var _nameEdited = false;
+  var _makePlaylist = false;
+  var _sync = false;
+
+  /// The link and switch as a send and a question carry them.
+  _Asked get _asked {
+    final url = _urlController.text.trim();
+    // Only while the switch is drawn, and only when on.
+    final whole = _playlist && namesVideoAndPlaylist(url);
+    return (url: url, playlist: whole ? true : null);
+  }
+
   @override
   void initState() {
     super.initState();
-    _urlController.addListener(
-      () => setState(() {
+    var link = _urlController.text.trim();
+    _urlController.addListener(() {
+      setState(() {
         if (_urlController.text != _refused) _refused = null;
         if (_urlController.text.trim() != _refusalFor) _refusal = null;
         if (_urlController.text.trim() != _failureFor) _failure = null;
         if (!namesVideoAndPlaylist(_urlController.text)) _playlist = false;
-      }),
-    );
+      });
+      // A caret moving is not an edit.
+      if (_urlController.text.trim() == link) return;
+      link = _urlController.text.trim();
+      _probeTimer?.cancel();
+      _probeTimer = Timer(_probeDelay, _probe);
+    });
+    _probe();
   }
 
-  Future<void> _send(AcquireRequest request) async {
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _route = ModalRoute.of(context);
+  }
+
+  /// Asks what the form names now, and answers that, null for a failure:
+  /// Download is what speaks for the link. The form takes the answer unless
+  /// its link or switch has moved on by then.
+  Future<AcquisitionProbe?> _probe() async {
+    _probeTimer?.cancel();
+    // A dialog fixed to another medium never offers the playlist.
+    if (widget.kindFixed && _mediaType != MediaType.music) return null;
+    final asked = _asked;
+    // A closed dialog stays mounted while it leaves.
+    if (!isWebLink(asked.url) || !(_route?.isActive ?? true)) return null;
+    final AcquisitionProbe probe;
+    try {
+      probe = await widget.probe(asked.url, asked.playlist);
+    } catch (_) {
+      return null;
+    }
+    if (!mounted || asked != _asked) return probe;
+    setState(() {
+      _answer = (asked: asked, probe: probe);
+      if (!_nameEdited) {
+        _nameController.text = String.fromCharCodes(
+          (probe.title ?? '').runes.take(_playlistNameMax),
+        );
+      }
+    });
+    return probe;
+  }
+
+  /// Sends [request]. [unasked] is one whose link nothing is known of yet, a
+  /// playlist having been asked for from the link it was corrected from: it
+  /// is asked about first, and takes the playlist along where it names one,
+  /// under the name somebody gave or else its own.
+  Future<void> _send(AcquireRequest request, {bool unasked = false}) async {
     final navigator = Navigator.of(context);
     final route = ModalRoute.of(context);
     final l10n = context.l10n;
@@ -880,7 +1012,17 @@ class _AcquireDialogState extends State<AcquireDialog> {
       _busy = true;
       _refusal = null;
       _failure = null;
+      _failureNeedsSync = false;
     });
+    if (unasked) {
+      final copy = AcquisitionPlaylistCopy(
+        name: _nameEdited ? _playlistCopy().name : null,
+        sync: _sync,
+      );
+      if ((await _probe())?.shape == 'playlist') {
+        request = _withPlaylist(request, copy);
+      }
+    }
     final Object outcome;
     try {
       outcome = await widget.send(request);
@@ -893,8 +1035,9 @@ class _AcquireDialogState extends State<AcquireDialog> {
       if (!_aboutLink(error)) {
         setState(() {
           _busy = false;
-          _failure = explainRefusal(l10n, error);
+          _failure = _explainQueueRefusal(l10n, error);
           _failureFor = request.url;
+          _failureNeedsSync = _tooLongToSync(error);
         });
         return;
       }
@@ -948,6 +1091,8 @@ class _AcquireDialogState extends State<AcquireDialog> {
 
   @override
   void dispose() {
+    _probeTimer?.cancel();
+    _nameController.dispose();
     _urlController.dispose();
     super.dispose();
   }
@@ -959,6 +1104,12 @@ class _AcquireDialogState extends State<AcquireDialog> {
     final url = _urlController.text.trim();
     final candidates = uploadTargetsFor(widget.targets, _mediaType);
     final target = resolveUploadTarget(candidates, _target);
+    final offersPlaylist =
+        _mediaType == MediaType.music &&
+        _answer?.asked == _asked &&
+        _answer?.probe.shape == 'playlist';
+    final syncs = offersPlaylist && _makePlaylist && _sync;
+    final failure = _failureNeedsSync && !syncs ? null : _failure;
     return AlertDialog(
       backgroundColor: colors.surface2,
       title: Text(
@@ -973,7 +1124,7 @@ class _AcquireDialogState extends State<AcquireDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            if (_failure case final failure?) ...<Widget>[
+            if (failure != null) ...<Widget>[
               Semantics(
                 liveRegion: true,
                 child: Text(
@@ -996,11 +1147,15 @@ class _AcquireDialogState extends State<AcquireDialog> {
             if (namesVideoAndPlaylist(url))
               AcquirePlaylistSwitch(
                 value: _playlist,
-                onChanged: (value) => setState(() {
-                  _playlist = value;
-                  _refusal = null;
-                }),
+                onChanged: (value) {
+                  setState(() {
+                    _playlist = value;
+                    _refusal = null;
+                  });
+                  _probe();
+                },
               ),
+            if (offersPlaylist) _playlistCopyGroup(l10n),
             const SizedBox(height: WaxSpace.s12),
             if (!widget.kindFixed)
               MediaTypeSelector(
@@ -1048,30 +1203,93 @@ class _AcquireDialogState extends State<AcquireDialog> {
               ? null
               : !isWebLink(url)
               ? () => setState(() => _refused = _urlController.text)
-              : () => _send((
-                  url: url,
-                  mediaType: _mediaType,
-                  // Only while the switch is drawn, and only when on.
-                  playlist: _playlist && namesVideoAndPlaylist(url)
-                      ? true
-                      : null,
-                  format: _format,
-                  identify: _identify,
-                  acceptBestMatch: _sendsAcceptBest(
-                    _mediaType,
-                    _identify,
-                    _acceptBest,
+              : () => _send(
+                  (
+                    url: url,
+                    mediaType: _mediaType,
+                    playlist: _asked.playlist,
+                    format: _format,
+                    identify: _identify,
+                    acceptBestMatch: _sendsAcceptBest(
+                      _mediaType,
+                      _identify,
+                      _acceptBest,
+                    ),
+                    // Only where the picker was a real choice: one
+                    // candidate is the routing the server would have done
+                    // anyway, and naming it would pin a policy nobody
+                    // asked for.
+                    libraryPid: candidates.length > 1 ? target : '',
+                    playlistCopy: offersPlaylist && _makePlaylist
+                        ? _playlistCopy()
+                        : null,
                   ),
-                  // Only where the picker was a real choice: one
-                  // candidate is the routing the server would have done
-                  // anyway, and naming it would pin a policy nobody
-                  // asked for.
-                  libraryPid: candidates.length > 1 ? target : '',
-                )),
+                  unasked:
+                      _makePlaylist &&
+                      _mediaType == MediaType.music &&
+                      _answer?.asked != _asked,
+                ),
         ),
       ],
     );
   }
+
+  static AcquireRequest _withPlaylist(
+    AcquireRequest request,
+    AcquisitionPlaylistCopy copy,
+  ) => (
+    url: request.url,
+    mediaType: request.mediaType,
+    playlist: request.playlist,
+    format: request.format,
+    identify: request.identify,
+    acceptBestMatch: request.acceptBestMatch,
+    libraryPid: request.libraryPid,
+    playlistCopy: copy,
+  );
+
+  AcquisitionPlaylistCopy _playlistCopy() {
+    final name = _nameController.text.trim();
+    return AcquisitionPlaylistCopy(
+      name: name.isEmpty ? null : name,
+      sync: _sync,
+    );
+  }
+
+  /// The switch that makes a playlist from the link's, and what it takes.
+  Widget _playlistCopyGroup(AppLocalizations l10n) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: <Widget>[
+      WaxSettingRow(
+        title: l10n.uploadsAcquirePlaylistCopy,
+        control: WaxSwitch(
+          value: _makePlaylist,
+          label: l10n.uploadsAcquirePlaylistCopy,
+          semanticsId: SemanticsIds.acquirePlaylistCopy,
+          onChanged: (value) => setState(() => _makePlaylist = value),
+        ),
+      ),
+      if (_makePlaylist) ...<Widget>[
+        WaxTextField(
+          label: l10n.uploadsAcquirePlaylistName,
+          controller: _nameController,
+          maxCharacters: _playlistNameMax,
+          semanticsId: SemanticsIds.acquirePlaylistName,
+          onChanged: (_) => _nameEdited = true,
+        ),
+        WaxSettingRow(
+          title: l10n.uploadsAcquirePlaylistSync,
+          info: l10n.uploadsAcquirePlaylistSyncHelp,
+          control: WaxSwitch(
+            value: _sync,
+            label: l10n.uploadsAcquirePlaylistSync,
+            semanticsId: SemanticsIds.acquirePlaylistSync,
+            onChanged: (value) => setState(() => _sync = value),
+          ),
+        ),
+      ],
+    ],
+  );
 }
 
 /// Whether [text] is an http or https address with a host: the only

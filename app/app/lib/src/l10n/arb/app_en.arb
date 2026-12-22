@@ -13687,11 +13687,11 @@
   },
   "reviewActionApprove": "Approve",
   "@reviewActionApprove": {
-    "description": "Applies the answer picked in the entry's list: a candidate release, the suggested name or an unofficial release. On the bulk bar it takes each entry's best candidate."
+    "description": "Applies the answer picked in the entry's list: a candidate release, the suggested name or the tags delivered, marked unofficial where its switch is on. On the bulk bar it takes each entry's best candidate."
   },
-  "reviewActionAsIs": "Keep as is",
+  "reviewActionAsIs": "Keep as delivered",
   "@reviewActionAsIs": {
-    "description": "Files the entry with the tags it already has, matching nothing."
+    "description": "Button of the bulk bar: files each selected entry with the tags its files were delivered with, matching nothing. Says what the As delivered row does on one entry."
   },
   "reviewActionDiscard": "Discard",
   "@reviewActionDiscard": {
@@ -13709,6 +13709,10 @@
   "@reviewActionSkip": {
     "description": "Sets the entry aside undecided and moves on. A skipped entry can be reopened."
   },
+  "reviewAnswerAsDelivered": "As delivered",
+  "@reviewAnswerAsDelivered": {
+    "description": "Detail line of the answer row that files an entry with the tags its files were delivered with, changing nothing."
+  },
   "reviewAnswerSuggestedFromSearch": "From your search",
   "@reviewAnswerSuggestedFromSearch": {
     "description": "Detail line of the answer row that files an entry under its suggested artist and title, where a field searched for under Search for something else is part of that name."
@@ -13716,14 +13720,6 @@
   "reviewAnswerSuggestedFromSource": "From the source title",
   "@reviewAnswerSuggestedFromSource": {
     "description": "Detail line of the answer row that files an entry under the artist and title read out of the title of the page it was downloaded from."
-  },
-  "reviewAnswerUnofficialDetail": "Unofficial release: edit, remix or mix",
-  "@reviewAnswerUnofficialDetail": {
-    "description": "Detail line of the answer row that files an entry as an unofficial release, one no label put out. The examples are what people mostly file this way: an edit (a slowed or sped-up version, a mashup), a remix, a mix someone put online."
-  },
-  "reviewAnswerUnofficialPlain": "Unofficial release",
-  "@reviewAnswerUnofficialPlain": {
-    "description": "Detail line of the same answer row on an entry to be imported as an audiobook, where the music examples do not apply."
   },
   "reviewApproveIdentifying": "Identifying: approve once the candidate lookup has finished",
   "@reviewApproveIdentifying": {
@@ -13733,9 +13729,9 @@
   "@reviewApproveNoCandidate": {
     "description": "Snackbar when a key asks to approve an entry whose search found no candidate release."
   },
-  "reviewApproveNotForAudiobook": "An audiobook cannot be matched to a release. Open it to file it as an unofficial release or keep it as is.",
+  "reviewApproveNotForAudiobook": "An audiobook cannot be matched to a release. Open it to import it as delivered.",
   "@reviewApproveNotForAudiobook": {
-    "description": "Snackbar when the a key on a queue row would approve the entry's best candidate release while the entry is to be imported as an audiobook: a MusicBrainz release is music, so such an entry is filed from its own screen, as an unofficial release or kept as is."
+    "description": "Snackbar when the a key on a queue row would approve the entry's best candidate release while the entry is to be imported as an audiobook: a MusicBrainz release is music, so such an entry is approved on its own screen, as delivered."
   },
   "reviewBulkHeldDuplicates": "{count, plural, =1{1 entry holds duplicates, so open it to decide} other{{count} entries hold duplicates, so open each to decide}}",
   "@reviewBulkHeldDuplicates": {
@@ -13781,6 +13777,10 @@
         "type": "int"
       }
     }
+  },
+  "reviewCandidateBootleg": "Bootleg",
+  "@reviewCandidateBootleg": {
+    "description": "On a candidate's detail line, for a release MusicBrainz lists as a bootleg, in its own word: the entry's switch is what is called Unofficial release."
   },
   "reviewCandidateExtra": "{count, plural, =1{1 extra file} other{{count} extra files}}",
   "@reviewCandidateExtra": {
@@ -13884,10 +13884,6 @@
       }
     }
   },
-  "reviewCandidateUnofficial": "Unofficial release",
-  "@reviewCandidateUnofficial": {
-    "description": "On a candidate's detail line, for a release MusicBrainz lists as unofficial: one no label put out."
-  },
   "reviewCandidatesTitle": "Candidates",
   "@reviewCandidatesTitle": {
     "description": "Heading over the ranked releases the sources offered for this entry."
@@ -13979,6 +13975,10 @@
   "reviewDiffUnmatched": "Unmatched",
   "@reviewDiffUnmatched": {
     "description": "A local file no candidate track was paired with."
+  },
+  "reviewDiffUnofficialTag": "Unofficial",
+  "@reviewDiffUnofficialTag": {
+    "description": "Small tag beside the Proposed column's heading while the Unofficial release switch is on, or where the decision marked the entry so."
   },
   "reviewDuplicateCount": "{count, plural, =1{1 duplicate} other{{count} duplicates}}",
   "@reviewDuplicateCount": {
@@ -14373,7 +14373,7 @@
   "@reviewStatusApplied": {
     "description": "Review lifecycle state: a person approved a match and it was written."
   },
-  "reviewStatusAsIs": "Kept as it was",
+  "reviewStatusAsIs": "Kept as delivered",
   "@reviewStatusAsIs": {
     "description": "Review lifecycle state: the unit's own metadata was accepted unchanged."
   },
@@ -14399,7 +14399,7 @@
   },
   "reviewStatusSuggested": "Suggested name",
   "@reviewStatusSuggested": {
-    "description": "Review lifecycle state: kept as is, with the tracks filed under the artist and title the entry suggested."
+    "description": "Review lifecycle state: no release taken, with the tracks filed under the artist and title the entry suggested."
   },
   "reviewStatusUnofficial": "Unofficial release",
   "@reviewStatusUnofficial": {
@@ -14452,6 +14452,14 @@
   "reviewUndone": "Decision undone",
   "@reviewUndone": {
     "description": "Snackbar once the Undo on a decision's confirmation has reverted it."
+  },
+  "reviewUnofficialSwitch": "Unofficial release",
+  "@reviewUnofficialSwitch": {
+    "description": "Switch under an entry's answer rows: whether approving also marks it an unofficial release, one no label put out."
+  },
+  "reviewUnofficialSwitchHelp": "An edit, remix or mix no label released",
+  "@reviewUnofficialSwitchHelp": {
+    "description": "Info on the Unofficial release switch, for music only: what people mostly mark this way, an edit (a slowed or sped-up version, a mashup), a remix, a mix someone put online."
   },
   "reviewUntitled": "Untitled",
   "@reviewUntitled": {
@@ -17096,6 +17104,50 @@
   "@statsYearTopTracks": {
     "description": "Heading over the recap's five most-played tracks."
   },
+  "toolsAcquireImported": "{count, plural, =1{1 added to your library} other{{count} added to your library}}",
+  "@toolsAcquireImported": {
+    "description": "Result of a finished download: how many of its entries are in the library with no review to wait for. May be followed by a comma and how many are ready for review.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "toolsAcquireKnown": "{count, plural, =1{1 track already in your library or in review} other{{count} tracks already in your library or in review}}",
+  "@toolsAcquireKnown": {
+    "description": "Line on a download task: how many tracks of the list it left out because they are held already.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "toolsAcquireSkipped": "Not available: {titles}",
+  "@toolsAcquireSkipped": {
+    "description": "Line on a download task naming the tracks the source would not deliver.",
+    "placeholders": {
+      "titles": {
+        "type": "String",
+        "example": "Intro, Night Drive"
+      }
+    }
+  },
+  "toolsAcquireSkippedMore": "Not available: {titles} and {count} more",
+  "@toolsAcquireSkippedMore": {
+    "description": "The same line when more were unavailable than it names. {count} is how many are not named.",
+    "placeholders": {
+      "titles": {
+        "type": "String",
+        "example": "Intro, Night Drive"
+      },
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
   "toolsAcquireTruncated": "Only the first 200 were taken",
   "@toolsAcquireTruncated": {
     "description": "Note under a finished playlist download: the listing stopped at its 200-item cap, so the rest was not taken."
@@ -18244,13 +18296,43 @@
   "@uploadsAcquirePlaylist": {
     "description": "The switch in the add-from-URL dialog, shown when the link names both a video and a playlist."
   },
+  "uploadsAcquirePlaylistCopy": "Make a playlist from it",
+  "@uploadsAcquirePlaylistCopy": {
+    "description": "Switch in the add-from-URL dialog, shown for a music playlist link: also makes a playlist of the caller's own from it."
+  },
   "uploadsAcquirePlaylistHelp": "Off downloads only the linked video",
   "@uploadsAcquirePlaylistHelp": {
     "description": "Info on the whole-playlist switch: what leaving it off does."
   },
+  "uploadsAcquirePlaylistName": "Playlist name",
+  "@uploadsAcquirePlaylistName": {
+    "description": "Field label in the add-from-URL dialog, under the switch that makes a playlist from the link."
+  },
+  "uploadsAcquirePlaylistOpen": "Open playlist",
+  "@uploadsAcquirePlaylistOpen": {
+    "description": "Action on the downloading snackbar when a playlist was made, and what a tap on a finished download that only filled that playlist does."
+  },
+  "uploadsAcquirePlaylistSync": "Keep it in sync",
+  "@uploadsAcquirePlaylistSync": {
+    "description": "Switch in the add-from-URL dialog: the new playlist keeps following the source."
+  },
+  "uploadsAcquirePlaylistSyncHelp": "Checks every 6 hours. Change this in its sync settings.",
+  "@uploadsAcquirePlaylistSyncHelp": {
+    "description": "Info on the keep-in-sync switch: how often it checks and where to change that."
+  },
   "uploadsAcquireQueued": "Downloading. Appears in review when ready.",
   "@uploadsAcquireQueued": {
     "description": "Snackbar after asking the server to download from a URL."
+  },
+  "uploadsAcquireQueuedCopy": "Downloading playlist \"{title}\". Your playlist fills as its tracks reach the library.",
+  "@uploadsAcquireQueuedCopy": {
+    "description": "Snackbar after a playlist download was queued that also made a playlist. {title} is the list's name.",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Night Drive Mix"
+      }
+    }
   },
   "uploadsAcquireQueuedCount": "{count, plural, =1{{queued} YouTube lists 1 video.} other{{queued} YouTube lists about {count} videos.}}",
   "@uploadsAcquireQueuedCount": {
@@ -18300,6 +18382,10 @@
         "example": "Night Drive Mix"
       }
     }
+  },
+  "uploadsAcquireSyncTooLongRefused": "That playlist is too long to keep in sync. Turn that off, or use a shorter one.",
+  "@uploadsAcquireSyncTooLongRefused": {
+    "description": "The add-from-URL dialog's refusal of a synced playlist whose source lists too many videos. The keep-in-sync switch is what to turn off."
   },
   "uploadsAcquireTasks": "Tasks",
   "@uploadsAcquireTasks": {

@@ -61,11 +61,11 @@ func TestASecondDecisionOfAnEntryWaitsForTheFirst(t *testing.T) {
 	}
 	first := make(chan error, 1)
 	go func() {
-		_, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
+		_, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 		first <- err
 	}()
 	<-planning
-	_, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
+	_, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 	close(release)
 	if KindOf(err) != KindConflict {
 		t.Errorf("a second decision while the first runs = %v, want a conflict", err)
@@ -92,7 +92,7 @@ func TestAnEntryBeingDecidedTakesNoOtherChange(t *testing.T) {
 			t.Errorf("%s while the entry is being decided = %v, want a conflict saying so", what, err)
 		}
 	}
-	_, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "skip", "", "", false)
+	_, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "skip", "", "", nil)
 	busy("a decision", err)
 	_, err = svc.Ingest.RevertReviewEntry(ctx, uc, id)
 	busy("a revert", err)
@@ -124,7 +124,7 @@ func TestADecisionOutlivesTheClientThatAskedForIt(t *testing.T) {
 		hangUp()
 		return svc.lib.ImportAcquiredUnit(ctx, files, kind, meta)
 	}
-	if _, _, err := svc.Ingest.DecideReviewEntry(request, uc, id, "as-is", "", "", false); err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(request, uc, id, "as-is", "", "", nil); err != nil {
 		t.Fatalf("decision whose client went away: %v", err)
 	}
 	status, p := decidedEntry(t, ctx, svc, id)
@@ -333,7 +333,7 @@ func TestAFileWhosePlaceAnotherItemTakesIsNotHeld(t *testing.T) {
 	if row.DuplicatePID == "" {
 		t.Fatal("the relabelled recording arrived as no duplicate")
 	}
-	_, _, err = svc.Ingest.DecideReviewEntry(ctx, uc, row.ReviewEntryID, "as-is", "", "", false)
+	_, _, err = svc.Ingest.DecideReviewEntry(ctx, uc, row.ReviewEntryID, "as-is", "", "", nil)
 	if KindOf(err) != KindConflict || !strings.Contains(err.Error(), `"Ten Taken"`) {
 		t.Fatalf("decision = %v, want a conflict naming the item that takes the place", err)
 	}
@@ -357,7 +357,7 @@ func TestATakenPlaceNamesItsItemOnlyToWhoMaySeeIt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, _, err = svc.Ingest.DecideReviewEntry(ctx, uc, row.ReviewEntryID, "as-is", "", "", false)
+		_, _, err = svc.Ingest.DecideReviewEntry(ctx, uc, row.ReviewEntryID, "as-is", "", "", nil)
 		if KindOf(err) != KindConflict || strings.Contains(err.Error(), `"Eleven Taken"`) != c.named {
 			t.Errorf("granted %s: decision = %v, want a conflict naming the holder %v", c.lib, err, c.named)
 		}
@@ -371,7 +371,7 @@ func TestTwoFilesOfAUnitForOnePlaceAreRefusedBeforeEitherLands(t *testing.T) {
 	ctx, svc, uc := managedUploadFixture(t)
 	dir := t.TempDir()
 	id := pendingUnit(t, ctx, svc, uc, unitTrack(t, dir, "twin-a", "Twin", "1"), unitTrack(t, dir, "twin-b", "Twin", "1"))
-	_, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
+	_, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 	if KindOf(err) != KindConflict || !strings.Contains(err.Error(), "twin-a.flac") || !strings.Contains(err.Error(), "twin-b.flac") {
 		t.Fatalf("decision = %v, want a conflict naming both files", err)
 	}
@@ -414,7 +414,7 @@ func TestAHolderInAnotherLibraryDoesNotHoldAFile(t *testing.T) {
 	if row.DuplicatePID == "" {
 		t.Fatal("the recording arrived as no duplicate of the other library's")
 	}
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, row.ReviewEntryID, "as-is", "", "", false); KindOf(err) != KindConflict {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, row.ReviewEntryID, "as-is", "", "", nil); KindOf(err) != KindConflict {
 		t.Fatalf("decision = %v, want a conflict over the taken place", err)
 	}
 	stagedStill(t, ctx, svc, up.ID)
@@ -492,7 +492,7 @@ func TestAnUploadDuplicatesNothingTheLibraryNoLongerHolds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, row.ReviewEntryID, "as-is", "", "", false); err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, row.ReviewEntryID, "as-is", "", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	it, err := svc.lib.Get(ctx, model.PID(holder))
@@ -543,7 +543,7 @@ func TestARefusalForAMissingStagedFileReadsPlainly(t *testing.T) {
 	if err := os.Remove(svc.Ingest.uploadFinalPath(row)); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
+	_, _, err = svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 	if KindOf(err) != KindConflict {
 		t.Fatalf("decision = %v, want a conflict", err)
 	}
@@ -577,7 +577,7 @@ func TestARefusalForAFileTheCatalogCannotImportNamesNoStagingPath(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = svc.Ingest.DecideReviewEntry(ctx, uc, row.ReviewEntryID, "as-is", "", "", false)
+	_, _, err = svc.Ingest.DecideReviewEntry(ctx, uc, row.ReviewEntryID, "as-is", "", "", nil)
 	wantPlainRefusal(t, svc, err)
 }
 
@@ -759,7 +759,7 @@ func TestADiscardAfterAPartialLandingKeepsWhatLanded(t *testing.T) {
 	}
 	id := done.ReviewEntryIDs[0]
 	landingFirstOnly(svc)
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false); err == nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil); err == nil {
 		t.Fatal("the first attempt stood, want it stopped by the failing move")
 	}
 	svc.Ingest.applyImportHook = nil
@@ -789,7 +789,7 @@ func TestADiscardAfterAPartialLandingKeepsWhatLanded(t *testing.T) {
 		t.Fatalf("the staged half's bytes are gone: %v", err)
 	}
 
-	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "discard", "", "", false)
+	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "discard", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -820,11 +820,11 @@ func TestAnUnofficialMarkNamesTheFilesItLeftAlone(t *testing.T) {
 	uploadPathAsking(t, ctx, svc, uc, held, false, "")
 	id := pendingUnit(t, ctx, svc, uc, held, unitTrack(t, dir, "other", "Other Two", "2"))
 	failingApply(svc)
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "unofficial", "", "", false); err == nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "unofficial", "", "", nil); err == nil {
 		t.Fatal("the first attempt stood, want it stopped by the failing move")
 	}
 	svc.Ingest.applyImportHook = nil
-	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "unofficial", "", "", false)
+	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "unofficial", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -838,7 +838,7 @@ func TestAnUnofficialMarkNamesTheFilesItLeftAlone(t *testing.T) {
 func TestALandedUploadsTrackIsNamedNotByItsStagingPath(t *testing.T) {
 	ctx, svc, uc := managedUploadFixture(t)
 	_, id := pendingUploadEntry(t, ctx, svc, uc)
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false); err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	detail, err := svc.Ingest.GetReviewEntry(ctx, uc, id)
@@ -869,7 +869,7 @@ func TestALibraryTurnedReadOnlyMidDecisionIsSaidSo(t *testing.T) {
 		}
 		return res, err
 	}
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false); KindOf(err) != KindReadOnly {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil); KindOf(err) != KindReadOnly {
 		t.Fatalf("decision = %v (%s), want read-only", err, KindOf(err))
 	}
 	stagedStill(t, ctx, svc, up.ID)
@@ -926,7 +926,7 @@ func TestABooksLaterPartsAreItsOwnNotJoined(t *testing.T) {
 	id := pendingUnitOf(t, ctx, svc, uc, "audiobook",
 		bookPart(t, dir, "part-1", "Chapter One", "1"), bookPart(t, dir, "part-2", "Chapter Two", "2"),
 		bookPart(t, dir, "part-3", "Chapter Three", "3"))
-	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
+	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -960,7 +960,7 @@ func TestABookRefusedForOnePartSaysThatPartsReason(t *testing.T) {
 		}
 		return svc.lib.ImportAcquiredUnit(ctx, files, kind, meta)
 	}
-	_, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
+	_, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 	if want := "part-2.flac: destination already exists in the library"; KindOf(err) != KindConflict || err.Error() != want {
 		t.Fatalf("decision = %v, want a conflict saying %q", err, want)
 	}
@@ -1013,7 +1013,7 @@ func TestADecideAStopCutsShortKeepsWhatLanded(t *testing.T) {
 		if recorded != landing {
 			t.Fatalf("%d of 3 landing: the entry records %d landed, want them all", landing, recorded)
 		}
-		_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
+		_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 		if err != nil {
 			t.Fatalf("%d of 3 landing: the retry = %v", landing, err)
 		}
@@ -1168,7 +1168,7 @@ func TestABookWithNoAlbumLandsAsOneBookNamedFromItsFolder(t *testing.T) {
 	dir := t.TempDir()
 	id := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Ann Author/Unit Book",
 		chapterPart(t, dir, "chapter-1", "Chapter One"), chapterPart(t, dir, "chapter-2", "Chapter Two"))
-	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
+	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1196,13 +1196,13 @@ func TestABooksLaterPartsLandAfterThePartsItHolds(t *testing.T) {
 			first := pendingUnitIn(t, ctx, svc, uc, "audiobook", folder,
 				chapterPartOf(t, dir, "chapter-01", "Chapter 01", 2*time.Second),
 				chapterPartOf(t, dir, "chapter-02", "Chapter 02", 3*time.Second))
-			if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, first, "as-is", "", "", false); err != nil {
+			if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, first, "as-is", "", "", nil); err != nil {
 				t.Fatal(err)
 			}
 			later := pendingUnitIn(t, ctx, svc, uc, "audiobook", folder,
 				chapterPartOf(t, dir, "chapter-03", "Chapter 03", 4*time.Second),
 				chapterPartOf(t, dir, "chapter-04", "Chapter 04", 5*time.Second))
-			_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, later, "as-is", "", "", false)
+			_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, later, "as-is", "", "", nil)
 			if err != nil {
 				t.Fatalf("deciding the later parts: %v", err)
 			}
@@ -1227,13 +1227,13 @@ func TestABooksLaterEpilogueTakesNoPartNumber(t *testing.T) {
 	first := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Ann Author/Unit Book",
 		chapterPartOf(t, dir, "chapter-01", "Chapter 01", 2*time.Second),
 		chapterPartOf(t, dir, "chapter-02", "Chapter 02", 3*time.Second))
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, first, "as-is", "", "", false); err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, first, "as-is", "", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	later := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Ann Author/Unit Book",
 		chapterPartOf(t, dir, "chapter-03", "Chapter 03", 4*time.Second),
 		chapterPartOf(t, dir, "epilogue", "Epilogue", 5*time.Second))
-	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, later, "as-is", "", "", false)
+	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, later, "as-is", "", "", nil)
 	if err != nil {
 		t.Fatalf("deciding the later parts: %v", err)
 	}
@@ -1282,7 +1282,7 @@ func TestABookSentAgainInAnotherEncodingPairsEachPart(t *testing.T) {
 			paths = append(paths, got[0])
 		}
 		id := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Ann Author/Unit Book", paths...)
-		_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
+		_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 		if err != nil {
 			t.Fatalf("deciding the %s parts: %v", codec, err)
 		}
@@ -1345,7 +1345,7 @@ func sendBookMP3s(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, 
 		paths = append(paths, bookMP3(t, dir, c.name, c.title, c.length, bitrate, extra))
 	}
 	id := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Ann Author/Unit Book", paths...)
-	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
+	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 	if err != nil {
 		t.Fatalf("deciding the %d kb/s parts: %v", bitrate/1000, err)
 	}
@@ -1490,7 +1490,7 @@ func TestABooksLaterChaptersAsLongAsItsPartsAreRefused(t *testing.T) {
 		paths = append(paths, bookMP3(t, dir, name, "Chapter "+name, unitChapters[i].length+300*time.Millisecond, 64000, nil))
 	}
 	id := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Ann Author/Unit Book", paths...)
-	_, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
+	_, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 	if err == nil || !strings.Contains(err.Error(), "its assigned place is held by part") || !strings.Contains(err.Error(), `"Unit Book"`) {
 		t.Fatalf("deciding the later chapters: %v, want them refused for the places \"Unit Book\" holds", err)
 	}
@@ -1540,7 +1540,7 @@ func resendOneFileBook(t *testing.T, ctx context.Context, svc *Library, uc *User
 	c := unitChapters[0]
 	id := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Ann Author/Unit Book",
 		bookMP3(t, t.TempDir(), c.name, c.title, c.length, 128000, extra))
-	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
+	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 	if err != nil {
 		t.Fatalf("deciding the 128 kb/s file: %v", err)
 	}
@@ -1586,7 +1586,7 @@ func TestAOneFileBookSentAgainAsM4BAtItsRatePairsTaggedOrNot(t *testing.T) {
 			// Asked 88 kb/s, the AAC reads about 61, beside the MP3's 64.
 			id := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Ann Author/Unit Book",
 				bookM4B(t, t.TempDir(), c.name, c.title, c.length, 88000, extra))
-			if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false); err != nil {
+			if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil); err != nil {
 				t.Fatalf("deciding the M4B: %v", err)
 			}
 			if got := bookRates(t, ctx, svc, landedBook(t, ctx, svc, first).PID); len(got) != 1 || len(got[0]) != 2 {
@@ -1667,7 +1667,7 @@ func TestABookPartAtItsPlaceAtTheSameRateIsRefused(t *testing.T) {
 		paths = append(paths, bookMP3(t, dir, "other-"+c.name, c.title, c.length, 64000, map[string]string{"TRACKNUMBER": strconv.Itoa(i + 1)}))
 	}
 	id := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Ann Author/Unit Book", paths...)
-	_, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
+	_, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 	if KindOf(err) != KindConflict || !strings.Contains(err.Error(), "its place is held by part") || !strings.Contains(err.Error(), `"Unit Book"`) {
 		t.Fatalf("deciding the other encode: %v, want a conflict naming \"Unit Book\"", err)
 	}
@@ -1685,7 +1685,7 @@ func TestABookSentAgainWithItsOwnAudioIsACopyOfEachPart(t *testing.T) {
 		paths = append(paths, bookMP3(t, dir, c.name, c.title, c.length, 64000, map[string]string{"GENRE": "Audiobook"}))
 	}
 	id := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Ann Author/Unit Book", paths...)
-	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
+	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1709,7 +1709,7 @@ func TestAOneFileBookSentAgainWithItsOwnAudioNamesNoPart(t *testing.T) {
 	c := unitChapters[0]
 	id := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Ann Author/Unit Book",
 		bookMP3(t, t.TempDir(), c.name, c.title, c.length, 64000, map[string]string{"GENRE": "Audiobook"}))
-	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
+	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1804,7 +1804,7 @@ func TestAUnitOpenedAsMusicLandsAsOneBookNamedFromItsFolder(t *testing.T) {
 	if e.Title != "Chapter One" {
 		t.Fatalf("music entry titled %q, want its first part's title", e.Title)
 	}
-	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "audiobook", false)
+	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "audiobook", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1861,7 +1861,7 @@ func TestATypedTitleWinsOverTheAlbumABooksPartsShare(t *testing.T) {
 	if err := svc.db.UpdateReviewEntry(ctx, e); err != nil {
 		t.Fatal(err)
 	}
-	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
+	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1896,7 +1896,7 @@ func TestABookAcrossDiscFoldersIsNumberedFolderByFolder(t *testing.T) {
 				t.Fatalf("batch = %v (%v), want one entry", done.ReviewEntryIDs, err)
 			}
 			id := done.ReviewEntryIDs[0]
-			_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
+			_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1936,7 +1936,7 @@ func TestABookInPartFoldersIsNumberedFolderByFolder(t *testing.T) {
 		t.Fatalf("batch = %v (%v), want one entry", done.ReviewEntryIDs, err)
 	}
 	id := done.ReviewEntryIDs[0]
-	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
+	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2088,7 +2088,7 @@ func TestABookInNestedPartAndDiscFoldersIsNumberedInOrder(t *testing.T) {
 		t.Run(grouping, func(t *testing.T) {
 			ctx, svc, uc := managedUploadFixture(t)
 			id := batchUnit(t, ctx, svc, uc, grouping, "audiobook", files)
-			_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
+			_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -2112,7 +2112,7 @@ func TestMusicDecidedAsABookKeepsItsFolderOrder(t *testing.T) {
 	if got := unitOrder(t, ctx, svc, id); got != strings.Join(order, ",") {
 		t.Errorf("music order = %s, want %s", got, strings.Join(order, ","))
 	}
-	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "audiobook", false)
+	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "audiobook", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2128,14 +2128,14 @@ func TestAStampedBookRetriedAfterItsFirstPartFinishesOneBook(t *testing.T) {
 	id := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Ann Author/Unit Book",
 		chapterPart(t, dir, "retried-1", "Chapter One"), chapterPart(t, dir, "retried-2", "Chapter Two"))
 	landingFirstOnly(svc)
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false); err == nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil); err == nil {
 		t.Fatal("the first attempt stood, want it stopped by the failing move")
 	}
 	if _, p := decidedEntry(t, ctx, svc, id); p.Tracks[0].PID == "" || p.Tracks[1].PID != "" {
 		t.Fatalf("after the first attempt: pids %q / %q, want the first part landed alone", p.Tracks[0].PID, p.Tracks[1].PID)
 	}
 	svc.Ingest.applyImportHook = nil
-	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
+	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2174,7 +2174,7 @@ func TestAPartWhoseFileWillNotTakeAWriteLandsInItsBook(t *testing.T) {
 	dir := t.TempDir()
 	id := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Ann Author/Unit Book",
 		chapterPart(t, dir, "frag-1", "Chapter One"), fragmentedPart(t, dir, "frag-2", "Chapter Two"))
-	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
+	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2259,7 +2259,7 @@ func TestTwoBooksNothingNamesStayTwoBooks(t *testing.T) {
 	}
 	books := map[model.PID]string{}
 	for _, id := range ids {
-		_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
+		_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2293,7 +2293,7 @@ func TestABookFromAGenericFolderIsTitledByItsFileNames(t *testing.T) {
 	id := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Downloads/MP3",
 		chapterPart(t, dir, "The Quiet Year - Part 01", "Chapter One"),
 		chapterPart(t, dir, "The Quiet Year - Part 02", "Chapter Two"))
-	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
+	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2371,7 +2371,7 @@ func TestABooksPartsCreditingANarratorAreOneBook(t *testing.T) {
 			if len(ids) != 1 {
 				t.Fatalf("the batch opened %d entries, want one", len(ids))
 			}
-			_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, ids[0], "as-is", "", "", false)
+			_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, ids[0], "as-is", "", "", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -2432,7 +2432,7 @@ func TestOneAlbumByTwoAuthorsIsTwoBooks(t *testing.T) {
 	}
 	books := map[model.PID]bool{}
 	for _, id := range ids {
-		_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
+		_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2476,7 +2476,7 @@ func TestARetriedBookDecisionFinishesTheBookItStarted(t *testing.T) {
 	id := pendingUnitOf(t, ctx, svc, uc, "audiobook",
 		bookPart(t, dir, "part-1", "Chapter One", "1"), bookPart(t, dir, "part-2", "Chapter Two", "2"))
 	landingFirstOnly(svc)
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false); err == nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil); err == nil {
 		t.Fatal("the first attempt stood, want it stopped by the failing move")
 	}
 	svc.Ingest.applyImportHook = nil
@@ -2489,7 +2489,7 @@ func TestARetriedBookDecisionFinishesTheBookItStarted(t *testing.T) {
 		planned = append(planned, len(files))
 		return svc.lib.ImportAcquiredUnit(ctx, files, kind, meta)
 	}
-	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
+	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2613,7 +2613,7 @@ func TestADecisionWhileIdentifyingLeavesNoSpinner(t *testing.T) {
 			case <-time.After(20 * time.Second):
 				t.Fatal("identification never reached the source")
 			}
-			_, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, action, "", "", false)
+			_, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, action, "", "", nil)
 			close(src.release)
 			if err != nil {
 				t.Fatalf("%s while identifying: %v", action, err)

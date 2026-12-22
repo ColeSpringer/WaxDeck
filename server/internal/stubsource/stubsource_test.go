@@ -142,6 +142,9 @@ func TestProbeShapes(t *testing.T) {
 	if got, err := p.Probe(ctx, srv.URL+"/audio/vid-1", true); err != nil || got.Shape != syncsource.ShapeVideo {
 		t.Errorf("an entry = %+v, %v; want a video", got, err)
 	}
+	if got, err := p.LinkShape(srv.URL+"/audio/vid-1", true); err != nil || got != (syncsource.Link{Shape: syncsource.ShapeVideo, VideoID: "vid-1"}) {
+		t.Errorf("an entry's link = %+v, %v; want the video the manifest lists", got, err)
+	}
 	var r *syncsource.Refusal
 	if _, err := p.Probe(ctx, "https://example.com/playlist", false); !errors.As(err, &r) || r.Reason != syncsource.ReasonUnsupportedURL {
 		t.Errorf("a foreign link = %v, want an unsupported-url refusal", err)
@@ -205,5 +208,29 @@ func TestTheStubReportsWhatItServes(t *testing.T) {
 	}
 	if !slices.Equal(pages, []int{2}) {
 		t.Errorf("pages = %v, want the one page of two", pages)
+	}
+}
+
+// Audio that is not there is a video the source no longer has: a verdict
+// on it, where any other failed answer is the stub's own trouble.
+func TestMissingAudioIsAVerdict(t *testing.T) {
+	t.Parallel()
+	for status, reason := range map[int]string{
+		http.StatusNotFound:           "video-unavailable",
+		http.StatusGone:               "video-unavailable",
+		http.StatusServiceUnavailable: "",
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "no audio", status)
+		}))
+		t.Cleanup(srv.Close)
+		_, err := New(srv.URL).FetchWith(context.Background(), source.FetchRequest{URL: srv.URL + "/audio/vid-gone"}, &bytes.Buffer{}, syncsource.FetchOptions{})
+		got := ""
+		if r, ok := errors.AsType[*syncsource.Refusal](err); ok {
+			got = r.Reason
+		}
+		if err == nil || got != reason {
+			t.Errorf("a %d answered %v (refused for %q), want %q", status, err, got, reason)
+		}
 	}
 }

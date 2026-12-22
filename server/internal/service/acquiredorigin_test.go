@@ -135,7 +135,7 @@ func TestAPlaylistDownloadedAsABookRecordsThePlaylist(t *testing.T) {
 	if row.State != taskStateDone || len(entries) != 1 {
 		t.Fatalf("task = %s with entries %v (error %q), want it done with the book's one entry", row.State, entries, row.Error)
 	}
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, entries[0], "as-is", "", "", false); err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, entries[0], "as-is", "", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	_, p := decidedEntry(t, ctx, svc, entries[0])
@@ -229,7 +229,7 @@ func TestAListedBookDownloadedAgainAtABetterRatePairsEachPart(t *testing.T) {
 		if row.State != taskStateDone || len(entries) != 1 {
 			t.Fatalf("task = %s with entries %v (error %q), want it done with the book's one entry", row.State, entries, row.Error)
 		}
-		if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, entries[0], "as-is", "", "", false); err != nil {
+		if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, entries[0], "as-is", "", "", nil); err != nil {
 			t.Fatalf("deciding the %d kb/s download: %v", bitrate/1000, err)
 		}
 		return entries[0]

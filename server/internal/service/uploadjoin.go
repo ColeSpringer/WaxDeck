@@ -77,7 +77,7 @@ func takenBack(payload *reviewPayload, snap reviewSnapshot) []string {
 // entry a revert would undo: such an item is the later entry's alone, so
 // an earlier decision's revert no longer touches it, and one left with
 // nothing to restore no longer reverts. A decision that writes nothing
-// over it, Keep as is or a declined import, leaves the earlier entry its
+// over it, an as-is decision or a declined import, leaves the earlier entry its
 // revert. Settled here, once, so a listing and a revert read the
 // snapshot as stored. The fronts those entries kept for the items go
 // with it.

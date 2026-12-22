@@ -1,6 +1,50 @@
 {
   "@@locale": "en",
   "@@x-template": "en.arb",
+  "toolsAcquireImported": "{count, plural, =1{1 added to your library} other{{count} added to your library}}",
+  "@toolsAcquireImported": {
+    "description": "Result of a finished download: how many of its entries are in the library with no review to wait for. May be followed by a comma and how many are ready for review.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "toolsAcquireKnown": "{count, plural, =1{1 track already in your library or in review} other{{count} tracks already in your library or in review}}",
+  "@toolsAcquireKnown": {
+    "description": "Line on a download task: how many tracks of the list it left out because they are held already.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "toolsAcquireSkipped": "Not available: {titles}",
+  "@toolsAcquireSkipped": {
+    "description": "Line on a download task naming the tracks the source would not deliver.",
+    "placeholders": {
+      "titles": {
+        "type": "String",
+        "example": "Intro, Night Drive"
+      }
+    }
+  },
+  "toolsAcquireSkippedMore": "Not available: {titles} and {count} more",
+  "@toolsAcquireSkippedMore": {
+    "description": "The same line when more were unavailable than it names. {count} is how many are not named.",
+    "placeholders": {
+      "titles": {
+        "type": "String",
+        "example": "Intro, Night Drive"
+      },
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
   "toolsAcquireTruncated": "Only the first 200 were taken",
   "@toolsAcquireTruncated": {
     "description": "Note under a finished playlist download: the listing stopped at its 200-item cap, so the rest was not taken."

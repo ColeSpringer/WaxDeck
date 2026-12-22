@@ -1178,6 +1178,7 @@ class WaxDeckClient extends _WaxDeckCalls
     String? format,
     bool? identify,
     bool? acceptBestMatch,
+    AcquisitionPlaylistCopy? playlistCopy,
   }) => _guard(() async {
     final response = await _createAcquisition(
       body: AcquisitionRequest(
@@ -1187,6 +1188,7 @@ class WaxDeckClient extends _WaxDeckCalls
         libraryPid: libraryPid,
         identify: identify,
         acceptBestMatch: acceptBestMatch,
+        playlistCopy: playlistCopy,
         // "best" is the server default, so it rides as an absent field.
         format: switch (format) {
           null || '' || 'best' => null,

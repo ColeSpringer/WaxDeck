@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures';
-import { T } from './driver/budgets';
+import { J, T } from './driver/budgets';
 
 // The synced-playlist loop over the real stack: bind a manual playlist
 // to the stubbed source the stack launches beside feedserv, preview the
@@ -125,6 +125,58 @@ test('a bound export re-saves its settings without being handed the export again
       // binding under the settings.
       .toMatchObject({ mode: 'append', source: 'text', refCount: 2 });
   } finally {
+    await app.seed.clearPlaylistsNamed(name);
+  }
+});
+
+test('a synced playlist made with a download mirrors its source and fills', async ({ app }) => {
+  test.setTimeout(J.long);
+  const SOURCE_URL = 'http://127.0.0.1:4422/playlist';
+  const name = 'Synced Tapes';
+  await app.seed.clearPlaylistsNamed(name);
+  await app.api.put('/users/me/prefs', { data: { identifyOptOut: true } });
+
+  try {
+    await app.nav.enter('music');
+    await app.uploads.openAddFromUrl();
+    await app.uploads.offerPlaylist(SOURCE_URL);
+    await app.uploads.makePlaylist();
+    await app.uploads.renamePlaylist(name);
+    await app.uploads.keepInSync();
+    const reply = await app.uploads.download();
+    expect(reply.status(), 'the synced copy is queued').toBe(202);
+    const task = (await reply.json()) as { summary?: { playlistPid?: string } };
+    const pid = task.summary?.playlistPid ?? '';
+    expect(pid, 'a playlist was made with the download').not.toBe('');
+
+    await app.playlists.openMade(app.uploads.madePlaylistOpen());
+    await expect.poll(() => app.nav.location()).toContain(`/playlists/${pid}`);
+
+    // The sheet of a bound playlist: an unbound one draws the same mode and
+    // interval, and no way to sync.
+    await app.playlists.openSyncSheet();
+    await expect(app.playlists.syncNow()).toBeVisible();
+    await expect(app.playlists.syncMode()).toHaveAccessibleName('Sync mode, Mirror');
+    await expect(app.playlists.syncInterval()).toHaveAccessibleName(
+      'Check the source, Every 6 hours',
+    );
+    await app.playlists.dismissSheet(app.playlists.syncChip());
+
+    const source = await app.api.get('/playlists/{pid}/source', { path: { pid } });
+    expect(source).toMatchObject({ url: SOURCE_URL, live: true, mode: 'mirror', intervalHours: 6 });
+
+    // It fills with nobody asking: its first sync follows its download.
+    await expect
+      .poll(
+        async () =>
+          (await app.api.get('/playlists/{pid}/items', { path: { pid } })).entries.map(
+            (e) => e.item.title,
+          ),
+        { timeout: T.fetch, message: 'the synced playlist should fill in the source order' },
+      )
+      .toEqual(['Stub Cut 1', 'Stub Cut 2', 'Stub Cut 3']);
+  } finally {
+    await app.api.put('/users/me/prefs', { data: { identifyOptOut: false } });
     await app.seed.clearPlaylistsNamed(name);
   }
 });

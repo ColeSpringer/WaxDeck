@@ -248,7 +248,8 @@ info:
       three refusals a client words itself: `incompatible-schema` (a backup
       whose schema this server cannot open), `list-too-long` (a mirror
       or mirror-trash sync, or its preview, of a playlist source that
-      lists more than the 1000 entries one sync reads) and `cue-rip` (a delete
+      lists more than the 1000 entries one sync reads, and a synced
+      `playlistCopy` asked of a source that states more) and `cue-rip` (a delete
       naming some tracks of a cue rip but not all, which also carries
       `tracks`: every track of the rips it named some of, comma-separated
       in the order they play, for the client to offer them together); a URL download, a playlist source's link
@@ -9640,7 +9641,9 @@ paths:
         `invalid-request`, since a synced playlist needs a playlist or
         channel link, and nothing is bound either. Binding does not sync by itself: the first
         scheduled run comes one interval after the bind, and the sync
-        endpoint runs one now.
+        endpoint runs one now. A playlist made with a download
+        (`AcquisitionRequest.playlistCopy`) syncs first as that download
+        ends.
       tags: [playlists]
       parameters:
         - $ref: "#/components/parameters/Pid"
@@ -9774,7 +9777,8 @@ paths:
         repeated failures had suspended. A run already queued or
         running for this playlist is answered with that task rather
         than a second one; one winding down from a cancel is not, and
-        a fresh run queues behind it. The run this call queues, and a scheduled
+        a fresh run queues behind it. The run downloads what a cancel
+        has held (see `cancelToolTask`). The run this call queues, and a scheduled
         run still waiting to start that it answers, files
         `tool-task-failed` for the owner if it fails, unless the
         playlist or its binding was removed meanwhile; a scheduled
@@ -11679,14 +11683,14 @@ paths:
         and from health penalties (content with no canonical release is
         a terminal state, not an error). Once the files are in the
         library, `unofficial` on an acquisition imported as music that
-        offers a suggestion, and `as-is` with `useSuggested`, first file
-        its tracks under the suggested name (see `suggestedName` for
-        what the tracks then read), in the catalog and the files, as the
-        deciding person's own edit, the way a metadata edit is.
-        `unofficial` does so with or without `useSuggested`, and `as-is`
-        without it keeps the tracks' own artist and title. An artist a
-        track already credits stays as it is. After either, an
-        acquired music track that has
+        offers a suggestion, unless `useSuggested` is false, and `as-is`
+        with `useSuggested` true, first file its tracks under the
+        suggested name (see `suggestedName` for what the tracks then
+        read), in the catalog and the files, as the deciding person's own
+        edit, the way a metadata edit is. Otherwise both keep the tracks'
+        own artist and title (see `ReviewDecision.useSuggested`). An
+        artist a track already credits stays as it is. After either
+        decision, an acquired music track that has
         a title and no album once it lands is given the album
         `<Title> - Single` (its title, then ` - Single`), with that
         track's artist as the album artist, unlocked and attributed to
@@ -11778,7 +11782,7 @@ paths:
             The request is malformed (code `invalid-request`). Besides a
             body that does not parse, this answers an unknown `action`,
             a `mediaType` the decision cannot take (see
-            `ReviewDecision.mediaType`), `useSuggested` with `as-is`,
+            `ReviewDecision.mediaType`), a true `useSuggested` with `as-is`,
             on an import as music, on an entry that offers no
             `suggested` artist and title, `approve` on an
             entry with no candidates, `approve` naming a `candidateMbid`
@@ -11919,8 +11923,9 @@ paths:
         artist now, puts back an unofficial mark it took off, locked only
         if it was, and marks the entry `reverted`. An `unofficial` decision
         (which files an acquisition imported as music that offers a
-        suggestion under the suggested name), and an `as-is` one that
-        filed the tracks under the suggested name (`useSuggested`),
+        suggestion under the suggested name unless `useSuggested` is
+        false), and an `as-is` one that filed the tracks under the
+        suggested name (`useSuggested`),
         revert the same way to what the tracks read before it: the
         artist, title, album and album artist it wrote, locked only if
         they were, and
@@ -12005,7 +12010,8 @@ paths:
         `mediaType` (choosing another needs the single-entry endpoint
         too; so does `useSuggested`). `unofficial` files each music
         acquisition that offers a suggestion under its own suggested
-        name, as the single-entry decide does. The time bound on an approval's
+        name, as the single-entry decide does without `useSuggested`.
+        The time bound on an approval's
         cover fetches is shared across the whole call, so an entry the
         bound did not reach keeps its cover and, left with none or a
         download's thumbnail, carries the cover warning. Entries are decided independently:
@@ -13408,9 +13414,13 @@ paths:
         what they did, their `summary` counting it; a canceled
         acquisition lists the review entries it opened in `resultPids`
         and `summary.entries`, and a canceled playlist sync in
-        `resultPids`, as a done one does. A book
-        merge or split, or a CUE split, can be canceled until it starts
-        moving library files; from then on, running or waiting, it
+        `resultPids`, as a done one does. Canceling a playlist sync, or
+        the download a synced playlist was made with, also holds that
+        playlist's downloads: what is downloaded already still joins it
+        as it lands, and nothing more is fetched before one interval
+        after the cancel, or until `syncPlaylistSource` asks for a sync.
+        A book merge or split, or a CUE split, can be canceled until it
+        starts moving library files; from then on, running or waiting, it
         answers `conflict` with `params.reason` `task-committed`, and the
         task finishes, or puts things back, on its own. Canceled before
         then, it removes what it made. A book merge or split's `error`
@@ -13866,12 +13876,31 @@ paths:
       summary: Acquire audio from a URL
       description: >
         Downloads audio from a source URL through the acquisition
-        bridge as a background task: a single video, or every entry
+        bridge as a background task: a single video, or the entries
         of a playlist or channel (bounded to the first two hundred
         entries; the task reports progress per item, and what it is
         doing right now in its `activity`). A link naming both a video
         and a playlist downloads the video unless `playlist` asks for
         the list.
+
+
+        A music playlist or channel leaves out what is held already: a
+        video whose earlier download is an item the caller can see (not
+        in the trash), or still waits in the caller's own review queue.
+        `summary.known` counts them, and a list that is held whole ends
+        `done` with nothing downloaded. A video the list names twice
+        downloads once.
+
+
+        In a music playlist or channel, a video the source will not
+        deliver (removed, private, age-restricted and the like) is
+        skipped and named in `summary.skipped`, and the rest download.
+        An audiobook's list stops at the first part it cannot get,
+        keeping the parts before it.
+
+
+        `playlistCopy` also makes a playlist from the one the link
+        names, `summary.playlistPid` naming it from the start.
 
 
         A link that is not an `http` or `https` address answers 400
@@ -13963,6 +13992,46 @@ paths:
           $ref: "#/components/responses/SourceUnavailable"
         "503":
           $ref: "#/components/responses/CatalogMaintenance"
+
+  /acquisitions/probe:
+    post:
+      operationId: probeAcquisition
+      summary: Check what a link names
+      description: >
+        Checks a link as `createAcquisition` does before it queues, and
+        queues nothing. It answers what the link names and, as far as
+        the source says, the title and for a list the count of videos it
+        states. A verdict on the link, or on its address, is refused as
+        `createAcquisition` refuses it. A check that gets no verdict (out
+        of time, or the source's trouble at the time) answers the `shape`
+        alone, which the link itself decides. Needs upload rights and a
+        running acquisition bridge.
+      tags: [uploads]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AcquisitionProbeRequest"
+      responses:
+        "200":
+          description: What the link names.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AcquisitionProbe"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/SourceRefused"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "501":
+          $ref: "#/components/responses/SourceUnavailable"
 
   /users:
     get:
@@ -26479,8 +26548,8 @@ components:
             - $ref: "#/components/schemas/ReviewName"
           description: >
             On an entry whose decision filed its track under the
-            suggested name (`unofficial`, or `as-is` with
-            `useSuggested`), what the track read once filed: the
+            suggested name (`unofficial` unless `useSuggested` was false,
+            or `as-is` with it true), what the track read once filed: the
             `suggestedName` the entry's detail showed as the decision
             acted on it. Kept once the entry is reverted. Absent on
             every other entry.
@@ -26870,16 +26939,16 @@ components:
                 has one (an Art Track's, from its description) already
                 carries it in its tags. A stored `identifyOverride`
                 supersedes it as a search's starting point. It seeds the
-                search. What `unofficial`, and `as-is` with
-                `useSuggested`, write is the suggested name, which
-                `suggestedName` shows.
+                search. What `as-is` with `useSuggested` writes, as
+                `unofficial` does unless `useSuggested` is false, is the
+                suggested name, which `suggestedName` shows.
             suggestedName:
               allOf:
                 - $ref: "#/components/schemas/ReviewName"
               description: >
                 What the entry's track reads once a decision files it
-                under the suggested name (`unofficial`, or `as-is` with
-                `useSuggested`): the name's
+                under the suggested name (`unofficial` unless
+                `useSuggested` is false, or `as-is` with it true): the name's
                 artist and title where the decision writes them, the
                 track's own where it does not (an artist the track
                 already credits, a title it already reads, a field the
@@ -26975,11 +27044,13 @@ components:
         useSuggested:
           type: boolean
           description: >
-            With `as-is`, on an import as music: once the files are in
-            the library, file the tracks under the suggested name.
-            `unofficial` on an acquisition imported as music that offers
-            a suggestion always files them under it, so the flag is
-            ignored there. Field by field, the name's artist is the
+            Whether an import as music files the tracks under the
+            suggested name once the files are in the library. With
+            `as-is`, true does, and absent or false files the tags the
+            files carry. With `unofficial` on an acquisition that offers
+            a suggestion, absent or true does, and an explicit false
+            files the tags the files carry, with the mark. Field by
+            field, the name's artist is the
             one the last search searched for (`identifyOverride`) when
             it holds one, else the one `suggested` holds, and its title
             likewise. An album searched for is no part of it, and a
@@ -26997,15 +27068,14 @@ components:
             `suggestedName` shows what the tracks then read, and
             `filedName` records it once decided. A file keeps the place
             its delivered tags gave it until it is organized.
-            Refused with `invalid-request` with `as-is` on an entry that
-            offers no suggestion; an already decided entry answers `conflict`
-            first, as every decide does, and the `invalid-request`
-            refusals come after it. A track whose file joined an item
-            the library already holds keeps that item's metadata. Every
-            other action, `unofficial` included, and a decide importing
-            the unit as `audiobook`, ignores it (and so does not refuse
-            it); absent or false, `as-is` files the tracks under the
-            tags they carry.
+            Refused with `invalid-request` when true with `as-is` on an
+            entry that offers no suggestion; an already decided entry
+            answers `conflict` first, as every decide does, and the
+            `invalid-request` refusals come after it. A track whose file
+            joined an item the library already holds keeps that item's
+            metadata. `unofficial` on an entry that offers no
+            suggestion, every other action, and a decide importing the
+            unit as `audiobook`, ignore it (and so do not refuse it).
 
     ReviewDecideResult:
       type: object
@@ -28558,11 +28628,25 @@ components:
             `playlist` or `channel`: how the link was taken) from the
             moment it is queued, with `videoCount` for a playlist or
             channel whose source states one (the count the source
-            states, which can differ from what downloads), and once it
-            has run, `canceled`
-            included, `entries` (the titles of the review entries it
-            opened, in order) and `truncated` (true when the listing
-            stopped at the two-hundred-item cap). A `genre-normalize`
+            states, which can differ from what downloads), and
+            `playlistPid` (the playlist made with it) when there is one.
+            Once it has run, `canceled` included, it carries `entries`
+            (the titles of the review entries it opened, in order) and
+            `truncated` (true when the listing stopped at the
+            two-hundred-item cap), and, each absent when there is none,
+            `imported` (how many of those entries were in the library
+            as it ended, with no review left to wait for), `known` (how
+            many listed videos it left out as held already)
+            and `skipped` (the titles of those left out, in order: a
+            video the source would not deliver, one it asked a sign-in
+            for while others downloaded, one that ran out its own time,
+            and on the last try whatever still failed). A finished
+            `playlist-sync` task carries its run's counts, `added`,
+            `removed`, `trashed`, `queued`, `unavailable` and `missing`,
+            and `imported` as an `acquire` task does. One the owner
+            edited the playlist under carries `conflicted` alone: it
+            changed no membership, and another run follows shortly. A
+            `genre-normalize`
             task carries `dryRun` from the moment it is queued, and an
             `import-` task `target` (the account it imports into, by
             display name, else username) and `dryRun`. A `health-fix`
@@ -29127,6 +29211,72 @@ components:
       enum: [best, opus, mp3, m4a, flac]
       default: best
 
+    AcquisitionPlaylistCopy:
+      type: object
+      description: >
+        The playlist `AcquisitionRequest.playlistCopy` makes. Each track
+        joins once it is in the library, at once when it is there
+        already, else when its review entry resolves; one that cannot be
+        downloaded, or that a person discards in review, is left out.
+      required: [sync]
+      properties:
+        name:
+          type: string
+          maxLength: 200
+          description: >
+            The playlist's name. Absent or blank takes the title the
+            source gives, and answers `invalid-request` where it gives
+            none.
+        sync:
+          type: boolean
+          description: >
+            True keeps the playlist in step afterwards: it is bound to
+            the link as `setPlaylistSource` binds one, as a `mirror`
+            every six hours, but for its first sync, which follows this
+            download at once. What it downloads later follows this
+            request's `libraryPid`, `format`, `identify` and
+            `acceptBestMatch`, until it is bound to another source. A
+            source stating more than 1000 videos
+            then answers `invalid-request` with `params.reason`
+            `list-too-long`. False makes a copy of the list as this
+            download reads it: a later change at the source does not
+            reach it, and what its owner adds, moves or removes while it
+            fills stays as they left it.
+
+    AcquisitionProbeRequest:
+      type: object
+      description: A link to check without queuing anything.
+      required: [url]
+      properties:
+        url:
+          type: string
+          minLength: 1
+          maxLength: 2048
+          description: The source URL, as on `AcquisitionRequest`.
+        playlist:
+          type: boolean
+          description: As on `AcquisitionRequest`.
+
+    AcquisitionProbe:
+      type: object
+      description: What a link names.
+      required: [shape]
+      properties:
+        shape:
+          type: string
+          description: >
+            `video`, `playlist` or `channel`: how the link would be
+            taken. A string, not a closed enum.
+        title:
+          type: string
+          description: >
+            The title the source gives. Absent when it gave none.
+        videoCount:
+          type: integer
+          description: >
+            The count of videos the source states for a list. Absent when
+            it gave none.
+
     UploadTargets:
       type: object
       description: The libraries a caller may name as an upload target.
@@ -29222,6 +29372,16 @@ components:
             preferences); see `UploadCreate` for when it acts and when
             it does not. Decided when the acquisition is accepted and
             carried by the task, as `identify` is.
+        playlistCopy:
+          allOf:
+            - $ref: "#/components/schemas/AcquisitionPlaylistCopy"
+          description: >
+            Also makes a playlist of the caller's own from the one the
+            link names, holding its tracks in the source's order. Only
+            for `mediaType` `music` and a link that names a playlist: a
+            video, a channel or an audiobook answers `invalid-request`.
+            It is made before the download is queued, and a request that
+            is refused or fails leaves none.
 
     User:
       type: object

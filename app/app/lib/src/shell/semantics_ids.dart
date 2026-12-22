@@ -920,11 +920,10 @@ abstract final class SemanticsIds {
       'matching-singles-$libraryPid';
   static const String reviewAcceptBestWithheld = 'review-accept-best-withheld';
   static const String reviewAddCopy = 'review-add-copy';
+  static const String reviewAnswerDelivered = 'review-answer-delivered';
   static const String reviewAnswerSuggested = 'review-answer-suggested';
-  static const String reviewAnswerUnofficial = 'review-answer-unofficial';
   static const String reviewAnswers = 'review-answers';
   static const String reviewApprove = 'review-approve';
-  static const String reviewAsIs = 'review-as-is';
   static const String reviewBulkApprove = 'review-bulk-approve';
   static const String reviewBulkAsIs = 'review-bulk-as-is';
   static const String reviewBulkSkip = 'review-bulk-skip';
@@ -952,6 +951,8 @@ abstract final class SemanticsIds {
   static const String reviewSelectToggle = 'review-select-toggle';
   static const String reviewSkip = 'review-skip';
   static const String reviewSplitter = 'review-splitter';
+  static const String reviewUnofficialSwitch = 'review-unofficial-switch';
+  static const String reviewUnofficialTag = 'review-unofficial-tag';
   static String trackMenu(Object pid) => 'track-menu-$pid';
 
   // search: The search screen, its filters, and the chrome that opens it.
@@ -1078,6 +1079,10 @@ abstract final class SemanticsIds {
   static const String acquireFormat = 'acquire-format';
   static const String acquireIdentify = 'acquire-identify';
   static const String acquirePlaylist = 'acquire-playlist';
+  static const String acquirePlaylistCopy = 'acquire-playlist-copy';
+  static const String acquirePlaylistName = 'acquire-playlist-name';
+  static const String acquirePlaylistOpen = 'acquire-playlist-open';
+  static const String acquirePlaylistSync = 'acquire-playlist-sync';
   static const String acquireSubmit = 'acquire-submit';
   static const String acquireTasks = 'acquire-tasks';
   static const String acquireUrl = 'acquire-url';

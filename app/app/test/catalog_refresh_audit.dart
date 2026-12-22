@@ -576,6 +576,7 @@ final catalogRule = CatalogRule(
         {'completeUpload', 'completeUploadBatch'},
       ),
       'createAcquisition': _startsATask,
+      'probeAcquisition': 'asks the source what a link names by POST',
     },
     'UsersApi': _each(_accounts, {
       'createUser',

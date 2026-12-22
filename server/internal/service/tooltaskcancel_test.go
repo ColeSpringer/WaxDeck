@@ -1042,7 +1042,7 @@ func TestAnImportCanceledWhileItWaitsCountsWhatItWrote(t *testing.T) {
 
 // An acquisition that fails once it opened review entries lists them, in
 // its results and its summary, as a done or canceled one does: retired
-// after its waits ran out, or failed on a verdict.
+// by its attempts, or failed once its waits ran out.
 func TestAFailedAcquisitionListsTheEntriesItOpened(t *testing.T) {
 	t.Parallel()
 	listed := func(t *testing.T, ctx context.Context, svc *Library, id string) {
@@ -1061,9 +1061,8 @@ func TestAFailedAcquisitionListsTheEntriesItOpened(t *testing.T) {
 	t.Run("retired", func(t *testing.T) {
 		t.Parallel()
 		src := &stagingSource{}
-		src.stall.Store(true)
+		src.answerThree(func(context.Context) error { return waxtap.ErrRateLimited })
 		ctx, svc, uc := acquireFixture(t, src)
-		svc.Ingest.acquireItemBound = 300 * time.Millisecond
 		task, err := svc.Ingest.StartAcquisition(ctx, uc, "https://tube.example/playlist?list=PLthree", false, "music", "", "", nil, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -1076,14 +1075,13 @@ func TestAFailedAcquisitionListsTheEntriesItOpened(t *testing.T) {
 	t.Run("failed", func(t *testing.T) {
 		t.Parallel()
 		src := &stagingSource{}
-		src.answerThree(func(context.Context) error {
-			return catalogerr.Wrap(catalogerr.CodeIO, "fetch", waxtap.ErrVideoUnavailable)
-		})
+		src.answerThree(func(context.Context) error { return waxtap.ErrRateLimited })
 		ctx, svc, uc := acquireFixture(t, src)
 		task, err := svc.Ingest.StartAcquisition(ctx, uc, "https://tube.example/playlist?list=PLthree", false, "music", "", "", nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
+		onLastRun(t, ctx, svc, task.ID)
 		drainOnce(t, ctx, svc)
 		listed(t, ctx, svc, task.ID)
 	})
@@ -1103,7 +1101,10 @@ func TestASyncDownloadRemovedMidRunIsDownloadedByTheNextSync(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return rows["one"]
+		if len(rows["one"]) != 1 {
+			return wdb.PlaylistSourceMapRow{}
+		}
+		return rows["one"][0]
 	}
 	removed := ""
 	src.answerThree(func(context.Context) error {
@@ -1159,12 +1160,13 @@ func TestARemovedDownloadIsNotCountedAsStaged(t *testing.T) {
 		if err := svc.Ingest.DeleteUpload(ctx, uc, id); err != nil {
 			return err
 		}
-		return catalogerr.Wrap(catalogerr.CodeIO, "fetch", waxtap.ErrVideoUnavailable)
+		return waxtap.ErrRateLimited
 	})
 	task, err := svc.Ingest.StartAcquisition(ctx, uc, "https://tube.example/playlist?list=PLthree", false, "music", "", "", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	onLastRun(t, ctx, svc, task.ID)
 	drainOnce(t, ctx, svc)
 	if row := storedTask(t, ctx, svc, task.ID); row.State != taskStateFailed || !strings.HasPrefix(row.Error, "1 of 3 items staged before") {
 		t.Fatalf("task = %s (error %q), want it failed counting the one download still staged", row.State, row.Error)

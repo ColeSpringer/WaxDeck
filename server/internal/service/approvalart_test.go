@@ -238,7 +238,7 @@ func (f approvalFixture) approve(t *testing.T) (string, []string) {
 func (f approvalFixture) approveAs(t *testing.T, cand reviewCandidateDoc) (string, []string) {
 	t.Helper()
 	e := pendingMatch(t, f.ctx, f.svc, cand, f.it)
-	_, warnings, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", false)
+	_, warnings, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil)
 	if err != nil {
 		t.Fatalf("approve: %v", err)
 	}
@@ -672,7 +672,7 @@ func TestAnAutoApplyAtTheCoverCapEvictsNothing(t *testing.T) {
 					t.Fatal(err)
 				}
 				f.svc.Ingest.autoApplyEntry(f.ctx, &e, &payload, e.BestMBID, false)
-			} else if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", false); err != nil {
+			} else if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil); err != nil {
 				t.Fatal(err)
 			}
 			if status, _ := decidedEntry(t, f.ctx, f.svc, e.ID); status == reviewPending {
@@ -879,7 +879,7 @@ func TestATakenBackItemDropsTheFrontAnEarlierApprovalKept(t *testing.T) {
 	changeEntry(t, f.ctx, f.svc, entry.ID, func(_ *wdb.ReviewEntry, p *reviewPayload) {
 		p.Candidates = []reviewCandidateDoc{cand}
 	})
-	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, entry.ID, "approve", priorRelease, "", false); err != nil {
+	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, entry.ID, "approve", priorRelease, "", nil); err != nil {
 		t.Fatalf("approving the file sent again: %v", err)
 	}
 	row, err := f.svc.db.ReviewEntryByID(f.ctx, entry.ID)
@@ -1225,11 +1225,11 @@ func TestRevertRestoresTheAlbumsIdsAsTheyWere(t *testing.T) {
 		f := openApprovalTracks(t, &fakeReleaseCovers{},
 			approvalTrack{title: "First Cut", album: "First Album"}, approvalTrack{title: "Second Cut", album: "Second Album"})
 		e1 := pendingMatch(t, f.ctx, f.svc, candidateOver(approvedRelease, approvedGroup, "First Cut"), f.items[0])
-		if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e1.ID, "approve", "", "", false); err != nil {
+		if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e1.ID, "approve", "", "", nil); err != nil {
 			t.Fatal(err)
 		}
 		e2 := pendingMatch(t, f.ctx, f.svc, candidateOver(approvedRelease, approvedGroup, "Second Cut"), f.items[1])
-		if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e2.ID, "approve", "", "", false); err != nil {
+		if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e2.ID, "approve", "", "", nil); err != nil {
 			t.Fatal(err)
 		}
 		a, b := f.item(t, 0), f.item(t, 1)
@@ -1257,7 +1257,7 @@ func TestApprovalNamesAReleaseAnotherAlbumHolds(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := pendingMatch(t, f.ctx, f.svc, candidateOver(approvedRelease, approvedGroup, "New Cut", "Newer Cut"), f.items[1], f.items[2])
-	_, warnings, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", false)
+	_, warnings, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1315,7 +1315,7 @@ func TestApprovalNamesTheReadOnlyFileItsCoverMissed(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := pendingMatch(t, f.ctx, f.svc, candidateOver(approvedRelease, approvedGroup, "Open Cut", "Shut Cut"), f.items...)
-	_, warnings, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", false)
+	_, warnings, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1399,14 +1399,14 @@ func TestApprovalRecordsTheReleaseOnlyOnAnAlbumItHoldsAlone(t *testing.T) {
 	f := openApprovalTracks(t, &fakeReleaseCovers{},
 		approvalTrack{title: "First Cut", album: "First Edition"}, approvalTrack{title: "Second Cut", album: "Second Edition"})
 	e1 := pendingMatch(t, f.ctx, f.svc, candidateOver(approvedRelease, approvedGroup, "First Cut"), f.items[0])
-	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e1.ID, "approve", "", "", false); err != nil {
+	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e1.ID, "approve", "", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if a := f.item(t, 0); a.AlbumMBID != approvedRelease || a.ReleaseGroupMBID != approvedGroup {
 		t.Fatalf("the first album's ids = %q / %q, want the release it holds alone recorded", a.AlbumMBID, a.ReleaseGroupMBID)
 	}
 	e2 := pendingMatch(t, f.ctx, f.svc, candidateOver(rematchRelease, rematchGroup, "Second Cut"), f.items[1])
-	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e2.ID, "approve", "", "", false); err != nil {
+	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e2.ID, "approve", "", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	a, b := f.item(t, 0), f.item(t, 1)
@@ -1464,7 +1464,7 @@ func TestARetryAfterAFailedApplyRevertsToTheFirstBefore(t *testing.T) {
 		}
 		return nil
 	}
-	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", false); err == nil {
+	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil); err == nil {
 		t.Fatal("the approval succeeded, want its last write to fail")
 	}
 	// A restart in between sweeps the kept fronts no revert can reach.
@@ -1473,7 +1473,7 @@ func TestARetryAfterAFailedApplyRevertsToTheFirstBefore(t *testing.T) {
 		t.Fatalf("kept fronts after the restart = %v (%v), want the thumbnail kept", kept, err)
 	}
 	fail.Store(false)
-	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", false); err != nil {
+	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
 	if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, e.ID); err != nil {
@@ -1516,10 +1516,10 @@ func TestAnAsIsDecisionUndoesAFailedApply(t *testing.T) {
 	beforeFront := f.front(t)
 	e := pendingMatch(t, f.ctx, f.svc, approvedCandidate(), f.it)
 	f.svc.Ingest.appliedWriteHook = func() error { return errors.New("the database is full") }
-	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", false); err == nil {
+	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil); err == nil {
 		t.Fatal("the approval succeeded, want its last write to fail")
 	}
-	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "as-is", "", "", false); err != nil {
+	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "as-is", "", "", nil); err != nil {
 		t.Fatalf("as-is: %v", err)
 	}
 	it, err := f.svc.lib.Get(f.ctx, f.it.PID)
@@ -1551,14 +1551,14 @@ func TestASkipAfterAFailedApplyKeepsAPersonsEdit(t *testing.T) {
 	f := openApprovalFixture(t, approvalSetup{covers: &fakeReleaseCovers{}})
 	e := pendingMatch(t, f.ctx, f.svc, approvedCandidate(), f.it)
 	f.svc.Ingest.appliedWriteHook = func() error { return errors.New("the database is full") }
-	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", false); err == nil {
+	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil); err == nil {
 		t.Fatal("the approval succeeded, want its last write to fail")
 	}
 	if _, err := f.svc.lib.EditItemsFields(f.ctx, []model.ItemFieldEdit{{ItemPID: f.it.PID, Fields: map[string]string{"title": "A Person's Title"}}},
 		waxbin.EditOptions{Source: model.SourceUser, Lock: model.LockOn, Force: true}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "skip", "", "", false); err != nil {
+	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "skip", "", "", nil); err != nil {
 		t.Fatalf("skip: %v", err)
 	}
 	it, err := f.svc.lib.Get(f.ctx, f.it.PID)
@@ -1589,11 +1589,11 @@ func TestARetryKeepsTheBeforeOfAValueTheCatalogTrims(t *testing.T) {
 		}
 		return nil
 	}
-	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", false); err == nil {
+	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil); err == nil {
 		t.Fatal("the approval succeeded, want its last write to fail")
 	}
 	fail.Store(false)
-	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", false); err != nil {
+	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
 	if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, e.ID); err != nil {
@@ -1674,7 +1674,7 @@ func storedSnapshot(t *testing.T, ctx context.Context, svc *Library, id string) 
 func (f approvalFixture) markUnofficialByDecision(t *testing.T) {
 	t.Helper()
 	e := pendingMatch(t, f.ctx, f.svc, approvedCandidate(), f.it)
-	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "unofficial", "", "", false); err != nil {
+	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "unofficial", "", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if values, locked := releaseStatus(t, f.ctx, f.svc, f.it.PID); !slices.Equal(values, []string{releaseStatusUnofficial}) || !locked {
@@ -1929,7 +1929,7 @@ func TestARetryAfterAFailedApprovalKeepsTheArtistsBefore(t *testing.T) {
 		}
 		return nil
 	}
-	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", false); err == nil {
+	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil); err == nil {
 		t.Fatal("the approval succeeded, want its last write to fail")
 	}
 	pair := []string{"JAY-Z", "Kanye West"}
@@ -1937,7 +1937,7 @@ func TestARetryAfterAFailedApprovalKeepsTheArtistsBefore(t *testing.T) {
 		t.Fatalf("artists after the failed attempt = %q, want %q", got, pair)
 	}
 	fail.Store(false)
-	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", false); err != nil {
+	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
 	own := []string{"Test Ensemble"}
@@ -2001,7 +2001,7 @@ func TestAnApprovalNamesAnArtistIDAnotherArtistHolds(t *testing.T) {
 	cand := candidateOver(approvedRelease, approvedGroup, "New Cut")
 	cand.Credits = []reviewCreditDoc{{Name: "The Release Artist", MBID: releaseArtistID}}
 	e := pendingMatch(t, f.ctx, f.svc, cand, f.items[1])
-	_, warnings, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", false)
+	_, warnings, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2048,7 +2048,7 @@ func TestARetryAfterAFailedApprovalKeepsTheMarkAndTheArtistBefore(t *testing.T) 
 		}
 		return nil
 	}
-	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", false); err == nil {
+	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil); err == nil {
 		t.Fatal("the approval succeeded, want its last write to fail")
 	}
 	artist := creditedArtist(t, f.ctx, f.svc, f.it.PID, "The Release Artist")
@@ -2056,7 +2056,7 @@ func TestARetryAfterAFailedApprovalKeepsTheMarkAndTheArtistBefore(t *testing.T) 
 		t.Fatalf("artist id after the failed attempt = %q, want the attempt's", got)
 	}
 	fail.Store(false)
-	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", false); err != nil {
+	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
 	snap := storedSnapshot(t, f.ctx, f.svc, e.ID)
@@ -2106,7 +2106,7 @@ func TestARevertGivesTheArtistBeforeNoneOfTheApprovedIDs(t *testing.T) {
 			cand := candidateOver(approvedRelease, approvedGroup, "New Cut")
 			cand.Artist, cand.Credits = c.artist, c.credits
 			e := pendingMatch(t, f.ctx, f.svc, cand, f.items[1])
-			if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", false); err != nil {
+			if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil); err != nil {
 				t.Fatal(err)
 			}
 			for _, cr := range c.credits {
@@ -2217,7 +2217,7 @@ func TestARevertKeepsAnArtistIDOtherTracksStillCredit(t *testing.T) {
 		cand.Title, cand.Artist = f.items[i].Title, "Test Ensemble"
 		cand.Credits = []reviewCreditDoc{{Name: "Test Ensemble", MBID: trackArtistID}}
 		e := pendingMatch(t, f.ctx, f.svc, cand, f.items[i])
-		if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", false); err != nil {
+		if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil); err != nil {
 			t.Fatal(err)
 		}
 		return e.ID

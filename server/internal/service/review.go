@@ -498,9 +498,8 @@ func errEntryDecided() error {
 // useSuggested, an as-is import as music writes the artist and title the
 // entry suggests onto its tracks once they land, as a metadata edit does;
 // the files keep the place their delivered tags gave them until
-// organized. An unofficial import as music writes it whatever
-// useSuggested says.
-func (l *Ingest) DecideReviewEntry(ctx context.Context, uc *UserCtx, id, action, candidateMBID, mediaType string, useSuggested bool) (ReviewEntryDTO, []string, error) {
+// organized. An unofficial one writes them unless useSuggested is false.
+func (l *Ingest) DecideReviewEntry(ctx context.Context, uc *UserCtx, id, action, candidateMBID, mediaType string, useSuggested *bool) (ReviewEntryDTO, []string, error) {
 	e, warnings, err := l.decideReviewEntry(ctx, uc, id, action, candidateMBID, mediaType, useSuggested)
 	if err != nil {
 		return ReviewEntryDTO{}, warnings, err
@@ -510,7 +509,7 @@ func (l *Ingest) DecideReviewEntry(ctx context.Context, uc *UserCtx, id, action,
 
 // decideReviewEntry is DecideReviewEntry answering the decided row, which
 // a bulk decision reads nothing of.
-func (l *Ingest) decideReviewEntry(ctx context.Context, uc *UserCtx, id, action, candidateMBID, mediaType string, useSuggested bool) (wdb.ReviewEntry, []string, error) {
+func (l *Ingest) decideReviewEntry(ctx context.Context, uc *UserCtx, id, action, candidateMBID, mediaType string, useSuggested *bool) (wdb.ReviewEntry, []string, error) {
 	release, ok := l.claimEntry(id)
 	if !ok {
 		return wdb.ReviewEntry{}, nil, errEntryBusy()
@@ -545,9 +544,15 @@ func (l *Ingest) decideReviewEntry(ctx context.Context, uc *UserCtx, id, action,
 		}()
 	}
 
+	// Whether the decision files the tracks under the suggested name: an
+	// as-is one where asked to, an unofficial one unless asked not to.
+	suggested := action == "unofficial"
+	if useSuggested != nil {
+		suggested = *useSuggested
+	}
 	// Ahead of the medium's own refusals, as nothing has landed yet. An
-	// unofficial decision ignores the flag.
-	if useSuggested && action == "as-is" &&
+	// unofficial decision with no suggestion has nothing to refuse.
+	if suggested && action == "as-is" &&
 		cmp.Or(mediaType, e.MediaType) == "music" && payload.Suggested == nil {
 		return wdb.ReviewEntry{}, nil, errInvalid("the entry offers no suggested artist and title")
 	}
@@ -599,10 +604,9 @@ func (l *Ingest) decideReviewEntry(ctx context.Context, uc *UserCtx, id, action,
 		}
 		// The name the tracks are filed under where the decision takes
 		// the suggestion, and what the track then reads, recorded once the
-		// entry is decided. An unofficial one always takes it, flag or
-		// no flag, as a bulk decision sends none.
+		// entry is decided.
 		var name, filed *reviewName
-		if (useSuggested || action == "unofficial") && acquiredMusic(&e) {
+		if suggested && acquiredMusic(&e) {
 			name = suggestedNameFor(&payload)
 		}
 		// A file the library held before files nothing.
@@ -687,7 +691,8 @@ func (l *Ingest) decideReviewEntry(ctx context.Context, uc *UserCtx, id, action,
 			warnings = append(warnings, fmt.Sprintf(
 				"%d of the files already entered the library and stay there", landed))
 		}
-		if err := l.discardEntryFiles(ctx, &e); err != nil {
+		discarded, err := l.discardEntryFiles(ctx, &e)
+		if err != nil {
 			return wdb.ReviewEntry{}, warnings, err
 		}
 		markDecided(&e, reviewDiscarded, uc.ID)
@@ -696,6 +701,7 @@ func (l *Ingest) decideReviewEntry(ctx context.Context, uc *UserCtx, id, action,
 			return wdb.ReviewEntry{}, warnings, &Error{Kind: KindInternal, Err: err}
 		}
 		l.dropRendition(e.ID)
+		l.Playlists.wakeWaiting(ctx, discarded, true)
 	default:
 		return wdb.ReviewEntry{}, nil, errInvalid("unknown decision")
 	}
@@ -738,10 +744,10 @@ func ownLanded(payload *reviewPayload) []model.PID {
 }
 
 // suggestedNameFor is the name an acquired single is filed under when a
-// decision takes the suggestion (unofficial, or as-is with useSuggested):
-// field by field what the last search searched, else what the parse
-// suggested. Nil where the entry offers no suggestion. An album searched
-// for is no part of it.
+// decision takes the suggestion (unofficial unless useSuggested is
+// false, or as-is with it true): field by field what the last search
+// searched, else what the parse suggested. Nil where the entry offers no
+// suggestion. An album searched for is no part of it.
 func suggestedNameFor(payload *reviewPayload) *reviewName {
 	s := payload.Suggested
 	if s == nil {
@@ -915,7 +921,7 @@ func (l *Ingest) writeSuggested(ctx context.Context, e *wdb.ReviewEntry, payload
 // credited several, the album and album artist of a single's album that
 // name gives, and the unofficial mark (mark). A revert restores it, and a
 // retry after a failure takes back what still holds this decision's
-// values. A plain Keep as is writes nothing of the kind and records
+// values. A plain as-is one writes nothing of the kind and records
 // nothing.
 func (l *Ingest) recordDecisionWrites(ctx context.Context, e *wdb.ReviewEntry, payload *reviewPayload, name *reviewName, mark bool) error {
 	if name == nil && !mark {
@@ -959,7 +965,7 @@ func (l *Ingest) recordDecisionWrites(ctx context.Context, e *wdb.ReviewEntry, p
 			}
 		}
 		// As defaultSingleAlbum gives it, from the title and artist the
-		// name leaves: only where the name writes either, as Keep as is
+		// name leaves: only where the name writes either, as an as-is
 		// gives any other the same album. Both, or the revert's album
 		// default skips the one left standing.
 		if acquiredMusic(e) && it.Album == "" && reads.Title != "" && (writeArtist || writeTitle) {
@@ -1170,29 +1176,32 @@ func (l *Ingest) writeBackWarning(f waxbin.WriteBackFailure) string {
 // discardEntryFiles removes an import entry's staged files and marks
 // the backing uploads discarded. An upload it cannot mark fails the
 // discard, which leaves the entry undecided: a retry finds the row still
-// staged, its files already gone, and marks it.
-func (l *Ingest) discardEntryFiles(ctx context.Context, e *wdb.ReviewEntry) error {
+// staged, its files already gone, and marks it. It answers the uploads it
+// discarded.
+func (l *Ingest) discardEntryFiles(ctx context.Context, e *wdb.ReviewEntry) ([]string, error) {
 	if e.Origin != reviewOriginUpload && e.Origin != reviewOriginAcquire {
-		return errInvalid("only upload and acquisition entries hold discardable files")
+		return nil, errInvalid("only upload and acquisition entries hold discardable files")
 	}
 	rows, err := l.db.ListUploadsByReviewEntry(ctx, e.ID)
 	if err != nil {
-		return &Error{Kind: KindInternal, Err: err}
+		return nil, &Error{Kind: KindInternal, Err: err}
 	}
+	var discarded []string
 	for _, u := range rows {
 		if u.State != uploadStaged {
 			continue
 		}
 		if err := os.RemoveAll(filepath.Join(l.stagingDir, u.ID)); err != nil {
-			return &Error{Kind: KindInternal, Err: err}
+			return nil, &Error{Kind: KindInternal, Err: err}
 		}
 		u.State = uploadDiscarded
 		if err := l.db.UpdateUpload(ctx, u); err != nil {
-			return &Error{Kind: KindInternal, Err: err}
+			return nil, &Error{Kind: KindInternal, Err: err}
 		}
+		discarded = append(discarded, u.ID)
 		l.emitUserEvent(ctx, u.UserID, eventUpload, u.ID)
 	}
-	return nil
+	return discarded, nil
 }
 
 // RevertReviewEntry restores the snapshot a decision took, an
@@ -1371,7 +1380,7 @@ func (l *Ingest) DecideReviewBulk(ctx context.Context, uc *UserCtx, entryIDs []s
 	ctx = withCoverBudget(ctx, bulkCoverBudget)
 	out := make([]BulkOutcome, 0, len(entryIDs))
 	for _, id := range entryIDs {
-		_, warnings, err := l.decideReviewEntry(ctx, uc, id, action, "", "", false)
+		_, warnings, err := l.decideReviewEntry(ctx, uc, id, action, "", "", nil)
 		o := BulkOutcome{EntryID: id, OK: err == nil}
 		if err == nil {
 			o.Warnings = warnings

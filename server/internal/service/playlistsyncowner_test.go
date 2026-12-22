@@ -196,8 +196,8 @@ func TestBindingAVideoLinkSaysItNeedsAList(t *testing.T) {
 // link, for a reason it does not name.
 type uncheckableLister struct{ onceSource }
 
-func (uncheckableLister) LinkShape(string, bool) (string, error) {
-	return "", errors.New("the link checker broke")
+func (uncheckableLister) LinkShape(string, bool) (syncsource.Link, error) {
+	return syncsource.Link{}, errors.New("the link checker broke")
 }
 
 func (uncheckableLister) PlaylistSnapshot(context.Context, string, syncsource.SnapshotOptions) (*syncsource.PlaylistSnapshot, error) {

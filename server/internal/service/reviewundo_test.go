@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/colespringer/waxbin"
@@ -113,7 +114,7 @@ func TestASkippedUploadReopens(t *testing.T) {
 	if n := waitingCount(t, ctx, svc, uc); n != 1 {
 		t.Fatalf("inbox before the skip counts %d, want one waiting", n)
 	}
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "skip", "", "", false); err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "skip", "", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if e := listed(t, ctx, svc, uc, id); !e.Revertible {
@@ -138,7 +139,7 @@ func TestASkippedUploadReopens(t *testing.T) {
 		t.Errorf("inbox after the reopen counts %d, want the entry counted again", n)
 	}
 	stagedStill(t, ctx, svc, up.ID)
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false); err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil); err != nil {
 		t.Fatalf("deciding the reopened entry: %v", err)
 	}
 	if status, _ := decidedEntry(t, ctx, svc, id); status != reviewAsIs {
@@ -190,7 +191,7 @@ func TestASkippedUploadWithoutItsFileStaysSkipped(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc := managedUploadFixture(t)
 	up, id := pendingUploadEntry(t, ctx, svc, uc)
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "skip", "", "", false); err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "skip", "", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.RemoveAll(filepath.Join(svc.Ingest.stagingDir, up.ID)); err != nil {
@@ -210,21 +211,21 @@ func TestASkippedUploadWithoutItsFileStaysSkipped(t *testing.T) {
 	}
 }
 
-// An unofficial decision and one that filed the suggested name each revert
-// to the tracks as Keep as is would have left them: the delivered artist
-// and title, the single's album that title gives, no mark, nothing
-// locked.
-func TestTheNewDecisionsRevertToKeepAsIs(t *testing.T) {
+// An unofficial decision, under either name, and one that filed the
+// suggested name each revert to the tracks as a plain as-is decision
+// would have left them: the delivered artist and title, the single's
+// album that title gives, no mark, nothing locked.
+func TestTheNamingAndMarkingDecisionsRevertToAsIs(t *testing.T) {
 	t.Parallel()
 	const raw = "Nas - How Ya Livin' (Official Video)"
 	suggested := &reviewOverride{Artist: "Nas", Title: "How Ya Livin'"}
 	for _, c := range []struct {
 		action string
-		use    bool
-	}{{"unofficial", true}, {"unofficial", false}, {"as-is", true}} {
+		use    *bool
+	}{{"unofficial", new(true)}, {"unofficial", nil}, {"unofficial", new(false)}, {"as-is", new(true)}} {
 		name := c.action
-		if c.use {
-			name += " with the suggestion"
+		if c.use != nil {
+			name += " with the flag " + strconv.FormatBool(*c.use)
 		}
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -237,10 +238,12 @@ func TestTheNewDecisionsRevertToKeepAsIs(t *testing.T) {
 			if !got.Revertible {
 				t.Error("the decision reads not revertible")
 			}
-			// Each files the download under the suggested name, flag or no
-			// flag on an unofficial decision.
-			if it := entryItem(t, ctx, svc, id); it.Title != "How Ya Livin'" || it.Artist != "Nas" {
-				t.Errorf("decided = %q by %q, want the suggested name", it.Title, it.Artist)
+			title, artist := "How Ya Livin'", "Nas"
+			if c.use != nil && !*c.use {
+				title, artist = raw, "Blue Room Records"
+			}
+			if it := entryItem(t, ctx, svc, id); it.Title != title || it.Artist != artist {
+				t.Errorf("decided = %q by %q, want %q by %q", it.Title, it.Artist, title, artist)
 			}
 			reverted, err := svc.Ingest.RevertReviewEntry(ctx, uc, id)
 			if err != nil {
@@ -277,7 +280,7 @@ func TestANamingRevertGivesADownloadBackItsStatedArtists(t *testing.T) {
 	stated := []string{"JAY-Z", "Kanye West", "Frank Ocean"}
 	id := stagedSingle(t, ctx, svc, uc, "No Church in the Wild", stated,
 		&reviewOverride{Artist: "JAY-Z", Title: "No Church in the Wild"}, &reviewOverride{Artist: "JAY-Z & Kanye West"})
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", true); err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", new(true)); err != nil {
 		t.Fatal(err)
 	}
 	it := entryItem(t, ctx, svc, id)
@@ -306,7 +309,7 @@ func TestAnUnofficialScanEntryRevertsItsMark(t *testing.T) {
 	t.Parallel()
 	f := openApprovalFixture(t, approvalSetup{})
 	e := pendingMatch(t, f.ctx, f.svc, approvedCandidate(), f.it)
-	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "unofficial", "", "", false); err != nil {
+	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "unofficial", "", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if values, locked := releaseStatus(t, f.ctx, f.svc, f.it.PID); !slices.Equal(values, []string{releaseStatusUnofficial}) || !locked {
@@ -339,7 +342,7 @@ func TestARetryTakesBackOnlyWhatAFailedNamingWrote(t *testing.T) {
 	ctx, svc, uc := managedUploadFixture(t)
 	id := stagedSingle(t, ctx, svc, uc, raw, []string{"Blue Room Records"}, &reviewOverride{Artist: "Nas", Title: "How Ya Livin'"}, nil)
 	svc.Ingest.decidedWriteHook = func() error { return errors.New("the database is full") }
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "unofficial", "", "", true); err == nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "unofficial", "", "", new(true)); err == nil {
 		t.Fatal("the decision stood, want its last write to fail")
 	}
 	svc.Ingest.decidedWriteHook = nil
@@ -351,7 +354,7 @@ func TestARetryTakesBackOnlyWhatAFailedNamingWrote(t *testing.T) {
 		waxbin.EditOptions{Lock: model.LockOn, Force: true}); err != nil {
 		t.Fatal(err)
 	}
-	got, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false)
+	got, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 	if err != nil {
 		t.Fatalf("retry: %v", err)
 	}
@@ -364,21 +367,21 @@ func TestARetryTakesBackOnlyWhatAFailedNamingWrote(t *testing.T) {
 		t.Errorf("release status after the retry = %q, want the failed attempt's mark taken back", values)
 	}
 	if got.Revertible {
-		t.Error("a plain Keep as is reads revertible")
+		t.Error("a plain as-is decision reads revertible")
 	}
 }
 
-// Keep as is with nothing of the suggestion and no mark takes no snapshot:
+// An as-is decision with nothing of the suggestion and no mark takes no snapshot:
 // there is nothing of it to undo. Nor does one filing a download that
 // already reads the suggested name under it, which writes nothing.
 func TestAPlainKeepAsIsIsNotRevertible(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name, title, artist string
-		use                 bool
+		use                 *bool
 	}{
-		{"without the suggestion", "Nas - How Ya Livin' (Official Video)", "Blue Room Records", false},
-		{"reading the name already", "How Ya Livin'", "Nas", true},
+		{"without the suggestion", "Nas - How Ya Livin' (Official Video)", "Blue Room Records", nil},
+		{"reading the name already", "How Ya Livin'", "Nas", new(true)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -405,7 +408,7 @@ func TestUndoingAnUnofficialDecisionKeepsAnAlbumSetSince(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc := managedUploadFixture(t)
 	id := stagedSingle(t, ctx, svc, uc, "Nas - How Ya Livin' (Remix)", []string{"Blue Room Records"}, nil, nil)
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "unofficial", "", "", false); err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "unofficial", "", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	it := entryItem(t, ctx, svc, id)
@@ -479,12 +482,12 @@ func TestUndoingANamingGivesTheChannelNoneOfTheNewArtistsID(t *testing.T) {
 	const channel = "Blue Room Records"
 	ctx, svc, uc := managedUploadFixture(t)
 	other := stagedRecording(t, ctx, svc, uc, "session", "Blue Room Sessions", []string{channel}, nil, nil)
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, other, "as-is", "", "", false); err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, other, "as-is", "", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	id := stagedSingle(t, ctx, svc, uc, "Nas - How Ya Livin' (Official Video)", []string{channel},
 		&reviewOverride{Artist: "Nas", Title: "How Ya Livin'"}, nil)
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", true); err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", new(true)); err != nil {
 		t.Fatal(err)
 	}
 	it := entryItem(t, ctx, svc, id)
@@ -516,7 +519,7 @@ func TestUndoingANamingOfAChannelsOnlyDownloadLeavesItNoID(t *testing.T) {
 	ctx, svc, uc := managedUploadFixture(t)
 	id := stagedSingle(t, ctx, svc, uc, "Nas - How Ya Livin' (Official Video)", []string{channel},
 		&reviewOverride{Artist: "Nas", Title: "How Ya Livin'"}, nil)
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", true); err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", new(true)); err != nil {
 		t.Fatal(err)
 	}
 	nas := creditedArtist(t, ctx, svc, entryItem(t, ctx, svc, id).PID, "Nas")

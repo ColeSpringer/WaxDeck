@@ -136,9 +136,12 @@ class _PickScope<T> extends InheritedWidget {
 
 /// One answer in a [WaxPickGroup].
 ///
+/// A row that can be picked and is not draws an empty ring where the
+/// picked one draws its check, so a list with nothing picked says so.
+///
 /// Picking a row moves no row: a [footer] is laid out whether its row is
 /// picked or not, and only painted, hit and spoken while it is, and the
-/// picked mark has its room on every row.
+/// mark has its room on every row.
 class WaxPickRow<T> extends StatefulWidget {
   const WaxPickRow({
     required this.value,
@@ -379,6 +382,13 @@ class _WaxPickRowState<T> extends State<WaxPickRow<T>> with RadioClient<T> {
             dimension: markSize,
             child: picked
                 ? WaxIcon(WaxIcons.check, size: markSize, color: strong)
+                : interactive
+                ? DecoratedBox(
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(color: weak, width: 1.5),
+                    ),
+                  )
                 : null,
           ),
         ),

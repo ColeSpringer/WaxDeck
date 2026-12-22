@@ -12,6 +12,7 @@ import 'package:waxdeck/src/l10n/gen/app_localizations.dart'
     show lookupAppLocalizations;
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_es.dart';
+import 'package:waxdeck/src/playlists/playlist_screen.dart';
 import 'package:waxdeck/src/shell/async_sliver_face.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck/src/tools/tasks_screen.dart';
@@ -79,6 +80,55 @@ ToolTask _doneTask(String id, String type) => ToolTask(
   createdAt: DateTime.utc(2026, 7, 1),
   finishedAt: DateTime.utc(2026, 7, 1, 1),
 );
+
+/// A download task over in [state].
+ToolTask _download(
+  String id, {
+  String type = 'acquire',
+  String? itemPid,
+  String state = 'done',
+  List<String> results = const [],
+  Map<String, Object?>? summary,
+}) => ToolTask(
+  id: id,
+  type: type,
+  itemPid: itemPid,
+  state: state,
+  resultPids: results,
+  summary: summary,
+  createdAt: DateTime.utc(2026, 7, 1),
+  finishedAt: DateTime.utc(2026, 7, 1, 1),
+);
+
+Playlist _playlist(String pid) => Playlist(
+  pid: pid,
+  name: 'Night Drive',
+  kind: 'static',
+  visibility: 'private',
+  ownerName: 'admin',
+  isOwner: true,
+  createdAt: DateTime.utc(2026, 7, 1),
+  updatedAt: DateTime.utc(2026, 7, 1),
+);
+
+/// Counts the reads of the playlist listing.
+class _CountedPlaylists extends FakeRepository {
+  var reads = 0;
+
+  @override
+  Future<PlaylistPage> listPlaylists({
+    String? cursor,
+    int? limit,
+    String? containsItem,
+  }) {
+    reads++;
+    return super.listPlaylists(
+      cursor: cursor,
+      limit: limit,
+      containsItem: containsItem,
+    );
+  }
+}
 
 /// Pages the tasks fifty at a time, the second page holding one.
 class _PagedTasks extends FakeRepository {
@@ -739,22 +789,262 @@ void main() {
     expect(find.text('Review queue'), findsOneWidget);
   });
 
-  testWidgets('a finished download with nothing to count draws no "open" '
-      'line, and its glyph names the way', (tester) async {
+  testWidgets('a finished download that opened no entry and made no playlist '
+      'goes nowhere', (tester) async {
     final repo = FakeRepository();
-    repo.toolTasksById['tt-dl'] = ToolTask(
-      id: 'tt-dl',
-      type: 'acquire',
-      state: 'done',
-      createdAt: DateTime.utc(2026, 7, 1),
-      finishedAt: DateTime.utc(2026, 7, 1, 1),
-    );
+    repo.toolTasksById['tt-dl'] = _download('tt-dl');
     await _pump(tester, repo);
 
     final row = _row('tt-dl');
-    expect(find.text('Open the review queue'), findsNothing);
-    expect(_forward(row), findsOneWidget);
-    expect(_heard(tester, row), endsWith('Open the review queue'));
+    expect(_forward(row), findsNothing);
+    expect(
+      tester.getSemantics(row).label,
+      isNot(contains('Open the review queue')),
+    );
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(row, findsOneWidget);
+  });
+
+  testWidgets('a download that opened no entry goes to its playlist', (
+    tester,
+  ) async {
+    final repo = FakeRepository()..playlistsByPid['pl-1'] = _playlist('pl-1');
+    repo.toolTasksById['tt-pl'] = _download(
+      'tt-pl',
+      summary: const {'source': 'playlist', 'playlistPid': 'pl-1'},
+    );
+    repo.toolTasksById['tt-rv'] = _download(
+      'tt-rv',
+      results: const ['rv-1'],
+      summary: const {'source': 'playlist', 'playlistPid': 'pl-1'},
+    );
+    await _pump(tester, repo);
+
+    expect(_heard(tester, _row('tt-rv')), endsWith('Open the review queue'));
+    final row = _row('tt-pl');
+    expect(_heard(tester, row), endsWith('Open playlist'));
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<PlaylistScreen>(find.byType(PlaylistScreen)).pid,
+      'pl-1',
+    );
+  });
+
+  testWidgets('a download that filed its tracks itself says so, and goes to '
+      'the queue only for what waits there', (tester) async {
+    final repo = FakeRepository()..playlistsByPid['pl-1'] = _playlist('pl-1');
+    for (final (id, imported, playlist) in [
+      ('tt-all', 2, 'pl-1'),
+      ('tt-some', 1, 'pl-1'),
+      ('tt-bare', 2, null),
+    ]) {
+      repo.toolTasksById[id] = _download(
+        id,
+        results: const ['rv-1', 'rv-2'],
+        summary: {'imported': imported, 'playlistPid': ?playlist},
+      );
+    }
+    await _pump(tester, repo);
+    Finder says(String id, String text) =>
+        find.descendant(of: _row(id), matching: find.text(text));
+
+    expect(says('tt-all', '2 added to your library'), findsOneWidget);
+    expect(_heard(tester, _row('tt-all')), endsWith('Open playlist'));
+    expect(
+      says('tt-some', '1 added to your library, 1 ready for review'),
+      findsOneWidget,
+    );
+    expect(_heard(tester, _row('tt-some')), endsWith('Open the review queue'));
+    expect(says('tt-bare', '2 added to your library'), findsOneWidget);
+    expect(_forward(_row('tt-bare')), findsNothing);
+  });
+
+  testWidgets('a sync says what its downloads came to, and goes to the queue '
+      'only for what waits there', (tester) async {
+    final repo = FakeRepository()..playlistsByPid['pl-1'] = _playlist('pl-1');
+    ToolTask sync(String id, List<String> results, Map<String, Object?> sum) =>
+        _download(
+          id,
+          type: 'playlist-sync',
+          itemPid: 'pl-1',
+          results: results,
+          summary: sum,
+        );
+    repo.toolTasksById['tt-filed'] = sync(
+      'tt-filed',
+      const ['rv-1', 'rv-2'],
+      const {'added': 0, 'queued': 2, 'imported': 2},
+    );
+    repo.toolTasksById['tt-waits'] = sync(
+      'tt-waits',
+      const ['rv-3', 'rv-4'],
+      const {'added': 0, 'queued': 2, 'imported': 1},
+    );
+    repo.toolTasksById['tt-none'] = sync('tt-none', const [], const {
+      'added': 1,
+      'queued': 0,
+    });
+    await _pump(tester, repo);
+    Finder says(String id, String text) =>
+        find.descendant(of: _row(id), matching: find.text(text));
+
+    expect(says('tt-filed', '2 added to your library'), findsOneWidget);
+    expect(_heard(tester, _row('tt-filed')), endsWith('Open playlist'));
+    expect(
+      says('tt-waits', '1 added to your library, 1 ready for review'),
+      findsOneWidget,
+    );
+    expect(_heard(tester, _row('tt-waits')), endsWith('Open the review queue'));
+    // With nothing downloaded, the run's own report.
+    expect(_heard(tester, _row('tt-none')), endsWith('Open the report'));
+  });
+
+  testWidgets('a download whose playlist the caller does not have goes '
+      'nowhere', (tester) async {
+    // Another account's, on an administrator's list, or deleted since.
+    final gate = Completer<void>();
+    final repo = FakeRepository()
+      ..playlistsByPid['pl-1'] = _playlist('pl-1')
+      ..listPlaylistsGate = gate;
+    for (final pid in ['pl-1', 'pl-2']) {
+      repo.toolTasksById['tt-$pid'] = _download(
+        'tt-$pid',
+        summary: {'source': 'playlist', 'playlistPid': pid},
+      );
+    }
+    await _pump(tester, repo);
+
+    // Not before the list is read.
+    expect(_forward(_row('tt-pl-1')), findsNothing);
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(_forward(_row('tt-pl-1')), findsOneWidget);
+    expect(_forward(_row('tt-pl-2')), findsNothing);
+    await tester.tap(_row('tt-pl-2'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PlaylistScreen), findsNothing);
+  });
+
+  testWidgets('the playlists are read only for a row that may open one', (
+    tester,
+  ) async {
+    final repo = _CountedPlaylists();
+    const made = {'source': 'playlist', 'playlistPid': 'pl-1'};
+    repo.toolTasksById['tt-rv'] = _download(
+      'tt-rv',
+      results: const ['rv-1'],
+      summary: made,
+    );
+    repo.toolTasksById['tt-failed'] = _download(
+      'tt-failed',
+      state: 'failed',
+      summary: made,
+    );
+    repo.toolTasksById['tt-canceled'] = _download(
+      'tt-canceled',
+      state: 'canceled',
+      summary: made,
+    );
+    repo.toolTasksById['tt-none'] = _download('tt-none');
+    await _pump(tester, repo);
+    expect(repo.reads, 0);
+
+    repo.toolTasksById['tt-pl'] = _download('tt-pl', summary: made);
+    await _pump(tester, repo);
+    expect(repo.reads, 1);
+  });
+
+  for (final locale in const [Locale('en'), Locale('es')]) {
+    testWidgets('a download says what it left out, in '
+        '${locale.languageCode}', (tester) async {
+      final l10n = lookupAppLocalizations(locale);
+      final repo = FakeRepository();
+      repo.toolTasksById['tt-few'] = _download(
+        'tt-few',
+        results: const ['rv-1'],
+        summary: const {
+          'source': 'playlist',
+          'entries': ['Night Drive'],
+          'known': 2,
+          'skipped': ['Gone One', 'Gone Two'],
+        },
+      );
+      repo.toolTasksById['tt-many'] = _download(
+        'tt-many',
+        summary: const {
+          'source': 'playlist',
+          'known': 1,
+          'skipped': ['A', 'B', 'C', 'D', 'E'],
+        },
+      );
+      repo.toolTasksById['tt-all'] = _download(
+        'tt-all',
+        summary: const {'source': 'playlist', 'entries': <String>[]},
+      );
+      await pumpApp(
+        tester,
+        const TasksScreen(),
+        container: appContainer(repo: repo),
+        locale: locale,
+      );
+
+      Finder says(String id, String text) =>
+          find.descendant(of: _row(id), matching: find.text(text));
+      expect(says('tt-few', 'Night Drive'), findsOneWidget);
+      expect(says('tt-few', l10n.toolsAcquireKnown(2)), findsOneWidget);
+      expect(
+        says('tt-few', l10n.toolsAcquireSkipped('Gone One, Gone Two')),
+        findsOneWidget,
+      );
+      expect(says('tt-many', l10n.toolsAcquireKnown(1)), findsOneWidget);
+      expect(
+        says('tt-many', l10n.toolsAcquireSkippedMore('A, B, C', 2)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: _row('tt-all'),
+          matching: find.textContaining(l10n.toolsAcquireSkipped('').trim()),
+        ),
+        findsNothing,
+      );
+      expect(says('tt-all', l10n.toolsAcquireKnown(0)), findsNothing);
+    });
+  }
+
+  testWidgets('a failed download offers no report for what it left out or '
+      'made', (tester) async {
+    final repo = FakeRepository();
+    for (final (id, key, value) in <(String, String, Object)>[
+      ('tt-count', 'videoCount', 5),
+      ('tt-known', 'known', 2),
+      ('tt-imported', 'imported', 2),
+      ('tt-skipped', 'skipped', <String>['Gone']),
+      ('tt-made', 'playlistPid', 'pl-1'),
+    ]) {
+      repo.toolTasksById[id] = _download(
+        id,
+        state: 'failed',
+        summary: {
+          'url': 'https://v.example/x',
+          'source': 'playlist',
+          key: value,
+        },
+      );
+    }
+    await _pump(tester, repo);
+
+    for (final id in [
+      'tt-count',
+      'tt-known',
+      'tt-imported',
+      'tt-skipped',
+      'tt-made',
+    ]) {
+      expect(_forward(_row(id)), findsNothing, reason: id);
+    }
   });
 
   testWidgets('a single produced item opens per medium', (tester) async {

@@ -171,11 +171,25 @@ abstract interface class UploadsApi {
   /// `POST /acquisitions`: Acquire audio from a URL.
   ///
   /// Downloads audio from a source URL through the acquisition bridge as a
-  /// background task: a single video, or every entry of a playlist or channel
+  /// background task: a single video, or the entries of a playlist or channel
   /// (bounded to the first two hundred entries; the task reports progress per
   /// item, and what it is doing right now in its `activity`). A link naming
   /// both a video and a playlist downloads the video unless `playlist` asks for
   /// the list.
+  ///
+  /// A music playlist or channel leaves out what is held already: a video whose
+  /// earlier download is an item the caller can see (not in the trash), or
+  /// still waits in the caller's own review queue. `summary.known` counts them,
+  /// and a list that is held whole ends `done` with nothing downloaded. A video
+  /// the list names twice downloads once.
+  ///
+  /// In a music playlist or channel, a video the source will not deliver
+  /// (removed, private, age-restricted and the like) is skipped and named in
+  /// `summary.skipped`, and the rest download. An audiobook's list stops at the
+  /// first part it cannot get, keeping the parts before it.
+  ///
+  /// `playlistCopy` also makes a playlist from the one the link names,
+  /// `summary.playlistPid` naming it from the start.
   ///
   /// A link that is not an `http` or `https` address answers 400
   /// `invalid-request` with `params.reason` `invalid-address`. Unless the
@@ -232,5 +246,20 @@ abstract interface class UploadsApi {
     String? format,
     bool? identify,
     bool? acceptBestMatch,
+    AcquisitionPlaylistCopy? playlistCopy,
+  });
+
+  /// `POST /acquisitions/probe`: Check what a link names.
+  ///
+  /// Checks a link as `createAcquisition` does before it queues, and queues
+  /// nothing. It answers what the link names and, as far as the source says,
+  /// the title and for a list the count of videos it states. A verdict on the
+  /// link, or on its address, is refused as `createAcquisition` refuses it. A
+  /// check that gets no verdict (out of time, or the source's trouble at the
+  /// time) answers the `shape` alone, which the link itself decides. Needs
+  /// upload rights and a running acquisition bridge.
+  Future<AcquisitionProbe> probeAcquisition({
+    required String url,
+    bool? playlist,
   });
 }

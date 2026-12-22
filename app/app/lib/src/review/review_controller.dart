@@ -58,8 +58,8 @@ int reviewPercent(double percent) {
 }
 
 /// [entry]'s lifecycle state, worded; open the same way. Every server
-/// outcome is here, not only the ones this client can ask for. A Keep as
-/// is that filed the tracks under the suggested name says so: its status
+/// outcome is here, not only the ones this client can ask for. An `as-is`
+/// that filed the tracks under the suggested name says so: its status
 /// alone reads as the tags kept unchanged.
 String reviewStatusLabel(AppLocalizations l10n, ReviewEntry entry) =>
     switch (entry.status) {
@@ -390,9 +390,9 @@ final pendingReviewCountProvider = FutureProvider<int>((ref) async {
   return (await ref.watch(repositoryProvider).getReviewStats()).pending;
 }, retry: (_, _) => null);
 
-/// One answer to what an entry is: a row of the entry's list, which
-/// Approve applies. Compared by value, so a row and the pick it stands
-/// for are equal.
+/// One answer to what an entry is called: a row of the entry's list,
+/// which Approve applies. Compared by value, so a row and the pick it
+/// stands for are equal.
 sealed class ReviewAnswer {
   const ReviewAnswer();
 }
@@ -428,44 +428,80 @@ final class ReviewSuggestedAnswer extends ReviewAnswer {
   String toString() => 'ReviewSuggestedAnswer()';
 }
 
-/// An unofficial release: no catalogue lists it.
-final class ReviewUnofficialAnswer extends ReviewAnswer {
-  const ReviewUnofficialAnswer();
+/// The entry's files with the tags they were delivered with.
+final class ReviewDeliveredAnswer extends ReviewAnswer {
+  const ReviewDeliveredAnswer();
 
   @override
-  bool operator ==(Object other) => other is ReviewUnofficialAnswer;
+  bool operator ==(Object other) => other is ReviewDeliveredAnswer;
 
   @override
-  int get hashCode => (ReviewUnofficialAnswer).hashCode;
+  int get hashCode => (ReviewDeliveredAnswer).hashCode;
 
   @override
-  String toString() => 'ReviewUnofficialAnswer()';
+  String toString() => 'ReviewDeliveredAnswer()';
 }
 
-/// The answer somebody picked on an entry, null before any. Read
-/// through [resolveReviewAnswer], which drops a pick the entry no longer
-/// offers. Shared because two controls decide by it: the pane's Approve,
-/// and the queue's `a` on the entry the pane shows. It belongs to the
-/// open entry: closing the pane or moving to another drops it, so it
-/// never outlives the detail it was made on.
-class ReviewAnswerPick extends Notifier<ReviewAnswer?> {
+/// The row an entry has picked, null for none, and whether its switch
+/// marks it an unofficial release. A catalogue release is never marked.
+typedef ReviewPick = ({ReviewAnswer? answer, bool unofficial});
+
+const ReviewPick _nothingPicked = (answer: null, unofficial: false);
+
+/// What somebody picked on an entry. Read through [resolveReviewPick],
+/// which drops a row the entry no longer offers. Shared because two
+/// controls decide by it: the pane's Approve, and the queue's `a` on the
+/// entry the pane shows. It belongs to the open entry: closing the pane
+/// or moving to another drops it, so it never outlives the detail it was
+/// made on.
+class ReviewAnswerPick extends Notifier<ReviewPick> {
   ReviewAnswerPick(this.entryId);
 
   final String entryId;
 
-  @override
-  ReviewAnswer? build() => null;
+  /// What was picked, null for nothing, as the unofficial mark went on, for
+  /// taking it off to put back. Gone once a row is picked.
+  ({ReviewAnswer? answer})? _before;
 
-  void pick(ReviewAnswer answer) => state = answer;
+  @override
+  ReviewPick build() => _nothingPicked;
+
+  /// Picks [answer]. A release takes the unofficial mark off, and a name
+  /// of the entry's own leaves it as it stands.
+  void pick(ReviewAnswer answer) {
+    _before = null;
+    state = (
+      answer: answer,
+      unofficial: state.unofficial && answer is! ReviewCatalogAnswer,
+    );
+  }
+
+  /// Marks the entry unofficial under [own].
+  void mark(ReviewAnswer own) {
+    _before = (answer: state.answer);
+    state = (answer: own, unofficial: true);
+  }
+
+  /// Takes the mark off, which puts back what was picked before it unless a
+  /// row was picked since.
+  void unmark() {
+    final before = _before;
+    _before = null;
+    state = (
+      answer: before == null ? state.answer : before.answer,
+      unofficial: false,
+    );
+  }
 }
 
 final reviewAnswerProvider = NotifierProvider.autoDispose
-    .family<ReviewAnswerPick, ReviewAnswer?, String>(ReviewAnswerPick.new);
+    .family<ReviewAnswerPick, ReviewPick, String>(ReviewAnswerPick.new);
 
 /// The answers an entry's list offers, in order: each candidate in rank
-/// order, the suggested name where the entry offers one, then an
-/// unofficial release. Imported as anything but music, only the last: a
-/// catalogue release is music, and so is what the suggestion files.
+/// order, the suggested name where the entry offers one the track does
+/// not read already, then the tags delivered. Imported as anything but
+/// music, only the last: a catalogue release is music, and so is what the
+/// suggestion files.
 List<ReviewAnswer> reviewAnswersOf(
   ReviewEntryDetail detail,
   MediaType medium,
@@ -473,14 +509,32 @@ List<ReviewAnswer> reviewAnswersOf(
   if (medium == MediaType.music) ...<ReviewAnswer>[
     for (final candidate in detail.candidates)
       ReviewCatalogAnswer(candidate.mbid),
-    if (detail.suggested != null) const ReviewSuggestedAnswer(),
+    if (_offersSuggested(detail)) const ReviewSuggestedAnswer(),
   ],
-  const ReviewUnofficialAnswer(),
+  const ReviewDeliveredAnswer(),
 ];
+
+bool _offersSuggested(ReviewEntryDetail detail) {
+  final name = detail.suggestedName;
+  if (name == null) return false;
+  final track = detail.tracks.firstOrNull;
+  return track == null ||
+      _bare(name.title) != _bare(track.title) ||
+      _bare(name.artist) != _bare(track.artist);
+}
+
+String _bare(String? value) => value?.trim() ?? '';
+
+/// The row the unofficial mark goes on where none of the entry's own is
+/// picked: the suggested name where it is offered, else as delivered.
+ReviewAnswer _ownAnswer(ReviewEntryDetail detail, MediaType medium) =>
+    reviewAnswersOf(detail, medium).contains(const ReviewSuggestedAnswer())
+    ? const ReviewSuggestedAnswer()
+    : const ReviewDeliveredAnswer();
 
 /// Whether every file is the same audio as an item the library holds:
 /// each then joins that item as its copy, so no answer has anything to
-/// land on and keeping it as is adds the copy.
+/// land on, and an `as-is` decision adds the copy.
 bool reviewAllCopies(ReviewEntryDetail detail) =>
     detail.tracks.isNotEmpty &&
     detail.tracks.every((t) => t.duplicate?.kind == 'content');
@@ -499,38 +553,94 @@ bool reviewAnswerPickable(
     !(answer is ReviewCatalogAnswer && detail.identifying) &&
     reviewAnswersOf(detail, medium).contains(answer);
 
-/// The answer [detail] shows picked. Pending, [picked] while it can still
-/// be picked, else the best candidate where one can be, else none, so an
-/// entry with no candidates waits for a pick. Decided, the answer the
-/// decision took, which a revert takes back.
-ReviewAnswer? resolveReviewAnswer(
+/// What [detail] shows picked. Pending, [picked] while its row can still
+/// be picked. Else, marked unofficial, a name of the entry's own; else the
+/// best candidate where one can be picked, the tags delivered where they
+/// are the only answer, or none, so music with no candidates waits for a
+/// pick. Decided, what the decision took, which a revert takes back.
+ReviewPick resolveReviewPick(
   ReviewEntryDetail detail,
-  ReviewAnswer? picked,
+  ReviewPick picked,
   MediaType medium,
 ) {
-  if (detail.status != 'pending') return _decidedAnswer(detail);
-  if (picked != null && reviewAnswerPickable(detail, picked, medium)) {
+  if (detail.status != 'pending') return _decidedPick(detail, medium);
+  if (reviewAllCopies(detail)) return _nothingPicked;
+  if (picked.answer case final answer?
+      when reviewAnswerPickable(detail, answer, medium)) {
     return picked;
   }
-  if (medium != MediaType.music ||
-      detail.candidates.isEmpty ||
-      detail.identifying ||
-      reviewAllCopies(detail)) {
-    return null;
+  if (picked.unofficial) {
+    return (answer: _ownAnswer(detail, medium), unofficial: true);
   }
-  return ReviewCatalogAnswer(detail.candidates.first.mbid);
+  if (medium != MediaType.music) {
+    return (answer: const ReviewDeliveredAnswer(), unofficial: false);
+  }
+  if (detail.candidates.isEmpty || detail.identifying) return _nothingPicked;
+  return (
+    answer: ReviewCatalogAnswer(detail.candidates.first.mbid),
+    unofficial: false,
+  );
 }
 
-ReviewAnswer? _decidedAnswer(ReviewEntryDetail detail) =>
+ReviewPick _decidedPick(ReviewEntryDetail detail, MediaType medium) =>
     switch (detail.status) {
-      'applied' || 'auto-applied' => switch (detail.appliedMbid) {
-        final mbid? => ReviewCatalogAnswer(mbid),
-        null => null,
-      },
-      'as-is' when detail.filedName != null => const ReviewSuggestedAnswer(),
-      'unofficial' => const ReviewUnofficialAnswer(),
-      _ => null,
+      'applied' || 'auto-applied' => (
+        answer: switch (detail.appliedMbid) {
+          final mbid? => ReviewCatalogAnswer(mbid),
+          null => null,
+        },
+        unofficial: false,
+      ),
+      'as-is' || 'unofficial' => (
+        answer: detail.filedName == null
+            ? const ReviewDeliveredAnswer()
+            : _ownAnswer(detail, medium),
+        unofficial: detail.status == 'unofficial',
+      ),
+      _ => _nothingPicked,
     };
+
+/// Whether [detail] draws the unofficial switch: pending, unless every
+/// file is a copy and nothing is there to mark, and decided, where the
+/// decision marked it.
+bool reviewUnofficialShown(ReviewEntryDetail detail) =>
+    detail.status == 'pending'
+    ? !reviewAllCopies(detail)
+    : detail.status == 'unofficial';
+
+/// Turns the unofficial switch of [entryId]'s view on or off. On, a pick
+/// that is no name of the entry's own moves to one, since a release's own
+/// status says what it is. Off again, it goes back.
+void reviewMarkUnofficial(
+  WidgetRef ref,
+  String entryId, {
+  required bool unofficial,
+}) {
+  final detail = ref.read(reviewEntryProvider(entryId)).value;
+  if (detail == null ||
+      detail.status != 'pending' ||
+      !reviewUnofficialShown(detail)) {
+    return;
+  }
+  final notifier = ref.read(reviewAnswerProvider(entryId).notifier);
+  if (!unofficial) return notifier.unmark();
+  final medium = reviewEntryMedium(
+    ref,
+    entryId,
+    detail.origin,
+    detail.mediaType,
+  );
+  final shown = resolveReviewPick(
+    detail,
+    ref.read(reviewAnswerProvider(entryId)),
+    medium,
+  ).answer;
+  notifier.mark(
+    shown == null || shown is ReviewCatalogAnswer
+        ? _ownAnswer(detail, medium)
+        : shown,
+  );
+}
 
 /// What a decision taking an answer sends.
 typedef ReviewDecisionArgs = ({
@@ -539,51 +649,42 @@ typedef ReviewDecisionArgs = ({
   bool? useSuggested,
 });
 
-/// The decide request [answer] makes. Every path that decides by an
-/// answer maps it here: the pane's Approve, its retry, and the queue's
-/// `a` on the entry the pane shows. An unofficial release sends no
-/// flag: the server files it under the suggested name wherever the
-/// entry offers one.
-ReviewDecisionArgs reviewDecisionFor(ReviewAnswer answer) => switch (answer) {
+/// The decide request [answer] makes, marked [unofficial] or not. Every
+/// path that decides by an answer maps it here: the pane's Approve, its
+/// retry, and the keys on the entry a view shows. An unofficial release
+/// says which of the entry's own names it takes, since the server files it
+/// under the suggested one where nothing is said.
+ReviewDecisionArgs reviewDecisionFor(
+  ReviewAnswer answer, {
+  bool unofficial = false,
+}) => switch (answer) {
   ReviewCatalogAnswer(:final mbid) => (
     action: 'approve',
     candidateMbid: mbid,
     useSuggested: null,
   ),
   ReviewSuggestedAnswer() => (
-    action: 'as-is',
+    action: unofficial ? 'unofficial' : 'as-is',
     candidateMbid: null,
     useSuggested: true,
   ),
-  ReviewUnofficialAnswer() => (
-    action: 'unofficial',
+  ReviewDeliveredAnswer() => (
+    action: unofficial ? 'unofficial' : 'as-is',
     candidateMbid: null,
-    useSuggested: null,
+    useSuggested: unofficial ? false : null,
   ),
 };
 
-/// The answer the pane on [entryId] shows picked, read at the moment of
-/// a decision; null while its detail is not loaded or reads the entry
-/// decided, which is also when its Approve is not drawn. The detail can
-/// read decided before the queue row does.
-ReviewAnswer? reviewPaneAnswer(WidgetRef ref, String entryId) {
-  final detail = ref.read(reviewEntryProvider(entryId)).value;
-  if (detail == null || detail.status != 'pending') return null;
-  return resolveReviewAnswer(
-    detail,
-    ref.read(reviewAnswerProvider(entryId)),
-    reviewEntryMedium(ref, entryId, detail.origin, detail.mediaType),
-  );
-}
-
-/// What the key for [action] decides on the entry [entryId] its view
-/// shows, read as it is pressed. For `approve` it is the answer Approve
-/// applies, nothing while Approve is disabled. For `skip` it is a skip,
-/// and for `unofficial` an unofficial release where its row can be
-/// picked. Null where the key decides nothing, which is also while the
-/// detail is not loaded or reads the entry decided. The page form's keys
-/// and the queue's on the entry its pane shows both read this, so the two
-/// act alike.
+/// What [action] decides on the entry [entryId] its view shows, read as it
+/// is pressed: the bar's Approve, and the keys. For `approve` it is what
+/// is picked, nothing while Approve is disabled. For `skip` it is a skip.
+/// For `unofficial` it is Approve with the switch on: under the entry's
+/// own name picked, and with a release or nothing picked under the one
+/// the server files such an entry under. Null where it decides nothing,
+/// which is also while the detail is not loaded or reads the entry
+/// decided (it can before the queue row does). The page form's keys and
+/// the queue's on the entry its pane shows both read this, so the two act
+/// alike.
 ReviewDecisionArgs? reviewKeyDecision(
   WidgetRef ref,
   String entryId,
@@ -591,25 +692,27 @@ ReviewDecisionArgs? reviewKeyDecision(
 ) {
   final detail = ref.read(reviewEntryProvider(entryId)).value;
   if (detail == null || detail.status != 'pending') return null;
-  switch (action) {
-    case 'approve':
-      final answer = reviewPaneAnswer(ref, entryId);
-      return answer == null ? null : reviewDecisionFor(answer);
-    case 'skip':
-      return (action: 'skip', candidateMbid: null, useSuggested: null);
-    case 'unofficial':
-      const unofficial = ReviewUnofficialAnswer();
-      final medium = reviewEntryMedium(
-        ref,
-        entryId,
-        detail.origin,
-        detail.mediaType,
-      );
-      return reviewAnswerPickable(detail, unofficial, medium)
-          ? reviewDecisionFor(unofficial)
-          : null;
-  }
-  return null;
+  final (:answer, :unofficial) = resolveReviewPick(
+    detail,
+    ref.read(reviewAnswerProvider(entryId)),
+    reviewEntryMedium(ref, entryId, detail.origin, detail.mediaType),
+  );
+  return switch (action) {
+    'approve' when answer != null => reviewDecisionFor(
+      answer,
+      unofficial: unofficial,
+    ),
+    'skip' => (action: 'skip', candidateMbid: null, useSuggested: null),
+    'unofficial' when reviewUnofficialShown(detail) => switch (answer) {
+      null || ReviewCatalogAnswer() => (
+        action: 'unofficial',
+        candidateMbid: null,
+        useSuggested: null,
+      ),
+      final own => reviewDecisionFor(own, unofficial: true),
+    },
+    _ => null,
+  };
 }
 
 /// Picks the row numbered [n], from 1, of the list [entryId]'s view draws,

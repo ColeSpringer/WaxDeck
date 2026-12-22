@@ -395,7 +395,7 @@ func TestAnOlderEntryKeepsAnItemALaterOneOnlyJoined(t *testing.T) {
 	}
 }
 
-// A Keep as is, or a download that declined identification, writes
+// An as-is decision, or a download that declined identification, writes
 // nothing over the item it brings back: the item keeps the name the
 // earlier decision filed it under, locked, and that decision still
 // reverts, putting back the name the download landed with. The declined

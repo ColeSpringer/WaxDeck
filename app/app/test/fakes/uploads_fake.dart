@@ -289,6 +289,7 @@ mixin FakeUploads on FakeRepositoryState implements UploadsApi {
       String? format,
       bool? identify,
       bool? acceptBestMatch,
+      AcquisitionPlaylistCopy? playlistCopy,
     })
   >
   acquisitionCalls = [];
@@ -309,6 +310,33 @@ mixin FakeUploads on FakeRepositoryState implements UploadsApi {
   /// failure that is not the server's answer.
   Object? acquireFailure;
 
+  /// The playlist the queued task's summary says was made with it, when
+  /// set.
+  String? acquirePlaylistPid;
+
+  /// Every probeAcquisition asked, in order.
+  final List<({String url, bool? playlist})> probeCalls = [];
+
+  /// What probeAcquisition answers.
+  AcquisitionProbe acquireProbe = const AcquisitionProbe(shape: 'video');
+
+  /// Holds every probeAcquisition until completed, when set.
+  Completer<void>? probeGate;
+
+  /// Thrown by probeAcquisition, when set.
+  Object? probeFailure;
+
+  @override
+  Future<AcquisitionProbe> probeAcquisition({
+    required String url,
+    bool? playlist,
+  }) async {
+    probeCalls.add((url: url, playlist: playlist));
+    await probeGate?.future;
+    if (probeFailure case final failure?) throw failure;
+    return acquireProbe;
+  }
+
   @override
   Future<ToolTask> createAcquisition({
     required String url,
@@ -318,6 +346,7 @@ mixin FakeUploads on FakeRepositoryState implements UploadsApi {
     String? format,
     bool? identify,
     bool? acceptBestMatch,
+    AcquisitionPlaylistCopy? playlistCopy,
   }) async {
     await createAcquisitionGate?.future;
     if (acquireFailure case final failure?) throw failure;
@@ -330,19 +359,21 @@ mixin FakeUploads on FakeRepositoryState implements UploadsApi {
       format: format,
       identify: identify,
       acceptBestMatch: acceptBestMatch,
+      playlistCopy: playlistCopy,
     ));
     final task = ToolTask(
       id: 'tt-FAKE${toolTaskSeq++}',
       type: 'acquire',
       state: 'queued',
       itemTitle: acquireItemTitle,
-      summary: switch (acquireSource) {
-        final source? => {
+      summary: switch ((acquireSource, acquirePlaylistPid)) {
+        (null, null) => null,
+        (final source, final playlistPid) => {
           'url': url,
-          'source': source,
+          'source': ?source,
           'videoCount': ?acquireVideoCount,
+          'playlistPid': ?playlistPid,
         },
-        null => null,
       },
       createdAt: DateTime.utc(2026, 7, 1),
     );

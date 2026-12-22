@@ -3,6 +3,56 @@
 import '../enums.g.dart';
 import 'review.g.dart';
 
+/// The playlist `AcquisitionRequest.playlistCopy` makes. Each track joins once
+/// it is in the library, at once when it is there already, else when its review
+/// entry resolves; one that cannot be downloaded, or that a person discards in
+/// review, is left out.
+class AcquisitionPlaylistCopy {
+  const AcquisitionPlaylistCopy({required this.sync, this.name});
+
+  /// The playlist's name. Absent or blank takes the title the source gives, and
+  /// answers `invalid-request` where it gives none.
+  final String? name;
+
+  /// True keeps the playlist in step afterwards: it is bound to the link as
+  /// `setPlaylistSource` binds one, as a `mirror` every six hours, but for its
+  /// first sync, which follows this download at once. What it downloads later
+  /// follows this request's `libraryPid`, `format`, `identify` and
+  /// `acceptBestMatch`, until it is bound to another source. A source stating
+  /// more than 1000 videos then answers `invalid-request` with `params.reason`
+  /// `list-too-long`. False makes a copy of the list as this download reads it:
+  /// a later change at the source does not reach it, and what its owner adds,
+  /// moves or removes while it fills stays as they left it.
+  final bool sync;
+}
+
+/// What a link names.
+class AcquisitionProbe {
+  const AcquisitionProbe({required this.shape, this.title, this.videoCount});
+
+  /// `video`, `playlist` or `channel`: how the link would be taken. A string,
+  /// not a closed enum.
+  final String shape;
+
+  /// The title the source gives. Absent when it gave none.
+  final String? title;
+
+  /// The count of videos the source states for a list. Absent when it gave
+  /// none.
+  final int? videoCount;
+}
+
+/// A link to check without queuing anything.
+class AcquisitionProbeRequest {
+  const AcquisitionProbeRequest({required this.url, this.playlist});
+
+  /// The source URL, as on `AcquisitionRequest`.
+  final String url;
+
+  /// As on `AcquisitionRequest`.
+  final bool? playlist;
+}
+
 /// One source URL to acquire.
 class AcquisitionRequest {
   const AcquisitionRequest({
@@ -13,6 +63,7 @@ class AcquisitionRequest {
     this.format,
     this.identify,
     this.acceptBestMatch,
+    this.playlistCopy,
   });
 
   /// The source URL: a single video, a playlist, or a channel the acquisition
@@ -49,6 +100,13 @@ class AcquisitionRequest {
   /// and when it does not. Decided when the acquisition is accepted and carried
   /// by the task, as `identify` is.
   final bool? acceptBestMatch;
+
+  /// Also makes a playlist of the caller's own from the one the link names,
+  /// holding its tracks in the source's order. Only for `mediaType` `music` and
+  /// a link that names a playlist: a video, a channel or an audiobook answers
+  /// `invalid-request`. It is made before the download is queued, and a request
+  /// that is refused or fails leaves none.
+  final AcquisitionPlaylistCopy? playlistCopy;
 }
 
 /// One upload batch.

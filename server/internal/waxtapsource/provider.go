@@ -241,7 +241,8 @@ func (p *Provider) Enumerate(ctx context.Context, req source.Request) (*source.E
 // It leaves the second look's held entries alone: a lookup there would
 // hand an aired premiere to the one-shot reader and forget it before the
 // subscription saw it. The listing reports its pages and lookups to
-// opts.Progress, and to opts.OnCut that it stopped at the cap.
+// opts.Progress, to opts.OnCut that it stopped at the cap, and to
+// opts.OnLeftOut each entry it leaves out.
 func (p *Provider) EnumerateOnce(ctx context.Context, req source.Request, opts syncsource.EnumerateOptions) (*source.Enumeration, error) {
 	return p.enumerate(ctx, req, nil, opts)
 }
@@ -276,6 +277,11 @@ func (p *Provider) enumerate(ctx context.Context, req source.Request, pending Pe
 			feed.ImageURL = v.CoverURL()
 		}
 	}
+	leftOut := func(e waxtap.PlaylistEntry, why error) {
+		if eo.OnLeftOut != nil {
+			eo.OnLeftOut(syncsource.LeftOut{ID: e.VideoID, Title: e.Title, URL: watchURL(e.VideoID), After: len(feed.Episodes), Err: why})
+		}
+	}
 	failures, wholesale := p.enrichFailures(pl)
 	deferred := false
 	listed := make(listings, len(pl.Entries))
@@ -285,6 +291,7 @@ func (p *Provider) enumerate(ctx context.Context, req source.Request, pending Pe
 			// It cannot download until the broadcast ends; see the cursor below.
 			p.log.Debug("skipping live youtube entry", "video", entry.VideoID, "live", entry.LiveStatus.String())
 			listed.note(entry.VideoID, listedLive)
+			leftOut(entry, liveReason(entry))
 			continue
 		}
 		if ferr, ok := failures[entry.Index]; ok {
@@ -297,6 +304,7 @@ func (p *Provider) enumerate(ctx context.Context, req source.Request, pending Pe
 				// does.
 				p.log.Debug("holding youtube entry its lookup found live", "video", entry.VideoID, "err", ferr)
 				listed.note(entry.VideoID, listedLive)
+				leftOut(entry, ferr)
 				continue
 			case wholesale || errors.Is(ferr, waxtap.ErrTemporarilyUnavailable):
 				// Not a verdict about this video: enrichment ran out of
@@ -319,6 +327,7 @@ func (p *Provider) enumerate(ctx context.Context, req source.Request, pending Pe
 				} else {
 					listed.note(entry.VideoID, listedDropped)
 				}
+				leftOut(entry, ferr)
 				continue
 			default:
 				return nil, sourceErr(ctx, "waxtapsource.Enumerate", ferr)
@@ -714,6 +723,15 @@ func enrichEpisode(ep *model.FeedEpisode, v *waxtap.Video) {
 // without a lookup and which cannot download until it ends.
 func liveEntry(e waxtap.PlaylistEntry) bool {
 	return e.LiveStatus == waxtap.LiveNow || e.LiveStatus == waxtap.LiveUpcoming
+}
+
+// liveReason is a live entry's badge as the refusal its download would
+// meet.
+func liveReason(e waxtap.PlaylistEntry) error {
+	if e.LiveStatus == waxtap.LiveUpcoming {
+		return waxtap.ErrLiveNotStarted
+	}
+	return waxtap.ErrLiveContent
 }
 
 // skipClass lists the WaxTap availability sentinels that mean "this one video

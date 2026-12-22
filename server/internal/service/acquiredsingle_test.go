@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -125,7 +126,7 @@ func TestASearchedFieldWinsOverTheParse(t *testing.T) {
 			t.Parallel()
 			ctx, svc, uc := managedUploadFixture(t)
 			id := stagedSingle(t, ctx, svc, uc, "Nas - How Ya Livin' (Official Video)", []string{"Blue Room Records"}, parse, c.searched)
-			if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", true); err != nil {
+			if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", new(true)); err != nil {
 				t.Fatal(err)
 			}
 			if it := entryItem(t, ctx, svc, id); it.Artist != c.artist || it.Title != c.title {
@@ -165,7 +166,7 @@ func TestThePreviewIsWhatTheDecisionWrites(t *testing.T) {
 			if staged.SuggestedName == nil || *staged.SuggestedName != c.want {
 				t.Errorf("staged preview = %+v, want %+v", staged.SuggestedName, c.want)
 			}
-			if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", true); err != nil {
+			if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", new(true)); err != nil {
 				t.Fatal(err)
 			}
 			if it := entryItem(t, ctx, svc, id); it.Artist != c.want.Artist || it.Title != c.want.Title {
@@ -187,8 +188,8 @@ func TestThePreviewIsWhatTheDecisionWrites(t *testing.T) {
 
 // A decision that files under the suggestion records the name it filed the
 // track under, even when nothing needed writing, so the decided entry
-// names its chosen row. An unofficial one files under it with or without
-// the flag. One that did not use it records none, and an import as an
+// names its chosen row. An unofficial one files under it unless the flag
+// is false. One that did not use it records none, and an import as an
 // audiobook writes none and records none.
 func TestADecisionRecordsTheNameItFiledUnder(t *testing.T) {
 	t.Parallel()
@@ -199,17 +200,19 @@ func TestADecisionRecordsTheNameItFiledUnder(t *testing.T) {
 		name, action, medium string
 		title                string
 		artist               string
-		use                  bool
+		use                  *bool
 		filed                *ReviewNameDTO
 		reads                string
 	}{
-		{"as-is with the suggestion", "as-is", "", raw, "Blue Room Records", true, named, "How Ya Livin'"},
-		{"unofficial with the suggestion", "unofficial", "", raw, "Blue Room Records", true, named, "How Ya Livin'"},
-		{"unofficial without the flag", "unofficial", "", raw, "Blue Room Records", false, named, "How Ya Livin'"},
-		{"as-is reading the name already", "as-is", "", "How Ya Livin'", "Nas", true, named, "How Ya Livin'"},
-		{"as-is without it", "as-is", "", raw, "Blue Room Records", false, nil, raw},
-		{"an audiobook import", "as-is", "audiobook", raw, "Blue Room Records", true, nil, raw},
-		{"an audiobook import marked unofficial", "unofficial", "audiobook", raw, "Blue Room Records", false, nil, raw},
+		{"as-is with the suggestion", "as-is", "", raw, "Blue Room Records", new(true), named, "How Ya Livin'"},
+		{"unofficial with the suggestion", "unofficial", "", raw, "Blue Room Records", new(true), named, "How Ya Livin'"},
+		{"unofficial without the flag", "unofficial", "", raw, "Blue Room Records", nil, named, "How Ya Livin'"},
+		{"unofficial with the delivered tags", "unofficial", "", raw, "Blue Room Records", new(false), nil, raw},
+		{"as-is reading the name already", "as-is", "", "How Ya Livin'", "Nas", new(true), named, "How Ya Livin'"},
+		{"as-is without it", "as-is", "", raw, "Blue Room Records", nil, nil, raw},
+		{"as-is with the flag false", "as-is", "", raw, "Blue Room Records", new(false), nil, raw},
+		{"an audiobook import", "as-is", "audiobook", raw, "Blue Room Records", new(true), nil, raw},
+		{"an audiobook import marked unofficial", "unofficial", "audiobook", raw, "Blue Room Records", nil, nil, raw},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -236,15 +239,15 @@ func TestADecisionRecordsTheNameItFiledUnder(t *testing.T) {
 }
 
 // An unofficial decision on a download that offers a suggestion files it
-// under the suggested name whether or not the flag is sent, a searched
-// field winning, and marks it: the queue's own unofficial sends no flag.
+// under the suggested name where the flag is true or absent, a searched
+// field winning, and marks it: a bulk decision sends no flag.
 func TestUnofficialFilesADownloadUnderItsSuggestedName(t *testing.T) {
 	t.Parallel()
 	const raw = "Nas - How Ya Livin' (Official Video)"
 	want := ReviewNameDTO{Artist: "Nasir Jones", Title: "How Ya Livin'"}
-	for _, use := range []bool{false, true} {
+	for _, use := range []*bool{nil, new(true)} {
 		name := "without the flag"
-		if use {
+		if use != nil {
 			name = "with the flag"
 		}
 		t.Run(name, func(t *testing.T) {
@@ -272,6 +275,66 @@ func TestUnofficialFilesADownloadUnderItsSuggestedName(t *testing.T) {
 			}
 			if d.FiledName == nil || *d.FiledName != want {
 				t.Errorf("filed name = %+v, want %+v", d.FiledName, want)
+			}
+		})
+	}
+}
+
+// An unofficial decision sending the flag false marks the download under
+// the tags it was delivered with: it records no filed name, and a revert
+// takes the mark back.
+func TestUnofficialKeepsTheDeliveredTagsWhereAsked(t *testing.T) {
+	t.Parallel()
+	const raw = "Nas - How Ya Livin' (Official Video)"
+	ctx, svc, uc := managedUploadFixture(t)
+	id := stagedSingle(t, ctx, svc, uc, raw, []string{"Blue Room Records"},
+		&reviewOverride{Artist: "Nas", Title: "How Ya Livin'"}, nil)
+	got, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "unofficial", "", "", new(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != reviewUnofficial || !got.Revertible || got.FiledName != nil {
+		t.Errorf("decided entry = %s (revertible %v, filed %+v), want unofficial, revertible and no filed name",
+			got.Status, got.Revertible, got.FiledName)
+	}
+	delivered := func(when string) *model.ItemView {
+		it := entryItem(t, ctx, svc, id)
+		if it.Artist != "Blue Room Records" || it.Title != raw {
+			t.Errorf("%s, the track reads %q by %q, want its delivered tags", when, it.Title, it.Artist)
+		}
+		return it
+	}
+	it := delivered("decided")
+	if values, locked := releaseStatus(t, ctx, svc, it.PID); !slices.Equal(values, []string{releaseStatusUnofficial}) || !locked {
+		t.Errorf("mark = %q (locked %v), want it set and locked", values, locked)
+	}
+	if _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); err != nil {
+		t.Fatal(err)
+	}
+	it = delivered("reverted")
+	if values, locked := releaseStatus(t, ctx, svc, it.PID); len(values) != 0 || locked {
+		t.Errorf("mark after the revert = %q (locked %v), want none", values, locked)
+	}
+}
+
+// An entry that offers no suggestion takes the flag either way with an
+// unofficial decision, which has no name to file it under.
+func TestUnofficialWithNoSuggestionTakesTheFlagEitherWay(t *testing.T) {
+	t.Parallel()
+	for _, use := range []bool{false, true} {
+		t.Run(strconv.FormatBool(use), func(t *testing.T) {
+			t.Parallel()
+			ctx, svc, uc := managedUploadFixture(t)
+			id := stagedSingle(t, ctx, svc, uc, "Slow Burn", []string{"Nas"}, nil, nil)
+			got, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "unofficial", "", "", new(use))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Status != reviewUnofficial || got.FiledName != nil {
+				t.Errorf("decided entry = %s (filed %+v), want unofficial and no filed name", got.Status, got.FiledName)
+			}
+			if it := entryItem(t, ctx, svc, id); it.Artist != "Nas" || it.Title != "Slow Burn" {
+				t.Errorf("filed as %q by %q, want its own tags", it.Title, it.Artist)
 			}
 		})
 	}
@@ -313,11 +376,11 @@ func TestADownloadTheLibraryHoldsRecordsNoFiledName(t *testing.T) {
 	suggested := &reviewOverride{Artist: "Nas", Title: "How Ya Livin'"}
 	ctx, svc, uc := managedUploadFixture(t)
 	first := stagedSingle(t, ctx, svc, uc, raw, []string{"Blue Room Records"}, suggested, nil)
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, first, "as-is", "", "", true); err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, first, "as-is", "", "", new(true)); err != nil {
 		t.Fatal(err)
 	}
 	again := stagedSingle(t, ctx, svc, uc, raw, []string{"Blue Room Records"}, suggested, nil)
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, again, "as-is", "", "", true); err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, again, "as-is", "", "", new(true)); err != nil {
 		t.Fatal(err)
 	}
 	if _, p := decidedEntry(t, ctx, svc, again); len(p.Tracks) != 1 || !p.Tracks[0].heldBefore() {
@@ -339,7 +402,7 @@ func TestASuggestionKeepsALockedHandEdit(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc := managedUploadFixture(t)
 	_, id := pendingUploadEntry(t, ctx, svc, uc)
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false); err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	e, err := svc.db.ReviewEntryByID(ctx, id)
@@ -413,7 +476,7 @@ func TestASuggestionKeepsEveryCreditedArtist(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc := managedUploadFixture(t)
 	_, id := pendingUploadEntry(t, ctx, svc, uc)
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false); err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	e, err := svc.db.ReviewEntryByID(ctx, id)
@@ -484,10 +547,10 @@ func TestAnAudiobookImportIgnoresUseSuggested(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc := managedUploadFixture(t)
 	_, id := pendingUploadEntry(t, ctx, svc, uc)
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", true); KindOf(err) != KindInvalid {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", new(true)); KindOf(err) != KindInvalid {
 		t.Fatalf("as music = %v, want invalid: the entry offers no suggestion", err)
 	}
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "audiobook", true); err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "audiobook", new(true)); err != nil {
 		t.Fatalf("as an audiobook = %v, want it to stand", err)
 	}
 }
@@ -525,7 +588,7 @@ func TestARevertedDownloadGetsItsSinglesAlbum(t *testing.T) {
 	if err := f.svc.db.UpdateReviewEntry(f.ctx, e); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", false); err != nil {
+	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
 	if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, e.ID); err != nil {
@@ -546,7 +609,7 @@ func TestACreditTheArtistLineDoesNotSpellCounts(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc := managedUploadFixture(t)
 	_, id := pendingUploadEntry(t, ctx, svc, uc)
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false); err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	_, p := decidedEntry(t, ctx, svc, id)
@@ -582,7 +645,7 @@ func TestADownloadTheLibraryHoldsPreviewsItsItem(t *testing.T) {
 	own := ReviewNameDTO{Artist: "Some Channel", Title: raw}
 	ctx, svc, uc := managedUploadFixture(t)
 	first := stagedSingle(t, ctx, svc, uc, item.Title, []string{item.Artist}, nil, nil)
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, first, "as-is", "", "", false); err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, first, "as-is", "", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	outsider := memberCtx(t, ctx, svc, "outsider")
@@ -608,7 +671,7 @@ func TestADownloadTheLibraryHoldsPreviewsItsItem(t *testing.T) {
 	}
 	preview("staged", uc, item)
 	asOutsider("staged, unseen")
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, again, "as-is", "", "", true); err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, again, "as-is", "", "", new(true)); err != nil {
 		t.Fatal(err)
 	}
 	if _, p := decidedEntry(t, ctx, svc, again); len(p.Tracks) != 1 || !p.Tracks[0].heldBefore() {

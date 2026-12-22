@@ -56,18 +56,19 @@ test('review a queued match with the keyboard', async ({ app }) => {
     await app.review.open(entryId);
     expect(app.nav.location(), 'this row is what opened').toContain(entryId);
     await app.review.press('Escape');
-    await expect(app.review.asIs()).toBeHidden();
+    await expect(app.review.approveButton()).toBeHidden();
     await app.review.press('e');
-    await app.review.asIs().waitFor({ timeout: T.assert });
+    await app.review.approveButton().waitFor({ timeout: T.assert });
     expect(app.nav.location(), 'the cursor stayed on this entry').toContain(entryId);
   }).toPass({ timeout: T.fetch });
 
-  // The entry screen offers the as-is decision (no candidates to
-  // approve). Accept it, which moves off the decided entry: to the queue
+  // With no candidates nothing is picked: take the tags as delivered and
+  // approve them, which moves off the decided entry: to the queue
   // on a narrow window, to its neighbour beside the queue on a wide one.
   // Asserted by absence alone, since the neighbour is whatever another
   // worker has queued.
-  await app.review.asIs().click();
+  await app.review.pick(app.review.deliveredAnswer());
+  await app.review.approve(entryId);
   await expect
     .poll(() => app.nav.location(), {
       timeout: T.nav,

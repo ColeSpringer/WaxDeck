@@ -455,7 +455,7 @@ void main() {
     await _go(tester, container, WaxRoute.reviewEntry('rv-1'));
     expect(find.byType(ReviewEntryScreen), findsOneWidget);
 
-    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewAsIs));
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewSkip));
     await tester.pumpAndSettle();
     expect(find.byType(ReviewScreen), findsOneWidget);
     expect(_location(container), WaxRoute.review);
@@ -483,7 +483,7 @@ void main() {
     await _go(tester, container, WaxRoute.tasks);
     await _go(tester, container, WaxRoute.reviewEntry('rv-1'));
 
-    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewAsIs));
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewSkip));
     await tester.pump();
     await _back(tester);
     expect(find.byType(TasksScreen), findsOneWidget);
@@ -517,7 +517,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(ReviewEntryScreen), findsOneWidget);
 
-    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewAsIs));
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewSkip));
     await tester.pumpAndSettle();
     expect(find.byType(ReviewScreen), findsOneWidget);
     expect(_location(container), WaxRoute.review);
@@ -552,7 +552,7 @@ void main() {
         'to the one decided', (tester) async {
       final container = await openFromAlbum(tester);
 
-      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewAsIs));
+      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewSkip));
       await tester.pumpAndSettle();
       expect(_location(container), WaxRoute.reviewEntry('rv-2'));
       expect(paneEntry(tester), 'rv-2');
@@ -568,7 +568,7 @@ void main() {
         'preceded the queue', (tester) async {
       final container = await openFromAlbum(tester, ids: const ['rv-1']);
 
-      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewAsIs));
+      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewSkip));
       await tester.pumpAndSettle();
       expect(_location(container), WaxRoute.review);
       expect(find.bySemanticsIdentifier(SemanticsIds.reviewPane), findsNothing);
@@ -649,7 +649,7 @@ void main() {
       await _openReviewRow(tester, 'rv-2');
       await _openReviewRow(tester, 'rv-1');
 
-      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewAsIs));
+      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewSkip));
       await tester.pumpAndSettle();
       expect(paneEntry(tester), 'rv-2');
 

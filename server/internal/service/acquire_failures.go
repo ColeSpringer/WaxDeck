@@ -136,6 +136,19 @@ func sourceTrouble(err error) bool {
 	return false
 }
 
+// signInWalled reports a source asking for a sign-in, which is an age gate's
+// answer and a bot check's alike.
+func signInWalled(err error) bool {
+	reason, verdict := acquireReason(err)
+	return reason == reasonVideoPrivate && !verdict
+}
+
+// refusedForGood reports a refusal no later try changes.
+func refusedForGood(err error) bool {
+	_, verdict := acquireReason(err)
+	return verdict
+}
+
 // sourceThrottled reports a source asking to be left alone for a while.
 func sourceThrottled(err error) bool {
 	reason, _ := acquireReason(err)

@@ -2170,7 +2170,7 @@ func (l *Ingest) settleImportedUploads(ctx context.Context, entry *wdb.ReviewEnt
 	if err != nil {
 		return
 	}
-	completedMapRow := false
+	var landed []string
 	for _, r := range rows {
 		if r.State != uploadStaged {
 			continue
@@ -2196,20 +2196,17 @@ func (l *Ingest) settleImportedUploads(ctx context.Context, entry *wdb.ReviewEnt
 			if err != nil {
 				l.log.Warn("completing source map row", "upload", r.ID, "err", err)
 			}
-			completedMapRow = completedMapRow || changed
+			if changed {
+				landed = append(landed, r.ID)
+			}
 		}
 		_ = os.RemoveAll(filepath.Join(l.stagingDir, r.ID))
 		l.emitUserEvent(ctx, r.UserID, eventUpload, r.ID)
 	}
-	if completedMapRow {
-		// A sync download just became an item, so the bindings waiting
-		// on it should attach at the sweeper's next tick rather than at
-		// their next interval - which is what makes "joins once its
-		// review entry resolves" mean a minute, not a day.
-		if err := l.db.MarkLivePlaylistSourcesDue(ctx); err != nil {
-			l.log.Warn("re-arming playlist sources after a settle", "err", err)
-		}
-	}
+	// The playlists waiting on what just became an item attach it at the
+	// sweeper's next tick rather than at their next interval, which is what
+	// makes "joins once its review entry resolves" mean a minute, not a day.
+	l.Playlists.wakeWaiting(ctx, landed, false)
 }
 
 // scrubStoragePaths strips server filesystem layout from a message

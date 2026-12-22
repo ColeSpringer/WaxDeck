@@ -17,12 +17,12 @@ import (
 // the path to take. A link that is not a video, playlist or channel is
 // refused before anything is asked.
 func (p *Provider) Probe(ctx context.Context, url string, wantPlaylist bool) (syncsource.AcquireTarget, error) {
-	shape, err := linkShape(url, wantPlaylist)
+	link, err := linkShape(url, wantPlaylist)
 	if err != nil {
 		return syncsource.AcquireTarget{}, err
 	}
-	target := syncsource.AcquireTarget{Shape: shape}
-	if shape == syncsource.ShapeVideo {
+	target := syncsource.AcquireTarget{Shape: link.Shape}
+	if link.Shape == syncsource.ShapeVideo {
 		v, err := p.tap.Info(ctx, url, waxtap.InfoBasic)
 		if err != nil {
 			return target, sourceErr(ctx, "waxtapsource.Probe", err)
@@ -40,28 +40,28 @@ func (p *Provider) Probe(ctx context.Context, url string, wantPlaylist bool) (sy
 
 // LinkShape decides what a link names without the network, refusing one
 // that is not a video, playlist or channel.
-func (p *Provider) LinkShape(url string, wantPlaylist bool) (string, error) {
+func (p *Provider) LinkShape(url string, wantPlaylist bool) (syncsource.Link, error) {
 	return linkShape(url, wantPlaylist)
 }
 
 // linkShape classifies a link without the network.
-func linkShape(url string, wantPlaylist bool) (string, error) {
+func linkShape(url string, wantPlaylist bool) (syncsource.Link, error) {
 	l, err := waxtap.Classify(url)
 	if err != nil {
-		return "", &syncsource.Refusal{Reason: syncsource.ReasonUnsupportedURL, Err: err}
+		return syncsource.Link{}, &syncsource.Refusal{Reason: syncsource.ReasonUnsupportedURL, Err: err}
 	}
 	switch l.Kind {
 	case waxtap.LinkVideo:
 		if wantPlaylist && l.PlaylistID != "" {
-			return syncsource.ShapePlaylist, nil
+			return syncsource.Link{Shape: syncsource.ShapePlaylist}, nil
 		}
-		return syncsource.ShapeVideo, nil
+		return syncsource.Link{Shape: syncsource.ShapeVideo, VideoID: l.VideoID}, nil
 	case waxtap.LinkPlaylist:
-		return syncsource.ShapePlaylist, nil
+		return syncsource.Link{Shape: syncsource.ShapePlaylist}, nil
 	case waxtap.LinkChannel:
-		return syncsource.ShapeChannel, nil
+		return syncsource.Link{Shape: syncsource.ShapeChannel}, nil
 	}
-	return "", &syncsource.Refusal{Reason: syncsource.ReasonUnsupportedURL}
+	return syncsource.Link{}, &syncsource.Refusal{Reason: syncsource.ReasonUnsupportedURL}
 }
 
 // notAVideo reports a fetch's refusal of a link that names no single

@@ -122,7 +122,7 @@ func TestAReopenRunsTheSearchASkipCutShort(t *testing.T) {
 		t.Fatal(err)
 	}
 	src.during = func() {
-		if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "skip", "", "", false); err != nil {
+		if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "skip", "", "", nil); err != nil {
 			t.Errorf("skip while searching: %v", err)
 		}
 	}
@@ -181,7 +181,7 @@ func TestASkipUndoneWhileTheSearchRunsKeepsItsResult(t *testing.T) {
 	src := newCutSearch()
 	ctx, svc, uc, id := reopenFixture(t, src)
 	src.during = func() {
-		if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "skip", "", "", false); err != nil {
+		if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "skip", "", "", nil); err != nil {
 			t.Errorf("skip while identifying: %v", err)
 		}
 		if _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); err != nil {
@@ -208,7 +208,7 @@ func TestAReopenAfterAQuietSkipSearchesNothing(t *testing.T) {
 	src := newCutSearch()
 	ctx, svc, uc, id := reopenFixture(t, src)
 	drainIdentify(t, ctx, svc)
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "skip", "", "", false); err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "skip", "", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	got, err := svc.Ingest.RevertReviewEntry(ctx, uc, id)

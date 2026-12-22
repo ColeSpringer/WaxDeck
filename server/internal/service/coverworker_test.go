@@ -605,7 +605,7 @@ func TestAnApprovalOfAFetchedCandidateAsksTheArchiveNothing(t *testing.T) {
 		t.Fatalf("the worker asked %v", asked)
 	}
 	f.covers.forget()
-	_, warnings, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", false)
+	_, warnings, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -719,7 +719,7 @@ func TestAnApprovalDuringABacklogGetsItsCoverInTime(t *testing.T) {
 	stub.waitArrival(t, releasePath(backlogRelease(99)))
 	stub.waitArrival(t, releasePath(backlogRelease(98)))
 
-	_, warnings, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", false)
+	_, warnings, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1247,7 +1247,7 @@ func TestAnEntryDecidedPartWayThroughItsCoversCostsNothingMore(t *testing.T) {
 	if !f.svc.Ingest.drainCandidateCovers(f.ctx) {
 		t.Fatal("the worker did not fetch the entry's first cover")
 	}
-	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, "rv-01DECIDED", "skip", "", "", false); err != nil {
+	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, "rv-01DECIDED", "skip", "", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	drainCovers(t, f.ctx, f.svc)

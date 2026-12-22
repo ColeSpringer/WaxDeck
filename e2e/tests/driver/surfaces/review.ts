@@ -43,11 +43,10 @@ export class Review extends Surface {
     return this.ctx.page.locator(sem(SemanticsIds.reviewPane));
   }
 
-  /// The as-is decision, which is what an entry with no candidates
-  /// offers - and, being on the entry pane rather than the queue, what
-  /// tells the two apart.
-  asIs(): Locator {
-    return this.ctx.page.locator(sem(SemanticsIds.reviewAsIs));
+  /// The open entry's Approve. On the entry pane rather than the queue,
+  /// so what tells the two apart.
+  approveButton(): Locator {
+    return this.ctx.page.locator(sem(SemanticsIds.reviewApprove));
   }
 
   /// The warning on an entry whose files the library already holds.
@@ -77,9 +76,27 @@ export class Review extends Surface {
     return this.ctx.page.locator(sem(SemanticsIds.reviewAnswerSuggested));
   }
 
-  /// The answer that files the entry as an unofficial release.
-  unofficialAnswer(): Locator {
-    return this.ctx.page.locator(sem(SemanticsIds.reviewAnswerUnofficial));
+  /// The answer that files the entry with the tags it was delivered with.
+  deliveredAnswer(): Locator {
+    return this.ctx.page.locator(sem(SemanticsIds.reviewAnswerDelivered));
+  }
+
+  /// The switch under the answers that marks an unofficial release.
+  unofficialSwitch(): Locator {
+    return this.ctx.page.locator(sem(SemanticsIds.reviewUnofficialSwitch));
+  }
+
+  /// Turn that switch on and wait for it to read on. One already on is
+  /// left alone.
+  async markUnofficial(): Promise<void> {
+    const control = this.unofficialSwitch();
+    await clickThrough(control, control.and(this.ctx.page.locator('[aria-checked="true"]')));
+  }
+
+  /// The mark beside the track table's Proposed heading while that switch
+  /// is on.
+  unofficialTag(): Locator {
+    return this.ctx.page.locator(sem(SemanticsIds.reviewUnofficialTag));
   }
 
   /// Pick one of the open entry's answers and wait for it to read picked.
@@ -100,7 +117,7 @@ export class Review extends Surface {
   async approve(entryId: string): Promise<void> {
     await clickUntilRequested(
       this.ctx.page,
-      this.ctx.page.locator(sem(SemanticsIds.reviewApprove)),
+      this.approveButton(),
       entryCall(entryId, 'decide'),
     );
   }
@@ -148,7 +165,7 @@ export class Review extends Surface {
   /// Open one entry and wait for its pane's decision bar.
   async open(entryId: string): Promise<void> {
     await this.row(entryId).click({ force: true });
-    await this.asIs().or(this.addCopy()).waitFor({ timeout: T.assert });
+    await this.approveButton().waitFor({ timeout: T.assert });
   }
 
   /// A key the queue binds. Escape closes the pane, `e` reopens the

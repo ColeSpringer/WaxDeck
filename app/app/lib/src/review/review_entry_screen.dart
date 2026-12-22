@@ -7,6 +7,7 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../media_view.dart';
 import '../notifications/notifications_controller.dart';
 import '../shell/asked_from.dart';
 import '../shell/async_box_face.dart';
@@ -362,8 +363,8 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
   bool _held(ReviewEntryDetail detail) =>
       (_landed || widget.leaving) && detail.status == 'pending';
 
-  /// The answer the entry shows picked, for the medium it is drawn as.
-  ReviewAnswer? _answer(ReviewEntryDetail detail) => resolveReviewAnswer(
+  /// What the entry shows picked, for the medium it is drawn as.
+  ReviewPick _picked(ReviewEntryDetail detail) => resolveReviewPick(
     detail,
     ref.watch(reviewAnswerProvider(widget.entryId)),
     _chosenMedium(detail),
@@ -376,16 +377,19 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
     ref.read(reviewAnswerProvider(widget.entryId).notifier).pick(answer);
   }
 
-  /// Approve: applies the answer picked, read again at the press and at a
-  /// retry, so neither sends one the entry no longer offers.
-  Future<void> _approve() => _claim(_approveWork, () async {
-    final answer = reviewPaneAnswer(ref, widget.entryId);
-    if (answer == null) return;
-    await _send(reviewDecisionFor(answer), retry: _approve);
-  });
+  /// Approve: applies what is picked.
+  Future<void> _approve() => _decideShown('approve', _approveWork);
 
-  /// One of the bar's other decisions. Keep as is sends no flag: it files
-  /// the tags the files carry, never the suggested name.
+  /// Decides [action] by what the entry shows, read again at the press and
+  /// at a retry, so neither sends an answer the entry no longer offers.
+  Future<void> _decideShown(String action, String work) =>
+      _claim(work, () async {
+        final args = reviewKeyDecision(ref, widget.entryId, action);
+        if (args == null) return;
+        await _send(args, retry: () => _decideShown(action, work));
+      });
+
+  /// One of the bar's other decisions, which take nothing picked.
   Future<void> _decide(String action) => _claim(
     action,
     () => _send((
@@ -521,7 +525,9 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
           if (_decides('skip')) unawaited(_decide('skip'));
         },
         const SingleActivator(LogicalKeyboardKey.keyU): () {
-          if (_decides('unofficial')) unawaited(_decide('unofficial'));
+          if (_decides('unofficial')) {
+            unawaited(_decideShown('unofficial', 'unofficial'));
+          }
         },
         ...reviewRowKeys(ref, () => widget.entryId),
       };
@@ -616,7 +622,7 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
             child: ShellMessageClearance(
               child: _ActionBar(
                 detail: value,
-                answer: _answer(value),
+                answer: _picked(value).answer,
                 busy:
                     _held(value) ||
                     pending.contains(PendingAction.reviewEntry(widget.entryId)),
@@ -720,7 +726,7 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
         .watch(pendingActionsProvider)
         .contains(PendingAction.reviewEntry(widget.entryId));
     final medium = _chosenMedium(detail);
-    final answer = _answer(detail);
+    final picked = _picked(detail);
     // Ungated on poor results: a right-looking guess can still be the
     // wrong release. Music only, because the identify worker returns
     // immediately for anything else, so the medium the switch shows
@@ -835,12 +841,15 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
               searching: searching,
               compact: false,
             )
-          else
+          else if (medium == MediaType.music)
             // No sentence: the rows under it are the ways out.
             EmptyState(
               glyph: WaxIcons.search,
               title: l10n.reviewNoCandidatesTitle,
             )
+          else
+            // A book is never searched for.
+            const SizedBox.shrink()
         // A search that got no answer leaves the earlier candidates in
         // place, so the failure is said above them instead of letting them
         // read as what the search found.
@@ -856,8 +865,10 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
         ReviewAnswers(
           detail: detail,
           medium: medium,
-          answer: answer,
+          pick: picked,
           onPick: (answer) => _pick(detail, answer),
+          onUnofficial: (on) =>
+              reviewMarkUnofficial(ref, widget.entryId, unofficial: on),
         ),
         // Under the answers, folded: a way out when none of them is right.
         if (searchable) ...<Widget>[
@@ -881,7 +892,7 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
         SectionHeader(title: l10n.reviewTracksTitle),
         FocusTraversalOrder(
           order: const NumericFocusOrder(_focusTable),
-          child: _DiffTable(detail: detail, answer: answer, medium: medium),
+          child: _DiffTable(detail: detail, medium: medium, pick: picked),
         ),
       ],
     );
@@ -1067,21 +1078,13 @@ class _ActionBar extends StatelessWidget {
                     busy: busyBy(_approveWork),
                     onPressed: busy || answer == null ? null : onApprove,
                   ),
-                  // Every file holds audio the library has, so each joins
-                  // an item as its copy: keeping it as is adds the copy.
+                  // Every file holds audio the library has, so no row can
+                  // be picked and each joins an item as its copy.
                   if (reviewAllCopies(detail))
                     WaxButton(
                       label: l10n.reviewActionAddCopy,
                       kind: WaxButtonKind.tonal,
                       semanticsId: SemanticsIds.reviewAddCopy,
-                      busy: busyBy('as-is'),
-                      onPressed: busy ? null : () => onDecide('as-is'),
-                    )
-                  else
-                    WaxButton(
-                      label: l10n.reviewActionAsIs,
-                      kind: WaxButtonKind.tonal,
-                      semanticsId: SemanticsIds.reviewAsIs,
                       busy: busyBy('as-is'),
                       onPressed: busy ? null : () => onDecide('as-is'),
                     ),
@@ -1460,19 +1463,18 @@ class _Header extends StatelessWidget {
 class _DiffTable extends StatelessWidget {
   const _DiffTable({
     required this.detail,
-    required this.answer,
     required this.medium,
+    required this.pick,
   });
 
   final ReviewEntryDetail detail;
 
-  /// The answer the entry shows picked, which the Proposed column
-  /// previews. Null leaves the column empty.
-  final ReviewAnswer? answer;
-
-  /// The medium the entry is drawn as, which decides whether an
-  /// unofficial release takes the suggested name.
+  /// What the entry is imported as.
   final MediaType medium;
+
+  /// What the entry shows picked, which the Proposed column previews. No
+  /// answer leaves the column empty.
+  final ReviewPick pick;
 
   /// What the two columns and the row menu need side by side before the
   /// header stops reading. Below it each row stacks its two values.
@@ -1482,7 +1484,7 @@ class _DiffTable extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = WaxColors.of(context);
     final l10n = context.l10n;
-    final proposal = _TableProposal.of(detail, answer, medium);
+    final proposal = _TableProposal.of(detail, pick.answer);
     final missing = proposal.missingTitles;
     return Container(
       decoration: BoxDecoration(
@@ -1615,6 +1617,7 @@ class _DiffTable extends StatelessWidget {
 
   Widget _headerRow(AppLocalizations l10n, WaxColors colors, bool stacked) {
     final style = WaxType.overline.copyWith(color: colors.textSecondary);
+    final proposed = Text(l10n.reviewDiffProposed, style: style);
     return Container(
       color: colors.surface2,
       padding: const EdgeInsets.symmetric(
@@ -1624,7 +1627,25 @@ class _DiffTable extends StatelessWidget {
       // Stacked as the rows are, so it says which line is which.
       child: _DiffCells(
         current: Text(l10n.reviewDiffCurrent, style: style),
-        proposed: Text(l10n.reviewDiffProposed, style: style),
+        proposed: pick.unofficial
+            ? Wrap(
+                spacing: WaxSpace.s8,
+                runSpacing: WaxSpace.s4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: <Widget>[
+                  proposed,
+                  Semantics(
+                    identifier: SemanticsIds.reviewUnofficialTag,
+                    container: true,
+                    child: DomainBadge(
+                      waxDomainOf(medium),
+                      label: l10n.reviewDiffUnofficialTag,
+                      compact: true,
+                    ),
+                  ),
+                ],
+              )
+            : proposed,
         stacked: stacked,
       ),
     );
@@ -1644,14 +1665,10 @@ class _TableProposal {
     this.spansDiscs = false,
   });
 
-  /// [answer] on [detail], imported as [medium]. Never a change the
-  /// server will not make: the suggested name is the server's own reading
-  /// of what the track becomes, never one worked out here.
-  factory _TableProposal.of(
-    ReviewEntryDetail detail,
-    ReviewAnswer? answer,
-    MediaType medium,
-  ) {
+  /// [answer] on [detail]. Never a change the server will not make: the
+  /// suggested name is the server's own reading of what the track becomes,
+  /// never one worked out here.
+  factory _TableProposal.of(ReviewEntryDetail detail, ReviewAnswer? answer) {
     final tracks = detail.tracks;
     final none = _TableProposal(
       files: List<_Proposed>.filled(tracks.length, const _NoProposal()),
@@ -1689,10 +1706,14 @@ class _TableProposal {
           missingTitles: release.missingTitles,
           spansDiscs: (release.mediaCount ?? 0) > 1 || discs.length > 1,
         );
-      case ReviewSuggestedAnswer() || ReviewUnofficialAnswer():
-        // The name is the entry's one track's. Any other file keeps what
-        // it reads.
-        final name = _filedName(detail, answer, medium);
+      case ReviewDeliveredAnswer():
+        return _TableProposal(
+          files: <_Proposed>[for (final track in tracks) _Values.kept(track)],
+        );
+      case ReviewSuggestedAnswer():
+        // The name is the entry's one track's: decided, the one it was
+        // filed under. Any other file keeps what it reads.
+        final name = detail.filedName ?? detail.suggestedName;
         return _TableProposal(
           files: <_Proposed>[
             for (final (i, track) in tracks.indexed)
@@ -1728,24 +1749,6 @@ class _TableProposal {
     _ when release.compilation ?? false => track.artist,
     _ => release.artist,
   };
-
-  /// The name [answer] files the entry's track under, null for none.
-  /// Decided, the one the decision filed it under. Pending, what the
-  /// server says the track reads under the suggested name, which an
-  /// unofficial release takes only imported as music.
-  static ReviewName? _filedName(
-    ReviewEntryDetail detail,
-    ReviewAnswer answer,
-    MediaType medium,
-  ) {
-    if (detail.status != 'pending') return detail.filedName;
-    return switch (answer) {
-      ReviewSuggestedAnswer() => detail.suggestedName,
-      ReviewUnofficialAnswer() when medium == MediaType.music =>
-        detail.suggestedName,
-      _ => null,
-    };
-  }
 
   /// Per file, by its index in the entry's tracks.
   final List<_Proposed> files;

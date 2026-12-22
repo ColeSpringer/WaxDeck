@@ -38,10 +38,10 @@ import (
 // else's uploads.
 const (
 	// uploadBurst is what an account may spend at once. What is left to
-	// charge is the durable state: opening a session, sealing one,
-	// opening or finalizing a batch, starting an acquisition. A folder
-	// of a thousand files spends two of these a file and is nowhere
-	// near this once the refill is counted.
+	// charge is the durable state (opening a session, sealing one,
+	// opening or finalizing a batch, starting an acquisition) and asking
+	// a source what a link names. A folder of a thousand files spends two
+	// of these a file and is nowhere near this once the refill is counted.
 	uploadBurst = 600
 
 	// uploadRefill is the sustained ceiling, per second. Sixty sessions

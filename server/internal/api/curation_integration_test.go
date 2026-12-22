@@ -974,8 +974,18 @@ func (f *fakeAcquireSource) title() string {
 
 func (f *fakeAcquireSource) SourceType() model.SourceType { return model.SourceYouTube }
 
-func (f *fakeAcquireSource) LinkShape(rawURL string, wantPlaylist bool) (string, error) {
-	return fakeLinkShape(rawURL, wantPlaylist)
+func (f *fakeAcquireSource) LinkShape(rawURL string, wantPlaylist bool) (syncsource.Link, error) {
+	return fakeLink(rawURL, wantPlaylist)
+}
+
+// fakeLink is fakeLinkShape with the id of the video a link names.
+func fakeLink(rawURL string, wantPlaylist bool) (syncsource.Link, error) {
+	shape, err := fakeLinkShape(rawURL, wantPlaylist)
+	link := syncsource.Link{Shape: shape}
+	if u, perr := url.Parse(rawURL); perr == nil && shape == syncsource.ShapeVideo {
+		link.VideoID = u.Query().Get("v")
+	}
+	return link, err
 }
 
 func (f *fakeAcquireSource) Probe(_ context.Context, rawURL string, wantPlaylist bool) (syncsource.AcquireTarget, error) {

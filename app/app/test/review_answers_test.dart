@@ -16,17 +16,23 @@ import 'row_nodes.dart';
 import 'wax_finders.dart';
 
 /// The entry's answers drawn as rows: the candidates, the suggested name
-/// and an unofficial release, which one is picked, and what each says.
+/// and the tags delivered, which one is picked, what each says, and the
+/// switch under them that marks an unofficial release.
 void main() {
   const suggestion = ReviewOverride(artist: 'Mono Tides', title: 'Long Dive');
   const named = ReviewName(artist: 'Mono Tides', title: 'Long Dive');
   const oneFile = [
-    ReviewTrack(path: 'a.webm', title: 'Long Dive [4K]', durationMs: 200000),
+    ReviewTrack(
+      path: 'a.webm',
+      title: 'Mono Tides - Long Dive [4K]',
+      artist: 'TidesVEVO',
+      durationMs: 200000,
+    ),
   ];
   final mb1 = SemanticsIds.candidate('mb-1');
   final mb2 = SemanticsIds.candidate('mb-2');
   const suggestedRow = SemanticsIds.reviewAnswerSuggested;
-  const unofficialRow = SemanticsIds.reviewAnswerUnofficial;
+  const deliveredRow = SemanticsIds.reviewAnswerDelivered;
 
   /// An acquired single that offers a suggested name, which every row
   /// kind is drawn for.
@@ -36,6 +42,7 @@ void main() {
     ReviewName? filedName,
     ReviewOverride? identifyOverride,
     List<ReviewCandidate>? candidates,
+    List<ReviewTrack> tracks = oneFile,
   }) => reviewDetail(
     origin: 'acquisition',
     status: status,
@@ -45,7 +52,7 @@ void main() {
     filedName: filedName,
     identifyOverride: identifyOverride,
     candidates: candidates,
-    tracks: oneFile,
+    tracks: tracks,
   );
 
   Finder row(String id) => find.bySemanticsIdentifier(id);
@@ -65,6 +72,13 @@ void main() {
     await tester.tap(row(id));
     await tester.pumpAndSettle();
   }
+
+  /// The examples behind the unofficial switch's info mark.
+  Finder unofficialExamples() => find.byWidgetPredicate(
+    (w) =>
+        w is WaxInfoTip &&
+        w.message == 'An edit, remix or mix no label released',
+  );
 
   VoidCallback? approve(WidgetTester tester) => tester
       .widget<WaxButton>(waxControl<WaxButton>(SemanticsIds.reviewApprove))
@@ -89,7 +103,7 @@ void main() {
     for (final (kind, id, action, mbid, flag) in [
       ('a candidate', mb2, 'approve', 'mb-2', null),
       ('the suggested name', suggestedRow, 'as-is', null, true),
-      ('an unofficial release', unofficialRow, 'unofficial', null, null),
+      ('as delivered', deliveredRow, 'as-is', null, null),
     ]) {
       testWidgets(kind, (tester) async {
         final repo = reviewRepoWith(single());
@@ -116,10 +130,10 @@ void main() {
     // The rows under it are the ways out, so it says nothing more.
     expect(find.text('Keep them as they are, or skip.'), findsNothing);
     expect(checked(tester, suggestedRow), CheckedState.isFalse);
-    expect(checked(tester, unofficialRow), CheckedState.isFalse);
+    expect(checked(tester, deliveredRow), CheckedState.isFalse);
     expect(approve(tester), isNull);
 
-    await tapRow(tester, unofficialRow);
+    await tapRow(tester, deliveredRow);
     expect(approve(tester), isNotNull);
   });
 
@@ -341,7 +355,7 @@ void main() {
         of: row(mb1),
         // First, so a phone's two-line cut never takes them.
         matching: find.text(
-          'Unofficial release, 2019, Tidal Works, GB, CD, 12 tracks, '
+          'Bootleg, 2019, Tidal Works, GB, CD, 12 tracks, '
           'deluxe edition',
         ),
       ),
@@ -361,7 +375,9 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(spoken(tester, mb1), contains('Unofficial release, 2019'));
+    expect(spoken(tester, mb1), contains('Bootleg, 2019'));
+    // The switch's name alone, which marks the entry and not a release.
+    expect(find.textContaining('Unofficial release'), findsOneWidget);
     expect(spoken(tester, mb1), startsWith('90%, Long Dive by Mono Tides'));
   });
 
@@ -446,72 +462,193 @@ void main() {
     });
   });
 
-  group('the Unofficial row', () {
-    testWidgets('takes the suggested name where the entry offers one', (
+  group('the As delivered row', () {
+    Finder says(String text) =>
+        find.descendant(of: row(deliveredRow), matching: find.text(text));
+
+    testWidgets("beside a suggested name, reads as the track's tags do", (
       tester,
     ) async {
       await pumpReviewEntry(tester, reviewRepoWith(single()));
+      expect(says('Mono Tides - Long Dive [4K], TidesVEVO'), findsOneWidget);
+      expect(says('As delivered'), findsOneWidget);
       expect(
-        find.descendant(
-          of: row(unofficialRow),
-          matching: find.text('Long Dive, Mono Tides'),
-        ),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(
-          of: row(unofficialRow),
-          matching: find.text('Unofficial release: edit, remix or mix'),
-        ),
-        findsOneWidget,
+        spoken(tester, deliveredRow),
+        'Mono Tides - Long Dive [4K] by TidesVEVO, As delivered',
       );
     });
 
-    testWidgets("keeps the entry's own name otherwise", (tester) async {
+    testWidgets('stands alone where the track reads the suggested name, an '
+        'album naming the entry or not', (tester) async {
+      // The entry's own title is the album, and says nothing of the track.
+      await pumpReviewEntry(
+        tester,
+        reviewRepoWith(
+          single(
+            tracks: const [
+              ReviewTrack(
+                path: 'a.webm',
+                title: 'Long Dive',
+                artist: 'Mono Tides',
+                durationMs: 200000,
+              ),
+            ],
+          ),
+        ),
+      );
+      expect(row(suggestedRow), findsNothing);
+      expect(says('Long Dive, Mono Tides'), findsOneWidget);
+    });
+
+    testWidgets('reads as the header does otherwise', (tester) async {
       await pumpReviewEntry(tester, reviewRepoWith(reviewDetail()));
-      expect(find.bySemanticsIdentifier(suggestedRow), findsNothing);
-      expect(
-        find.descendant(
-          of: row(unofficialRow),
-          matching: find.text('Neon Meridian, The Cardinal Waves'),
-        ),
-        findsOneWidget,
-      );
+      expect(row(suggestedRow), findsNothing);
+      expect(says('Neon Meridian, The Cardinal Waves'), findsOneWidget);
     });
 
-    testWidgets('alone for an audiobook, plainly worded, and approvable once '
-        'picked', (tester) async {
-      final repo = reviewRepoWith(
-        reviewDetail(
-          mediaType: MediaType.audiobook,
-          suggested: suggestion,
-          suggestedName: named,
+    testWidgets('an audiobook, never searched for, is not told that nothing '
+        'was found', (tester) async {
+      await pumpReviewEntry(
+        tester,
+        reviewRepoWith(
+          reviewDetail(mediaType: MediaType.audiobook, candidates: const []),
         ),
       );
+      expect(find.text('No candidates found'), findsNothing);
+      expect(checked(tester, deliveredRow), CheckedState.isTrue);
+    });
+
+    testWidgets('alone for an audiobook, picked from the start', (
+      tester,
+    ) async {
+      final repo = reviewRepoWith(reviewDetail(mediaType: MediaType.audiobook));
       await pumpReviewEntry(tester, repo);
 
-      expect(find.bySemanticsIdentifier(mb1), findsNothing);
-      expect(find.bySemanticsIdentifier(mb2), findsNothing);
-      expect(find.bySemanticsIdentifier(suggestedRow), findsNothing);
+      expect(row(mb1), findsNothing);
+      expect(row(mb2), findsNothing);
+      expect(checked(tester, deliveredRow), CheckedState.isTrue);
       expect(
-        find.descendant(
-          of: row(unofficialRow),
-          matching: find.text('Neon Meridian, The Cardinal Waves'),
-        ),
-        findsOneWidget,
+        unofficialExamples(),
+        findsNothing,
+        reason: 'the examples are of music',
       );
-      expect(
-        find.descendant(
-          of: row(unofficialRow),
-          matching: find.text('Unofficial release'),
-        ),
-        findsOneWidget,
+
+      await pressApprove(tester);
+      expect(repo.decideReviewCalls.single.action, 'as-is');
+      expect(repo.decideReviewCalls.single.useSuggested, isNull);
+    });
+  });
+
+  group('the unofficial switch', () {
+    testWidgets('moves a picked release to the suggested name', (tester) async {
+      await pumpReviewEntry(tester, reviewRepoWith(single()));
+      expect(unofficialExamples(), findsOneWidget);
+      expect(checked(tester, mb1), CheckedState.isTrue);
+
+      await tapUnofficial(tester);
+      expect(reviewUnofficialOn(tester), isTrue);
+      expect(checked(tester, suggestedRow), CheckedState.isTrue);
+    });
+
+    testWidgets('is a node of its own, its info mark no button around the '
+        'rows', (tester) async {
+      await pumpReviewEntry(tester, reviewRepoWith(single()));
+      for (
+        var node = tester.getSemantics(row(mb1)).parent;
+        node != null;
+        node = node.parent
+      ) {
+        final data = node.getSemanticsData();
+        expect(data.flagsCollection.isButton, isFalse, reason: data.label);
+        expect(data.label, isNot(contains('Unofficial release')));
+      }
+    });
+
+    testWidgets('moves it to As delivered where no suggested name is drawn', (
+      tester,
+    ) async {
+      await pumpReviewEntry(tester, reviewRepoWith(reviewDetail()));
+      await tapUnofficial(tester);
+      expect(checked(tester, deliveredRow), CheckedState.isTrue);
+    });
+
+    testWidgets('with nothing picked, picks a name', (tester) async {
+      await pumpReviewEntry(
+        tester,
+        reviewRepoWith(single(candidates: const [])),
       );
       expect(approve(tester), isNull);
+      await tapUnofficial(tester);
+      expect(checked(tester, suggestedRow), CheckedState.isTrue);
+      expect(approve(tester), isNotNull);
+    });
 
-      await tapRow(tester, unofficialRow);
+    testWidgets('a release turns it off, and one own name for the other '
+        'leaves it', (tester) async {
+      await pumpReviewEntry(tester, reviewRepoWith(single()));
+      await tapUnofficial(tester);
+
+      await tapRow(tester, deliveredRow);
+      expect(reviewUnofficialOn(tester), isTrue);
+      await tapRow(tester, suggestedRow);
+      expect(reviewUnofficialOn(tester), isTrue);
+
+      await tapRow(tester, mb2);
+      expect(reviewUnofficialOn(tester), isFalse);
+      expect(checked(tester, mb2), CheckedState.isTrue);
+
+      // Off, it stays off for an own name picked next.
+      await tapRow(tester, deliveredRow);
+      expect(reviewUnofficialOn(tester), isFalse);
+    });
+
+    testWidgets('turned off again, puts back the release it moved from', (
+      tester,
+    ) async {
+      final repo = reviewRepoWith(single());
+      await pumpReviewEntry(tester, repo);
+      await tapUnofficial(tester);
+      await tapUnofficial(tester);
+      expect(reviewUnofficialOn(tester), isFalse);
+      expect(checked(tester, mb1), CheckedState.isTrue);
+
+      // One somebody picked likewise.
+      await tapRow(tester, mb2);
+      await tapUnofficial(tester);
+      expect(checked(tester, suggestedRow), CheckedState.isTrue);
+      await tapUnofficial(tester);
+      expect(checked(tester, mb2), CheckedState.isTrue);
       await pressApprove(tester);
-      expect(repo.decideReviewCalls.single.action, 'unofficial');
+      expect(repo.decideReviewCalls.single.action, 'approve');
+      expect(repo.decideReviewCalls.single.candidateMbid, 'mb-2');
+    });
+
+    testWidgets('turned off again, leaves nothing picked where nothing was', (
+      tester,
+    ) async {
+      await pumpReviewEntry(
+        tester,
+        reviewRepoWith(single(candidates: const [])),
+      );
+      await tapUnofficial(tester);
+      await tapUnofficial(tester);
+      expect(checked(tester, suggestedRow), CheckedState.isFalse);
+      expect(approve(tester), isNull);
+    });
+
+    testWidgets('turned off, leaves a name picked while it was on', (
+      tester,
+    ) async {
+      final repo = reviewRepoWith(single());
+      await pumpReviewEntry(tester, repo);
+      await tapUnofficial(tester);
+      await tapRow(tester, deliveredRow);
+      await tapUnofficial(tester);
+      expect(reviewUnofficialOn(tester), isFalse);
+      expect(checked(tester, deliveredRow), CheckedState.isTrue);
+      await pressApprove(tester);
+      expect(repo.decideReviewCalls.single.action, 'as-is');
+      expect(repo.decideReviewCalls.single.useSuggested, isNull);
     });
   });
 
@@ -520,10 +657,11 @@ void main() {
       ('applied', 'mb-2', null, mb2),
       ('auto-applied', 'mb-1', null, mb1),
       ('as-is', null, named, suggestedRow),
-      ('unofficial', null, named, unofficialRow),
+      ('as-is', null, null, deliveredRow),
+      ('unofficial', null, named, suggestedRow),
+      ('unofficial', null, null, deliveredRow),
       ('reverted', 'mb-1', null, null),
       ('skipped', null, null, null),
-      ('as-is', null, null, null),
     ]) {
       testWidgets('$status${filed == null ? '' : ', filed by name'}', (
         tester,
@@ -534,7 +672,7 @@ void main() {
             single(status: status, appliedMbid: mbid, filedName: filed),
           ),
         );
-        final rows = [mb1, mb2, suggestedRow, unofficialRow];
+        final rows = [mb1, mb2, suggestedRow, deliveredRow];
         for (final id in rows) {
           expect(
             checked(tester, id),
@@ -542,6 +680,12 @@ void main() {
             reason: id,
           );
           expect(enabled(tester, id), Tristate.isFalse, reason: id);
+        }
+        final marked = status == 'unofficial';
+        expect(reviewUnofficialOn(tester), marked ? isTrue : isNull);
+        if (marked) {
+          await tapUnofficial(tester);
+          expect(reviewUnofficialOn(tester), isTrue, reason: 'read-only');
         }
 
         final other = picked == mb1 ? mb2 : mb1;
@@ -569,13 +713,14 @@ void main() {
         ),
       ),
     );
-    for (final id in [mb1, mb2, unofficialRow]) {
+    for (final id in [mb1, mb2, deliveredRow]) {
       expect(checked(tester, id), CheckedState.isFalse, reason: id);
     }
     await tapRow(tester, mb2);
-    await tapRow(tester, unofficialRow);
+    await tapRow(tester, deliveredRow);
     expect(checked(tester, mb2), CheckedState.isFalse);
-    expect(checked(tester, unofficialRow), CheckedState.isFalse);
+    expect(checked(tester, deliveredRow), CheckedState.isFalse);
+    expect(reviewUnofficialOn(tester), isNull);
   });
 
   group('while the entry is identifying', () {
@@ -594,7 +739,7 @@ void main() {
       await frames(tester);
     }
 
-    testWidgets('a candidate cannot be picked, an unofficial release can', (
+    testWidgets('a candidate cannot be picked, the tags delivered can', (
       tester,
     ) async {
       final repo = reviewRepoWith(reviewDetail(identifying: true));
@@ -602,18 +747,18 @@ void main() {
 
       expect(enabled(tester, mb1), Tristate.isFalse);
       expect(enabled(tester, mb2), Tristate.isFalse);
-      expect(enabled(tester, unofficialRow), Tristate.isTrue);
+      expect(enabled(tester, deliveredRow), Tristate.isTrue);
       expect(checked(tester, mb1), CheckedState.isFalse);
       await tester.tap(row(mb2));
       await frames(tester);
       expect(checked(tester, mb2), CheckedState.isFalse);
 
-      await tester.tap(row(unofficialRow));
+      await tester.tap(row(deliveredRow));
       await frames(tester);
-      expect(checked(tester, unofficialRow), CheckedState.isTrue);
+      expect(checked(tester, deliveredRow), CheckedState.isTrue);
       await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewApprove));
       await frames(tester);
-      expect(repo.decideReviewCalls.single.action, 'unofficial');
+      expect(repo.decideReviewCalls.single.action, 'as-is');
     });
 
     testWidgets('the first search draws no empty state', (tester) async {
@@ -622,7 +767,7 @@ void main() {
         reviewRepoWith(reviewDetail(identifying: true, candidates: const [])),
       );
       expect(find.text('No candidates found'), findsNothing);
-      expect(row(unofficialRow), findsOneWidget);
+      expect(row(deliveredRow), findsOneWidget);
     });
   });
 
@@ -783,7 +928,7 @@ void main() {
     );
     expect(tester.takeException(), isNull);
     expect(row(mb1), findsOneWidget);
-    expect(row(unofficialRow), findsOneWidget);
+    expect(row(deliveredRow), findsOneWidget);
   });
 }
 

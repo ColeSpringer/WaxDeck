@@ -278,7 +278,7 @@ func (s *Server) DecideReviewEntry(ctx context.Context, req DecideReviewEntryReq
 		mediaType = string(*req.Body.MediaType)
 	}
 	entry, warnings, err := s.svc.Ingest.DecideReviewEntry(ctx, uc, string(req.EntryId),
-		string(req.Body.Action), deref(req.Body.CandidateMbid), mediaType, derefBool(req.Body.UseSuggested))
+		string(req.Body.Action), deref(req.Body.CandidateMbid), mediaType, req.Body.UseSuggested)
 	if err != nil {
 		return nil, err
 	}

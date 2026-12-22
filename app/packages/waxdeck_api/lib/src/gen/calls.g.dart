@@ -5653,6 +5653,30 @@ mixin _UploadsCalls on _WaxDeckTransport implements UploadsApi {
     onSendProgress: onSendProgress,
     validateStatus: validateStatus,
   );
+
+  Future<Response<Object?>> _probeAcquisition({
+    required AcquisitionProbeRequest body,
+  }) => _send(
+    'POST',
+    '/acquisitions/probe',
+    body: encodeAcquisitionProbeRequest(body),
+    contentType: 'application/json',
+  );
+
+  @override
+  Future<AcquisitionProbe> probeAcquisition({
+    required String url,
+    bool? playlist,
+  }) => _guard(() async {
+    final response = await _probeAcquisition(
+      body: AcquisitionProbeRequest(url: url, playlist: playlist),
+    );
+    return _decode(
+      response,
+      'probeAcquisition',
+      (v, at) => decodeAcquisitionProbe(wireObject(v, at), _wire),
+    );
+  });
 }
 
 mixin _UsersCalls on _WaxDeckTransport implements UsersApi {

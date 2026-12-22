@@ -408,7 +408,11 @@ func TestAHeldImportGivesItsSourceRowTheEssence(t *testing.T) {
 
 	again := uploadFile(t, h, h.token, paths[0], "music", "")
 	ctx := context.Background()
-	if err := h.store.PutPlaylistSourceMapPending(ctx, "youtube", "held-entry", again.Id, time.Now().UnixNano()); err != nil {
+	session, err := h.store.UploadByID(ctx, again.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.PutPlaylistSourceMapPending(ctx, "youtube", "held-entry", session.UserID, again.Id, time.Now().UnixNano()); err != nil {
 		t.Fatal(err)
 	}
 	res := decideAs(t, h, h.token, *again.ReviewEntryId, map[string]any{"action": "as-is"})
@@ -419,8 +423,8 @@ func TestAHeldImportGivesItsSourceRowTheEssence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if row := rows["held-entry"]; row.ItemPID == "" || row.Essence == "" {
-		t.Fatalf("map row = %+v, want the holding item and its essence", row)
+	if row := rows["held-entry"]; len(row) != 1 || row[0].ItemPID == "" || row[0].Essence == "" {
+		t.Fatalf("map rows = %+v, want one with the holding item and its essence", row)
 	}
 }
 

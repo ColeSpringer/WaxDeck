@@ -54,6 +54,11 @@ export class Playlists extends Surface {
     }).toPass({ timeout: T.nav });
   }
 
+  /// Follow a message's way to a manual playlist, onto its screen.
+  async openMade(action: Locator): Promise<void> {
+    await clickThrough(action, this.addField());
+  }
+
   nameField(): Locator {
     return this.ctx.page.locator(sem(SemanticsIds.playlistNameField));
   }
@@ -265,6 +270,11 @@ export class Playlists extends Surface {
 
   syncMode(): Locator {
     return this.ctx.page.locator(sem(SemanticsIds.playlistSyncMode));
+  }
+
+  /// How often a live binding's sheet says the source is checked.
+  syncInterval(): Locator {
+    return this.ctx.page.locator(sem(SemanticsIds.playlistSyncInterval));
   }
 
   async openSyncSheet(): Promise<void> {

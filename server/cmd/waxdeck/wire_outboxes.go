@@ -17,7 +17,10 @@ func startDrains(ctx context.Context, group *supervise.Group, svc *service.Libra
 	// binding whose interval elapsed. Deliberately outside the podcast
 	// block - a music-only instance syncs playlists too - and the
 	// service self-gates on a snapshot-capable source provider, so a
-	// bridge-less instance just idles here.
+	// bridge-less instance just idles here. The playlists made as one-time
+	// copies fill here too, source or none, woken by what lands for them,
+	// and a playlist made to stay in sync gets its first sync as its
+	// download ends.
 	group.Go(ctx, "playlist-sync", func(ctx context.Context) error {
 		tick := time.NewTicker(time.Minute)
 		defer tick.Stop()
@@ -25,7 +28,12 @@ func startDrains(ctx context.Context, group *supervise.Group, svc *service.Libra
 			select {
 			case <-ctx.Done():
 				return nil
+			case <-svc.Playlists.CopyWakeups():
+				svc.Playlists.FillDuePlaylistCopies(ctx)
+			case <-svc.Playlists.SyncWakeups():
+				svc.Playlists.SyncDuePlaylistSources(ctx)
 			case <-tick.C:
+				svc.Playlists.FillDuePlaylistCopies(ctx)
 				svc.Playlists.SyncDuePlaylistSources(ctx)
 			}
 		}

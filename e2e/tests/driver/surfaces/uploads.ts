@@ -337,12 +337,81 @@ export class Uploads extends Surface {
   /// Type [url] into the open dialog and send it, answering the server's
   /// reply to the acquisition.
   async sendUrl(url: string): Promise<Response> {
+    await typeInto(this.ctx.page, this.acquireUrl(), url);
+    return this.download();
+  }
+
+  /// Send what the open dialog holds, answering the server's reply.
+  async download(): Promise<Response> {
     const page = this.ctx.page;
-    await typeInto(page, this.acquireUrl(), url);
     const isAcquire = (r: Request) => r.url().endsWith('/acquisitions') && r.method() === 'POST';
     const answered = page.waitForResponse((r) => isAcquire(r.request()), { timeout: T.fetch });
     await clickUntilRequested(page, this.control(SemanticsIds.acquireSubmit), isAcquire);
     return answered;
+  }
+
+  /// The switch that makes a playlist from the link's, which the dialog
+  /// offers for a music playlist, and what that switch being on adds: the
+  /// name's field and whether the playlist is kept in sync.
+  playlistCopy(): Locator {
+    return this.control(SemanticsIds.acquirePlaylistCopy);
+  }
+
+  private playlistNameInput(): Locator {
+    return this.control(SemanticsIds.acquirePlaylistName).locator('input');
+  }
+
+  playlistSync(): Locator {
+    return this.control(SemanticsIds.acquirePlaylistSync);
+  }
+
+  /// A queued message that offers somewhere to go: with its action under
+  /// it, its words are a group's name rather than a text of their own.
+  queuedMessage(words: RegExp): Locator {
+    return this.ctx.page.getByRole('group', { name: words });
+  }
+
+  /// The queued message's way to the playlist made with the download.
+  madePlaylistOpen(): Locator {
+    return this.control(SemanticsIds.acquirePlaylistOpen);
+  }
+
+  /// Type a list's link into the open dialog and wait for it to offer a
+  /// playlist, which it does once the server has said what the link names.
+  /// A send before that asks for none.
+  async offerPlaylist(url: string): Promise<void> {
+    await typeInto(this.ctx.page, this.acquireUrl(), url);
+    await this.playlistCopy().waitFor({ timeout: T.nav });
+  }
+
+  /// Turn the playlist switch on. The dialog grows both ways as it does,
+  /// so the press waits for the switch to be at rest.
+  async makePlaylist(): Promise<void> {
+    await rectAtRest(this.playlistCopy());
+    await clickThrough(this.playlistCopy(), this.playlistNameInput());
+  }
+
+  /// The name field, focused so that it can be read: the web engine fills
+  /// a field's element only while it is edited, so one the app filled in
+  /// reads empty until then.
+  async focusPlaylistName(): Promise<Locator> {
+    const input = this.playlistNameInput();
+    await rectAtRest(input);
+    await input.click({ timeout: T.step });
+    await expect(input).toBeFocused({ timeout: T.step });
+    return input;
+  }
+
+  async renamePlaylist(name: string): Promise<void> {
+    await typeInto(this.ctx.page, this.control(SemanticsIds.acquirePlaylistName), name);
+  }
+
+  /// Turn the sync switch on, pressed again only once a press has had its
+  /// time to show.
+  async keepInSync(): Promise<void> {
+    const toggle = this.playlistSync();
+    await rectAtRest(toggle);
+    await clickThrough(toggle, toggle.and(this.ctx.page.locator('[aria-checked="true"]')));
   }
 
   /// One task's row on the Tasks screen.

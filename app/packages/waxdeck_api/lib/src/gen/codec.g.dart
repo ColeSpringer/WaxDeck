@@ -6,6 +6,7 @@ import 'models.g.dart';
 
 export 'models.g.dart'
     show
+        AcquisitionProbeRequest,
         AcquisitionRequest,
         AppPasswordCreate,
         AppPasswordList,
@@ -155,6 +156,54 @@ export 'models.g.dart'
         WsTuneFrame,
         WsWatchFrame;
 
+AcquisitionPlaylistCopy decodeAcquisitionPlaylistCopy(
+  Map<String, Object?> json,
+  WireContext ctx,
+) {
+  const type = 'AcquisitionPlaylistCopy';
+  return AcquisitionPlaylistCopy(
+    name: readOptional(json, 'name', type, wireString),
+    sync: readRequired(json, 'sync', type, wireBool),
+  );
+}
+
+Map<String, Object?> encodeAcquisitionPlaylistCopy(
+  AcquisitionPlaylistCopy value,
+) => {'name': ?value.name, 'sync': value.sync};
+
+AcquisitionProbe decodeAcquisitionProbe(
+  Map<String, Object?> json,
+  WireContext ctx,
+) {
+  const type = 'AcquisitionProbe';
+  return AcquisitionProbe(
+    shape: readRequired(json, 'shape', type, wireString),
+    title: readOptional(json, 'title', type, wireString),
+    videoCount: readOptional(json, 'videoCount', type, wireInt),
+  );
+}
+
+Map<String, Object?> encodeAcquisitionProbe(AcquisitionProbe value) => {
+  'shape': value.shape,
+  'title': ?value.title,
+  'videoCount': ?value.videoCount,
+};
+
+AcquisitionProbeRequest decodeAcquisitionProbeRequest(
+  Map<String, Object?> json,
+  WireContext ctx,
+) {
+  const type = 'AcquisitionProbeRequest';
+  return AcquisitionProbeRequest(
+    url: readRequired(json, 'url', type, wireString),
+    playlist: readOptional(json, 'playlist', type, wireBool),
+  );
+}
+
+Map<String, Object?> encodeAcquisitionProbeRequest(
+  AcquisitionProbeRequest value,
+) => {'url': value.url, 'playlist': ?value.playlist};
+
 AcquisitionRequest decodeAcquisitionRequest(
   Map<String, Object?> json,
   WireContext ctx,
@@ -168,6 +217,12 @@ AcquisitionRequest decodeAcquisitionRequest(
     format: readOptional(json, 'format', type, wireString),
     identify: readOptional(json, 'identify', type, wireBool),
     acceptBestMatch: readOptional(json, 'acceptBestMatch', type, wireBool),
+    playlistCopy: readOptional(
+      json,
+      'playlistCopy',
+      type,
+      (v, at) => decodeAcquisitionPlaylistCopy(wireObject(v, at), ctx),
+    ),
   );
 }
 
@@ -179,6 +234,8 @@ Map<String, Object?> encodeAcquisitionRequest(AcquisitionRequest value) => {
   'format': ?value.format,
   'identify': ?value.identify,
   'acceptBestMatch': ?value.acceptBestMatch,
+  if (value.playlistCopy case final v?)
+    'playlistCopy': encodeAcquisitionPlaylistCopy(v),
 };
 
 ActiveTaskCount decodeActiveTaskCount(

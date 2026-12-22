@@ -72,12 +72,16 @@ func syncWatchURL(id string) string { return "https://tube.example/watch?v=" + i
 
 func (f *fakeSyncSource) SourceType() model.SourceType { return model.SourceYouTube }
 
-func (f *fakeSyncSource) LinkShape(rawURL string, wantPlaylist bool) (string, error) {
-	return fakeLinkShape(rawURL, wantPlaylist)
+func (f *fakeSyncSource) LinkShape(rawURL string, wantPlaylist bool) (syncsource.Link, error) {
+	return fakeLink(rawURL, wantPlaylist)
 }
 
 func (f *fakeSyncSource) Probe(_ context.Context, rawURL string, wantPlaylist bool) (syncsource.AcquireTarget, error) {
-	return fakeProbe(rawURL, wantPlaylist)
+	target, err := fakeProbe(rawURL, wantPlaylist)
+	if target.Shape == syncsource.ShapePlaylist {
+		target.Title = f.title
+	}
+	return target, err
 }
 
 func (f *fakeSyncSource) setEntries(entries ...fakeSyncEntry) {
@@ -127,9 +131,10 @@ func (f *fakeSyncSource) Enumerate(_ context.Context, req source.Request) (*sour
 func (f *fakeSyncSource) Fetch(_ context.Context, req source.FetchRequest, w io.Writer) (*source.FetchResult, error) {
 	f.mu.Lock()
 	var path string
+	gone := false
 	for _, e := range f.entries {
 		if syncWatchURL(e.id) == req.URL {
-			path = e.path
+			path, gone = e.path, e.unavailable
 			break
 		}
 	}
@@ -138,6 +143,9 @@ func (f *fakeSyncSource) Fetch(_ context.Context, req source.FetchRequest, w io.
 	}
 	f.fetches[req.URL]++
 	f.mu.Unlock()
+	if gone {
+		return nil, &syncsource.Refusal{Reason: "video-unavailable"}
+	}
 	if path == "" {
 		return nil, errors.New("no such video")
 	}
@@ -721,7 +729,15 @@ func TestPlaylistSyncLiveEndToEnd(t *testing.T) {
 	if essence == "" {
 		t.Fatal("no essence in the portable export")
 	}
-	if err := h.store.SetPlaylistSourceMapItem(ctx, "youtube", entries[2].id,
+	mapped := func() db.PlaylistSourceMapRow {
+		t.Helper()
+		m, err := h.store.PlaylistSourceMapFor(ctx, "youtube", []string{entries[2].id})
+		if err != nil || len(m[entries[2].id]) != 1 {
+			t.Fatalf("map rows = %+v (%v), want one", m, err)
+		}
+		return m[entries[2].id][0]
+	}
+	if err := h.store.SetPlaylistSourceMapItem(ctx, mapped(),
 		"tr-01AAAAAAAAAAAAAAAAAAAAAAAAAA", essence, time.Now().UnixNano()); err != nil {
 		t.Fatal(err)
 	}
@@ -736,13 +752,9 @@ func TestPlaylistSyncLiveEndToEnd(t *testing.T) {
 	if len(members) != 3 || members[2].Item.Pid != trackPid {
 		t.Fatalf("healed members = %v", entryPids(members))
 	}
-	m, err := h.store.PlaylistSourceMapFor(ctx, "youtube", []string{entries[2].id})
-	if err != nil {
-		t.Fatal(err)
-	}
 	// The map stores bare catalog pids; the API layer prefixes.
-	if got := "tr-" + m[entries[2].id].ItemPID; got != trackPid {
-		t.Fatalf("healed map row = %+v, want item %s", m[entries[2].id], trackPid)
+	if got := "tr-" + mapped().ItemPID; got != trackPid {
+		t.Fatalf("healed map row = %+v, want item %s", mapped(), trackPid)
 	}
 
 	// mirror-trash: a removed entry's file goes to the recoverable
@@ -1145,8 +1157,9 @@ func TestPlaylistSyncRefusesUnsafeListings(t *testing.T) {
 // across bindings: playlist A's sync downloads the files, playlist B
 // mirrors-trash over the same source and attaches them through the
 // shared map as "linked" - and when the source empties out from under
-// B, B removes its members but takes no files with it. It also pins
-// the settle nudge: A's downloads settling re-arms B's schedule.
+// B, B removes its members but takes no files with it. It also pins the
+// settle nudge: A's downloads settling re-arm A, which waits for them, and
+// leave B, which has not looked at the source yet, to its schedule.
 func TestPlaylistSyncNeverTrashesBorrowedFiles(t *testing.T) {
 	t.Parallel()
 	media := t.TempDir()
@@ -1169,16 +1182,18 @@ func TestPlaylistSyncNeverTrashesBorrowedFiles(t *testing.T) {
 		wantStatus(t, resp, 200, "bind "+mode)
 	}
 
-	// A downloads; the settle inside its run re-arms B's schedule.
+	// A downloads; the settle inside its run re-arms A alone.
 	if task := syncNow(t, h, a.Pid); task.State != "done" {
 		t.Fatalf("A's download sync = %+v", task)
 	}
-	bRow, err := h.store.PlaylistSourceFor(ctx, rawPlaylistPID(b.Pid))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if bRow.LastAttemptNS != 0 {
-		t.Fatalf("a settled download did not re-arm the sibling binding: %+v", bRow.LastAttemptNS)
+	for pid, due := range map[string]bool{a.Pid: true, b.Pid: false} {
+		row, err := h.store.PlaylistSourceFor(ctx, rawPlaylistPID(pid))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (row.LastAttemptNS == 0) != due {
+			t.Fatalf("%s after the settle: last attempt %d, want it due %v", row.Mode, row.LastAttemptNS, due)
+		}
 	}
 
 	// B attaches the same items without downloading a byte of its own.

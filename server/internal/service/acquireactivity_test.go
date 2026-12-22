@@ -215,7 +215,7 @@ func TestTheClosingImportCountsEveryItemDone(t *testing.T) {
 	}
 	release := svc.Tools.holdToolTask(row.ID, nil)
 	defer release()
-	if _, staged, _, ferr, eerr := svc.Ingest.fetchAcquireBatch(ctx, &row, toolTaskParams{MediaType: "music"}, src, items, "", uc, 90, false); staged != 3 || ferr != nil || eerr != nil {
+	if _, staged, _, ferr, eerr := svc.Ingest.fetchAcquireBatch(ctx, &row, toolTaskParams{MediaType: "music"}, src, items, "", uc, 90, skipNone); staged != 3 || ferr != nil || eerr != nil {
 		t.Fatalf("batch staged %d (%v, %v), want all three", staged, ferr, eerr)
 	}
 	if a, _ := svc.Tools.activityOf(row.ID); a.Phase != activityImporting || a.ItemsDone != 3 || a.ItemsTotal != 3 {
@@ -546,7 +546,7 @@ func TestASyncSkipsAnItemThatRunsOutItsBound(t *testing.T) {
 		row := storedTask(t, ctx, svc, task.ID)
 		release := svc.Tools.holdToolTask(row.ID, nil)
 		defer release()
-		_, staged, skipped, ferr, _ := svc.Ingest.fetchAcquireBatch(ctx, &row, toolTaskParams{MediaType: "music"}, src, items, "", uc, 95, true)
+		_, staged, skipped, ferr, _ := svc.Ingest.fetchAcquireBatch(ctx, &row, toolTaskParams{MediaType: "music"}, src, items, "", uc, 95, skipFailures)
 		if ferr != nil || staged != 1 || skipped != 1 {
 			t.Errorf("batch staged %d, skipped %d, err %v; want the bounded item skipped and the next staged", staged, skipped, ferr)
 		}
@@ -563,7 +563,7 @@ func TestASyncSkipsAnItemThatRunsOutItsBound(t *testing.T) {
 		row := storedTask(t, ctx, svc, task.ID)
 		release := svc.Tools.holdToolTask(row.ID, nil)
 		defer release()
-		_, staged, skipped, ferr, _ := svc.Ingest.fetchAcquireBatch(ctx, &row, toolTaskParams{MediaType: "music"}, src, items, "", uc, 95, true)
+		_, staged, skipped, ferr, _ := svc.Ingest.fetchAcquireBatch(ctx, &row, toolTaskParams{MediaType: "music"}, src, items, "", uc, 95, skipFailures)
 		if ferr == nil || staged != 0 || skipped != 1 {
 			t.Errorf("batch staged %d, skipped %d, err %v; want the first stall skipped and the batch stopped at the second", staged, skipped, ferr)
 		}

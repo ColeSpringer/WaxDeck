@@ -1,7 +1,8 @@
 // Command sourceserv serves a canned acquisition source for the
 // end-to-end harness: a playlist manifest at /playlist, a private one the
 // bridge refuses at /playlist-private, a slow one at /playlist-slow whose
-// entries each take about slowServe to download, and the entry audio at
+// entries each take about slowServe to download, one at /playlist-gap whose
+// middle entry has no audio, and the entry audio at
 // /audio/<id>, synthesized at startup with -generate, the two matching
 // downloads (/audio/vid-match-1 and /audio/vid-match-2, each with a second
 // take at /audio/vid-match-N-take-2) among it. It is
@@ -72,8 +73,8 @@ func main() {
 		if err := generateDefault(*dir); err != nil {
 			log.Fatalf("sourceserv: generating: %v", err)
 		}
-		log.Printf("sourceserv generated %s, %s and %s", filepath.Join(*dir, "playlist.json"),
-			filepath.Join(*dir, privateManifest), filepath.Join(*dir, slowManifest))
+		log.Printf("sourceserv generated %s, %s, %s and %s", filepath.Join(*dir, "playlist.json"),
+			filepath.Join(*dir, privateManifest), filepath.Join(*dir, slowManifest), filepath.Join(*dir, gapManifest))
 	}
 
 	covers, err := newArchive()
@@ -96,9 +97,14 @@ const (
 	slowServe    = 15 * time.Second
 )
 
+// gapManifest is the manifest file of the list whose middle entry has no
+// audio, as a video the source no longer has.
+const gapManifest = "playlist-gap.json"
+
 // generateDefault synthesizes three single-track releases and the
 // manifest listing them in order, a private list of one entry with audio
-// of its own, a slow list of three more, and the matching downloads.
+// of its own, a slow list of three more, a list of three with no audio for
+// the middle one, and the matching downloads.
 func generateDefault(dir string) error {
 	if err := generatePrivate(dir); err != nil {
 		return err
@@ -107,6 +113,9 @@ func generateDefault(dir string) error {
 		return err
 	}
 	if err := generateSlow(dir); err != nil {
+		return err
+	}
+	if err := generateGap(dir); err != nil {
 		return err
 	}
 	specs := make([]fixtures.Spec, 3)
@@ -173,32 +182,48 @@ func generatePrivate(dir string) error {
 // generateSlow synthesizes the slow list: three entries with audio of
 // their own, which the server hands out slowly.
 func generateSlow(dir string) error {
-	m := manifest{ID: "PLstubslow", Title: "Stub Slow"}
+	return generateList(dir, slowManifest, "PLstubslow", "Stub Slow", slowPrefix, func(int) bool { return true })
+}
+
+// generateGap synthesizes the list with a gap: three entries, the middle
+// one with no audio to serve.
+func generateGap(dir string) error {
+	return generateList(dir, gapManifest, "PLstubgap", "Stub Gap", "vid-gap-", func(n int) bool { return n != 2 })
+}
+
+// generateList synthesizes a list of three entries of its own under title,
+// each a single on its own album, with audio for those audio says.
+func generateList(dir, file, id, title, prefix string, audio func(n int) bool) error {
+	m := manifest{ID: id, Title: title}
 	for n := 1; n <= 3; n++ {
+		name := fmt.Sprintf("%s Cut %d", title, n)
+		vid := fmt.Sprintf("%s%d", prefix, n)
+		m.Entries = append(m.Entries, entry{ID: vid, Title: name})
+		if !audio(n) {
+			continue
+		}
 		paths, err := fixtures.Generate(dir, fixtures.Spec{
-			Name:     fmt.Sprintf("stub-slow-%d", n),
+			Name:     fmt.Sprintf("%s-%d", strings.ReplaceAll(strings.ToLower(title), " ", "-"), n),
 			Codec:    fixtures.CodecMP3,
 			Duration: time.Duration(3+n) * time.Second,
 			Tags: map[string]string{
-				"TITLE":  fmt.Sprintf("Stub Slow Cut %d", n),
+				"TITLE":  name,
 				"ARTIST": "DJ Stub",
-				"ALBUM":  fmt.Sprintf("Stub Slow Singles %d", n),
+				"ALBUM":  fmt.Sprintf("%s Singles %d", title, n),
 			},
 		})
 		if err != nil {
 			return err
 		}
-		id := fmt.Sprintf("%s%d", slowPrefix, n)
-		if err := os.Rename(paths[0], filepath.Join(dir, id+".mp3")); err != nil {
+		if err := os.Rename(paths[0], filepath.Join(dir, vid+".mp3")); err != nil {
 			return err
 		}
-		m.Entries = append(m.Entries, entry{ID: id, Title: fmt.Sprintf("Stub Slow Cut %d", n)})
 	}
 	raw, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, slowManifest), raw, 0o644)
+	return os.WriteFile(filepath.Join(dir, file), raw, 0o644)
 }
 
 // serveSlowly writes the file at path over about slowServe, in pieces,
@@ -256,6 +281,9 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/playlist-slow":
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		http.ServeFile(w, r, filepath.Join(s.dir, slowManifest))
+	case r.URL.Path == "/playlist-gap":
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		http.ServeFile(w, r, filepath.Join(s.dir, gapManifest))
 	case r.URL.Path == "/lyrics/capabilities":
 		writeJSON(w, map[string]any{"name": "stubtapes-lyrics", "capabilities": []string{"lyrics"}})
 	case r.URL.Path == "/lyrics/enrich" && r.Method == http.MethodPost:

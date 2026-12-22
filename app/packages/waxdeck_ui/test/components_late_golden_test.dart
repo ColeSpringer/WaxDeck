@@ -222,7 +222,7 @@ List<Widget> _candidates({
   ),
 ];
 
-/// The suggested name and the unofficial release, after a wider gap.
+/// The suggested name and the files' own, after a wider gap.
 List<Widget> _ownAnswers({bool pictures = true}) => <Widget>[
   const SizedBox(height: WaxSpace.s16),
   _pickRow(
@@ -233,9 +233,9 @@ List<Widget> _ownAnswers({bool pictures = true}) => <Widget>[
   ),
   const SizedBox(height: WaxSpace.s8),
   _pickRow(
-    'unofficial',
-    name: 'Long Dive, Mono Tides',
-    detail: 'Unofficial release: edit, remix or mix',
+    'delivered',
+    name: 'Mono Tides - Long Dive, Tidal Works',
+    detail: 'As delivered',
     picture: pictures,
   ),
 ];
@@ -1741,9 +1741,9 @@ void main() {
                   460,
                   // The catalogue rows belong to the search being
                   // replaced: drawn, dimmed and out of reach, while the
-                  // unofficial release stays picked.
+                  // files' own name stays picked.
                   () => WaxPickGroup<String>(
-                    value: 'unofficial',
+                    value: 'delivered',
                     onChanged: (_) {},
                     children: <Widget>[
                       ..._candidates(enabled: false),

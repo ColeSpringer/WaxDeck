@@ -204,6 +204,23 @@ func (d *DB) ActiveToolTask(ctx context.Context, typ, itemPID string) (ToolTask,
 	return t, nil
 }
 
+// PlaylistDownloadActive reports whether a download of type typ made with
+// the playlist, by its API pid, is queued or running, one winding down from
+// a cancel included, or was canceled and has its settle still to take,
+// which holds the playlist's downloads. One done or failed is over: its end
+// wakes the sweep before its last step is recorded.
+func (d *DB) PlaylistDownloadActive(ctx context.Context, typ, apiPlaylistPID string) (bool, error) {
+	var active bool
+	err := d.r.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM tool_tasks
+			WHERE type = ? AND (state IN ('queued', 'running') OR (state = 'canceled' AND settle_pending <> 0))
+			  AND json_extract(params, '$.playlistPid') = ?)`, typ, apiPlaylistPID).Scan(&active)
+	if err != nil {
+		return false, fmt.Errorf("db: reading a playlist's download: %w", err)
+	}
+	return active, nil
+}
+
 // ToolTaskByID fetches one task.
 func (d *DB) ToolTaskByID(ctx context.Context, id string) (ToolTask, error) {
 	t, err := scanTask(d.r.QueryRowContext(ctx,

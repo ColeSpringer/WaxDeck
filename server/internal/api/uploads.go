@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/colespringer/waxdeck/server/internal/service"
 )
@@ -273,14 +274,49 @@ func (s *Server) CreateAcquisition(ctx context.Context, req CreateAcquisitionReq
 	if req.Body.Format != nil {
 		format = string(*req.Body.Format)
 	}
-	task, err := s.svc.Ingest.StartAcquisition(ctx, uc, req.Body.Url, derefBool(req.Body.Playlist), string(req.Body.MediaType), deref(req.Body.LibraryPid), format, req.Body.Identify, req.Body.AcceptBestMatch)
-	if err != nil {
-		if k := service.KindOf(err); k == service.KindInvalid || k == service.KindNotFound {
-			return nil, refuseParams(http.StatusBadRequest, "invalid-request", serviceMessage(err), service.RefusalParams(err))
+	start := s.svc.Ingest.StartAcquisition
+	if as := req.Body.PlaylistCopy; as != nil {
+		start = func(ctx context.Context, uc *service.UserCtx, url string, playlist bool, mediaType, libraryPID, format string, identify, acceptBest *bool) (service.ToolTaskDTO, error) {
+			return s.svc.Playlists.StartPlaylistAcquisition(ctx, uc, url, playlist, mediaType, libraryPID, format, identify, acceptBest,
+				service.PlaylistCopyRequest{Name: deref(as.Name), Sync: as.Sync})
 		}
-		return nil, err
+	}
+	task, err := start(ctx, uc, req.Body.Url, derefBool(req.Body.Playlist), string(req.Body.MediaType), deref(req.Body.LibraryPid), format, req.Body.Identify, req.Body.AcceptBestMatch)
+	if err != nil {
+		return nil, acquisitionRefusal(err)
 	}
 	return CreateAcquisition202JSONResponse(toolTaskJSON(task)), nil
+}
+
+func (s *Server) ProbeAcquisition(ctx context.Context, req ProbeAcquisitionRequestObject) (ProbeAcquisitionResponseObject, error) {
+	uc := userCtx(ctx)
+	if s.tooFast(uc) {
+		return nil, pacedOut()
+	}
+	if req.Body == nil {
+		return nil, errNoBody()
+	}
+	target, err := s.svc.Ingest.ProbeAcquisition(ctx, uc, req.Body.Url, derefBool(req.Body.Playlist))
+	if err != nil {
+		return nil, acquisitionRefusal(err)
+	}
+	probe := AcquisitionProbe{Shape: target.Shape}
+	if title := strings.TrimSpace(target.Title); title != "" {
+		probe.Title = &title
+	}
+	if target.Count > 0 {
+		probe.VideoCount = &target.Count
+	}
+	return ProbeAcquisition200JSONResponse(probe), nil
+}
+
+// acquisitionRefusal answers a link's or a request's fault as a 400 with
+// what it names; every other failure answers for itself.
+func acquisitionRefusal(err error) error {
+	if k := service.KindOf(err); k == service.KindInvalid || k == service.KindNotFound {
+		return refuseParams(http.StatusBadRequest, "invalid-request", serviceMessage(err), service.RefusalParams(err))
+	}
+	return err
 }
 
 func (s *Server) RematchItem(ctx context.Context, req RematchItemRequestObject) (RematchItemResponseObject, error) {

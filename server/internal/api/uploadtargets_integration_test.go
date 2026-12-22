@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -200,5 +201,46 @@ func TestARefusedLinkAnswersWithItsReason(t *testing.T) {
 	tasks := decode[ToolTaskPage](t, get(t, h.ts, "/api/v1/tools/tasks", h.token))
 	if len(tasks.Tasks) != 0 {
 		t.Errorf("a refused link queued %d tasks", len(tasks.Tasks))
+	}
+
+	resp = h.postJSON(t, "/api/v1/acquisitions/probe", map[string]any{"url": src.playlistURL})
+	body = decodeStatus[Error](t, resp, 422, "asking about a refused link")
+	if body.Code != "source-refused" || body.Params == nil || (*body.Params)["reason"] != "playlist-private" {
+		t.Errorf("refusal = %+v, want source-refused for playlist-private", body)
+	}
+}
+
+// namingAcquireSource is fakeAcquireSource whose check reads a list's
+// title and count.
+type namingAcquireSource struct{ *fakeAcquireSource }
+
+func (namingAcquireSource) Probe(_ context.Context, rawURL string, wantPlaylist bool) (syncsource.AcquireTarget, error) {
+	target, err := fakeProbe(rawURL, wantPlaylist)
+	if target.Shape == syncsource.ShapePlaylist {
+		target.Title, target.Count = "Road Tapes", 12
+	}
+	return target, err
+}
+
+// Asking what a link names answers its shape, with the title and count
+// only where the source gave them.
+func TestAProbeAnswersWhatALinkNames(t *testing.T) {
+	t.Parallel()
+	h := newHarnessWith(t, func(cfg *service.Config) {
+		cfg.SourceProviders = append(cfg.SourceProviders, namingAcquireSource{&fakeAcquireSource{}})
+		cfg.AllowPrivateFeedHosts = true
+	})
+	const mixed = "https://tube.example/watch?v=one&list=PLmix"
+	for _, tc := range []struct {
+		body map[string]any
+		want map[string]any
+	}{
+		{map[string]any{"url": mixed}, map[string]any{"shape": "video"}},
+		{map[string]any{"url": mixed, "playlist": true}, map[string]any{"shape": "playlist", "title": "Road Tapes", "videoCount": float64(12)}},
+	} {
+		resp := h.postJSON(t, "/api/v1/acquisitions/probe", tc.body)
+		if got := decodeStatus[map[string]any](t, resp, 200, "ask what a link names"); !maps.Equal(got, tc.want) {
+			t.Errorf("asking with %v = %v, want %v", tc.body, got, tc.want)
+		}
 	}
 }

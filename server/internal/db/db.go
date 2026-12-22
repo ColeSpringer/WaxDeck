@@ -1183,6 +1183,11 @@ const baselineSchema = `
 	-- a scheduled sync from failing forever. live says whether the
 	-- server can re-fetch the source itself (a YouTube URL) or only
 	-- re-match a stored export (refs_json, normalized portable refs).
+	-- copy_task_id is the download a one-time copy fills from, '' on a
+	-- playlist its owner bound. download_opts is the JSON (library, format,
+	-- identify, accept-best) its downloads follow, '' for the owner's own.
+	-- downloads_after_ns is until when a scheduled sync downloads nothing,
+	-- the owner having canceled a download: 0 for no such hold.
 	CREATE TABLE playlist_source (
 		playlist_pid         TEXT    PRIMARY KEY,
 		source               TEXT    NOT NULL,
@@ -1195,6 +1200,9 @@ const baselineSchema = `
 		mode                 TEXT    NOT NULL,
 		interval_hours       INTEGER NOT NULL DEFAULT 0,
 		cover_url            TEXT    NOT NULL DEFAULT '',
+		copy_task_id         TEXT    NOT NULL DEFAULT '',
+		download_opts        TEXT    NOT NULL DEFAULT '',
+		downloads_after_ns   INTEGER NOT NULL DEFAULT 0,
 		consecutive_failures INTEGER NOT NULL DEFAULT 0,
 		disabled             INTEGER NOT NULL DEFAULT 0,
 		last_error           TEXT    NOT NULL DEFAULT '',
@@ -1210,24 +1218,29 @@ const baselineSchema = `
 		updated_at_ns        INTEGER NOT NULL
 	);
 
-	-- What a source entry became in the library, keyed by the source's
-	-- own entry id (a video id) and shared across playlists so two
-	-- bindings over overlapping sources download a video once. Rows are
-	-- written when an acquisition downloads an entry (upload_id, item_pid
-	-- still empty) and completed when the settle path resolves the item;
-	-- the provenance tag in the file is a reserved key the catalog never
-	-- lifts into a queryable column, so this map is the reverse lookup.
+	-- What each download of a source entry became in the library, by the
+	-- source's own entry id (a video id), the account and its upload: a
+	-- video can be downloaded again while the first still waits in review.
+	-- Every account and playlist reads them all: what one brought another
+	-- who can see it need not download, while what one threw away says
+	-- nothing to another. Rows are written when an acquisition downloads
+	-- an entry (item_pid still empty) and completed when the settle path
+	-- resolves the item, and they outlive their account, as the items do.
+	-- The provenance tag in the
+	-- file is a reserved key the catalog never lifts into a queryable
+	-- column, so this map is the reverse lookup.
 	-- essence is the item's audio-essence hash, kept so a pid that
 	-- vanishes in a merge re-resolves through the portable-ref ladder
 	-- instead of re-downloading.
 	CREATE TABLE playlist_source_map (
 		source        TEXT    NOT NULL,
 		entry_id      TEXT    NOT NULL,
+		user_id       TEXT    NOT NULL DEFAULT '',
 		upload_id     TEXT    NOT NULL DEFAULT '',
 		item_pid      TEXT    NOT NULL DEFAULT '',
 		essence       TEXT    NOT NULL DEFAULT '',
 		updated_at_ns INTEGER NOT NULL,
-		PRIMARY KEY (source, entry_id)
+		PRIMARY KEY (source, entry_id, user_id, upload_id)
 	);
 	CREATE INDEX playlist_source_map_upload ON playlist_source_map (upload_id);
 
@@ -1235,14 +1248,18 @@ const baselineSchema = `
 	-- membership alone: attached records that a sync added the entry, so
 	-- its later absence reads as the owner removing it by hand (append
 	-- mode tombstones it instead of re-adding; mirror-trash trashes only
-	-- files it attached itself), while an entry with no row is one whose
-	-- download has not settled yet. tombstoned rows are append mode's
+	-- files it attached itself), while an entry with no row is one no
+	-- run has recorded yet. tombstoned rows are append mode's
 	-- do-not-re-add memory; mirror re-adds by design and ignores them.
+	-- position is its place in the source, on a one-time copy. A waiting
+	-- row is an entry whose download something else queued, and whose
+	-- landing the playlist waits for.
 	CREATE TABLE playlist_source_entries (
 		playlist_pid TEXT    NOT NULL,
 		entry_id     TEXT    NOT NULL,
 		state        TEXT    NOT NULL,
 		at_ns        INTEGER NOT NULL,
+		position     INTEGER NOT NULL DEFAULT 0,
 		PRIMARY KEY (playlist_pid, entry_id)
 	);
 

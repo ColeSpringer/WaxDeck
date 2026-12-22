@@ -338,7 +338,7 @@ func TestTheJanitorLeavesAnEntryADecisionHolds(t *testing.T) {
 func TestTheJanitorDiscardsASkippedEntryItReclaims(t *testing.T) {
 	ctx, svc, uc := managedUploadFixture(t)
 	up, id := pendingUploadEntry(t, ctx, svc, uc)
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "skip", "", "", false); err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "skip", "", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	row, err := svc.db.UploadByID(ctx, up.ID)
@@ -460,7 +460,7 @@ func TestADecidedUnitIsPlannedOnce(t *testing.T) {
 		plans++
 		return svc.lib.ImportAcquiredUnit(ctx, files, kind, meta)
 	}
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", false); err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if plans != 1 {

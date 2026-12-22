@@ -469,7 +469,8 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
   /// a, s and u. On the entry the pane shows each is the control it
   /// stands for there, by the rule the page form's keys read
   /// ([reviewKeyDecision]): `a` the pane's Approve with its picked
-  /// answer, nothing while that is disabled. Elsewhere they decide the
+  /// answer, nothing while that is disabled, `u` the same with its
+  /// unofficial switch on. Elsewhere they decide the
   /// cursor's row as it reads, after checks that answer in words and send
   /// nothing, or open the entry.
   Future<void> _decideSelected(String action) async {
@@ -625,7 +626,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
   /// Why a bulk [action] leaves [entry] undecided, if it does, the first
   /// reason that applies: an approve takes the best candidate, which an
   /// entry still being identified has from the search being replaced and
-  /// an entry with none does not have. A bulk keep as is or skip uses no
+  /// an entry with none does not have. A bulk as-is or skip uses no
   /// candidate.
   _BulkHold? _bulkHold(ReviewEntry entry, String action) {
     if (entry.status != 'pending') return null;

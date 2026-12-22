@@ -333,31 +333,32 @@ class ReviewDecision {
   /// over imported files. `skip` and `discard` import nothing and ignore it.
   final String? mediaType;
 
-  /// With `as-is`, on an import as music: once the files are in the library,
-  /// file the tracks under the suggested name. `unofficial` on an acquisition
-  /// imported as music that offers a suggestion always files them under it, so
-  /// the flag is ignored there. Field by field, the name's artist is the one
-  /// the last search searched for (`identifyOverride`) when it holds one, else
-  /// the one `suggested` holds, and its title likewise. An album searched for
-  /// is no part of it, and a field neither holds leaves each track's own as it
-  /// is. The name is written onto the tracks, in the catalog and the files, as
-  /// the deciding person's own edit, the way a metadata edit is: a locked field
-  /// keeps its value and `warnings` names the file (an item a file brought back
-  /// is written over the locks it came back with). Only what differs is
-  /// written: a track's artist stays as it is when it already credits the
-  /// name's (as its whole artist, one of the names it joins with commas, or one
-  /// of its artist credits, compared ignoring case, accents and punctuation),
-  /// so the name never drops a co-artist, and a title already reading the
-  /// name's is left alone. `suggestedName` shows what the tracks then read, and
-  /// `filedName` records it once decided. A file keeps the place its delivered
-  /// tags gave it until it is organized. Refused with `invalid-request` with
-  /// `as-is` on an entry that offers no suggestion; an already decided entry
-  /// answers `conflict` first, as every decide does, and the `invalid-request`
-  /// refusals come after it. A track whose file joined an item the library
-  /// already holds keeps that item's metadata. Every other action, `unofficial`
-  /// included, and a decide importing the unit as `audiobook`, ignores it (and
-  /// so does not refuse it); absent or false, `as-is` files the tracks under
-  /// the tags they carry.
+  /// Whether an import as music files the tracks under the suggested name once
+  /// the files are in the library. With `as-is`, true does, and absent or false
+  /// files the tags the files carry. With `unofficial` on an acquisition that
+  /// offers a suggestion, absent or true does, and an explicit false files the
+  /// tags the files carry, with the mark. Field by field, the name's artist is
+  /// the one the last search searched for (`identifyOverride`) when it holds
+  /// one, else the one `suggested` holds, and its title likewise. An album
+  /// searched for is no part of it, and a field neither holds leaves each
+  /// track's own as it is. The name is written onto the tracks, in the catalog
+  /// and the files, as the deciding person's own edit, the way a metadata edit
+  /// is: a locked field keeps its value and `warnings` names the file (an item
+  /// a file brought back is written over the locks it came back with). Only
+  /// what differs is written: a track's artist stays as it is when it already
+  /// credits the name's (as its whole artist, one of the names it joins with
+  /// commas, or one of its artist credits, compared ignoring case, accents and
+  /// punctuation), so the name never drops a co-artist, and a title already
+  /// reading the name's is left alone. `suggestedName` shows what the tracks
+  /// then read, and `filedName` records it once decided. A file keeps the place
+  /// its delivered tags gave it until it is organized. Refused with
+  /// `invalid-request` when true with `as-is` on an entry that offers no
+  /// suggestion; an already decided entry answers `conflict` first, as every
+  /// decide does, and the `invalid-request` refusals come after it. A track
+  /// whose file joined an item the library already holds keeps that item's
+  /// metadata. `unofficial` on an entry that offers no suggestion, every other
+  /// action, and a decide importing the unit as `audiobook`, ignore it (and so
+  /// do not refuse it).
   final bool? useSuggested;
 }
 
@@ -475,9 +476,10 @@ class ReviewEntry {
   final bool revertible;
 
   /// On an entry whose decision filed its track under the suggested name
-  /// (`unofficial`, or `as-is` with `useSuggested`), what the track read once
-  /// filed: the `suggestedName` the entry's detail showed as the decision acted
-  /// on it. Kept once the entry is reverted. Absent on every other entry.
+  /// (`unofficial` unless `useSuggested` was false, or `as-is` with it true),
+  /// what the track read once filed: the `suggestedName` the entry's detail
+  /// showed as the decision acted on it. Kept once the entry is reverted.
+  /// Absent on every other entry.
   final ReviewName? filedName;
 
   /// Origin-relative URL of the unit's picture, carrying its version in `v`.
@@ -608,20 +610,21 @@ class ReviewEntryDetail extends ReviewEntry {
   /// title, never an album: a download that has one (an Art Track's, from its
   /// description) already carries it in its tags. A stored `identifyOverride`
   /// supersedes it as a search's starting point. It seeds the search. What
-  /// `unofficial`, and `as-is` with `useSuggested`, write is the suggested
-  /// name, which `suggestedName` shows.
+  /// `as-is` with `useSuggested` writes, as `unofficial` does unless
+  /// `useSuggested` is false, is the suggested name, which `suggestedName`
+  /// shows.
   final ReviewOverride? suggested;
 
   /// What the entry's track reads once a decision files it under the suggested
-  /// name (`unofficial`, or `as-is` with `useSuggested`): the name's artist and
-  /// title where the decision writes them, the track's own where it does not
-  /// (an artist the track already credits, a title it already reads, a field
-  /// the name lacks). Read off the staged file's tags before it enters the
-  /// library and off its item after. A file the library already holds (a
-  /// `content` duplicate before it lands, a file that joined an existing item
-  /// after) joins that item, which no decision edits: it reads as that item
-  /// does where the caller may see it, else as the file's own tags. Present
-  /// wherever `suggested` is.
+  /// name (`unofficial` unless `useSuggested` is false, or `as-is` with it
+  /// true): the name's artist and title where the decision writes them, the
+  /// track's own where it does not (an artist the track already credits, a
+  /// title it already reads, a field the name lacks). Read off the staged
+  /// file's tags before it enters the library and off its item after. A file
+  /// the library already holds (a `content` duplicate before it lands, a file
+  /// that joined an existing item after) joins that item, which no decision
+  /// edits: it reads as that item does where the caller may see it, else as the
+  /// file's own tags. Present wherever `suggested` is.
   final ReviewName? suggestedName;
 }
 

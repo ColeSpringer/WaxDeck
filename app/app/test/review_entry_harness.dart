@@ -7,6 +7,7 @@ import 'package:waxdeck/src/review/review_controller.dart';
 import 'package:waxdeck/src/review/review_entry_screen.dart';
 import 'package:waxdeck/src/review/review_screen.dart';
 import 'package:waxdeck/src/shell/routes.dart';
+import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
@@ -236,5 +237,34 @@ Future<void> pickReviewAnswer(WidgetTester tester, ReviewAnswer answer) async {
   ProviderScope.containerOf(tester.element(find.byType(ReviewEntryView)))
       .read(reviewAnswerProvider('rv-1').notifier)
       .pick(answer);
+  await tester.pumpAndSettle();
+}
+
+/// Decides `rv-1` with the tags its files were delivered with: that row
+/// picked, then Approve pressed, which the caller pumps.
+Future<void> approveDelivered(WidgetTester tester) async {
+  await pickReviewAnswer(tester, const ReviewDeliveredAnswer());
+  await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewApprove));
+}
+
+/// Whether `rv-1`'s unofficial switch is on; null where none is drawn.
+bool? reviewUnofficialOn(WidgetTester tester) {
+  final found = find.byWidgetPredicate(
+    (w) =>
+        w is WaxSwitch && w.semanticsId == SemanticsIds.reviewUnofficialSwitch,
+  );
+  return found.evaluate().isEmpty
+      ? null
+      : tester.widget<WaxSwitch>(found).value;
+}
+
+/// Flips the unofficial switch as a tap does, then settles.
+Future<void> tapUnofficial(WidgetTester tester) async {
+  final target = find.bySemanticsIdentifier(
+    SemanticsIds.reviewUnofficialSwitch,
+  );
+  await tester.ensureVisible(target);
+  await tester.pumpAndSettle();
+  await tester.tap(target);
   await tester.pumpAndSettle();
 }

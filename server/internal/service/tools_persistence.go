@@ -403,6 +403,10 @@ func (l *Tools) taskEnded(ctx context.Context, t *wdb.ToolTask) {
 		l.Health.fixTaskEnded(ctx, t)
 	case taskTypeCatalogRepair:
 		l.library.catalogRepairEnded(ctx, t)
+	case taskTypeAcquire:
+		l.Playlists.downloadEnded(ctx, t)
+	case taskTypePlaylistSync:
+		l.Playlists.syncEnded(ctx, t)
 	}
 }
 

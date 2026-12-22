@@ -260,13 +260,15 @@ func TestAnUnmatchedDownloadTakesTheSuggestedArtistAndTitle(t *testing.T) {
 }
 
 // An unofficial decision files a download under its suggested name with
-// no flag sent, from the single decide and the bulk one alike.
+// no flag sent, from the single decide and the bulk one alike, and under
+// its delivered tags where the flag is false.
 func TestAnUnofficialDownloadTakesTheSuggestedName(t *testing.T) {
 	t.Parallel()
 	const (
 		single = "https://tube.example/watch?v=single"
 		first  = "https://tube.example/watch?v=first"
 		second = "https://tube.example/watch?v=second"
+		kept   = "https://tube.example/watch?v=kept"
 	)
 	src := &fakeAcquireSource{files: map[string]string{}}
 	topic := func(title string) map[string]string {
@@ -276,6 +278,7 @@ func TestAnUnofficialDownloadTakesTheSuggestedName(t *testing.T) {
 		single: topic("Nas - How Ya Livin' (Official Video)"),
 		first:  topic("Nas - One Mic (Official Video)"),
 		second: topic("Mobb Deep - Shook Ones (Official Video)"),
+		kept:   topic("Mobb Deep - Survival (Official Video)"),
 	})
 	h := acquiringHarness(t, src, func(cfg *service.Config) { cfg.MatchSource = &recordingSource{} })
 
@@ -296,6 +299,15 @@ func TestAnUnofficialDownloadTakesTheSuggestedName(t *testing.T) {
 	}
 	wantSingleAlbum(t, h, "How Ya Livin'", "Nas")
 
+	keptID := acquireOneAs(t, h, h.token, map[string]any{"url": kept, "mediaType": "music"})
+	res = decideAs(t, h, h.token, keptID, map[string]any{"action": "unofficial", "useSuggested": false})
+	if res.Entry.Status != "unofficial" || res.Entry.FiledName != nil {
+		t.Errorf("decided entry = %s (filed %+v), want unofficial and no filed name", res.Entry.Status, res.Entry.FiledName)
+	}
+	if a := deref(h.itemTitled(t, h.token, "Mobb Deep - Survival").Artist); a != "Blue Room Records" {
+		t.Errorf("artist = %q, want the one delivered", a)
+	}
+
 	ids := []string{
 		acquireOneAs(t, h, h.token, map[string]any{"url": first, "mediaType": "music"}),
 		acquireOneAs(t, h, h.token, map[string]any{"url": second, "mediaType": "music"}),
@@ -314,9 +326,9 @@ func TestAnUnofficialDownloadTakesTheSuggestedName(t *testing.T) {
 	}
 }
 
-// A Keep as is that filed the download under its suggested name says so
+// An as-is decision that filed the download under its suggested name says so
 // on its list row and in the decide answer, so the decided list can word
-// it, and a plain Keep as is does not.
+// it, and a plain one does not.
 func TestAListRowNamesWhatAsIsFiled(t *testing.T) {
 	t.Parallel()
 	const (

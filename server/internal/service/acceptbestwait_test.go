@@ -181,7 +181,7 @@ func TestAnApplyWaitingForTheCatalogYieldsToAPersonsApply(t *testing.T) {
 	var busy atomic.Bool
 	id := waitingBest(t, ctx, svc, uc, &busy)
 	waitFor(t, func() bool {
-		_, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "approve", "rel-other", "", false)
+		_, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "approve", "rel-other", "", nil)
 		switch KindOf(err) {
 		case KindConflict:
 			return false

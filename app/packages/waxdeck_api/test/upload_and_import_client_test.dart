@@ -82,4 +82,64 @@ void main() {
       expect(adapter.requests, isEmpty);
     });
   });
+
+  group('asking what a link names', () {
+    const link = 'https://example.com/list';
+
+    test('posts the link and reads what it names', () async {
+      final (client, adapter) = _client(200, {
+        'shape': 'playlist',
+        'title': 'Road Tapes',
+        'videoCount': 12,
+      });
+      final probe = await client.probeAcquisition(url: link, playlist: true);
+      expect(probe.shape, 'playlist');
+      expect(probe.title, 'Road Tapes');
+      expect(probe.videoCount, 12);
+      final sent = adapter.sent.single;
+      expect(sent.method, 'POST');
+      expect(sent.path, '/acquisitions/probe');
+      expect(sent.json, {'url': link, 'playlist': true});
+    });
+
+    test('an answer of the shape alone has no title or count', () async {
+      final (client, adapter) = _client(200, {'shape': 'video'});
+      final probe = await client.probeAcquisition(url: link);
+      expect(probe.shape, 'video');
+      expect(probe.title, isNull);
+      expect(probe.videoCount, isNull);
+      expect(adapter.sent.single.json, {'url': link});
+    });
+  });
+
+  group('a download that also makes a playlist', () {
+    test('sends the copy it asks for', () async {
+      final sent = await requestOf(
+        (client) => client.createAcquisition(
+          url: 'https://example.com/list',
+          mediaType: MediaType.music,
+          playlist: true,
+          playlistCopy: const AcquisitionPlaylistCopy(
+            name: 'Road Tapes',
+            sync: false,
+          ),
+        ),
+      );
+      expect(sent.path, '/acquisitions');
+      expect((sent.json as Map<String, Object?>)['playlistCopy'], {
+        'name': 'Road Tapes',
+        'sync': false,
+      });
+    });
+
+    test('a download that asks for none sends none', () async {
+      final sent = await requestOf(
+        (client) => client.createAcquisition(
+          url: 'https://example.com/list',
+          mediaType: MediaType.music,
+        ),
+      );
+      expect(sent.json, isNot(contains('playlistCopy')));
+    });
+  });
 }

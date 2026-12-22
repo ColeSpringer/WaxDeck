@@ -296,8 +296,16 @@ type toolTaskParams struct {
 	ListURL     string        `json:"listUrl,omitempty"`
 	ListID      string        `json:"listId,omitempty"`
 	Truncated   bool          `json:"truncated,omitempty"`
-	// Playlist-sync field: the API pid of the bound playlist to sync.
+	// Skipped are the videos of a music list the source would not deliver,
+	// in list order, which a later run neither asks for nor names again,
+	// and Known how many the last run found held already.
+	Skipped []skippedItem `json:"skipped,omitempty"`
+	Known   int           `json:"known,omitempty"`
+	// PlaylistPID is the API pid of the bound playlist a sync syncs, or of
+	// the one made with an acquisition, which CopiesList says is a one-time
+	// copy rather than kept in sync.
 	PlaylistPID string `json:"playlistPid,omitempty"`
+	CopiesList  bool   `json:"copiesList,omitempty"`
 	// Asked marks a sync the person started (Sync now), not the sweep: only
 	// its failure tells them.
 	Asked bool `json:"asked,omitempty"`

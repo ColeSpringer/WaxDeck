@@ -34,10 +34,23 @@ type Playlists struct {
 	coverRecordHook func() error
 	// isrcResolver mirrors Config.ISRCResolver.
 	isrcResolver ISRCResolver
+	// copyWake wakes the playlist-sync worker for the one-time copies due
+	// to fill, and syncWake for a synced playlist whose download ended.
+	copyWake, syncWake chan struct{}
+	// sourceHook runs as work over a playlist's source passes a point, in a
+	// test: "bound" once a playlist made with a download is bound, before
+	// the download is queued, "mapped" once a sync has read what became of
+	// its entries, before it records which it waits for, "closing" before a
+	// sync's closing record, and "placed" once a copy worked out its
+	// members, before it writes them. Nothing in the server sets it.
+	sourceHook func(point string)
 }
 
 func newPlaylists(c *core, cfg Config) *Playlists {
-	return &Playlists{core: c, isrcResolver: cfg.ISRCResolver}
+	return &Playlists{
+		core: c, isrcResolver: cfg.ISRCResolver,
+		copyWake: make(chan struct{}, 1), syncWake: make(chan struct{}, 1),
+	}
 }
 
 // Playlist is the API-facing playlist shape. ItemCount is the members

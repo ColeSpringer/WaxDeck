@@ -30,7 +30,7 @@ import (
 // stage the files exactly like uploads, and open review entries so the
 // content flows through the same identify and review pipeline. The
 // source's own metadata arrives embedded by the provider and the
-// review decisions (approve, keep as is, mark unofficial) plus the
+// review decisions (approve, as-is, unofficial) plus the
 // uploader's item-scoped editing rights cover the long tail of content
 // with no canonical release.
 
@@ -54,11 +54,11 @@ type onceEnumerator interface {
 }
 
 // acquireProber is the capability every acquisition source has: deciding
-// from the link alone whether it reads the link and the shape the link
-// names, and checking the link before it is queued, the shape and what the
+// from the link alone whether it reads the link and what the link names,
+// and checking the link before it is queued, the shape and what the
 // source says of it. A provider without it acquires nothing.
 type acquireProber interface {
-	LinkShape(url string, wantPlaylist bool) (string, error)
+	LinkShape(url string, wantPlaylist bool) (syncsource.Link, error)
 	Probe(ctx context.Context, url string, wantPlaylist bool) (syncsource.AcquireTarget, error)
 }
 
@@ -66,27 +66,27 @@ type acquireProber interface {
 var errNoAcquireSource = &Error{Kind: KindUnsupported, Msg: "no acquisition source is running; start the server with WAXDECK_YOUTUBE=true to acquire from URLs"}
 
 // acquireOwner is the source that reads a link, the first whose check of
-// the link alone accepts it, and the shape it decided. With no source
+// the link alone accepts it, and what it says the link names. With no source
 // that reads it, the first refusal is the answer.
-func (l *Ingest) acquireOwner(rawURL string, wantPlaylist bool) (source.Provider, acquireProber, string, error) {
+func (l *Ingest) acquireOwner(rawURL string, wantPlaylist bool) (source.Provider, acquireProber, syncsource.Link, error) {
 	var refusal error
 	for _, p := range l.sourceProviders {
 		prober, ok := p.(acquireProber)
 		if !ok {
 			continue
 		}
-		shape, err := prober.LinkShape(rawURL, wantPlaylist)
+		link, err := prober.LinkShape(rawURL, wantPlaylist)
 		if err == nil {
-			return p, prober, shape, nil
+			return p, prober, link, nil
 		}
 		if refusal == nil {
 			refusal = err
 		}
 	}
 	if refusal == nil {
-		return nil, nil, "", errNoAcquireSource
+		return nil, nil, syncsource.Link{}, errNoAcquireSource
 	}
-	return nil, nil, "", refusal
+	return nil, nil, syncsource.Link{}, refusal
 }
 
 // canAcquire reports whether any source running can acquire.
@@ -102,6 +102,10 @@ func (l *Ingest) canAcquire() bool {
 // acquireProbeTimeout bounds the check of a link before it is queued, well
 // inside the client's wait for the answer.
 const acquireProbeTimeout = 8 * time.Second
+
+func (l *Ingest) probeBudget() time.Duration {
+	return cmp.Or(l.acquireProbeBudget, acquireProbeTimeout)
+}
 
 // acquireItemTimeout bounds one item's fetch and transcode. Only a
 // backstop: the source bounds a transfer that goes silent itself, so this
@@ -120,6 +124,21 @@ type acquireItem struct {
 	Title string
 	URL   string
 	GUID  string
+	// alone is a video asked for by its own link, which goes by that link
+	// in its task.
+	alone bool
+	// at is the item's place in its list, and leftOut why the listing left
+	// it out, nil for one it lists to download.
+	at      int
+	leftOut error
+}
+
+// key is what a task records the item under.
+func (i acquireItem) key() string {
+	if i.alone {
+		return i.URL
+	}
+	return cmp.Or(i.GUID, i.URL)
 }
 
 // StartAcquisition queues an acquire task. Upload rights gate it, and
@@ -131,61 +150,86 @@ type acquireItem struct {
 // list over the video for a link naming both. The link is checked with the
 // source first: a verdict refuses it and queues nothing.
 func (l *Ingest) StartAcquisition(ctx context.Context, uc *UserCtx, rawURL string, playlist bool, mediaType, libraryPID, format string, identify, acceptBest *bool) (ToolTaskDTO, error) {
-	if err := l.Settings.CheckWritable(ctx, ""); err != nil {
-		return ToolTaskDTO{}, err
-	}
-	if err := l.requireUploader(uc); err != nil {
-		return ToolTaskDTO{}, err
-	}
-	acquireFormat, ok := normalizeAcquireFormat(format)
-	if !ok {
-		return ToolTaskDTO{}, errInvalid("unknown acquisition format")
-	}
-	kind, err := requireUploadMediaType(mediaType)
+	order, err := l.checkAcquisition(ctx, uc, rawURL, playlist, mediaType, libraryPID, format, identify, acceptBest)
 	if err != nil {
 		return ToolTaskDTO{}, err
 	}
+	return l.Tools.queueToolTask(ctx, order.task(uc))
+}
+
+// acquisitionOrder is an acquisition that passed every check: its task's
+// params, and what the source said of the link.
+type acquisitionOrder struct {
+	params toolTaskParams
+	target syncsource.AcquireTarget
+}
+
+// task is the order's task, to queue. Its summary carries what is known
+// of the download from the start.
+func (o acquisitionOrder) task(uc *UserCtx) wdb.ToolTask {
+	summary := map[string]any{"url": o.params.URL}
+	if o.target.Shape != "" {
+		summary["source"] = o.target.Shape
+	}
+	if o.target.Count > 0 {
+		summary["videoCount"] = o.target.Count
+	}
+	if o.params.PlaylistPID != "" {
+		summary["playlistPid"] = o.params.PlaylistPID
+	}
+	t := newToolTask(uc, taskTypeAcquire, "", o.params, marshalJSON(summary))
+	t.ItemTitle = strings.TrimSpace(o.target.Title)
+	return t
+}
+
+// checkAcquisition is every check of a request to acquire, the link's with
+// its source last. It queues nothing.
+func (l *Ingest) checkAcquisition(ctx context.Context, uc *UserCtx, rawURL string, playlist bool, mediaType, libraryPID, format string, identify, acceptBest *bool) (acquisitionOrder, error) {
+	var none acquisitionOrder
+	if err := l.Settings.CheckWritable(ctx, ""); err != nil {
+		return none, err
+	}
+	if err := l.requireUploader(uc); err != nil {
+		return none, err
+	}
+	acquireFormat, ok := normalizeAcquireFormat(format)
+	if !ok {
+		return none, errInvalid("unknown acquisition format")
+	}
+	kind, err := requireUploadMediaType(mediaType)
+	if err != nil {
+		return none, err
+	}
 	if !l.canAcquire() {
-		return ToolTaskDTO{}, errNoAcquireSource
+		return none, errNoAcquireSource
 	}
-	parsed, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return ToolTaskDTO{}, addressRefusal(reasonInvalidAddress, "the address must start with http:// or https://")
-	}
-	if err := l.guardAcquireHost(ctx, parsed.Hostname()); err != nil {
-		return ToolTaskDTO{}, err
+	link, err := l.readAcquireLink(ctx, rawURL)
+	if err != nil {
+		return none, err
 	}
 	// The upload surfaces' own check, rather than a second copy of it:
 	// this one used to stop at visibility and let an acquisition name a
 	// read-only library the settle would then refuse, which targeted
 	// acquisitions make ordinary rather than exotic.
 	if err := l.validateUploadTargetLibrary(ctx, uc, libraryPID); err != nil {
-		return ToolTaskDTO{}, err
+		return none, err
 	}
 	// Acquired files are placed into the library, which the catalog
 	// only does for a managed root. Fail here, before spending a
 	// download, rather than staging bytes that would quarantine.
 	has, err := l.hasManagedDestination(ctx, uc, kind)
 	if err != nil {
-		return ToolTaskDTO{}, err
+		return none, err
 	}
 	if !has {
-		return ToolTaskDTO{}, errInvalid("no managed " + mediaType +
+		return none, errInvalid("no managed " + mediaType +
 			" library to receive the files; an administrator must mark a library root managed (WAXDECK_MANAGED_ROOTS)")
 	}
-	target, err := l.checkAcquireLink(ctx, parsed.String(), playlist)
+	target, err := l.checkAcquireLink(ctx, link, playlist)
 	if err != nil {
-		return ToolTaskDTO{}, err
+		return none, err
 	}
-	link := parsed.String()
-	summary := map[string]any{"url": link}
-	if target.Shape != "" {
-		summary["source"] = target.Shape
-	}
-	if target.Count > 0 {
-		summary["videoCount"] = target.Count
-	}
-	t := newToolTask(uc, taskTypeAcquire, "", toolTaskParams{
+	return acquisitionOrder{target: target, params: toolTaskParams{
 		URL:        link,
 		MediaType:  mediaType,
 		LibraryPID: libraryPID,
@@ -198,29 +242,56 @@ func (l *Ingest) StartAcquisition(ctx context.Context, uc *UserCtx, rawURL strin
 		Shape:            target.Shape,
 		Playlist:         playlist,
 		SourceTitle:      target.Title,
-	}, marshalJSON(summary))
-	t.ItemTitle = strings.TrimSpace(target.Title)
-	return l.Tools.queueToolTask(ctx, t)
+	}}, nil
 }
 
-// checkAcquireLink asks the source that reads a link about it before it is
-// queued, within the probe budget. A verdict refuses the link, as does no
-// source reading it. A check that reaches none (out of time, throttled, the
-// bridge failing) answers the shape and lets the task queue, since its run
-// asks again; a request that ended meanwhile answers its own error.
+// ProbeAcquisition answers what a link names, checked as StartAcquisition
+// checks it before queuing, and queues nothing. Upload rights gate it.
+func (l *Ingest) ProbeAcquisition(ctx context.Context, uc *UserCtx, rawURL string, playlist bool) (syncsource.AcquireTarget, error) {
+	if err := l.requireUploader(uc); err != nil {
+		return syncsource.AcquireTarget{}, err
+	}
+	if !l.canAcquire() {
+		return syncsource.AcquireTarget{}, errNoAcquireSource
+	}
+	link, err := l.readAcquireLink(ctx, rawURL)
+	if err != nil {
+		return syncsource.AcquireTarget{}, err
+	}
+	return l.checkAcquireLink(ctx, link, playlist)
+}
+
+// readAcquireLink reads a pasted link as a web address the server may
+// fetch from, refusing one that is not.
+func (l *Ingest) readAcquireLink(ctx context.Context, rawURL string) (string, error) {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return "", addressRefusal(reasonInvalidAddress, "the address must start with http:// or https://")
+	}
+	if err := l.guardAcquireHost(ctx, parsed.Hostname()); err != nil {
+		return "", err
+	}
+	return parsed.String(), nil
+}
+
+// checkAcquireLink asks the source that reads a link about it, within the
+// probe budget. A verdict refuses the link, as does no source reading it.
+// A check that reaches none (out of time, throttled, the bridge failing)
+// answers the shape alone, which lets a task queue, since its run asks
+// again; a request that ended meanwhile answers its own error.
 func (l *Ingest) checkAcquireLink(ctx context.Context, rawURL string, playlist bool) (syncsource.AcquireTarget, error) {
-	_, prober, shape, err := l.acquireOwner(rawURL, playlist)
+	_, prober, link, err := l.acquireOwner(rawURL, playlist)
 	if err != nil {
 		if reason, verdict := acquireReason(err); verdict {
 			return syncsource.AcquireTarget{}, sourceRefused(reason, err)
 		}
 		return syncsource.AcquireTarget{}, err
 	}
-	budget := cmp.Or(l.acquireProbeBudget, acquireProbeTimeout)
+	budget := l.probeBudget()
 	probeCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	target, err := prober.Probe(probeCtx, rawURL, playlist)
-	target.Shape = cmp.Or(target.Shape, shape)
+	target.Shape = cmp.Or(target.Shape, link.Shape)
 	if ctx.Err() != nil {
 		return target, ctx.Err()
 	}
@@ -231,8 +302,8 @@ func (l *Ingest) checkAcquireLink(ctx context.Context, rawURL string, playlist b
 	if verdict && probeCtx.Err() == nil {
 		return target, sourceRefused(reason, err)
 	}
-	l.log.Info("acquisition link check reached no verdict; queuing", "reason", reason, "err", err)
-	return target, nil
+	l.log.Info("acquisition link check reached no verdict", "reason", reason, "err", err)
+	return syncsource.AcquireTarget{Shape: target.Shape}, nil
 }
 
 // notReadable reports a provider's answer that a link is not one it reads.
@@ -260,7 +331,10 @@ func normalizeAcquireFormat(format string) (string, bool) {
 // no album as it stages.
 // What staged keeps its entries whatever stops the run, and is recorded,
 // so a later run fetches only what is left. A source's verdict fails the
-// task; its other failures wait, at most toolSourceWaits times.
+// task, but one on a video of a music list, which is skipped and named, as
+// is a sign-in wall one of its videos alone meets; its other failures wait,
+// at most toolSourceWaits times. A music list also leaves out what the
+// caller holds already (planMusicList).
 func (l *Ingest) runAcquire(ctx context.Context, t *wdb.ToolTask, p toolTaskParams) ([]string, error) {
 	// However the run ends, its summary names what it opened.
 	defer func() { t.Summary = l.acquireSummary(ctx, t) }()
@@ -296,7 +370,18 @@ func (l *Ingest) runAcquire(ctx context.Context, t *wdb.ToolTask, p toolTaskPara
 	}
 
 	p.ListURL, p.ListID = list.url, list.id
-	_, _, _, fetchErr, entriesErr := l.fetchAcquireBatch(ctx, t, p, provider, items, list.title, uc, 90, false)
+	skips := skipNone
+	if list.music {
+		if items, err = l.planMusicList(ctx, t, p, uc, provider.SourceType(), items); err != nil {
+			return nil, err
+		}
+		skips = skipVerdicts
+		if p.SourceWaits >= toolSourceWaits {
+			// The last run: nothing is left to try again.
+			skips = skipFailures
+		}
+	}
+	_, _, _, fetchErr, entriesErr := l.fetchAcquireBatch(ctx, t, p, provider, items, list.title, uc, 90, skips)
 	if entriesErr != nil {
 		// The files staged; opening their review entries did not. Plain:
 		// a database that would not answer clears without the caller
@@ -311,11 +396,140 @@ func (l *Ingest) runAcquire(ctx context.Context, t *wdb.ToolTask, p toolTaskPara
 		return nil, err
 	}
 	// A download the person removed since is still one this run made.
-	entries := taskParamsOf(t).Entries
-	if len(taskParamsOf(t).Fetched) == 0 && len(entries) == 0 {
+	ran := taskParamsOf(t)
+	if len(ran.Fetched) == 0 && len(ran.Entries) == 0 && ran.Known == 0 {
+		if n := len(ran.Skipped); n > 0 {
+			return nil, ran.Skipped[n-1].failure()
+		}
 		return nil, fmt.Errorf("%w: nothing was downloaded", errToolPermanent)
 	}
-	return entries, nil
+	return append([]string{}, ran.Entries...), nil
+}
+
+// planMusicList is what of a music list the run downloads, its own earlier
+// downloads kept in place, which the batch passes over: each video once,
+// but those the caller holds already, those an earlier run skipped and
+// those the listing left out on a verdict. One it left out for a reason that
+// may pass, a sign-in wall, is asked for. It records what it leaves out, and
+// tells the playlist made with the download what it holds and brings.
+func (l *Ingest) planMusicList(ctx context.Context, t *wdb.ToolTask, p toolTaskParams, uc *UserCtx, src model.SourceType, items []acquireItem) ([]acquireItem, error) {
+	ran := taskParamsOf(t)
+	own, skipped := map[string]bool{}, map[string]bool{}
+	for _, f := range ran.Fetched {
+		own[f.Key] = true
+	}
+	for _, s := range ran.Skipped {
+		skipped[s.Key] = true
+	}
+	var ids []string
+	for _, item := range items {
+		if item.GUID != "" && !own[item.key()] {
+			ids = append(ids, item.GUID)
+		}
+	}
+	holdings, err := l.Playlists.readSourceHoldings(ctx, uc, string(src), ids, false)
+	if err != nil {
+		return nil, err
+	}
+	var (
+		fetch   []acquireItem
+		rows    []wdb.PlaylistSourceEntry
+		left    []skippedItem
+		known   int
+		listed  = map[string]bool{}
+		placeAt = map[string]int{}
+	)
+	row := func(item acquireItem, state string) {
+		if item.GUID != "" {
+			rows = append(rows, wdb.PlaylistSourceEntry{ID: item.GUID, State: state, Position: item.at})
+		}
+	}
+	for _, item := range items {
+		key := item.key()
+		if listed[key] {
+			continue
+		}
+		listed[key], placeAt[key] = true, item.at
+		if own[key] {
+			fetch = append(fetch, item)
+			row(item, wdb.PlaylistEntryFetching)
+			continue
+		}
+		if skipped[key] {
+			continue
+		}
+		held, err := holdings.of(ctx, item.GUID)
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case held.pid != "" && !held.archived || held.pending && held.own:
+			known++
+			// A sync finds these for itself.
+			if p.CopiesList {
+				row(item, wdb.PlaylistEntryWaiting)
+			}
+		case refusedForGood(item.leftOut):
+			left = append(left, skippedAs(item, item.leftOut, false))
+		default:
+			fetch = append(fetch, item)
+			row(item, wdb.PlaylistEntryFetching)
+		}
+	}
+	if err := l.Tools.editTaskParams(ctx, t, func(q *toolTaskParams) {
+		q.Known = known
+		for i := range q.Skipped {
+			if at, ok := placeAt[q.Skipped[i].Key]; ok {
+				q.Skipped[i].At = at
+			}
+		}
+		q.Skipped = sortSkipped(append(q.Skipped, left...))
+	}); err != nil {
+		return nil, err
+	}
+	if p.PlaylistPID != "" {
+		if err := l.Playlists.recordDownloadEntries(ctx, t, p, string(src), rows); err != nil {
+			return nil, err
+		}
+	}
+	return fetch, nil
+}
+
+// skippedItem is a listed video the source would not deliver, by its key,
+// its title and its place in the list: the reason a client words it by, or
+// the failure's own text where nothing names it.
+type skippedItem struct {
+	Key    string `json:"key"`
+	Title  string `json:"title"`
+	At     int    `json:"at,omitempty"`
+	Reason string `json:"reason,omitempty"`
+	Error  string `json:"error,omitempty"`
+}
+
+// skippedAs is item skipped over err; outOfBound is one past its own time.
+func skippedAs(item acquireItem, err error, outOfBound bool) skippedItem {
+	s := skippedItem{Key: item.key(), Title: cmp.Or(strings.TrimSpace(item.Title), item.key()), At: item.at}
+	if s.Reason, _ = acquireReason(err); s.Reason == "" && outOfBound {
+		s.Reason = reasonTimedOut
+	}
+	if s.Reason == "" {
+		s.Error = taskFailureText(err)
+	}
+	return s
+}
+
+// failure is the skip as the failure of a list that brought nothing else.
+func (s skippedItem) failure() error {
+	if s.Reason != "" {
+		return fmt.Errorf("%w: %w", errToolPermanent, sourceRefused(s.Reason, nil))
+	}
+	return fmt.Errorf("%w: %s", errToolPermanent, s.Error)
+}
+
+// sortSkipped puts skips in list order.
+func sortSkipped(s []skippedItem) []skippedItem {
+	slices.SortStableFunc(s, func(a, b skippedItem) int { return cmp.Compare(a.At, b.At) })
+	return s
 }
 
 // entriesFailure is a failure to open review entries, said as that, of
@@ -324,9 +538,30 @@ func entriesFailure(err error) error {
 	return &Error{Kind: KindOf(err), Msg: "opening review entries: " + taskFailureText(err), Err: err, Params: RefusalParams(err)}
 }
 
+// openedEntries reads the review entries a task's runs opened: their titles,
+// in order, and how many are in the library by now.
+func (l *Ingest) openedEntries(ctx context.Context, t *wdb.ToolTask) (titles []string, imported int) {
+	ids := taskParamsOf(t).Entries
+	titles = make([]string, 0, len(ids))
+	for _, id := range ids {
+		e, err := l.db.ReviewEntryByID(ctx, id)
+		if err != nil {
+			l.log.Warn("reading a download's entry", "task", t.ID, "entry", id, "err", err)
+			continue
+		}
+		titles = append(titles, e.Title)
+		switch e.Status {
+		case reviewAsIs, reviewUnofficial, reviewApplied, reviewAutoApplied:
+			imported++
+		}
+	}
+	return titles, imported
+}
+
 // acquireSummary is an acquisition's summary with what its runs did: the
-// titles of the review entries they opened, in order, and whether the
-// listing was cut at the cap.
+// titles of the review entries they opened, in order, how many of them are
+// in the library by now, whether the listing was cut at the cap, how many
+// videos were held already and the titles of those skipped.
 func (l *Ingest) acquireSummary(ctx context.Context, t *wdb.ToolTask) string {
 	ctx = context.WithoutCancel(ctx)
 	sum := map[string]any{}
@@ -334,16 +569,21 @@ func (l *Ingest) acquireSummary(ctx context.Context, t *wdb.ToolTask) string {
 		_ = json.Unmarshal([]byte(t.Summary), &sum)
 	}
 	p := taskParamsOf(t)
-	titles := make([]string, 0, len(p.Entries))
-	for _, id := range p.Entries {
-		e, err := l.db.ReviewEntryByID(ctx, id)
-		if err != nil {
-			l.log.Warn("reading an acquisition's entry", "task", t.ID, "entry", id, "err", err)
-			continue
-		}
-		titles = append(titles, e.Title)
-	}
+	titles, imported := l.openedEntries(ctx, t)
 	sum["entries"], sum["truncated"] = titles, p.Truncated
+	if imported > 0 {
+		sum["imported"] = imported
+	}
+	if p.Known > 0 {
+		sum["known"] = p.Known
+	}
+	if len(p.Skipped) > 0 {
+		names := make([]string, 0, len(p.Skipped))
+		for _, s := range p.Skipped {
+			names = append(names, s.Title)
+		}
+		sum["skipped"] = names
+	}
 	return marshalJSON(sum)
 }
 
@@ -365,6 +605,23 @@ func (l *Ingest) acquireFailure(ctx context.Context, t *wdb.ToolTask, err error)
 	return err
 }
 
+// batchSkips is which failed items a batch goes on past.
+type batchSkips int
+
+const (
+	// skipNone stops the batch at the first failure.
+	skipNone batchSkips = iota
+	// skipVerdicts goes on past a video the source will not deliver, one
+	// that ran out its own time and one a sign-in wall held back, unless
+	// the one before it met the wall too.
+	skipVerdicts
+	// skipFailures goes on past every single failure, so an undeliverable
+	// video never starves the entries behind it. A throttle still stops the
+	// batch, and so does a passing failure right after another: two in a
+	// row read as the link's or the bridge's trouble.
+	skipFailures
+)
+
 // fetchAcquireBatch stages each item with the per-item quota and room
 // checks, each fetch within its own bound, reporting task progress up to
 // progressCap percent and what it is doing as it goes, and opens review
@@ -374,17 +631,14 @@ func (l *Ingest) acquireFailure(ctx context.Context, t *wdb.ToolTask, err error)
 // ends, and a listed book's parts once the batch ends. Each item staged
 // and each entry opened is recorded in the task's params as it happens,
 // and a later run skips what staged. An entry that fails to open
-// stops the batch. skipItemErrors is the playlist-sync
-// posture: one entry's failed fetch is skipped and counted rather than
-// cutting the batch, so an undeliverable video never starves the entries
-// behind it. The systemic checks (context, quota, staging room) and a
-// throttle still stop the batch, and so does a passing failure right
-// after another: two in a row read as the link's or the bridge's
-// trouble. Returns the opened entry ids, how many files staged, how many
-// items were skipped over their own errors, the batch-stopping fetch
-// error, and the entry-opening error - separately, because the two mean
-// different things to the caller's retry policy.
-func (l *Ingest) fetchAcquireBatch(ctx context.Context, t *wdb.ToolTask, p toolTaskParams, provider source.Provider, items []acquireItem, listTitle string, uc *UserCtx, progressCap float64, skipItemErrors bool) (entryIDs []string, staged, skipped int, fetchErr, entriesErr error) {
+// stops the batch, as do the systemic checks (context, quota, staging
+// room), whatever skips goes on past. An acquisition records each item it
+// skips, and skips none over the server's own trouble. Returns the opened
+// entry ids, how many files staged, how many items were skipped over their
+// own errors, the batch-stopping fetch error, and the entry-opening error -
+// separately, because the two mean different things to the caller's retry
+// policy.
+func (l *Ingest) fetchAcquireBatch(ctx context.Context, t *wdb.ToolTask, p toolTaskParams, provider source.Provider, items []acquireItem, listTitle string, uc *UserCtx, progressCap float64, skips batchSkips) (entryIDs []string, staged, skipped int, fetchErr, entriesErr error) {
 	var (
 		docs      []reviewTrackDoc
 		rowByPath = map[string]string{}
@@ -396,7 +650,28 @@ func (l *Ingest) fetchAcquireBatch(ctx context.Context, t *wdb.ToolTask, p toolT
 		listTotal  int
 		// The item tried before this one failed in passing.
 		lastPassing bool
+		// The item tried before this one, where it met a sign-in wall, and
+		// the wall. YouTube answers an age gate and a bot check alike: one
+		// video's among others that download is its own, two in a row are
+		// the address's, which passes. So it is recorded once what follows
+		// tells which.
+		walled  *acquireItem
+		wallErr error
 	)
+	acquiring := t.Type == taskTypeAcquire
+	skip := func(s skippedItem) {
+		if err := l.Tools.editTaskParams(ctx, t, func(q *toolTaskParams) {
+			q.Skipped = sortSkipped(append(q.Skipped, s))
+		}); err != nil {
+			l.log.Warn("recording a skipped acquisition item", "task", t.ID, "item", s.Key, "err", err)
+		}
+	}
+	settleWall := func() {
+		if walled != nil {
+			skip(skippedAs(*walled, wallErr, false))
+			walled = nil
+		}
+	}
 	if listedBook {
 		listTotal = len(items)
 	}
@@ -415,7 +690,7 @@ func (l *Ingest) fetchAcquireBatch(ctx context.Context, t *wdb.ToolTask, p toolT
 		fetched[f.Key] = true
 	}
 	for i, item := range items {
-		key := cmp.Or(item.GUID, item.URL)
+		key := item.key()
 		if fetched[key] {
 			continue
 		}
@@ -455,16 +730,38 @@ func (l *Ingest) fetchAcquireBatch(ctx context.Context, t *wdb.ToolTask, p toolT
 		cancel()
 		if err != nil {
 			passing := !outOfBound && sourceTrouble(err)
-			if skipItemErrors && ctx.Err() == nil && !(passing && (lastPassing || sourceThrottled(err))) {
+			_, verdict := acquireReason(err)
+			wall := skips == skipVerdicts && signInWalled(err)
+			goOn := false
+			switch skips {
+			case skipVerdicts:
+				goOn = outOfBound || verdict || wall && walled == nil
+			case skipFailures:
+				goOn = !(passing && (lastPassing || sourceThrottled(err)))
+			}
+			if _, sources := errors.AsType[*sourceFault](err); acquiring && !sources {
+				// The server's own trouble, which says nothing of the video.
+				goOn = false
+			}
+			if goOn && ctx.Err() == nil {
 				skipped++
 				lastPassing = passing
 				l.log.Warn("skipping undeliverable acquisition item", "item", item.URL, "err", err)
+				if acquiring {
+					settleWall()
+					if wall {
+						walled, wallErr = &item, err
+					} else {
+						skip(skippedAs(item, err, outOfBound))
+					}
+				}
 				continue
 			}
 			fetchErr = err
 			break
 		}
 		lastPassing = false
+		settleWall()
 		rowByPath[doc.Path] = uploadID
 		if t.Type == taskTypeAcquire && len(items) == 1 {
 			// A lone video is named by what it carries once fetched.
@@ -506,6 +803,14 @@ func (l *Ingest) fetchAcquireBatch(ctx context.Context, t *wdb.ToolTask, p toolT
 		if entriesErr = openNow([]reviewTrackDoc{doc}); entriesErr != nil {
 			break
 		}
+	}
+	switch {
+	case walled == nil || fetchErr != nil || entriesErr != nil:
+	case len(rowByPath) > 0 || walled.leftOut != nil:
+		// Others downloaded, or its lookup met the wall too.
+		settleWall()
+	default:
+		fetchErr = wallErr
 	}
 	if len(rowByPath) == 0 {
 		return nil, 0, skipped, fetchErr, nil
@@ -738,29 +1043,40 @@ func kindIsPermanent(k ErrorKind) bool {
 }
 
 // acquireListing is the list an acquisition reads: its title, and the
-// list's own address and id as its source gives them.
-type acquireListing struct{ title, url, id string }
+// list's own address and id as its source gives them. music says it is a
+// list of songs, each on its own, where an audiobook's is one book.
+type acquireListing struct {
+	title, url, id string
+	music          bool
+}
 
 // acquireList resolves the task's link to the source that reads it, its
 // download list, the list itself and whether the source stopped listing
 // at its own cap. A video is one item; a playlist or channel enumerates
 // within the enumeration bound, reporting as it reads, and a failed
-// listing is the answer. A source failure comes back as a sourceFault.
+// listing is the answer. A music list's items include, in place, those the
+// listing left out. A source failure comes back as a sourceFault.
 func (l *Ingest) acquireList(ctx context.Context, taskID string, p toolTaskParams) (provider source.Provider, items []acquireItem, list acquireListing, cut bool, err error) {
-	provider, _, shape, err := l.acquireOwner(p.URL, p.Playlist)
+	provider, _, link, err := l.acquireOwner(p.URL, p.Playlist)
 	if err != nil {
 		return nil, nil, list, false, &sourceFault{err}
 	}
-	if cmp.Or(p.Shape, shape) == syncsource.ShapeVideo {
-		return provider, []acquireItem{{URL: p.URL}}, list, false, nil
+	if cmp.Or(p.Shape, link.Shape) == syncsource.ShapeVideo {
+		return provider, []acquireItem{{URL: p.URL, GUID: link.VideoID, alone: true}}, list, false, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, toolRunTimeout)
 	defer cancel()
 	progress := l.Tools.listingActivity(ctx, taskID)
+	list.music = !isBookMedia(p.MediaType)
+	var leftOut []syncsource.LeftOut
 	enumerate := provider.Enumerate
 	if o, ok := provider.(onceEnumerator); ok {
+		opts := syncsource.EnumerateOptions{Progress: progress, OnCut: func() { cut = true }}
+		if list.music {
+			opts.OnLeftOut = func(e syncsource.LeftOut) { leftOut = append(leftOut, e) }
+		}
 		enumerate = func(ctx context.Context, req source.Request) (*source.Enumeration, error) {
-			return o.EnumerateOnce(ctx, req, syncsource.EnumerateOptions{Progress: progress, OnCut: func() { cut = true }})
+			return o.EnumerateOnce(ctx, req, opts)
 		}
 	}
 	en, err := enumerate(ctx, source.Request{URL: p.URL})
@@ -770,14 +1086,23 @@ func (l *Ingest) acquireList(ctx context.Context, taskID string, p toolTaskParam
 	if en.Feed == nil {
 		return provider, nil, list, false, nil
 	}
-	items = make([]acquireItem, 0, len(en.Feed.Episodes))
-	for _, ep := range en.Feed.Episodes {
+	items = make([]acquireItem, 0, len(en.Feed.Episodes)+len(leftOut))
+	takeLeftOut := func(kept int) {
+		for len(leftOut) > 0 && leftOut[0].After <= kept {
+			e := leftOut[0]
+			leftOut = leftOut[1:]
+			items = append(items, acquireItem{Title: e.Title, URL: e.URL, GUID: e.ID, at: len(items), leftOut: e.Err})
+		}
+	}
+	for i, ep := range en.Feed.Episodes {
+		takeLeftOut(i)
 		if ep.EnclosureURL == "" {
 			continue
 		}
-		items = append(items, acquireItem{Title: ep.Title, URL: ep.EnclosureURL, GUID: ep.GUID})
+		items = append(items, acquireItem{Title: ep.Title, URL: ep.EnclosureURL, GUID: ep.GUID, at: len(items)})
 	}
-	list = acquireListing{title: strings.TrimSpace(en.Feed.Title), url: en.Feed.Link, id: en.SourceID}
+	takeLeftOut(len(en.Feed.Episodes))
+	list.title, list.url, list.id = strings.TrimSpace(en.Feed.Title), en.Feed.Link, en.SourceID
 	return provider, items, list, cut, nil
 }
 
@@ -886,12 +1211,12 @@ func (l *Ingest) fetchAcquireItem(ctx context.Context, provider source.Provider,
 		_ = os.RemoveAll(dir)
 		return reviewTrackDoc{}, "", err
 	}
-	// Every enumerated download feeds the playlist-sync map, manual
+	// Every download feeds the playlist-sync map, manual
 	// acquisitions included: what a video became in the library is a
-	// fact about the library, and a later binding over the same source
-	// dedups against it instead of downloading the video again.
+	// fact about the library, and whoever can see it need not download
+	// the video again.
 	if item.GUID != "" {
-		if err := l.db.PutPlaylistSourceMapPending(ctx, string(provider.SourceType()), item.GUID, uploadID, time.Now().UnixNano()); err != nil {
+		if err := l.db.PutPlaylistSourceMapPending(ctx, string(provider.SourceType()), item.GUID, t.UserID, uploadID, time.Now().UnixNano()); err != nil {
 			l.log.Warn("recording source map row", "entry", item.GUID, "err", err)
 		}
 	}
@@ -1061,9 +1386,7 @@ func acquireFileName(title, contentType string, index int) string {
 			return r
 		}
 	}, strings.TrimSpace(title))
-	if len(base) > 120 {
-		base = base[:120]
-	}
+	base = truncateUTF8(base, 120)
 	if base == "" || base == "." || base == ".." {
 		base = fmt.Sprintf("acquired-%02d", index+1)
 	}

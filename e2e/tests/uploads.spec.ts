@@ -675,7 +675,17 @@ test('a refused link is told under the field, and queues nothing', async ({ app 
   await app.nav.enter('music');
   await app.uploads.openAddFromUrl();
 
+  // The dialog asks what the link names while the form is filled in; its
+  // refusal there offers no playlist, and the send is what tells it.
+  const probed = app.page.waitForResponse(
+    // For the whole link: a pause while it is typed asks about a part of it.
+    (r) =>
+      r.url().endsWith('/acquisitions/probe') &&
+      (r.request().postDataJSON() as { url?: string } | null)?.url === link,
+    { timeout: T.fetch },
+  );
   const reply = await app.uploads.sendUrl(link);
+  expect((await probed).status(), 'the question is refused too').toBe(422);
   expect(reply.status(), 'the link check refuses').toBe(422);
   expect(await reply.json()).toMatchObject({ code: 'source-refused' });
 
@@ -696,6 +706,149 @@ test('a refused link is told under the field, and queues nothing', async ({ app 
     tasks.tasks.filter((t) => t.type === 'acquire' && t.summary?.url === link),
     'a refused link opens no task',
   ).toEqual([]);
+
+  await expect(app.uploads.playlistCopy()).toHaveCount(0);
+  expect(await app.seed.playlistsNamed('Stub Private'), 'a refused link makes no playlist').toEqual(
+    [],
+  );
+});
+
+// A playlist made with the download of a list, without sync: a copy, which
+// fills as the list's tracks reach the library. The account declines
+// identification, so its downloads file themselves. The stub's tracks may
+// be in the library before this runs, from another spec or an earlier
+// attempt: a copy then takes them from there, so nothing here says whether
+// the first copy downloaded.
+test('a list copied into a playlist fills from the library the second time', async ({ app }) => {
+  test.setTimeout(J.journey);
+  const link = 'http://127.0.0.1:4422/playlist';
+  const name = 'Stub Tapes';
+  const titles = ['Stub Cut 1', 'Stub Cut 2', 'Stub Cut 3'];
+  await app.seed.clearPlaylistsNamed(name);
+  await app.api.put('/users/me/prefs', { data: { identifyOptOut: true } });
+
+  // The download the dialog queues for a copy, and the playlist made with it.
+  const copyList = async () => {
+    await app.nav.enter('music');
+    await app.uploads.openAddFromUrl();
+    await app.uploads.offerPlaylist(link);
+    await app.uploads.makePlaylist();
+    await expect(await app.uploads.focusPlaylistName()).toHaveValue(name);
+    const reply = await app.uploads.download();
+    expect(reply.status(), 'the copy is queued').toBe(202);
+    const task = (await reply.json()) as { id: string; summary?: { playlistPid?: string } };
+    const pid = task.summary?.playlistPid ?? '';
+    expect(pid, 'a playlist was made with the download').not.toBe('');
+    return { taskId: task.id, pid };
+  };
+  const entries = async (pid: string) =>
+    (await app.api.get('/playlists/{pid}/items', { path: { pid } })).entries;
+  const filled = (pid: string) =>
+    expect
+      .poll(async () => (await entries(pid)).map((e) => e.item.title), {
+        timeout: T.fetch,
+        message: 'the copy should fill in the source order',
+      })
+      .toEqual(titles);
+  const finished = async (taskId: string) => {
+    await expect
+      .poll(
+        async () =>
+          (await app.api.get('/tools/tasks/{taskId}', { path: { taskId } })).state,
+        { timeout: T.fetch, message: 'the download should finish' },
+      )
+      .toBe('done');
+    return app.api.get('/tools/tasks/{taskId}', { path: { taskId } });
+  };
+
+  try {
+    const first = await copyList();
+    // The message says what will happen and leads to the playlist.
+    await expect(
+      app.uploads.queuedMessage(/Your playlist fills as its tracks reach the library\./),
+    ).toBeVisible();
+    await app.playlists.openMade(app.uploads.madePlaylistOpen());
+    await expect.poll(() => app.nav.location()).toContain(`/playlists/${first.pid}`);
+
+    // A copy is no synced playlist, while it fills or after.
+    const bound = await app.api.raw.get('/playlists/{pid}/source', { path: { pid: first.pid } });
+    expect(bound.status(), 'a copy reads as unbound').toBe(404);
+    await filled(first.pid);
+    await finished(first.taskId);
+    const after = await app.api.raw.get('/playlists/{pid}/source', { path: { pid: first.pid } });
+    expect(after.status(), 'a filled copy is unbound').toBe(404);
+
+    // The same link again: another playlist, holding what the library has.
+    const second = await copyList();
+    expect(second.pid).not.toBe(first.pid);
+    await filled(second.pid);
+    const task = await finished(second.taskId);
+    expect(task.summary?.known, 'all three are held already').toBe(3);
+    // It opens an entry for every file it stages, and it opened none. (The
+    // upload list cannot say: it shows an administrator every account's.)
+    expect(task.resultPids ?? [], 'nothing was staged').toEqual([]);
+
+    await app.nav.enter('tasks');
+    const row = app.uploads.taskRow(second.taskId);
+    await wheelIntoView(app.page, row.getByRole('group').first(), {
+      by: 300,
+      settled: row.getByRole('group', {
+        name: /3 tracks already in your library or in review/,
+      }),
+    });
+  } finally {
+    await app.api.put('/users/me/prefs', { data: { identifyOptOut: false } });
+    await app.seed.clearPlaylistsNamed(name);
+  }
+});
+
+test('a copy of a list with a video gone holds the rest, and the task names it', async ({
+  app,
+}) => {
+  test.setTimeout(J.journey);
+  const name = 'Stub Gap';
+  await app.seed.clearPlaylistsNamed(name);
+  await app.api.put('/users/me/prefs', { data: { identifyOptOut: true } });
+
+  try {
+    await app.nav.enter('music');
+    await app.uploads.openAddFromUrl();
+    await app.uploads.offerPlaylist('http://127.0.0.1:4422/playlist-gap');
+    await app.uploads.makePlaylist();
+    await expect(await app.uploads.focusPlaylistName()).toHaveValue(name);
+    const reply = await app.uploads.download();
+    expect(reply.status(), 'the copy is queued').toBe(202);
+    const queued = (await reply.json()) as { id: string; summary?: { playlistPid?: string } };
+    const pid = queued.summary?.playlistPid ?? '';
+    expect(pid, 'a playlist was made with the download').not.toBe('');
+
+    await expect
+      .poll(
+        async () =>
+          (await app.api.get('/playlists/{pid}/items', { path: { pid } })).entries.map(
+            (e) => e.item.title,
+          ),
+        { timeout: T.fetch, message: 'the two the source delivers should join' },
+      )
+      .toEqual(['Stub Gap Cut 1', 'Stub Gap Cut 3']);
+    await expect
+      .poll(
+        async () =>
+          (await app.api.get('/tools/tasks/{taskId}', { path: { taskId: queued.id } })).state,
+        { timeout: T.fetch, message: 'the download should finish' },
+      )
+      .toBe('done');
+
+    await app.nav.enter('tasks');
+    const row = app.uploads.taskRow(queued.id);
+    await wheelIntoView(app.page, row.getByRole('group').first(), {
+      by: 300,
+      settled: row.getByRole('group', { name: /Not available: Stub Gap Cut 2/ }),
+    });
+  } finally {
+    await app.api.put('/users/me/prefs', { data: { identifyOptOut: false } });
+    await app.seed.clearPlaylistsNamed(name);
+  }
 });
 
 test('a download canceled part way reads Canceled and keeps what it staged', async ({

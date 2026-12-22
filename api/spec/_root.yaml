@@ -249,7 +249,8 @@ info:
       three refusals a client words itself: `incompatible-schema` (a backup
       whose schema this server cannot open), `list-too-long` (a mirror
       or mirror-trash sync, or its preview, of a playlist source that
-      lists more than the 1000 entries one sync reads) and `cue-rip` (a delete
+      lists more than the 1000 entries one sync reads, and a synced
+      `playlistCopy` asked of a source that states more) and `cue-rip` (a delete
       naming some tracks of a cue rip but not all, which also carries
       `tracks`: every track of the rips it named some of, comma-separated
       in the order they play, for the client to offer them together); a URL download, a playlist source's link

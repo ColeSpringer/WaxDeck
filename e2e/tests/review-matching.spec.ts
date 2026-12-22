@@ -78,7 +78,8 @@ test('a download is offered its releases with covers, comes back from a skip, an
     await expect(app.review.candidate(c.mbid)).toBeVisible();
   }
   await expect(app.review.suggestedAnswer()).toBeVisible();
-  await expect(app.review.unofficialAnswer()).toBeVisible();
+  await expect(app.review.deliveredAnswer()).toBeVisible();
+  await expect(app.review.unofficialSwitch()).toBeVisible();
   for (const res of await Promise.all(drawn)) {
     expect(res.status(), `the cover at ${res.url()}`).toBe(200);
   }
@@ -177,10 +178,13 @@ test("an unofficial release files a download under its suggested name until undo
   await expect(app.review.candidate(undertow.release)).toBeVisible();
   expect((await drawn).status(), "the group's cover is drawn").toBe(200);
 
-  // Picking the Unofficial row shows what the track will read before
-  // anything is pressed.
+  // Picking the suggested name and marking it unofficial shows what the
+  // track will read, and the mark, before anything is pressed.
   await expect(app.review.trackRow(0)).not.toContainText(filedLine);
-  await app.review.pick(app.review.unofficialAnswer());
+  await app.review.pick(app.review.suggestedAnswer());
+  await expect(app.review.unofficialTag()).toBeHidden();
+  await app.review.markUnofficial();
+  await expect(app.review.unofficialTag()).toHaveText('Unofficial');
   await expect(app.review.trackRow(0)).toContainText(filedLine);
 
   await app.review.approve(entryId);

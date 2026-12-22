@@ -12,7 +12,45 @@ void main() {
   const mb1 = ReviewCatalogAnswer('mb-1');
   const mb2 = ReviewCatalogAnswer('mb-2');
   const suggested = ReviewSuggestedAnswer();
-  const unofficial = ReviewUnofficialAnswer();
+  const delivered = ReviewDeliveredAnswer();
+  const ReviewPick nothing = (answer: null, unofficial: false);
+
+  /// A download offering [named], its track reading [track].
+  ReviewEntryDetail download({
+    String status = 'pending',
+    bool identifying = false,
+    ReviewName? filedName,
+    ReviewName track = const ReviewName(
+      artist: 'TidesVEVO',
+      title: 'Mono Tides - Long Dive',
+    ),
+  }) => reviewDetail(
+    status: status,
+    origin: 'acquisition',
+    identifying: identifying,
+    suggested: suggestion,
+    suggestedName: named,
+    filedName: filedName,
+    tracks: [
+      ReviewTrack(
+        path: 'a.webm',
+        title: track.title ?? '',
+        artist: track.artist,
+        durationMs: 200000,
+      ),
+    ],
+  );
+
+  ReviewPick shown(
+    ReviewEntryDetail detail,
+    ReviewAnswer? answer, {
+    bool unofficial = false,
+    MediaType medium = MediaType.music,
+  }) => resolveReviewPick(detail, (
+    answer: answer,
+    unofficial: unofficial,
+  ), medium);
+
   const copies = [
     ReviewTrack(
       path: 'a.flac',
@@ -28,45 +66,69 @@ void main() {
       expect(mb1.hashCode, const ReviewCatalogAnswer('mb-1').hashCode);
       expect(mb1, isNot(mb2));
       expect(suggested, const ReviewSuggestedAnswer());
-      expect(unofficial, const ReviewUnofficialAnswer());
-      expect(suggested, isNot(unofficial));
+      expect(delivered, const ReviewDeliveredAnswer());
+      expect(suggested, isNot(delivered));
     });
   });
 
   group('reviewAnswersOf', () {
-    test('music: the candidates in rank order, then an unofficial release', () {
+    test('music: the candidates in rank order, then as delivered', () {
       expect(reviewAnswersOf(reviewDetail(), MediaType.music), [
         mb1,
         mb2,
-        unofficial,
+        delivered,
       ]);
     });
 
-    test('music with a suggestion: the suggested name before the last', () {
-      expect(
-        reviewAnswersOf(reviewDetail(suggested: suggestion), MediaType.music),
-        [mb1, mb2, suggested, unofficial],
-      );
+    test('a download: the suggested name before the last', () {
+      expect(reviewAnswersOf(download(), MediaType.music), [
+        mb1,
+        mb2,
+        suggested,
+        delivered,
+      ]);
     });
 
-    test('no candidates: the suggested name and an unofficial release', () {
+    test('no suggested name the track reads already', () {
+      for (final track in const [
+        ReviewName(artist: 'Mono Tides', title: 'Long Dive'),
+        ReviewName(artist: ' Mono Tides', title: 'Long Dive '),
+      ]) {
+        expect(reviewAnswersOf(download(track: track), MediaType.music), [
+          mb1,
+          mb2,
+          delivered,
+        ], reason: '$track');
+      }
       expect(
         reviewAnswersOf(
-          reviewDetail(suggested: suggestion, candidates: const []),
+          reviewDetail(
+            suggestedName: const ReviewName(title: 'Long Dive', artist: ''),
+            tracks: const [
+              ReviewTrack(path: 'a.webm', title: 'Long Dive', durationMs: 1),
+            ],
+          ),
           MediaType.music,
         ),
-        [suggested, unofficial],
+        [mb1, mb2, delivered],
+        reason: 'no artist and an empty one are alike',
       );
     });
 
-    test('an audiobook: an unofficial release alone', () {
+    test('a name differing in its artist alone is offered', () {
       expect(
         reviewAnswersOf(
-          reviewDetail(suggested: suggestion),
-          MediaType.audiobook,
+          download(
+            track: const ReviewName(artist: 'TidesVEVO', title: 'Long Dive'),
+          ),
+          MediaType.music,
         ),
-        [unofficial],
+        contains(suggested),
       );
+    });
+
+    test('an audiobook: as delivered alone', () {
+      expect(reviewAnswersOf(download(), MediaType.audiobook), [delivered]);
     });
   });
 
@@ -111,8 +173,8 @@ void main() {
 
   group('reviewAnswerPickable', () {
     test('a row the entry offers', () {
-      final detail = reviewDetail(suggested: suggestion);
-      for (final answer in [mb1, mb2, suggested, unofficial]) {
+      final detail = download();
+      for (final answer in [mb1, mb2, suggested, delivered]) {
         expect(
           reviewAnswerPickable(detail, answer, MediaType.music),
           isTrue,
@@ -130,23 +192,23 @@ void main() {
     });
 
     test('no release, nor the suggested name, for an audiobook', () {
-      final detail = reviewDetail(suggested: suggestion);
+      final detail = download();
       expect(reviewAnswerPickable(detail, mb1, MediaType.audiobook), isFalse);
       expect(
         reviewAnswerPickable(detail, suggested, MediaType.audiobook),
         isFalse,
       );
       expect(
-        reviewAnswerPickable(detail, unofficial, MediaType.audiobook),
+        reviewAnswerPickable(detail, delivered, MediaType.audiobook),
         isTrue,
       );
     });
 
     test('no release while identifying, the other rows still', () {
-      final detail = reviewDetail(suggested: suggestion, identifying: true);
+      final detail = download(identifying: true);
       expect(reviewAnswerPickable(detail, mb1, MediaType.music), isFalse);
       expect(reviewAnswerPickable(detail, suggested, MediaType.music), isTrue);
-      expect(reviewAnswerPickable(detail, unofficial, MediaType.music), isTrue);
+      expect(reviewAnswerPickable(detail, delivered, MediaType.music), isTrue);
     });
 
     test('nothing where every file is a copy, or once decided', () {
@@ -154,7 +216,7 @@ void main() {
         reviewDetail(tracks: copies),
         reviewDetail(status: 'skipped'),
       ]) {
-        for (final answer in [mb1, unofficial]) {
+        for (final answer in [mb1, delivered]) {
           expect(
             reviewAnswerPickable(detail, answer, MediaType.music),
             isFalse,
@@ -165,59 +227,50 @@ void main() {
     });
   });
 
-  group('resolveReviewAnswer on a pending entry', () {
+  group('resolveReviewPick on a pending entry', () {
     test('defaults to the best candidate', () {
-      expect(resolveReviewAnswer(reviewDetail(), null, MediaType.music), mb1);
+      expect(shown(reviewDetail(), null), (answer: mb1, unofficial: false));
     });
 
     test('takes what was picked', () {
-      final detail = reviewDetail(suggested: suggestion);
-      for (final answer in [mb2, suggested, unofficial]) {
-        expect(resolveReviewAnswer(detail, answer, MediaType.music), answer);
+      final detail = download();
+      for (final answer in [mb2, suggested, delivered]) {
+        expect(shown(detail, answer).answer, answer);
       }
     });
 
-    test('picks nothing with no candidates, until a row is picked', () {
+    test('music with no candidates waits for a pick', () {
       final detail = reviewDetail(candidates: const []);
-      expect(resolveReviewAnswer(detail, null, MediaType.music), isNull);
-      expect(
-        resolveReviewAnswer(detail, unofficial, MediaType.music),
-        unofficial,
-      );
+      expect(shown(detail, null).answer, isNull);
+      expect(shown(detail, delivered).answer, delivered);
     });
 
-    test('picks nothing for an audiobook, until an unofficial release is', () {
-      final detail = reviewDetail(suggested: suggestion);
-      expect(resolveReviewAnswer(detail, null, MediaType.audiobook), isNull);
-      expect(resolveReviewAnswer(detail, mb2, MediaType.audiobook), isNull);
-      expect(
-        resolveReviewAnswer(detail, suggested, MediaType.audiobook),
-        isNull,
-      );
-      expect(
-        resolveReviewAnswer(detail, unofficial, MediaType.audiobook),
-        unofficial,
-      );
+    test('an audiobook has its one answer picked from the start', () {
+      for (final picked in [null, mb2, suggested, delivered]) {
+        expect(shown(download(), picked, medium: MediaType.audiobook), (
+          answer: delivered,
+          unofficial: false,
+        ), reason: '$picked');
+      }
     });
 
     test('picks no release while identifying, and keeps the other rows', () {
-      final detail = reviewDetail(suggested: suggestion, identifying: true);
-      expect(resolveReviewAnswer(detail, null, MediaType.music), isNull);
-      expect(resolveReviewAnswer(detail, mb2, MediaType.music), isNull);
-      expect(
-        resolveReviewAnswer(detail, suggested, MediaType.music),
-        suggested,
-      );
-      expect(
-        resolveReviewAnswer(detail, unofficial, MediaType.music),
-        unofficial,
-      );
+      final detail = download(identifying: true);
+      expect(shown(detail, null).answer, isNull);
+      expect(shown(detail, mb2).answer, isNull);
+      expect(shown(detail, suggested).answer, suggested);
+      expect(shown(detail, delivered).answer, delivered);
     });
 
-    test('picks nothing where every file is a copy', () {
+    test('picks and marks nothing where every file is a copy', () {
       final detail = reviewDetail(tracks: copies);
-      expect(resolveReviewAnswer(detail, null, MediaType.music), isNull);
-      expect(resolveReviewAnswer(detail, unofficial, MediaType.music), isNull);
+      for (final medium in [MediaType.music, MediaType.audiobook]) {
+        expect(shown(detail, null, medium: medium), nothing);
+        expect(
+          shown(detail, delivered, unofficial: true, medium: medium),
+          nothing,
+        );
+      }
     });
 
     test('a release the search again dropped falls back to the new best', () {
@@ -237,117 +290,104 @@ void main() {
           ),
         ],
       );
+      expect(shown(searched, mb2).answer, const ReviewCatalogAnswer('mb-3'));
       expect(
-        resolveReviewAnswer(searched, mb2, MediaType.music),
-        const ReviewCatalogAnswer('mb-3'),
-      );
-      expect(
-        resolveReviewAnswer(searched, mb1, MediaType.music),
+        shown(searched, mb1).answer,
         mb1,
         reason: 'a pick still listed stays picked',
       );
     });
+
+    test('marked, a suggested name no longer offered gives way to the tags '
+        'delivered, never to a release', () {
+      // Searched again for just what the track reads.
+      expect(shown(download(track: named), suggested, unofficial: true), (
+        answer: delivered,
+        unofficial: true,
+      ));
+    });
   });
 
-  group('resolveReviewAnswer on a decided entry', () {
+  group('resolveReviewPick on a decided entry', () {
     test('names the release an approval applied, whatever was picked', () {
       for (final status in ['applied', 'auto-applied']) {
         expect(
-          resolveReviewAnswer(
+          shown(
             reviewDetail(status: status, appliedMbid: 'mb-2'),
-            unofficial,
-            MediaType.music,
+            delivered,
+            unofficial: true,
           ),
-          mb2,
+          (answer: mb2, unofficial: false),
           reason: status,
         );
       }
     });
 
     test('names no release an approval does not name', () {
-      expect(
-        resolveReviewAnswer(
-          reviewDetail(status: 'applied'),
-          null,
-          MediaType.music,
-        ),
-        isNull,
-      );
+      expect(shown(reviewDetail(status: 'applied'), null), nothing);
     });
 
-    test('names the suggested name a kept entry was filed under', () {
-      expect(
-        resolveReviewAnswer(
-          reviewDetail(
-            status: 'as-is',
-            suggested: suggestion,
-            filedName: named,
-          ),
-          null,
-          MediaType.music,
-        ),
-        suggested,
-      );
-      expect(
-        resolveReviewAnswer(
-          reviewDetail(status: 'as-is', suggested: suggestion),
-          null,
-          MediaType.music,
-        ),
-        isNull,
-        reason: 'kept with its own tags, no row was taken',
-      );
-    });
-
-    test('names an unofficial release', () {
-      expect(
-        resolveReviewAnswer(
-          reviewDetail(status: 'unofficial', filedName: named),
-          null,
-          MediaType.music,
-        ),
-        unofficial,
-      );
-    });
+    for (final (status, marked) in [('as-is', false), ('unofficial', true)]) {
+      test('$status names the row it took', () {
+        expect(shown(download(status: status, filedName: named), null), (
+          answer: suggested,
+          unofficial: marked,
+        ));
+        expect(shown(download(status: status), null), (
+          answer: delivered,
+          unofficial: marked,
+        ), reason: 'filed under no name');
+        expect(
+          shown(download(status: status, filedName: named, track: named), null),
+          (answer: delivered, unofficial: marked),
+          reason: 'filed under the name the track read, which has no row',
+        );
+      });
+    }
 
     test('names nothing skipped, discarded or reverted', () {
       for (final status in ['skipped', 'discarded', 'reverted']) {
         expect(
-          resolveReviewAnswer(
+          shown(
             reviewDetail(status: status, appliedMbid: 'mb-1', filedName: named),
             mb1,
-            MediaType.music,
           ),
-          isNull,
+          nothing,
           reason: status,
         );
       }
     });
   });
 
+  test('the unofficial switch is drawn while there is something to mark, and '
+      'where the decision marked it', () {
+    expect(reviewUnofficialShown(reviewDetail()), isTrue);
+    expect(reviewUnofficialShown(reviewDetail(tracks: copies)), isFalse);
+    expect(reviewUnofficialShown(reviewDetail(status: 'unofficial')), isTrue);
+    for (final status in ['applied', 'as-is', 'skipped', 'reverted']) {
+      expect(
+        reviewUnofficialShown(reviewDetail(status: status)),
+        isFalse,
+        reason: status,
+      );
+    }
+  });
+
   group('reviewDecisionFor', () {
-    test('a release approves it by its id', () {
-      expect(reviewDecisionFor(mb2), (
-        action: 'approve',
-        candidateMbid: 'mb-2',
-        useSuggested: null,
-      ));
-    });
-
-    test('the suggested name keeps the entry, filed under it', () {
-      expect(reviewDecisionFor(suggested), (
-        action: 'as-is',
-        candidateMbid: null,
-        useSuggested: true,
-      ));
-    });
-
-    test('an unofficial release sends no flag', () {
-      expect(reviewDecisionFor(unofficial), (
-        action: 'unofficial',
-        candidateMbid: null,
-        useSuggested: null,
-      ));
-    });
+    for (final (answer, unofficial, action, mbid, flag) in [
+      (mb2, false, 'approve', 'mb-2', null),
+      (suggested, false, 'as-is', null, true),
+      (suggested, true, 'unofficial', null, true),
+      (delivered, false, 'as-is', null, null),
+      (delivered, true, 'unofficial', null, false),
+    ]) {
+      test('$answer${unofficial ? ', marked' : ''}', () {
+        expect(reviewDecisionFor(answer, unofficial: unofficial), (
+          action: action,
+          candidateMbid: mbid,
+          useSuggested: flag,
+        ));
+      });
+    }
   });
 }

@@ -117,7 +117,7 @@ func (f recordingFixture) approve(t *testing.T, recording string) (string, []str
 		Pairings: []reviewPairingDoc{{TrackIndex: 0, Position: 1, Title: "Stray", RecordingMBID: recording}},
 	}
 	e := pendingMatch(t, f.ctx, f.svc, cand, f.item(t))
-	_, warnings, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", false)
+	_, warnings, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil)
 	if err != nil {
 		t.Fatalf("approve: %v", err)
 	}
@@ -550,7 +550,7 @@ func TestAnApprovalWritesARecordingTheReleaseRepeatsIntoOneFile(t *testing.T) {
 		},
 	}
 	e := pendingMatch(t, f.ctx, f.svc, cand, f.item(t), again)
-	_, warnings, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", false)
+	_, warnings, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil)
 	if err != nil {
 		t.Fatalf("approve: %v", err)
 	}

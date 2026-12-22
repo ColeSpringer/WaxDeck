@@ -1383,33 +1383,45 @@ class ToolTask {
   /// (`video`, `playlist` or `channel`: how the link was taken) from the moment
   /// it is queued, with `videoCount` for a playlist or channel whose source
   /// states one (the count the source states, which can differ from what
-  /// downloads), and once it has run, `canceled` included, `entries` (the
+  /// downloads), and `playlistPid` (the playlist made with it) when there is
+  /// one. Once it has run, `canceled` included, it carries `entries` (the
   /// titles of the review entries it opened, in order) and `truncated` (true
-  /// when the listing stopped at the two-hundred-item cap). A `genre-normalize`
-  /// task carries `dryRun` from the moment it is queued, and an `import-` task
-  /// `target` (the account it imports into, by display name, else username) and
-  /// `dryRun`. A `health-fix` task carries `rule` from the moment it is queued,
-  /// and once it has run `attempted`, `filled`, `failed` (item counts) and
-  /// `skipped`, an object counting the items left alone by reason (`gone`,
-  /// `locked`, `no match`, ...); a `path-mismatch` fix also carries `moved`
-  /// (the items it moved), `held` (by hold code) and `jobPids` (the organize
-  /// jobs that moved them). A `health-fix` task queued for chosen items also
-  /// carries `scoped`, how many, from the moment it is queued. A
-  /// `catalog-repair` task carries each step's count once that step has run,
-  /// added up over its attempts and absent for a step none has reached:
-  /// `sortKeysRewritten`, `orphansDeleted` (entities with no items deleted),
-  /// `orphansPending` (those its last orphans step noted for the next repair),
-  /// `artSourcesReclaimed`, `thumbnailsReclaimed`, `tagProvenanceReclaimed`,
-  /// `strandedTagRowsReclaimed`, `strandedAssignmentsReclaimed` and
-  /// `searchRowsRebuilt` (entries written or dropped); `runs`, what each run of
-  /// the task did: the steps it finished, in order, with `error` saying why a
-  /// run stopped short and `handedOff` marking one a catalog hand-off cut
-  /// short; and once it has run, `after`, the `CatalogConsistency` its closing
-  /// check read. A canceled task's counts say what it did before it stopped. A
-  /// finished `book-merge`, `book-split` or `cue-split` task carries
-  /// `damagedSeconds` when its sources had damaged or missing audio: damaged
-  /// stretches the new files hold as silence, plus what a cut-short source
-  /// lacked at its end, which they leave out; in whole seconds rounded up.
+  /// when the listing stopped at the two-hundred-item cap), and, each absent
+  /// when there is none, `imported` (how many of those entries were in the
+  /// library as it ended, with no review left to wait for), `known` (how many
+  /// listed videos it left out as held already) and `skipped` (the titles of
+  /// those left out, in order: a video the source would not deliver, one it
+  /// asked a sign-in for while others downloaded, one that ran out its own
+  /// time, and on the last try whatever still failed). A finished
+  /// `playlist-sync` task carries its run's counts, `added`, `removed`,
+  /// `trashed`, `queued`, `unavailable` and `missing`, and `imported` as an
+  /// `acquire` task does. One the owner edited the playlist under carries
+  /// `conflicted` alone: it changed no membership, and another run follows
+  /// shortly. A `genre-normalize` task carries `dryRun` from the moment it is
+  /// queued, and an `import-` task `target` (the account it imports into, by
+  /// display name, else username) and `dryRun`. A `health-fix` task carries
+  /// `rule` from the moment it is queued, and once it has run `attempted`,
+  /// `filled`, `failed` (item counts) and `skipped`, an object counting the
+  /// items left alone by reason (`gone`, `locked`, `no match`, ...); a
+  /// `path-mismatch` fix also carries `moved` (the items it moved), `held` (by
+  /// hold code) and `jobPids` (the organize jobs that moved them). A
+  /// `health-fix` task queued for chosen items also carries `scoped`, how many,
+  /// from the moment it is queued. A `catalog-repair` task carries each step's
+  /// count once that step has run, added up over its attempts and absent for a
+  /// step none has reached: `sortKeysRewritten`, `orphansDeleted` (entities
+  /// with no items deleted), `orphansPending` (those its last orphans step
+  /// noted for the next repair), `artSourcesReclaimed`, `thumbnailsReclaimed`,
+  /// `tagProvenanceReclaimed`, `strandedTagRowsReclaimed`,
+  /// `strandedAssignmentsReclaimed` and `searchRowsRebuilt` (entries written or
+  /// dropped); `runs`, what each run of the task did: the steps it finished, in
+  /// order, with `error` saying why a run stopped short and `handedOff` marking
+  /// one a catalog hand-off cut short; and once it has run, `after`, the
+  /// `CatalogConsistency` its closing check read. A canceled task's counts say
+  /// what it did before it stopped. A finished `book-merge`, `book-split` or
+  /// `cue-split` task carries `damagedSeconds` when its sources had damaged or
+  /// missing audio: damaged stretches the new files hold as silence, plus what
+  /// a cut-short source lacked at its end, which they leave out; in whole
+  /// seconds rounded up.
   final Map<String, Object?>? summary;
 }
 

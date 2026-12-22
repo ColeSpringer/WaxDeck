@@ -17,13 +17,43 @@
   "@uploadsAcquirePlaylist": {
     "description": "The switch in the add-from-URL dialog, shown when the link names both a video and a playlist."
   },
+  "uploadsAcquirePlaylistCopy": "Make a playlist from it",
+  "@uploadsAcquirePlaylistCopy": {
+    "description": "Switch in the add-from-URL dialog, shown for a music playlist link: also makes a playlist of the caller's own from it."
+  },
   "uploadsAcquirePlaylistHelp": "Off downloads only the linked video",
   "@uploadsAcquirePlaylistHelp": {
     "description": "Info on the whole-playlist switch: what leaving it off does."
   },
+  "uploadsAcquirePlaylistName": "Playlist name",
+  "@uploadsAcquirePlaylistName": {
+    "description": "Field label in the add-from-URL dialog, under the switch that makes a playlist from the link."
+  },
+  "uploadsAcquirePlaylistOpen": "Open playlist",
+  "@uploadsAcquirePlaylistOpen": {
+    "description": "Action on the downloading snackbar when a playlist was made, and what a tap on a finished download that only filled that playlist does."
+  },
+  "uploadsAcquirePlaylistSync": "Keep it in sync",
+  "@uploadsAcquirePlaylistSync": {
+    "description": "Switch in the add-from-URL dialog: the new playlist keeps following the source."
+  },
+  "uploadsAcquirePlaylistSyncHelp": "Checks every 6 hours. Change this in its sync settings.",
+  "@uploadsAcquirePlaylistSyncHelp": {
+    "description": "Info on the keep-in-sync switch: how often it checks and where to change that."
+  },
   "uploadsAcquireQueued": "Downloading. Appears in review when ready.",
   "@uploadsAcquireQueued": {
     "description": "Snackbar after asking the server to download from a URL."
+  },
+  "uploadsAcquireQueuedCopy": "Downloading playlist \"{title}\". Your playlist fills as its tracks reach the library.",
+  "@uploadsAcquireQueuedCopy": {
+    "description": "Snackbar after a playlist download was queued that also made a playlist. {title} is the list's name.",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Night Drive Mix"
+      }
+    }
   },
   "uploadsAcquireQueuedCount": "{count, plural, =1{{queued} YouTube lists 1 video.} other{{queued} YouTube lists about {count} videos.}}",
   "@uploadsAcquireQueuedCount": {
@@ -73,6 +103,10 @@
         "example": "Night Drive Mix"
       }
     }
+  },
+  "uploadsAcquireSyncTooLongRefused": "That playlist is too long to keep in sync. Turn that off, or use a shorter one.",
+  "@uploadsAcquireSyncTooLongRefused": {
+    "description": "The add-from-URL dialog's refusal of a synced playlist whose source lists too many videos. The keep-in-sync switch is what to turn off."
   },
   "uploadsAcquireTasks": "Tasks",
   "@uploadsAcquireTasks": {

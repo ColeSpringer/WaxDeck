@@ -180,10 +180,40 @@ pastes a YouTube playlist URL, and picks a mode and an interval (1, 3,
 on that schedule and whenever **Sync now** is pressed; new entries are
 downloaded through the same acquisition path as "Add from URL", ride
 the normal review queue, and join the playlist in source order once
-their review entries resolve into items. A video the library already
-holds from an earlier download - this playlist's, another synced
-playlist's, or a manual acquisition's - is recognized and attached
-without downloading again.
+their review entries resolve into items. A video an earlier download -
+yours or anybody else's, for a playlist or by its own link - brought
+the library as a track you can see is recognized and attached without
+downloading again, and Add from URL leaves out what you hold already in
+the same way. A video somebody else's download has in review is waited
+for, and downloaded for this playlist if they discard it. A download
+that lands is told to the playlists waiting for that video alone, so
+approving one never sends every synced playlist back to its source.
+
+Canceling a sync, or the download a synced playlist was made with, holds
+its downloads: what was already downloaded still joins as its review
+entry resolves, and nothing more is fetched before the next scheduled
+run, one interval after the cancel, or until you press **Sync now**. A
+canceled sync does not start again by itself before then either, unless
+a download the playlist waits for lands.
+
+A playlist can also start from **Add from URL**: with a link to a
+YouTube playlist, **Make a playlist from it** creates one beside the
+download, named by **Playlist name** or, left blank, by the source's
+title. With **Keep it in sync** on, it is an ordinary synced playlist, a
+mirror every six hours, whose first sync runs once the download
+ends and whose later downloads go to the same library, in the same
+format and with the same matching choices. Its sheet changes the mode
+and the interval as for any other. Off, it is a one-time copy of the
+list as that download read it. What you hold already joins at once, and
+every other track at its place in the source's order, as its review
+entry resolves or as somebody else's download of it lands where you can
+see it. A later change at the source does not reach it, and what you
+add, move or remove while it fills stays as you left it. A copy is never
+a synced playlist: it wears no sync chip, and binding it to a source
+from its sheet, while it fills or after, makes it one. Either way a
+video the source would not deliver is left out, and so is one you
+discard in review, unless somebody else's download already put it in the
+library.
 
 The mode is the intent. **Append** only adds: new source entries join
 the end, your own edits are never touched, and a member you remove by

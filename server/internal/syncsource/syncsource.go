@@ -4,7 +4,7 @@
 // cursor, unavailable entries flagged rather than dropped - implements
 // Snapshotter for the playlist-sync reconciler, one that can honour an
 // acquisition's options implements FetchWith (FetchOptions), and every
-// acquisition source decides a link's shape from the link (LinkShape) and
+// acquisition source decides what a link names from the link (LinkShape) and
 // checks it before it is queued (Probe, AcquireTarget).
 package syncsource
 
@@ -57,6 +57,20 @@ type EnumerateOptions struct {
 	// OnCut is told when the listing stopped at the source's own cap,
 	// the source holding more than it listed.
 	OnCut func()
+	// OnLeftOut hears each entry the listing leaves out because the
+	// source would not deliver it, in the list's order.
+	OnLeftOut func(LeftOut)
+}
+
+// LeftOut is an entry a listing left out: After is how many entries it had
+// kept by then, Err why the source would not deliver it, and URL where it
+// would download from, for a reason that may pass.
+type LeftOut struct {
+	ID    string
+	Title string
+	URL   string
+	After int
+	Err   error
 }
 
 // PlaylistSnapshotEntry is one entry of a playlist snapshot, carrying
@@ -129,6 +143,13 @@ const (
 	ShapePlaylist = "playlist"
 	ShapeChannel  = "channel"
 )
+
+// Link is what a link names, decided from the link alone: its shape, and
+// for a video the id a list that holds it lists it under.
+type Link struct {
+	Shape   string
+	VideoID string
+}
 
 // AcquireTarget is what a probe found a link to name: its shape, decided
 // from the link alone, the title the source gave it, when the check read

@@ -242,10 +242,11 @@ download's album unit under the library's `auto` matching, and a
 single download only when the "auto-apply confident singles" switch is
 on. With **Accept the best match** on in the dialog, an entry also
 takes a close, clear best on its own. Otherwise it waits in the review
-queue, where you pick what it is (a release MusicBrainz lists, the
-name suggested from its title, or an unofficial release for an edit,
-remix or mix no label released) and approve it, or keep it as is. A
-music download filed with no album gets "<Title> - Single". A user with upload rights
+queue, where you pick what it is called (a release MusicBrainz lists,
+the name suggested from its title, or its tags as delivered), switch on
+**Unofficial release** for an edit, remix or mix no label released, and
+approve it. A music download filed with no album gets
+"<Title> - Single". A user with upload rights
 keeps editing rights over what their own uploads and acquisitions
 bring in, so hand-naming an unofficial track does not need an
 administrator.
@@ -301,6 +302,7 @@ contract):
 | `POST /library/rescan` | Start a scan; `{"force": true}` re-reads unchanged files; poll `GET /jobs/{pid}` (admin) |
 | `POST /uploads` | Open a resumable upload session |
 | `POST /acquisitions` | Acquire audio from a URL (YouTube; on by default) |
+| `POST /acquisitions/probe` | See what a link names, without downloading it |
 | `GET /review/queue` | The metadata review queue |
 | `GET /tools/tasks/{id}` | Follow a background acquire, merge, split, or import task |
 | `POST /auth/signup` | Request an account (when open signup or an invite allows it) |

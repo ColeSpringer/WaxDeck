@@ -308,6 +308,8 @@ export 'models/tools.g.dart'
     show ActiveTaskCount, ToolTaskPage, ToolTaskPagePaging, ToolTasksCleared;
 export 'models/uploads.g.dart'
     show
+        AcquisitionPlaylistCopy,
+        AcquisitionProbe,
         UploadBatch,
         UploadPage,
         UploadPagePaging,

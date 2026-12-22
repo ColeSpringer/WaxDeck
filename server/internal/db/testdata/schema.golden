@@ -455,9 +455,12 @@ table playlist_cover
   autoindex pk|unique=1|(playlist_pid)
 table playlist_source
   column consecutive_failures|INTEGER|notnull=1|default=0|pk=0
+  column copy_task_id|TEXT|notnull=1|default=''|pk=0
   column cover_url|TEXT|notnull=1|default=''|pk=0
   column created_at_ns|INTEGER|notnull=1|default=<none>|pk=0
   column disabled|INTEGER|notnull=1|default=0|pk=0
+  column download_opts|TEXT|notnull=1|default=''|pk=0
+  column downloads_after_ns|INTEGER|notnull=1|default=0|pk=0
   column identity_key|TEXT|notnull=1|default=''|pk=0
   column interval_hours|INTEGER|notnull=1|default=0|pk=0
   column last_added|INTEGER|notnull=1|default=0|pk=0
@@ -483,6 +486,7 @@ table playlist_source_entries
   column at_ns|INTEGER|notnull=1|default=<none>|pk=0
   column entry_id|TEXT|notnull=1|default=<none>|pk=2
   column playlist_pid|TEXT|notnull=1|default=<none>|pk=1
+  column position|INTEGER|notnull=1|default=0|pk=0
   column state|TEXT|notnull=1|default=<none>|pk=0
   autoindex pk|unique=1|(playlist_pid,entry_id)
 table playlist_source_map
@@ -491,8 +495,9 @@ table playlist_source_map
   column item_pid|TEXT|notnull=1|default=''|pk=0
   column source|TEXT|notnull=1|default=<none>|pk=1
   column updated_at_ns|INTEGER|notnull=1|default=<none>|pk=0
-  column upload_id|TEXT|notnull=1|default=''|pk=0
-  autoindex pk|unique=1|(source,entry_id)
+  column upload_id|TEXT|notnull=1|default=''|pk=4
+  column user_id|TEXT|notnull=1|default=''|pk=3
+  autoindex pk|unique=1|(source,entry_id,user_id,upload_id)
   index playlist_source_map_upload|unique=0|partial=0|(upload_id)
 table podcast_subscriptions
   column auto_dl_exclude|TEXT|notnull=0|default=<none>|pk=0

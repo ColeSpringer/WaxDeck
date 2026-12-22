@@ -417,7 +417,7 @@ func TestTheReviewRowFollowsTheQueue(t *testing.T) {
 	}
 
 	tail := eventTail(t, ctx, svc, user)
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, admin, ids[0], "skip", "", "", false); err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, admin, ids[0], "skip", "", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	row := reviewRow(t, ctx, svc, user)
@@ -464,7 +464,7 @@ func TestTheReviewRowFollowsTheQueue(t *testing.T) {
 
 	for _, id := range ids[1:] {
 		tail = eventTail(t, ctx, svc, user)
-		if _, _, err := svc.Ingest.DecideReviewEntry(ctx, admin, id, "skip", "", "", false); err != nil {
+		if _, _, err := svc.Ingest.DecideReviewEntry(ctx, admin, id, "skip", "", "", nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1128,7 +1128,7 @@ func TestAFailedDecisionOnAWaitingAutoApplyCountsTheEntry(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", tc.suggested); err == nil {
+			if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", new(tc.suggested)); err == nil {
 				t.Fatal("the decision went, want it refused")
 			}
 			if row := reviewRow(t, ctx, svc, uc); row.Count != 1 || !row.ResolvedAt.IsZero() {
@@ -1151,7 +1151,7 @@ func TestADeletedReviewRowComesBackOnlyOnAnArrival(t *testing.T) {
 	if err := svc.Integrations.DeleteNotification(ctx, admin, reviewRow(t, ctx, svc, admin).ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, admin, ids[0], "skip", "", "", false); err != nil {
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, admin, ids[0], "skip", "", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.Ingest.ReidentifyEntry(ctx, admin, ids[1], ReviewOverrideDTO{}); err != nil {

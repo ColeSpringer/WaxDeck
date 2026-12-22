@@ -843,9 +843,5 @@ func safeFileName(s string) string {
 	if s == "" {
 		return "untitled"
 	}
-	const maxName = 120
-	if len(s) > maxName {
-		s = s[:maxName]
-	}
-	return s
+	return truncateUTF8(s, 120)
 }
