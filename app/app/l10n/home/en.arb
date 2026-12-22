@@ -61,9 +61,9 @@
   "@homeMixPlay": {
     "description": "Row in a mix card's menu: mints the mix and plays it."
   },
-  "homeMixReady": "Playing {title}",
+  "homeMixReady": "Started playing {title}",
   "@homeMixReady": {
-    "description": "Message when a mix card's mix started playing after the listener had moved on from home; its action opens the mix's list. {title} is the card's own name.",
+    "description": "Message when a mix card's mix started playing after the listener had moved on from home; its action opens the mix's list. Also a line in the notifications, read later when something else may be playing, so in the past tense. {title} is the card's own name.",
     "placeholders": {
       "title": {
         "type": "String",

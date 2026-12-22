@@ -221,6 +221,9 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
   Completer<void>? editEntityGate;
   Completer<void>? renameEntityGate;
 
+  /// Files a write-back item edit answers it could not write.
+  List<WriteBackFailure> itemWriteBackFailures = const [];
+
   @override
   Future<MetadataEditResult> editItemMetadata(
     String pid, {
@@ -240,7 +243,10 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
     _requireUnlocked(pid, fields.keys, force);
     (itemFieldsByPid[pid] ??= {}).addAll(fields);
     if (lock) (lockedFieldsByPid[pid] ??= {}).addAll(fields.keys);
-    return const MetadataEditResult(applied: true);
+    return MetadataEditResult(
+      applied: true,
+      writeBackFailures: writeBack ? itemWriteBackFailures : const [],
+    );
   }
 
   /// When set, the compound save answers with this instead of running,
@@ -431,6 +437,9 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
   /// Holds [bulkEditMetadata] until completed.
   Completer<void>? bulkEditGate;
 
+  /// Files a write-back bulk edit answers it could not write.
+  List<WriteBackFailure> bulkWriteBackFailures = const [];
+
   @override
   Future<BulkEditResult> bulkEditMetadata({
     required List<String> itemPids,
@@ -472,6 +481,7 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
     return BulkEditResult(
       edited: edited,
       skipped: skipped,
+      writeBackFailures: writeBack ? bulkWriteBackFailures : const [],
       resultingAlbumPid: keyed && edited.isNotEmpty ? bulkEditRegroupsTo : null,
     );
   }
@@ -581,6 +591,9 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
   List<WriteBackFailure> setItemArtworkFailures = const [];
   final List<({String pid, String role})> clearItemArtworkCalls = [];
 
+  /// Holds [setItemArtwork] until completed.
+  Completer<void>? setItemArtworkGate;
+
   @override
   Future<MetadataEditResult> setItemArtwork(
     String pid, {
@@ -589,6 +602,7 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
     bool writeBack = false,
     bool lock = true,
   }) async {
+    await setItemArtworkGate?.future;
     final error = metadataError;
     if (error != null) throw error;
     setItemArtworkCalls.add((
@@ -875,8 +889,12 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
     return const Job(pid: pid, kind: 'set-kind', state: 'running');
   }
 
+  /// Holds [detachItem] until completed.
+  Completer<void>? detachGate;
+
   @override
   Future<DetachResult> detachItem(String pid, {bool writeBack = false}) async {
+    await detachGate?.future;
     final error = metadataError;
     if (error != null) throw error;
     detachCalls.add((pid: pid, writeBack: writeBack));
@@ -1010,6 +1028,12 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
   /// changes them.
   void Function()? onEnrich;
 
+  /// Holds [enrichItem] until completed.
+  Completer<void>? enrichItemGate;
+
+  /// Answered by [enrichItem] when set, instead of all it was asked for.
+  EnrichItemResult? enrichItemResult;
+
   @override
   Future<EnrichItemResult> enrichItem(
     String pid, {
@@ -1020,7 +1044,8 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
     if (error != null) throw error;
     enrichItemCalls.add((pid: pid, want: List.of(want), proposal: proposal));
     onEnrich?.call();
-    return EnrichItemResult(applied: List.of(want));
+    await enrichItemGate?.future;
+    return enrichItemResult ?? EnrichItemResult(applied: List.of(want));
   }
 
   /// Served by [previewEnrichItem]; empty by default, the way a server

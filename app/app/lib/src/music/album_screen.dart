@@ -275,7 +275,7 @@ class _Header extends ConsumerWidget {
           )
           .readThrough(atMost: kindChangeMaxItems);
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainError(l10n, e));
+      messenger.answer(explainError(l10n, e));
       return;
     }
     if (!context.mounted) return;
@@ -308,11 +308,11 @@ class _Header extends ConsumerWidget {
           )
           .readThrough(atMost: itemDeleteMaxItems);
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainError(l10n, e));
+      messenger.answer(explainError(l10n, e));
       return;
     }
     if (all.length > itemDeleteMaxItems) {
-      messenger.show(l10n.libraryDeleteAlbumTooLarge(itemDeleteMaxItems));
+      messenger.answer(l10n.libraryDeleteAlbumTooLarge(itemDeleteMaxItems));
       return;
     }
     if (!context.mounted) return;

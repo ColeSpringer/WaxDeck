@@ -8,7 +8,9 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import '../auth/auth_controller.dart';
 import '../l10n/l10n.dart';
 import '../media_view.dart';
+import '../notifications/notifications_controller.dart';
 import '../providers.dart';
+import '../shell/asked_from.dart';
 import '../shell/async_box_face.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
@@ -25,13 +27,17 @@ import 'uploads_controller.dart';
 class UploadsScreen extends ConsumerWidget {
   const UploadsScreen({super.key});
 
-  Future<void> _retry(AppLocalizations l10n, WidgetRef ref, String id) async {
-    // Read before the await: a refusal is said with the screen left too.
-    final messenger = ref.read(shellMessengerProvider);
+  Future<void> _retry(BuildContext context, WidgetRef ref, String id) async {
+    final l10n = context.l10n;
+    final asked = AskedFrom.of(context);
     try {
       await ref.read(uploadsProvider.notifier).retry(id);
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainError(l10n, e));
+      asked.say(
+        explainError(l10n, e),
+        about: NotificationKind.uploads,
+        location: asked.location,
+      );
     }
   }
 
@@ -41,7 +47,7 @@ class UploadsScreen extends ConsumerWidget {
     UploadSession upload,
   ) async {
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final uploads = ref.read(uploadsProvider.notifier);
     final confirmed = await showTypedConfirm(
       context,
@@ -57,7 +63,11 @@ class UploadsScreen extends ConsumerWidget {
     try {
       await uploads.discard(upload.id);
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainError(l10n, e));
+      asked.say(
+        explainError(l10n, e),
+        about: NotificationKind.uploads,
+        location: asked.location,
+      );
     }
   }
 
@@ -178,7 +188,7 @@ class UploadsScreen extends ConsumerWidget {
                 key: group.key,
                 group: group,
                 phaseOf: phaseOf,
-                onRetry: (id) => _retry(l10n, ref, id),
+                onRetry: (id) => _retry(context, ref, id),
                 onDiscard: (upload) => _discard(context, ref, upload),
               ),
             if (state.hasMore)

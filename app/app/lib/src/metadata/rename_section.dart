@@ -8,10 +8,13 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import '../books/book_dimension.dart';
 import '../l10n/l10n.dart';
 import '../music/music_controllers.dart';
+import '../notifications/notifications_controller.dart';
 import '../providers.dart';
+import '../shell/asked_from.dart';
 import '../shell/async_box_face.dart';
 import '../shell/navigation_history.dart';
 import '../shell/routes.dart';
+import '../shell/sheet_note.dart';
 import '../shell/shell_messages.dart';
 import '../sync/catalog_writes.dart';
 import 'metadata_form.dart';
@@ -45,8 +48,9 @@ class EditFollow {
   /// whichever door opened the record's. Only a page that would then lie
   /// directly on itself goes (see [WaxHistory.forget]). [also] goes under
   /// either message. Each release the write [folded] is followed the same
-  /// way, into the one it became.
-  Future<void> merged(
+  /// way, into the one it became. Answers whether the visitor was taken
+  /// along.
+  Future<bool> merged(
     String survivor, {
     required String Function(AppLocalizations l10n) said,
     List<String Function(AppLocalizations l10n)> also = const [],
@@ -64,20 +68,21 @@ class EditFollow {
       return swapTo != null;
     });
     if (on) {
-      _messenger.showLocalized((l10n) => lines(l10n, said(l10n)));
+      _messenger.answerLocalized((l10n) => lines(l10n, said(l10n)));
       _swap(swapTo!);
     }
     _rewrite(pages, instead);
-    if (on) return;
-    _messenger.showLocalized(
+    if (on) return true;
+    _messenger.reportLocalized(
       (l10n) => lines(l10n, l10n.metadataMergedReady),
-      actionLabelOf: (l10n) => l10n.commonOpen,
+      about: NotificationKind.library,
       // Not over itself, where back has reached it since.
-      onAction: () {
+      open: () {
         if (pageOnTop(_router)?.location == to) return;
         unawaited(_router.pushInShell<void>(to));
       },
     );
+    return false;
   }
 
   /// The write kept the record and dissolved the releases in [folded]:
@@ -316,6 +321,9 @@ class _EntityRenameSectionState extends ConsumerState<EntityRenameSection> {
   var _writeBack = false;
   var _reportedDirty = false;
 
+  /// What the last rename came to, said here while this is in a sheet.
+  SheetLine? _note;
+
   @override
   void dispose() {
     for (final controller in _controllers.values) {
@@ -405,6 +413,10 @@ class _EntityRenameSectionState extends ConsumerState<EntityRenameSection> {
               ),
             ),
             const SizedBox(height: WaxSpace.s8),
+            if (_note case final note?) ...<Widget>[
+              SheetNote(note.text, failed: note.failed),
+              const SizedBox(height: WaxSpace.s8),
+            ],
             WaxButton(
               label: widget.copy.applyLabel,
               icon: WaxIcons.edit,
@@ -459,7 +471,22 @@ class _EntityRenameSectionState extends ConsumerState<EntityRenameSection> {
     );
     if (!(confirmed ?? false) || !mounted || widget.busy) return;
     widget.onBusyChanged(true);
-    final messenger = ref.read(shellMessengerProvider);
+    setState(() => _note = null);
+    final asked = AskedFrom.of(context);
+    final pid = widget.pid;
+    // A sheet hides the bar the page under it draws, so it says its own.
+    void say(String text, {String? now, bool failed = false}) {
+      if (asked.overPage && asked.stillThere) {
+        setState(() => _note = (text: text, failed: failed));
+      } else {
+        asked.say(
+          text,
+          about: NotificationKind.library,
+          location: WaxRoute.metadata(now ?? pid),
+        );
+      }
+    }
+
     final copy = widget.copy;
     final onRenamed = widget.onRenamed;
     final follow = widget.follow();
@@ -514,19 +541,20 @@ class _EntityRenameSectionState extends ConsumerState<EntityRenameSection> {
             ),
           );
         } else {
-          messenger.show(said(copy.merged(l10n)));
+          say(said(copy.merged(l10n)), now: survivor);
         }
         return;
       }
       // The record stayed, and the releases it left are gone all the same.
       unawaited(follow?.folded(result.folded));
       // Said where the visitor is, this section up or not.
-      messenger.show(
+      say(
         said(merged ? copy.merged(l10n) : copy.renamed(result.members)),
+        failed: result.writeBackFailures.isNotEmpty,
       );
       onRenamed?.call();
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainRefusal(l10n, e));
+      say(explainRefusal(l10n, e), failed: true);
     } finally {
       if (mounted) widget.onBusyChanged(false);
     }

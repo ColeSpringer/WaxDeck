@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:waxdeck/src/artwork/artwork_providers.dart';
 import 'package:waxdeck/src/music/music_controllers.dart';
+import 'package:waxdeck/src/notifications/notifications_controller.dart';
 import 'package:waxdeck/src/review/review_controller.dart';
 import 'package:waxdeck/src/review/review_entry_screen.dart';
 import 'package:waxdeck/src/review/review_screen.dart';
@@ -4912,6 +4913,332 @@ void main() {
       sessionState: const SessionState(authenticated: true, user: _admin),
     );
 
+    for (final (how, move, reported) in <(String, String, List<String>)>[
+      (
+        'is an answer with the pane moved on beside the queue',
+        WaxRoute.reviewEntry('rv-3'),
+        <String>[],
+      ),
+      (
+        'is on the bell once the queue was left',
+        WaxRoute.radio,
+        <String>['Decided 2 entries'],
+      ),
+    ]) {
+      testWidgets('a bulk decision that lands $how', (tester) async {
+        final repo = _HeldDecisions(
+          sessionState: const SessionState(authenticated: true, user: _admin),
+        );
+        _seedThree(repo);
+        final router = await openInApp(tester, repo, 'rv-3');
+        router.go(WaxRoute.review);
+        await tester.pumpAndSettle();
+        await tester.longPress(_row('rv-1'));
+        await tester.pumpAndSettle();
+        await tester.tap(_row('rv-2'));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.bySemanticsIdentifier(SemanticsIds.reviewBulkSkip),
+        );
+        await tester.pump();
+        router.go(move);
+        await tester.pump(const Duration(seconds: 1));
+        repo.release.complete();
+        await tester.pumpAndSettle();
+
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(Navigator).first),
+          listen: false,
+        );
+        expect(find.text('Decided 2 entries'), findsOneWidget);
+        expect(reportedOnBell(container), reported);
+      });
+    }
+
+    ProviderContainer containerOf(WidgetTester tester) =>
+        ProviderScope.containerOf(
+          tester.element(find.byType(Navigator).first),
+          listen: false,
+        );
+
+    const takenSentence = 'a.flac: destination already exists in the library';
+    const taken = WaxDeckApiException(
+      code: 'conflict',
+      message: takenSentence,
+      statusCode: 409,
+    );
+
+    for (final (how, width, move, reported)
+        in <(String, double, String, List<String>)>[
+          (
+            'is an answer with the pane moved on beside the queue',
+            1600,
+            WaxRoute.reviewEntry('rv-2'),
+            <String>[],
+          ),
+          (
+            'is on the bell once the queue was left',
+            1600,
+            WaxRoute.radio,
+            <String>[takenSentence],
+          ),
+          (
+            'is on the bell once its own page was left for the list',
+            700,
+            WaxRoute.review,
+            <String>[takenSentence],
+          ),
+        ]) {
+      testWidgets('a refused decision made with the button $how', (
+        tester,
+      ) async {
+        final repo = signedIn();
+        _seedThree(repo);
+        final router = await openInApp(tester, repo, 'rv-1');
+        tester.view.physicalSize = Size(width, 1000);
+        await tester.pumpAndSettle();
+        expect(
+          find.byType(ReviewEntryScreen),
+          width == 700 ? findsOneWidget : findsNothing,
+        );
+        final gate = repo.decideReviewGate = Completer<void>();
+
+        await tester.tap(
+          find.bySemanticsIdentifier(SemanticsIds.reviewApprove),
+        );
+        await tester.pump();
+        router.go(move);
+        await tester.pump(const Duration(seconds: 1));
+        gate.completeError(taken);
+        await tester.pumpAndSettle();
+
+        expect(find.text(takenSentence), findsOneWidget);
+        expect(reportedOnBell(containerOf(tester)), reported);
+      });
+    }
+
+    const busy = WaxDeckApiException(
+      code: 'catalog-busy',
+      message: 'a conflicting catalog job is already running',
+      statusCode: 409,
+    );
+    const busySentence =
+        "Another job is holding the library's files. Try again shortly.";
+
+    /// Skips [entryId] on a page of its own, on a phone, and goes back to
+    /// the list before the server answers.
+    Future<Completer<void>> skipAndLeave(
+      WidgetTester tester,
+      FakeRepository repo,
+      GoRouter router,
+      String entryId,
+    ) async {
+      router.go(WaxRoute.reviewEntry(entryId));
+      await tester.pumpAndSettle();
+      final gate = repo.decideReviewGate = Completer<void>();
+      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewSkip));
+      await tester.pump();
+      router.go(WaxRoute.review);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(ReviewEntryScreen), findsNothing);
+      return gate;
+    }
+
+    testWidgets('refused decisions on two entries are two rows, and deciding '
+        'an entry at last takes its own off the bell', (tester) async {
+      final repo = signedIn();
+      _seedThree(repo);
+      final router = await openInApp(tester, repo, 'rv-1');
+      tester.view.physicalSize = const Size(700, 1000);
+      await tester.pumpAndSettle();
+      final container = containerOf(tester);
+      for (final entry in ['rv-1', 'rv-2']) {
+        (await skipAndLeave(tester, repo, router, entry)).completeError(taken);
+        await tester.pumpAndSettle();
+      }
+      List<String> leads() => [
+        for (final row in container.read(notificationsViewProvider).rows)
+          row.location,
+      ];
+      expect(leads(), [
+        WaxRoute.reviewEntry('rv-2'),
+        WaxRoute.reviewEntry('rv-1'),
+      ]);
+
+      repo.decideReviewGate = null;
+      router.go(WaxRoute.reviewEntry('rv-1'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewSkip));
+      await tester.pumpAndSettle();
+      expect(leads(), [WaxRoute.reviewEntry('rv-2')]);
+    });
+
+    testWidgets('a revert that lands takes an earlier refusal of it off the '
+        'bell', (tester) async {
+      final repo = signedIn();
+      _seedThree(repo);
+      repo.reviewEntries[0] = testReviewEntry(
+        'rv-1',
+        status: 'applied',
+        revertible: true,
+      );
+      repo.reviewEntryDetails.remove('rv-1');
+      await openInApp(tester, repo, 'rv-1');
+      messengerOf(tester).report(
+        takenSentence,
+        about: NotificationKind.reviewQueue,
+        location: WaxRoute.reviewEntry('rv-1'),
+        channel: ShellChannel.review,
+        subject: 'rv-1',
+      );
+      await tester.pumpAndSettle();
+      expect(reportedOnBell(containerOf(tester)), [takenSentence]);
+
+      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewRevert));
+      await tester.pumpAndSettle();
+      expect(repo.revertedReviewEntryIds, ['rv-1']);
+      expect(reportedOnBell(containerOf(tester)), isEmpty);
+    });
+
+    testWidgets('deciding an entry among others takes its refusal off the '
+        'bell', (tester) async {
+      final repo = signedIn();
+      _seedThree(repo);
+      final router = await openInApp(tester, repo, 'rv-1');
+      tester.view.physicalSize = const Size(700, 1000);
+      await tester.pumpAndSettle();
+      (await skipAndLeave(tester, repo, router, 'rv-1')).completeError(taken);
+      await tester.pumpAndSettle();
+      expect(reportedOnBell(containerOf(tester)), [takenSentence]);
+
+      repo.decideReviewGate = null;
+      await tester.longPress(_row('rv-1'));
+      await tester.pumpAndSettle();
+      await tester.tap(_row('rv-2'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewBulkSkip));
+      await tester.pumpAndSettle();
+      expect(find.text('Decided 2 entries'), findsOneWidget);
+      expect(reportedOnBell(containerOf(tester)), isEmpty);
+    });
+
+    testWidgets('a busy library met once the entry was left offers to open '
+        'it, as nothing is left there to send again', (tester) async {
+      final repo = signedIn();
+      _seedThree(repo);
+      final router = await openInApp(tester, repo, 'rv-1');
+      tester.view.physicalSize = const Size(700, 1000);
+      await tester.pumpAndSettle();
+      final gate = await skipAndLeave(tester, repo, router, 'rv-1');
+      gate.completeError(busy);
+      await tester.pumpAndSettle();
+      expect(find.text(busySentence), findsOneWidget);
+      expect(find.text('Retry'), findsNothing);
+
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      expect(location(router), WaxRoute.reviewEntry('rv-1'));
+      expect(find.byType(ReviewEntryScreen), findsOneWidget);
+      expect(containerOf(tester).read(unseenNotificationsProvider), 0);
+    });
+
+    testWidgets('a Retry pressed once its entry was left opens the entry', (
+      tester,
+    ) async {
+      final repo = signedIn();
+      _seedThree(repo);
+      final router = await openInApp(tester, repo, 'rv-1');
+      tester.view.physicalSize = const Size(700, 1000);
+      await tester.pumpAndSettle();
+      final sent = repo.decideReviewCalls.length;
+      repo.reviewError = busy;
+      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewApprove));
+      await tester.pumpAndSettle();
+      expect(repo.decideReviewCalls, hasLength(sent + 1));
+      router.go(WaxRoute.review);
+      await tester.pumpAndSettle();
+      expect(find.byType(ReviewEntryScreen), findsNothing);
+
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(repo.decideReviewCalls, hasLength(sent + 1));
+      expect(location(router), WaxRoute.reviewEntry('rv-1'));
+    });
+
+    testWidgets('a bulk that met a busy library once the queue was left '
+        'offers to open the queue', (tester) async {
+      final repo = _HeldDecisions(
+        sessionState: const SessionState(authenticated: true, user: _admin),
+      );
+      _seedThree(repo);
+      repo.bulkOutcomes['rv-2'] = const ReviewBulkOutcome(
+        entryId: 'rv-2',
+        ok: false,
+        code: 'catalog-busy',
+        error: 'a conflicting catalog job is already running',
+      );
+      final router = await openInApp(tester, repo, 'rv-3');
+      router.go(WaxRoute.review);
+      await tester.pumpAndSettle();
+      await tester.longPress(_row('rv-1'));
+      await tester.pumpAndSettle();
+      await tester.tap(_row('rv-2'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewBulkSkip));
+      await tester.pump();
+      // In place of the queue in its own tab, where a move to another tab
+      // would keep it to retry from.
+      router.go(WaxRoute.notifications);
+      await tester.pumpAndSettle();
+      repo.release.complete();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      expect(location(router), WaxRoute.review);
+    });
+
+    for (final (how, move, reported) in <(String, String, bool)>[
+      (
+        'is an answer with the pane moved on beside the queue',
+        WaxRoute.reviewEntry('rv-2'),
+        false,
+      ),
+      ('is on the bell once the queue was left', WaxRoute.radio, true),
+    ]) {
+      testWidgets('a search again that is refused $how', (tester) async {
+        final repo = signedIn();
+        _seedThree(repo);
+        repo.reviewEntryDetails['rv-1'] = ReviewEntryDetail(
+          id: 'rv-1',
+          kind: 'import',
+          status: 'pending',
+          mediaType: MediaType.music,
+          origin: 'acquisition',
+          trackCount: 1,
+          createdAt: DateTime.utc(2026, 7, 1),
+          identifyFailure: 'exhausted',
+        );
+        final router = await openInApp(tester, repo, 'rv-1');
+        final gate = repo.reidentifyGate = Completer<void>();
+
+        await tester.tap(
+          find.bySemanticsIdentifier(SemanticsIds.reviewIdentifyRetry),
+        );
+        await tester.pump();
+        router.go(move);
+        await tester.pump(const Duration(seconds: 1));
+        gate.completeError(
+          const WaxDeckApiException(code: 'rate-limited', message: 'slow down'),
+        );
+        await tester.pumpAndSettle();
+
+        const said = 'Too many attempts. Wait a moment and try again.';
+        expect(find.text(said), findsOneWidget);
+        expect(reportedOnBell(containerOf(tester)), [if (reported) said]);
+      });
+    }
+
     testWidgets('a decision that lands once the visitor went to another tab '
         'leaves them there, and back does not return to the decided entry', (
       tester,
@@ -5181,14 +5508,14 @@ void main() {
       final router = await openInApp(tester, repo, 'rv-1');
       router.go(WaxRoute.review);
       await tester.pumpAndSettle();
-      messengerOf(tester).show('Scan started');
+      messengerOf(tester).answer('Scan started');
       await tester.pumpAndSettle();
       final resting = restsAbove(tester, 'Scan started');
       await outlast(tester);
 
       router.go(WaxRoute.reviewEntry('rv-1'));
       await tester.pumpAndSettle();
-      messengerOf(tester).show('Link copied');
+      messengerOf(tester).answer('Link copied');
       await tester.pumpAndSettle();
       expect(restsAbove(tester, 'Link copied'), greaterThan(resting));
       await outlast(tester);
@@ -5198,7 +5525,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.bySemanticsIdentifier(SemanticsIds.reviewPane), findsNothing);
-      messengerOf(tester).show('Saved');
+      messengerOf(tester).answer('Saved');
       await tester.pumpAndSettle();
       expect(restsAbove(tester, 'Saved'), resting);
     });
@@ -5210,7 +5537,7 @@ void main() {
       final router = await openInApp(tester, repo, 'rv-1');
       router.go(WaxRoute.review);
       await tester.pumpAndSettle();
-      messengerOf(tester).show('Scan started');
+      messengerOf(tester).answer('Scan started');
       await tester.pumpAndSettle();
       final resting = restsAbove(tester, 'Scan started');
       await outlast(tester);
@@ -5224,7 +5551,7 @@ void main() {
         findsNothing,
         reason: 'the pane is mounted, on a tab out of sight',
       );
-      messengerOf(tester).show('Saved');
+      messengerOf(tester).answer('Saved');
       await tester.pumpAndSettle();
       expect(restsAbove(tester, 'Saved'), resting);
     });
@@ -5254,7 +5581,7 @@ void main() {
         reason: 'the pane draws its skeleton',
       );
 
-      messengerOf(tester).show('Link copied');
+      messengerOf(tester).answer('Link copied');
       await frames(tester, 6);
       final up = tester.state(find.byType(WaxMessageBar));
       detail.complete();
@@ -5291,7 +5618,7 @@ void main() {
       await tester.tap(_row('rv-2'));
       await frames(tester, 2);
 
-      messengerOf(tester).show('Link copied');
+      messengerOf(tester).answer('Link copied');
       await tester.pump();
       await frames(tester, 30);
       final before = messageBar(tester, 'Link copied');
@@ -5333,7 +5660,7 @@ void main() {
       final repo = signedIn();
       _seedThree(repo);
       final router = await openInApp(tester, repo, 'rv-1');
-      messengerOf(tester).show('Link copied');
+      messengerOf(tester).answer('Link copied');
       await tester.pumpAndSettle();
       expect(restsAbove(tester, 'Link copied'), greaterThan(10));
 
@@ -5571,7 +5898,7 @@ void main() {
       // Where a message rests on the queue, which has no bar to clear.
       router.go(WaxRoute.review);
       await tester.pumpAndSettle();
-      messengerOf(tester).show('Scan started');
+      messengerOf(tester).answer('Scan started');
       await tester.pumpAndSettle();
       final resting = restsAbove(tester, 'Scan started');
       expect(resting, 10);

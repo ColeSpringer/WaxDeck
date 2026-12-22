@@ -3,10 +3,13 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:waxdeck/src/auth/auth_controller.dart';
 import 'package:waxdeck/src/l10n/formats.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
+import 'package:waxdeck/src/notifications/notifications_controller.dart';
 import 'package:waxdeck/src/providers.dart';
+import 'package:waxdeck/src/shell/routes.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck/src/shell/shell_messages.dart';
 import 'package:waxdeck/src/uploads/add_to_library.dart';
@@ -400,7 +403,9 @@ void main() {
     );
     await tester.pumpAndSettle();
     // Navigated away while the first file was on its way.
-    await leaveScreen(tester, container);
+    GoRouter.of(tester.element(find.text('Open'))).go(WaxRoute.radio);
+    await tester.pumpAndSettle();
+    expect(find.text('Open'), findsNothing);
     final raised = <String>[];
     container.listen(shellMessagesProvider, (_, next) {
       if (next != null) raised.add(next.resolve(_l10n));
@@ -419,6 +424,71 @@ void main() {
     expect(repo.uploadsById.values.map((u) => u.fileName), ['b.flac']);
     expect(repo.completedBatchIds, hasLength(1));
     expect(raised.last, contains('Uploaded 1 file'));
+    // The refusal alone: what identifying comes to is the inbox's to say.
+    expect(reportedOnBell(container), [raised.first]);
+    final row = container.read(notificationsViewProvider).rows.single;
+    expect(row.kind, NotificationKind.uploads);
+    expect(row.location, WaxRoute.uploads);
+  });
+
+  testWidgets('an upload leaves one row, whatever it could not send, and '
+      'the next one a row of its own', (tester) async {
+    final repo = _repo()
+      ..onCreateUpload = (name) {
+        if (name.startsWith('good')) return;
+        throw const WaxDeckApiException(
+          code: 'storage-full',
+          message: 'refused',
+          statusCode: 507,
+        );
+      };
+    final container = appContainer(repo: repo);
+    await container.read(uploadsProvider.future);
+    var files = <PickedAudioFile>[
+      _file('good.flac'),
+      for (var i = 1; i <= 12; i++) _file('bad $i.flac'),
+    ];
+    await _mountOpener(
+      tester,
+      container,
+      (context, ref) => uploadPickedFiles(context, ref, files),
+    );
+    final raised = <String>[];
+    container.listen(shellMessagesProvider, (_, next) {
+      if (next != null) raised.add(next.resolve(_l10n));
+    });
+    Future<void> upload() async {
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.uploadMediaConfirm),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await upload();
+    String failed(int i) =>
+        _l10n.uploadsFileFailed('bad $i.flac', _l10n.errorStorageFull);
+    final row = container.read(notificationsViewProvider).rows.single;
+    expect(row.bellLineOf(_l10n), '12 files were not uploaded');
+    expect(row.detailOf(_l10n).split('\n'), [
+      '12 files were not uploaded',
+      for (var i = 1; i <= 10; i++) failed(i),
+      'and 2 more',
+    ]);
+    expect(raised.take(2), [failed(1), '2 files were not uploaded']);
+    expect(raised, contains('12 files were not uploaded'));
+
+    files = [_file('bad 1.flac')];
+    await upload();
+    expect(
+      [
+        for (final row in container.read(notificationsViewProvider).rows)
+          row.bellLineOf(_l10n),
+      ],
+      [failed(1), '12 files were not uploaded'],
+    );
+    expect(reportedOnBell(container).first, failed(1));
   });
 
   testWidgets('a run carried on past an account change sends the rest of '
@@ -555,6 +625,7 @@ void main() {
       expect(message?.resolve(_l10n), contains('Uploaded 2 files'));
       expect(message?.actionLabel, 'Open review');
       expect(message?.actionSemanticsId, SemanticsIds.uploadIdentifyingReview);
+      expect(reportedOnBell(container), isEmpty);
     },
   );
 

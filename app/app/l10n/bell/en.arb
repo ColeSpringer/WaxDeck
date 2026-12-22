@@ -1,9 +1,9 @@
 {
   "@@locale": "en",
   "@@x-template": "en.arb",
-  "bellActivityBlurb": "This device's transfers show only while the app is open.",
+  "bellActivityBlurb": "This device's news shows only while the app is open.",
   "@bellActivityBlurb": {
-    "description": "Line under the activity heading on the notifications screen: this device's own transfers are listed only while the app is open."
+    "description": "Line under the activity heading on the notifications screen: what this device had to say itself (a finished download, a track it could not play, a setting that did not save) is listed only while the app is open."
   },
   "bellActivityTitle": "Recent activity",
   "@bellActivityTitle": {

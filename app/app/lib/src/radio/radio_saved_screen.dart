@@ -5,8 +5,10 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../artwork/artwork_providers.dart';
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../presenters/media_tiles.dart';
 import '../providers.dart';
+import '../shell/asked_from.dart';
 import '../shell/async_sliver_face.dart';
 import '../shell/paged_scroll.dart';
 import '../shell/routes.dart';
@@ -37,11 +39,16 @@ class _RadioSavedScreenState extends ConsumerState<RadioSavedScreen>
   Future<void> _remove(RadioSavedSong song) async {
     final l10n = context.l10n;
     // Read now: a refusal is said once the list has gone too.
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     try {
       await ref.read(radioSavedProvider.notifier).remove(song.pid);
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainError(l10n, e), channel: ShellChannel.radio);
+      asked.say(
+        explainError(l10n, e),
+        about: NotificationKind.radio,
+        location: WaxRoute.radioSaved,
+        channel: ShellChannel.radio,
+      );
     }
   }
 

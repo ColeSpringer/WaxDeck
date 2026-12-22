@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
+import '../shell/asked_from.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/shell_messages.dart';
 import 'pinned_controller.dart';
@@ -22,7 +24,7 @@ Future<void> togglePin(
   String pid, {
   String? label,
 }) => togglePinCaptured(
-  messenger: ref.read(shellMessengerProvider),
+  asked: AskedFrom.of(context),
   l10n: context.l10n,
   pinned: ref.read(pinnedEntitiesProvider.notifier),
   pid: pid,
@@ -33,11 +35,11 @@ Future<void> togglePin(
 /// raising a sheet. A sheet outlives the row that opened it - a queue
 /// entry scrolls into collapsed history, a sync delta rewrites a
 /// playlist - and reaching back through that row's context or ref after
-/// the pop lands on an element that is no longer in the tree. The
-/// messenger, the copy table, and the controller all outlive the row,
-/// so what was tapped still happens.
+/// the pop lands on an element that is no longer in the tree. [asked],
+/// the copy table, and the controller all outlive the row, so what was
+/// tapped still happens.
 Future<void> togglePinCaptured({
-  required ShellMessenger messenger,
+  required AskedFrom asked,
   required AppLocalizations l10n,
   required PinnedEntities pinned,
   required String pid,
@@ -46,8 +48,10 @@ Future<void> togglePinCaptured({
   final wasPinned = pinned.contains(pid);
   final refusal = await pinned.toggle(pid);
   if (refusal != null) {
-    messenger.show(
+    asked.say(
       pinRefusalMessage(l10n, refusal),
+      about: NotificationKind.library,
+      location: asked.location,
       channel: ShellChannel.pins,
     );
     return;
@@ -57,7 +61,7 @@ Future<void> togglePinCaptured({
   // change worth a word, while pinning puts one there and speaks for
   // itself.
   if (!wasPinned || label == null) return;
-  messenger.show(l10n.homeUnpinned(label), channel: ShellChannel.pins);
+  asked.messenger.answer(l10n.homeUnpinned(label), channel: ShellChannel.pins);
 }
 
 /// The menu row every entity surface offers, labelled for what the tap
@@ -117,7 +121,7 @@ Future<void> showPinSheet(
   required List<PinTarget> targets,
 }) async {
   // Captured before the sheet: it outlives the row that opened it.
-  final messenger = ref.read(shellMessengerProvider);
+  final asked = AskedFrom.of(context);
   final l10n = context.l10n;
   final pinned = ref.read(pinnedEntitiesProvider.notifier);
   await showWaxOptionSheet(
@@ -137,7 +141,7 @@ Future<void> showPinSheet(
                 Navigator.of(sheetContext).pop();
                 unawaited(
                   togglePinCaptured(
-                    messenger: messenger,
+                    asked: asked,
                     l10n: l10n,
                     pinned: pinned,
                     pid: target.pid,

@@ -8,7 +8,9 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import '../admin/admin_providers.dart';
 import '../l10n/l10n.dart';
 import '../music/music_controllers.dart';
+import '../notifications/notifications_controller.dart';
 import '../providers.dart';
+import '../shell/asked_from.dart';
 import '../shell/async_box_face.dart';
 import '../shell/navigation_history.dart';
 import '../shell/routes.dart';
@@ -216,10 +218,10 @@ class _FoldGroups extends ConsumerWidget {
       await _open(context, ref, location, fold);
       return;
     }
-    messenger.show(
+    messenger.report(
       l10n.healthFoldEntryReady(fold.entityName),
-      actionLabel: l10n.commonOpen,
-      onAction: () =>
+      about: NotificationKind.health,
+      open: () =>
           unawaited(router.pushInShell<void>(location, extra: fold.entityName)),
     );
   }
@@ -234,7 +236,7 @@ class _FoldGroups extends ConsumerWidget {
     final which = _which(l10n, fold, apart);
     // The section can go while the dialog is up; the container outlives it.
     final container = ProviderScope.containerOf(context, listen: false);
-    final messenger = container.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final writes = container.read(catalogWritesProvider);
     final router = GoRouter.maybeOf(context);
     final confirmed = await showDialog<bool>(
@@ -285,7 +287,7 @@ class _FoldGroups extends ConsumerWidget {
       // The fold goes as the job starts; its files are read again after.
       writes.landed();
       container.invalidate(adminJobsProvider);
-      messenger.show(
+      asked.messenger.answer(
         l10n.adminFoldsUnfolded(which),
         actionLabel: router == null ? null : l10n.commonOpenTasks,
         actionSemanticsId: SemanticsIds.openTasks,
@@ -293,10 +295,14 @@ class _FoldGroups extends ConsumerWidget {
       );
     } on WaxDeckApiException catch (e) {
       if (e.code != 'not-found') {
-        messenger.show(explainError(l10n, e));
+        asked.say(
+          explainError(l10n, e),
+          about: NotificationKind.health,
+          location: asked.location,
+        );
         return;
       }
-      messenger.show(l10n.adminFoldsAlreadyUnfolded);
+      asked.messenger.answer(l10n.adminFoldsAlreadyUnfolded);
     }
     // The server holds the fold no longer either way. The rows read so far
     // stay, page two's included, where a listing is still up.
@@ -304,7 +310,7 @@ class _FoldGroups extends ConsumerWidget {
     try {
       await container.read(foldsProvider.notifier).drop(fold);
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainError(l10n, e));
+      asked.messenger.answer(explainError(l10n, e));
     }
   }
 
@@ -314,7 +320,7 @@ class _FoldGroups extends ConsumerWidget {
     try {
       await ref.read(foldsProvider.notifier).loadMore();
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainError(l10n, e));
+      messenger.answer(explainError(l10n, e));
     }
   }
 

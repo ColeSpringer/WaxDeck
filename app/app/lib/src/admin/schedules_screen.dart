@@ -3,9 +3,10 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
+import '../shell/asked_from.dart';
 import '../shell/async_box_face.dart';
 import '../shell/semantics_ids.dart';
-import '../shell/shell_messages.dart';
 import 'admin_console.dart';
 import 'admin_providers.dart';
 
@@ -132,7 +133,7 @@ class _ScheduleCardState extends ConsumerState<_ScheduleCard> {
     if (_busy) return;
     setState(() => _busy = true);
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     try {
       await ref
           .read(schedulesProvider.notifier)
@@ -141,13 +142,17 @@ class _ScheduleCardState extends ConsumerState<_ScheduleCard> {
             cron: _cron.text.trim(),
             enabled: _enabled,
           );
-      messenger.show(
+      asked.messenger.answer(
         l10n.adminScheduleSaved(label(l10n, widget.schedule.kind)),
       );
     } on WaxDeckApiException catch (error) {
       // The cron expression somebody just typed: the server says which
       // of its five fields it could not read.
-      messenger.show(explainRefusal(l10n, error));
+      asked.say(
+        explainRefusal(l10n, error),
+        about: NotificationKind.administration,
+        location: asked.location,
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }

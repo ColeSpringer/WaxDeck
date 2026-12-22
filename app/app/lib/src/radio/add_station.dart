@@ -5,11 +5,12 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../providers.dart';
 import '../settings/prefs_controller.dart';
 import '../shell/asked_from.dart';
 import '../shell/in_flight.dart';
-import '../shell/navigation_history.dart';
+import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/shell_messages.dart';
 import 'radio_controller.dart';
@@ -60,7 +61,7 @@ Future<String?> addDirectoryStation(
         );
     // The success toast is safe from the dialog too: it pops on success, so
     // the message is uncovered by the time it matters.
-    messenger.show(
+    messenger.answer(
       l10n.radioAddedStation(entry.name),
       channel: ShellChannel.radio,
     );
@@ -118,13 +119,13 @@ Future<void> toggleStationScrobble(
   WidgetRef ref,
   RadioStation station,
 ) async {
-  final messenger = ref.read(shellMessengerProvider);
+  final asked = AskedFrom.of(context);
   final l10n = context.l10n;
   try {
     final muted = await ref
         .read(prefsControllerProvider.notifier)
         .toggleRadioStationScrobble(station.pid);
-    messenger.show(
+    asked.messenger.answer(
       muted
           ? l10n.radioScrobbleStationMuted(station.name)
           : l10n.radioScrobbleStationResumed(station.name),
@@ -136,7 +137,12 @@ Future<void> toggleStationScrobble(
     // fire and forget, so anything this misses is a menu that closes
     // and does nothing.
   } on Object catch (e) {
-    messenger.show(explainError(l10n, e), channel: ShellChannel.radio);
+    asked.say(
+      explainError(l10n, e),
+      about: NotificationKind.radio,
+      location: WaxRoute.radio,
+      channel: ShellChannel.radio,
+    );
   }
 }
 
@@ -275,7 +281,7 @@ class _StationDialogState extends ConsumerState<_StationDialog>
         // somebody dismissed while it was in flight, and popping a
         // captured navigator then takes whatever is on top instead - the
         // screen underneath.
-        closeFinished(from.route);
+        from.closeFinished();
       } on WaxDeckApiException catch (e) {
         // The server's words, which name the station a duplicate URL
         // clashes with.
@@ -290,7 +296,7 @@ class _StationDialogState extends ConsumerState<_StationDialog>
       setState(() => _error = null);
       final refusal = await addDirectoryStation(context, ref, entry);
       if (refusal == null) {
-        closeFinished(from.route);
+        from.closeFinished();
         return;
       }
       _refused(from, refusal);
@@ -303,6 +309,7 @@ class _StationDialogState extends ConsumerState<_StationDialog>
   void _refused(AskedFrom from, String refusal) => from.refused(
     refusal,
     inline: (refusal) => setState(() => _error = refusal),
+    about: NotificationKind.radio,
     channel: ShellChannel.radio,
   );
 

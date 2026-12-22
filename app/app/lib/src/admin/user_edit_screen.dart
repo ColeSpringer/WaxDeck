@@ -6,12 +6,13 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../providers.dart';
+import '../shell/asked_from.dart';
 import '../shell/navigation_history.dart';
 import '../shell/router.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
-import '../shell/shell_messages.dart';
 import 'admin_providers.dart';
 import 'users_screen.dart';
 
@@ -116,7 +117,7 @@ class _UserEditScreenState extends ConsumerState<UserEditScreen> {
     setState(() => _busy = true);
     final l10n = context.l10n;
     final router = GoRouter.of(context);
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final repo = ref.read(repositoryProvider);
     // Read before the await: the work outlives this editor when the
     // visitor goes elsewhere while the server answers.
@@ -156,14 +157,18 @@ class _UserEditScreenState extends ConsumerState<UserEditScreen> {
       if (widget.approve) container.invalidate(signupRequestsProvider);
       forgetFinished(router, WaxRoute.userEdit, args);
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainRefusal(l10n, e));
+      asked.say(
+        explainRefusal(l10n, e),
+        about: NotificationKind.administration,
+        location: widget.approve ? WaxRoute.userRequests : WaxRoute.users,
+      );
       if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _setPassword() async {
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final password = await showDialog<String>(
       context: context,
       builder: (_) => const _SetPasswordDialog(),
@@ -173,15 +178,19 @@ class _UserEditScreenState extends ConsumerState<UserEditScreen> {
       await ref
           .read(repositoryProvider)
           .setUserPassword(widget.user.id, password);
-      messenger.show(l10n.adminUserPasswordSet);
+      asked.messenger.answer(l10n.adminUserPasswordSet);
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainRefusal(l10n, e));
+      asked.say(
+        explainRefusal(l10n, e),
+        about: NotificationKind.administration,
+        location: WaxRoute.users,
+      );
     }
   }
 
   Future<void> _revokeSessions() async {
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final confirmed = await _confirm(
       title: l10n.adminUserRevokeTitle,
       body: l10n.adminUserRevokeBody(widget.user.username),
@@ -190,9 +199,13 @@ class _UserEditScreenState extends ConsumerState<UserEditScreen> {
     if (!confirmed) return;
     try {
       await ref.read(repositoryProvider).revokeUserSessions(widget.user.id);
-      messenger.show(l10n.adminUserSessionsRevoked);
+      asked.messenger.answer(l10n.adminUserSessionsRevoked);
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainError(l10n, e));
+      asked.say(
+        explainError(l10n, e),
+        about: NotificationKind.administration,
+        location: WaxRoute.users,
+      );
     }
   }
 
@@ -203,7 +216,7 @@ class _UserEditScreenState extends ConsumerState<UserEditScreen> {
     final container = ProviderScope.containerOf(context, listen: false);
     final router = GoRouter.of(context);
     final history = ref.read(waxHistoryProvider);
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final repo = ref.read(repositoryProvider);
     final id = widget.user.id;
     final from = pageIn(context);
@@ -216,7 +229,11 @@ class _UserEditScreenState extends ConsumerState<UserEditScreen> {
     try {
       await repo.deleteUser(id, playlists: playlists);
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainError(l10n, e));
+      asked.say(
+        explainError(l10n, e),
+        about: NotificationKind.administration,
+        location: WaxRoute.users,
+      );
       return;
     }
     // The list is told whether or not this editor is still up to answer.

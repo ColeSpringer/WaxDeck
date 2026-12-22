@@ -3426,11 +3426,6 @@ class _Holding extends FakeRepository {
   bool holdBookWrites = false;
   final bookWrites = <_HeldWrite>[];
 
-  /// What a book-settings or show-settings write throws while set, the
-  /// write recorded as made.
-  WaxDeckApiException? putBookSettingsError;
-  WaxDeckApiException? putSubscriptionSettingsError;
-
   /// What a start asked of it.
   final asked = <String>[];
 

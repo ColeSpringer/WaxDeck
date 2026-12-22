@@ -12,9 +12,11 @@ import '../admin/admin_providers.dart';
 import '../health/health_labels.dart';
 import '../home/item_shelf.dart';
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../player/play_progress.dart';
 import '../providers.dart';
 import '../settings/settings_registry.dart';
+import '../shell/asked_from.dart';
 import '../shell/async_sliver_face.dart';
 import '../shell/in_flight.dart';
 import '../shell/paged_scroll.dart';
@@ -237,7 +239,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen>
   Future<void> _sweepFinished({required bool all}) async {
     // Read before the dialog: this runs unawaited, so `ref` may be dead
     // by the time the answer comes back.
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final notifier = ref.read(toolTasksProvider.notifier);
     final container = ref.container;
     // Catalog jobs are an administrator's, and the choice of whose tasks
@@ -285,18 +287,30 @@ class _TasksScreenState extends ConsumerState<TasksScreen>
         container.invalidate(adminJobsProvider);
       }
       // What stayed, and where to read why: each kept row says it.
-      messenger.show(
-        [
-          if (cleared.deleted > 0 || (jobs == 0 && jobsError == null))
-            l10n.toolsTasksCleared(cleared.deleted),
-          if (jobs > 0) l10n.toolsJobsCleared(jobs),
-          if (cleared.kept > 0) l10n.toolsTasksKept(cleared.kept),
-          ?jobsError,
-        ].join('\n'),
+      final said = [
+        if (cleared.deleted > 0 || (jobs == 0 && jobsError == null))
+          l10n.toolsTasksCleared(cleared.deleted),
+        if (jobs > 0) l10n.toolsJobsCleared(jobs),
+        if (cleared.kept > 0) l10n.toolsTasksKept(cleared.kept),
+        ?jobsError,
+      ].join('\n');
+      if (cleared.kept == 0 && jobsError == null) {
+        asked.messenger.answer(said, channel: ShellChannel.tasks);
+      } else {
+        asked.say(
+          said,
+          about: NotificationKind.tasks,
+          location: asked.location,
+          channel: ShellChannel.tasks,
+        );
+      }
+    } on WaxDeckApiException catch (e) {
+      asked.say(
+        explainError(l10n, e),
+        about: NotificationKind.tasks,
+        location: asked.location,
         channel: ShellChannel.tasks,
       );
-    } on WaxDeckApiException catch (e) {
-      messenger.show(explainError(l10n, e), channel: ShellChannel.tasks);
     }
   }
 }
@@ -647,7 +661,7 @@ class _TaskRow extends ConsumerWidget {
       if (!context.mounted) return;
       openHomeItem(context, ref, item, PlayProgress.none);
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainError(l10n, e), channel: ShellChannel.tasks);
+      messenger.answer(explainError(l10n, e), channel: ShellChannel.tasks);
     }
   }
 
@@ -665,7 +679,7 @@ class _TaskRow extends ConsumerWidget {
         for (final pid in pids) ref.read(repositoryProvider).getItem(pid),
       ]);
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainError(l10n, e), channel: ShellChannel.tasks);
+      messenger.answer(explainError(l10n, e), channel: ShellChannel.tasks);
       return;
     }
     if (!context.mounted) return;
@@ -733,17 +747,22 @@ class _TaskRow extends ConsumerWidget {
   }
 
   Future<void> _dismiss(BuildContext context, WidgetRef ref) async {
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final l10n = context.l10n;
     try {
       await ref.read(toolTasksProvider.notifier).dismiss(task.id);
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainError(l10n, e), channel: ShellChannel.tasks);
+      asked.say(
+        explainError(l10n, e),
+        about: NotificationKind.tasks,
+        location: asked.location,
+        channel: ShellChannel.tasks,
+      );
     }
   }
 
   Future<void> _cancel(BuildContext context, WidgetRef ref) async {
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final notifier = ref.read(toolTasksProvider.notifier);
     final l10n = context.l10n;
     if (_hasStaged) {
@@ -771,7 +790,12 @@ class _TaskRow extends ConsumerWidget {
     try {
       await notifier.cancel(task.id);
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainError(l10n, e), channel: ShellChannel.tasks);
+      asked.say(
+        explainError(l10n, e),
+        about: NotificationKind.tasks,
+        location: asked.location,
+        channel: ShellChannel.tasks,
+      );
     }
   }
 
@@ -792,6 +816,11 @@ class _TaskRow extends ConsumerWidget {
             _typeLabel(l10n, task.type, task.summary),
             itemTitle,
           );
+    // The row's name for its controls: an untitled download's is its url.
+    final named = switch (_untitledUrl) {
+      final url? => l10n.toolsTaskTitled(typeLabel, url),
+      _ => typeLabel,
+    };
     final open = _openAction(context, ref);
     final error = task.error;
     // A failure's code says it in this app's words; the server's own
@@ -1056,7 +1085,7 @@ class _TaskRow extends ConsumerWidget {
                 const SizedBox(width: WaxSpace.s8),
                 WaxIconButton(
                   glyph: WaxIcons.close,
-                  label: l10n.toolsDismiss,
+                  label: l10n.toolsDismissTask(named),
                   semanticsId: SemanticsIds.taskDismiss(task.id),
                   onPressed: () => unawaited(_dismiss(context, ref)),
                 ),
@@ -1064,10 +1093,7 @@ class _TaskRow extends ConsumerWidget {
                 const SizedBox(width: WaxSpace.s8),
                 WaxIconButton(
                   glyph: WaxIcons.close,
-                  label: l10n.toolsCancelTask(switch (_untitledUrl) {
-                    final url? => l10n.toolsTaskTitled(typeLabel, url),
-                    _ => typeLabel,
-                  }),
+                  label: l10n.toolsCancelTask(named),
                   semanticsId: SemanticsIds.taskCancel(task.id),
                   onPressed: () => unawaited(_cancel(context, ref)),
                 ),

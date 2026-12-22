@@ -4,12 +4,12 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../providers.dart';
 import '../shell/asked_from.dart';
 import '../shell/async_box_face.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
-import '../shell/shell_messages.dart';
 import 'admin_console.dart';
 import 'admin_providers.dart';
 
@@ -346,7 +346,7 @@ class _RequestsTab extends ConsumerWidget {
     UserAccount user,
   ) async {
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     // The container, not `ref`, past the awaits: the tab may be gone.
     final container = ProviderScope.containerOf(context, listen: false);
     final confirmed = await showDialog<bool>(
@@ -374,7 +374,11 @@ class _RequestsTab extends ConsumerWidget {
       await container.read(repositoryProvider).rejectSignupRequest(user.id);
       container.invalidate(signupRequestsProvider);
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainRefusal(l10n, e));
+      asked.say(
+        explainRefusal(l10n, e),
+        about: NotificationKind.administration,
+        location: WaxRoute.userRequests,
+      );
     }
   }
 
@@ -439,7 +443,6 @@ class _InvitesTab extends ConsumerWidget {
 
   Future<void> _create(BuildContext context, WidgetRef ref) async {
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
     final request = await showDialog<_InviteRequest>(
       context: context,
       builder: (_) => const _CreateInviteDialog(),
@@ -489,7 +492,11 @@ class _InvitesTab extends ConsumerWidget {
         ),
       );
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainError(l10n, e));
+      from.say(
+        explainError(l10n, e),
+        about: NotificationKind.administration,
+        location: WaxRoute.userInvites,
+      );
     }
   }
 
@@ -499,7 +506,7 @@ class _InvitesTab extends ConsumerWidget {
     Invite invite,
   ) async {
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     // The container, not `ref`, past the awaits: the tab may be gone.
     final container = ProviderScope.containerOf(context, listen: false);
     final confirmed = await showDialog<bool>(
@@ -527,7 +534,11 @@ class _InvitesTab extends ConsumerWidget {
       await container.read(repositoryProvider).revokeInvite(invite.id);
       container.invalidate(invitesProvider);
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainError(l10n, e));
+      asked.say(
+        explainError(l10n, e),
+        about: NotificationKind.administration,
+        location: WaxRoute.userInvites,
+      );
     }
   }
 

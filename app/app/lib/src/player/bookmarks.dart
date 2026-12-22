@@ -7,8 +7,12 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../auth/auth_controller.dart';
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../providers.dart';
+import '../shell/asked_from.dart';
+import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
+import '../shell/sheet_note.dart';
 import '../shell/shell_messages.dart';
 import '../sync/server_event_bus.dart';
 import '../sync/sync_providers.dart';
@@ -270,6 +274,9 @@ class _BookmarkSheetState extends ConsumerState<_BookmarkSheet> {
   final _note = TextEditingController();
   var _saving = false;
 
+  /// A refused add or remove, said in the sheet.
+  String? _refusal;
+
   @override
   void dispose() {
     _note.dispose();
@@ -277,6 +284,16 @@ class _BookmarkSheetState extends ConsumerState<_BookmarkSheet> {
   }
 
   String get _pid => widget.session.item.pid;
+
+  /// Says a refused write: in the sheet while it is up, on the bell once
+  /// it is not.
+  void _refused(AskedFrom asked, String refusal) => asked.refused(
+    refusal,
+    about: NotificationKind.library,
+    location: WaxRoute.book(_pid),
+    inline: (refusal) => setState(() => _refusal = refusal),
+    channel: ShellChannel.bookmarks,
+  );
 
   /// Adds a mark where the book stands right now.
   ///
@@ -287,8 +304,11 @@ class _BookmarkSheetState extends ConsumerState<_BookmarkSheet> {
   Future<void> _add() async {
     final l10n = context.l10n;
     if (_saving) return;
-    setState(() => _saving = true);
-    final messenger = ref.read(shellMessengerProvider);
+    setState(() {
+      _saving = true;
+      _refusal = null;
+    });
+    final asked = AskedFrom.of(context);
     final note = _note.text.trim();
     try {
       await ref
@@ -302,21 +322,22 @@ class _BookmarkSheetState extends ConsumerState<_BookmarkSheet> {
       // the field is simply no longer there to clear.
       if (mounted) _note.clear();
     } on BookmarksFullException {
-      messenger.show(l10n.playerBookmarksFull, channel: ShellChannel.bookmarks);
+      _refused(asked, l10n.playerBookmarksFull);
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainRefusal(l10n, e), channel: ShellChannel.bookmarks);
+      _refused(asked, explainRefusal(l10n, e));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
   }
 
   Future<void> _remove(String id) async {
-    final messenger = ref.read(shellMessengerProvider);
+    setState(() => _refusal = null);
+    final asked = AskedFrom.of(context);
     final l10n = context.l10n;
     try {
       await ref.read(bookmarksProvider(_pid).notifier).remove(id);
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainRefusal(l10n, e), channel: ShellChannel.bookmarks);
+      _refused(asked, explainRefusal(l10n, e));
     }
   }
 
@@ -362,6 +383,10 @@ class _BookmarkSheetState extends ConsumerState<_BookmarkSheet> {
                       onSubmitted: (_) => unawaited(_add()),
                     ),
                     const SizedBox(height: WaxSpace.s8),
+                    if (_refusal case final refusal?) ...<Widget>[
+                      SheetNote(refusal),
+                      const SizedBox(height: WaxSpace.s8),
+                    ],
                     WaxButton(
                       label: l10n.playerBookmarkAdd(
                         formatTimecode(widget.session.displayPosition),

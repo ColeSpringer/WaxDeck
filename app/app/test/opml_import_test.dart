@@ -1,7 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:waxdeck/src/notifications/notifications_controller.dart';
 import 'package:waxdeck/src/podcasts/podcasts_screen.dart';
+import 'package:waxdeck/src/shell/routes.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck/src/uploads/file_picker_port.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
@@ -15,6 +19,11 @@ const _opml = '<opml version="2.0"><body><outline xmlUrl="x"/></body></opml>';
 /// A picker that answers one OPML file read through its byte stream, the
 /// way the web build hands one over.
 class _OpmlPicker implements FilePickerPort {
+  _OpmlPicker([this.read]);
+
+  /// What the file's bytes wait for, if anything.
+  final Future<void>? read;
+
   @override
   bool get canPickFolders => false;
 
@@ -40,7 +49,8 @@ class _OpmlPicker implements FilePickerPort {
     return PickedAudioFile(
       name: 'subscriptions.opml',
       size: bytes.length,
-      openRead: ([start, end]) => Stream.value(bytes),
+      openRead: ([start, end]) =>
+          Stream.fromFuture(Future.value(read).then((_) => bytes)),
     );
   }
 }
@@ -173,6 +183,52 @@ void main() {
     );
     expect(text, contains('https://gone.example/feed.xml'));
     expect(text, contains('The host has nothing at that address.'));
+  });
+
+  testWidgets('an import that ends once the hub was left is on the bell, its '
+      'details with it', (tester) async {
+    final read = Completer<void>();
+    final repo =
+        FakeRepository(
+            sessionState: const SessionState(
+              authenticated: true,
+              user: WaxDeckUser(id: 'us-1', username: 'sam', roles: <String>[]),
+            ),
+          )
+          ..opmlOutcomes = const [
+            OpmlImportOutcome(
+              feedUrl: 'https://gone.example/feed.xml',
+              error: 'No feed was found at that address.',
+              reason: 'host-missing',
+            ),
+          ];
+    final container = await pumpApp(
+      tester,
+      const PodcastsScreen(),
+      container: appContainer(
+        repo: repo,
+        extra: [filePickerProvider.overrideWithValue(_OpmlPicker(read.future))],
+      ),
+    );
+    final router = GoRouter.of(tester.element(find.byType(PodcastsScreen)));
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.podcastOverflow));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.podcastOpmlImport),
+    );
+    await tester.pump();
+    router.go(WaxRoute.notifications);
+    await tester.pumpAndSettle();
+    read.complete();
+    await tester.pumpAndSettle();
+
+    expect(reportedOnBell(container), [
+      '1 feed could not be added. The host has nothing at that address.',
+    ]);
+    final row = container.read(notificationsViewProvider).rows.single;
+    await tester.tap(find.bySemanticsIdentifier(row.semanticsId));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('opml-not-added')), findsOneWidget);
   });
 
   testWidgets('a reason is worded by this client, and a failure with none '

@@ -1,14 +1,19 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_es.dart';
 import 'package:waxdeck/src/library/item_delete.dart';
+import 'package:waxdeck/src/shell/routes.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import 'app_host.dart';
 import 'fakes.dart';
+import 'left_page.dart';
 
 const _admin = WaxDeckUser(
   id: 'us-01JZX5N8QW3F4V9T2B7KDEXAMPLE',
@@ -27,28 +32,34 @@ Future<void> _mount(
   VoidCallback? onDeleted,
 }) => mountApp(
   tester,
-  Scaffold(
-    body: Center(
-      child: Consumer(
-        builder: (context, ref, _) {
-          if (!canDeleteItems(ref)) return const SizedBox.shrink();
-          return TextButton(
-            onPressed: () => filePids == null
-                ? confirmDeleteItems(context, pids: pids, onDeleted: onDeleted)
-                : confirmDeleteItem(
-                    context,
-                    pid: pids.single,
-                    filePids: filePids,
-                    onDeleted: onDeleted,
-                  ),
-            child: const Text('Delete'),
-          );
-        },
-      ),
-    ),
-  ),
+  _deleting(pids: pids, filePids: filePids, onDeleted: onDeleted),
   container: appContainer(repo: repo),
   routed: false,
+);
+
+Widget _deleting({
+  required List<String> pids,
+  List<String>? filePids,
+  VoidCallback? onDeleted,
+}) => Scaffold(
+  body: Center(
+    child: Consumer(
+      builder: (context, ref, _) {
+        if (!canDeleteItems(ref)) return const SizedBox.shrink();
+        return TextButton(
+          onPressed: () => filePids == null
+              ? confirmDeleteItems(context, pids: pids, onDeleted: onDeleted)
+              : confirmDeleteItem(
+                  context,
+                  pid: pids.single,
+                  filePids: filePids,
+                  onDeleted: onDeleted,
+                ),
+          child: const Text('Delete'),
+        );
+      },
+    ),
+  ),
 );
 
 /// Asks for the delete, as a surface's delete row does.
@@ -66,6 +77,40 @@ const _ripRefusal = WaxDeckApiException(
 );
 
 void main() {
+  // A row about something gone leads to where its kind is listed. One
+  // about something still there leads back to where it was asked.
+  for (final (pid, failed, leadsTo) in <(String, int, String?)>[
+    ('bk-1', 0, WaxRoute.books),
+    ('ep-1', 0, WaxRoute.podcasts),
+    ('tr-1', 0, WaxRoute.music),
+    ('bk-1', 1, null),
+  ]) {
+    testWidgets('a delete of $pid heard elsewhere, $failed left, leads to '
+        '${leadsTo ?? 'the page it was asked on'}', (tester) async {
+      final repo = FakeRepository(
+        sessionState: const SessionState(authenticated: true, user: _admin),
+        items: [testItem(pid)],
+      )..deleteItemsFailed = failed;
+      final gate = repo.deleteItemsGate = Completer<void>();
+      final container = await openPushed(tester, _deleting(pids: [pid]), repo);
+      final asked = GoRouter.of(tester.element(find.text('Delete')))
+          .routerDelegate
+          .currentConfiguration
+          .last
+          .matchedLocation;
+
+      await _delete(tester);
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.itemDeleteConfirm),
+      );
+      await tester.pumpAndSettle();
+      await leavePage(tester, TextButton);
+      await answer(tester, gate);
+
+      expect(bellRows(container).single.location, leadsTo ?? asked);
+    });
+  }
+
   testWidgets('previews with a dry run, then deletes with the chosen mode', (
     tester,
   ) async {

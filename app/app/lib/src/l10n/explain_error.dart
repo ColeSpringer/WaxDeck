@@ -1,6 +1,8 @@
 import 'package:waxdeck_api/waxdeck_api.dart';
 
-import '../shell/shell_messages.dart' show ShellChannel, ShellMessenger;
+import '../notifications/notifications_controller.dart' show NotificationKind;
+import '../shell/asked_from.dart' show AskedFrom;
+import '../shell/shell_messages.dart' show ShellChannel;
 import 'gen/app_localizations.dart';
 
 /// One sentence for an error surface.
@@ -154,32 +156,44 @@ String explainRefusal(AppLocalizations l10n, Object error) {
 /// clears on its own: a busy catalog lets go once the job holding it
 /// ends, so those are offered again rather than left to be redone.
 /// [retry] gets their keys and runs only while [mounted] holds, since
-/// what it sends again was started from the caller's own state. With
-/// none of them, the message stands alone. [channel] and [interrupts]
-/// are [ShellMessenger.show]'s.
+/// what it sends again was started from the caller's own state. Once that
+/// is gone the button leads to where it can be sent again: it is Open where
+/// the caller had gone already, and a Retry pressed after it went does the
+/// same. With none of them, the message stands alone. Said as
+/// [AskedFrom.say] says an outcome, whose [about], [location], [channel],
+/// [subject] and [interrupts] these are.
 void showRefusal<K>(
-  ShellMessenger messenger,
+  AskedFrom asked,
   AppLocalizations l10n,
   String text, {
+  required NotificationKind about,
+  String? location,
   required Map<K, String?> refused,
   required bool Function() mounted,
   required void Function(List<K> again) retry,
   ShellChannel? channel,
+  Object? subject,
   bool interrupts = false,
 }) {
   final again = <K>[
     for (final MapEntry(:key, :value) in refused.entries)
       if (value == 'catalog-busy') key,
   ];
-  messenger.show(
+  asked.say(
     text,
-    actionLabel: again.isEmpty ? null : l10n.commonRetry,
+    about: about,
+    location: location,
+    actionLabel: again.isEmpty
+        ? null
+        : mounted()
+        ? l10n.commonRetry
+        : l10n.commonOpen,
     onAction: again.isEmpty
         ? null
-        : () {
-            if (mounted()) retry(again);
-          },
+        : () =>
+              mounted() ? retry(again) : asked.goTo(location ?? about.location),
     channel: channel,
+    subject: subject,
     interrupts: interrupts,
   );
 }

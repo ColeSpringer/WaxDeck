@@ -14,8 +14,10 @@ import 'package:waxdeck/src/auth/login_screen.dart';
 import 'package:waxdeck/src/auth/setup_screen.dart';
 import 'package:waxdeck/src/auth/signup_screen.dart';
 import 'package:waxdeck/src/home/home_screen.dart';
+import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/music/music_controllers.dart';
 import 'package:waxdeck/src/music/music_hub_screen.dart';
+import 'package:waxdeck/src/notifications/notifications_controller.dart';
 import 'package:waxdeck/src/player/car_mode_screen.dart';
 import 'package:waxdeck/src/player/deck_bar_host.dart';
 import 'package:waxdeck/src/player/now_playing_controller.dart';
@@ -96,7 +98,7 @@ void main() {
     var opened = false;
     container
         .read(shellMessengerProvider)
-        .show(
+        .answer(
           'Added 2 tracks to the queue',
           actionLabel: 'Open',
           onAction: () => opened = true,
@@ -125,10 +127,265 @@ void main() {
     final container = _signedInContainer();
     await pumpWholeApp(tester, container: container);
 
-    container.read(shellMessengerProvider).show('Scan started');
+    container.read(shellMessengerProvider).answer('Scan started');
     await tester.pumpAndSettle();
 
     expect(find.text('Scan started'), findsOneWidget);
+  });
+
+  group('a report', () {
+    Finder byId(String id) => find.bySemanticsIdentifier(id);
+
+    Future<(ProviderContainer, ShellMessenger)> pump(
+      WidgetTester tester,
+    ) async {
+      final container = _signedInContainer();
+      await pumpWholeApp(tester, container: container);
+      return (container, container.read(shellMessengerProvider));
+    }
+
+    String bell(WidgetTester tester) =>
+        tester.getSemantics(byId(SemanticsIds.notificationsBell).first).label;
+
+    testWidgets('stays on the bell once its bar has gone, and an answer '
+        'leaves nothing', (tester) async {
+      final handle = tester.ensureSemantics();
+      final (container, messenger) = await pump(tester);
+      messenger.answer('Saved');
+      await tester.pumpAndSettle();
+      expect(find.text('Saved'), findsOneWidget);
+      expect(bell(tester), 'Notifications');
+
+      messenger.report('Skipped a track', about: NotificationKind.playback);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(find.text('Skipped a track'), findsOneWidget);
+      expect(bell(tester), 'Notifications, 1 unread');
+
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(find.text('Skipped a track'), findsNothing);
+      expect(bell(tester), 'Notifications, 1 unread');
+      await tester.tap(byId(SemanticsIds.notificationsBell).first);
+      await tester.pumpAndSettle();
+      expect(find.text('Playback: Skipped a track'), findsOneWidget);
+      expect(container.read(unseenNotificationsProvider), 0);
+      handle.dispose();
+    });
+
+    testWidgets('holding a result offers it as Open, and is read once it is '
+        'taken', (tester) async {
+      final (container, messenger) = await pump(tester);
+      var opened = 0;
+      messenger.report(
+        'Your mix is ready',
+        about: NotificationKind.library,
+        open: () => opened++,
+      );
+      await tester.pumpAndSettle();
+      expect(container.read(unseenNotificationsProvider), 1);
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      expect(opened, 1);
+      expect(container.read(unseenNotificationsProvider), 0);
+      expect(container.read(notificationsViewProvider).rows, hasLength(1));
+    });
+
+    testWidgets("with an action of its own is read once that is taken, a "
+        "newer one of its run is not", (tester) async {
+      final (container, messenger) = await pump(tester);
+      var retried = 0;
+      void failed(String title) => messenger.reportLocalized(
+        (_) => 'Could not start $title',
+        about: NotificationKind.playback,
+        actionLabelOf: (l10n) => l10n.commonRetry,
+        onAction: () {
+          retried++;
+          // The retry fails as well, before the bar has gone.
+          if (retried == 1) failed('Two');
+        },
+        channel: ShellChannel.startRetry,
+      );
+      failed('One');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(retried, 1);
+      expect(find.text('Could not start Two'), findsOneWidget);
+      expect(container.read(unseenNotificationsProvider), 1);
+
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(retried, 2);
+      expect(container.read(unseenNotificationsProvider), 0);
+    });
+
+    testWidgets('about another thing on one channel takes the bar of the '
+        'last and leaves its row', (tester) async {
+      final (container, messenger) = await pump(tester);
+      for (final entry in <String>['rv-1', 'rv-2']) {
+        messenger.report(
+          '$entry refused',
+          about: NotificationKind.reviewQueue,
+          channel: ShellChannel.review,
+          subject: entry,
+        );
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('rv-1 refused'), findsNothing);
+      expect(find.text('rv-2 refused'), findsOneWidget);
+      expect(reportedOnBell(container), <String>[
+        'rv-2 refused',
+        'rv-1 refused',
+      ]);
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    // The bar is dropped once it has waited out its time under a cover, so
+    // the bell is where the failure is found.
+    testWidgets("a refresh that fails under a show's menu, open longer than a "
+        'bar is up, is on the bell once the menu is closed', (tester) async {
+      tester.view.physicalSize = const Size(1000, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      const show = 'pc-1';
+      final repo =
+          FakeRepository(
+              sessionState: const SessionState(
+                authenticated: true,
+                user: WaxDeckUser(
+                  id: 'us-1',
+                  username: 'admin',
+                  roles: ['admin'],
+                  managePodcasts: true,
+                ),
+              ),
+            )
+            ..addSubscription(testShow(show))
+            ..episodesByShow[show] = <EpisodeSummary>[testEpisode('ep-1')];
+      final gate = repo.refreshPodcastGate = Completer<void>();
+      final container = appContainer(repo: repo);
+      await pumpWholeApp(tester, container: container);
+      container.read(routerProvider).go(WaxRoute.show(show));
+      await tester.pumpAndSettle();
+
+      await tester.tap(byId(SemanticsIds.showOverflow));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(AppLocalizationsEn().podcastCheckForNew));
+      await tester.pumpAndSettle();
+      expect(repo.refreshPodcastCalls, <String>[show]);
+      await tester.tap(byId(SemanticsIds.showOverflow));
+      await tester.pumpAndSettle();
+      gate.completeError(
+        const WaxDeckApiException(
+          code: 'feed-unreachable',
+          message: 'refused',
+          statusCode: 502,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 6));
+      // On the page, which is all the menu's barrier covers.
+      await tester.tapAt(const Offset(600, 700));
+      await tester.pumpAndSettle();
+
+      final said = AppLocalizationsEn().errorFeedUnreachable;
+      expect(find.text(said), findsNothing, reason: 'the bar went unread');
+      expect(reportedOnBell(container), <String>[said]);
+      expect(container.read(unseenNotificationsProvider), 1);
+    });
+
+    testWidgets('taken back takes its row with it', (tester) async {
+      final (container, messenger) = await pump(tester);
+      messenger
+        ..report(
+          'You are offline',
+          about: NotificationKind.playback,
+          channel: ShellChannel.startRetry,
+          subject: 'start',
+        )
+        ..report('Skipped', about: NotificationKind.playback);
+      await tester.pumpAndSettle();
+      messenger.withdraw(ShellChannel.startRetry, 'start');
+      await tester.pumpAndSettle();
+      expect(find.text('You are offline'), findsNothing);
+      expect(
+        container
+            .read(notificationsViewProvider)
+            .rows
+            .map((row) => row.detailOf(AppLocalizationsEn())),
+        <String>['Skipped'],
+      );
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('raised over the player it is about badges nothing', (
+      tester,
+    ) async {
+      final (container, messenger) = await pump(tester);
+      unawaited(container.read(routerProvider).push(WaxRoute.nowPlaying));
+      await tester.pumpAndSettle();
+      messenger.report('Skipped', about: NotificationKind.playback);
+      await tester.pumpAndSettle();
+      expect(container.read(notificationsViewProvider).rows, hasLength(1));
+      expect(container.read(unseenNotificationsProvider), 0);
+
+      container.read(routerProvider).pop();
+      await tester.pumpAndSettle();
+      messenger.report('Skipped again', about: NotificationKind.playback);
+      expect(container.read(unseenNotificationsProvider), 1);
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    // The page on top is still the player's, and nobody can see it.
+    testWidgets('raised over the player with the app hidden is unread', (
+      tester,
+    ) async {
+      final (container, messenger) = await pump(tester);
+      unawaited(container.read(routerProvider).push(WaxRoute.nowPlaying));
+      await tester.pumpAndSettle();
+      final binding = tester.binding;
+      addTearDown(
+        () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
+      );
+      binding
+        ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      messenger.report('Skipped', about: NotificationKind.playback);
+      expect(container.read(unseenNotificationsProvider), 1);
+
+      // A desktop window without the focus is still in view.
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      messenger.report('Skipped again', about: NotificationKind.playback);
+      expect(container.read(unseenNotificationsProvider), 1);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 10));
+    });
+
+    testWidgets('raised over the player with a sheet up is unread', (
+      tester,
+    ) async {
+      final (container, messenger) = await pump(tester);
+      unawaited(container.read(routerProvider).push(WaxRoute.nowPlaying));
+      await tester.pumpAndSettle();
+      final player = tester.element(find.byType(PlayerScreen));
+      unawaited(
+        showWaxSheet<void>(
+          context: player,
+          builder: (_) => const SizedBox(height: 200, child: Text('Sheet')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      messenger.report('Skipped', about: NotificationKind.playback);
+      expect(container.read(unseenNotificationsProvider), 1);
+
+      Navigator.of(tester.element(find.text('Sheet'))).pop();
+      await tester.pumpAndSettle();
+      messenger.report('Skipped again', about: NotificationKind.playback);
+      expect(container.read(unseenNotificationsProvider), 1);
+      await tester.pump(const Duration(seconds: 10));
+    });
   });
 
   testWidgets('a message rests where it always has with no bar to clear', (
@@ -140,7 +397,7 @@ void main() {
     final container = _signedInContainer();
     await pumpWholeApp(tester, container: container);
 
-    container.read(shellMessengerProvider).show('Scan started');
+    container.read(shellMessengerProvider).answer('Scan started');
     await tester.pumpAndSettle();
 
     final bar = tester.getRect(
@@ -186,7 +443,7 @@ void main() {
     }
 
     Future<Rect> show(WidgetTester tester, ProviderContainer container) async {
-      container.read(shellMessengerProvider).show('Scan started');
+      container.read(shellMessengerProvider).answer('Scan started');
       await tester.pumpAndSettle();
       return tester.getRect(
         find
@@ -593,7 +850,7 @@ void main() {
     var under = 0;
     final messenger = await pumpPage(tester, onPress: () => under++);
 
-    messenger.show('Scan started');
+    messenger.answer('Scan started');
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
@@ -659,7 +916,7 @@ void main() {
     expect(fab.bottom, lessThan(600));
 
     for (final clearsBar in <bool>[true, false]) {
-      messenger.show('Invite sent', clearsBar: clearsBar);
+      messenger.answer('Invite sent', clearsBar: clearsBar);
       await tester.pumpAndSettle();
       // Material rested a floating snack bar's inset on the button's top.
       expect(
@@ -710,7 +967,7 @@ void main() {
       var undone = 0;
       ProviderScope.containerOf(tester.element(find.byType(ShellMessageHost)))
           .read(shellMessengerProvider)
-          .show(
+          .answer(
             'Invite sent',
             actionLabel: 'Undo',
             onAction: () => undone++,
@@ -762,7 +1019,7 @@ void main() {
   ) async {
     final messenger = await pumpPage(tester, onPress: () {});
 
-    messenger.show(
+    messenger.answer(
       'Added 2 tracks to the queue',
       actionLabel: 'Open',
       onAction: () {},
@@ -785,7 +1042,7 @@ void main() {
     expect(action.parent, same(node));
     expect(action.getSemanticsData().flagsCollection.isButton, isTrue);
 
-    messenger.show('Scan started');
+    messenger.answer('Scan started');
     await tester.pump();
     tester.binding.renderViews.first.owner!.semanticsOwner!.performAction(
       node.id,
@@ -816,7 +1073,7 @@ void main() {
       ),
     );
 
-    messenger.show('Scan started');
+    messenger.answer('Scan started');
     await tester.pumpAndSettle();
 
     final bar = barOf(tester, 'Scan started');
@@ -845,9 +1102,9 @@ void main() {
   testWidgets('swiped down, a message goes and the next comes', (tester) async {
     final messenger = await pumpPage(tester, onPress: () {});
 
-    messenger.show('Scan started');
+    messenger.answer('Scan started');
     await tester.pumpAndSettle();
-    messenger.show('Link copied');
+    messenger.answer('Link copied');
     await tester.pump();
     await tester.drag(find.text('Scan started'), const Offset(0, 300));
     await tester.pumpAndSettle();
@@ -862,7 +1119,7 @@ void main() {
     final messenger = await pumpPage(tester, onPress: () {});
     var undone = false;
 
-    messenger.show(
+    messenger.answer(
       'Marked finished',
       actionLabel: 'Undo',
       onAction: () => undone = true,
@@ -912,7 +1169,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(CarModeScaffold), findsOneWidget);
 
-    container.read(shellMessengerProvider).show('Could not restore');
+    container.read(shellMessengerProvider).answer('Could not restore');
     await tester.pumpAndSettle();
 
     final bar = tester.widget<Material>(
@@ -936,7 +1193,7 @@ void main() {
     container.read(routerProvider).go(WaxRoute.carMode);
     await tester.pumpAndSettle();
 
-    container.read(shellMessengerProvider).show('Could not restore');
+    container.read(shellMessengerProvider).answer('Could not restore');
     await tester.pumpAndSettle();
 
     final bar = tester.widget<Material>(
@@ -1013,7 +1270,7 @@ void main() {
     testWidgets('is drawn above it', (tester) async {
       final messenger = await pumpBar(tester);
 
-      messenger.show('Scan started');
+      messenger.answer('Scan started');
       await tester.pumpAndSettle();
 
       expect(gapUnder(tester, 'Scan started'), greaterThanOrEqualTo(bar));
@@ -1024,7 +1281,7 @@ void main() {
     ) async {
       final messenger = await pumpBar(tester);
 
-      messenger.show('Scan started', clearsBar: false);
+      messenger.answer('Scan started', clearsBar: false);
       await tester.pumpAndSettle();
 
       expect(gapUnder(tester, 'Scan started'), 10);
@@ -1037,7 +1294,7 @@ void main() {
       addTearDown(shown.dispose);
       final messenger = await pumpBar(tester, shown: shown);
 
-      messenger.show('Scan started');
+      messenger.answer('Scan started');
       await tester.pumpAndSettle();
       expect(gapUnder(tester, 'Scan started'), 10);
 
@@ -1056,7 +1313,7 @@ void main() {
       final shown = ValueNotifier(true);
       addTearDown(shown.dispose);
       final messenger = await pumpBar(tester, shown: shown);
-      messenger.show('Scan started');
+      messenger.answer('Scan started');
       await tester.pumpAndSettle();
       final placed = gapUnder(tester, 'Scan started');
       expect(placed, greaterThanOrEqualTo(bar));
@@ -1080,7 +1337,7 @@ void main() {
       addTearDown(shown.dispose);
       final messenger = await pumpBar(tester, shown: shown);
 
-      messenger.show('Scan started', clearsBar: false);
+      messenger.answer('Scan started', clearsBar: false);
       await tester.pumpAndSettle();
       expect(gapUnder(tester, 'Scan started'), 10);
 
@@ -1160,7 +1417,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(AdaptiveShell), findsNothing);
 
-    container.read(shellMessengerProvider).show('Could not restore');
+    container.read(shellMessengerProvider).answer('Could not restore');
     await tester.pumpAndSettle();
 
     expect(find.text('Could not restore'), findsOneWidget);
@@ -1175,7 +1432,7 @@ void main() {
     await pumpWholeApp(tester, container: container);
     final router = container.read(routerProvider)..go(WaxRoute.health);
     await tester.pumpAndSettle();
-    container.read(shellMessengerProvider).show('Scan started');
+    container.read(shellMessengerProvider).answer('Scan started');
     await tester.pumpAndSettle();
 
     router.push<void>(WaxRoute.nowPlaying);
@@ -1250,7 +1507,7 @@ void main() {
     );
     ProviderScope.containerOf(tester.element(find.byType(ShellMessageHost)))
         .read(shellMessengerProvider)
-        .show('Scan started');
+        .answer('Scan started');
     await tester.pumpAndSettle();
 
     expect(find.byType(WaxMessageBar), findsOneWidget);
@@ -1276,7 +1533,7 @@ void main() {
       var undone = 0;
       container
           .read(shellMessengerProvider)
-          .show(
+          .answer(
             'Marked finished',
             actionLabel: 'Undo',
             onAction: () => undone++,
@@ -1380,7 +1637,7 @@ void main() {
         var opened = 0;
         container
             .read(shellMessengerProvider)
-            .show(
+            .answer(
               'Similar tracks ready',
               actionLabel: 'Open',
               onAction: () => opened++,
@@ -1402,7 +1659,7 @@ void main() {
     testWidgets('a message up as a sheet opens keeps the time it had left '
         'for when the sheet closes', (tester) async {
       final container = await onHome(tester);
-      container.read(shellMessengerProvider).show('Scan started');
+      container.read(shellMessengerProvider).answer('Scan started');
       await tester.pumpAndSettle();
       await tester.pump(const Duration(seconds: 1));
 
@@ -1431,7 +1688,7 @@ void main() {
     ) async {
       final container = await onHome(tester);
       final messenger = container.read(shellMessengerProvider)
-        ..show('Scan started');
+        ..answer('Scan started');
       await tester.pumpAndSettle();
       unawaited(
         showWaxSheet<void>(
@@ -1442,8 +1699,8 @@ void main() {
       await tester.pumpAndSettle();
       var opened = 0;
       messenger
-        ..show('Saved')
-        ..show(
+        ..answer('Saved')
+        ..answer(
           'Similar tracks ready',
           actionLabel: 'Open',
           onAction: () => opened++,
@@ -1477,13 +1734,13 @@ void main() {
       const second = Duration(seconds: 1);
       runZoned(
         () => container.read(shellMessengerProvider)
-          ..show(
+          ..answer(
             'Marked finished',
             actionLabel: 'Undo',
             onAction: () {},
             persist: true,
           )
-          ..show('Saved'),
+          ..answer('Saved'),
         zoneSpecification: ZoneSpecification(
           createTimer: (self, parent, zone, duration, f) => parent.createTimer(
             zone,
@@ -1507,13 +1764,13 @@ void main() {
         'taken back', (tester) async {
       final container = await onHome(tester);
       final messenger = container.read(shellMessengerProvider)
-        ..show(
+        ..answer(
           'Marked finished',
           actionLabel: 'Undo',
           onAction: () {},
           persist: true,
         )
-        ..show(
+        ..answer(
           'Download failed',
           actionLabel: 'Retry',
           onAction: () {},
@@ -1533,13 +1790,13 @@ void main() {
         'stale under a sheet', (tester) async {
       final container = await onHome(tester);
       container.read(shellMessengerProvider)
-        ..show(
+        ..answer(
           'Marked finished',
           actionLabel: 'Undo',
           onAction: () {},
           persist: true,
         )
-        ..show('Saved');
+        ..answer('Saved');
       await tester.pump(const Duration(seconds: 1));
       unawaited(
         showWaxSheet<void>(
@@ -1571,7 +1828,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      container.read(shellMessengerProvider).show('Scan started');
+      container.read(shellMessengerProvider).answer('Scan started');
       await tester.pumpAndSettle();
 
       final onDialog = find.descendant(
@@ -1634,7 +1891,7 @@ void main() {
       await tester.pumpAndSettle();
       container
           .read(shellMessengerProvider)
-          .show(
+          .answer(
             'Marked finished',
             actionLabel: 'Undo',
             onAction: () {},
@@ -1680,7 +1937,7 @@ void main() {
       await tester.pumpAndSettle();
       router.go(WaxRoute.health);
       await tester.pumpAndSettle();
-      container.read(shellMessengerProvider).show('Scan started');
+      container.read(shellMessengerProvider).answer('Scan started');
       await tester.pumpAndSettle();
       router.push<void>(WaxRoute.nowPlaying);
       await tester.pumpAndSettle();
@@ -1728,7 +1985,7 @@ void main() {
         await pumpWholeApp(tester, container: container);
         container
             .read(shellMessengerProvider)
-            .show(
+            .answer(
               'Marked finished',
               actionLabel: 'Undo',
               onAction: () {},
@@ -1809,7 +2066,7 @@ void main() {
       var undone = 0;
       container
           .read(shellMessengerProvider)
-          .show(
+          .answer(
             'Marked finished',
             actionLabel: 'Undo',
             onAction: () => undone++,
@@ -1937,7 +2194,7 @@ void main() {
       );
       ProviderScope.containerOf(tester.element(find.byType(ShellMessageHost)))
           .read(shellMessengerProvider)
-          .show('Decided 1 entry');
+          .answer('Decided 1 entry');
       await tester.pumpAndSettle();
 
       // Past the margin rather than the inset under it, and inside the
@@ -2033,7 +2290,7 @@ void main() {
       }
       container
           .read(shellMessengerProvider)
-          .show(text, actionLabel: 'Undo', onAction: () {}, persist: true);
+          .answer(text, actionLabel: 'Undo', onAction: () {}, persist: true);
       await tester.pumpAndSettle();
       return router;
     }
@@ -2451,7 +2708,7 @@ void main() {
         );
         ProviderScope.containerOf(tester.element(find.byType(ShellMessageHost)))
             .read(shellMessengerProvider)
-            .show(text, actionLabel: 'Undo', onAction: () {}, persist: true);
+            .answer(text, actionLabel: 'Undo', onAction: () {}, persist: true);
         await tester.pumpAndSettle();
         unawaited(outer.currentState!.push(page(screen, pop)));
         await tester.pumpAndSettle();
@@ -2510,7 +2767,7 @@ void main() {
       ]) {
         router.go(location);
         await tester.pumpAndSettle();
-        raisedOn(tester, page).show('Could not reach the server');
+        raisedOn(tester, page).answer('Could not reach the server');
         await tester.pumpAndSettle();
         expect(drawsOn(page), isTrue, reason: '$page');
         expect(find.text('Could not reach the server'), findsOneWidget);
@@ -2527,7 +2784,7 @@ void main() {
       await pumpWholeApp(tester, container: container);
       expect(find.byType(SetupScreen), findsOneWidget);
 
-      raisedOn(tester, SetupScreen).show('Could not reach the server');
+      raisedOn(tester, SetupScreen).answer('Could not reach the server');
       await tester.pumpAndSettle();
 
       expect(drawsOn(SetupScreen), isTrue);
@@ -2539,7 +2796,7 @@ void main() {
       await pumpWholeApp(tester, container: container);
       container
           .read(shellMessengerProvider)
-          .show(
+          .answer(
             'Marked finished',
             actionLabel: 'Undo',
             onAction: () {},
@@ -2557,7 +2814,7 @@ void main() {
       expect(find.byType(LoginScreen), findsOneWidget);
       expect(find.text('Marked finished', skipOffstage: false), findsNothing);
       // The sign-in screen's own messages are drawn there.
-      raisedOn(tester, LoginScreen).show('Signed out');
+      raisedOn(tester, LoginScreen).answer('Signed out');
       await tester.pumpAndSettle();
       expect(drawsOn(LoginScreen), isTrue);
       expect(find.text('Marked finished', skipOffstage: false), findsNothing);
@@ -2567,7 +2824,7 @@ void main() {
         'screen, never drawn in the session or after it', (tester) async {
       final container = appContainer(repo: FakeRepository());
       await pumpWholeApp(tester, container: container);
-      raisedOn(tester, LoginScreen).show(
+      raisedOn(tester, LoginScreen).answer(
         'Could not reach the server',
         actionLabel: 'Retry',
         onAction: () {},
@@ -2608,7 +2865,7 @@ void main() {
           await pumpWholeApp(tester, container: container);
           container
               .read(shellMessengerProvider)
-              .show(
+              .answer(
                 'Marked finished',
                 actionLabel: 'Undo',
                 onAction: () {},
@@ -2677,7 +2934,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      ShellMessenger.of(inDialog).show('Could not reach the server');
+      ShellMessenger.of(inDialog).answer('Could not reach the server');
       await tester.pumpAndSettle();
       // On the page, under the dialog that raised it, and there once it
       // closes.
@@ -2699,7 +2956,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      ShellMessenger.of(inSheet).show('Server saved');
+      ShellMessenger.of(inSheet).answer('Server saved');
       await tester.pumpAndSettle();
       Navigator.of(inSheet).pop();
       await tester.pumpAndSettle();
@@ -2779,8 +3036,9 @@ void main() {
           find.text('Queued for identification', skipOffstage: false),
           findsNothing,
         );
+        expect(container.read(notificationsViewProvider).rows, isEmpty);
         // The next account's own words are drawn.
-        container.read(shellMessengerProvider).show('Scan started');
+        container.read(shellMessengerProvider).answer('Scan started');
         await tester.pumpAndSettle();
         expect(find.text('Scan started'), findsOneWidget);
       });
@@ -2797,7 +3055,7 @@ void main() {
           .login(username: 'admin', password: 'hunter22');
       await tester.pumpAndSettle();
       expect(find.byType(HomeScreen), findsOneWidget);
-      hoisted.show('Could not reach the server');
+      hoisted.answer('Could not reach the server');
       await tester.pumpAndSettle();
 
       expect(
@@ -2818,7 +3076,7 @@ void main() {
       expect(find.byType(WaxWordmark), findsOneWidget);
 
       ShellMessenger.of(tester.element(find.byType(WaxWordmark)))
-          .show('Could not reach the server');
+          .answer('Could not reach the server');
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('Could not reach the server'), findsOneWidget);
@@ -2842,7 +3100,7 @@ void main() {
       await pumpWholeApp(tester, container: container);
       container
           .read(shellMessengerProvider)
-          .show(
+          .answer(
             'Marked finished',
             actionLabel: 'Undo',
             onAction: () {},
@@ -2889,7 +3147,7 @@ void main() {
       expect(container.read(signedInAccountProvider), 'us-2');
       container
           .read(shellMessengerProvider)
-          .show(
+          .answer(
             'Decided 1 entry',
             actionLabel: 'Undo',
             onAction: () {},
@@ -2928,9 +3186,9 @@ void main() {
     testWidgets('replaces its own bar on screen', (tester) async {
       final messenger = await pumpMessenger(tester);
 
-      messenger.show('Unpinned Blue Train', channel: ShellChannel.pins);
+      messenger.answer('Unpinned Blue Train', channel: ShellChannel.pins);
       await tester.pumpAndSettle();
-      messenger.show('Unpinned Kind of Blue', channel: ShellChannel.pins);
+      messenger.answer('Unpinned Kind of Blue', channel: ShellChannel.pins);
       await tester.pumpAndSettle();
 
       expect(find.text('Unpinned Blue Train'), findsNothing);
@@ -2940,11 +3198,11 @@ void main() {
     testWidgets('waits behind another bar as its newest word', (tester) async {
       final messenger = await pumpMessenger(tester);
 
-      messenger.show('Could not save');
+      messenger.answer('Could not save');
       await tester.pumpAndSettle();
-      messenger.show('Unpinned Blue Train', channel: ShellChannel.pins);
+      messenger.answer('Unpinned Blue Train', channel: ShellChannel.pins);
       await tester.pump();
-      messenger.show('Unpinned Kind of Blue', channel: ShellChannel.pins);
+      messenger.answer('Unpinned Kind of Blue', channel: ShellChannel.pins);
       await tester.pumpAndSettle();
 
       expect(find.text('Could not save'), findsOneWidget);
@@ -2960,7 +3218,7 @@ void main() {
     ) async {
       final messenger = await pumpMessenger(tester);
 
-      messenger.show(
+      messenger.answer(
         'Marked finished',
         actionLabel: 'Undo',
         onAction: () {},
@@ -2971,7 +3229,7 @@ void main() {
       expect(find.text('Marked finished'), findsOneWidget);
 
       // The next message takes its place rather than waiting behind it.
-      messenger.show('Scan started');
+      messenger.answer('Scan started');
       await tester.pumpAndSettle();
       expect(find.text('Marked finished'), findsNothing);
       expect(find.text('Scan started'), findsOneWidget);
@@ -2987,7 +3245,7 @@ void main() {
       );
       final messenger = await pumpMessenger(tester);
 
-      messenger.show(
+      messenger.answer(
         'Added 2 tracks to the queue',
         actionLabel: 'Open',
         onAction: () {},
@@ -3002,14 +3260,14 @@ void main() {
     ) async {
       final messenger = await pumpMessenger(tester);
 
-      messenger.show(
+      messenger.answer(
         'Identifying 2 files',
         actionLabel: 'Open review',
         onAction: () {},
         persist: true,
       );
       await tester.pump();
-      messenger.show('Skipped 1 Audible file');
+      messenger.answer('Skipped 1 Audible file');
       await tester.pump(const Duration(seconds: 1));
       expect(find.text('Identifying 2 files'), findsOneWidget);
 
@@ -3022,13 +3280,13 @@ void main() {
       final messenger = await pumpMessenger(tester);
       var undone = false;
 
-      messenger.show(
+      messenger.answer(
         'Restored Kind of Blue',
         actionLabel: 'Undo',
         onAction: () => undone = true,
       );
       await tester.pump();
-      messenger.show('Scan started');
+      messenger.answer('Scan started');
       await tester.pumpAndSettle();
       expect(find.text('Scan started'), findsNothing);
 
@@ -3043,16 +3301,16 @@ void main() {
     ) async {
       final messenger = await pumpMessenger(tester);
 
-      messenger.show('Saved');
+      messenger.answer('Saved');
       await tester.pump();
-      messenger.show(
+      messenger.answer(
         'Marked finished',
         actionLabel: 'Undo',
         onAction: () {},
         persist: true,
       );
       await tester.pump();
-      messenger.show('Could not sync');
+      messenger.answer('Could not sync');
       await tester.pumpAndSettle();
 
       await outlast(tester);
@@ -3066,7 +3324,7 @@ void main() {
       final messenger = await pumpMessenger(tester);
       var undone = 0;
 
-      messenger.show(
+      messenger.answer(
         'Restored Kind of Blue',
         actionLabel: 'Undo',
         onAction: () => undone++,
@@ -3087,7 +3345,7 @@ void main() {
 
       container
           .read(shellMessengerProvider)
-          .show(
+          .answer(
             'Marked finished',
             actionLabel: 'Undo',
             onAction: () {},
@@ -3120,12 +3378,12 @@ void main() {
         tester.element(find.byType(ShellMessageHost)),
       ).read(shellMessengerProvider);
 
-      messenger.show('Skipped 1 unplayable track');
+      messenger.answer('Skipped 1 unplayable track');
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       expect(find.text('Skipped 1 unplayable track'), findsOneWidget);
 
-      messenger.show('Scan started');
+      messenger.answer('Scan started');
       await outlast(tester);
       expect(find.text('Skipped 1 unplayable track'), findsNothing);
       expect(find.text('Scan started'), findsOneWidget);
@@ -3154,9 +3412,9 @@ void main() {
         tester.element(find.byType(ShellMessageHost)),
       ).read(shellMessengerProvider);
 
-      messenger.show('Skipped 1 unplayable track');
+      messenger.answer('Skipped 1 unplayable track');
       await tester.pump();
-      messenger.show('Scan started');
+      messenger.answer('Scan started');
       await tester.pumpAndSettle();
       expect(find.byType(WaxMessageBar), findsNothing);
 
@@ -3172,10 +3430,10 @@ void main() {
       final messenger = await pumpMessenger(tester);
       const warning = 'a.flac: the tags could not be written';
 
-      messenger.show(warning);
+      messenger.answer(warning);
       await tester.pumpAndSettle();
       await tester.pump(const Duration(seconds: 2));
-      messenger.show(
+      messenger.answer(
         'Decided 1 entry',
         actionLabel: 'Undo',
         onAction: () {},
@@ -3209,16 +3467,20 @@ void main() {
         }
       }
 
-      messenger.show('Saved');
+      messenger.answer('Saved');
       await tester.pumpAndSettle();
       note();
-      messenger.show('Undone', channel: ShellChannel.review, interrupts: true);
+      messenger.answer(
+        'Undone',
+        channel: ShellChannel.review,
+        interrupts: true,
+      );
       await tester.pumpAndSettle();
       note();
       // One waiting behind them, and a second interruption over the first.
-      messenger.show('Could not sync');
+      messenger.answer('Could not sync');
       await tester.pump();
-      messenger.show('Pinned', channel: ShellChannel.pins, interrupts: true);
+      messenger.answer('Pinned', channel: ShellChannel.pins, interrupts: true);
       await tester.pumpAndSettle();
       note();
       for (var i = 0; i < 60; i++) {
@@ -3249,18 +3511,18 @@ void main() {
         }
       }
 
-      messenger.show(
+      messenger.answer(
         'Decided rv-1',
         channel: ShellChannel.review,
         interrupts: true,
       );
       await tester.pumpAndSettle();
       // Waits behind another run's interruption.
-      messenger.show('Pinned', channel: ShellChannel.pins, interrupts: true);
+      messenger.answer('Pinned', channel: ShellChannel.pins, interrupts: true);
       await tester.pumpAndSettle();
       expect(find.text('Pinned'), findsOneWidget);
 
-      messenger.show(
+      messenger.answer(
         'Decided rv-2',
         channel: ShellChannel.review,
         interrupts: true,
@@ -3281,7 +3543,7 @@ void main() {
         'time', (tester) async {
       final messenger = await pumpMessenger(tester);
 
-      messenger.show(
+      messenger.answer(
         'Marked finished',
         actionLabel: 'Undo',
         onAction: () {},
@@ -3291,7 +3553,7 @@ void main() {
       await outlast(tester);
       expect(find.text('Marked finished'), findsOneWidget);
 
-      messenger.show('Decided 1 entry', interrupts: true);
+      messenger.answer('Decided 1 entry', interrupts: true);
       await tester.pumpAndSettle();
       expect(find.text('Decided 1 entry'), findsOneWidget);
       await outlast(tester);
@@ -3304,7 +3566,7 @@ void main() {
       final messenger = await pumpMessenger(tester);
       var undone = 0;
 
-      messenger.show(
+      messenger.answer(
         'Decided 1 entry',
         actionLabel: 'Undo',
         onAction: () => undone++,
@@ -3317,7 +3579,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Decided 1 entry'), findsOneWidget);
       messenger
-        ..show('Pinned Blue Train', channel: ShellChannel.pins, subject: 'al-1')
+        ..answer(
+          'Pinned Blue Train',
+          channel: ShellChannel.pins,
+          subject: 'al-1',
+        )
         ..withdraw(ShellChannel.review, 'rv-1');
       await tester.pumpAndSettle();
       expect(find.text('Decided 1 entry'), findsNothing);
@@ -3325,8 +3591,8 @@ void main() {
       expect(undone, 0);
 
       messenger
-        ..show('Scan started')
-        ..show(
+        ..answer('Scan started')
+        ..answer(
           'Unpinned Kind of Blue',
           channel: ShellChannel.pins,
           subject: 'al-2',
@@ -3347,7 +3613,7 @@ void main() {
     ) async {
       final messenger = await pumpMessenger(tester);
       var undone = 0;
-      messenger.show(
+      messenger.answer(
         'Decided 1 entry',
         actionLabel: 'Undo',
         onAction: () => undone++,
@@ -3371,9 +3637,9 @@ void main() {
     testWidgets('leaves other messages to take their turns', (tester) async {
       final messenger = await pumpMessenger(tester);
 
-      messenger.show('Scan started');
+      messenger.answer('Scan started');
       await tester.pump();
-      messenger.show('Link copied');
+      messenger.answer('Link copied');
       await tester.pumpAndSettle();
 
       expect(find.text('Scan started'), findsOneWidget);
@@ -3412,7 +3678,7 @@ void main() {
     }
 
     void offer(ShellMessenger messenger) =>
-        messenger.show(text, actionLabel: 'Undo', onAction: () {});
+        messenger.answer(text, actionLabel: 'Undo', onAction: () {});
 
     Finder box(String text) => find
         .ancestor(of: find.text(text), matching: find.byType(WaxMessageBar))
@@ -3513,7 +3779,7 @@ void main() {
       final messenger = await pumpReported(tester);
       offer(messenger);
       await tester.pump();
-      messenger.show('Scan started');
+      messenger.answer('Scan started');
       await tester.pump(const Duration(seconds: 3));
       expect(find.text(text), findsOneWidget);
 
@@ -3530,7 +3796,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.pump(const Duration(seconds: 5));
       final mouse = await pointAt(tester, tester.getCenter(find.text(text)));
-      messenger.show('Scan started');
+      messenger.answer('Scan started');
       await tester.pump(const Duration(seconds: 15));
       expect(find.text(text), findsOneWidget);
       expect(find.text('Scan started'), findsNothing);
@@ -3543,7 +3809,7 @@ void main() {
 
     testWidgets('a message with no action has its usual time', (tester) async {
       final messenger = await pumpReported(tester);
-      messenger.show('Scan started');
+      messenger.answer('Scan started');
       await tester.pumpAndSettle();
       await tester.pump(const Duration(seconds: 3));
       expect(find.text('Scan started'), findsOneWidget);

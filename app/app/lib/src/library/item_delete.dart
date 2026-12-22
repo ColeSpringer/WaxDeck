@@ -7,9 +7,11 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 
 import '../auth/auth_controller.dart';
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../player/now_playing_controller.dart';
 import '../providers.dart';
 import '../music/entity_facts.dart';
+import '../shell/asked_from.dart';
 import '../shell/navigation_history.dart';
 import '../shell/router.dart';
 import '../shell/routes.dart';
@@ -105,7 +107,7 @@ Future<void> _confirmDelete(
   // that offered it is still mounted when the server answers, and the
   // listings showing what just went have to be told regardless.
   final container = ProviderScope.containerOf(context, listen: false);
-  final messenger = container.read(shellMessengerProvider);
+  final surface = AskedFrom.of(context);
   final repo = container.read(repositoryProvider);
   final writes = container.read(catalogWritesProvider);
   // Permanent deletion is admin-only on the server whatever the delete
@@ -156,14 +158,21 @@ Future<void> _confirmDelete(
     // refused again, so the refusal is said as it stands.
     if (all.length == pids.length || !context.mounted) {
       if (e.isRefusal) rereadFiles();
-      messenger.show(explainError(l10n, e), channel: ShellChannel.itemDelete);
+      surface.say(
+        explainError(l10n, e),
+        about: NotificationKind.library,
+        location: surface.location,
+        channel: ShellChannel.itemDelete,
+      );
       return;
     }
     // More than one delete may name is not offered: it would only be
     // refused after the listener agreed to it.
     if (all.length > itemDeleteMaxItems) {
-      messenger.show(
+      surface.say(
         l10n.libraryDeleteRipTooMany(itemDeleteMaxItems),
+        about: NotificationKind.library,
+        location: surface.location,
         channel: ShellChannel.itemDelete,
       );
       return;
@@ -206,7 +215,10 @@ Future<void> _confirmDelete(
     final permanent = result.mode == 'permanent';
     final went = permanent ? result.deleted : result.trashed;
     final tried = went + result.failed;
-    messenger.show(
+    final gone =
+        result.failed == 0 && !result.entries.any((e) => e.itemSurvives);
+    // Before the page is left below, for whoever is still on it.
+    surface.say(
       [
         permanent
             ? l10n.libraryDeletePermanentDone(went)
@@ -217,10 +229,13 @@ Future<void> _confirmDelete(
               : l10n.libraryDeleteTrashPartial(result.failed, tried),
         ...result.warnings,
       ].join('\n'),
+      about: NotificationKind.library,
+      // Where nothing of them is left, their own pages are gone.
+      location: gone ? WaxRoute.hubOf(pids.first) : surface.location,
     );
     // A file that stayed, or an item a file keeps, leaves what was asked
     // for in the library, and a screen showing it with it.
-    if (result.failed == 0 && !result.entries.any((e) => e.itemSurvives)) {
+    if (gone) {
       final history = container.read(waxHistoryProvider);
       // Decided from where a step on its way lands (a collapse of the
       // player, say), as natively it would have landed already.
@@ -256,7 +271,12 @@ Future<void> _confirmDelete(
     // the list the file was picked from may be older: a copy deleted
     // elsewhere leaves it rather than refusing every tap.
     if (e.isRefusal) rereadFiles();
-    messenger.show(explainError(l10n, e), channel: ShellChannel.itemDelete);
+    surface.say(
+      explainError(l10n, e),
+      about: NotificationKind.library,
+      location: surface.location,
+      channel: ShellChannel.itemDelete,
+    );
   }
 }
 

@@ -11,7 +11,9 @@ import '../l10n/l10n.dart';
 import '../library/item_kind.dart';
 import '../media_view.dart';
 import '../music/music_controllers.dart';
+import '../notifications/notifications_controller.dart';
 import '../providers.dart';
+import '../shell/asked_from.dart';
 import '../shell/async_box_face.dart';
 import '../shell/forbidden_page.dart';
 import '../shell/in_flight.dart';
@@ -194,7 +196,7 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
 
   Future<void> _run(_Work work, Future<void> Function() action) {
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     return runAs(work, () async {
       try {
         await action();
@@ -203,10 +205,12 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
         // which is the whole of what an administrator needs when three
         // were edited and one is locked. The client adds the half the
         // server cannot know - the switch on this page that overrides it.
-        messenger.show(
+        asked.say(
           e.code == 'field-locked'
               ? '${e.message}. ${l10n.metadataFieldLockedHint}'
               : explainError(l10n, e),
+          about: NotificationKind.library,
+          location: WaxRoute.metadata(widget.pid),
         );
       }
     });
@@ -220,7 +224,7 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
 
   Future<void> _save(MetadataEditorState state) => _run(_Work.save, () async {
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final changes = _draft.changes(state);
     if (changes.isEmpty) return;
     final outcome = await ref
@@ -240,6 +244,11 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
     }
     // What it says is said where the visitor is, this pane up or not.
     final messages = <String>[
+      // The banner beside Save is on the form, so this is said only where
+      // the form is not there to show it.
+      if (outcome.writeBackFailures.isNotEmpty &&
+          (!asked.stillThere || asked.left))
+        l10n.metadataWriteBackWarning,
       ...outcome.warnings,
       // A locked field keeps the server's sentence, which names the
       // field, and gains the half the server cannot know: the switch on
@@ -249,7 +258,13 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
             ? '${e.message}. ${l10n.metadataFieldLockedHint}'
             : explainRefusal(l10n, e),
     ];
-    if (messages.isNotEmpty) messenger.show(messages.join('\n'));
+    if (messages.isNotEmpty) {
+      asked.say(
+        messages.join('\n'),
+        about: NotificationKind.library,
+        location: WaxRoute.metadata(widget.pid),
+      );
+    }
   });
 
   Future<void> _pickGenres(MetadataEditorState state) async {
@@ -272,7 +287,7 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
     final entryId = await ref
         .read(metadataControllerProvider(widget.pid).notifier)
         .rematch();
-    messenger.show(
+    messenger.answer(
       l10n.metadataQueuedForIdentification,
       actionLabel: router == null ? null : l10n.commonOpenReview,
       actionSemanticsId: SemanticsIds.metadataOpenReview,
@@ -322,7 +337,7 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
   Future<void> _enrich(MetadataEditorState state) =>
       _run(_Work.enrich, () async {
         final l10n = context.l10n;
-        final messenger = ref.read(shellMessengerProvider);
+        final asked = AskedFrom.of(context);
         final controller = ref.read(
           metadataControllerProvider(widget.pid).notifier,
         );
@@ -346,8 +361,14 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
           if (result.skipped.isNotEmpty)
             l10n.metadataEnrichSkipped(result.skipped.join(', ')),
         ];
-        messenger.show(
-          parts.isEmpty ? l10n.metadataNothingToFetch : parts.join('. '),
+        if (parts.isEmpty) {
+          asked.messenger.answer(l10n.metadataNothingToFetch);
+          return;
+        }
+        asked.say(
+          parts.join('. '),
+          about: NotificationKind.library,
+          location: WaxRoute.metadata(widget.pid),
         );
       });
 
@@ -751,7 +772,7 @@ class _Header extends ConsumerWidget {
   /// returning a request rather than by having two callbacks.
   Future<void> _editOrigin(BuildContext context, WidgetRef ref) async {
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final request = await showAcquisitionSheet(
       context,
       acquisition: state.metadata.acquisition,
@@ -787,13 +808,17 @@ class _Header extends ConsumerWidget {
       }
       // The editor is among the reads this sweeps.
       writes.landed();
-      messenger.show(
+      asked.messenger.answer(
         request.clear ? l10n.metadataOriginRemoved : l10n.metadataOriginSaved,
       );
     } on WaxDeckApiException catch (e) {
       // A refusal of what was just typed keeps the server's own
       // sentence; anything else gets the client's wording.
-      messenger.show(explainRefusal(l10n, e));
+      asked.say(
+        explainRefusal(l10n, e),
+        about: NotificationKind.library,
+        location: WaxRoute.metadata(pid),
+      );
     }
   }
 

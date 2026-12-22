@@ -247,6 +247,9 @@ mixin FakePodcasts on FakeRepositoryState implements PodcastsApi {
   /// already recorded.
   Completer<void>? putSubscriptionSettingsGate;
 
+  /// Thrown by [putSubscriptionSettings] when set.
+  WaxDeckApiException? putSubscriptionSettingsError;
+
   @override
   Future<Subscription> putSubscriptionSettings(
     String pid,
@@ -254,6 +257,7 @@ mixin FakePodcasts on FakeRepositoryState implements PodcastsApi {
   ) async {
     putSubscriptionSettingsCalls.add((pid: pid, settings: settings));
     if (putSubscriptionSettingsGate case final gate?) await gate.future;
+    if (putSubscriptionSettingsError case final error?) throw error;
     final current = subscriptions[pid];
     if (current == null) {
       throw const WaxDeckApiException(
@@ -440,9 +444,13 @@ mixin FakePodcasts on FakeRepositoryState implements PodcastsApi {
     return EpisodePage(items: kept.sublist(0, end));
   }
 
+  /// Holds [refreshPodcast] until completed.
+  Completer<void>? refreshPodcastGate;
+
   @override
   Future<RefreshResult> refreshPodcast(String pid) async {
     refreshPodcastCalls.add(pid);
+    await refreshPodcastGate?.future;
     return RefreshResult(newEpisodes: refreshNewEpisodes[pid] ?? 0);
   }
 

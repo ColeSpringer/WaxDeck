@@ -10,11 +10,13 @@ import '../l10n/l10n.dart';
 import '../music/album_detail.dart';
 import '../music/entity_facts.dart';
 import '../music/music_controllers.dart';
+import '../notifications/notifications_controller.dart';
 import '../providers.dart';
+import '../shell/asked_from.dart';
 import '../shell/async_box_face.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
-import '../shell/shell_messages.dart';
+import '../shell/sheet_note.dart';
 import '../sync/catalog_writes.dart';
 import 'artwork_manager.dart';
 import 'rename_section.dart';
@@ -104,6 +106,9 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
   var _lock = true;
   var _force = false;
   var _busy = false;
+
+  /// What the last save came to, said here while this pane is in a sheet.
+  SheetLine? _note;
 
   /// Whether the rename section below holds anything unsaved. It owns
   /// its own inputs; this is the half of the pane's dirtiness it
@@ -356,6 +361,10 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
                   ),
                 ),
                 const SizedBox(height: WaxSpace.s16),
+                if (_note case final note?) ...<Widget>[
+                  SheetNote(note.text, failed: note.failed),
+                  const SizedBox(height: WaxSpace.s8),
+                ],
                 WaxButton(
                   label: changed.isEmpty
                       ? l10n.commonSave
@@ -379,9 +388,16 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
 
   Future<void> _save(Map<String, String> changed) async {
     if (_busy) return;
-    setState(() => _busy = true);
-    final messenger = ref.read(shellMessengerProvider);
+    setState(() {
+      _busy = true;
+      _note = null;
+    });
+    final asked = AskedFrom.of(context);
     final l10n = context.l10n;
+    // A sheet hides the bar the page under it draws, so it says its own.
+    final inSheet = asked.overPage
+        ? (String text) => setState(() => _note = (text: text, failed: true))
+        : null;
     final follow = widget.follow();
     // The answer outlives this pane when the visitor leaves meanwhile; the
     // page Back lands on may draw the same release.
@@ -425,6 +441,9 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
       // The release's own reads are among those this sweeps, and so are
       // the survivor's where the edit merged it away.
       writes.landed();
+      // What is owed on a cleared ID points at the files already.
+      final unwritten =
+          result.writeBackFailures.isNotEmpty && result.stripsOwed == null;
       // An mbid clear is the one entity edit that can re-key the album
       // onto a heuristic twin, which deletes this pid. The workbench
       // follows, exactly as for a merging rename, and whether or not
@@ -436,26 +455,58 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
                 .merged(
                   survivor,
                   said: (l10n) => l10n.musicAlbumRewriteMerged,
+                  also: <String Function(AppLocalizations)>[
+                    if (unwritten) (l10n) => l10n.metadataWriteBackWarning,
+                  ],
                   folded: result.folded,
                 )
-                .then((_) => owed.say(result)),
+                .then((on) => owed.say(result, followed: on)),
           );
         } else {
-          messenger.show(l10n.musicAlbumRewriteMerged);
+          asked.say(
+            <String>[
+              l10n.musicAlbumRewriteMerged,
+              if (unwritten) l10n.metadataWriteBackWarning,
+            ].join('\n'),
+            about: NotificationKind.library,
+            location: WaxRoute.metadata(survivor),
+          );
           owed.say(result);
         }
         return;
       }
       unawaited(follow?.folded(result.folded));
-      if (!owed.say(result)) messenger.show(l10n.musicAlbumEditorSaved);
+      // What is left to do on a save that landed, so no failure.
+      final owedInSheet = asked.overPage
+          ? (String words) =>
+                setState(() => _note = (text: words, failed: false))
+          : null;
+      if (owed.say(result, inline: owedInSheet)) return;
+      if (result.writeBackFailures.isNotEmpty) {
+        asked.refused(
+          l10n.metadataWriteBackWarning,
+          about: NotificationKind.library,
+          location: WaxRoute.metadata(widget.pid),
+          inline: inSheet,
+        );
+      } else if (asked.overPage && asked.stillThere) {
+        setState(
+          () => _note = (text: l10n.musicAlbumEditorSaved, failed: false),
+        );
+      } else {
+        asked.messenger.answer(l10n.musicAlbumEditorSaved);
+      }
     } on WaxDeckApiException catch (e) {
       // A locked field keeps the server's sentence, which names the
       // field, and gains the half the server cannot know: the switch on
       // this page that overrides it.
-      messenger.show(
+      asked.refused(
         e.code == 'field-locked'
             ? '${e.message}. ${l10n.metadataFieldLockedHint}'
             : explainRefusal(l10n, e),
+        about: NotificationKind.library,
+        location: WaxRoute.metadata(widget.pid),
+        inline: inSheet,
       );
     } finally {
       if (mounted) setState(() => _busy = false);

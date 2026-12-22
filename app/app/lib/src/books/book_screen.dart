@@ -15,6 +15,7 @@ import '../library/item_delete.dart';
 import '../library/item_kind.dart';
 import '../library/item_play.dart';
 import '../metadata/metadata_controller.dart';
+import '../notifications/notifications_controller.dart';
 import '../player/download_action.dart';
 import '../player/item_star_rating_row.dart';
 import '../player/now_playing_controller.dart';
@@ -30,11 +31,12 @@ import '../queue/queue_state.dart';
 import '../search/search_chrome.dart';
 import '../settings/client_prefs.dart';
 import '../sharing/share_dialog.dart';
+import '../shell/asked_from.dart';
 import '../shell/async_sliver_face.dart';
-import '../shell/navigation_history.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/server_health.dart';
+import '../shell/sheet_note.dart';
 import '../shell/shell_messages.dart';
 import '../tools/tool_tasks_provider.dart';
 import 'book_dimension.dart';
@@ -735,21 +737,27 @@ class _BookOverflow extends ConsumerWidget {
     // screen left behind while the toast is still up would take the undo
     // with it - the same lesson the mark-older dialog is built on.
     final container = ProviderScope.containerOf(context, listen: false);
-    final messenger = container.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final repository = container.read(repositoryProvider);
     try {
       final before = await repository.getPlayState(book.pid);
       await repository.putPlayState(book.pid, positionMs);
       _refresh(container);
-      messenger.show(
+      asked.messenger.answer(
         message,
         actionLabel: l10n.bookUndo,
-        onAction: () => unawaited(_undo(container, repository, before)),
+        onAction: () =>
+            unawaited(_undo(container, repository, asked, l10n, before)),
         channel: ShellChannel.bookPosition,
         persist: true,
       );
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainError(l10n, e), channel: ShellChannel.bookPosition);
+      asked.say(
+        explainError(l10n, e),
+        about: NotificationKind.library,
+        location: WaxRoute.book(book.pid),
+        channel: ShellChannel.bookPosition,
+      );
     }
   }
 
@@ -788,8 +796,12 @@ class _BookOverflow extends ConsumerWidget {
   Future<void> _undo(
     ProviderContainer container,
     WaxDeckRepository repository,
+    AskedFrom asked,
+    AppLocalizations l10n,
     PlayState before,
   ) async {
+    // Asked for by the Undo, from whichever page that was tapped on.
+    final from = asked.again();
     // Zero rather than null when the book was not played before: null
     // keeps the stored count, which would leave the play the mark added
     // counted. The catalog refuses a played row with a zero count, so a
@@ -807,19 +819,20 @@ class _BookOverflow extends ConsumerWidget {
       );
       moved = true;
     } on WaxDeckApiException {
-      // Nothing to say from a dismissed toast; the pair below still
-      // runs, which is what a mis-tap at least wants back.
+      // The pair below says what it could not put back either.
     }
     if (after != null && after.positionMs == before.positionMs) {
       if (moved) _refresh(container);
       return;
     }
+    WaxDeckApiException? refused;
     try {
       await repository.putPlayState(book.pid, before.positionMs);
       moved = true;
-    } on WaxDeckApiException {
+    } on WaxDeckApiException catch (e) {
       // The flags may well have gone back, which is the half that the
       // completion rules cannot undo on their own.
+      refused = e;
     }
     try {
       await repository.setPlayed(
@@ -829,10 +842,19 @@ class _BookOverflow extends ConsumerWidget {
         playCount: count,
       );
       moved = true;
-    } on WaxDeckApiException {
+    } on WaxDeckApiException catch (e) {
       // Same: the position above may well have landed.
+      refused = e;
     }
     if (moved) _refresh(container);
+    if (refused case final refused?) {
+      from.say(
+        explainError(l10n, refused),
+        about: NotificationKind.library,
+        location: WaxRoute.book(book.pid),
+        channel: ShellChannel.bookPosition,
+      );
+    }
   }
 
   /// Everything that reads this book's position, after one is written.
@@ -855,12 +877,12 @@ class _BookOverflow extends ConsumerWidget {
     // The container, captured first: this runs unawaited from a menu, so
     // `ref` may be dead by the time the request lands.
     final container = ProviderScope.containerOf(context, listen: false);
-    final messenger = container.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     try {
       final task = await start();
       container.invalidate(toolTasksProvider);
       onToolQueued(task.id);
-      messenger.show(
+      asked.messenger.answer(
         l10n.bookToolQueued,
         actionLabel: l10n.bookToolTasks,
         onAction: () => router.go(WaxRoute.tasks),
@@ -876,8 +898,10 @@ class _BookOverflow extends ConsumerWidget {
       final running =
           e.code == 'conflict' &&
           const {'task-running', 'task-parked'}.contains(e.params?['reason']);
-      messenger.show(
+      asked.say(
         explainError(l10n, e),
+        about: NotificationKind.library,
+        location: WaxRoute.book(book.pid),
         actionLabel: running ? l10n.bookToolTasks : null,
         onAction: running ? () => router.go(WaxRoute.tasks) : null,
         actionSemanticsId: running ? SemanticsIds.openTasks : null,
@@ -1021,6 +1045,9 @@ class _BookSettingsSheetState extends ConsumerState<BookSettingsSheet> {
   late BookSettings _base = widget.initial;
   var _busy = false;
 
+  /// A refused save, said in the sheet.
+  String? _refusal;
+
   // A field with nothing stored is drawn as playback has it: at this
   // device's default.
   late final double _defaultSpeed = ref.read(bookSpeedProvider);
@@ -1072,12 +1099,14 @@ class _BookSettingsSheetState extends ConsumerState<BookSettingsSheet> {
 
   Future<void> _save() async {
     if (_busy) return;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _refusal = null;
+    });
     // Swiped away mid-save the sheet takes its `ref` with it; the
     // container outlives it.
     final container = ProviderScope.containerOf(context, listen: false);
-    final messenger = container.read(shellMessengerProvider);
-    final route = ModalRoute.of(context);
+    final asked = AskedFrom.of(context);
     final l10n = context.l10n;
     final pid = widget.pid;
     final opened = _base;
@@ -1097,9 +1126,15 @@ class _BookSettingsSheetState extends ConsumerState<BookSettingsSheet> {
       // Only while this sheet is still there: a save outlives a sheet
       // somebody swiped away, and popping then takes the book screen
       // underneath with it.
-      closeFinished(route);
+      asked.closeFinished();
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainError(l10n, e), channel: ShellChannel.bookSettings);
+      asked.refused(
+        explainError(l10n, e),
+        about: NotificationKind.library,
+        location: WaxRoute.book(pid),
+        inline: (refusal) => setState(() => _refusal = refusal),
+        channel: ShellChannel.bookSettings,
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -1109,7 +1144,7 @@ class _BookSettingsSheetState extends ConsumerState<BookSettingsSheet> {
   Widget build(BuildContext context) {
     final colors = WaxColors.of(context);
     final l10n = context.l10n;
-    return Padding(
+    return SingleChildScrollView(
       padding: EdgeInsets.only(
         left: WaxSpace.s16,
         right: WaxSpace.s16,
@@ -1156,6 +1191,10 @@ class _BookSettingsSheetState extends ConsumerState<BookSettingsSheet> {
             ),
           ),
           const SizedBox(height: WaxSpace.s16),
+          if (_refusal case final refusal?) ...<Widget>[
+            SheetNote(refusal),
+            const SizedBox(height: WaxSpace.s8),
+          ],
           Align(
             alignment: Alignment.centerRight,
             child: WaxButton(

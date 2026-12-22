@@ -52,7 +52,6 @@ void accountScopingAudit(AnalysisHost Function() host) {
 /// the same for every account, each with why.
 const Map<String, String> _sameForEveryAccount = <String, String>{
   // Server-wide data: every account that can read it sees the same rows.
-  'adminJobsProvider': _serverWide,
   'adminSettingsProvider': _serverWide,
   'adminUsersProvider': _serverWide,
   'auditProvider': _serverWide,

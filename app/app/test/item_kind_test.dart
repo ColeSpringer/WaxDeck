@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:waxdeck/src/auth/auth_controller.dart';
 import 'package:waxdeck/src/books/book_dimension.dart';
 import 'package:waxdeck/src/books/book_screen.dart';
@@ -10,6 +11,7 @@ import 'package:waxdeck/src/books/books_screen.dart';
 import 'package:waxdeck/src/books/series_controller.dart';
 import 'package:waxdeck/src/books/series_merge.dart';
 import 'package:waxdeck/src/l10n/l10n.dart';
+import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/library/item_kind.dart';
 import 'package:waxdeck/src/music/album_screen.dart';
 import 'package:waxdeck/src/music/music_controllers.dart';
@@ -33,6 +35,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import 'app_host.dart';
 import 'fakes.dart';
+import 'left_page.dart';
 import 'player_host.dart';
 import 'router_stack.dart';
 import 'wax_finders.dart';
@@ -78,6 +81,7 @@ Future<PlayerHarness> _pump(
   required String to,
   FakeEngine? engine,
   SyncEngine? sync,
+  String? at,
 }) async {
   final downloads = sync == null ? null : FakeDownloads();
   if (downloads != null) addTearDown(downloads.dispose);
@@ -98,6 +102,7 @@ Future<PlayerHarness> _pump(
     tester,
     _Starter(pids: pids, to: to),
     container: container,
+    at: at,
   );
   return PlayerHarness(container);
 }
@@ -112,6 +117,47 @@ Future<void> _confirm(WidgetTester tester, {int polls = 1}) async {
     await tester.pump(kindChangePoll);
   }
   await tester.pumpAndSettle();
+}
+
+/// A change that folded the item into one in a library the reader is not
+/// granted.
+const _foldedOutOfSight = Job(
+  pid: _job,
+  kind: 'set-kind',
+  state: 'done',
+  result: {
+    'converted': <String>[],
+    'absorbed': {_a: ''},
+    'created': <String>[],
+    'writeBackFailures': <Object>[],
+  },
+);
+
+String _locationOfRouter(GoRouter router) =>
+    router.routerDelegate.currentConfiguration.uri.path;
+
+/// A kind change the server holds, then refuses.
+class _HeldRefusal extends FakeRepository {
+  _HeldRefusal()
+    : super(
+        sessionState: const SessionState(authenticated: true, user: _admin),
+      );
+
+  final gate = Completer<void>();
+
+  @override
+  Future<Job> setItemKind(
+    List<String> pids, {
+    required String mediaType,
+    bool writeBack = false,
+  }) async {
+    await gate.future;
+    throw const WaxDeckApiException(
+      code: 'invalid-request',
+      message: 'a cue track cannot change kind',
+      statusCode: 400,
+    );
+  }
 }
 
 /// The whole app at desktop width over [repo], where back and the tabs
@@ -357,20 +403,7 @@ void main() {
   testWidgets('an item folded into one out of sight says so and goes nowhere', (
     tester,
   ) async {
-    final repo = _repo(admin: false)
-      ..jobs = [
-        Job(
-          pid: _job,
-          kind: 'set-kind',
-          state: 'done',
-          result: {
-            'converted': const <String>[],
-            'absorbed': {_a: ''},
-            'created': const <String>[],
-            'writeBackFailures': const <Object>[],
-          },
-        ),
-      ];
+    final repo = _repo(admin: false)..jobs = [_foldedOutOfSight];
     await _pump(tester, repo, pids: [_a], to: 'audiobook');
     await _confirm(tester);
 
@@ -380,6 +413,32 @@ void main() {
     );
     expect(find.byType(BookScreen), findsNothing);
     expect(find.text('Start'), findsOneWidget);
+  });
+
+  testWidgets('one that was playing says why it stopped, with no page to play '
+      'it from', (tester) async {
+    final engine = FakeEngine(
+      mediaDuration: const Duration(milliseconds: 214000),
+    );
+    final harness = await _pump(
+      tester,
+      _repo(admin: false)..jobs = [_foldedOutOfSight],
+      pids: [_a],
+      to: 'audiobook',
+      engine: engine,
+    );
+    harness.play([testItem(_a)]);
+    await tester.pumpAndSettle();
+    expect(engine.playing, isTrue);
+
+    await _confirm(tester);
+
+    expect(engine.playing, isFalse);
+    expect(
+      shellMessageText(raisedMessage(tester)),
+      'What was playing is now part of the book, so it stopped\n'
+      'It became part of an item in a library you cannot open.',
+    );
   });
 
   testWidgets('files the change could not write are owned up to', (
@@ -507,6 +566,88 @@ void main() {
     // offer back at the next launch.
     final queue = harness.container.read(queueControllerProvider);
     expect(queue.entries, isEmpty);
+  });
+
+  testWidgets('somebody who left is not told to play from the page they are '
+      'not on', (tester) async {
+    final engine = FakeEngine(
+      mediaDuration: const Duration(milliseconds: 214000),
+    );
+    final harness = await _pump(
+      tester,
+      _repo(),
+      pids: [_a, _b, _c],
+      to: 'audiobook',
+      engine: engine,
+    );
+    harness.play([testItem(_b), testItem(_c)]);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Start'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.kindConfirm));
+    await tester.pump();
+    routerOf(tester).go(WaxRoute.notifications);
+    await tester.pump(kindChangePoll);
+    await tester.pumpAndSettle();
+
+    expect(engine.playing, isFalse);
+    expect(reportedOnBell(harness.container), [
+      'Now an audiobook, ready to open\n'
+          'What was playing is now part of the book, so it stopped',
+    ]);
+  });
+
+  testWidgets('a refusal heard elsewhere leads back to where it was asked', (
+    tester,
+  ) async {
+    final repo = _HeldRefusal();
+    final harness = await _pump(tester, repo, pids: [_a], to: 'audiobook');
+    final asked = _locationOfRouter(routerOf(tester));
+    await tester.tap(find.text('Start'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.kindConfirm));
+    await tester.pump();
+    // A page opened over the dialog leaves it up, to hear the answer.
+    unawaited(routerOf(tester).push<void>(WaxRoute.notifications));
+    await tester.pumpAndSettle();
+    repo.gate.complete();
+    await tester.pumpAndSettle();
+
+    expect(bellRows(harness.container).single.location, asked);
+  });
+
+  testWidgets('a failure heard elsewhere leads to Books where the page it was '
+      'asked on went with the change', (tester) async {
+    final book = 'bk-${_a.substring(3)}';
+    final repo = _repo()
+      ..jobs = const [Job(pid: _job, kind: 'set-kind', state: 'running')];
+    final harness = await _pump(
+      tester,
+      repo,
+      pids: [book],
+      to: 'music',
+      at: WaxRoute.book(book),
+    );
+    await tester.tap(find.text('Start'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.kindConfirm));
+    await tester.pump();
+    routerOf(tester).go(WaxRoute.notifications);
+    repo.jobs = [
+      Job(
+        pid: _job,
+        kind: 'set-kind',
+        state: 'failed',
+        error: 'a file of the item is not on disk',
+        result: {
+          'converted': [_a],
+        },
+      ),
+    ];
+    await tester.pump(kindChangePoll);
+    await tester.pumpAndSettle();
+
+    expect(bellRows(harness.container).single.location, WaxRoute.books);
   });
 
   testWidgets('what follows a folded item that was playing waits, unplayed', (
@@ -1099,6 +1240,35 @@ void main() {
       expect(shellMessageText(raisedMessage(tester)), sentence);
       expect(find.text('Start'), findsOneWidget, reason: 'nowhere to go');
     });
+
+    testWidgets('a change to $to that found it already, once its page was '
+        'left, is no news', (tester) async {
+      final repo = _repo()
+        ..jobs = const [
+          Job(
+            pid: _job,
+            kind: 'set-kind',
+            state: 'done',
+            result: {
+              'converted': <String>[],
+              'absorbed': <String, Object?>{},
+              'created': <String>[],
+              'writeBackFailures': <Object>[],
+            },
+          ),
+        ];
+      final harness = await _pump(tester, repo, pids: [pid], to: to);
+      await tester.tap(find.text('Start'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.kindConfirm));
+      await tester.pump();
+      routerOf(tester).go(WaxRoute.notifications);
+      await tester.pump(kindChangePoll);
+      await tester.pumpAndSettle();
+
+      expect(shellMessageText(raisedMessage(tester)), sentence);
+      expect(reportedOnBell(harness.container), isEmpty);
+    });
   }
 
   group('the pages of what changed kind', () {
@@ -1181,7 +1351,8 @@ void main() {
       expect(_locationOf(container), WaxRoute.tasks);
       final offer = raised.single;
       expect(shellMessageText(offer), 'Now music, ready to open');
-      expect(offer.actionLabel, 'Open');
+      expect(offer.actionLabelIn(AppLocalizationsEn()), 'Open');
+      expect(reportedOnBell(container), ['Now music, ready to open']);
 
       container.read(waxHistoryProvider)!.back();
       await tester.pumpAndSettle();

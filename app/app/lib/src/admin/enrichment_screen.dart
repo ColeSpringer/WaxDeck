@@ -6,9 +6,11 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../artwork/art_source_label.dart';
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
+import '../shell/asked_from.dart';
 import '../shell/async_box_face.dart';
+import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
-import '../shell/shell_messages.dart';
 import 'admin_console.dart';
 import 'admin_providers.dart';
 
@@ -241,7 +243,7 @@ class _RunPassState extends ConsumerState<_RunPass> {
 
   Future<void> _run() async {
     setState(() => _busy = true);
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final l10n = context.l10n;
     try {
       await ref
@@ -251,13 +253,15 @@ class _RunPassState extends ConsumerState<_RunPass> {
             forcePhases: _mode == 'phases' ? _offered : const [],
             phases: _mode == 'phases' ? _offered : const [],
           );
-      messenger.show(l10n.adminEnrichmentRunStarted);
+      asked.messenger.answer(l10n.adminEnrichmentRunStarted);
     } on WaxDeckApiException catch (error) {
       // A refusal for want of a setting names it, which no copy here can.
-      messenger.show(
+      asked.say(
         error.code == 'conflict'
             ? l10n.adminEnrichmentRunBusy
             : explainRefusal(l10n, error),
+        about: NotificationKind.administration,
+        location: WaxRoute.adminEnrichment,
       );
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -427,14 +431,14 @@ class _SourcesState extends ConsumerState<_Sources> {
 
   Future<void> _save() async {
     setState(() => _busy = true);
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final l10n = context.l10n;
     try {
       final saved = await ref
           .read(enrichmentStatusProvider.notifier)
           .saveSources(_draft!);
       if (mounted) setState(() => _draft = null);
-      messenger.show(
+      asked.messenger.answer(
         saved.running
             ? l10n.adminEnrichmentSourcesSavedAfterPass
             : l10n.adminEnrichmentSourcesSaved,
@@ -443,10 +447,18 @@ class _SourcesState extends ConsumerState<_Sources> {
       if (e.code == 'invalid-request') {
         // The roster moved under the edit; the status has been read again.
         if (mounted) setState(() => _draft = null);
-        messenger.show(l10n.adminEnrichmentSourcesStale);
+        asked.say(
+          l10n.adminEnrichmentSourcesStale,
+          about: NotificationKind.administration,
+          location: WaxRoute.adminEnrichment,
+        );
       } else {
         // Nothing was saved, so the edit stays for another try.
-        messenger.show(explainError(l10n, e));
+        asked.say(
+          explainError(l10n, e),
+          about: NotificationKind.administration,
+          location: WaxRoute.adminEnrichment,
+        );
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -710,7 +722,7 @@ class _ResponseCacheState extends ConsumerState<_ResponseCache> {
   /// Pruning asks plainly: what goes is asked for again, one request at a
   /// time, the next time a pass needs it.
   Future<void> _prune() async {
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final l10n = context.l10n;
     final days = _bound(_olderThanDays.text, _dayCap);
     final megabytes = _bound(_maxMegabytes.text, _megabyteCap);
@@ -742,14 +754,20 @@ class _ResponseCacheState extends ConsumerState<_ResponseCache> {
                 ? null
                 : megabytes.value! * 1024 * 1024,
           );
-      messenger.show(
+      asked.say(
         l10n.adminEnrichmentCachePruned(
           result.removed,
           l10n.formatBytes(result.freedBytes),
         ),
+        about: NotificationKind.administration,
+        location: asked.location,
       );
     } on WaxDeckApiException catch (error) {
-      messenger.show(explainRefusal(l10n, error));
+      asked.say(
+        explainRefusal(l10n, error),
+        about: NotificationKind.administration,
+        location: asked.location,
+      );
     }
   }
 

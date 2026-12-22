@@ -9,9 +9,11 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../auth/auth_controller.dart';
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../providers.dart';
 import '../settings/client_settings_providers.dart';
 import '../settings/prefs_controller.dart';
+import '../shell/asked_from.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/shell_messages.dart';
@@ -232,7 +234,7 @@ Future<void> acquireFromUrl(
     return task;
   }
 
-  void queued(ToolTask task) => messenger.show(
+  void queued(ToolTask task) => messenger.answer(
     // It runs in the background and lands in review rather than the
     // library, so the message says where to look.
     _queuedMessage(l10n, task),
@@ -256,11 +258,14 @@ Future<void> acquireFromUrl(
       // place left to say it.
       onUnseen: (outcome) => switch (outcome) {
         final ToolTask task => queued(task),
-        final WaxDeckApiException error => messenger.show(
+        final WaxDeckApiException error => messenger.report(
           explainRefusal(l10n, error),
+          about: NotificationKind.uploads,
         ),
         _ => null,
       },
+      // The dialog is still up and in front: an answer, not a report.
+      onOutdated: (error) => messenger.answer(explainRefusal(l10n, error)),
     ),
   );
   if (task != null) queued(task);
@@ -348,9 +353,9 @@ void reportSkippedFiles(
   required bool nothingKept,
 }) {
   if (drm > 0) {
-    messenger.show(l10n.uploadsSkippedDrm(drm));
+    messenger.answer(l10n.uploadsSkippedDrm(drm));
   } else if (nothingKept && unsupported > 0) {
-    messenger.show(l10n.uploadsSkippedUnsupported(unsupported));
+    messenger.answer(l10n.uploadsSkippedUnsupported(unsupported));
   }
 }
 
@@ -383,6 +388,39 @@ String explainUploadRefusal(
   return explainRefusal(l10n, error);
 }
 
+/// The files one upload could not send, reported as they fail and wherever
+/// the uploader is by then: the first with its reason, and from the second
+/// on how many there are, each named under that on the bell's row. One bar
+/// and one row to an upload, and another upload's row is its own.
+class UploadFailures {
+  UploadFailures(this._messenger, this._l10n);
+
+  /// How many files the row names before it counts the rest.
+  static const _named = 10;
+
+  final ShellMessenger _messenger;
+  final AppLocalizations _l10n;
+  final _failed = <String>[];
+
+  /// Reports that [name] was not uploaded, for [reason].
+  void add(String name, String reason) {
+    _failed.add(_l10n.uploadsFileFailed(name, reason));
+    final count = _failed.length;
+    _messenger.report(
+      count == 1 ? _failed.single : _l10n.uploadsRunFailed(count),
+      details: count == 1
+          ? const <String>[]
+          : <String>[
+              ..._failed.take(_named),
+              if (count > _named) _l10n.uploadsRunMore(count - _named),
+            ],
+      about: NotificationKind.uploads,
+      channel: ShellChannel.uploads,
+      subject: this,
+    );
+  }
+}
+
 /// Picks a folder and hands its audio files to the shared upload
 /// flow, their in-folder hierarchy riding along as the clustering
 /// hint. What the filter dropped is reported per [reportSkippedFiles]:
@@ -406,7 +444,7 @@ Future<void> pickFolderAndUpload(
     // provider that errored mid-walk. Said out loud: swallowed, the
     // folder tile just does nothing, and this caller is the surface's
     // only chance to word it.
-    messenger.show(l10n.uploadsPickFolderFailed);
+    messenger.answer(l10n.uploadsPickFolderFailed);
     return;
   }
   if (pick.files.isEmpty) {
@@ -449,7 +487,8 @@ Future<void> uploadPickedFiles(
   List<PickedAudioFile> files, {
   MediaType? fixed,
 }) async {
-  final messenger = ref.read(shellMessengerProvider);
+  final asked = AskedFrom.of(context);
+  final messenger = asked.messenger;
   final router = GoRouter.of(context);
   // Held across the awaits below, which outlive the dialog: everything
   // this loop reports is worded from a code, and there is no context to
@@ -465,7 +504,9 @@ Future<void> uploadPickedFiles(
   final sending = nonEmpty.length;
   if (sending == 0) {
     for (final file in files) {
-      messenger.show(l10n.uploadsFileFailed(file.name, l10n.uploadsFileEmpty));
+      messenger.answer(
+        l10n.uploadsFileFailed(file.name, l10n.uploadsFileEmpty),
+      );
     }
     return;
   }
@@ -520,15 +561,16 @@ Future<void> uploadPickedFiles(
       );
       batchId = batch.id;
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainError(l10n, e));
+      asked.say(explainError(l10n, e), about: NotificationKind.uploads);
       return;
     }
   }
   await untilUploadsListed(container.read(uploadsProvider.future));
+  final failures = UploadFailures(messenger, l10n);
   var uploaded = 0;
   for (final file in files) {
     if (file.size == 0) {
-      messenger.show(l10n.uploadsFileFailed(file.name, l10n.uploadsFileEmpty));
+      failures.add(file.name, l10n.uploadsFileEmpty);
       continue;
     }
     try {
@@ -547,15 +589,13 @@ Future<void> uploadPickedFiles(
           );
       if (accepted) uploaded++;
     } on WaxDeckApiException catch (e) {
-      messenger.show(
-        l10n.uploadsFileFailed(
-          file.name,
-          explainUploadRefusal(
-            l10n,
-            e,
-            sizeBytes: file.size,
-            quota: container.read(uploadsProvider).value?.quota,
-          ),
+      failures.add(
+        file.name,
+        explainUploadRefusal(
+          l10n,
+          e,
+          sizeBytes: file.size,
+          quota: container.read(uploadsProvider).value?.quota,
         ),
       );
     } catch (_) {
@@ -563,9 +603,7 @@ Future<void> uploadPickedFiles(
       // pick and transfer). Named per file and the loop continues:
       // this failure sinking the siblings and the finalize would keep
       // everything that did arrive out of review.
-      messenger.show(
-        l10n.uploadsFileFailed(file.name, l10n.uploadsFileUnreadable),
-      );
+      failures.add(file.name, l10n.uploadsFileUnreadable);
     }
   }
   var finalized = true;
@@ -575,9 +613,9 @@ Future<void> uploadPickedFiles(
     } on WaxDeckApiException catch (e) {
       // The error stands alone: a success announcement over a failed
       // finalize would send somebody to a review queue holding none of
-      // their files.
+      // their files. News of its own, beside the files that failed.
       finalized = false;
-      messenger.show(explainError(l10n, e));
+      messenger.report(explainError(l10n, e), about: NotificationKind.uploads);
     }
     // Finalization filled the members' review entries; refresh the
     // rows.
@@ -592,7 +630,9 @@ Future<void> uploadPickedFiles(
   // tell an opted-out account its files are waiting where the server
   // already shelved them.
   if (finalized && uploaded > 0 && (choice.identify ?? false)) {
-    messenger.show(
+    // An answer wherever they are by then: the server files what becomes
+    // of it in the inbox, and a row here would count the upload twice.
+    messenger.answer(
       l10n.uploadsIdentifying(uploaded),
       actionLabel: l10n.commonOpenReview,
       actionSemanticsId: SemanticsIds.uploadIdentifyingReview,
@@ -732,6 +772,7 @@ class AcquireDialog extends StatefulWidget {
     required this.initialAcceptBest,
     required this.send,
     required this.onUnseen,
+    required this.onOutdated,
     this.targets = const [],
     this.rememberedTarget = '',
   });
@@ -758,6 +799,10 @@ class AcquireDialog extends StatefulWidget {
   /// Takes the outcome (a [ToolTask] or a [WaxDeckApiException]) when the
   /// dialog is no longer there to show it.
   final void Function(Object outcome) onUnseen;
+
+  /// Takes a refusal of a link edited while it was checked, with the
+  /// dialog still there and the field moved on from it.
+  final void Function(WaxDeckApiException error) onOutdated;
 
   /// Every library this account may file under, unfiltered: the medium
   /// is chosen inside the dialog, so the narrowing is too.
@@ -857,7 +902,7 @@ class _AcquireDialogState extends State<AcquireDialog> {
       // it is said as a message rather than lost.
       if (_urlController.text.trim() != request.url) {
         setState(() => _busy = false);
-        widget.onUnseen(error);
+        widget.onOutdated(error);
         return;
       }
       setState(() {

@@ -348,7 +348,7 @@ class _QueueDropTargetState extends ConsumerState<QueueDropTarget> {
     try {
       final items = await drop.resolve();
       if (items.isEmpty) {
-        messenger.show(l10n.queueDropNothing(drop.label));
+        messenger.answer(l10n.queueDropNothing(drop.label));
         return;
       }
       final at = slot == null ? null : _indexOf(container, slot);
@@ -357,7 +357,7 @@ class _QueueDropTargetState extends ConsumerState<QueueDropTarget> {
       } else {
         playing.enqueueAt(items, at);
       }
-      messenger.show(
+      messenger.answer(
         items.length == 1
             ? l10n.queueAddedOne(items.first.title)
             : l10n.queueAddedMany(items.length),
@@ -365,7 +365,7 @@ class _QueueDropTargetState extends ConsumerState<QueueDropTarget> {
     } on WaxDeckApiException catch (error) {
       // A bucket resolves over the network, so this is the one drop
       // that can fail on its way into the queue.
-      messenger.show(explainError(l10n, error));
+      messenger.answer(explainError(l10n, error));
     }
   }
 }

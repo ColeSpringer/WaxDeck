@@ -151,6 +151,14 @@ const baselineSchema = `
 		user_id       TEXT    PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
 		cleared_at_ns INTEGER NOT NULL
 	);
+	-- Ended catalog jobs an account cleared one at a time; the ones at or
+	-- below job_clears' mark are dropped as it moves.
+	CREATE TABLE job_hides (
+		user_id  TEXT    NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		job_pid  TEXT    NOT NULL,
+		ended_ns INTEGER NOT NULL,
+		PRIMARY KEY (user_id, job_pid)
+	);
 	-- Which starter playlist each account was seeded with, and whether
 	-- they threw it away. The seeded list is an ordinary owned playlist
 	-- once it exists -- editable, renameable, deletable -- so this row

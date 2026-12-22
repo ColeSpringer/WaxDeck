@@ -8,6 +8,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import '../home/pin_action.dart';
 import '../l10n/l10n.dart';
 import '../library/item_menu.dart';
+import '../notifications/notifications_controller.dart';
 import '../player/play_progress.dart';
 import '../podcasts/add_podcast.dart';
 import '../presenters/media_tiles.dart';
@@ -475,7 +476,13 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
     final from = AskedFrom.of(context);
     return runAs(entry.streamUrl, () async {
       final refusal = await addDirectoryStation(context, ref, entry);
-      if (refusal != null) from.refused(refusal, channel: ShellChannel.radio);
+      if (refusal != null) {
+        from.refused(
+          refusal,
+          about: NotificationKind.radio,
+          channel: ShellChannel.radio,
+        );
+      }
     });
   }
 
@@ -798,7 +805,11 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
     return runAs(entry.feedUrl, () async {
       final refusal = await subscribeToDirectoryEntry(context, ref, entry);
       if (refusal != null) {
-        from.refused(refusal, channel: ShellChannel.podcasts);
+        from.refused(
+          refusal,
+          about: NotificationKind.podcasts,
+          channel: ShellChannel.podcasts,
+        );
       }
     });
   }

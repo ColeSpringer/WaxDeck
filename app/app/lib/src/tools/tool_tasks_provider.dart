@@ -191,3 +191,15 @@ final toolTasksProvider =
       ToolTasksController.new,
       retry: retryUnlessRefused,
     );
+
+/// How much work is under way, for the count beside Tasks: the caller's
+/// queued and running tool tasks, or for an administrator everyone's and
+/// the running library jobs. The sidebar holds it, so it is read again for
+/// the user stream's task and job markers (a fan-out of the binder's own)
+/// and not for progress. It draws as nothing on failure, so it does not
+/// retry. Keyed on the account, as the task list is.
+final activeTasksCountProvider = FutureProvider<int>((ref) async {
+  ref.watch(signedInAccountProvider);
+  final count = await ref.watch(repositoryProvider).getActiveTaskCount();
+  return count.toolTasks + count.jobs;
+}, retry: (_, _) => null);

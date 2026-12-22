@@ -6,11 +6,13 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../artwork/art_source_label.dart';
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../providers.dart';
+import '../shell/asked_from.dart';
 import '../shell/async_box_face.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
-import '../shell/shell_messages.dart';
+import '../shell/sheet_note.dart';
 import '../sync/catalog_writes.dart';
 import 'metadata_controller.dart';
 import 'metadata_form.dart';
@@ -117,6 +119,9 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
   var _policy = BulkLockedPolicy.fail;
   var _busy = false;
   List<WriteBackFailure> _writeBackFailures = const [];
+
+  /// What the last save came to, said here while this pane is in a sheet.
+  SheetLine? _note;
 
   /// The dirtiness last reported, so the callback fires on the edges.
   var _reportedDirty = false;
@@ -264,6 +269,10 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
                 writeBackFailures: _writeBackFailures,
                 onDismissFailures: () =>
                     setState(() => _writeBackFailures = const []),
+                note: switch (_note) {
+                  final note? => SheetNote(note.text, failed: note.failed),
+                  null => null,
+                },
               ),
       ),
     );
@@ -457,9 +466,12 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
 
   Future<void> _save(Map<String, String> staged) async {
     if (_busy || staged.isEmpty) return;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _note = null;
+    });
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final follow = widget.follow();
     // The answer outlives this pane when the visitor leaves meanwhile: said
     // and refreshed through what is read here.
@@ -500,14 +512,36 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
         ),
         _ => null,
       };
-      messenger.show(
-        <String>[
-          parts.join(', '),
-          if (moved != null) l10n.metadataBulkRegrouped,
-        ].join('\n'),
-        actionLabel: door != null ? l10n.metadataBulkOpenNewAlbum : null,
-        onAction: door,
-      );
+      // The banner beside Save says which files kept their old tags, so
+      // it is said here only where this form will not be there to: gone,
+      // left, or beside a list its tracks are about to leave.
+      final unshown =
+          result.writeBackFailures.isNotEmpty &&
+          (!asked.stillThere ||
+              asked.left ||
+              (moved != null && !asked.overPage));
+      final said = <String>[
+        parts.join(', '),
+        if (moved != null) l10n.metadataBulkRegrouped,
+        if (unshown) l10n.metadataWriteBackWarning,
+      ].join('\n');
+      final offer = door != null ? l10n.metadataBulkOpenNewAlbum : null;
+      if (asked.overPage && asked.stillThere) {
+        setState(() => _note = (text: said, failed: false));
+        // Read here, so no news to the bell. A door is an answer all the
+        // same, which waits on the bar for the sheet to close.
+        if (door != null) {
+          asked.messenger.answer(said, actionLabel: offer, onAction: door);
+        }
+      } else {
+        asked.say(
+          said,
+          about: NotificationKind.library,
+          location: _editorOf(moved ?? albumPid),
+          actionLabel: offer,
+          onAction: door,
+        );
+      }
       // The edited rows changed under every read that holds them, and
       // under this form's own seed.
       writes.landed();
@@ -515,15 +549,24 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
     } on WaxDeckApiException catch (e) {
       // A locked refusal gains the half the server cannot know: the
       // choice on this form that gets past it.
-      messenger.show(
+      asked.refused(
         e.code == 'field-locked'
             ? '${e.message}. ${l10n.metadataBulkLockedHint}'
             : explainRefusal(l10n, e),
+        about: NotificationKind.library,
+        location: _editorOf(albumPid),
+        inline: asked.overPage
+            ? (refusal) => setState(() => _note = (text: refusal, failed: true))
+            : null,
       );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
+
+  /// The editor a message leads back to, where the rows are one album's.
+  static String? _editorOf(String? albumPid) =>
+      albumPid == null ? null : WaxRoute.metadata(albumPid);
 
   /// Re-seeds what was sent, the same discipline every editor here
   /// keeps: the refetched store now echoes these values, and a field

@@ -162,10 +162,11 @@ test('the bell reports what happened while the app was open', async ({
 
   // Arriving is what deals with it: the router marks it read by event, so
   // a badge does not stand over work that has been looked at. Read back
-  // from home, which is the one app bar the bell hangs in. Walked rather
-  // than re-entered, here and below: a real page load would empty the
-  // list this client saw while it ran and prove nothing.
-  await app.nav.to('home');
+  // from Music, whose bar carries the bell as home's does, with home's
+  // still alive behind it. Walked rather than re-entered, here and below:
+  // a real page load would empty the list this client saw while it ran
+  // and prove nothing.
+  await app.nav.to('music');
   await app.shell.openNotificationsPanel();
   await expect(app.shell.notificationRow('backup-completed', first.id)).toBeHidden();
   await app.shell.closeNotifications();

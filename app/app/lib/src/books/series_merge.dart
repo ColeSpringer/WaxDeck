@@ -7,8 +7,11 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import '../auth/auth_controller.dart';
 import '../l10n/l10n.dart';
 import '../music/music_controllers.dart';
+import '../notifications/notifications_controller.dart';
 import '../providers.dart';
+import '../shell/asked_from.dart';
 import '../shell/async_box_face.dart';
+import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/shell_messages.dart';
 import '../sync/catalog_writes.dart';
@@ -93,7 +96,7 @@ Future<void> showSeriesMergeSheet(
   if (loser == null) return;
   final l10n = context.l10n;
   final container = ProviderScope.containerOf(context, listen: false);
-  final messenger = container.read(shellMessengerProvider);
+  final asked = AskedFrom.of(context);
   await showWaxOptionSheet(
     context,
     scrolls: false,
@@ -145,7 +148,7 @@ Future<void> showSeriesMergeSheet(
                                 unawaited(
                                   _merge(
                                     container: container,
-                                    messenger: messenger,
+                                    asked: asked,
                                     l10n: l10n,
                                     survivor: row,
                                     loser: loser,
@@ -187,7 +190,7 @@ Future<void> showSeriesMergeSheet(
 
 Future<void> _merge({
   required ProviderContainer container,
-  required ShellMessenger messenger,
+  required AskedFrom asked,
   required AppLocalizations l10n,
   required BookSeries survivor,
   required String loser,
@@ -203,8 +206,17 @@ Future<void> _merge({
         );
     // The series reads, and each book that names its series.
     writes.landed();
-    messenger.show(l10n.bookSeriesMergeDone(survivor.name));
+    asked.say(
+      l10n.bookSeriesMergeDone(survivor.name),
+      about: NotificationKind.library,
+      location: WaxRoute.bookSeries(survivor.pid),
+    );
   } on WaxDeckApiException catch (e) {
-    messenger.show(explainRefusal(l10n, e), channel: ShellChannel.seriesMerge);
+    asked.say(
+      explainRefusal(l10n, e),
+      about: NotificationKind.library,
+      location: asked.location,
+      channel: ShellChannel.seriesMerge,
+    );
   }
 }

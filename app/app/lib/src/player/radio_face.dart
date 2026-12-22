@@ -10,9 +10,11 @@ import '../artwork/art_source_label.dart';
 import '../artwork/artwork_providers.dart';
 import '../l10n/l10n.dart';
 import '../media_view.dart';
+import '../notifications/notifications_controller.dart';
 import '../providers.dart';
 import '../radio/add_station.dart';
 import '../radio/radio_controller.dart';
+import '../shell/asked_from.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/shell_messages.dart';
@@ -337,13 +339,22 @@ class _SaveSong extends ConsumerWidget {
 /// optimistically and reverts on failure, so the only thing left to do
 /// here is say what went wrong - a full list being the refusal worth
 /// reading, since nothing else on these surfaces explains it.
-Future<void> saveNowPlayingSong(BuildContext context, WidgetRef ref) async {
-  final messenger = ref.read(shellMessengerProvider);
+Future<void> saveNowPlayingSong(
+  BuildContext context,
+  WidgetRef ref, {
+  String? location,
+}) async {
+  final asked = AskedFrom.of(context);
   final l10n = context.l10n;
   try {
     await ref.read(radioPlaybackProvider.notifier).toggleSaveNowPlaying();
   } on WaxDeckApiException catch (e) {
-    messenger.show(explainRefusal(l10n, e), channel: ShellChannel.radio);
+    asked.say(
+      explainRefusal(l10n, e),
+      about: NotificationKind.radio,
+      location: location ?? asked.location,
+      channel: ShellChannel.radio,
+    );
   }
 }
 
@@ -369,14 +380,16 @@ class _FavoriteButton extends ConsumerWidget {
   /// A full dial is a refusal worth reading; the star has nowhere to
   /// put one, so it goes where the hub's does.
   Future<void> _pin(BuildContext context, WidgetRef ref) async {
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final l10n = context.l10n;
     final refusal = await ref
         .read(radioFavoritesProvider.notifier)
         .toggle(station.pid);
     if (refusal == null) return;
-    messenger.show(
+    asked.say(
       radioPinRefusalMessage(l10n, refusal),
+      about: NotificationKind.radio,
+      location: asked.location,
       channel: ShellChannel.radio,
     );
   }

@@ -12,13 +12,12 @@ import '../library/item_play.dart';
 import '../music/music_controllers.dart';
 import '../player/play_progress.dart';
 import '../presenters/media_tiles.dart';
-import '../search/search_chrome.dart';
-import '../shell/account_chrome.dart';
 import '../settings/client_prefs.dart';
 import '../shell/async_sliver_face.dart';
 import '../shell/paged_scroll.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
+import '../shell/tab_root_actions.dart';
 import '../uploads/add_to_library.dart';
 import 'book_dimension.dart';
 import 'books_controller.dart';
@@ -102,8 +101,7 @@ class _BooksScreenState extends ConsumerState<BooksScreen> with PagedScroll {
                 showAddToLibrarySheet(context, ref, fixed: MediaType.audiobook),
           ),
         const _HubOverflow(),
-        const SearchAction(),
-        const AccountAction(),
+        ...tabRootActions,
       ],
       slivers: <Widget>[
         HubTiles(tiles: _tiles(l10n), semanticsIdOf: SemanticsIds.bookTile),

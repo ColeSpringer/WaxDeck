@@ -10,16 +10,17 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import '../artwork/artwork_providers.dart';
 import '../l10n/l10n.dart';
 import '../library/item_menu.dart';
+import '../notifications/notifications_controller.dart';
 import '../presenters/media_tiles.dart';
 import '../providers.dart';
-import '../search/search_chrome.dart';
-import '../shell/account_chrome.dart';
+import '../shell/asked_from.dart';
 import '../shell/async_sliver_face.dart';
 import '../settings/client_prefs.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/server_health.dart';
 import '../shell/shell_messages.dart';
+import '../shell/tab_root_actions.dart';
 import '../sync/streamed_play_states.dart';
 import '../uploads/file_picker_port.dart';
 import 'add_podcast.dart';
@@ -57,8 +58,7 @@ class PodcastsScreen extends ConsumerWidget {
             ),
           ),
         const _HubOverflow(),
-        const SearchAction(),
-        const AccountAction(),
+        ...tabRootActions,
       ],
       slivers: <Widget>[
         const SliverToBoxAdapter(child: _UpNextShelf()),
@@ -165,7 +165,7 @@ class _HubOverflow extends ConsumerWidget {
     try {
       opml = await ref.read(repositoryProvider).exportOpml();
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainError(l10n, e), channel: _opml);
+      messenger.answer(explainError(l10n, e), channel: _opml);
       return;
     }
     if (!context.mounted) return;
@@ -176,7 +176,7 @@ class _HubOverflow extends ConsumerWidget {
       documentKey: const Key('opml-export-content'),
       closeLabel: l10n.commonClose,
       copyLabel: l10n.podcastOpmlCopy,
-      onCopied: () => messenger.show(l10n.podcastOpmlCopied, channel: _opml),
+      onCopied: () => messenger.answer(l10n.podcastOpmlCopied, channel: _opml),
     );
   }
 
@@ -193,8 +193,12 @@ class _HubOverflow extends ConsumerWidget {
   static Future<void> _importOpml(BuildContext context, WidgetRef ref) async {
     final picker = ref.read(filePickerProvider);
     if (picker == null) return;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
+    // Read before the file is, as the hub can be left while it is.
+    final subscriptions = ref.read(subscriptionsProvider.notifier);
     final l10n = context.l10n;
+    void say(String text) =>
+        asked.say(text, about: NotificationKind.podcasts, channel: _opml);
     try {
       final file = await picker.pickFile(
         extensions: _opmlExtensions,
@@ -207,49 +211,55 @@ class _HubOverflow extends ConsumerWidget {
       await for (final chunk in openRead()) {
         bytes.add(chunk);
       }
-      final outcomes = await ref
-          .read(subscriptionsProvider.notifier)
-          .importOpml(utf8.decode(bytes.takeBytes(), allowMalformed: true));
+      final outcomes = await subscriptions.importOpml(
+        utf8.decode(bytes.takeBytes(), allowMalformed: true),
+      );
       if (outcomes.isEmpty) {
-        messenger.show(l10n.podcastOpmlNoFeeds, channel: _opml);
+        say(l10n.podcastOpmlNoFeeds);
         return;
       }
       final notAdded = outcomes.where((o) => o.failed).toList();
       if (notAdded.isEmpty) {
-        messenger.show(l10n.podcastOpmlImported, channel: _opml);
+        say(l10n.podcastOpmlImported);
         return;
       }
       // One reason is said only when it is every failure's: a list that
       // failed for several would otherwise read as all failing for one.
       final reasons = {for (final o in notAdded) _whyNotAdded(l10n, o)};
-      messenger.show(
+      // Over whatever is on screen by then: the page that asked may be gone.
+      void details() {
+        final screen = asked.screen;
+        if (screen == null) return;
+        unawaited(
+          showDocumentDialog(
+            screen,
+            title: l10n.podcastOpmlNotAddedTitle,
+            document: [
+              for (final o in notAdded)
+                '${o.feedUrl}\n${_whyNotAdded(l10n, o)}',
+            ].join('\n\n'),
+            documentKey: const Key('opml-not-added'),
+            closeLabel: l10n.commonClose,
+            copyLabel: l10n.podcastOpmlCopy,
+          ),
+        );
+      }
+
+      asked.say(
         reasons.length == 1
             ? l10n.podcastOpmlNotAdded(notAdded.length, reasons.single)
             : l10n.podcastOpmlNotAddedMixed(notAdded.length),
+        about: NotificationKind.podcasts,
+        open: details,
         actionLabel: l10n.podcastOpmlNotAddedDetails,
-        onAction: () {
-          if (!context.mounted) return;
-          unawaited(
-            showDocumentDialog(
-              context,
-              title: l10n.podcastOpmlNotAddedTitle,
-              document: [
-                for (final o in notAdded)
-                  '${o.feedUrl}\n${_whyNotAdded(l10n, o)}',
-              ].join('\n\n'),
-              documentKey: const Key('opml-not-added'),
-              closeLabel: l10n.commonClose,
-              copyLabel: l10n.podcastOpmlCopy,
-            ),
-          );
-        },
+        onAction: details,
         channel: _opml,
       );
     } on WaxDeckApiException catch (e) {
       // What was pasted in is what was refused, so the server's words.
-      messenger.show(explainRefusal(l10n, e), channel: _opml);
+      say(explainRefusal(l10n, e));
     } on Exception catch (e) {
-      messenger.show(l10n.podcastFileUnreadable('$e'), channel: _opml);
+      say(l10n.podcastFileUnreadable('$e'));
     }
   }
 }

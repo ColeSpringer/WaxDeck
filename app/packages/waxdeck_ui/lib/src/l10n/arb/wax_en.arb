@@ -490,7 +490,7 @@
   },
   "navMenuWaiting": "Something waiting",
   "@navMenuWaiting": {
-    "description": "Spoken after the name of a menu control (the account control, the icon rail's More) whose menu holds a destination with a count on it. The control draws a dot for it, since the count itself has no room there."
+    "description": "Spoken after the name of a menu control (the account control, the icon rail's More) whose menu holds a destination counting something that waits for the listener, such as unread notifications. The control draws a dot for it, since the count itself has no room there. A count of work under way, such as running tasks, draws none."
   },
   "navSkipToContent": "Skip to content",
   "@navSkipToContent": {

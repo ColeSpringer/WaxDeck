@@ -11,8 +11,10 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import '../home/pin_action.dart';
 import '../l10n/l10n.dart';
 import '../metadata/artwork_manager.dart';
+import '../notifications/notifications_controller.dart';
 import '../providers.dart';
 import '../sharing/share_dialog.dart';
+import '../shell/asked_from.dart';
 import '../shell/navigation_history.dart';
 import '../shell/router.dart';
 import '../shell/routes.dart';
@@ -272,7 +274,7 @@ Future<void> _editDetails(BuildContext context, Playlist playlist) async {
   // is a use across the gap.
   final l10n = context.l10n;
   final container = ProviderScope.containerOf(context, listen: false);
-  final messenger = container.read(shellMessengerProvider);
+  final asked = AskedFrom.of(context);
   final details = await promptPlaylistDetails(context, playlist);
   if (details == null || details.name.isEmpty) return;
   // Only what changed is sent, so an untouched field is never re-checked.
@@ -282,7 +284,8 @@ Future<void> _editDetails(BuildContext context, Playlist playlist) async {
       : details.description;
   if (name == null && description == null) return;
   await _guard(
-    messenger,
+    asked,
+    playlist.pid,
     l10n,
     () => _edit(container, playlist.pid, name: name, description: description),
     // A name somebody just typed: the server's refusal names what was
@@ -294,7 +297,8 @@ Future<void> _editDetails(BuildContext context, Playlist playlist) async {
 Future<void> _setVisibility(BuildContext context, Playlist playlist) {
   final container = ProviderScope.containerOf(context, listen: false);
   return _guard(
-    container.read(shellMessengerProvider),
+    AskedFrom.of(context),
+    playlist.pid,
     context.l10n,
     () => _edit(
       container,
@@ -332,7 +336,7 @@ Future<void> _delete(
   VoidCallback? onDeleted,
 ) async {
   final container = ProviderScope.containerOf(context, listen: false);
-  final messenger = container.read(shellMessengerProvider);
+  final asked = AskedFrom.of(context);
   final l10n = context.l10n;
   // The router outlives the screen; the page the delete is asked from is
   // the caller's own, told by where it is, whatever is on top by then.
@@ -359,7 +363,7 @@ Future<void> _delete(
   );
   if (!(confirmed ?? false)) return;
   var deleted = false;
-  await _guard(messenger, l10n, () async {
+  await _guard(asked, playlist.pid, l10n, () async {
     await container.read(repositoryProvider).deletePlaylist(playlist.pid);
     container.invalidate(playlistsProvider);
     deleted = true;
@@ -429,7 +433,7 @@ Future<void> _exportM3u(
         .read(repositoryProvider)
         .exportPlaylistM3u(playlist.pid);
   } on WaxDeckApiException catch (e) {
-    messenger.show(explainError(l10n, e), channel: _channel);
+    messenger.answer(explainError(l10n, e), channel: _channel);
     return;
   }
   if (!context.mounted) return;
@@ -454,7 +458,7 @@ Future<void> _exportNsp(
   final l10n = context.l10n;
   final repository = ref.read(repositoryProvider);
   final pid = playlist.pid;
-  void say(String message) => messenger.show(message, channel: _channel);
+  void say(String message) => messenger.answer(message, channel: _channel);
   Map<String, Object?>? document;
   // A rule edited after its report was read refuses the export as a
   // `conflict`; the new rule is reported and asked about once more.
@@ -658,7 +662,7 @@ Future<void> _showDocument(
   closeLabel: context.l10n.commonClose,
   copyLabel: context.l10n.playlistExportCopy,
   copySemanticsId: SemanticsIds.playlistExportCopy,
-  onCopied: () => messenger.show(copied, channel: _channel),
+  onCopied: () => messenger.answer(copied, channel: _channel),
 );
 
 /// Copies the portable refs, for importing on another server.
@@ -675,11 +679,11 @@ Future<void> _exportPortable(
         .read(repositoryProvider)
         .exportPlaylistPortable(playlist.pid);
   } on WaxDeckApiException catch (e) {
-    messenger.show(explainError(l10n, e), channel: _channel);
+    messenger.answer(explainError(l10n, e), channel: _channel);
     return;
   }
   await Clipboard.setData(ClipboardData(text: portableJson(portable)));
-  messenger.show(l10n.playlistCopiedPortable, channel: _channel);
+  messenger.answer(l10n.playlistCopiedPortable, channel: _channel);
 }
 
 /// What the picker offers; the server decides what it accepts.
@@ -695,8 +699,14 @@ Future<void> _setCover(
   final picker = ref.read(filePickerProvider);
   if (picker == null) return;
   final pid = playlist.pid;
-  final messenger = ref.read(shellMessengerProvider);
+  final asked = AskedFrom.of(context);
   final l10n = context.l10n;
+  void failed(String text) => asked.say(
+    text,
+    about: NotificationKind.playlists,
+    location: WaxRoute.playlist(pid),
+    channel: _channel,
+  );
   // Picking and reading are inside the guard: a permission error or a
   // file that vanished throws from the platform, not from the API.
   try {
@@ -715,9 +725,9 @@ Future<void> _setCover(
         .read(playlistDetailProvider(pid).notifier)
         .setCover(bytes.takeBytes());
   } on WaxDeckApiException catch (e) {
-    messenger.show(explainError(l10n, e), channel: _channel);
+    failed(explainError(l10n, e));
   } on Exception catch (e) {
-    messenger.show(l10n.playlistCoverUnreadable('$e'), channel: _channel);
+    failed(l10n.playlistCoverUnreadable('$e'));
   }
 }
 
@@ -729,13 +739,18 @@ Future<void> _resetCover(
   Playlist playlist,
 ) async {
   final pid = playlist.pid;
-  final messenger = ref.read(shellMessengerProvider);
+  final asked = AskedFrom.of(context);
   final l10n = context.l10n;
   try {
     await ref.read(playlistDetailProvider(pid).notifier).resetCover();
-    messenger.show(l10n.playlistCoverReset, channel: _channel);
+    asked.messenger.answer(l10n.playlistCoverReset, channel: _channel);
   } on WaxDeckApiException catch (e) {
-    messenger.show(explainError(l10n, e), channel: _channel);
+    asked.say(
+      explainError(l10n, e),
+      about: NotificationKind.playlists,
+      location: WaxRoute.playlist(pid),
+      channel: _channel,
+    );
   }
 }
 
@@ -743,7 +758,8 @@ Future<void> _resetCover(
 /// carrying something just typed, where the server's own sentence
 /// names the value it would not take.
 Future<void> _guard(
-  ShellMessenger messenger,
+  AskedFrom asked,
+  String pid,
   AppLocalizations l10n,
   Future<void> Function() edit, {
   bool refusal = false,
@@ -751,8 +767,10 @@ Future<void> _guard(
   try {
     await edit();
   } on WaxDeckApiException catch (e) {
-    messenger.show(
+    asked.say(
       refusal ? explainRefusal(l10n, e) : explainError(l10n, e),
+      about: NotificationKind.playlists,
+      location: WaxRoute.playlist(pid),
       channel: _channel,
     );
   }

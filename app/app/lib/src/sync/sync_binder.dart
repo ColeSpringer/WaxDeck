@@ -158,8 +158,9 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
       // evaluation.
       playlistsProvider,
       // Review, upload, and tool-task markers ride the user stream; the
-      // curation screens refetch their lists and open details. Home's
-      // review count has a fan-out of its own (below).
+      // curation screens refetch their lists and open details. The review
+      // and task counts the chrome holds have fan-outs of their own
+      // (below).
       reviewQueueProvider,
       reviewStatsProvider,
       uploadsProvider,
@@ -186,7 +187,7 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
     ],
   );
 
-  // Home's review count, which the sidebar holds on every screen, so the
+  // The review count, which Home's notice and the sidebar hold, so the
   // user pass every track played makes would read it each time. Only a
   // review marker moves it: the server sends one to every account whose
   // count an entry opening or being decided moves, uploads and
@@ -196,6 +197,14 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
     container: ref.container,
     firstBuilds: firstBuilds,
     providers: [pendingReviewCountProvider],
+  );
+
+  // The count beside Tasks, which the sidebar holds as well. Only a task or
+  // a job marker moves it: a task's progress moves no count.
+  final tasksCountFanOut = InvalidationFanOut(
+    container: ref.container,
+    firstBuilds: firstBuilds,
+    providers: [activeTasksCountProvider],
   );
 
   // An artist's or album's star or rating moved. The marker names no
@@ -414,6 +423,11 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
     retry: reviewCountFanOut.retry,
     window: kUserRefreshWindow,
   );
+  final tasksCount = PacedRefresh(
+    fanOut: tasksCountFanOut.sweep,
+    retry: tasksCountFanOut.retry,
+    window: kUserRefreshWindow,
+  );
   void catalogHint() {
     container.read(artworkStoreProvider).catalogMoving();
     pinsOnceQuiet.hint();
@@ -530,6 +544,7 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
       entities,
       positions,
       reviewCount,
+      tasksCount,
       jobs,
       health,
       tasks,
@@ -556,6 +571,7 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
   void everyStateTopic() {
     userHint();
     reviewCount.hint();
+    tasksCount.hint();
     listens.hint();
     entities.hint();
     jobs.hint();
@@ -575,6 +591,7 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
     for (final fanOut in [
       userFanOut,
       reviewCountFanOut,
+      tasksCountFanOut,
       entityFanOut,
       jobsFanOut,
       healthFanOut,
@@ -584,6 +601,17 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
       serverHealthFanOut,
     ]) {
       fanOut.sweepUnhealthy();
+    }
+  }
+
+  // A job the server's restart cut short ends without a marker, so a count
+  // held above zero may be of work that is over. One that failed is
+  // [stateUnhealthy]'s.
+  void tasksStillCounted() {
+    if (!container.exists(activeTasksCountProvider)) return;
+    if (container.read(activeTasksCountProvider) case AsyncData(:final value)
+        when value > 0) {
+      tasksCount.hint();
     }
   }
 
@@ -676,6 +704,7 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
     switch (event.kind) {
       case 'job':
         jobs.hint();
+        tasksCount.hint();
       case 'health':
         health.hint();
       case 'task-progress':
@@ -706,6 +735,9 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
       case 'review':
         userHint();
         reviewCount.hint();
+      case 'task':
+        userHint();
+        tasksCount.hint();
       default:
         userHint();
     }
@@ -756,6 +788,7 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
         .listen((_) {
           unawaited(pinHeldCovers(container));
           stateUnhealthy();
+          tasksStillCounted();
         });
     socketBack = engine.networkBack;
     ref.onDispose(reachSub.cancel);

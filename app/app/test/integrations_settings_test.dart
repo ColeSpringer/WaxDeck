@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:waxdeck/src/auth/auth_controller.dart';
 import 'package:waxdeck/src/auth/oidc_flow.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/settings/integrations_sections.dart';
@@ -1301,6 +1302,28 @@ void main() {
       );
       expect(button(tester).busy, isFalse);
     });
+
+    for (final delivered in [true, false]) {
+      testWidgets('and once the page was left, a test that '
+          '${delivered ? 'arrived is no news' : 'failed is on the bell'}', (
+        tester,
+      ) async {
+        final repo = _adminRepo()..myNotificationTargets.add(target());
+        final at = DateTime.utc(2026, 9, 29, 12);
+        repo.onNotificationTargetTest = (_) =>
+            repo.myNotificationTargets[0] = delivered
+            ? target(lastSuccessAt: at)
+            : target(lastError: 'connection refused', lastErrorAt: at);
+        final container = await press(tester, repo);
+        await container.read(authControllerProvider.future);
+        await leaveScreen(tester, container);
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pumpAndSettle();
+        final said = shellMessageText(container.read(shellMessagesProvider));
+        if (delivered) expect(said, 'Test delivered');
+        expect(reportedOnBell(container), delivered ? isEmpty : [said]);
+      });
+    }
 
     testWidgets('and says why it failed', (tester) async {
       final repo = FakeRepository()..myNotificationTargets.add(target());

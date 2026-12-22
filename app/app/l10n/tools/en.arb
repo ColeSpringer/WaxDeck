@@ -492,9 +492,15 @@
       }
     }
   },
-  "toolsDismiss": "Dismiss",
-  "@toolsDismiss": {
-    "description": "Accessible name of the control that removes one finished task from the list."
+  "toolsDismissTask": "Dismiss {task}",
+  "@toolsDismissTask": {
+    "description": "Accessible name of the control that removes one finished task or library job from the list, naming it by its row title so rows are told apart.",
+    "placeholders": {
+      "task": {
+        "type": "String",
+        "example": "URL download: Long Division"
+      }
+    }
   },
   "toolsEmptyTitle": "No tasks",
   "@toolsEmptyTitle": {

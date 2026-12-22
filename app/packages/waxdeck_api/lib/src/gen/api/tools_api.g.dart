@@ -90,6 +90,13 @@ abstract interface class ToolsApi {
   /// DELETE, matching the library's bulk-delete idiom.
   Future<ToolTasksCleared> clearFinishedToolTasks({bool all = false});
 
+  /// `GET /tools/tasks/active`: Count the work under way.
+  ///
+  /// How many tool tasks and catalog jobs are under way, for a client that says
+  /// how much work is running without paging the lists. The `task` and `job`
+  /// sync markers say when to read it again.
+  Future<ActiveTaskCount> getActiveTaskCount();
+
   /// `GET /tools/tasks/{taskId}`: Inspect a tool task.
   ///
   /// Current state and progress. Task lifecycle changes also arrive over the

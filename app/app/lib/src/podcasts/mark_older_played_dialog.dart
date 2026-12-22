@@ -7,6 +7,7 @@ import '../player/play_progress.dart';
 import '../providers.dart';
 import '../shell/navigation_history.dart';
 import '../shell/semantics_ids.dart';
+import '../shell/sheet_note.dart';
 import '../shell/shell_messages.dart';
 import 'podcast_shelves.dart';
 import 'podcasts_controller.dart';
@@ -58,6 +59,10 @@ class _MarkOlderPlayedDialogState extends ConsumerState<MarkOlderPlayedDialog> {
   var _running = false;
   var _done = 0;
   var _total = 0;
+
+  /// Why the last run stopped, said in the dialog, which stays up over
+  /// the shell's bar.
+  String? _stopped;
 
   /// Set when the visitor closes the dialog mid-run, so the loop stops
   /// at the next episode rather than writing through a screen nobody is
@@ -116,6 +121,7 @@ class _MarkOlderPlayedDialogState extends ConsumerState<MarkOlderPlayedDialog> {
       _running = true;
       _done = 0;
       _total = 0;
+      _stopped = null;
     });
     final route = ModalRoute.of(context);
     // Read beside it, and for the same reason: this loop outlives the
@@ -142,11 +148,10 @@ class _MarkOlderPlayedDialogState extends ConsumerState<MarkOlderPlayedDialog> {
       episodes = await _backlog(_preset.cutoff(DateTime.now()));
     } on WaxDeckApiException catch (e) {
       if (_cancelled || !mounted) return;
-      setState(() => _running = false);
-      messenger.show(
-        l10n.podcastBacklogReadError(explainError(l10n, e)),
-        channel: ShellChannel.markOlder,
-      );
+      setState(() {
+        _running = false;
+        _stopped = l10n.podcastBacklogReadError(explainError(l10n, e));
+      });
       return;
     }
     if (mounted) setState(() => _total = episodes.length);
@@ -200,16 +205,15 @@ class _MarkOlderPlayedDialogState extends ConsumerState<MarkOlderPlayedDialog> {
     // one dismissed by its scrim or by back, on its way out with neither
     // set yet.
     if (_cancelled || !mounted || !(route?.isActive ?? false)) return;
-    if (failure != null) {
-      setState(() => _running = false);
-      messenger.show(
-        l10n.podcastMarkOlderStopped(done, failure),
-        channel: ShellChannel.markOlder,
-      );
+    if (failure case final why?) {
+      setState(() {
+        _running = false;
+        _stopped = l10n.podcastMarkOlderStopped(done, why);
+      });
       return;
     }
     closeFinished(route);
-    messenger.show(
+    messenger.answer(
       l10n.podcastMarkedPlayedTotal(done),
       channel: ShellChannel.markOlder,
     );
@@ -262,6 +266,10 @@ class _MarkOlderPlayedDialogState extends ConsumerState<MarkOlderPlayedDialog> {
                 ),
             ],
           ),
+          if (_stopped case final stopped?) ...<Widget>[
+            const SizedBox(height: WaxSpace.s16),
+            SheetNote(stopped),
+          ],
           if (_running) ...<Widget>[
             const SizedBox(height: WaxSpace.s16),
             WaxProgressBar(

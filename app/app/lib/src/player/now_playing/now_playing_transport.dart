@@ -145,8 +145,7 @@ mixin _NowPlayingTransport on _NowPlayingCore, _NowPlayingPark {
   /// A press that silenced playback: nothing starts again until another
   /// press says so, neither a start in flight nor the server coming back.
   void _holdForPress() {
-    _resumeOnReconnect = false;
-    _armedOnline = null;
+    _endWait();
     if (_startPlays != null) {
       _startPlays = false;
       _republishOpening();

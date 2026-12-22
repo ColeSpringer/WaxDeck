@@ -35,6 +35,7 @@ import 'output_volume.dart';
 import 'play_state_controller.dart';
 import 'playback_session.dart';
 import 'radio_face.dart';
+import 'star_rating_row.dart';
 import 'timeline_scope.dart';
 
 /// How far the spoken-word skips jump, per this device's Playback
@@ -272,9 +273,13 @@ class _PlayingDeckBarState extends ConsumerState<_PlayingDeckBar> {
           onStar: item == null || !wide
               ? null
               : (value) => unawaited(
-                  ref
-                      .read(playStateControllerProvider(item.pid).notifier)
-                      .setStarred(value),
+                  sayRefusedRating(
+                    context,
+                    () => ref
+                        .read(playStateControllerProvider(item.pid).notifier)
+                        .setStarred(value),
+                    location: WaxRoute.nowPlaying,
+                  ),
                 ),
           onExpand: () => context.pushOnce(WaxRoute.nowPlaying),
           onLongPress: item == null
@@ -413,7 +418,13 @@ class _RadioDeckBar extends ConsumerWidget {
           // bargain the star and the level already make here.
           onSaveSong:
               playback.nowPlaying != null && WaxSizeClass.of(context).hasSidebar
-              ? (_) => unawaited(saveNowPlayingSong(context, ref))
+              ? (_) => unawaited(
+                  saveNowPlayingSong(
+                    context,
+                    ref,
+                    location: WaxRoute.radioSaved,
+                  ),
+                )
               : null,
           // The player, like every other face of this bar: expanding
           // means "show me what is playing", which for a station is its
@@ -515,7 +526,7 @@ class _RemoteDeckBar extends ConsumerWidget {
     try {
       await work;
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainRefusal(l10n, e), channel: ShellChannel.remote);
+      messenger.answer(explainRefusal(l10n, e), channel: ShellChannel.remote);
     }
   }
 }

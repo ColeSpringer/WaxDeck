@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:waxdeck/src/l10n/explain_error.dart';
+import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/player/now_playing_controller.dart';
 import 'package:waxdeck/src/player/spoken_face.dart';
 import 'package:waxdeck/src/podcasts/show_screen.dart';
@@ -16,6 +18,7 @@ import 'fakes.dart';
 import 'localized_host.dart';
 import 'player_host.dart';
 import 'routed_host.dart';
+import 'sheet_notes.dart';
 import 'wax_finders.dart';
 
 const _showPid = 'pc-01JZX5N8QW3F4V9T2B7KDSHOW01';
@@ -1129,9 +1132,11 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(
-        shellMessageText(raisedMessage(tester)),
-        contains('as many bookmarks'),
+      // In the sheet, which is over the bar.
+      expectSaidIn(
+        tester,
+        find.byType(BottomSheet),
+        explainRefusal(AppLocalizationsEn(), repo.createBookmarkError!),
       );
       expect(
         find.bySemanticsIdentifier(SemanticsIds.playerBookmark(0)),

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 
 import '../books/book_summary.dart';
+import '../notifications/notifications_controller.dart';
 import '../player/now_playing_controller.dart';
 import '../player/now_playing_slot.dart';
 import '../providers.dart';
@@ -198,7 +199,10 @@ class QueueRecheck {
     if (slot is! ItemSlot) return;
     container
         .read(shellMessengerProvider)
-        .showLocalized((l10n) => l10n.queuePlayingGone);
+        .reportLocalized(
+          (l10n) => l10n.queuePlayingGone,
+          about: NotificationKind.playback,
+        );
   }
 }
 

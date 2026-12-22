@@ -39,7 +39,8 @@ const _ben = WaxDeckUser(
 );
 
 /// What the server holds for [who]: Ann has two entries waiting, an
-/// upload and a task; Ben one entry, and an upload and a task of his own.
+/// upload and a task, two things under way; Ben one entry, an upload and a
+/// task of his own, one under way.
 void _holdFor(FakeRepository repo, WaxDeckUser who) {
   final ann = who == _ann;
   final at = DateTime.utc(2026, 10, 1);
@@ -59,6 +60,7 @@ void _holdFor(FakeRepository repo, WaxDeckUser who) {
       state: 'staged',
       createdAt: at,
     )
+    ..activeTaskCount = ActiveTaskCount(toolTasks: ann ? 2 : 1, jobs: 0)
     ..toolTasksById.clear()
     ..toolTasksById['tt-${who.username}'] = ToolTask(
       id: 'tt-${who.username}',
@@ -544,6 +546,13 @@ void main() {
           'home\'s review count',
           pendingReviewCountProvider,
           (c) => c.read(pendingReviewCountProvider.future),
+          2,
+          1,
+        ),
+        (
+          'the active task count',
+          activeTasksCountProvider,
+          (c) => c.read(activeTasksCountProvider.future),
           2,
           1,
         ),

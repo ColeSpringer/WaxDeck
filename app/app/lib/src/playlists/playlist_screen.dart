@@ -10,6 +10,7 @@ import '../artwork/artwork_providers.dart';
 import '../l10n/l10n.dart';
 import '../library/item_menu.dart';
 import '../media_view.dart';
+import '../notifications/notifications_controller.dart';
 import '../player/now_playing_controller.dart';
 import '../player/play_progress.dart';
 import '../presenters/media_tiles.dart';
@@ -381,7 +382,7 @@ class _AddRowState extends ConsumerState<_AddRow> {
     _debounce?.cancel();
     _generation++;
     setState(() => _busy = true);
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final l10n = context.l10n;
     try {
       await ref.read(playlistDetailProvider(widget.pid).notifier).append(
@@ -396,12 +397,17 @@ class _AddRowState extends ConsumerState<_AddRow> {
       }
       // Confirmed with the screen left meanwhile too, through the
       // messenger read before the await.
-      messenger.show(
+      asked.messenger.answer(
         l10n.playlistAdded(hit.title),
         channel: ShellChannel.playlists,
       );
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainError(l10n, e), channel: ShellChannel.playlists);
+      asked.say(
+        explainError(l10n, e),
+        about: NotificationKind.playlists,
+        location: WaxRoute.playlist(widget.pid),
+        channel: ShellChannel.playlists,
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -603,11 +609,15 @@ class _ReorderableEntries extends ConsumerWidget {
       asked.refused(
         explainRefusal(l10n, e),
         inline: onConflict,
+        about: NotificationKind.playlists,
+        location: WaxRoute.playlist(pid),
         channel: ShellChannel.playlists,
       );
     } else {
-      asked.messenger.show(
+      asked.say(
         explainError(l10n, e),
+        about: NotificationKind.playlists,
+        location: WaxRoute.playlist(pid),
         channel: ShellChannel.playlists,
       );
     }

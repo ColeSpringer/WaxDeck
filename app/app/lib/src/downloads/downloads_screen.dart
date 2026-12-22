@@ -211,14 +211,17 @@ class _Overflow extends ConsumerWidget {
     switch (action) {
       case _DownloadsAction.removeFinished:
         final removed = await notifier.removeFinishedEpisodes();
-        messenger.show(
+        messenger.answer(
           removed == 0
               ? l10n.downloadsNoneFinished
               : l10n.downloadsRemovedEpisodes(removed),
           channel: ShellChannel.downloads,
         );
       case _DownloadsAction.refreshStale:
-        messenger.show(l10n.downloadsChecking, channel: ShellChannel.downloads);
+        messenger.answer(
+          l10n.downloadsChecking,
+          channel: ShellChannel.downloads,
+        );
         await notifier.refreshStale();
     }
   }

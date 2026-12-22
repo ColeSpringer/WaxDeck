@@ -8,23 +8,47 @@ import '../auth/auth_controller.dart';
 import '../l10n/l10n.dart';
 import '../providers.dart';
 import '../settings/notify_labels.dart';
+import '../shell/router.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 
 /// What a notification is about, and where it goes.
 ///
-/// Two families under one enum. The first is this device's own finished
-/// transfer, a row for as long as the session lasts because nothing on
-/// the server keeps it. The rest are the notification catalog's own
-/// events, which the server files in an inbox and which word themselves
-/// from the same table the per-target checklist reads. The sync stream's
-/// review, upload and task markers refetch their surfaces and mint no row.
+/// Two families under one enum. The first is this device's own: its
+/// finished transfer, and the surfaces a report is about (a message
+/// nobody had just asked for, see `ShellMessenger.report`), rows for as
+/// long as the session lasts because nothing on the server keeps them. The
+/// rest are the notification catalog's own events, which the server files
+/// in an inbox and which word themselves from the same table the
+/// per-target checklist reads. The sync stream's review, upload and task
+/// markers refetch their surfaces and mint no row.
 ///
 /// A closed set rather than free text, so the destination is decided in
 /// one place. A catalog event this build does not know still draws, in
 /// the server's own words, with nowhere better to go than this screen.
 enum NotificationKind {
-  download('download', WaxIcons.downloads, WaxRoute.downloads),
+  download('download', WaxIcons.downloads, WaxRoute.downloads, isHint: true),
+  playback('playback', WaxIcons.play, WaxRoute.nowPlaying, isHint: true),
+  radio('radio', WaxIcons.radio, WaxRoute.radio, isHint: true),
+  library('library', WaxIcons.library, WaxRoute.music, isHint: true),
+  playlists('playlists', WaxIcons.playlists, WaxRoute.playlists, isHint: true),
+  podcasts('podcasts', WaxIcons.podcasts, WaxRoute.podcasts, isHint: true),
+  uploads('uploads', WaxIcons.upload, WaxRoute.uploads, isHint: true),
+  reviewQueue(
+    'review-queue',
+    WaxIcons.hourglass,
+    WaxRoute.review,
+    isHint: true,
+  ),
+  settings('settings', WaxIcons.settings, WaxRoute.settings, isHint: true),
+  health('health', WaxIcons.warning, WaxRoute.health, isHint: true),
+  tasks('tasks', WaxIcons.refresh, WaxRoute.tasks, isHint: true),
+  administration(
+    'administration',
+    WaxIcons.admin,
+    WaxRoute.admin,
+    isHint: true,
+  ),
   signupRequested(
     'signup-requested',
     WaxIcons.hourglass,
@@ -54,7 +78,12 @@ enum NotificationKind {
   toolTaskFailed('tool-task-failed', WaxIcons.warning, WaxRoute.tasks),
   healthFixFinished('health-fix-finished', WaxIcons.success, WaxRoute.health);
 
-  const NotificationKind(this.token, this.glyph, this.location);
+  const NotificationKind(
+    this.token,
+    this.glyph,
+    this.location, {
+    this.isHint = false,
+  });
 
   /// The one name this kind has outside Dart: the server's event name,
   /// and what a row's identifier is built from. A Dart value's `name`
@@ -67,9 +96,10 @@ enum NotificationKind {
   final String location;
 
   /// Whether this kind is a session-local row rather than a catalog
-  /// event. It words itself from the bell's own copy; the catalog events
-  /// word themselves from the notify table.
-  bool get isHint => this == NotificationKind.download;
+  /// event. A download words itself from the bell's own copy and a report
+  /// brings its words; the catalog events word themselves from the notify
+  /// table.
+  final bool isHint;
 
   /// Whether the row is a queue of work somebody answers, which is
   /// what a resolve means for it: the check glyph marks the queue as
@@ -99,7 +129,14 @@ enum NotificationKind {
 
   /// What the row's overline says: the surface, not the change.
   String labelOf(AppLocalizations l10n) => switch (this) {
-    NotificationKind.reviewReady => l10n.bellSurfaceReview,
+    NotificationKind.playback => l10n.settingsSectionPlaybackTitle,
+    NotificationKind.radio => l10n.shellNavRadio,
+    NotificationKind.library => l10n.searchLibraryOverline,
+    NotificationKind.uploads => l10n.uploadsTitle,
+    NotificationKind.settings => l10n.settingsTitle,
+    NotificationKind.administration => l10n.shellNavAdmin,
+    NotificationKind.reviewReady ||
+    NotificationKind.reviewQueue => l10n.bellSurfaceReview,
     NotificationKind.download => l10n.bellSurfaceDownloads,
     NotificationKind.signupRequested => l10n.bellSurfaceAccounts,
     NotificationKind.backupCompleted ||
@@ -109,16 +146,21 @@ enum NotificationKind {
     NotificationKind.subscriptionFailed ||
     NotificationKind.gpodderDeviceRemoved ||
     NotificationKind.episodeArrived ||
-    NotificationKind.episodeDownloaded => l10n.bellSurfacePodcasts,
+    NotificationKind.episodeDownloaded ||
+    NotificationKind.podcasts => l10n.bellSurfacePodcasts,
     NotificationKind.importCompleted => l10n.bellSurfaceImports,
-    NotificationKind.playlistSynced => l10n.bellSurfacePlaylists,
+    NotificationKind.playlistSynced ||
+    NotificationKind.playlists => l10n.bellSurfacePlaylists,
     NotificationKind.jobFinished ||
     NotificationKind.jobFailed ||
-    NotificationKind.toolTaskFailed => l10n.bellSurfaceTasks,
-    NotificationKind.healthFixFinished => l10n.bellSurfaceHealth,
+    NotificationKind.toolTaskFailed ||
+    NotificationKind.tasks => l10n.bellSurfaceTasks,
+    NotificationKind.healthFixFinished ||
+    NotificationKind.health => l10n.bellSurfaceHealth,
   };
 
-  /// The one sentence a hint row says, or null for a catalog event.
+  /// The one sentence a finished transfer says, or null for a report,
+  /// which brings its own, and a catalog event.
   ///
   /// The kind's own rather than the recorder's, so a controller can
   /// record a row with no table to word it. Null rather than a fallback,
@@ -163,12 +205,20 @@ enum NotificationKind {
 /// One thing worth telling somebody about.
 ///
 /// Either an inbox row the server kept, which carries an [id] and
-/// survives a relaunch, or a session-local hint this client minted from
-/// a sync marker, which does not.
+/// survives a relaunch, or a session-local one of this device's own, which
+/// carries a [localId] and does not: a finished transfer, or a report
+/// (`ShellMessenger.report`), whose words, way in and run come with it.
 class WaxNotification {
   const WaxNotification({
     required this.at,
     this.id,
+    this.localId,
+    this.words,
+    this.details = const <String>[],
+    this.leadsTo,
+    this.open,
+    this.run,
+    this.subject,
     this.kind,
     this.event = '',
     this.serverTitle = '',
@@ -179,8 +229,35 @@ class WaxNotification {
     this.resolved = false,
   });
 
-  /// The inbox row this is, or null for a session-local hint.
+  /// The inbox row this is, or null for a session-local one.
   final String? id;
+
+  /// Which session-local row this is, one of its own for every time
+  /// something was said; null for an inbox row.
+  final int? localId;
+
+  /// A report's sentence in the locale drawing it, null for every other
+  /// row.
+  final String Function(AppLocalizations l10n)? words;
+
+  /// The lines a report has under its sentence on the Notifications screen,
+  /// which neither its bar nor the bell draws: the bell opens that screen
+  /// for them.
+  final List<String> details;
+
+  /// Where a report leads when that is not its kind's own surface.
+  final String? leadsTo;
+
+  /// Opens what a report holds and no location names; null where it only
+  /// leads somewhere.
+  final void Function()? open;
+
+  /// What a report's message coalesced by, and what it was about there: a
+  /// later report takes this row's place only with the same of both and the
+  /// same [location], and neither holding a result ([open]). The two are
+  /// what it is taken back by.
+  final Object? run;
+  final Object? subject;
 
   /// Null only for a catalog event this build does not know.
   final NotificationKind? kind;
@@ -212,45 +289,59 @@ class WaxNotification {
   final String? targetPid;
 
   /// Whether this has been dealt with: an inbox row stamped read, or a
-  /// hint whose destination has been visited.
+  /// session-local one somebody has been shown.
   final bool read;
 
   bool get fromInbox => id != null;
 
-  String get location => kind?.locationFor(targetPid) ?? WaxRoute.notifications;
+  /// Whether this is what a message left (see `ShellMessenger.report`).
+  bool get isReport => words != null;
+
+  /// What a row that can be deleted is deleted by, and addressed by: the
+  /// inbox row's id, or a report's own; null for a finished transfer,
+  /// which a visit takes away.
+  String? get rowId => id ?? (isReport ? 'local-$localId' : null);
+
+  String get location =>
+      leadsTo ?? kind?.locationFor(targetPid) ?? WaxRoute.notifications;
 
   /// The check means done, so only a queue that was answered wears it.
   WaxGlyph get glyph => resolved && (kind?.isQueue ?? false)
       ? WaxIcons.check
       : kind?.glyph ?? WaxIcons.bell;
 
-  /// What the row says. A hint says the bell's own sentence; a catalog
-  /// event says what the per-target checklist calls it, and an event
-  /// this build does not know says what the server called it.
-  String messageOf(AppLocalizations l10n) =>
-      kind?.hintMessageOf(l10n) ??
-      notifyRowTitle(
-        l10n,
-        event,
-        serverTitle,
-        count: count,
-        resolved: resolved,
-      );
+  /// What the row says. A finished transfer says the bell's own sentence;
+  /// a report names its surface, since a title is one line and its
+  /// sentence, which can be several, is its [detailOf]; a catalog event
+  /// says what the per-target checklist calls it, and an event this build
+  /// does not know says what the server called it.
+  String messageOf(AppLocalizations l10n) => isReport
+      ? surfaceOf(l10n)
+      : kind?.hintMessageOf(l10n) ??
+            notifyRowTitle(
+              l10n,
+              event,
+              serverTitle,
+              count: count,
+              resolved: resolved,
+            );
 
-  /// What the bell's line says after the surface: the count where the row
-  /// folded, the server's detail where it did not, so two rows of one
-  /// event read differently.
+  /// What the bell's line says after the surface: a report's sentence, its
+  /// [details] left to the screen, the count where the row folded, the
+  /// server's detail where it did not, so two rows of one event read
+  /// differently.
   String bellLineOf(AppLocalizations l10n) =>
-      kind == null ||
-          kind!.isHint ||
-          resolved ||
-          count > 1 ||
-          serverBody.isEmpty
-      ? messageOf(l10n)
-      : serverBody;
+      words?.call(l10n) ??
+      (kind == null ||
+              kind!.isHint ||
+              resolved ||
+              count > 1 ||
+              serverBody.isEmpty
+          ? messageOf(l10n)
+          : serverBody);
 
-  /// The line under the message: what happened, in the server's own
-  /// words.
+  /// The line under the message: what happened, in a report's own words
+  /// or the server's.
   ///
   /// The server's rather than the catalogue's, and this way round on
   /// purpose. The heading says which kind of thing happened and stays
@@ -261,6 +352,7 @@ class WaxNotification {
   /// Empty for a row the server sent no body for, and the catalogue's
   /// help is what fills that in.
   String detailOf(AppLocalizations l10n) {
+    if (words case final words?) return [words(l10n), ...details].join('\n');
     // A queue that was answered says so in its heading; the body names the
     // last entry that waited in it, which would contradict "cleared".
     if (resolved && (kind?.isQueue ?? false)) return '';
@@ -276,6 +368,13 @@ class WaxNotification {
   WaxNotification asRead() => WaxNotification(
     at: at,
     id: id,
+    localId: localId,
+    words: words,
+    details: details,
+    leadsTo: leadsTo,
+    open: open,
+    run: run,
+    subject: subject,
     kind: kind,
     event: event,
     serverTitle: serverTitle,
@@ -293,11 +392,12 @@ class WaxNotification {
   /// An inbox row is addressed by its own id, not by what it is about:
   /// the inbox keeps ninety days, so two nightly backups and two
   /// failures of one feed are all legitimately on the list at once, and
-  /// anything coarser would be one handle naming several rows. A hint
-  /// keeps the (kind, pid) form, which is unique because the session
-  /// list deduplicates on exactly that pair.
+  /// anything coarser would be one handle naming several rows. So are two
+  /// reports about one surface, each with an id for the session. A
+  /// finished transfer keeps the (kind, pid) form, which is unique because
+  /// there is one at most.
   String get semanticsId {
-    final row = id;
+    final row = rowId;
     if (row != null) {
       return SemanticsIds.notificationRow(kind?.token ?? event, row);
     }
@@ -310,15 +410,21 @@ class WaxNotification {
 }
 
 /// What only this device knows, for as long as the session lasts: its own
-/// finished transfer.
+/// finished transfer, and what it reported that nobody had just asked for
+/// (`ShellMessenger.report`).
 ///
 /// Session-scoped by design and not by omission: nothing on the server
 /// describes it, and nothing a second device would want told to it. The
 /// catalog events are the durable half and live in the inbox.
 ///
-/// One row, the latest: a sweep finishing forty downloads is one thing to
-/// say, most recently.
+/// One row for the transfers, the latest: a sweep finishing forty
+/// downloads is one thing to say, most recently. By the same reasoning one
+/// for each run of reports about one thing, and [reportCap] at most.
 class LocalNotifications extends Notifier<List<WaxNotification>> {
+  /// How many reports are kept, the oldest going first.
+  static const int reportCap = 20;
+
+  /// Newest first.
   @override
   List<WaxNotification> build() {
     // Rebuilt when the account changes, which is what empties the list:
@@ -328,24 +434,11 @@ class LocalNotifications extends Notifier<List<WaxNotification>> {
     // callback may not modify another provider at all - riverpod asserts
     // on it in debug and swallows it in release.
     ref.watch(signedInAccountProvider);
-    _seenAt = null;
     return const <WaxNotification>[];
   }
 
-  /// How far down the list the reader has been shown: the newest hint
-  /// the bell has drawn them, so the badge counts what has arrived
-  /// since. The newest hint drawn rather than the instant it was drawn
-  /// at, because those differ by whatever landed between the build and
-  /// the press, and that difference is news nobody was shown. Null
-  /// until the bell has drawn a hint - an inbox row carries a read
-  /// stamp of its own and never moves this one - which is why a first
-  /// launch with three hints badges three.
-  DateTime? _seenAt;
-
-  /// When the list was last looked at, for the view that draws a hint's
-  /// read state from it. A hint has nowhere durable to record one, so
-  /// "seen" is the whole of what read can mean for it.
-  DateTime? get seenAt => _seenAt;
+  /// The last [WaxNotification.localId] given out.
+  int _lastId = 0;
 
   /// Where the visitor is, as the router last reported it. Null before
   /// the first navigation, which is a launch that has not been anywhere
@@ -393,81 +486,173 @@ class LocalNotifications extends Notifier<List<WaxNotification>> {
     return at.path == to.path && _carries(at, to);
   }
 
+  /// Whether the page the visitor is on can be seen: the app is in front,
+  /// a desktop window without the focus included, and nothing (a sheet, a
+  /// dialog, a menu) lies over the page. The router's location says
+  /// neither, and a locked phone keeps the player's. True with no router of
+  /// the app's, whose history this asks first: without one there may be no
+  /// binding either.
+  bool get pageInSight {
+    final history = ref.read(waxHistoryProvider);
+    if (history == null) return true;
+    return !history.pagelessOnTop &&
+        switch (WidgetsBinding.instance.lifecycleState) {
+          null ||
+          AppLifecycleState.resumed ||
+          AppLifecycleState.inactive => true,
+          AppLifecycleState.hidden ||
+          AppLifecycleState.paused ||
+          AppLifecycleState.detached => false,
+        };
+  }
+
   /// Where the visitor is, for the inbox half's own dismissal rule.
   String? get here => _here;
 
-  /// How many rows arrived since the list was last opened.
-  int get unseen {
-    final seen = _seenAt;
-    if (seen == null) return state.length;
-    return state.where((n) => n.at.isAfter(seen)).length;
-  }
+  /// How many rows nobody has been shown.
+  int get unseen => state.where((row) => !row.read).length;
 
-  /// Marks seen exactly the news the bell drew, once its menu has been
-  /// read. Stamped from the newest drawn row rather than the clock, so
-  /// a hint landing after the build stays unseen; inbox rows have their own.
+  /// Marks read exactly the news the bell drew, once its menu has been
+  /// read: these rows rather than everything so far, so one landing after
+  /// the build stays unread. Inbox rows have a stamp of their own.
   void markSeen(Iterable<WaxNotification> drawn) {
-    var latest = _seenAt;
-    for (final row in drawn) {
-      if (row.fromInbox) continue;
-      if (latest == null || row.at.isAfter(latest)) latest = row.at;
-    }
-    if (latest == _seenAt) return;
-    _seenAt = latest;
-    // The badge is derived from state, so the notifier has to publish
-    // something for a widget watching it to redraw. A new list of the
-    // same rows is that something, and it is cheap: the rows are shared.
-    state = <WaxNotification>[...state];
+    final shown = {for (final row in drawn) row.localId};
+    _read((row) => shown.contains(row.localId));
   }
 
-  /// Marks every hint seen, drawn or not: reading everything is what
-  /// the reader asked for, where opening the bell only says what it
-  /// managed to show them.
-  void markAllSeen() {
-    _seenAt = DateTime.now();
-    state = <WaxNotification>[...state];
+  /// Marks one row read, for a report whose action was taken.
+  void markRead(int localId) => _read((row) => row.localId == localId);
+
+  /// Marks every row read, drawn or not: reading everything is what the
+  /// reader asked for, where opening the bell only says what it managed
+  /// to show them.
+  void markAllSeen() => _read((_) => true);
+
+  void _read(bool Function(WaxNotification row) which) {
+    if (!state.any((row) => !row.read && which(row))) return;
+    state = <WaxNotification>[
+      for (final row in state)
+        if (!row.read && which(row)) row.asRead() else row,
+    ];
   }
 
-  void clear() {
-    _seenAt = null;
-    state = const <WaxNotification>[];
+  void clear() => state = const <WaxNotification>[];
+
+  /// Takes [row], one of this device's own, off the list for good.
+  void delete(WaxNotification row) => _drop((r) => r.localId == row.localId);
+
+  void _drop(bool Function(WaxNotification row) which) {
+    if (!state.any(which)) return;
+    state = <WaxNotification>[
+      for (final row in state)
+        if (!which(row)) row,
+    ];
   }
 
-  /// Drops the rows [location] deals with, and remembers where the
+  /// Drops the finished transfer [location] deals with, reads the rows a
+  /// visit to the Notifications screen showed, and remembers where the
   /// visitor now is.
   ///
-  /// A notification is dealt with when its destination is visited. That
+  /// A transfer is dealt with when its destination is visited. That
   /// is the whole rule, and it is the router that knows when it
   /// happens - which is what makes it hold for every way of getting
   /// there: a row in the bell, a row on the notifications screen, a
-  /// link, the sidebar, or a search result. Rows the visit does not
-  /// answer stay, and a later event for the same thing arrives as a new
+  /// link, the sidebar, or a search result. A row the visit does not
+  /// answer stays, and a later event for the same thing arrives as a new
   /// row, because news arriving after you looked is news.
+  ///
+  /// A report is not: its surface never says what it said, the player
+  /// least of all what it skipped. The Notifications screen shows both, so
+  /// every row is read once that is left, and still reads Unread while it
+  /// is being read there.
   void dismissUnder(String location) {
+    final from = _here;
     _here = location;
-    final kept = <WaxNotification>[
-      for (final row in state)
-        if (!under(location, row.location)) row,
-    ];
-    if (kept.length == state.length) return;
-    state = kept;
+    _drop((row) => !row.isReport && under(location, row.location));
+    if (from != null &&
+        under(from, WaxRoute.notifications) &&
+        !under(location, WaxRoute.notifications)) {
+      markAllSeen();
+    }
   }
 
   /// Native only: web has no local download manager, so no transfer of
   /// its own to announce. Server-side fetches ride the stream above.
   void recordDownloadCompleted({DateTime? at}) {
-    final row = WaxNotification(
-      kind: NotificationKind.download,
-      event: NotificationKind.download.token,
-      at: at ?? DateTime.now(),
-    );
+    const kind = NotificationKind.download;
     // News about the screen in front of you is not news. Recording it
     // would badge the bell with a row whose only instruction is "go
     // where you already are", and there is nothing the reader could do
     // to make it go away.
-    if (_dealtWith(row.location)) return;
-    state = <WaxNotification>[row];
+    if (_dealtWith(kind.location)) return;
+    state = <WaxNotification>[
+      WaxNotification(
+        localId: ++_lastId,
+        kind: kind,
+        event: kind.token,
+        at: at ?? DateTime.now(),
+      ),
+      for (final row in state)
+        if (row.isReport) row,
+    ];
   }
+
+  /// Records a message raised through `ShellMessenger.report`, which is
+  /// the one caller, and answers its [WaxNotification.localId].
+  ///
+  /// It takes the place of the last one of its [run] about the same
+  /// [subject] that leads to the same place, unread again: a run of skipped
+  /// tracks is one row with the count it reached, and two entries refused,
+  /// or two shows that would not refresh, are two. One with no run is a row
+  /// of its own, and so is one that holds a result, which its row is the
+  /// only way back to. Raised with the place it leads to in sight it was
+  /// seen as it was said, so it is on record and badges nothing. One that
+  /// holds a result leads to something not on screen, so it badges wherever
+  /// the visitor is.
+  int recordReport(
+    String Function(AppLocalizations l10n) words, {
+    required NotificationKind about,
+    List<String> details = const <String>[],
+    String? location,
+    void Function()? open,
+    Object? run,
+    Object? subject,
+  }) {
+    final id = ++_lastId;
+    final target = location ?? about.location;
+    bool replaced(WaxNotification row) =>
+        run != null &&
+        open == null &&
+        row.open == null &&
+        row.run == run &&
+        row.subject == subject &&
+        row.location == target;
+    var reports = 1;
+    state = <WaxNotification>[
+      WaxNotification(
+        localId: id,
+        kind: about,
+        event: about.token,
+        words: words,
+        details: details,
+        leadsTo: location,
+        open: open,
+        run: run,
+        subject: subject,
+        at: DateTime.now(),
+        read: open == null && _dealtWith(target) && pageInSight,
+      ),
+      for (final row in state)
+        if (!row.isReport || !replaced(row) && ++reports <= reportCap) row,
+    ];
+    return id;
+  }
+
+  /// Takes the report on [run] about [subject] off the list, as its bar is
+  /// taken back: an offline start that made itself once the server was
+  /// back is no news.
+  void withdrawReport(Object run, Object subject) =>
+      _drop((row) => row.isReport && row.run == run && row.subject == subject);
 }
 
 final localNotificationsProvider =
@@ -496,8 +681,8 @@ class InboxState {
 /// seconds and report loading in between, which for a surface that is
 /// only ever a peek is a worse answer than showing what is known.
 ///
-/// Deliberately not merged with the session's hints here: this half is
-/// asynchronous, and a hint that had to wait for a round trip to badge
+/// Deliberately not merged with this device's own rows here: this half is
+/// asynchronous, and one that had to wait for a round trip to badge
 /// the bell would be slower than the thing it is announcing.
 class NotificationsController extends AsyncNotifier<InboxState> {
   /// How much of the inbox one read holds. The screen is a list, not an
@@ -582,7 +767,7 @@ class NotificationsController extends AsyncNotifier<InboxState> {
     state = AsyncData(_held);
   }
 
-  /// Marks every unread inbox row read, and the session's hints seen.
+  /// Marks every unread inbox row read, and this device's own rows.
   Future<void> markAllRead() async {
     ref.read(localNotificationsProvider.notifier).markAllSeen();
     _reached.clear();
@@ -594,7 +779,7 @@ class NotificationsController extends AsyncNotifier<InboxState> {
   }
 
   /// Empties both halves: the inbox on the server, and this session's
-  /// hints. Destructive and irreversible, so the affordance that calls
+  /// own rows. Destructive and irreversible, so the affordance that calls
   /// it confirms first.
   Future<void> clear() async {
     ref.read(localNotificationsProvider.notifier).clear();
@@ -635,7 +820,7 @@ class NotificationsController extends AsyncNotifier<InboxState> {
     );
   }
 
-  /// Deals with the rows [location] answers: the hints it drops, the
+  /// Deals with the rows [location] answers: the transfer it drops, the
   /// inbox rows it stamps read.
   ///
   /// A visited row leaves the bell and stays on the screen, greyed: the
@@ -796,7 +981,7 @@ final notificationsProvider =
     );
 
 /// What the bell and the notifications screen draw: the account's inbox
-/// merged with this session's own hints, newest first.
+/// merged with this device's own rows, newest first.
 class NotificationsView {
   const NotificationsView({
     required this.rows,
@@ -814,10 +999,9 @@ class NotificationsView {
   /// The badge: what has not been dealt with, from either half.
   int get badge => unreadInbox + unseenLocal;
 
-  /// The peek: what has not been dealt with, from either half. A hint
-  /// is dealt with by looking at the bell, which is the whole of what
-  /// reading one can mean; an inbox row by going where it points or by
-  /// saying so.
+  /// The peek: what has not been dealt with, from either half. A row
+  /// of this device's own is dealt with by being shown; an inbox row by
+  /// going where it points or by saying so.
   List<WaxNotification> get pending =>
       rows.where((row) => !row.read).toList(growable: false);
 }
@@ -825,25 +1009,17 @@ class NotificationsView {
 /// The two halves as one list, newest first.
 ///
 /// A plain provider over both, rather than one async read that owns
-/// them: the hints are synchronous, and merging here is what lets a
+/// them: this device's rows are synchronous, and merging here is what lets a
 /// finished download badge the bell in the frame it finished in.
 final notificationsViewProvider = Provider<NotificationsView>((ref) {
   final inbox = ref.watch(notificationsProvider).value ?? InboxState.empty;
-  final hints = ref.watch(localNotificationsProvider);
-  final notifier = ref.watch(localNotificationsProvider.notifier);
-  // A hint has no read stamp of its own to carry - nothing on the
-  // server keeps one - so "seen" is where its read state comes from,
-  // which is what lets the screen draw both halves under one rule.
-  final seen = notifier.seenAt;
-  final rows = <WaxNotification>[
-    ...inbox.rows,
-    for (final hint in hints)
-      if (seen != null && !hint.at.isAfter(seen)) hint.asRead() else hint,
-  ]..sort((a, b) => b.at.compareTo(a.at));
+  final own = ref.watch(localNotificationsProvider);
+  final rows = <WaxNotification>[...inbox.rows, ...own]
+    ..sort((a, b) => b.at.compareTo(a.at));
   return NotificationsView(
     rows: List<WaxNotification>.unmodifiable(rows),
     unreadInbox: inbox.unread,
-    unseenLocal: notifier.unseen,
+    unseenLocal: own.where((row) => !row.read).length,
   );
 });
 

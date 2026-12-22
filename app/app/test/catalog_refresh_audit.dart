@@ -325,11 +325,16 @@ final catalogRule = CatalogRule(
       'syncServer',
     }),
     'SystemApi': const {'health': 'liveness and the server\'s version'},
-    'ToolsApi': _each(
-      'tool tasks, on the user topic: a task names its item as it was '
-      'when the task was made',
-      {'listToolTasks', 'getToolTask'},
-    ),
+    'ToolsApi': {
+      ..._each(
+        'tool tasks, on the user topic: a task names its item as it was '
+        'when the task was made',
+        {'listToolTasks', 'getToolTask'},
+      ),
+      'getActiveTaskCount':
+          'how many tasks and jobs are under way, read again by the task '
+          'and job markers: a count, no item row',
+    },
     'UploadsApi': const {
       'listUploadTargets': 'the libraries an upload may name',
     },
@@ -395,6 +400,7 @@ final catalogRule = CatalogRule(
         },
       ),
       'clearFinishedJobs': 'clears finished jobs from the caller\'s list',
+      'clearJob': 'clears one finished job from the caller\'s list',
       'cancelJob':
           'stops a scan, an analysis or an enrichment between files: what '
           'it wrote before it stopped reaches the client through the '

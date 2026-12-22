@@ -66,9 +66,11 @@
     "hardcoded-copy": 1
   },
   "lib/src/connect/device_picker.dart": {
+    "answered-refusal": 1,
     "prose-slot-args": 1
   },
   "lib/src/connect/remote_screen.dart": {
+    "answered-refusal": 1,
     "prose-slot-args": 1
   },
   "lib/src/connect/remote_session.dart": {
@@ -90,6 +92,7 @@
     "prose-slot-args": 1
   },
   "lib/src/health/folds_section.dart": {
+    "answered-refusal": 2,
     "prose-slot-args": 1
   },
   "lib/src/health/health_screen.dart": {
@@ -122,6 +125,15 @@
   "lib/src/metadata/release_workbench.dart": {
     "prose-slot-args": 1
   },
+  "lib/src/music/album_play.dart": {
+    "answered-refusal": 1
+  },
+  "lib/src/music/album_screen.dart": {
+    "answered-refusal": 2
+  },
+  "lib/src/music/listing_screen.dart": {
+    "answered-refusal": 1
+  },
   "lib/src/music/music_hub_screen.dart": {
     "prose-slot-args": 1
   },
@@ -129,7 +141,14 @@
     "prose-slot-args": 1
   },
   "lib/src/organize/organize_screen.dart": {
+    "answered-refusal": 1,
     "prose-slot-args": 3
+  },
+  "lib/src/player/deck_bar_host.dart": {
+    "answered-refusal": 1
+  },
+  "lib/src/player/now_playing/now_playing_failure.dart": {
+    "answered-refusal": 1
   },
   "lib/src/player/player_screen.dart": {
     "error-state-home": 1,
@@ -138,8 +157,14 @@
   "lib/src/player/visualizer_screen.dart": {
     "prose-slot-args": 1
   },
+  "lib/src/playlists/playlist_actions.dart": {
+    "answered-refusal": 2
+  },
   "lib/src/playlists/playlist_import.dart": {
     "prose-slot-args": 1
+  },
+  "lib/src/playlists/playlist_play.dart": {
+    "answered-refusal": 1
   },
   "lib/src/playlists/rule_editor_screen.dart": {
     "prose-slot-args": 1
@@ -147,17 +172,29 @@
   "lib/src/podcasts/add_podcast.dart": {
     "prose-slot-args": 1
   },
+  "lib/src/podcasts/podcasts_screen.dart": {
+    "answered-refusal": 1
+  },
+  "lib/src/podcasts/show_actions.dart": {
+    "answered-refusal": 1
+  },
   "lib/src/podcasts/show_screen.dart": {
     "prose-slot-args": 1
   },
   "lib/src/podcasts/subscription_settings_sheet.dart": {
     "prose-slot-args": 5
   },
+  "lib/src/queue/queue_drag.dart": {
+    "answered-refusal": 1
+  },
   "lib/src/radio/radio_saved_menu.dart": {
     "prose-slot-args": 1
   },
   "lib/src/radio/radio_saved_screen.dart": {
     "prose-slot-args": 1
+  },
+  "lib/src/radio/radio_screen.dart": {
+    "answered-refusal": 1
   },
   "lib/src/review/review_entry_screen.dart": {
     "prose-slot-args": 1
@@ -201,7 +238,11 @@
     "prose-slot-args": 3
   },
   "lib/src/tools/tasks_screen.dart": {
+    "answered-refusal": 2,
     "raw-ink": 1
+  },
+  "lib/src/uploads/add_to_library.dart": {
+    "answered-refusal": 1
   },
   "lib/src/uploads/uploads_screen.dart": {
     "prose-slot-args": 1

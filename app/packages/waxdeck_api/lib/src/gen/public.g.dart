@@ -304,7 +304,7 @@ export 'models/sync.g.dart'
         ServerSyncPage;
 export 'models/system.g.dart' show ServerHealth, ServerStreaming;
 export 'models/tools.g.dart'
-    show ToolTaskPage, ToolTaskPagePaging, ToolTasksCleared;
+    show ActiveTaskCount, ToolTaskPage, ToolTaskPagePaging, ToolTasksCleared;
 export 'models/uploads.g.dart'
     show
         UploadBatch,

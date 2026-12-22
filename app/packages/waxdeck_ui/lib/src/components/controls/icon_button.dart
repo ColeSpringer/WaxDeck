@@ -47,7 +47,7 @@ class WaxIconButton extends StatelessWidget {
   final String? badge;
 
   /// A dot on the glyph where a count has no room: the control's menu
-  /// holds one. [badge] wins when both are set.
+  /// holds something waiting. [badge] wins when both are set.
   final bool dot;
 
   /// The spoken value, read after [label]: what a [badge] or a [dot]

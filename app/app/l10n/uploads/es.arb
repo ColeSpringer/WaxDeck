@@ -76,6 +76,8 @@
   "uploadsReceiving": "Recibiendo",
   "uploadsReconnecting": "Se perdió la conexión, reintentando",
   "uploadsRetry": "Reintentar la subida",
+  "uploadsRunFailed": "{count, plural, =1{1 archivo no se subió} other{{count} archivos no se subieron}}",
+  "uploadsRunMore": "{count, plural, =1{y 1 más} other{y {count} más}}",
   "uploadsSessionsTitle": "Subidas anteriores",
   "uploadsSkippedDrm": "{count, plural, =1{Se ha omitido 1 archivo de Audible. El audio con DRM no se puede reproducir.} other{Se han omitido {count} archivos de Audible. El audio con DRM no se puede reproducir.}}",
   "uploadsSkippedUnsupported": "{count, plural, =1{Se ha omitido 1 archivo no compatible} other{Se han omitido {count} archivos no compatibles}}",

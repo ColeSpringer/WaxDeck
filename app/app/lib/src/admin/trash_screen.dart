@@ -3,10 +3,12 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
+import '../shell/asked_from.dart';
 import '../shell/async_box_face.dart';
 import '../shell/pending_actions.dart';
+import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
-import '../shell/shell_messages.dart';
 import 'admin_console.dart';
 import 'admin_providers.dart';
 
@@ -21,7 +23,7 @@ class TrashScreen extends ConsumerWidget {
     TrashEntry entry,
   ) async {
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final restoring = ref.read(trashProvider.notifier);
     // A second restore of one entry finds it gone and says so after the
     // first one's success.
@@ -30,9 +32,13 @@ class TrashScreen extends ConsumerWidget {
       () async {
         try {
           await restoring.restore(entry.id);
-          messenger.show(l10n.adminTrashRestored(entry.name));
+          asked.messenger.answer(l10n.adminTrashRestored(entry.name));
         } on WaxDeckApiException catch (error) {
-          messenger.show(explainError(l10n, error));
+          asked.say(
+            explainError(l10n, error),
+            about: NotificationKind.administration,
+            location: asked.location,
+          );
         }
       },
     );
@@ -46,7 +52,7 @@ class TrashScreen extends ConsumerWidget {
     WidgetRef ref,
     TrashEntry entry,
   ) async {
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final l10n = context.l10n;
     final confirmed = await showDialog<bool>(
       context: context,
@@ -71,11 +77,15 @@ class TrashScreen extends ConsumerWidget {
     if (confirmed != true) return;
     try {
       final reclaimed = await ref.read(trashProvider.notifier).purge(entry.id);
-      messenger.show(
+      asked.messenger.answer(
         l10n.adminTrashPurged(entry.name, l10n.formatBytes(reclaimed)),
       );
     } on WaxDeckApiException catch (error) {
-      messenger.show(explainError(l10n, error));
+      asked.say(
+        explainError(l10n, error),
+        about: NotificationKind.administration,
+        location: asked.location,
+      );
     }
   }
 
@@ -83,7 +93,7 @@ class TrashScreen extends ConsumerWidget {
   /// holding precisely because somebody might want them back, and it is
   /// one press away from the row that restores one.
   Future<void> _empty(BuildContext context, WidgetRef ref) async {
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final l10n = context.l10n;
     final confirmed = await showTypedConfirm(
       context,
@@ -103,7 +113,7 @@ class TrashScreen extends ConsumerWidget {
         try {
           final result = await container.read(trashProvider.notifier).empty();
           final size = l10n.formatBytes(result.reclaimedBytes);
-          messenger.show(
+          asked.say(
             result.skippedReadOnly > 0
                 ? l10n.adminTrashEmptiedKept(
                     result.purged,
@@ -111,9 +121,15 @@ class TrashScreen extends ConsumerWidget {
                     result.skippedReadOnly,
                   )
                 : l10n.adminTrashEmptied(result.purged, size),
+            about: NotificationKind.administration,
+            location: WaxRoute.trash,
           );
         } on WaxDeckApiException catch (error) {
-          messenger.show(explainError(l10n, error));
+          asked.say(
+            explainError(l10n, error),
+            about: NotificationKind.administration,
+            location: WaxRoute.trash,
+          );
         }
       },
     );
@@ -275,7 +291,7 @@ class _ArtworkCacheCard extends ConsumerWidget {
   const _ArtworkCacheCard();
 
   Future<void> _clear(BuildContext context, WidgetRef ref) async {
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final l10n = context.l10n;
     final confirmed = await showDialog<bool>(
       context: context,
@@ -299,14 +315,20 @@ class _ArtworkCacheCard extends ConsumerWidget {
     if (confirmed != true) return;
     try {
       final result = await ref.read(thumbnailCacheProvider.notifier).clear();
-      messenger.show(
+      asked.say(
         l10n.adminThumbsCleared(
           result.removed,
           l10n.formatBytes(result.freedBytes),
         ),
+        about: NotificationKind.administration,
+        location: WaxRoute.trash,
       );
     } on WaxDeckApiException catch (error) {
-      messenger.show(explainError(l10n, error));
+      asked.say(
+        explainError(l10n, error),
+        about: NotificationKind.administration,
+        location: WaxRoute.trash,
+      );
     }
   }
 

@@ -219,6 +219,25 @@ test('a rule the server cannot fix says why, and one it can runs as a job', asyn
     expect(after.rules.find((r) => r.rule === 'missing-lyrics')?.failing).toBe(
       lyrics!.failing - 1,
     );
+
+    // The finished row has its own dismiss, which hides it from this list
+    // and leaves the job.
+    const isClear = (r: Request) =>
+      r.url().endsWith(`/jobs/${start.jobPid}/clear`) && r.method() === 'POST';
+    const cleared = app.page.waitForResponse((r) => isClear(r.request()), {
+      timeout: T.fetch,
+    });
+    await clickUntilRequested(
+      app.page,
+      app.admin.control(SemanticsIds.jobDismiss(start.jobPid!)),
+      isClear,
+    );
+    expect((await cleared).status()).toBe(204);
+    await expect(row).toBeHidden();
+    const listed = await app.api.get('/jobs', { query: { limit: 50 } });
+    expect((listed.jobs ?? []).map((j) => j.pid)).not.toContain(start.jobPid);
+    const kept = await app.api.get('/jobs/{pid}', { path: { pid: start.jobPid! } });
+    expect(kept.state).toBe('done');
   } finally {
     await app.api.put('/library/enrichment/sources', { data: { sources: saved } });
   }

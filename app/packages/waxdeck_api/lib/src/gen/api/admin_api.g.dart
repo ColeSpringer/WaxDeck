@@ -179,6 +179,17 @@ abstract interface class AdminApi {
   /// Administrators only.
   Future<bool> setLibraryFolderFallback(String libraryPid, bool on);
 
+  /// `POST /jobs/{pid}/clear`: Clear one ended catalog job from the caller's
+  /// list.
+  ///
+  /// Hides one catalog job that has ended (`done`, `failed`, `crashed` or
+  /// `canceled`) from the caller's `GET /jobs`. The job is not deleted: other
+  /// administrators still list it, `GET /jobs/{pid}` is unaffected, and an
+  /// organize run can still be undone. A job still running answers `conflict`,
+  /// and an unknown pid `not-found`. Clearing one already cleared answers `204`
+  /// again. Administrators only.
+  Future<void> clearJob(String pid);
+
   /// `GET /jobs`: List recent catalog jobs.
   ///
   /// Recent catalog jobs, newest first: `limit` of them, after any still
@@ -187,10 +198,11 @@ abstract interface class AdminApi {
   /// removal (`remove-root`), which list with their result. A finished job that
   /// answers its own request (an upload's `import`, a `delete`, one for a whole
   /// deletion request, a trash `restore` or `purge-trash`) is left out too, and
-  /// lists only while it runs. Jobs the caller cleared
-  /// (`POST /jobs/clear-finished`) are left out. A job left out takes no place
-  /// on the page: the server reads back through as many as the 800 newest jobs
-  /// to fill it. The `job` sync marker says when to read again. Administrators
+  /// lists only while it runs. Jobs the caller cleared, all the ended ones at
+  /// once (`POST /jobs/clear-finished`) or one at a time
+  /// (`POST /jobs/{pid}/clear`), are left out. A job left out takes no place on
+  /// the page: the server reads back through as many as the 800 newest jobs to
+  /// fill it. The `job` sync marker says when to read again. Administrators
   /// only.
   Future<List<Job>> listJobs();
 
@@ -199,10 +211,11 @@ abstract interface class AdminApi {
   ///
   /// Hides every catalog job that has ended (`done`, `failed`, `crashed` or
   /// `canceled`) from the caller's `GET /jobs`, and answers how many that list
-  /// held, a page of it or not. Running jobs stay. The jobs themselves are not
-  /// deleted: other administrators still list them, `GET /jobs/{pid}` is
-  /// unaffected, and an organize run can still be undone. A job that ends after
-  /// the call lists as usual. Administrators only.
+  /// held, a page of it or not; a job already cleared on its own
+  /// (`POST /jobs/{pid}/clear`) is not counted again. Running jobs stay. The
+  /// jobs themselves are not deleted: other administrators still list them,
+  /// `GET /jobs/{pid}` is unaffected, and an organize run can still be undone.
+  /// A job that ends after the call lists as usual. Administrators only.
   Future<int> clearFinishedJobs();
 
   /// `GET /admin/audit`: List admin-action audit events.

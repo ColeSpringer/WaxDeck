@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:waxdeck/src/artwork/artwork_providers.dart';
+import 'package:waxdeck/src/auth/auth_controller.dart';
 import 'package:waxdeck/src/l10n/explain_error.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_es.dart';
@@ -15,11 +16,13 @@ import 'package:waxdeck/src/music/album_detail.dart';
 import 'package:waxdeck/src/music/album_screen.dart';
 import 'package:waxdeck/src/music/listing_screen.dart';
 import 'package:waxdeck/src/music/music_controllers.dart';
+import 'package:waxdeck/src/notifications/notifications_controller.dart';
 import 'package:waxdeck/src/queue/queue_state.dart';
 import 'package:waxdeck/src/shell/navigation_history.dart';
 import 'package:waxdeck/src/shell/router.dart';
 import 'package:waxdeck/src/shell/routes.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
+import 'package:waxdeck/src/shell/sheet_note.dart';
 import 'package:waxdeck/src/shell/shell_messages.dart';
 import 'package:waxdeck/src/uploads/file_picker_port.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
@@ -28,7 +31,9 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import 'app_host.dart';
 import 'fake_browser.dart';
 import 'fakes.dart';
+import 'router_stack.dart';
 import 'row_finders.dart';
+import 'sheet_notes.dart';
 
 const _album = 'al-01JZX5N8QW3F4V9T2B7KDALBUM';
 const _regrouped = 'al-01JZX5N8QW3F4V9T2B7KDNEWER';
@@ -1186,6 +1191,27 @@ void main() {
             'them under "File tags out of sync with the catalog"',
       ]);
       expect(raised.last.actionSemanticsId, SemanticsIds.entityStripsOpen);
+      // The merge moved the page, not the curator: they went along with it.
+      expect(reportedOnBell(_containerOf(tester)), isEmpty);
+    });
+
+    testWidgets('an album saved once its workbench was left is no news', (
+      tester,
+    ) async {
+      final repo = holding(null);
+      await _pump(tester, repo);
+      final raised = _raised(tester);
+      final container = _containerOf(tester);
+      await container.read(authControllerProvider.future);
+      final gate = repo.editEntityGate = Completer<void>();
+      await clearMbid(tester);
+      routerOf(tester).go(WaxRoute.notifications);
+      await tester.pump(const Duration(seconds: 1));
+      gate.complete();
+      await tester.pumpAndSettle();
+
+      expect(raised.map(shellMessageText), ['Saved']);
+      expect(reportedOnBell(container), isEmpty);
     });
 
     testWidgets('a clear that left nothing owed just says Saved', (
@@ -1552,7 +1578,12 @@ void main() {
     expect(raised.map(shellMessageText), [
       'Edited 2 tracks\nThe edited tracks moved to a new album entry.',
     ]);
-    expect(raised.single.actionLabel, 'Open it');
+    expect(raised.single.actionLabelIn(AppLocalizationsEn()), 'Open it');
+    // On the bell too, leading to the album the tracks moved to.
+    expect(
+      container.read(notificationsViewProvider).rows.single.location,
+      WaxRoute.metadata(_regrouped),
+    );
     expect(
       container
           .read(musicItemsProvider(listing))
@@ -2417,5 +2448,407 @@ void main() {
         );
       });
     }
+  });
+
+  // A sheet lies over the page the shell draws its bar on, so what it has
+  // to say it says itself.
+  group('what the album and bulk sheets say for themselves', () {
+    final en = AppLocalizationsEn();
+    const refusal = WaxDeckApiException(
+      code: 'invalid-request',
+      message: 'a barcode takes digits',
+      statusCode: 400,
+    );
+    const unwritten = <WriteBackFailure>[
+      WriteBackFailure(filePid: 'fl-1', path: 'a.flac', reason: 'denied'),
+    ];
+    Finder albumSheet() => _byId(SemanticsIds.albumEditor);
+    Finder bulkSheet() => _byId(SemanticsIds.workbenchBulkPane);
+
+    Future<FakeRepository> openAlbum(
+      WidgetTester tester, {
+      Size size = const Size(500, 900),
+    }) async {
+      final repo = _seeded(_repo());
+      await _pump(tester, repo, size: size);
+      if (size.width < 700) {
+        await tester.tap(_byId(SemanticsIds.workbenchAlbumRow));
+        await tester.pumpAndSettle();
+      }
+      return repo;
+    }
+
+    Future<void> type(WidgetTester tester, Finder field, String value) async {
+      await tester.ensureVisible(field);
+      await tester.pumpAndSettle();
+      await tester.enterText(field, value);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> press(WidgetTester tester, String id) async {
+      await tester.ensureVisible(_byId(id));
+      await tester.pumpAndSettle();
+      await tester.tap(_byId(id));
+      await tester.pump();
+    }
+
+    Future<void> saveLabel(WidgetTester tester, String value) async {
+      await type(tester, _byId(SemanticsIds.metadataField('label')), value);
+      await press(tester, SemanticsIds.metadataSave);
+    }
+
+    testWidgets('an album save refused is said in the sheet until the next '
+        'try', (tester) async {
+      final repo = await openAlbum(tester);
+      final raised = _raised(tester);
+
+      repo.metadataError = refusal;
+      await saveLabel(tester, 'Harbour');
+      await tester.pumpAndSettle();
+      final said = explainRefusal(en, refusal);
+      expectSaidIn(tester, albumSheet(), said);
+      expect(raised, isEmpty);
+
+      repo.metadataError = null;
+      final gate = repo.editEntityGate = Completer<void>();
+      await press(tester, SemanticsIds.metadataSave);
+      expect(find.text(said), findsNothing);
+      gate.complete();
+      await tester.pumpAndSettle();
+      expectSaidIn(tester, albumSheet(), 'Saved');
+      expect(raised, isEmpty);
+    });
+
+    testWidgets('a refused album save leaves Save in view under the line, on '
+        'a phone', (tester) async {
+      final repo = _seeded(_repo());
+      await _openInApp(tester, repo, size: const Size(390, 844));
+      await tester.tap(_byId(SemanticsIds.workbenchAlbumRow));
+      await tester.pumpAndSettle();
+      await type(tester, _byId(SemanticsIds.metadataField('label')), 'Harbour');
+      // Scrolled until Save stands at the foot of the sheet, as a thumb
+      // stops at it.
+      final save = _byId(SemanticsIds.metadataSave);
+      unawaited(Scrollable.ensureVisible(tester.element(save), alignment: 1));
+      await tester.pumpAndSettle();
+      final foot = tester.getRect(save).bottom;
+      repo.metadataError = refusal;
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+
+      expectSaidIn(tester, albumSheet(), explainRefusal(en, refusal));
+      expect(tester.getRect(save).bottom, lessThanOrEqualTo(foot + 1));
+    });
+
+    testWidgets('an album save refused once its sheet was dismissed is on '
+        'the bell', (tester) async {
+      final repo = await openAlbum(tester);
+      final gate = repo.editEntityGate = Completer<void>();
+      await saveLabel(tester, 'Harbour');
+
+      await _dismissSheet(tester, SemanticsIds.albumEditor);
+      repo.metadataError = refusal;
+      gate.complete();
+      await tester.pumpAndSettle();
+
+      expect(reportedOnBell(_containerOf(tester)), [
+        explainRefusal(en, refusal),
+      ]);
+    });
+
+    testWidgets('an album save refused beside its list uses the bar', (
+      tester,
+    ) async {
+      final repo = await openAlbum(tester, size: const Size(1200, 2000));
+      final raised = _raised(tester);
+      repo.metadataError = refusal;
+      await saveLabel(tester, 'Harbour');
+      await tester.pumpAndSettle();
+
+      expect(raised.map(shellMessageText), [explainRefusal(en, refusal)]);
+      expect(find.text(explainRefusal(en, refusal)), findsNothing);
+    });
+
+    for (final wide in <bool>[false, true]) {
+      testWidgets('files an album save could not write are said '
+          '${wide ? 'on the bar' : 'in the sheet'}', (tester) async {
+        final repo = await openAlbum(
+          tester,
+          size: wide ? const Size(1200, 2000) : const Size(500, 900),
+        );
+        repo.entityEditResult = const MetadataEditResult(
+          applied: true,
+          writeBackFailures: unwritten,
+        );
+        final raised = _raised(tester);
+        await saveLabel(tester, 'Harbour');
+        await tester.pumpAndSettle();
+
+        if (wide) {
+          expect(raised.map(shellMessageText), [en.metadataWriteBackWarning]);
+        } else {
+          expectSaidIn(tester, albumSheet(), en.metadataWriteBackWarning);
+          expect(raised, isEmpty);
+        }
+      });
+    }
+
+    testWidgets('a rewrite refused or landed is said in the sheet', (
+      tester,
+    ) async {
+      final repo = await openAlbum(tester);
+      final raised = _raised(tester);
+      repo.metadataError = refusal;
+      await rewriteAlbum(tester, 'Renamed Harbour');
+      expectSaidIn(tester, albumSheet(), explainRefusal(en, refusal));
+      expect(raised, isEmpty);
+
+      repo
+        ..metadataError = null
+        ..renameEntityResult = const EntityRenameResult(
+          entityPid: _album,
+          outcome: EntityRenameOutcome.renamed,
+          members: 2,
+          credits: 0,
+          writeBackFailures: unwritten,
+        );
+      await press(tester, SemanticsIds.albumRewriteApply);
+      await tester.pumpAndSettle();
+      await tester.tap(_byId(SemanticsIds.albumRewriteConfirm));
+      await tester.pumpAndSettle();
+
+      expect(find.text(explainRefusal(en, refusal)), findsNothing);
+      expectSaidIn(
+        tester,
+        albumSheet(),
+        'Rewrote 2 tracks\n${en.metadataWriteBackWarning}',
+      );
+      expect(raised, isEmpty);
+    });
+
+    /// [words] on the shell's bar with [action], once the sheet over it is
+    /// closed: it waited there, and the bell has no row of what was read.
+    Future<void> expectWaitingOnBar(
+      WidgetTester tester, {
+      required String inside,
+      required String words,
+      required String action,
+    }) async {
+      expect(reportedOnBell(_containerOf(tester)), isEmpty);
+      // Longer than a covered bar with nothing to offer is kept.
+      await tester.pump(const Duration(seconds: 6));
+      await _dismissSheet(tester, inside);
+
+      final bar = find.byType(WaxMessageBar);
+      expect(
+        find.descendant(of: bar, matching: find.text(words)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: bar, matching: find.text(action)),
+        findsOneWidget,
+      );
+      expect(reportedOnBell(_containerOf(tester)), isEmpty);
+    }
+
+    for (final writeBack in [false, true]) {
+      testWidgets(
+        'what an album save leaves owed${writeBack ? ' after a write' : ''} '
+        'is said in the sheet, its offer waiting on the bar',
+        (tester) async {
+          final repo = _seeded(_repo())
+            ..entityEditResult = const MetadataEditResult(
+              applied: true,
+              stripsOwed: 2,
+            );
+          await _openInApp(tester, repo, size: const Size(500, 900));
+          await tester.tap(_byId(SemanticsIds.workbenchAlbumRow));
+          await tester.pumpAndSettle();
+          if (writeBack) {
+            await press(tester, SemanticsIds.metadataWriteback);
+            await tester.pumpAndSettle();
+          }
+          await saveLabel(tester, 'Harbour');
+          await tester.pumpAndSettle();
+
+          final owed = writeBack
+              ? en.musicEntityStripsOwedHealth(2, en.healthWriteUnsynced)
+              : en.musicEntityStripsOwedCount(2);
+          expectSaidIn(tester, albumSheet(), owed);
+          final line = tester.widget<SheetNote>(
+            find.widgetWithText(SheetNote, owed),
+          );
+          await expectWaitingOnBar(
+            tester,
+            inside: SemanticsIds.albumEditor,
+            words: owed,
+            action: writeBack ? en.commonOpen : en.musicEntityStripsOwedWrite,
+          );
+          // The save landed: this is what is left to do, not a failure.
+          expect(line.failed, isFalse);
+        },
+      );
+    }
+
+    testWidgets('a bulk save that moves its tracks is said in the sheet, its '
+        'door waiting on the bar', (tester) async {
+      final repo = _seeded(_repo())..bulkEditRegroupsTo = _regrouped;
+      await _openInApp(tester, repo, size: const Size(500, 900));
+      await tester.longPress(_trackRow('tr-A'));
+      await tester.pumpAndSettle();
+      await tester.tap(_byId(SemanticsIds.workbenchBulkEdit));
+      await tester.pumpAndSettle();
+      await type(
+        tester,
+        _byId(SemanticsIds.workbenchBulkField('album')),
+        'Renamed Harbour',
+      );
+      await tester.tap(_byId(SemanticsIds.workbenchBulkSave));
+      await tester.pumpAndSettle();
+
+      final said = '${en.metadataBulkEdited(1)}\n${en.metadataBulkRegrouped}';
+      expectSaidIn(tester, bulkSheet(), said);
+      await expectWaitingOnBar(
+        tester,
+        inside: SemanticsIds.workbenchBulkPane,
+        words: said,
+        action: en.metadataBulkOpenNewAlbum,
+      );
+    });
+
+    /// The two tracks checked and, at [size]'s narrow end, the bulk sheet
+    /// opened over them.
+    Future<FakeRepository> openBulk(
+      WidgetTester tester, {
+      Size size = const Size(500, 900),
+    }) async {
+      final repo = _seeded(_repo());
+      await _pump(tester, repo, size: size);
+      await tester.longPress(_trackRow('tr-A'));
+      await tester.pumpAndSettle();
+      if (size.width < 700) {
+        await tester.tap(_byId(SemanticsIds.workbenchBulkEdit));
+      } else {
+        await tester.tap(_trackRow('tr-B'));
+      }
+      await tester.pumpAndSettle();
+      return repo;
+    }
+
+    Future<void> saveArtist(WidgetTester tester) async {
+      await type(
+        tester,
+        _byId(SemanticsIds.workbenchBulkField('artist')),
+        'The Harbour Lights',
+      );
+      await tester.tap(_byId(SemanticsIds.workbenchBulkSave));
+      await tester.pump();
+    }
+
+    testWidgets('a bulk save refused is said in the sheet until the next try, '
+        'and so is what it came to', (tester) async {
+      final repo = await openBulk(tester);
+      final raised = _raised(tester);
+      repo.metadataError = refusal;
+      await saveArtist(tester);
+      await tester.pumpAndSettle();
+      final said = explainRefusal(en, refusal);
+      expectSaidIn(tester, bulkSheet(), said);
+      expect(raised, isEmpty);
+
+      repo.metadataError = null;
+      final gate = repo.bulkEditGate = Completer<void>();
+      await tester.tap(_byId(SemanticsIds.workbenchBulkSave));
+      await tester.pump();
+      expect(find.text(said), findsNothing);
+      gate.complete();
+      await tester.pumpAndSettle();
+
+      expectSaidIn(tester, bulkSheet(), en.metadataBulkEdited(1));
+      expect(raised, isEmpty);
+    });
+
+    testWidgets('files a bulk save could not write are the banner\'s while '
+        'the sheet is up', (tester) async {
+      final repo = await openBulk(tester);
+      repo.bulkWriteBackFailures = unwritten;
+      await press(tester, SemanticsIds.metadataWriteback);
+      await tester.pumpAndSettle();
+      await saveArtist(tester);
+      await tester.pumpAndSettle();
+
+      expect(find.text(en.metadataWriteBackWarning), findsOneWidget);
+      expectSaidIn(tester, bulkSheet(), en.metadataBulkEdited(1));
+    });
+
+    testWidgets('a bulk save that lands once its sheet was dismissed says '
+        'which files kept their old tags', (tester) async {
+      final repo = await openBulk(tester);
+      repo.bulkWriteBackFailures = unwritten;
+      await press(tester, SemanticsIds.metadataWriteback);
+      await tester.pumpAndSettle();
+      final gate = repo.bulkEditGate = Completer<void>();
+      await saveArtist(tester);
+
+      await _dismissSheet(tester, SemanticsIds.workbenchBulkPane);
+      gate.complete();
+      await tester.pumpAndSettle();
+
+      expect(reportedOnBell(_containerOf(tester)), [
+        '${en.metadataBulkEdited(1)}\n${en.metadataWriteBackWarning}',
+      ]);
+    });
+
+    testWidgets('a bulk save that lands once its form has gone says which '
+        'files kept their old tags', (tester) async {
+      final repo = await openBulk(tester, size: const Size(1200, 2000));
+      repo.bulkWriteBackFailures = unwritten;
+      await press(tester, SemanticsIds.metadataWriteback);
+      await tester.pumpAndSettle();
+      final gate = repo.bulkEditGate = Completer<void>();
+      final raised = _raised(tester);
+      await saveArtist(tester);
+
+      // The save bar spins until the gate opens, so nothing settles.
+      await tester.ensureVisible(_byId(SemanticsIds.workbenchSelectToggle));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(_byId(SemanticsIds.workbenchSelectToggle));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(_byId(SemanticsIds.workbenchDiscardConfirm));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(_byId(SemanticsIds.workbenchBulkPane), findsNothing);
+      gate.complete();
+      await tester.pumpAndSettle();
+
+      expect(raised.map(shellMessageText), [
+        '${en.metadataBulkEdited(2)}\n${en.metadataWriteBackWarning}',
+      ]);
+    });
+
+    // The tracks leave the release, and the form over them goes with them.
+    testWidgets('a bulk save that moves its tracks beside the list says which '
+        'files kept their old tags', (tester) async {
+      final repo = await openBulk(tester, size: const Size(1200, 2000));
+      repo
+        ..bulkWriteBackFailures = unwritten
+        ..bulkEditRegroupsTo = _regrouped;
+      await press(tester, SemanticsIds.metadataWriteback);
+      await tester.pumpAndSettle();
+      final raised = _raised(tester);
+      await type(
+        tester,
+        _byId(SemanticsIds.workbenchBulkField('album')),
+        'Renamed Harbour',
+      );
+      await tester.tap(_byId(SemanticsIds.workbenchBulkSave));
+      await tester.pumpAndSettle();
+
+      expect(
+        raised.map(shellMessageText).single,
+        contains(en.metadataWriteBackWarning),
+      );
+    });
   });
 }

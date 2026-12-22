@@ -128,21 +128,46 @@ class _ReviewCountServer extends FakeRepository {
   }
 }
 
-/// The review destination as the frame was handed it.
-WaxDestination _reviewEntry(WidgetTester tester) => tester
+/// A destination below the domains, as the frame was handed it.
+WaxDestination _secondary(WidgetTester tester, WaxNavTarget target) => tester
     .widget<WaxShellFrame>(find.byType(WaxShellFrame))
     .secondary
     .whereType<WaxNavLink>()
     .map((link) => link.destination)
-    .firstWhere((d) => d.name == WaxNavTarget.review.name);
+    .firstWhere((d) => d.name == target.name);
 
-/// The sidebar's review row, as a screen reader finds it.
-SemanticsNode _reviewRow(WidgetTester tester) => tester.getSemantics(
-  find.descendant(
-    of: find.byType(WaxSidebar),
-    matching: find.bySemanticsLabel('Review queue'),
-  ),
-);
+/// The sidebar's row named [label], as a screen reader finds it.
+SemanticsNode _sidebarRow(WidgetTester tester, String label) =>
+    tester.getSemantics(
+      find.descendant(
+        of: find.byType(WaxSidebar),
+        matching: find.bySemanticsLabel(label),
+      ),
+    );
+
+WaxDestination _reviewEntry(WidgetTester tester) =>
+    _secondary(tester, WaxNavTarget.review);
+
+SemanticsNode _reviewRow(WidgetTester tester) =>
+    _sidebarRow(tester, 'Review queue');
+
+/// A server with [tasks] tool tasks and [jobs] library jobs under way, and
+/// [unread] notifications.
+FakeRepository _busyServer({int tasks = 0, int jobs = 0, int unread = 0}) =>
+    FakeRepository()
+      ..activeTaskCount = ActiveTaskCount(toolTasks: tasks, jobs: jobs)
+      ..inbox = <ServerNotification>[
+        for (var i = 0; i < unread; i++)
+          ServerNotification(
+            id: 'nf-$i',
+            event: 'feed-disabled',
+            title: 'Feed',
+            body: '',
+            createdAt: DateTime.utc(2026, 10, 1),
+            updatedAt: DateTime.utc(2026, 10, 1),
+            count: 1,
+          ),
+      ];
 
 /// Presses system back the way the platform does.
 ///
@@ -1346,6 +1371,122 @@ void main() {
     });
   });
 
+  group('the sidebar counts active tasks and unread notifications', () {
+    testWidgets('tool tasks and library jobs read as one count beside Tasks', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await _pumpShell(tester, server: _busyServer(tasks: 2, jobs: 1));
+
+      expect(_secondary(tester, WaxNavTarget.tasks).badge, '3');
+      expect(
+        find.descendant(of: find.byType(WaxSidebar), matching: find.text('3')),
+        findsOneWidget,
+      );
+      final row = _sidebarRow(tester, 'Tasks');
+      expect(row.value, '3 active');
+      semantics.dispose();
+    });
+
+    testWidgets('unread notifications read beside Notifications', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await _pumpShell(tester, server: _busyServer(unread: 2));
+
+      expect(_secondary(tester, WaxNavTarget.notifications).badge, '2');
+      expect(
+        find.descendant(of: find.byType(WaxSidebar), matching: find.text('2')),
+        findsOneWidget,
+      );
+      expect(_sidebarRow(tester, 'Notifications').value, '2 unread');
+      semantics.dispose();
+    });
+
+    testWidgets('nothing under way and nothing unread draws nothing', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      final server = _busyServer();
+      await _pumpShell(tester, server: server);
+
+      expect(server.activeTaskCountReads, greaterThan(0));
+      expect(_secondary(tester, WaxNavTarget.tasks).badge, isNull);
+      expect(_secondary(tester, WaxNavTarget.notifications).badge, isNull);
+      expect(_sidebarRow(tester, 'Tasks').value, isEmpty);
+      expect(_sidebarRow(tester, 'Notifications').value, isEmpty);
+      semantics.dispose();
+    });
+
+    testWidgets('an account without the Tasks row never reads the count', (
+      tester,
+    ) async {
+      final server = _busyServer(tasks: 2);
+      await _pumpShell(tester, user: _listener, server: server);
+
+      expect(find.text('Tasks'), findsNothing);
+      expect(server.activeTaskCountReads, 0);
+    });
+
+    // A scan under way is nobody's to answer, so it is a count and no dot.
+    for (final (what, server, label, spoken, waiting) in [
+      (
+        'an active task leaves the account control as it is',
+        () => _busyServer(tasks: 2),
+        'Tasks',
+        '2 active',
+        '',
+      ),
+      (
+        'an unread notification dots the account control',
+        () => _busyServer(unread: 1),
+        'Notifications',
+        '1 unread',
+        'Something waiting',
+      ),
+      (
+        'an unread notification beside a task dots the account control',
+        () => _busyServer(tasks: 2, unread: 1),
+        'Tasks',
+        '2 active',
+        'Something waiting',
+      ),
+    ]) {
+      testWidgets('compact: $what, its row the count', (tester) async {
+        final semantics = tester.ensureSemantics();
+        await _pumpShell(tester, size: const Size(400, 800), server: server());
+
+        expect(
+          tester.getSemantics(find.bySemanticsLabel('Account')).value,
+          waiting,
+        );
+
+        await tester.tap(find.bySemanticsLabel('Account'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text(label));
+        await tester.pumpAndSettle();
+        final row = tester
+            .getSemantics(find.bySemanticsLabel(label))
+            .getSemanticsData();
+        expect(row.value, spoken);
+        semantics.dispose();
+      });
+    }
+
+    testWidgets("a running task leaves the rail's overflow with no dot", (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await _pumpShell(
+        tester,
+        size: const Size(700, 900),
+        server: _busyServer(tasks: 2),
+      );
+      expect(tester.getSemantics(find.bySemanticsLabel('More')).value, isEmpty);
+      semantics.dispose();
+    });
+  });
+
   testWidgets('a console location lights the console row', (tester) async {
     final container = await _pumpShell(tester, size: const Size(1000, 1400));
     container.read(routerProvider).go(WaxRoute.trash);
@@ -1573,7 +1714,7 @@ void main() {
     // One bar serves the whole app, so hiding unconditionally would take
     // down an error nobody has read.
     final container = await _pumpShell(tester);
-    container.read(shellMessengerProvider).show('Could not save');
+    container.read(shellMessengerProvider).answer('Could not save');
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 750));
 

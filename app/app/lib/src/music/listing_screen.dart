@@ -245,8 +245,8 @@ class _MusicListingScreenState extends ConsumerState<MusicListingScreen>
     // Read before the await: what the shuffle answers is said with the
     // listing left too.
     final messenger = ref.read(shellMessengerProvider);
-    void report(String message) =>
-        messenger.show(message, channel: ShellChannel.listing);
+    void answer(String message) =>
+        messenger.answer(message, channel: ShellChannel.listing);
     final ItemPage page;
     try {
       // A bucket shuffles through the random list scoped to itself, so
@@ -269,7 +269,7 @@ class _MusicListingScreenState extends ConsumerState<MusicListingScreen>
       // A shuffle that fetched nothing has to say so: the button is
       // fire-and-forget, so an unreported failure is a control that does
       // nothing at all.
-      report(explainError(l10n, error));
+      answer(explainError(l10n, error));
       return;
     }
     // The play itself is the listing's: it needs this screen's `ref`.
@@ -281,7 +281,7 @@ class _MusicListingScreenState extends ConsumerState<MusicListingScreen>
           shuffle: true,
           source: _source(page.items, cursor: page.nextCursor, seed: page.seed),
         );
-    if (!queued) report(l10n.musicShuffleNothingPlayable);
+    if (!queued) answer(l10n.musicShuffleNothingPlayable);
   }
 
   @override

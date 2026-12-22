@@ -10,19 +10,17 @@ import '../downloads/downloads_controller.dart';
 import '../l10n/l10n.dart';
 import '../library/item_menu.dart';
 import '../library/item_play.dart';
-import '../notifications/notifications_bell.dart';
 import '../player/play_progress.dart';
 import '../podcasts/episode_actions.dart';
 import '../podcasts/podcast_shelves.dart';
 import '../presenters/media_tiles.dart';
 import '../review/review_controller.dart';
-import '../search/search_chrome.dart';
 import '../sync/sync_providers.dart';
-import '../shell/account_chrome.dart';
 import '../shell/async_sliver_face.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/shell_messages.dart';
+import '../shell/tab_root_actions.dart';
 import '../uploads/add_to_library.dart';
 import '../uploads/audio_drop_area.dart';
 import '../uploads/uploads_controller.dart';
@@ -71,8 +69,6 @@ class HomeScreen extends ConsumerWidget {
         title: l10n.homeTitle,
         semanticsId: SemanticsIds.homeScreen,
         actions: <Widget>[
-          const SearchAction(),
-          const NotificationsBell(),
           // Adding audio is a primary action and home is where it
           // belongs: every other surface is about one medium, and what
           // a listener drops in may be any of them. Top-right, because
@@ -88,7 +84,7 @@ class HomeScreen extends ConsumerWidget {
               semanticsId: SemanticsIds.homeAdd,
               onPressed: () => showAddToLibrarySheet(context, ref),
             ),
-          const AccountAction(),
+          ...homeTabActions,
         ],
         onRefresh: () => refreshHome(ref),
         slivers: <Widget>[

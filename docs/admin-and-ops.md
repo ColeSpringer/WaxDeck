@@ -1025,7 +1025,9 @@ once they end; only its starter hears of it while it runs (the watcher's
 scans notify nobody). Task and job progress streams live over the
 WebSocket channel; `GET /api/v1/tools/tasks/{id}/events` serves a task's
 lifecycle as server-sent events for anything that prefers a plain HTTP
-stream.
+stream. The number beside Tasks in the sidebar counts what is queued or
+running: your own tasks, or for an administrator everyone's and the
+running catalog jobs.
 
 An administrator can cancel a running scan, analysis or enrichment pass,
 whoever or whatever started it (an administrator, the schedule, the
@@ -1137,4 +1139,6 @@ tasks stay either way. On the Tasks screen either sweep makes a second
 call, `POST /api/v1/jobs/clear-finished`, which hides the
 administrator's own finished library jobs, for that administrator only;
 `POST /api/v1/tools/tasks/clear-finished` alone hides no catalog jobs.
+A finished library job's row has its own dismiss too, which hides that
+one job for that administrator only (`POST /api/v1/jobs/{pid}/clear`).
 The jobs themselves stay, and the prune never touches them.

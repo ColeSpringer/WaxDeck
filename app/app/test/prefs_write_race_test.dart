@@ -535,6 +535,9 @@ void main() {
         h.container.read(shellMessagesProvider)?.resolve(_l10n),
         'Some settings changed offline were not saved',
       );
+      expect(reportedOnBell(h.container), [
+        'Some settings changed offline were not saved',
+      ]);
       expect(loaded.pinned, ['AL-1']);
     });
 

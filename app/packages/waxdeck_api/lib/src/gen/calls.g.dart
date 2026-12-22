@@ -248,6 +248,14 @@ mixin _AdminCalls on _WaxDeckTransport implements AdminApi {
         );
       });
 
+  Future<Response<Object?>> _clearJob(String pid) =>
+      _send('POST', '/jobs/${Uri.encodeComponent(pid)}/clear');
+
+  @override
+  Future<void> clearJob(String pid) => _guard(() async {
+    await _clearJob(pid);
+  });
+
   Future<Response<Object?>> _listJobs({int? limit = 50}) =>
       _send('GET', '/jobs', query: {'limit': ?limit});
 
@@ -5441,6 +5449,19 @@ mixin _ToolsCalls on _WaxDeckTransport implements ToolsApi {
     onSendProgress: onSendProgress,
     validateStatus: validateStatus,
   );
+
+  Future<Response<Object?>> _getActiveTaskCount() =>
+      _send('GET', '/tools/tasks/active');
+
+  @override
+  Future<ActiveTaskCount> getActiveTaskCount() => _guard(() async {
+    final response = await _getActiveTaskCount();
+    return _decode(
+      response,
+      'getActiveTaskCount',
+      (v, at) => decodeActiveTaskCount(wireObject(v, at), _wire),
+    );
+  });
 
   Future<Response<Object?>> _getToolTask(String taskId) =>
       _send('GET', '/tools/tasks/${Uri.encodeComponent(taskId)}');

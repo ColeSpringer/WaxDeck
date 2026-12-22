@@ -6,7 +6,9 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart' show BuildContext;
 
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../providers.dart';
+import '../shell/asked_from.dart';
 import '../shell/navigation_history.dart';
 import '../shell/routes.dart';
 import '../shell/shell_messages.dart';
@@ -28,7 +30,7 @@ Future<void> openGenreByLabel(
 }) async {
   final router = GoRouter.of(context);
   final from = pageOnTop(router);
-  final messenger = ref.read(shellMessengerProvider);
+  final asked = AskedFrom.of(context);
   final l10n = context.l10n;
   try {
     final page = await ref
@@ -67,14 +69,19 @@ Future<void> openGenreByLabel(
     if (await stillShowing(router, from)) {
       open();
     } else {
-      messenger.show(
+      asked.messenger.report(
         l10n.musicGenreReady(genre),
-        actionLabel: l10n.commonOpen,
-        onAction: open,
+        about: NotificationKind.library,
+        open: open,
         channel: channel,
       );
     }
   } on WaxDeckApiException catch (e) {
-    messenger.show(explainError(l10n, e), channel: channel);
+    asked.say(
+      explainError(l10n, e),
+      about: NotificationKind.library,
+      location: WaxRoute.musicIndex(MusicDimension.genres),
+      channel: channel,
+    );
   }
 }

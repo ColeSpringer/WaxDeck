@@ -13,6 +13,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import 'app_host.dart';
 import 'fakes.dart';
 import 'player_host.dart';
+import 'sheet_notes.dart';
 
 const _trackPid = 'tr-01JZX5N8QW3F4V9T2B7KDSHARE1';
 const _showPid = 'pc-01JZX5N8QW3F4V9T2B7KDSHOW01';
@@ -161,12 +162,15 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(repo.createShareCalls.single.pid, _episodePid);
-    expect(
-      shellMessageText(raisedMessage(tester)),
+    // In the dialog, which stays up for another try.
+    expectSaidIn(
+      tester,
+      find.byType(ShareLinkDialog),
       'That episode has no audio a link could play: the server has not '
       'fetched any, and its feed offers none to stream. If the show has '
       'audio for it, fetch it first.',
     );
+    expect(raisedMessage(tester), isNull);
   });
 
   testWidgets('a link minted after the dialog was dismissed is still '

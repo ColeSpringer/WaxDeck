@@ -52,7 +52,7 @@ void seekLiveOrReport(
   }
   ref
       .read(shellMessengerProvider)
-      .show(
+      .answer(
         context.l10n.podcastCueStartsAt(kind.name, formatCueTimestamp(ms)),
         channel: ShellChannel.episodes,
       );

@@ -2173,6 +2173,42 @@ void main() {
       semantics.dispose();
     });
 
+    testWidgets('a count of nothing that waits draws in its row and no dot '
+        'on the control over it', (tester) async {
+      const running = <WaxNavEntry>[
+        WaxNavLink(
+          WaxDestination(
+            name: 'tasks',
+            label: 'Tasks',
+            glyph: WaxIcons.refresh,
+            badge: '2',
+            badgeLabel: '2 active',
+            badgeWaits: false,
+          ),
+        ),
+      ];
+      final semantics = tester.ensureSemantics();
+      await _pumpFrame(tester, size: const Size(700, 900), secondary: running);
+      expect(find.byType(BadgeDot), findsNothing);
+      expect(tester.getSemantics(find.bySemanticsLabel('More')).value, '');
+      await tester.tap(find.bySemanticsLabel('More'));
+      await tester.pumpAndSettle();
+      expect(find.byType(BadgePill), findsOneWidget);
+      expect(
+        tester
+            .getSemantics(find.bySemanticsLabel('Tasks'))
+            .getSemanticsData()
+            .value,
+        '2 active',
+      );
+
+      await tester.pumpWidget(const SizedBox());
+      await _pumpButton(tester, entries: running);
+      expect(find.byType(BadgeDot), findsNothing);
+      expect(tester.getSemantics(find.bySemanticsLabel('Account')).value, '');
+      semantics.dispose();
+    });
+
     for (final entry in <String, List<WaxNavEntry>>{
       'a destination': _badgedSecondary,
       'a group': const <WaxNavEntry>[

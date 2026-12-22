@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../providers.dart';
 import '../shell/shell_messages.dart';
 import 'add_to_library.dart';
@@ -101,11 +102,15 @@ class _ShareIntakeGateState extends ConsumerState<ShareIntakeGate>
         );
         batchId = batch.id;
       } on WaxDeckApiException catch (e) {
-        messenger.show(explainError(l10n, e), channel: ShellChannel.uploads);
+        messenger.report(
+          explainError(l10n, e),
+          about: NotificationKind.uploads,
+        );
         return;
       }
     }
     await untilUploadsListed(container.read(uploadsProvider.future));
+    final failures = UploadFailures(messenger, l10n);
     for (final file in files) {
       // Measured here rather than inside the upload, so a refusal can
       // be told against the allowance as a picked file's is.
@@ -127,17 +132,14 @@ class _ShareIntakeGateState extends ConsumerState<ShareIntakeGate>
               through: repository,
             );
       } on WaxDeckApiException catch (e) {
-        messenger.show(
-          l10n.uploadsFileFailed(
-            file.name,
-            explainUploadRefusal(
-              l10n,
-              e,
-              sizeBytes: size,
-              quota: container.read(uploadsProvider).value?.quota,
-            ),
+        failures.add(
+          file.name,
+          explainUploadRefusal(
+            l10n,
+            e,
+            sizeBytes: size,
+            quota: container.read(uploadsProvider).value?.quota,
           ),
-          channel: ShellChannel.uploads,
         );
       }
     }
@@ -145,7 +147,10 @@ class _ShareIntakeGateState extends ConsumerState<ShareIntakeGate>
       try {
         await repository.completeUploadBatch(batchId);
       } on WaxDeckApiException catch (e) {
-        messenger.show(explainError(l10n, e), channel: ShellChannel.uploads);
+        messenger.report(
+          explainError(l10n, e),
+          about: NotificationKind.uploads,
+        );
       }
       container.invalidate(uploadsProvider);
     }

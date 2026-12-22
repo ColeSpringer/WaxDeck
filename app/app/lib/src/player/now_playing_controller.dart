@@ -11,6 +11,7 @@ import '../connect/connect_controller.dart';
 import '../connect/connect_providers.dart';
 import '../connectivity/connectivity_port.dart';
 import '../l10n/explain_error.dart';
+import '../notifications/notifications_controller.dart';
 import '../providers.dart';
 import '../settings/client_prefs.dart';
 import '../settings/prefs_controller.dart';
@@ -278,6 +279,21 @@ abstract class _NowPlayingCore extends Notifier<NowPlaying> {
   /// continue by itself. Read only while [_resumeOnReconnect] holds.
   bool _saidOffline = false;
 
+  /// Ends the wait for the server's return, any way but by the start being
+  /// made ([_NowPlayingFailure._onServerBack]). An offer that promised to
+  /// play on by itself goes with it, off the bar and the bell; one that
+  /// said only what failed stays, as why the music stopped.
+  void _endWait() {
+    final promised = _resumeOnReconnect && _saidOffline;
+    _resumeOnReconnect = false;
+    _armedOnline = null;
+    if (promised) {
+      ref
+          .read(shellMessengerProvider)
+          .withdraw(ShellChannel.startRetry, _startOffer);
+    }
+  }
+
   /// A load of the app's own is opening the item and means to play it:
   /// a start in flight, or the live session reopening its stream
   /// ([PlaybackSession.reopening]). The engine reads stopped through
@@ -380,9 +396,10 @@ class NowPlayingController extends _NowPlayingCore
         if (!ref.mounted || code != 'transcode-limited') return;
         ref
             .read(shellMessengerProvider)
-            .showLocalized(
+            .reportLocalized(
               (l10n) =>
                   midStream ? l10n.playerGaplessPaused : l10n.playerGaplessBusy,
+              about: NotificationKind.playback,
               channel: ShellChannel.gapless,
             );
       },

@@ -4,8 +4,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 // Override lives here rather than in the root library.
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:waxdeck/src/auth/auth_controller.dart';
 import 'package:waxdeck/src/connect/connect_providers.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
+import 'package:waxdeck/src/notifications/notifications_controller.dart';
 import 'package:waxdeck/src/player/player_screen.dart';
 import 'package:waxdeck/src/player/radio_face.dart';
 import 'package:waxdeck/src/providers.dart';
@@ -201,6 +203,33 @@ void main() {
       AppLocalizationsEn().radioCouldNotTune('Coastal FM'),
     );
     expect(find.byType(PlayerScaffold), findsNothing);
+  });
+
+  testWidgets('a station that will not come back says so', (tester) async {
+    final repo = FakeRepository()..radioStationsByPid[_stationPid] = _station();
+    final engine = FakeEngine();
+    final container = await _pumpTuned(
+      tester,
+      repo: repo,
+      engine: engine,
+      extra: [signedInAccountProvider.overrideWith((ref) => 'ada')],
+    );
+
+    // Gone quiet, and the stream refused when play is pressed again.
+    await engine.pause();
+    engine.failNextLoad = true;
+    await container.read(radioPlaybackProvider.notifier).toggle();
+    await tester.pumpAndSettle();
+
+    expect(container.read(radioPlaybackProvider).station, isNull);
+    final said = AppLocalizationsEn().radioCouldNotTune('Coastal FM');
+    expect(
+      container.read(shellMessagesProvider)?.resolve(AppLocalizationsEn()),
+      said,
+    );
+    final row = container.read(localNotificationsProvider).single;
+    expect(row.words!(AppLocalizationsEn()), said);
+    expect(row.kind, NotificationKind.radio);
   });
 
   testWidgets('a stop under an open dialog leaves the dialog alone', (

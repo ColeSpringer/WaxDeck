@@ -2218,13 +2218,16 @@ void main() {
     test(
       'a start that fails offline says so and offers to try again',
       () async {
-        final h = _harness();
+        final h = _harness(
+          extra: [signedInAccountProvider.overrideWithValue('us-1')],
+        );
         h.container.read(liveLinkProvider.notifier).report(connected: false);
         h.repo.playInfoError = offline;
         h.container.playback;
         h.container.queue.playNow([_a, _b], source: _album);
         await pumpEventQueue();
         await pumpEventQueue();
+        expect(reportedOnBell(h.container), [_l10n.playerOfflineStart]);
 
         final message = h.container.read(shellMessagesProvider);
         expect(message?.resolve(_l10n), _l10n.playerOfflineStart);
@@ -2238,9 +2241,12 @@ void main() {
     );
 
     test(
-      'a start that failed offline plays once the connection is back',
+      'a start that failed offline plays once the connection is back, and is '
+      'no news then',
       () async {
-        final h = _harness();
+        final h = _harness(
+          extra: [signedInAccountProvider.overrideWithValue('us-1')],
+        );
         final link = h.container.read(liveLinkProvider.notifier)
           ..report(connected: false);
         h.repo.playInfoError = offline;
@@ -2249,11 +2255,13 @@ void main() {
         await pumpEventQueue();
         await pumpEventQueue();
         expect(h.container.read(nowPlayingProvider).error, isNotNull);
+        expect(reportedOnBell(h.container), hasLength(1));
 
         h.repo.playInfoError = null;
         link.report(connected: true);
         await pumpEventQueue();
         await pumpEventQueue();
+        expect(reportedOnBell(h.container), isEmpty);
 
         final now = h.container.read(nowPlayingProvider);
         expect(now.error, isNull);
@@ -2264,6 +2272,58 @@ void main() {
         await pumpEventQueue();
       },
     );
+
+    for (final (how, end)
+        in <(String, Future<void> Function(ProviderContainer container))>[
+          (
+            'another start',
+            (container) async => container.queue.playNow([_c], source: _album),
+          ),
+          (
+            'a pause from outside',
+            (container) => container.playback.transportPause(),
+          ),
+          (
+            'a station',
+            (container) =>
+                container.read(radioPlaybackProvider.notifier).play(_station()),
+          ),
+          ('the queue emptied', (container) async => container.queue.clear()),
+        ]) {
+      test('the promise to play on once the connection is back goes with '
+          '$how, and a plain failure stays', () async {
+        for (final down in [true, false]) {
+          final h = _harness(
+            extra: [signedInAccountProvider.overrideWithValue('us-1')],
+          );
+          // Not known down, it promises nothing.
+          if (down) {
+            h.container
+                .read(liveLinkProvider.notifier)
+                .report(connected: false);
+          }
+          h.repo.playInfoError = offline;
+          h.container.playback;
+          h.container.queue.playNow([_a, _b], source: _album);
+          await pumpEventQueue();
+          await pumpEventQueue();
+          final failed = _l10n.playerCouldNotStart(testItem(_a).title);
+          expect(reportedOnBell(h.container), [
+            down ? _l10n.playerOfflineStart : failed,
+          ]);
+
+          h.repo.playInfoError = null;
+          await end(h.container);
+          await pumpEventQueue();
+          await pumpEventQueue();
+          expect(reportedOnBell(h.container), down ? isEmpty : [failed]);
+
+          await h.container.read(radioPlaybackProvider.notifier).stop();
+          h.container.queue.clear();
+          await pumpEventQueue();
+        }
+      });
+    }
 
     test('a track that drops while it plays offline plays on once the '
         'connection is back', () async {
@@ -3223,7 +3283,10 @@ void main() {
         // is that it stops while the queue still has somewhere to go, so
         // a queue that runs out from under it would prove nothing.
         final broken = <String>[for (var i = 0; i < 6; i++) 'tr-broken-$i'];
-        final h = _harness(items: [for (final pid in broken) testItem(pid)]);
+        final h = _harness(
+          items: [for (final pid in broken) testItem(pid)],
+          extra: [signedInAccountProvider.overrideWithValue('us-1')],
+        );
         h.container.playback;
         // Every message the run raises, since the messenger holds only
         // the newest and what matters here is that they line up.
@@ -3257,6 +3320,8 @@ void main() {
         expect(gaveUp?.channel, isNotNull);
         expect(gaveUp?.channel, raised.first.channel);
         expect(gaveUp?.actionSemanticsId, isNull);
+        // One row on the bell for the run, with the last of it.
+        expect(reportedOnBell(h.container), [gaveUp?.resolve(_l10n)]);
         // And it stopped where it stopped rather than at the end: the
         // last entry is still ahead of it.
         expect(h.container.queueState.currentPid, isNot(broken.last));

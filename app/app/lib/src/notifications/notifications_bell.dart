@@ -1,19 +1,19 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
 import '../shell/semantics_ids.dart';
 import 'notifications_controller.dart';
+import 'open_notification.dart';
 
-/// The dismiss row's value. Every other row carries a location, and
-/// none is empty.
-const _dismissValue = '';
+/// What a row of the menu does: opens the notification it carries, or,
+/// carrying none, reads them all.
+typedef _Pick = ({WaxNotification? row});
 
 /// The bell: what has not been dealt with, from the account's inbox and
-/// this session's hints, marked seen once its menu has been read.
+/// this device's own rows, marked seen once its menu has been read.
 /// The last row reads everything; deleting lives on the screen, which asks.
 class NotificationsBell extends ConsumerWidget {
   const NotificationsBell({super.key});
@@ -24,11 +24,11 @@ class NotificationsBell extends ConsumerWidget {
     final unseen = ref.watch(unseenNotificationsProvider);
     final l10n = context.l10n;
     final container = ProviderScope.containerOf(context, listen: false);
-    return WaxMenuButton<String>(
+    return WaxMenuButton<_Pick>(
       glyph: WaxIcons.bell,
       label: unseen == 0 ? l10n.bellTitle : l10n.bellUnread(unseen),
       semanticsId: SemanticsIds.notificationsBell,
-      badge: unseen == 0 ? null : '$unseen',
+      dot: unseen > 0,
       // Says so rather than disabling: a dead bell invites a reload.
       emptyLabel: l10n.bellNothingNew,
       emptySemanticsId: SemanticsIds.notificationsEmpty,
@@ -37,21 +37,24 @@ class NotificationsBell extends ConsumerWidget {
       // this element and its `ref`.
       onShown: () =>
           container.read(localNotificationsProvider.notifier).markSeen(rows),
-      items: <WaxMenuItem<String>>[
+      items: <WaxMenuItem<_Pick>>[
         for (final row in rows)
-          WaxMenuItem<String>(
+          WaxMenuItem<_Pick>(
             // Not the index: the menu holds the list it opened with, and
-            // news landing behind it shifts every index down one.
-            value: row.location,
+            // news landing behind it shifts every index down one. Nor
+            // where it leads, which two rows can share.
+            value: (row: row),
             label: l10n.bellRow(row.surfaceOf(l10n), row.bellLineOf(l10n)),
+            // A report can name several files. The screen has it all.
+            labelMaxLines: row.isReport ? 3 : null,
             glyph: row.glyph,
             // A resolved row has nowhere left to go.
             enabled: !row.resolved,
             semanticsId: row.semanticsId,
           ),
         if (rows.isNotEmpty)
-          WaxMenuItem<String>(
-            value: _dismissValue,
+          WaxMenuItem<_Pick>(
+            value: (row: null),
             label: l10n.bellMarkAllRead,
             glyph: WaxIcons.check,
             // Its own handle, not the screen's: the same identifier on
@@ -61,12 +64,12 @@ class NotificationsBell extends ConsumerWidget {
             semanticsId: SemanticsIds.notificationsPeekRead,
           ),
       ],
-      onSelected: (location) {
-        if (location == _dismissValue) {
-          unawaited(ref.read(notificationsProvider.notifier).markAllRead());
+      onSelected: (pick) {
+        if (pick.row case final row?) {
+          openNotification(context, row, fromBell: true);
           return;
         }
-        context.go(location);
+        unawaited(ref.read(notificationsProvider.notifier).markAllRead());
       },
     );
   }

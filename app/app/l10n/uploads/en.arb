@@ -420,6 +420,26 @@
   "@uploadsRetry": {
     "description": "Accessible name of the control that sends a failed upload again."
   },
+  "uploadsRunFailed": "{count, plural, =1{1 file was not uploaded} other{{count} files were not uploaded}}",
+  "@uploadsRunFailed": {
+    "description": "How many files of one upload (a pick, a folder, a drop or a phone share) failed, said from the second failure on. The notification row under it names each file with its reason as uploadsFileFailed.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "uploadsRunMore": "{count, plural, =1{and 1 more} other{and {count} more}}",
+  "@uploadsRunMore": {
+    "description": "The last line under uploadsRunFailed where more files failed than it names.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "4"
+      }
+    }
+  },
   "uploadsSessionsTitle": "Past uploads",
   "@uploadsSessionsTitle": {
     "description": "Row in the add sheet that opens the upload sessions list. The list is not a navigation destination, so this is its lasting door."

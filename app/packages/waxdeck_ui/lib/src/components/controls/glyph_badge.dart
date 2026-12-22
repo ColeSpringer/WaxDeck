@@ -37,8 +37,8 @@ class BadgePill extends StatelessWidget {
   }
 }
 
-/// An accent dot: a control whose menu holds a count, drawn where the
-/// count itself has no room.
+/// An accent dot: a control whose menu holds something waiting, drawn where
+/// its count has no room.
 class BadgeDot extends StatelessWidget {
   const BadgeDot({super.key});
 

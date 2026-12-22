@@ -546,6 +546,17 @@ func (s *Server) ClearFinishedJobs(ctx context.Context, _ ClearFinishedJobsReque
 	return ClearFinishedJobs200JSONResponse(JobsCleared{Cleared: n}), nil
 }
 
+func (s *Server) ClearJob(ctx context.Context, req ClearJobRequestObject) (ClearJobResponseObject, error) {
+	uc := userCtx(ctx)
+	if err := requireAdmin(ctx); err != nil {
+		return nil, err
+	}
+	if err := s.svc.Jobs.ClearJob(ctx, uc, req.Pid); err != nil {
+		return nil, err
+	}
+	return ClearJob204Response{}, nil
+}
+
 // --- library read-only -------------------------------------------------------------
 
 func (s *Server) SetLibraryReadOnly(ctx context.Context, req SetLibraryReadOnlyRequestObject) (SetLibraryReadOnlyResponseObject, error) {

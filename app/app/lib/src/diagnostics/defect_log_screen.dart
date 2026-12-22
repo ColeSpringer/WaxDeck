@@ -28,7 +28,7 @@ class _DefectLogScreenState extends ConsumerState<DefectLogScreen> {
     final copied = context.l10n.defectsCopied;
     final messenger = ref.read(shellMessengerProvider);
     await Clipboard.setData(ClipboardData(text: report));
-    messenger.show(copied, channel: ShellChannel.defects);
+    messenger.answer(copied, channel: ShellChannel.defects);
   }
 
   @override

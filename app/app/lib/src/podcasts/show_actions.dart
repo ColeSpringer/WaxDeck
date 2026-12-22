@@ -9,9 +9,12 @@ import '../home/pin_action.dart';
 import '../home/pinned_controller.dart';
 import '../l10n/l10n.dart';
 import '../metadata/artwork_manager.dart';
+import '../notifications/notifications_controller.dart';
 import '../player/now_playing_controller.dart';
 import '../player/play_progress.dart';
 import '../providers.dart';
+import '../shell/asked_from.dart';
+import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/shell_messages.dart';
 import '../sync/catalog_writes.dart';
@@ -183,21 +186,33 @@ Future<void> _refresh(BuildContext context, String pid) async {
   final l10n = context.l10n;
   // The container rather than a widget's ref, which a card can outlive.
   final container = ProviderScope.containerOf(context, listen: false);
-  final messenger = container.read(shellMessengerProvider);
+  final asked = AskedFrom.of(context);
   final writes = container.read(catalogWritesProvider);
   try {
     final result = await container.read(repositoryProvider).refreshPodcast(pid);
     // New episodes change what the show's listing, the hub's tile and
     // its shelves say.
     writes.landed();
-    messenger.show(
-      result.newEpisodes == 0
-          ? l10n.podcastNoNewEpisodes
-          : l10n.podcastNewEpisodes(result.newEpisodes),
+    if (result.newEpisodes == 0) {
+      asked.messenger.answer(
+        l10n.podcastNoNewEpisodes,
+        channel: ShellChannel.podcasts,
+      );
+      return;
+    }
+    asked.say(
+      l10n.podcastNewEpisodes(result.newEpisodes),
+      about: NotificationKind.podcasts,
+      location: WaxRoute.show(pid),
       channel: ShellChannel.podcasts,
     );
   } on WaxDeckApiException catch (e) {
-    messenger.show(explainError(l10n, e), channel: ShellChannel.podcasts);
+    asked.say(
+      explainError(l10n, e),
+      about: NotificationKind.podcasts,
+      location: WaxRoute.show(pid),
+      channel: ShellChannel.podcasts,
+    );
   }
 }
 
@@ -253,7 +268,7 @@ Future<void> playShowLatest(
       positionMs: progress[episode.pid].played ? 0 : null,
     );
   } on WaxDeckApiException catch (e) {
-    messenger.show(explainError(l10n, e), channel: ShellChannel.podcasts);
+    messenger.answer(explainError(l10n, e), channel: ShellChannel.podcasts);
   }
 }
 

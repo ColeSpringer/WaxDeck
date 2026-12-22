@@ -2,6 +2,20 @@
 
 import 'admin.g.dart';
 
+/// How much work is under way.
+class ActiveTaskCount {
+  const ActiveTaskCount({required this.toolTasks, required this.jobs});
+
+  /// Tool tasks `queued` or `running`, one waiting to try again or winding down
+  /// included: every account's for an administrator, the caller's own
+  /// otherwise.
+  final int toolTasks;
+
+  /// Catalog jobs running now, as an administrator's `GET /jobs` lists them;
+  /// `0` for anyone else.
+  final int jobs;
+}
+
 /// Options for a book merge.
 class BookMergeRequest {
   const BookMergeRequest({this.titles, this.keepOriginals = false});

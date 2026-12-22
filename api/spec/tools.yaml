@@ -295,6 +295,27 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
 
+  /tools/tasks/active:
+    get:
+      operationId: getActiveTaskCount
+      summary: Count the work under way
+      description: >
+        How many tool tasks and catalog jobs are under way, for a client
+        that says how much work is running without paging the lists. The
+        `task` and `job` sync markers say when to read it again.
+      tags: [tools]
+      responses:
+        "200":
+          description: The counts.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActiveTaskCount"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "503":
+          $ref: "#/components/responses/CatalogMaintenance"
+
   /tools/tasks/{taskId}:
     parameters:
       - $ref: "#/components/parameters/TaskId"
@@ -749,6 +770,27 @@ components:
             files that could not be named or removed. Each row's `error`
             says why.
           example: 0
+
+    ActiveTaskCount:
+      type: object
+      description: How much work is under way.
+      required: [toolTasks, jobs]
+      properties:
+        toolTasks:
+          type: integer
+          minimum: 0
+          description: >
+            Tool tasks `queued` or `running`, one waiting to try again or
+            winding down included: every account's for an administrator,
+            the caller's own otherwise.
+          example: 2
+        jobs:
+          type: integer
+          minimum: 0
+          description: >
+            Catalog jobs running now, as an administrator's `GET /jobs`
+            lists them; `0` for anyone else.
+          example: 1
 
     ToolTaskPage:
       type: object

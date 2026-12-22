@@ -32,7 +32,7 @@ class EntityPlayStateController
   Future<EntityPlayState> fetch() =>
       ref.watch(repositoryProvider).getEntityPlayState(pid);
 
-  Future<void> setStarred(bool starred) => mutate(
+  Future<bool> setStarred(bool starred) => mutate(
     optimistic: (s) => _copy(s, starred: starred),
     call: () => ref.read(repositoryProvider).setEntityStar(pid, starred),
     queue: (engine, owner) =>
@@ -40,7 +40,7 @@ class EntityPlayStateController
   );
 
   /// Rates the entity 0 to 100, or clears the rating with null.
-  Future<void> rate(int? rating) => mutate(
+  Future<bool> rate(int? rating) => mutate(
     optimistic: (s) => _copy(s, rating: rating, setRating: true),
     call: () => ref.read(repositoryProvider).setEntityRating(pid, rating),
     queue: (engine, owner) =>

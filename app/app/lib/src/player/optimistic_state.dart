@@ -5,17 +5,6 @@ import 'package:waxdeck_data/waxdeck_data.dart';
 import '../auth/auth_controller.dart';
 import '../sync/sync_providers.dart';
 
-/// Whether [next] is a rejected mutation: the failure the protocol emits
-/// over the settled value it then restores. A read that fails - the
-/// first, or one a change elsewhere asked for - lands after a load
-/// instead, and is nothing the user tapped.
-bool rejectedMutation<T>(AsyncValue<T>? previous, AsyncValue<T> next) =>
-    next.hasError &&
-    !next.isLoading &&
-    previous != null &&
-    previous.hasValue &&
-    !previous.isLoading;
-
 /// The optimistic-mutation protocol shared by the play-state controllers
 /// (items, and their artist/album twin).
 ///
@@ -68,8 +57,8 @@ abstract class OptimisticStateController<T> extends AsyncNotifier<T> {
 
   /// Applies [optimistic] at once, runs [call], and settles on its
   /// result; [queue] takes over when the server is unreachable, for the
-  /// account the write was made for.
-  Future<void> mutate({
+  /// account the write was made for. False where the server refused it.
+  Future<bool> mutate({
     required T Function(T) optimistic,
     required Future<T> Function() call,
     required Future<void> Function(SyncEngine engine, String? owner) queue,
@@ -105,7 +94,7 @@ abstract class OptimisticStateController<T> extends AsyncNotifier<T> {
         // Refused unsent for an account that has left: it waits for that
         // account, and the screens it was made on are gone.
         if (e is AccountNotHeldException && ref.mounted) state = previous;
-        return;
+        return true;
       }
       if (!ref.mounted) {
         // Rejected after a rebuild: the rollback cannot reach the
@@ -114,12 +103,14 @@ abstract class OptimisticStateController<T> extends AsyncNotifier<T> {
         // the flight keeps its optimistic frame until the next event or
         // screen entry (a rejection racing a rebuild is the edge of an
         // edge, and the server state is correct throughout).
-        return;
+        return false;
       }
       state = AsyncError<T>(e, st);
       state = previous;
+      return false;
     } finally {
       settle();
     }
+    return true;
   }
 }

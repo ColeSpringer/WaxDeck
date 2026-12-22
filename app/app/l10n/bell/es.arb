@@ -2,7 +2,7 @@
   "@@locale": "es",
   "@@x-machine-translated": "drafted alongside extraction; needs native review before Weblate onboarding",
   "@@x-template": "en.arb",
-  "bellActivityBlurb": "Las transferencias de este dispositivo solo aparecen con la app abierta.",
+  "bellActivityBlurb": "Los avisos de este dispositivo solo aparecen con la app abierta.",
   "bellActivityTitle": "Actividad reciente",
   "bellClear": "Vaciar",
   "bellClearCompleted": "Borrar completadas",

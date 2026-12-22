@@ -5,10 +5,10 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 
 import '../auth/auth_controller.dart';
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../providers.dart';
 import '../shell/asked_from.dart';
 import '../shell/async_box_face.dart';
-import '../shell/navigation_history.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import 'prefs_controller.dart';
@@ -130,7 +130,7 @@ class _TimezoneDialogState extends ConsumerState<_TimezoneDialog> {
       } else {
         await ref.read(prefsControllerProvider.notifier).setTimezone(timezone);
       }
-      closeFinished(from.route);
+      from.closeFinished();
     } on WaxDeckApiException catch (e) {
       // A refusal keeps the server's sentence (what a timezone name may
       // be is its rule), under the field or in the shell once the field
@@ -139,6 +139,8 @@ class _TimezoneDialogState extends ConsumerState<_TimezoneDialog> {
       from.refused(
         explainRefusal(l10n, e),
         inline: (refusal) => setState(() => _error = refusal),
+        about: NotificationKind.settings,
+        location: from.location,
       );
     } finally {
       if (mounted) setState(() => _busy = false);

@@ -35,6 +35,7 @@ class WaxDestination {
     this.semanticsId,
     this.badge,
     this.badgeLabel,
+    this.badgeWaits = true,
     this.children = const <WaxDestination>[],
     this.discloseSemanticsId,
   });
@@ -55,13 +56,18 @@ class WaxDestination {
   /// A count drawn on the glyph: queued downloads, unread notifications.
   /// Already in the form to draw, a cap included ("99+"). A menu row
   /// draws it after the label, and the control that opens the menu
-  /// draws a dot.
+  /// draws a dot where [badgeWaits].
   final String? badge;
 
   /// What a screen reader hears for [badge], after the label: "3
   /// waiting". The caller's words, because only it knows what the count
   /// means. Null reads the badge as drawn.
   final String? badgeLabel;
+
+  /// Whether [badge] counts something waiting for the visitor, which the
+  /// control that opens a menu holding it says with a dot. False for a
+  /// count of what is merely under way: jobs running.
+  final bool badgeWaits;
 
   /// The destination's own sub-destinations: the indexes under a domain
   /// hub. Only the sidebar draws them, indented beneath the parent row
@@ -238,7 +244,7 @@ class _NavItem extends StatefulWidget {
   /// What [badge] reads as, in the item's one node.
   final String? badgeLabel;
 
-  /// A dot on the glyph: this control's menu holds a count.
+  /// A dot on the glyph: this control's menu holds something waiting.
   final bool dot;
 
   /// A disclosure chevron on a group row.
@@ -824,14 +830,18 @@ List<PopupMenuEntry<_MenuChoice>> _entryItems(
   ];
 }
 
-/// Whether any destination in [entries] carries a count, which the
-/// control that opens them marks with a dot.
-bool _holdsBadge(List<WaxNavEntry> entries) => entries.any(
-  (entry) => switch (entry) {
-    WaxNavLink(:final destination) => destination.badge != null,
-    WaxNavGroup(:final children) => children.any((d) => d.badge != null),
-  },
-);
+/// Whether any destination in [entries] counts something waiting, which
+/// the control that opens them marks with a dot.
+bool _holdsWaiting(List<WaxNavEntry> entries) {
+  bool waits(WaxDestination destination) =>
+      destination.badge != null && destination.badgeWaits;
+  return entries.any(
+    (entry) => switch (entry) {
+      WaxNavLink(:final destination) => waits(destination),
+      WaxNavGroup(:final children) => children.any(waits),
+    },
+  );
+}
 
 /// The secondary destinations as one menu, for chrome with no room to
 /// list them.
@@ -861,7 +871,7 @@ class WaxNavOverflowButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Builder(
     builder: (context) {
-      final waiting = _holdsBadge(entries);
+      final waiting = _holdsWaiting(entries);
       return WaxIconButton(
         glyph: WaxIcons.more,
         label: label ?? context.waxL10n.commonMore,
@@ -965,7 +975,7 @@ class WaxAccountButton extends StatelessWidget {
     builder: (context) => _NavItem(
       label: label ?? context.waxL10n.navAccount,
       monogram: account.name,
-      dot: _holdsBadge(entries),
+      dot: _holdsWaiting(entries),
       semanticsId: account.semanticsId,
       selected: false,
       form: labelled ? _NavForm.tab : _NavForm.rail,

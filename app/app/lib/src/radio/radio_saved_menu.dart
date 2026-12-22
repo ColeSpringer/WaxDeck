@@ -6,11 +6,13 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../providers.dart';
+import '../shell/asked_from.dart';
 import '../shell/navigation_history.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
-import '../shell/shell_messages.dart';
+import '../shell/sheet_note.dart';
 import '../uploads/add_to_library.dart';
 
 /// The ways off a saved-radio row into getting the song: hand it to
@@ -102,6 +104,9 @@ class _RadioSavedIdentifySheetState
   Object? _error;
   var _busy = false;
 
+  /// A search the server refused, said in the sheet.
+  String? _refusal;
+
   @override
   void initState() {
     super.initState();
@@ -129,7 +134,10 @@ class _RadioSavedIdentifySheetState
 
   Future<void> _identify(ReviewEntry entry) async {
     if (_busy) return;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _refusal = null;
+    });
     // The sheet's own route, which closes itself only while it is there:
     // mounted is not that, on its way out.
     final route = ModalRoute.of(context);
@@ -137,7 +145,7 @@ class _RadioSavedIdentifySheetState
     // The list the sheet stands on, which the entry is gone to from only
     // while it is still on top.
     final from = pageOnTop(router);
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final l10n = context.l10n;
     final song = widget.song;
     try {
@@ -165,7 +173,12 @@ class _RadioSavedIdentifySheetState
         closeFinished(route);
       }
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainError(l10n, e));
+      asked.refused(
+        explainError(l10n, e),
+        about: NotificationKind.reviewQueue,
+        location: WaxRoute.reviewEntry(entry.id),
+        inline: (refusal) => setState(() => _refusal = refusal),
+      );
       if (mounted) setState(() => _busy = false);
     }
   }
@@ -193,6 +206,10 @@ class _RadioSavedIdentifySheetState
                 song.title ?? song.nowPlaying,
               ),
             ),
+            if (_refusal case final refusal?) ...<Widget>[
+              SheetNote(refusal),
+              const SizedBox(height: WaxSpace.s8),
+            ],
             if (_error != null)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: WaxSpace.s8),

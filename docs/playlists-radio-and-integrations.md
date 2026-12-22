@@ -373,9 +373,13 @@ on another device through Connect is not published.
 ## Notifications
 
 Every user picks where their events go on the **Notifications** screen,
-which the sidebar carries a row for and which also holds the account's
-inbox (the same list the bell in the top app bar peeks at). The targets
-are on Settings, Integrations, My notifications as well.
+which also holds the account's inbox (the same list the bell peeks at).
+The sidebar carries a row for the screen with the number unread on it.
+Home, Music, Podcasts, Books and Radio each have the bell in their top
+bar, with a dot on it while anything is unread. On a phone the bell is on
+Home alone, as Podcasts and Books have no room for it, and the account
+button at the top of all five wears a dot instead, with the number in its
+menu. The targets are on Settings, Integrations, My notifications as well.
 
 The inbox is the server's own record of what happened to an account,
 written whether or not a delivery target was configured for the event:
@@ -388,9 +392,17 @@ points marks it read, "mark all read" clears the badge, and delete is
 what removes one - and the server prunes them by age (ninety days) and
 by a per-account cap. Emptying the inbox is on the screen and asks
 first: it is durable, shared by every device on the account, and there
-is nothing to undo it with. Beside the inbox the screen still lists what this
-device did itself: a finished download is this machine's news and
-nothing the server keeps. A target is one destination: native Pushover, ntfy,
+is nothing to undo it with.
+
+Beside the inbox the screen lists what this device had to say that nobody
+had just asked for: a finished download, a track it could not play, a
+setting that did not save, an upload that failed, a result that came
+after you left the page you asked for it on. These are this machine's own
+news, nothing the server keeps, and last for as long as the app is open.
+What answers a tap you just made (saved, added to the queue, a refusal)
+is said once and not listed.
+
+A target is one destination: native Pushover, ntfy,
 or Gotify delivery, a Discord or generic webhook, an
 [Apprise](https://github.com/caronc/apprise) API server (one
 integration, most notification services), or a UnifiedPush endpoint,

@@ -8,6 +8,7 @@ import '../artwork/artwork_palette.dart';
 import '../artwork/artwork_providers.dart';
 import '../connect/connect_providers.dart';
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../player/autoplay_gate.dart';
 import '../player/session_registry.dart';
 import '../providers.dart';
@@ -421,13 +422,16 @@ class RadioPlaybackController extends Notifier<RadioPlayback> {
     _tuning++;
     _stopTitlePoll();
     state = const RadioPlayback();
-    ref
-        .read(shellMessengerProvider)
-        .showLocalized(
-          (l10n) => l10n.radioCouldNotTune(station.name),
-          channel: ShellChannel.radio,
-        );
+    _sayCouldNotTune(station);
   }
+
+  void _sayCouldNotTune(RadioStation station) => ref
+      .read(shellMessengerProvider)
+      .reportLocalized(
+        (l10n) => l10n.radioCouldNotTune(station.name),
+        about: NotificationKind.radio,
+        channel: ShellChannel.radio,
+      );
 
   Future<void> play(RadioStation station) async {
     // Nothing tunes while the signed-in account is leaving: its cleanup
@@ -568,10 +572,9 @@ class RadioPlaybackController extends Notifier<RadioPlayback> {
     try {
       await play(station);
     } on Object {
-      // A re-tune that fails leaves no station on the bar, which is the
-      // truthful answer and the only one these two surfaces can give:
-      // neither has anywhere to put a message. The hub is where a tune
-      // reports why it did not work.
+      // The station left the bar with the failed re-tune, and neither
+      // surface that asked has anywhere of its own to say why.
+      _sayCouldNotTune(station);
     }
   }
 

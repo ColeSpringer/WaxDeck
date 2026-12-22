@@ -22,6 +22,7 @@ class WaxMenuItem<T> {
     this.destructive = false,
     this.enabled = true,
     this.help,
+    this.labelMaxLines,
     this.semanticsId,
   });
 
@@ -29,6 +30,11 @@ class WaxMenuItem<T> {
   final T value;
 
   final String label;
+
+  /// How many lines [label] wraps to before it is cut short, for a row whose
+  /// words are not the caller's own; null, the ordinary case, draws it all.
+  /// A screen reader hears the whole label either way.
+  final int? labelMaxLines;
   final WaxGlyph? glyph;
 
   /// A dimmer second line under the label, for a row whose state needs a
@@ -184,6 +190,10 @@ class _MenuRow<T> extends StatelessWidget {
             children: <Widget>[
               Text(
                 item.label,
+                maxLines: item.labelMaxLines,
+                overflow: item.labelMaxLines == null
+                    ? null
+                    : TextOverflow.ellipsis,
                 style: WaxType.body.copyWith(
                   color: _menuInk(colors, item, on: colors.textPrimary),
                 ),
@@ -284,7 +294,8 @@ class WaxMenuButton<T> extends StatelessWidget {
     this.label,
     this.semanticsId,
     this.size = 20,
-    this.badge,
+    this.dot = false,
+    this.value,
     this.onShown,
     this.emptyLabel,
     this.emptySemanticsId,
@@ -301,9 +312,12 @@ class WaxMenuButton<T> extends StatelessWidget {
   final String? semanticsId;
   final double size;
 
-  /// A count drawn on the trigger's glyph, for a menu whose whole point
-  /// is how much is waiting in it.
-  final String? badge;
+  /// A dot on the trigger's glyph, for a menu that holds something
+  /// waiting.
+  final bool dot;
+
+  /// The spoken value, read after [label]: what a [dot] stands for.
+  final String? value;
 
   /// Run once the menu has been read: up and fully drawn for as long as its
   /// entrance takes, or chosen from. It can run after this button has left
@@ -339,7 +353,8 @@ class WaxMenuButton<T> extends StatelessWidget {
       glyph: glyph,
       label: label ?? context.waxL10n.commonMore,
       size: size,
-      badge: badge,
+      dot: dot,
+      value: value,
       semanticsId: semanticsId,
       onPressed: items.isEmpty && emptyLabel == null
           ? null

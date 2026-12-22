@@ -1989,6 +1989,7 @@ class MetadataSaveBar extends StatelessWidget {
     this.saving = false,
     this.writeBackFailures = const [],
     this.onDismissFailures,
+    this.note,
     this.saveSemanticsId = SemanticsIds.metadataSave,
   });
 
@@ -2003,6 +2004,10 @@ class MetadataSaveBar extends StatelessWidget {
   final VoidCallback onSave;
   final List<WriteBackFailure> writeBackFailures;
   final VoidCallback? onDismissFailures;
+
+  /// What the last save came to, where only the bar can say it (see
+  /// `SheetNote`).
+  final Widget? note;
 
   /// The save button's e2e handle. The item editor's by default; the
   /// bulk pane passes its own so a spec can say which save it means.
@@ -2066,6 +2071,10 @@ class MetadataSaveBar extends StatelessWidget {
                     },
                   ),
                 ),
+                const SizedBox(height: WaxSpace.s8),
+              ],
+              if (note case final note?) ...<Widget>[
+                note,
                 const SizedBox(height: WaxSpace.s8),
               ],
               Align(

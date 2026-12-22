@@ -5,11 +5,11 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../auth/auth_controller.dart';
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../providers.dart';
 import '../shell/asked_from.dart';
 import '../shell/async_box_face.dart';
 import '../shell/in_flight.dart';
-import '../shell/navigation_history.dart';
 import '../shell/pending_actions.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/shell_messages.dart';
@@ -39,7 +39,7 @@ class ScrobblingSection extends ConsumerWidget {
     Scrobbler slot,
   ) async {
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     if (slot.service == 'lastfm') {
       final scrobblers = ref.read(scrobblersProvider.notifier);
       final opener = ref.read(urlOpenerProvider);
@@ -49,9 +49,13 @@ class ScrobblingSection extends ConsumerWidget {
           try {
             final authUrl = await scrobblers.startLastfmConnect();
             await opener.open(authUrl);
-            messenger.show(l10n.settingsScrobblerApprove);
+            asked.messenger.answer(l10n.settingsScrobblerApprove);
           } on WaxDeckApiException catch (e) {
-            messenger.show(explainError(l10n, e));
+            asked.say(
+              explainError(l10n, e),
+              about: NotificationKind.settings,
+              location: asked.location,
+            );
           }
         },
       );
@@ -70,7 +74,7 @@ class ScrobblingSection extends ConsumerWidget {
     Scrobbler slot,
   ) async {
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final scrobblers = ref.read(scrobblersProvider.notifier);
     await ref.read(pendingActionsProvider.notifier).run(
       PendingAction.scrobbler(slot.service),
@@ -78,7 +82,11 @@ class ScrobblingSection extends ConsumerWidget {
         try {
           await scrobblers.disconnect(slot.service);
         } on WaxDeckApiException catch (e) {
-          messenger.show(explainError(l10n, e));
+          asked.say(
+            explainError(l10n, e),
+            about: NotificationKind.settings,
+            location: asked.location,
+          );
         }
       },
     );
@@ -252,7 +260,7 @@ class _ListenBrainzDialogState extends ConsumerState<_ListenBrainzDialog> {
       await ref
           .read(scrobblersProvider.notifier)
           .connectListenBrainz(token, apiUrl: apiUrl.isEmpty ? null : apiUrl);
-      closeFinished(from.route);
+      from.closeFinished();
     } on WaxDeckApiException catch (e) {
       // The server's own sentence rather than the code's: this is a
       // refusal of the token that was just typed, and the translation
@@ -263,6 +271,8 @@ class _ListenBrainzDialogState extends ConsumerState<_ListenBrainzDialog> {
       from.refused(
         explainRefusal(l10n, e),
         inline: (refusal) => setState(() => _refusal = refusal),
+        about: NotificationKind.settings,
+        location: from.location,
         channel: _scrobbling,
       );
     } finally {
@@ -366,7 +376,7 @@ class _LastfmCredentialsDialogState
                 apiKey: clear ? '' : _apiKeyController.text.trim(),
                 secret: clear ? '' : _secretController.text.trim(),
               );
-          closeFinished(from.route);
+          from.closeFinished();
         } on WaxDeckApiException catch (e) {
           // The server's own sentence, for the same reason the ListenBrainz
           // dialog keeps one: this refuses the pair that was just typed, and
@@ -374,6 +384,8 @@ class _LastfmCredentialsDialogState
           from.refused(
             explainRefusal(l10n, e),
             inline: (refusal) => setState(() => _refusal = refusal),
+            about: NotificationKind.settings,
+            location: from.location,
             channel: _scrobbling,
           );
         }
@@ -635,7 +647,11 @@ class AppPasswordsSection extends ConsumerWidget {
         ),
       );
     } on WaxDeckApiException catch (e) {
-      from.messenger.show(explainError(l10n, e));
+      from.say(
+        explainError(l10n, e),
+        about: NotificationKind.settings,
+        location: from.location,
+      );
     }
   }
 
@@ -653,7 +669,7 @@ class AppPasswordsSection extends ConsumerWidget {
     AppPassword ap,
   ) async {
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final pending = ref.read(pendingActionsProvider.notifier);
     final revoking = ref.read(appPasswordsProvider.notifier);
     final confirmed = await showDialog<bool>(
@@ -683,7 +699,11 @@ class AppPasswordsSection extends ConsumerWidget {
       try {
         await revoking.revoke(ap.id);
       } on WaxDeckApiException catch (e) {
-        messenger.show(explainError(l10n, e));
+        asked.say(
+          explainError(l10n, e),
+          about: NotificationKind.settings,
+          location: asked.location,
+        );
       }
     });
   }
@@ -1202,7 +1222,7 @@ class _TargetEditorDialogState extends ConsumerState<_TargetEditorDialog> {
         muted: _muted,
         minIntervalSeconds: interval,
       );
-      closeFinished(from.route);
+      from.closeFinished();
     } on WaxDeckApiException catch (e) {
       // In the dialog, or in the shell once it was dismissed while the
       // save was out.
@@ -1210,6 +1230,8 @@ class _TargetEditorDialogState extends ConsumerState<_TargetEditorDialog> {
       from.refused(
         explainRefusal(l10n, e),
         inline: (refusal) => setState(() => _error = refusal),
+        about: NotificationKind.settings,
+        location: from.location,
       );
     }
   }
@@ -1374,23 +1396,33 @@ class _TargetList extends ConsumerWidget {
     NotificationTarget target,
   ) async {
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     await ref.read(pendingActionsProvider.notifier).run(
       PendingAction.notifyTest(target.pid),
       () async {
         try {
           await controller.sendTest(target.pid);
-          messenger.show(l10n.settingsNotifyTestQueued);
+          asked.messenger.answer(l10n.settingsNotifyTestQueued);
           final outcome = await controller.awaitTest(target);
-          messenger.show(switch (outcome) {
-            (delivered: true, reason: _) => l10n.settingsNotifyTestDelivered,
-            (delivered: false, :final reason) => l10n.settingsNotifyTestFailed(
-              reason ?? '',
-            ),
-            _ => l10n.settingsNotifyTestUnanswered,
-          });
+          if (outcome.delivered ?? false) {
+            asked.messenger.answer(l10n.settingsNotifyTestDelivered);
+            return;
+          }
+          asked.say(
+            switch (outcome) {
+              (delivered: false, :final reason) =>
+                l10n.settingsNotifyTestFailed(reason ?? ''),
+              _ => l10n.settingsNotifyTestUnanswered,
+            },
+            about: NotificationKind.settings,
+            location: asked.location,
+          );
         } on WaxDeckApiException catch (e) {
-          messenger.show(explainError(l10n, e));
+          asked.say(
+            explainError(l10n, e),
+            about: NotificationKind.settings,
+            location: asked.location,
+          );
         }
       },
     );
@@ -1410,7 +1442,7 @@ class _TargetList extends ConsumerWidget {
     NotificationTarget target,
   ) async {
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final pending = ref.read(pendingActionsProvider.notifier);
     final confirmed = await showDialog<bool>(
       context: context,
@@ -1437,7 +1469,11 @@ class _TargetList extends ConsumerWidget {
       try {
         await controller.remove(target.pid);
       } on WaxDeckApiException catch (e) {
-        messenger.show(explainError(l10n, e));
+        asked.say(
+          explainError(l10n, e),
+          about: NotificationKind.settings,
+          location: asked.location,
+        );
       }
     });
   }

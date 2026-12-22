@@ -350,6 +350,30 @@ func (l *Tools) ListToolTasksFor(ctx context.Context, uc *UserCtx, cursor string
 	return out, next, nil
 }
 
+// ActiveTaskCount is how much work is under way.
+type ActiveTaskCount struct{ ToolTasks, Jobs int }
+
+// ActiveTaskCountFor counts the queued and running tool tasks (everyone's
+// for an administrator, the caller's own otherwise) and, for an
+// administrator, the running catalog jobs.
+func (l *Tools) ActiveTaskCountFor(ctx context.Context, uc *UserCtx) (ActiveTaskCount, error) {
+	owner := uc.ID
+	if uc.Admin {
+		owner = ""
+	}
+	tasks, err := l.db.CountActiveToolTasks(ctx, owner)
+	if err != nil {
+		return ActiveTaskCount{}, &Error{Kind: KindInternal, Err: err}
+	}
+	out := ActiveTaskCount{ToolTasks: tasks}
+	if uc.Admin {
+		if out.Jobs, err = l.Jobs.runningCount(ctx); err != nil {
+			return ActiveTaskCount{}, err
+		}
+	}
+	return out, nil
+}
+
 // GetToolTaskFor reads one task with the owner-or-admin visibility rule.
 func (l *Tools) GetToolTaskFor(ctx context.Context, uc *UserCtx, taskID string) (ToolTaskDTO, error) {
 	t, err := l.visibleToolTask(ctx, uc, taskID)

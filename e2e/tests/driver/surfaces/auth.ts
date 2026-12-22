@@ -231,9 +231,9 @@ export class Shell extends Surface {
     return this.ctx.page.getByRole('button', { name });
   }
 
-  /// The bell in home's app bar, and only there: every screen draws its
-  /// own chrome, and the rest carry a sidebar destination to the full
-  /// list instead. Open it from home or the click lands on nothing.
+  /// The bell in a tab's own app bar: Home, Music, Podcasts, Books and
+  /// Radio, or Home alone on a phone. A page drilled into carries none, so
+  /// open it from a tab or the click lands on nothing.
   notificationsBell(): Locator {
     return this.ctx.page.locator(sem(SemanticsIds.notificationsBell));
   }

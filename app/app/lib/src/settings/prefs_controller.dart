@@ -7,6 +7,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../auth/auth_controller.dart';
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../providers.dart';
 import '../shell/shell_messages.dart';
 import '../sync/sync_providers.dart';
@@ -158,7 +159,10 @@ class PrefsController extends AsyncNotifier<Prefs> {
       if (owner != _storedFor) return;
       ref
           .read(shellMessengerProvider)
-          .showLocalized((l10n) => l10n.settingsOfflineNotSaved);
+          .reportLocalized(
+            (l10n) => l10n.settingsOfflineNotSaved,
+            about: NotificationKind.settings,
+          );
       readBack();
     });
     ref.onDispose(() {

@@ -6,9 +6,11 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import '../admin/admin_console.dart';
 import '../l10n/l10n.dart';
 import '../media_view.dart';
+import '../notifications/notifications_controller.dart';
 import '../organize/organize_labels.dart';
 import '../providers.dart';
 import '../settings/settings_registry.dart';
+import '../shell/asked_from.dart';
 import '../shell/async_box_face.dart';
 import '../shell/async_sliver_face.dart';
 import '../shell/routes.dart';
@@ -33,13 +35,15 @@ Future<void> _startFix(
   List<String>? itemPids,
 }) async {
   final l10n = context.l10n;
-  final messenger = ref.read(shellMessengerProvider);
+  final asked = AskedFrom.of(context);
+  // Read past the await, where the screen may be gone.
+  final container = ProviderScope.containerOf(context, listen: false);
   final router = GoRouter.of(context);
   try {
     await ref
         .read(healthFixesProvider.notifier)
         .start(rule, itemPids: itemPids);
-    messenger.show(
+    asked.messenger.answer(
       l10n.healthFixStarted(name),
       actionLabel: l10n.commonOpenTasks,
       actionSemanticsId: SemanticsIds.openTasks,
@@ -47,20 +51,31 @@ Future<void> _startFix(
     );
   } on WaxDeckApiException catch (e) {
     if (e.code != 'conflict') {
-      messenger.show(explainError(l10n, e));
+      asked.say(
+        explainError(l10n, e),
+        about: NotificationKind.health,
+        location: asked.location,
+      );
       return;
     }
     // Refused while a pass holds the enrichment, or while the rule is
     // being fixed already: the summary the refusal re-read says which.
     final fixing =
-        context.mounted &&
-        (ref
-                .read(healthProvider)
-                .value
-                ?.rules
-                .any((r) => r.rule == rule && r.fixing) ??
-            false);
-    messenger.show(fixing ? l10n.healthFixRunning(name) : l10n.healthFixBusy);
+        container
+            .read(healthProvider)
+            .value
+            ?.rules
+            .any((r) => r.rule == rule && r.fixing) ??
+        false;
+    if (fixing) {
+      asked.messenger.answer(l10n.healthFixRunning(name));
+      return;
+    }
+    asked.say(
+      l10n.healthFixBusy,
+      about: NotificationKind.health,
+      location: asked.location,
+    );
   }
 }
 
@@ -78,12 +93,16 @@ class HealthScreen extends ConsumerWidget {
 
   Future<void> _sweep(BuildContext context, WidgetRef ref) async {
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     try {
       await ref.read(healthSweepRequestProvider.notifier).send();
-      messenger.show(l10n.healthSweepQueued);
+      asked.messenger.answer(l10n.healthSweepQueued);
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainError(l10n, e));
+      asked.say(
+        explainError(l10n, e),
+        about: NotificationKind.health,
+        location: asked.location,
+      );
     }
   }
 
@@ -95,7 +114,7 @@ class HealthScreen extends ConsumerWidget {
     final l10n = context.l10n;
     // Read before the confirm, which is an await the screen can be left
     // across.
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final duplicates = ref.read(duplicatesProvider.notifier);
     final losers = group.losers.map((l) => '"${l.name}"').join(', ');
     final confirmed = await showTypedConfirm(
@@ -111,15 +130,16 @@ class HealthScreen extends ConsumerWidget {
     if (!confirmed) return;
     try {
       final outcome = await duplicates.merge(group);
-      messenger.show(
+      asked.say(
         <String>[
           l10n.healthMerged(outcome.merged),
           if (outcome.folds.isNotEmpty)
             l10n.adminFoldsMerged(outcome.folds.length, group.survivor.name),
         ].join('\n'),
+        about: NotificationKind.health,
       );
     } on WaxDeckApiException catch (e) {
-      messenger.show(_refused(l10n, e));
+      asked.say(_refused(l10n, e), about: NotificationKind.health);
     }
   }
 
@@ -136,7 +156,7 @@ class HealthScreen extends ConsumerWidget {
   ) async {
     final l10n = context.l10n;
     // Read before the confirm, as a merge's are.
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final upgrades = ref.read(upgradesProvider.notifier);
     final confirmed = await showPlainConfirm(
       context,
@@ -149,9 +169,12 @@ class HealthScreen extends ConsumerWidget {
     if (!confirmed) return;
     try {
       final trashed = await upgrades.resolve(group);
-      messenger.show(l10n.healthTrashedFiles(trashed));
+      asked.say(
+        l10n.healthTrashedFiles(trashed),
+        about: NotificationKind.health,
+      );
     } on WaxDeckApiException catch (e) {
-      messenger.show(_refused(l10n, e));
+      asked.say(_refused(l10n, e), about: NotificationKind.health);
     }
   }
 
@@ -737,30 +760,41 @@ class HealthIssuesScreen extends ConsumerWidget {
     HealthIssue issue,
   ) async {
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final OrganizePlan plan;
     try {
       plan = await ref
           .read(repositoryProvider)
           .previewOrganize(itemPids: [issue.pid]);
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainError(l10n, e));
+      asked.say(
+        explainError(l10n, e),
+        about: NotificationKind.health,
+        location: asked.location,
+      );
       return;
     }
     if (plan.actions.isEmpty) {
-      // Said with the screen left meanwhile too, through the messenger
-      // read before the await. A library gone read-only since the sweep
-      // leaves the file out of the plan, out of place all the same.
-      final hold = plan.holds.firstOrNull;
-      messenger.show(switch (hold) {
+      // A library gone read-only since the sweep leaves the file out of the
+      // plan, out of place all the same.
+      final held = switch (plan.holds.firstOrNull) {
         OrganizeHold(:final code) => l10n.healthIssueFixHeld(
           organizeHoldLabel(l10n, code, planned: true),
         ),
         null when plan.readOnlyLibraries > 0 => l10n.healthIssueFixHeld(
           l10n.organizeHoldReadOnly,
         ),
-        null => l10n.healthIssueFixInPlace,
-      });
+        null => null,
+      };
+      if (held == null) {
+        asked.messenger.answer(l10n.healthIssueFixInPlace);
+      } else {
+        asked.say(
+          held,
+          about: NotificationKind.health,
+          location: asked.location,
+        );
+      }
       return;
     }
     // A question, asked only where it was: gone, nothing has moved yet.
@@ -851,7 +885,7 @@ class HealthIssuesScreen extends ConsumerWidget {
       final failedNow = next.value?.loadError ?? false;
       final failedBefore = prev?.value?.loadError ?? false;
       if (failedNow && !failedBefore) {
-        ref.read(shellMessengerProvider).show(l10n.healthLoadMoreFailed);
+        ref.read(shellMessengerProvider).answer(l10n.healthLoadMoreFailed);
       }
     });
     // Paged off the scroll rather than from the builder: a `loadMore`

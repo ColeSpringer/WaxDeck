@@ -2,8 +2,6 @@
 
 List of current bugs or correctness issues. Also an area for me to keep my rambling where what I want to add is not clear.
 
-[11-26-26] A notification that pops up and goes away on its own leaves no trace. Users should still be able to see there are unread notications from the notification bell.
-
 [11-26-26] The whole invite, request account system needs a revamp.
 
 [11-26-26] When uploading a playlist through the add to library by URL, there should be interface options that allow you to create an identical playlist here and if you want to sync it (maybe even allowing to select sync period if the ui isnt too cluttered. if needed, the users can just go to the playlist and change that themselves).
@@ -13,10 +11,6 @@ List of current bugs or correctness issues. Also an area for me to keep my rambl
 [11-26-26] The listen log under listening stats doesnt user their artwork and instead just uses the initials glyph.
 
 [11-26-26] Look into what counts as a play. I think it currently counts as ANY amount of time played. That would include skiping over tracks.
-
-[11-27-26] Individual library jobs under Tasks (and maybe tool tasks) don't have individual clear actions you can click. You always have to use the gargage icon to clear anything.
-
-[11-27-26] It would be nice to have the number of active tasks appear next to the "Tasks" section in the sidebar. The number would only appear if there are active tasks not if there are none. Maybe even for the notifcations as well. not all pages have the notification bell in the upper right (should they?) [the bell should just show like a dot or something rather than the count if there are unread notifications if it isnt like that already]. This might only be a web/desktop thing. I haven't checked out it would work/look on mobile (small screens).
 
 [12-14-26] The continue listening feature will display tracks that you hit the next button with one second remaining. It is also awkward that this feature seems to display tracks that you hit next or skipped on anyway. The thought for this is more when you hit pause or close the app that you can continue off where you were at before for tracks/playlists/books/radio/podcasts/whatever. Not really for things that were skipped or nexted.
 

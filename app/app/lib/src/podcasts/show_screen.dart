@@ -7,10 +7,12 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import '../artwork/art_source_label.dart';
 import '../artwork/artwork_providers.dart';
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../player/now_playing_controller.dart';
 import '../player/play_progress.dart';
 import '../providers.dart';
 import '../search/search_chrome.dart';
+import '../shell/asked_from.dart';
 import '../shell/async_sliver_face.dart';
 import '../shell/pending_actions.dart';
 import '../shell/routes.dart';
@@ -414,7 +416,7 @@ class _ShowScreenState extends ConsumerState<ShowScreen> {
     setState(_selected.clear);
     ref
         .read(shellMessengerProvider)
-        .show(
+        .answer(
           l10n.sentences(<String>[
             if (playable.isNotEmpty) l10n.podcastQueuedCount(playable.length),
             // An episode whose feed named no audio cannot play, so
@@ -426,7 +428,7 @@ class _ShowScreenState extends ConsumerState<ShowScreen> {
   }
 
   Future<void> _fetchSelected(List<EpisodeSummary> chosen) async {
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final l10n = context.l10n;
     final notifier = ref.read(episodesProvider(widget.pid).notifier);
     var queued = 0;
@@ -446,19 +448,24 @@ class _ShowScreenState extends ConsumerState<ShowScreen> {
         failure ??= explainError(l10n, e);
       }
     }
-    // Said with the show left meanwhile too, through the messenger read
-    // before the awaits.
     if (mounted) setState(_selected.clear);
-    messenger.show(
-      failure == null
-          ? l10n.podcastQueuedForDownloadCount(queued)
-          : l10n.podcastQueuedWithFailure(queued, failure),
+    if (failure == null) {
+      asked.messenger.answer(
+        l10n.podcastQueuedForDownloadCount(queued),
+        channel: ShellChannel.episodes,
+      );
+      return;
+    }
+    asked.say(
+      l10n.podcastQueuedWithFailure(queued, failure),
+      about: NotificationKind.podcasts,
+      location: WaxRoute.show(widget.pid),
       channel: ShellChannel.episodes,
     );
   }
 
   Future<void> _markSelectedPlayed(List<EpisodeSummary> chosen) async {
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final l10n = context.l10n;
     // The container, not `ref`, past the awaits: the show may be left.
     final container = ProviderScope.containerOf(context, listen: false);
@@ -490,12 +497,21 @@ class _ShowScreenState extends ConsumerState<ShowScreen> {
         ..invalidate(latestEpisodesProvider);
     }
     if (mounted) setState(_selected.clear);
-    messenger.show(
-      failure ??
-          l10n.sentences(<String>[
-            l10n.podcastMarkedPlayedCount(marked),
-            if (skipped > 0) l10n.podcastNoDurationCount(skipped),
-          ]),
+    if (failure == null && skipped == 0) {
+      asked.messenger.answer(
+        l10n.podcastMarkedPlayedCount(marked),
+        channel: ShellChannel.episodes,
+      );
+      return;
+    }
+    asked.say(
+      l10n.sentences(<String>[
+        if (marked > 0) l10n.podcastMarkedPlayedCount(marked),
+        if (skipped > 0) l10n.podcastNoDurationCount(skipped),
+        ?failure,
+      ]),
+      about: NotificationKind.podcasts,
+      location: WaxRoute.show(widget.pid),
       channel: ShellChannel.episodes,
     );
   }
@@ -553,13 +569,18 @@ class _ShowHeader extends ConsumerWidget {
     // Run as the follow control's pending request: it draws busy for as
     // long as the request is out, and a second press is dropped.
     Future<void> guarded(Future<void> Function() action) async {
-      final messenger = ref.read(shellMessengerProvider);
+      final asked = AskedFrom.of(context);
       try {
         await ref
             .read(pendingActionsProvider.notifier)
             .run(PendingAction.follow(pid), action);
       } on WaxDeckApiException catch (e) {
-        messenger.show(explainError(l10n, e), channel: ShellChannel.podcasts);
+        asked.say(
+          explainError(l10n, e),
+          about: NotificationKind.podcasts,
+          location: WaxRoute.show(pid),
+          channel: ShellChannel.podcasts,
+        );
       }
     }
 
@@ -615,7 +636,7 @@ class _ShowHeader extends ConsumerWidget {
                 onPressed: show.feedUrl == null
                     ? () => ref
                           .read(shellMessengerProvider)
-                          .show(
+                          .answer(
                             l10n.podcastFollowPrivate,
                             channel: ShellChannel.podcasts,
                           )

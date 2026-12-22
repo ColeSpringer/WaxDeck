@@ -14,7 +14,7 @@
   "homeMixGoToGenre": "Ir al género",
   "homeMixMoreLike": "Más como {artist}",
   "homeMixPlay": "Reproducir la mezcla",
-  "homeMixReady": "Reproduciendo {title}",
+  "homeMixReady": "Empezó a sonar {title}",
   "homeMixShuffle": "Reproducir la mezcla en orden aleatorio",
   "homeMixesTitle": "Hecho para ti",
   "homeMostPlayedTitle": "Lo más reproducido",

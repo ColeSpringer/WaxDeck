@@ -57,9 +57,9 @@
   "@discoveryMixEmpty": {
     "description": "Snackbar when the server built a mix with nothing in it."
   },
-  "discoveryMixReady": "Playing an instant mix",
+  "discoveryMixReady": "Started playing an instant mix",
   "@discoveryMixReady": {
-    "description": "Message when an instant mix started playing after the listener had moved on from where they asked for it; its action opens the mix's list."
+    "description": "Message when an instant mix started playing after the listener had moved on from where they asked for it; its action opens the mix's list. Also a line in the notifications, read later when something else may be playing, so in the past tense."
   },
   "discoverySimilarReady": "Found tracks similar to {title}",
   "@discoverySimilarReady": {

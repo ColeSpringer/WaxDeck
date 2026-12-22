@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/semantics.dart' show debugSemanticsDisableAnimations;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +8,7 @@ import 'package:waxdeck/src/notifications/notifications_bell.dart';
 import 'package:waxdeck/src/notifications/notifications_controller.dart';
 import 'package:waxdeck/src/shell/routes.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
+import 'package:waxdeck/src/shell/shell_messages.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
@@ -20,9 +22,11 @@ Future<ProviderContainer> _pump(
   WidgetTester tester, {
   ValueNotifier<int>? generation,
   FakeRepository? repo,
+  Locale locale = const Locale('en'),
 }) async {
   return pumpApp(
     tester,
+    locale: locale,
     Scaffold(
       body: Center(
         child: generation == null
@@ -248,6 +252,34 @@ void main() {
     expect(_byId(SemanticsIds.notificationsClear), findsNothing);
   });
 
+  testWidgets('unread rows draw a dot, not a count', (tester) async {
+    final handle = tester.ensureSemantics();
+    final container = await _pump(tester);
+    final bell = _byId(SemanticsIds.notificationsBell);
+    WaxIconButton trigger() => tester.widget<WaxIconButton>(
+      find.descendant(
+        of: find.byType(NotificationsBell),
+        matching: find.byType(WaxIconButton),
+      ),
+    );
+    final digits = find.descendant(
+      of: find.byType(NotificationsBell),
+      matching: find.textContaining(RegExp('[0-9]')),
+    );
+
+    expect((trigger().dot, trigger().badge), (false, null));
+    expect(digits, findsNothing);
+
+    final hints = container.read(localNotificationsProvider.notifier);
+    hints.recordDownloadCompleted(at: DateTime(2026, 8, 12, 9));
+    await tester.pumpAndSettle();
+
+    expect((trigger().dot, trigger().badge), (true, null));
+    expect(digits, findsNothing);
+    expect(tester.getSemantics(bell).label, 'Notifications, 1 unread');
+    handle.dispose();
+  });
+
   testWidgets('the count is in the name, and opening is what reads it', (
     tester,
   ) async {
@@ -259,7 +291,7 @@ void main() {
         .recordDownloadCompleted(at: DateTime(2026, 8, 12, 9));
     await tester.pumpAndSettle();
 
-    // The name, not the drawn badge: it is what the e2e waits on.
+    // The name, which is what the e2e waits on.
     expect(
       tester.getSemantics(_byId(SemanticsIds.notificationsBell)).label,
       'Notifications, 1 unread',
@@ -420,5 +452,177 @@ void main() {
       findsOneWidget,
       reason: 'news nobody was shown is still news',
     );
+  });
+
+  group('a report', () {
+    Future<(ProviderContainer, ShellMessenger, GoRouter)> signedIn(
+      WidgetTester tester, {
+      Locale locale = const Locale('en'),
+    }) async {
+      final container = await _pump(tester, locale: locale);
+      await container.read(authControllerProvider.future);
+      await tester.pumpAndSettle();
+      return (
+        container,
+        container.read(shellMessengerProvider),
+        GoRouter.of(tester.element(find.byType(NotificationsBell))),
+      );
+    }
+
+    /// The handles of the report rows about [kind], newest first.
+    List<String> handles(ProviderContainer container, NotificationKind kind) =>
+        <String>[
+          for (final row in container.read(notificationsViewProvider).rows)
+            if (row.kind == kind) row.semanticsId,
+        ];
+
+    Future<void> openBell(WidgetTester tester) async {
+      await tester.tap(_byId(SemanticsIds.notificationsBell));
+      await tester.pumpAndSettle();
+    }
+
+    for (final (locale, first, second) in <(Locale, String, String)>[
+      (
+        const Locale('en'),
+        'Settings: Some settings changed offline were not saved',
+        'Settings: Could not reach the server',
+      ),
+      (
+        const Locale('es'),
+        'Ajustes: Algunos ajustes cambiados sin conexión no se guardaron',
+        'Ajustes: Could not reach the server',
+      ),
+    ]) {
+      testWidgets('is a line of its own in $locale, two of one kind told '
+          'apart', (tester) async {
+        final (container, messenger, _) = await signedIn(
+          tester,
+          locale: locale,
+        );
+        messenger
+          ..reportLocalized(
+            (l10n) => l10n.settingsOfflineNotSaved,
+            about: NotificationKind.settings,
+          )
+          ..report(
+            'Could not reach the server',
+            about: NotificationKind.settings,
+          );
+        await tester.pumpAndSettle();
+        await openBell(tester);
+
+        expect(find.text(first), findsOneWidget);
+        expect(find.text(second), findsOneWidget);
+        final ids = handles(container, NotificationKind.settings);
+        expect(ids.toSet(), hasLength(2));
+        for (final id in ids) {
+          expect(_byId(id), findsOneWidget);
+        }
+      });
+    }
+
+    testWidgets('with files to name opens the Notifications screen, which '
+        'names them and leads on to its surface', (tester) async {
+      final (container, messenger, router) = await signedIn(tester);
+      messenger.report(
+        '2 files were not uploaded',
+        about: NotificationKind.uploads,
+        details: const <String>['a.flac: No room', 'b.flac: No room'],
+      );
+      await tester.pumpAndSettle();
+      final id = handles(container, NotificationKind.uploads).single;
+      await openBell(tester);
+      expect(find.textContaining('a.flac'), findsNothing);
+      await tester.tap(_byId(id));
+      await tester.pumpAndSettle();
+      expect(_location(router), WaxRoute.notifications);
+      expect(find.textContaining('a.flac: No room'), findsOneWidget);
+      expect(container.read(unseenNotificationsProvider), 0);
+
+      await tester.tap(_byId(id));
+      await tester.pumpAndSettle();
+      expect(_location(router), WaxRoute.uploads);
+    });
+
+    testWidgets('too long for its row is cut after three lines, and a screen '
+        'reader hears it whole', (tester) async {
+      final handle = tester.ensureSemantics();
+      final (container, messenger, _) = await signedIn(tester);
+      final said = 'Could not delete ${'a very long file name ' * 30}'.trim();
+      messenger.report(said, about: NotificationKind.library);
+      await tester.pumpAndSettle();
+      await openBell(tester);
+
+      final line = 'Library: $said';
+      final drawn = tester.renderObject<RenderParagraph>(find.text(line));
+      expect(drawn.didExceedMaxLines, isTrue);
+      expect(drawn.maxLines, 3);
+      expect(
+        tester
+            .getSemantics(
+              _byId(handles(container, NotificationKind.library).single),
+            )
+            .getSemanticsData()
+            .label,
+        line,
+      );
+      handle.dispose();
+    });
+
+    testWidgets('opens where it leads, the row that was tapped', (
+      tester,
+    ) async {
+      final (container, messenger, router) = await signedIn(tester);
+      messenger
+        ..report('Trash emptied', about: NotificationKind.administration)
+        ..report(
+          'Not saved',
+          about: NotificationKind.administration,
+          location: WaxRoute.users,
+        );
+      await tester.pumpAndSettle();
+      final ids = handles(container, NotificationKind.administration);
+      await openBell(tester);
+      // The older of the two, whose location is the kind's own.
+      await tester.tap(_byId(ids.last));
+      await tester.pumpAndSettle();
+      expect(_location(router), WaxRoute.admin);
+    });
+
+    testWidgets('that holds a result opens it', (tester) async {
+      final (container, messenger, router) = await signedIn(tester);
+      final before = _location(router);
+      var opened = 0;
+      messenger.report(
+        'Your mix is ready',
+        about: NotificationKind.library,
+        open: () => opened++,
+      );
+      await tester.pumpAndSettle();
+      await openBell(tester);
+      await tester.tap(
+        _byId(handles(container, NotificationKind.library).single),
+      );
+      await tester.pumpAndSettle();
+      expect(opened, 1);
+      expect(_location(router), before);
+    });
+
+    testWidgets('about playback puts the player over the page', (tester) async {
+      final (container, messenger, router) = await signedIn(tester);
+      final before = _location(router);
+      messenger.report('Skipped', about: NotificationKind.playback);
+      await tester.pumpAndSettle();
+      await openBell(tester);
+      await tester.tap(
+        _byId(handles(container, NotificationKind.playback).single),
+      );
+      await tester.pumpAndSettle();
+      expect(router.state.uri.path, WaxRoute.nowPlaying);
+      expect(_location(router), before, reason: 'the page is under it still');
+      router.pop();
+      await tester.pumpAndSettle();
+      expect(find.byType(NotificationsBell), findsOneWidget);
+    });
   });
 }

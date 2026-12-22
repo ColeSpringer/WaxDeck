@@ -77,6 +77,7 @@
   "libraryKindReadyBook": "Ya es un audiolibro, listo para abrir",
   "libraryKindReadyMusic": "Ya es música, lista para abrir",
   "libraryKindStillRunning": "Sigue cambiando. Síguelo en Tareas.",
+  "libraryKindStoppedElsewhere": "Lo que sonaba ahora es parte del libro y se detuvo",
   "libraryKindStoppedPlaying": "Ya está en el libro. Reprodúcelo desde aquí.",
   "libraryKindToBook": "Tratar como audiolibro",
   "libraryKindToBookBody": "{count, plural, =1{Esta pista se convierte en un audiolibro en Libros.} other{{count} pistas se convierten en un audiolibro en Libros, en orden.}} Las reproducciones, los favoritos y las listas van con él.",

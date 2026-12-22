@@ -46,8 +46,9 @@ mixin _NowPlayingFailure on _NowPlayingCore, _NowPlayingTransport {
       _skipRun = 0;
       ref
           .read(shellMessengerProvider)
-          .showLocalized(
+          .reportLocalized(
             (l10n) => l10n.playerSkipsGaveUp(skipped),
+            about: NotificationKind.playback,
             // The same channel the skips used: this is the last thing
             // that run has to say, and it belongs in place of the
             // count still standing rather than behind it.
@@ -110,7 +111,7 @@ mixin _NowPlayingFailure on _NowPlayingCore, _NowPlayingTransport {
     _saidOffline = offline;
     ref
         .read(shellMessengerProvider)
-        .showLocalized(
+        .reportLocalized(
           (l10n) => offline
               ? l10n.playerOfflineStart
               : switch ((title, midPlay)) {
@@ -119,6 +120,7 @@ mixin _NowPlayingFailure on _NowPlayingCore, _NowPlayingTransport {
                   (final title?, false) => l10n.playerCouldNotStart(title),
                   (final title?, true) => l10n.playerCouldNotContinue(title),
                 },
+          about: NotificationKind.playback,
           actionLabelOf: (l10n) => l10n.commonRetry,
           onAction: resume,
           actionSemanticsId: SemanticsIds.playerStartRetry,
@@ -176,10 +178,11 @@ mixin _NowPlayingFailure on _NowPlayingCore, _NowPlayingTransport {
     final title = item?.title;
     ref
         .read(shellMessengerProvider)
-        .showLocalized(
+        .reportLocalized(
           (l10n) => run > 1 || title == null
               ? l10n.playerSkippedUnplayableMany(run)
               : l10n.playerSkippedUnplayable(title),
+          about: NotificationKind.playback,
           channel: _skipChannel,
         );
   }
@@ -251,7 +254,7 @@ mixin _NowPlayingFailure on _NowPlayingCore, _NowPlayingTransport {
   void _onMoveFailed(Object error) {
     ref
         .read(shellMessengerProvider)
-        .showLocalized(
+        .answerLocalized(
           (l10n) => l10n.playerMoveFailed(explainError(l10n, error)),
         );
   }

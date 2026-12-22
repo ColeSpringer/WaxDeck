@@ -8,10 +8,12 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../podcasts/podcasts_controller.dart';
 import '../podcasts/show_notes.dart';
 import '../providers.dart';
 import '../settings/client_prefs.dart';
+import '../shell/asked_from.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/shell_messages.dart';
@@ -432,7 +434,7 @@ class SpeedChip extends StatelessWidget {
 void explainVoiceBoostOnce(WidgetRef ref, String message) {
   if (ref.read(voiceBoostExplainedProvider)) return;
   ref.read(voiceBoostExplainedProvider.notifier).set(true);
-  ref.read(shellMessengerProvider).show(message, channel: _effects);
+  ref.read(shellMessengerProvider).answer(message, channel: _effects);
 }
 
 /// The effect chips' run: the last press is the one being explained.
@@ -517,14 +519,19 @@ class _VoiceBoostChipState extends ConsumerState<VoiceBoostChip> {
     if (to) {
       explainVoiceBoostOnce(ref, l10n.playerVoiceBoostExplained);
     }
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     setState(() => _busy = true);
     try {
       // The chip puts itself back when there was nothing to store the
       // choice on, so the refusal is visible; saying why is this
       // surface's half of it.
       if (!await widget.session.setVoiceBoost(to)) {
-        messenger.show(l10n.playerVoiceBoostFailed, channel: _effects);
+        asked.say(
+          l10n.playerVoiceBoostFailed,
+          about: NotificationKind.playback,
+          location: asked.location,
+          channel: _effects,
+        );
       }
     } finally {
       if (mounted) setState(() => _busy = false);

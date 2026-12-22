@@ -131,6 +131,7 @@ class _ConnectServerScreenState extends ConsumerState<ConnectServerScreen> {
       from.refused(
         explainError(l10n, error),
         inline: (refusal) => setState(() => _error = refusal),
+        about: null,
       );
     } finally {
       if (mounted) setState(() => _forgetting = false);

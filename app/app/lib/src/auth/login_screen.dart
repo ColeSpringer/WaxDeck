@@ -85,6 +85,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       _submitting = false;
       _error = error;
     }),
+    about: null,
   );
 
   /// `explainRefusal`, except for `unauthenticated`: the table tells a

@@ -74,6 +74,34 @@ mixin FakeTools on FakeRepositoryState implements ToolsApi {
     return ToolTaskPage(tasks: toolTasksById.values.toList());
   }
 
+  /// How many times [getActiveTaskCount] was read.
+  int activeTaskCountReads = 0;
+
+  /// Thrown by [getActiveTaskCount] when set.
+  Object? activeTaskCountError;
+
+  /// Holds each count read until it completes, while set.
+  Completer<void>? activeTaskCountGate;
+
+  /// Answered by [getActiveTaskCount] when set, instead of a count of what
+  /// the fake holds.
+  ActiveTaskCount? activeTaskCount;
+
+  /// The server's count: queued and running tool tasks, and for an
+  /// administrator the running catalog jobs.
+  @override
+  Future<ActiveTaskCount> getActiveTaskCount() async {
+    activeTaskCountReads++;
+    if (activeTaskCountError case final error?) throw error;
+    await activeTaskCountGate?.future;
+    if (activeTaskCount case final count?) return count;
+    final admin = sessionState.user?.roles.contains('admin') ?? false;
+    return ActiveTaskCount(
+      toolTasks: toolTasksById.values.where((task) => !task.finished).length,
+      jobs: admin ? jobs.where((job) => job.state == 'running').length : 0,
+    );
+  }
+
   @override
   Future<ToolTask> getToolTask(String taskId) async {
     final task = toolTasksById[taskId];

@@ -6,14 +6,15 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import '../connect/connect_providers.dart';
 import '../health/health_controller.dart';
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../providers.dart';
 import '../review/review_controller.dart';
+import '../shell/asked_from.dart';
 import '../shell/routes.dart';
 import '../shell/pending_actions.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/server_health.dart';
 import '../settings/listening_sections.dart';
-import '../shell/shell_messages.dart';
 import 'admin_console.dart';
 import 'admin_providers.dart';
 import 'first_run_wizard.dart';
@@ -514,7 +515,7 @@ class _QuickActions extends ConsumerWidget {
     // backup is started either way, so the list that shows it has to be
     // told either way.
     final container = ProviderScope.containerOf(ref.context, listen: false);
-    final messenger = container.read(shellMessengerProvider);
+    final asked = AskedFrom.of(ref.context);
     final l10n = ref.context.l10n;
     // The backups screen's key: one backup in flight, whichever surface
     // started it.
@@ -524,9 +525,13 @@ class _QuickActions extends ConsumerWidget {
         try {
           await container.read(repositoryProvider).createBackup();
           container.invalidate(backupsProvider);
-          messenger.show(l10n.adminBackupStarted);
+          asked.messenger.answer(l10n.adminBackupStarted);
         } on WaxDeckApiException catch (error) {
-          messenger.show(explainRefusal(l10n, error));
+          asked.say(
+            explainRefusal(l10n, error),
+            about: NotificationKind.administration,
+            location: asked.location,
+          );
         }
       },
     );
@@ -538,14 +543,15 @@ class _QuickActions extends ConsumerWidget {
 /// Out here rather than inside the button because the command palette
 /// runs the same verb from the same place, and two callers computing
 /// their own "did it start" copy is two answers to one question.
-Future<void> startLibraryScan(WidgetRef ref) async {
+/// [fromPage] is false for the palette, which lies over whatever page is up.
+Future<void> startLibraryScan(WidgetRef ref, {bool fromPage = true}) async {
   // Through the container, because the caller may not outlive the
   // request: the wizard's own step-two card is replaced the moment a
   // running scan lands, and the palette runs this from wherever it was
   // opened. The scan starts regardless, so the job list is refreshed
   // regardless.
   final container = ProviderScope.containerOf(ref.context, listen: false);
-  final messenger = container.read(shellMessengerProvider);
+  final asked = AskedFrom.of(ref.context);
   final l10n = ref.context.l10n;
   final router = GoRouter.maybeOf(ref.context);
   await container.read(pendingActionsProvider.notifier).run(
@@ -554,7 +560,7 @@ Future<void> startLibraryScan(WidgetRef ref) async {
       try {
         await container.read(repositoryProvider).rescanLibrary();
         container.invalidate(adminJobsProvider);
-        messenger.show(
+        asked.messenger.answer(
           l10n.adminScanStarted,
           actionLabel: router == null ? null : l10n.commonOpenTasks,
           actionSemanticsId: SemanticsIds.openTasks,
@@ -566,10 +572,13 @@ Future<void> startLibraryScan(WidgetRef ref) async {
         // again, which lets the first-run wizard move on instead of
         // re-offering it.
         container.invalidate(adminJobsProvider);
-        messenger.show(
+        asked.say(
           error.code == 'conflict'
               ? l10n.adminScanBusy
               : explainRefusal(l10n, error),
+          about: NotificationKind.administration,
+          // Started from no page of its own, the row leads to the console.
+          location: fromPage ? asked.location : null,
         );
       }
     },

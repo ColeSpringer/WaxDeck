@@ -8,10 +8,13 @@ import '../artwork/art_slot.dart';
 import '../artwork/art_source_label.dart';
 import '../artwork/artwork_providers.dart';
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../providers.dart';
+import '../shell/asked_from.dart';
 import '../shell/in_flight.dart';
+import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
-import '../shell/shell_messages.dart';
+import '../shell/sheet_note.dart';
 import '../sync/catalog_writes.dart';
 import '../uploads/audio_drop_area.dart';
 import '../uploads/file_picker_port.dart';
@@ -117,6 +120,39 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
       .where((action) => busyBy((role: slot.role, action: action)))
       .firstOrNull;
 
+  /// What the last request came to, said here while this grid is in a
+  /// sheet: under the slot it was asked on, or under the cover pin's
+  /// switch for no slot.
+  ({ArtSlot? at, SheetLine line})? _note;
+
+  /// Says [text] in the grid, if it stands in a sheet that is still up:
+  /// the sheet hides the bar of the page under it. False leaves it to the
+  /// shell.
+  bool _saidHere(
+    AskedFrom asked,
+    ArtSlot? at,
+    String text, {
+    bool failed = true,
+  }) {
+    if (!asked.overPage || !asked.stillThere) return false;
+    setState(() => _note = (at: at, line: (text: text, failed: failed)));
+    return true;
+  }
+
+  /// Where a failure here is about, and leads. A show's cover is managed
+  /// from the show, which has no editor.
+  (NotificationKind, String) get _leadsTo => widget.entityType == 'podcast'
+      ? (NotificationKind.podcasts, WaxRoute.show(widget.pid))
+      : (NotificationKind.library, WaxRoute.metadata(widget.pid));
+
+  Widget? _noteAt(ArtSlot? at) => switch (_note) {
+    final note? when note.at == at => SheetNote(
+      note.line.text,
+      failed: note.line.failed,
+    ),
+    _ => null,
+  };
+
   Future<void> _pick(ArtSlot slot) async {
     final picker = ref.read(filePickerProvider);
     if (picker == null) return;
@@ -134,33 +170,65 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
   Future<void> _uploadDropped(ArtSlot slot, List<PickedAudioFile> files) async {
     if (files.isEmpty) return;
     final l10n = context.l10n;
+    String? lead;
     if (files.length > 1) {
-      ref
-          .read(shellMessengerProvider)
-          .show(l10n.artworkOneImageOnly(slot.labelOf(l10n), files.first.name));
+      final asked = AskedFrom.of(context);
+      final one = l10n.artworkOneImageOnly(
+        slot.labelOf(l10n),
+        files.first.name,
+      );
+      if (asked.overPage) {
+        lead = one;
+      } else {
+        asked.messenger.answer(one);
+      }
     }
-    await _upload(slot, files.first);
+    await _upload(slot, files.first, lead: lead);
   }
 
-  Future<void> _upload(ArtSlot slot, PickedAudioFile file) async {
+  /// [lead] is a line said in a sheet ahead of how the upload comes out.
+  Future<void> _upload(
+    ArtSlot slot,
+    PickedAudioFile file, {
+    String? lead,
+  }) async {
     // Reached from `_pick` after the OS file picker has been awaited,
     // so the screen may be gone: reading an ancestor through a dead
     // element throws rather than doing nothing.
     if (!mounted) return;
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
+    final messenger = asked.messenger;
+    setState(
+      () => _note = lead == null
+          ? null
+          : (at: slot, line: (text: lead, failed: false)),
+    );
+    bool here(String text, {bool failed = true}) => _saidHere(
+      asked,
+      slot,
+      lead == null ? text : '$lead\n$text',
+      failed: failed,
+    );
     if (file.size > kArtworkMaxBytes) {
-      messenger.show(l10n.artworkTooLarge(file.name));
+      final text = l10n.artworkTooLarge(file.name);
+      if (!here(text)) messenger.answer(text);
       return;
     }
     final openRead = file.openRead;
     if (openRead == null) {
-      messenger.show(l10n.artworkUnreadable(file.name));
+      final text = l10n.artworkUnreadable(file.name);
+      if (!here(text)) messenger.answer(text);
       return;
     }
     final repository = ref.read(repositoryProvider);
     final writes = ref.read(catalogWritesProvider);
     final redraw = _redrawer();
+    final (about, location) = _leadsTo;
+    void say(String text) {
+      if (!here(text)) asked.say(text, about: about, location: location);
+    }
+
     await runAs((role: slot.role, action: _ArtAction.set), () async {
       try {
         // Whole in memory, unlike an upload: the endpoint takes one body.
@@ -187,13 +255,14 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
               );
         writes.landed();
         redraw();
-        messenger.show(
-          result.writeBackFailures.isEmpty
-              ? l10n.artworkReplaced(slot.labelOf(l10n))
-              : l10n.artworkReplacedTagsFailed(slot.labelOf(l10n)),
-        );
+        if (result.writeBackFailures.isEmpty) {
+          final text = l10n.artworkReplaced(slot.labelOf(l10n));
+          if (!here(text, failed: false)) messenger.answer(text);
+        } else {
+          say(l10n.artworkReplacedTagsFailed(slot.labelOf(l10n)));
+        }
       } on WaxDeckApiException catch (e) {
-        messenger.show(explainError(l10n, e));
+        say(explainError(l10n, e));
       }
     });
   }
@@ -211,10 +280,12 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
       cancelSemanticsId: SemanticsIds.confirmCancel,
     );
     if (!confirmed || !mounted) return;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
+    final (about, location) = _leadsTo;
     final repository = ref.read(repositoryProvider);
     final writes = ref.read(catalogWritesProvider);
     final redraw = _redrawer();
+    setState(() => _note = null);
     await runAs((role: slot.role, action: _ArtAction.clear), () async {
       try {
         final entity = widget.entityType;
@@ -229,9 +300,15 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
         }
         writes.landed();
         redraw();
-        messenger.show(l10n.artworkCleared(slot.labelOf(l10n)));
+        final text = l10n.artworkCleared(slot.labelOf(l10n));
+        if (!_saidHere(asked, slot, text, failed: false)) {
+          asked.messenger.answer(text);
+        }
       } on WaxDeckApiException catch (e) {
-        messenger.show(explainError(l10n, e));
+        final text = explainError(l10n, e);
+        if (!_saidHere(asked, slot, text)) {
+          asked.say(text, about: about, location: location);
+        }
       }
     });
   }
@@ -279,11 +356,15 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
     final front = slot == ArtSlot.front;
     final entity = widget.entityType;
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
+    final (about, location) = _leadsTo;
     final repository = ref.read(repositoryProvider);
     final writes = ref.read(catalogWritesProvider);
     final container = ProviderScope.containerOf(context, listen: false);
     final pid = widget.pid;
+    // The front cover's pin is the switch under the grid.
+    final at = front ? null : slot;
+    setState(() => _note = null);
     await runAs((role: slot.role, action: _ArtAction.pin), () async {
       try {
         if (entity == null) {
@@ -308,14 +389,20 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
         if (entity != null) {
           container.invalidate(entityArtLockProvider((type: entity, pid: pid)));
         }
-        messenger.show(switch ((front, locked)) {
+        final text = switch ((front, locked)) {
           (true, true) => l10n.artworkLockPinned,
           (true, false) => l10n.artworkLockUnpinned,
           (false, true) => l10n.artworkSlotPinned(slot.labelOf(l10n)),
           (false, false) => l10n.artworkSlotUnpinned(slot.labelOf(l10n)),
-        });
+        };
+        if (!_saidHere(asked, at, text, failed: false)) {
+          asked.messenger.answer(text);
+        }
       } on WaxDeckApiException catch (e) {
-        messenger.show(explainError(l10n, e));
+        final text = explainError(l10n, e);
+        if (!_saidHere(asked, at, text)) {
+          asked.say(text, about: about, location: location);
+        }
       }
     });
   }
@@ -374,6 +461,7 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
                 waiting: busy,
                 canPick: picker != null,
                 domain: widget.domain,
+                note: _noteAt(slot),
                 // Null on the front, whose pin is the whole-artwork one
                 // and gets its own switch under the grid; drawing it
                 // twice would offer the same write in two places. Null
@@ -445,6 +533,8 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
               );
             },
           ),
+          // Under the switch, which stays where it was pressed.
+          ?_noteAt(null),
         ],
       ],
     );
@@ -462,6 +552,7 @@ class _SlotTile extends ConsumerWidget {
     required this.waiting,
     required this.canPick,
     required this.domain,
+    required this.note,
     required this.locked,
     required this.heldByCoverPin,
     required this.onTogglePin,
@@ -498,6 +589,9 @@ class _SlotTile extends ConsumerWidget {
 
   final bool canPick;
   final WaxDomain domain;
+
+  /// What this slot's last request came to, where the grid says it.
+  final Widget? note;
 
   /// Whether this slot's **own** pin is set, or null where no pin is
   /// offered on this slot at all: the front cover, whose pin is the
@@ -665,6 +759,7 @@ class _SlotTile extends ConsumerWidget {
                     ),
                 ],
               ),
+              ?note,
             ],
           ),
         ),

@@ -1002,6 +1002,7 @@ export const SemanticsIds = {
   // tools: Long-running tools and their progress rows.
   jobCancel: (pid: string | number) => `job-cancel-${pid}`,
   jobCancelConfirm: 'job-cancel-confirm',
+  jobDismiss: (pid: string | number) => `job-dismiss-${pid}`,
   jobRow: (pid: string | number) => `job-row-${pid}`,
   openTasks: 'open-tasks',
   taskCancel: (id: string | number) => `task-cancel-${id}`,
@@ -1378,6 +1379,7 @@ export const SemanticsIdPrefixes = {
 
   // tools: Long-running tools and their progress rows.
   jobCancel: 'job-cancel-',
+  jobDismiss: 'job-dismiss-',
   jobRow: 'job-row-',
   taskCancel: 'task-cancel-',
   taskDismiss: 'task-dismiss-',

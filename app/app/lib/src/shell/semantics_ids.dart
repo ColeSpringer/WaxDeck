@@ -1058,6 +1058,7 @@ abstract final class SemanticsIds {
   // tools: Long-running tools and their progress rows.
   static String jobCancel(Object pid) => 'job-cancel-$pid';
   static const String jobCancelConfirm = 'job-cancel-confirm';
+  static String jobDismiss(Object pid) => 'job-dismiss-$pid';
   static String jobRow(Object pid) => 'job-row-$pid';
   static const String openTasks = 'open-tasks';
   static String taskCancel(Object id) => 'task-cancel-$id';

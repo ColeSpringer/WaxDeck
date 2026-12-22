@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:waxdeck/src/l10n/explain_error.dart';
+import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/player/play_progress.dart';
 import 'package:waxdeck/src/podcasts/mark_older_played_dialog.dart';
 import 'package:waxdeck/src/podcasts/show_screen.dart';
@@ -11,6 +13,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import 'app_host.dart';
 import 'fakes.dart';
+import 'sheet_notes.dart';
 
 const showPid = 'pc-01JZX5N8QW3F4V9T2B7KDSHOW01';
 
@@ -71,6 +74,44 @@ void main() {
       '4 episodes marked as played',
     );
   });
+
+  // The dialog stays up over the bar, so what stopped it is said in it.
+  for (final read in <bool>[false, true]) {
+    testWidgets('a run stopped by a ${read ? 'read' : 'write'} that fails says '
+        'why in the dialog', (tester) async {
+      const failure = WaxDeckApiException(code: 'internal', message: 'boom');
+      final repo = _repo(episodes: 4);
+      await _open(tester, repo);
+      if (read) {
+        repo.listError = failure;
+      } else {
+        repo.putPlayStateError = failure;
+      }
+      final confirm = find.bySemanticsIdentifier(SemanticsIds.markOlderConfirm);
+
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+
+      final en = AppLocalizationsEn();
+      final why = explainError(en, failure);
+      final said = read
+          ? en.podcastBacklogReadError(why)
+          : en.podcastMarkOlderStopped(0, why);
+      expectSaidIn(tester, find.byType(MarkOlderPlayedDialog), said);
+      expect(raisedMessage(tester), isNull);
+
+      // Cleared as the next try starts.
+      repo
+        ..listError = null
+        ..putPlayStateError = null
+        ..putPlayStateGate = Completer<void>();
+      await tester.tap(confirm);
+      await tester.pump();
+      expect(find.text(said), findsNothing);
+      repo.putPlayStateGate!.complete();
+      await tester.pumpAndSettle();
+    });
+  }
 
   testWidgets('stopping mid-run closes the dialog and nothing else', (
     tester,

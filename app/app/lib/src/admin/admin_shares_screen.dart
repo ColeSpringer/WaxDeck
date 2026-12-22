@@ -4,6 +4,7 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../shell/asked_from.dart';
 import '../shell/async_sliver_face.dart';
 import '../shell/paged_scroll.dart';
@@ -40,7 +41,7 @@ class _AdminSharesScreenState extends ConsumerState<AdminSharesScreen>
     await Clipboard.setData(
       ClipboardData(text: shareAbsoluteUrl(ref, share.url)),
     );
-    from.messenger.show(l10n.adminShareCopied, channel: ShellChannel.shares);
+    from.messenger.answer(l10n.adminShareCopied, channel: ShellChannel.shares);
   }
 
   Future<void> _revoke(Share share) async {
@@ -49,9 +50,17 @@ class _AdminSharesScreenState extends ConsumerState<AdminSharesScreen>
     final from = AskedFrom.of(context);
     try {
       await ref.read(adminSharesProvider.notifier).revoke(share.pid);
-      from.messenger.show(l10n.adminShareRevoked, channel: ShellChannel.shares);
+      from.messenger.answer(
+        l10n.adminShareRevoked,
+        channel: ShellChannel.shares,
+      );
     } on WaxDeckApiException catch (e) {
-      from.messenger.show(explainError(l10n, e), channel: ShellChannel.shares);
+      from.say(
+        explainError(l10n, e),
+        about: NotificationKind.administration,
+        location: from.location,
+        channel: ShellChannel.shares,
+      );
     }
   }
 

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:waxdeck/src/auth/auth_controller.dart';
 import 'package:waxdeck/src/books/book_screen.dart';
+import 'package:waxdeck/src/discovery/track_list_screen.dart';
 import 'package:waxdeck/src/home/home_screen.dart';
 import 'package:waxdeck/src/home/home_shelves.dart';
 import 'package:waxdeck/src/home/item_shelf.dart';
@@ -14,10 +15,12 @@ import 'package:waxdeck/src/music/artist_screen.dart';
 import 'package:waxdeck/src/music/index_screen.dart';
 import 'package:waxdeck/src/music/listing_screen.dart';
 import 'package:waxdeck/src/music/music_controllers.dart';
+import 'package:waxdeck/src/notifications/notifications_controller.dart';
 import 'package:waxdeck/src/podcasts/episode_screen.dart';
 import 'package:waxdeck/src/queue/queue_controller.dart';
 import 'package:waxdeck/src/queue/queue_state.dart';
 import 'package:waxdeck/src/review/review_controller.dart';
+import 'package:waxdeck/src/shell/router.dart';
 import 'package:waxdeck/src/shell/routes.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck/src/sync/server_event_bus.dart';
@@ -993,6 +996,43 @@ void main() {
       );
       return repo;
     }
+
+    testWidgets('a mix that lands once Home was left for Music badges the '
+        'bell, and its row opens the list', (tester) async {
+      final gate = Completer<void>();
+      final repo = mixRepo()
+        ..instantMixGate = gate
+        ..sessionState = const SessionState(
+          authenticated: true,
+          user: WaxDeckUser(id: 'us-1', username: 'sam', roles: <String>[]),
+        );
+      tester.view.physicalSize = const Size(1200, 4000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final container = await pumpWholeApp(
+        tester,
+        container: appContainer(repo: repo, engine: FakeEngine()),
+      );
+      final router = container.read(routerProvider);
+      await tester.tap(_byId(SemanticsIds.homeMix(0)).first);
+      await tester.pump();
+      // Where a row about the library leads when it holds nothing.
+      router.go(WaxRoute.music);
+      await tester.pumpAndSettle();
+      gate.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(TrackListScreen), findsNothing);
+      expect(container.read(unseenNotificationsProvider), 1);
+      router.go(WaxRoute.notifications);
+      await tester.pumpAndSettle();
+      final row = container.read(notificationsViewProvider).rows.single;
+      await tester.tap(_byId(row.semanticsId));
+      await tester.pumpAndSettle();
+      expect(find.byType(TrackListScreen), findsOneWidget);
+      container.read(queueControllerProvider.notifier).clear();
+      await tester.pump(const Duration(seconds: 5));
+    });
 
     testWidgets('shuffles the mix it mints', (tester) async {
       final repo = mixRepo();

@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/intl.dart';
 import 'package:waxdeck/src/admin/admin_providers.dart';
+import 'package:waxdeck/src/auth/auth_controller.dart';
 import 'package:waxdeck/src/l10n/formats.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations.dart'
     show lookupAppLocalizations;
@@ -59,6 +60,16 @@ String _heard(WidgetTester tester, Finder row) {
 final _retryAt = DateTime.now().toUtc().add(const Duration(hours: 2));
 
 Finder _job(String pid) => find.bySemanticsIdentifier(SemanticsIds.jobRow(pid));
+
+/// The account a test signs in as, when it moves it.
+class _Who extends Notifier<String?> {
+  @override
+  String? build() => _admin.id;
+
+  void signIn(String? account) => state = account;
+}
+
+final _who = NotifierProvider<_Who, String?>(_Who.new);
 
 /// A finished task of [type].
 ToolTask _doneTask(String id, String type) => ToolTask(
@@ -2785,6 +2796,217 @@ void main() {
       );
       expect(inRow(es.toolsActivityStalled(3)), findsOneWidget);
     });
+  });
+
+  group('dismissing a library job', () {
+    final ended = DateTime.utc(2026, 9, 29, 10);
+    Job job(String pid, {String kind = 'scan', String state = 'done'}) => Job(
+      pid: pid,
+      kind: kind,
+      state: state,
+      startedAt: ended,
+      finishedAt: state == 'running' ? null : ended,
+    );
+
+    Finder dismiss(String pid) =>
+        find.bySemanticsIdentifier(SemanticsIds.jobDismiss(pid));
+
+    // No pumpAndSettle: a running row's bar animates.
+    Future<void> advance(WidgetTester tester) async {
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    Future<(FakeRepository, ProviderContainer)> show(
+      WidgetTester tester,
+      List<Job> jobs, {
+      Locale locale = const Locale('en'),
+    }) async {
+      final repo = FakeRepository(
+        sessionState: const SessionState(authenticated: true, user: _admin),
+      )..jobs = jobs;
+      final container = appContainer(
+        repo: repo,
+        extra: [signedInAccountProvider.overrideWith((ref) => ref.watch(_who))],
+      );
+      await mountApp(
+        tester,
+        const TasksScreen(),
+        container: container,
+        locale: locale,
+      );
+      await advance(tester);
+      return (repo, container);
+    }
+
+    Future<void> reread(
+      WidgetTester tester,
+      ProviderContainer container,
+    ) async {
+      container.invalidate(adminJobsProvider);
+      await advance(tester);
+    }
+
+    for (final locale in const [Locale('en'), Locale('es')]) {
+      testWidgets('each ended row has a control that names it, a running one '
+          'none (${locale.languageCode})', (tester) async {
+        final handle = tester.ensureSemantics();
+        await show(tester, [
+          job('jb-run', state: 'running'),
+          job('jb-done'),
+          job('jb-failed', kind: 'enrich', state: 'failed'),
+          job('jb-crashed', kind: 'analyze', state: 'crashed'),
+          job('jb-canceled', kind: 'organize', state: 'canceled'),
+        ], locale: locale);
+
+        final l10n = lookupAppLocalizations(locale);
+        String heard(String pid) => tester.getSemantics(dismiss(pid)).label;
+        expect(heard('jb-done'), l10n.toolsDismissTask(l10n.toolsJobScan));
+        expect(heard('jb-failed'), l10n.toolsDismissTask(l10n.toolsJobEnrich));
+        expect(
+          heard('jb-crashed'),
+          l10n.toolsDismissTask(l10n.toolsJobAnalyze),
+        );
+        expect(
+          heard('jb-canceled'),
+          l10n.toolsDismissTask(l10n.toolsJobOrganize),
+        );
+        expect(dismiss('jb-run'), findsNothing);
+        handle.dispose();
+      });
+    }
+
+    testWidgets('it takes its row, without reading the list again', (
+      tester,
+    ) async {
+      final (repo, _) = await show(tester, [
+        job('jb-a'),
+        job('jb-b', state: 'failed'),
+      ]);
+      final reads = repo.jobReads;
+
+      await tester.tap(dismiss('jb-a'));
+      await advance(tester);
+
+      expect(repo.clearJobCalls, ['jb-a']);
+      expect(_job('jb-a'), findsNothing);
+      expect(_job('jb-b'), findsOneWidget);
+      expect(repo.jobReads, reads);
+      expect(raisedMessage(tester), isNull);
+    });
+
+    testWidgets('a job the server no longer has leaves the list, unexplained', (
+      tester,
+    ) async {
+      final (repo, _) = await show(tester, [job('jb-a'), job('jb-b')]);
+      repo.clearJobError = const WaxDeckApiException(
+        code: 'not-found',
+        message: 'no job with pid jb-a',
+        statusCode: 404,
+      );
+
+      await tester.tap(dismiss('jb-a'));
+      await advance(tester);
+
+      expect(_job('jb-a'), findsNothing);
+      expect(_job('jb-b'), findsOneWidget);
+      expect(raisedMessage(tester), isNull);
+    });
+
+    testWidgets('a refusal is told and keeps the row', (tester) async {
+      final (repo, _) = await show(tester, [job('jb-a')]);
+      repo.clearJobError = const WaxDeckApiException(
+        code: 'internal',
+        message: 'the database is away',
+        statusCode: 500,
+      );
+
+      await tester.tap(dismiss('jb-a'));
+      await advance(tester);
+
+      expect(raisedMessage(tester), isNotNull);
+      expect(_job('jb-a'), findsOneWidget);
+      expect(dismiss('jb-a'), findsOneWidget);
+    });
+
+    testWidgets('a read the server answered before the hide does not bring the '
+        'row back, and one without it forgets it', (tester) async {
+      final (repo, container) = await show(tester, [job('jb-a'), job('jb-b')]);
+      // A read begun and answered before the server took the dismiss.
+      final stale = repo.listJobsGate = Completer<void>();
+      await reread(tester, container);
+      await tester.tap(dismiss('jb-a'));
+      await advance(tester);
+      expect(_job('jb-a'), findsNothing);
+
+      stale.complete();
+      repo.listJobsGate = null;
+      await advance(tester);
+      expect(_job('jb-a'), findsNothing);
+      expect(_job('jb-b'), findsOneWidget);
+
+      // A read without it, then one that lists it again: nothing was kept.
+      await reread(tester, container);
+      repo.clearedJobPids.clear();
+      await reread(tester, container);
+      expect(_job('jb-a'), findsOneWidget);
+    });
+
+    testWidgets('another account signing in lists what this one dismissed', (
+      tester,
+    ) async {
+      final (repo, container) = await show(tester, [job('jb-a')]);
+      await tester.tap(dismiss('jb-a'));
+      await advance(tester);
+      expect(_job('jb-a'), findsNothing);
+
+      // The hide is the first account's alone.
+      repo.clearedJobPids.clear();
+      container.read(_who.notifier).signIn('us-other');
+      await advance(tester);
+      expect(_job('jb-a'), findsOneWidget);
+    });
+  });
+
+  testWidgets('each finished task\'s dismiss names it', (tester) async {
+    final handle = tester.ensureSemantics();
+    final repo = FakeRepository();
+    repo.toolTasksById['tt-a'] = ToolTask(
+      id: 'tt-a',
+      type: 'book-merge',
+      state: 'done',
+      itemTitle: 'The Book',
+      createdAt: DateTime.utc(2026, 7, 1),
+      finishedAt: DateTime.utc(2026, 7, 1, 1),
+    );
+    repo.toolTasksById['tt-b'] = ToolTask(
+      id: 'tt-b',
+      type: 'acquire',
+      state: 'failed',
+      summary: const {'url': 'https://example.com/list'},
+      createdAt: DateTime.utc(2026, 7, 2),
+      finishedAt: DateTime.utc(2026, 7, 2, 1),
+    );
+    await _pump(tester, repo);
+
+    final l10n = AppLocalizationsEn();
+    String heard(String id) => tester
+        .getSemantics(find.bySemanticsIdentifier(SemanticsIds.taskDismiss(id)))
+        .label;
+    expect(
+      heard('tt-a'),
+      l10n.toolsDismissTask(
+        l10n.toolsTaskTitled(l10n.toolsTaskBookMerge, 'The Book'),
+      ),
+    );
+    expect(
+      heard('tt-b'),
+      l10n.toolsDismissTask(
+        l10n.toolsTaskTitled(l10n.toolsTaskAcquire, 'example.com/list'),
+      ),
+    );
+    handle.dispose();
   });
 
   group('a canceled task that left files', () {

@@ -371,6 +371,76 @@ void main() {
     });
   });
 
+  group('the count beside Tasks', () {
+    /// A session with the count held, as the sidebar holds it, read once.
+    Future<(ProviderContainer, SyncEngine, _CountingRepository)> held(
+      List<ServerSyncPage> pages,
+    ) async {
+      final b = await _bind(
+        serverPages: [
+          const ServerSyncPage(userId: 'us-1', nextSince: 'scur-1'),
+          ...pages,
+        ],
+      );
+      b.container.listen(activeTasksCountProvider, (_, _) {});
+      await b.container.read(activeTasksCountProvider.future);
+      await b.engine.pullServer();
+      return (b.container, b.engine, b.repo as _CountingRepository);
+    }
+
+    ServerSyncPage marker(String kind) => ServerSyncPage(
+      userId: 'us-1',
+      events: [ServerSyncEvent(kind: kind, pid: 'tk-1')],
+      nextSince: 'scur-2',
+    );
+
+    for (final kind in ['task', 'job']) {
+      testWidgets('is read again for a $kind marker', (tester) async {
+        final (container, engine, repo) = await held([marker(kind)]);
+        final count = repo.activeTaskCountReads;
+
+        await engine.pullServer();
+        await tester.pump(kUserRefreshWindow + const Duration(seconds: 1));
+
+        expect(repo.activeTaskCountReads, count + 1);
+        await _signOut(tester, container);
+      });
+    }
+
+    testWidgets('is not read again for progress nor for a play state', (
+      tester,
+    ) async {
+      final (container, engine, repo) = await held([
+        marker('task-progress'),
+        _reported('scur-3', minute: 1),
+      ]);
+      final count = repo.activeTaskCountReads;
+
+      for (var i = 0; i < 2; i++) {
+        await engine.pullServer();
+        await tester.pump(kUserRefreshWindow + const Duration(seconds: 1));
+      }
+
+      expect(repo.serverPages, isEmpty, reason: 'both pages were walked');
+      expect(repo.activeTaskCountReads, count);
+      await _signOut(tester, container);
+    });
+
+    testWidgets('is read again once a walk lost its place', (tester) async {
+      final (container, engine, repo) = await held(const []);
+      await engine.pullServer();
+      final count = repo.activeTaskCountReads;
+
+      repo.resetServerNext = true;
+      await engine.pullServer();
+      await tester.pump(kUserRefreshWindow + const Duration(seconds: 1));
+
+      expect(repo.resetServerNext, isFalse, reason: 'the walk was reset');
+      expect(repo.activeTaskCountReads, count + 1);
+      await _signOut(tester, container);
+    });
+  });
+
   testWidgets('a play-state change refreshes the user surfaces once', (
     tester,
   ) async {

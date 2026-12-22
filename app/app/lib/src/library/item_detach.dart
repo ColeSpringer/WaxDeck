@@ -6,8 +6,10 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../providers.dart';
 import '../settings/settings_registry.dart';
+import '../shell/asked_from.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/shell_messages.dart';
@@ -42,7 +44,7 @@ Future<void> confirmDetachItem(
   // Taken now: the sheet this came from is gone when the answer arrives.
   final router = GoRouter.of(context);
   final container = ProviderScope.containerOf(context, listen: false);
-  final messenger = container.read(shellMessengerProvider);
+  final asked = AskedFrom.of(context);
   final writes = container.read(catalogWritesProvider);
   var writeBack = true;
   final confirmed = await showDialog<bool>(
@@ -85,6 +87,8 @@ Future<void> confirmDetachItem(
   );
   if (!(confirmed ?? false)) return;
   Future<void> detach({required bool strip, bool repeat = false}) async {
+    // The repeat is asked for on the first one's bar, wherever that is.
+    final from = repeat ? asked.again() : asked;
     try {
       final result = await container
           .read(repositoryProvider)
@@ -111,31 +115,52 @@ Future<void> confirmDetachItem(
       if (stuck && !strip && !container.read(isAdminProvider)) {
         // Health is an administrator's page, so an uploader gets the
         // message alone.
-        messenger.show(text, persist: true);
-      } else if (stuck && !strip) {
-        messenger.show(
+        from.say(
           text,
+          about: NotificationKind.library,
+          location: from.location,
+          persist: true,
+        );
+      } else if (stuck && !strip) {
+        from.say(
+          text,
+          about: NotificationKind.library,
+          location: WaxRoute.healthRule(_healthRule),
           actionLabel: l10n.commonOpen,
           onAction: () => router.go(WaxRoute.healthRule(_healthRule)),
           actionSemanticsId: SemanticsIds.itemMenuDetachOpen,
           persist: true,
         );
       } else if (owed && !strip) {
-        messenger.show(
+        from.say(
           text,
+          about: NotificationKind.library,
+          // The row has no Write to files: the rule that lists the file has
+          // a fix, for who may open it.
+          location: container.read(isAdminProvider)
+              ? WaxRoute.healthRule(_healthRule)
+              : from.location,
           actionLabel: l10n.libraryMenuDetachWrite,
           onAction: () => unawaited(detach(strip: true, repeat: true)),
           actionSemanticsId: SemanticsIds.itemMenuDetachWrite,
           persist: true,
         );
+      } else if (owed || result.writeBackFailures.isNotEmpty) {
+        from.say(
+          text,
+          about: NotificationKind.library,
+          location: from.location,
+        );
       } else {
-        messenger.show(text);
+        from.messenger.answer(text);
       }
     } on WaxDeckApiException catch (e) {
       // The first call's refusals name the case, so they keep the
       // server's words. The repeat is a fixed request: the table's.
-      messenger.show(
+      from.say(
         repeat ? explainError(l10n, e) : explainRefusal(l10n, e),
+        about: NotificationKind.library,
+        location: from.location,
         channel: ShellChannel.itemDetach,
       );
     }

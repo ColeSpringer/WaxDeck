@@ -385,6 +385,10 @@ func (l *Jobs) followedJob(ctx context.Context, kind string) (model.PID, bool, e
 	return "", false, nil
 }
 
+// newJobsWindow is how many of the newest jobs are read for one too new
+// for the feed to have passed on.
+const newJobsWindow = 20
+
 // followedRunning lists the running jobs the feed saw.
 func (l *Jobs) followedRunning(ctx context.Context) ([]model.PID, error) {
 	if err := l.refreshFollowed(ctx); err != nil {
@@ -419,13 +423,36 @@ func (l *Jobs) runningJob(ctx context.Context, kind string, window int) (model.P
 	return "", false, nil
 }
 
+// runningCount counts the running jobs List shows: the followed ones, and
+// among the newest any too new to be followed yet.
+func (l *Jobs) runningCount(ctx context.Context) (int, error) {
+	followed, err := l.followedRunning(ctx)
+	if err != nil {
+		l.log.Warn("jobs: reading the followed jobs", "err", err)
+	}
+	newest, err := l.lib.Jobs(ctx, newJobsWindow)
+	if err != nil {
+		return 0, classify(err)
+	}
+	running := make(map[model.PID]bool, len(followed))
+	for _, pid := range followed {
+		running[pid] = true
+	}
+	for _, j := range newest {
+		if j.State == model.JobRunning {
+			running[j.PID] = true
+		}
+	}
+	return len(running), nil
+}
+
 // catalogJobRunning reports whether a scan or another catalog job is in
 // flight. It reads the facade rather than the service's own listing,
 // which is role-gated; a job that starts just after this answers only
 // means the pass runs one tick early, and the next one covers what it
 // wrote.
 func (l *Jobs) catalogJobRunning(ctx context.Context) (bool, error) {
-	_, running, err := l.runningJob(ctx, "", 20)
+	_, running, err := l.runningJob(ctx, "", newJobsWindow)
 	return running, err
 }
 
@@ -1220,18 +1247,27 @@ func (l *Jobs) announceCancel(ctx context.Context, j *model.Job) {
 	}
 }
 
-// Status reports one catalog job.
-func (l *Jobs) Status(ctx context.Context, apiJobPID string) (Job, error) {
+// catalogJob reads the job apiJobPID names.
+func (l *Jobs) catalogJob(ctx context.Context, apiJobPID string) (*model.Job, error) {
 	prefix, pid, ok := parseAPIPID(apiJobPID)
 	if !ok || prefix != PrefixJob {
-		return Job{}, errNotFound("no job with pid " + apiJobPID)
+		return nil, errNotFound("no job with pid " + apiJobPID)
 	}
 	job, err := l.lib.Job(ctx, pid)
 	if err != nil {
 		if KindOf(err) == KindNotFound {
-			return Job{}, errNotFound("no job with pid " + apiJobPID)
+			return nil, errNotFound("no job with pid " + apiJobPID)
 		}
-		return Job{}, classify(err)
+		return nil, classify(err)
+	}
+	return job, nil
+}
+
+// Status reports one catalog job.
+func (l *Jobs) Status(ctx context.Context, apiJobPID string) (Job, error) {
+	job, err := l.catalogJob(ctx, apiJobPID)
+	if err != nil {
+		return Job{}, err
 	}
 	out := []Job{l.jobOut(job)}
 	l.nameJobTargets(ctx, out)
@@ -1364,23 +1400,28 @@ func (l *Jobs) listableJobs(ctx context.Context, uc *UserCtx, fetch int) ([]*mod
 	if err != nil {
 		return nil, 0, err
 	}
+	hidden, err := l.db.HiddenJobs(ctx, uc.ID)
+	if err != nil {
+		return nil, 0, err
+	}
 	read := len(jobs)
 	return slices.DeleteFunc(jobs, func(j *model.Job) bool {
-		return !listedJob(j, clearedAt)
+		return !listedJob(j, clearedAt, hidden)
 	}), read, nil
 }
 
 // listedJob reports whether the list shows j to a caller who cleared what
-// ended by clearedAt: every running job, and an ended one unless it is
-// targeted (listedOnceEnded aside), of a request kind, or cleared.
-func listedJob(j *model.Job, clearedAt int64) bool {
+// ended by clearedAt, and the hidden jobs one at a time: every running job,
+// and an ended one unless it is targeted (listedOnceEnded aside), of a
+// request kind, or cleared either way.
+func listedJob(j *model.Job, clearedAt int64, hidden map[string]bool) bool {
 	if j.State == model.JobRunning {
 		return true
 	}
 	if requestJobKinds[j.Kind] || (j.TargetType != "" && !listedOnceEnded[j.Kind]) {
 		return false
 	}
-	return jobEndedAt(j) > clearedAt
+	return jobEndedAt(j) > clearedAt && !hidden[string(j.PID)]
 }
 
 // jobEndedAt is when a job ended, from the first time it recorded.
@@ -1418,6 +1459,23 @@ func (l *Jobs) ClearFinishedJobs(ctx context.Context, uc *UserCtx) (int, error) 
 		return 0, nil
 	}
 	return n, l.db.SetJobsClearedAt(ctx, uc.ID, newest)
+}
+
+// ClearJob hides one ended job from the caller's list; the job itself stays.
+// Repeating it, or clearing one already cleared with the rest, changes
+// nothing they see. Administrators only.
+func (l *Jobs) ClearJob(ctx context.Context, uc *UserCtx, apiJobPID string) error {
+	if !uc.Admin {
+		return &Error{Kind: KindForbidden, Msg: "administrators only"}
+	}
+	job, err := l.catalogJob(ctx, apiJobPID)
+	if err != nil {
+		return err
+	}
+	if job.State == model.JobRunning {
+		return &Error{Kind: KindConflict, Msg: "this job is still running"}
+	}
+	return l.db.HideJob(ctx, uc.ID, string(job.PID), jobEndedAt(job))
 }
 
 // List lists recent catalog jobs, newest first, after any still running

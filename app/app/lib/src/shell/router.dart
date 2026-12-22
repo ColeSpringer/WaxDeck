@@ -1217,7 +1217,7 @@ class _SignedInScope extends ConsumerWidget {
     }
     // The bell promises what this client saw while it was running, so it
     // collects for as long as the session does. Watched from the bell
-    // instead it would collect only once home had been built, which a
+    // instead it would collect only once a tab had been built, which a
     // cold arrival on a deep link never does - and which of the two you
     // got would be decided by a rendering detail.
     ref.watch(notificationsBinderProvider);

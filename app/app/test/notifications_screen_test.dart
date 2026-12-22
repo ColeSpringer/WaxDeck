@@ -1,11 +1,15 @@
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:waxdeck/src/auth/auth_controller.dart';
+import 'package:waxdeck/src/l10n/l10n.dart';
 import 'package:waxdeck/src/notifications/notifications_controller.dart';
 import 'package:waxdeck/src/notifications/notifications_screen.dart';
 import 'package:waxdeck/src/providers.dart';
 import 'package:waxdeck/src/shell/routes.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
+import 'package:waxdeck/src/shell/shell_messages.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
@@ -14,13 +18,17 @@ import 'fakes.dart';
 
 Finder _byId(String id) => find.bySemanticsIdentifier(id);
 
-Future<ProviderContainer> _pump(WidgetTester tester) async {
+Future<ProviderContainer> _pump(
+  WidgetTester tester, {
+  Locale locale = const Locale('en'),
+}) async {
   tester.view.physicalSize = const Size(1000, 2000);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   return pumpApp(
     tester,
     const NotificationsScreen(),
+    locale: locale,
     container: appContainer(
       repo: FakeRepository(
         sessionState: const SessionState(
@@ -182,5 +190,135 @@ void main() {
     // inbox survives a relaunch and reaches the other device, and this
     // device's own transfers do not.
     expect(find.textContaining('only while the app is open'), findsOneWidget);
+  });
+
+  group('a report', () {
+    Future<(ProviderContainer, ShellMessenger)> signedIn(
+      WidgetTester tester, {
+      Locale locale = const Locale('en'),
+    }) async {
+      final container = await _pump(tester, locale: locale);
+      await container.read(authControllerProvider.future);
+      await tester.pumpAndSettle();
+      return (container, container.read(shellMessengerProvider));
+    }
+
+    List<WaxNotification> rows(ProviderContainer container) =>
+        container.read(notificationsViewProvider).rows;
+
+    for (final (locale, title) in <(Locale, String)>[
+      (const Locale('en'), 'Library'),
+      (const Locale('es'), 'Biblioteca'),
+    ]) {
+      testWidgets('is titled by its surface in $locale and says the whole of '
+          'its news', (tester) async {
+        final (container, messenger) = await signedIn(tester, locale: locale);
+        String said(AppLocalizations l10n) => <String>[
+          l10n.metadataMergedReady,
+          for (var line = 1; line <= 6; line++) 'track-$line.flac',
+          l10n.metadataWriteBackWarning,
+        ].join('\n');
+        messenger.reportLocalized(said, about: NotificationKind.library);
+        await tester.pumpAndSettle();
+
+        final row = _byId(rows(container).single.semanticsId);
+        expect(
+          find.descendant(of: row, matching: find.text(title)),
+          findsOneWidget,
+        );
+        final l10n = lookupAppLocalizations(locale);
+        final detail = find.descendant(
+          of: row,
+          matching: find.textContaining(said(l10n)),
+        );
+        expect(detail, findsOneWidget);
+        expect(
+          tester.renderObject<RenderParagraph>(detail).didExceedMaxLines,
+          isFalse,
+        );
+      });
+    }
+
+    testWidgets('of a whole upload names every file it kept', (tester) async {
+      final (container, messenger) = await signedIn(tester);
+      final details = <String>[
+        for (var i = 1; i <= 10; i++) 'track $i.flac: Not enough room',
+        'and 4 more',
+      ];
+      messenger.report(
+        '14 files were not uploaded',
+        about: NotificationKind.uploads,
+        details: details,
+      );
+      await tester.pumpAndSettle();
+      final row = _byId(
+        container.read(notificationsViewProvider).rows.single.semanticsId,
+      );
+      final drawn = tester.renderObject<RenderParagraph>(
+        find.descendant(
+          of: row,
+          matching: find.textContaining('14 files were not uploaded'),
+        ),
+      );
+      for (final line in details) {
+        expect(drawn.text.toPlainText(), contains(line));
+      }
+      expect(drawn.didExceedMaxLines, isFalse);
+    });
+
+    testWidgets('of one kind with another is a row each, and Delete takes '
+        'one', (tester) async {
+      final (container, messenger) = await signedIn(tester);
+      messenger
+        ..report('a.flac failed', about: NotificationKind.uploads)
+        ..report('b.flac failed', about: NotificationKind.uploads);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('a.flac failed'), findsOneWidget);
+      expect(find.textContaining('b.flac failed'), findsOneWidget);
+
+      await tester.tap(
+        _byId(SemanticsIds.notificationDelete(rows(container).last.rowId!)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('a.flac failed'), findsNothing);
+      expect(find.textContaining('b.flac failed'), findsOneWidget);
+    });
+
+    testWidgets('opens what it holds, else where it leads', (tester) async {
+      final (container, messenger) = await signedIn(tester);
+      final router = _router(tester);
+      var opened = 0;
+      messenger.report(
+        'Your mix is ready',
+        about: NotificationKind.library,
+        open: () => opened++,
+      );
+      await tester.pumpAndSettle();
+      final before = _location(router);
+      await tester.tap(_byId(rows(container).single.semanticsId));
+      await tester.pumpAndSettle();
+      expect(opened, 1);
+      expect(_location(router), before);
+      expect(rows(container).single.read, isTrue, reason: 'it was opened');
+
+      messenger.report('Could not tune KEXP', about: NotificationKind.radio);
+      await tester.pumpAndSettle();
+      await tester.tap(_byId(rows(container).first.semanticsId));
+      await tester.pumpAndSettle();
+      expect(_location(router), WaxRoute.radio);
+    });
+
+    testWidgets('about playback puts the player over the list', (tester) async {
+      final (container, messenger) = await signedIn(tester);
+      final router = _router(tester);
+      messenger.report('Skipped', about: NotificationKind.playback);
+      await tester.pumpAndSettle();
+      await tester.tap(_byId(rows(container).single.semanticsId));
+      await tester.pumpAndSettle();
+      expect(router.state.uri.path, WaxRoute.nowPlaying);
+      router.pop();
+      await tester.pumpAndSettle();
+      expect(_byId(SemanticsIds.notificationsScreen), findsOneWidget);
+    });
   });
 }

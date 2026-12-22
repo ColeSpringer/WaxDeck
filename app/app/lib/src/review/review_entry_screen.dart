@@ -7,6 +7,8 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
+import '../shell/asked_from.dart';
 import '../shell/async_box_face.dart';
 import '../shell/async_face.dart';
 import '../shell/navigation_history.dart';
@@ -198,7 +200,8 @@ Map<ShortcutActivator, VoidCallback> reviewRowKeys(
 /// row leaving the list, which takes the decided bar and its Revert with
 /// it: so the confirmation offers the undo wherever the server says the
 /// entry can be reverted or reopened. [clearsBar] is false where the
-/// surface leaves with the entry.
+/// surface leaves with the entry. [asked] is where it was made, for the
+/// server's warnings, which can come after that was left.
 ///
 /// Through [container] rather than a ref: the undo outlives the view
 /// that offered it.
@@ -208,27 +211,35 @@ void showReviewDecided(
   String entryId,
   ReviewDecideResult decided, {
   bool clearsBar = true,
+  required AskedFrom asked,
 }) {
   final undo = decided.entry.revertible;
   container.read(_reviewConfirmedProvider.notifier).raised();
-  final messenger = container.read(shellMessengerProvider)
-    ..show(
-      l10n.reviewDecidedCount(1),
-      actionLabel: undo ? l10n.reviewUndo : null,
-      onAction: undo
-          ? () => unawaited(_undoDecision(container, l10n, entryId))
-          : null,
-      // One at a time: working down the queue raises one per entry, and
-      // the newest undo is the one somebody reaches for, now rather than
-      // behind a warning or an undone notice.
-      channel: ShellChannel.review,
-      interrupts: true,
-      clearsBar: clearsBar,
-      subject: entryId,
-    );
+  container
+      .read(shellMessengerProvider)
+      .answer(
+        l10n.reviewDecidedCount(1),
+        actionLabel: undo ? l10n.reviewUndo : null,
+        onAction: undo
+            ? () => unawaited(_undoDecision(container, l10n, entryId, asked))
+            : null,
+        // One at a time: working down the queue raises one per entry, and
+        // the newest undo is the one somebody reaches for, now rather than
+        // behind a warning or an undone notice.
+        channel: ShellChannel.review,
+        interrupts: true,
+        clearsBar: clearsBar,
+        subject: entryId,
+      );
   // The server's own words, each naming its file or field, in a message
   // of their own: the next confirmation replaces this one, not them.
-  if (decided.warnings.isNotEmpty) messenger.show(decided.warnings.join('\n'));
+  if (decided.warnings.isNotEmpty) {
+    asked.say(
+      decided.warnings.join('\n'),
+      about: NotificationKind.reviewQueue,
+      location: WaxRoute.reviewEntry(entryId),
+    );
+  }
 }
 
 /// How many confirmations [showReviewDecided] has raised, so an undo can
@@ -256,6 +267,7 @@ Future<void> _undoDecision(
   ProviderContainer container,
   AppLocalizations l10n,
   String entryId,
+  AskedFrom asked,
 ) {
   container.read(shellMessengerProvider).withdraw(ShellChannel.review, entryId);
   return _revertDecided(
@@ -263,6 +275,7 @@ Future<void> _undoDecision(
     l10n,
     entryId,
     container.read(_reviewConfirmedProvider),
+    asked.again(),
   );
 }
 
@@ -273,6 +286,7 @@ Future<void> _revertDecided(
   AppLocalizations l10n,
   String entryId,
   int confirmed,
+  AskedFrom asked,
 ) => container.read(pendingActionsProvider.notifier).runAll(
   [
     PendingAction.reviewEntry(entryId),
@@ -283,13 +297,15 @@ Future<void> _revertDecided(
       reviewEntryProvider(entryId).notifier,
       (_, _) {},
     );
-    final messenger = container.read(shellMessengerProvider);
     try {
       await entry.read().revert();
     } on WaxDeckApiException catch (e) {
-      messenger.show(
+      asked.say(
         explainError(l10n, e),
+        about: NotificationKind.reviewQueue,
+        location: WaxRoute.reviewEntry(entryId),
         channel: ShellChannel.review,
+        subject: entryId,
         interrupts: true,
       );
       return;
@@ -301,7 +317,11 @@ Future<void> _revertDecided(
     // read as undoing that one. On the confirmations' channel, so the
     // next one replaces it for good rather than bringing it back.
     if (container.read(_reviewConfirmedProvider) != confirmed) return;
-    messenger.show(l10n.reviewUndone, channel: ShellChannel.review);
+    asked.messenger.answer(
+      l10n.reviewUndone,
+      channel: ShellChannel.review,
+      subject: entryId,
+    );
   },
 );
 
@@ -321,6 +341,15 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
     _searchOpen.dispose();
     super.dispose();
   }
+
+  /// Where a decision made here is asked from. As the pane, which alone
+  /// has [ReviewEntryView.onClose], that is the queue, as it is for the
+  /// queue's own decisions: the pane goes from entry to entry beside it.
+  /// A page of its own is left by going anywhere, the list included.
+  AskedFrom _asked() => AskedFrom.of(
+    context,
+    within: widget.onClose == null ? null : WaxRoute.review,
+  );
 
   /// Whether a decision made here has landed while the detail drawn still
   /// reads the entry pending: the entry's lock is free once it lands, and
@@ -376,7 +405,7 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
   }) async {
     if (_landed || widget.leaving) return;
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = _asked();
     final container = ProviderScope.containerOf(context, listen: false);
     final history = ref.read(waxHistoryProvider);
     final ReviewDecideResult decided;
@@ -403,13 +432,16 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
       // table's "something changed first" would hide. It takes the bar at
       // once, a standing warning back after it.
       showRefusal(
-        messenger,
+        asked,
         l10n,
         explainRefusal(l10n, e),
+        about: NotificationKind.reviewQueue,
+        location: WaxRoute.reviewEntry(widget.entryId),
         refused: {widget.entryId: e.code},
         mounted: () => mounted,
         retry: (_) => retry(),
         channel: ShellChannel.review,
+        subject: widget.entryId,
         interrupts: true,
       );
       return;
@@ -420,7 +452,11 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
       // The server's own words: a warning names the file or the field
       // it is about, which no table sentence can.
       if (decided.warnings.isNotEmpty) {
-        messenger.show(decided.warnings.join('\n'));
+        asked.say(
+          decided.warnings.join('\n'),
+          about: NotificationKind.reviewQueue,
+          location: WaxRoute.reviewEntry(widget.entryId),
+        );
       }
       return;
     }
@@ -430,6 +466,7 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
       widget.entryId,
       decided,
       clearsBar: !widget.leavesOnDecided,
+      asked: asked,
     );
     if (mounted) {
       onDecided();
@@ -446,21 +483,28 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
           ProviderScope.containerOf(context, listen: false),
           context.l10n,
           widget.entryId,
+          _asked(),
         )
       : _claim(_revertWork, () async {
           final l10n = context.l10n;
-          final messenger = ref.read(shellMessengerProvider);
+          final asked = _asked();
           try {
             await ref
                 .read(reviewEntryProvider(widget.entryId).notifier)
                 .revert();
           } on WaxDeckApiException catch (e) {
-            messenger.show(
+            asked.say(
               explainError(l10n, e),
+              about: NotificationKind.reviewQueue,
+              location: WaxRoute.reviewEntry(widget.entryId),
               channel: ShellChannel.review,
+              subject: widget.entryId,
               interrupts: true,
             );
+            return;
           }
+          // Drawn rather than said, so an earlier refusal is taken back here.
+          asked.messenger.withdraw(ShellChannel.review, widget.entryId);
         });
 
   /// The keys of a page of its own, each the control it stands for, so
@@ -497,7 +541,7 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
   Future<void> _searchAgain(ReviewEntryDetail detail) =>
       _claim(_searchWork, () async {
         final l10n = context.l10n;
-        final messenger = ref.read(shellMessengerProvider);
+        final asked = _asked();
         final stored = detail.identifyOverride;
         try {
           await ref
@@ -508,9 +552,12 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
                 title: detail.trackCount == 1 ? (stored?.title ?? '') : '',
               );
         } on WaxDeckApiException catch (e) {
-          messenger.show(
+          asked.say(
             explainError(l10n, e),
+            about: NotificationKind.reviewQueue,
+            location: WaxRoute.reviewEntry(widget.entryId),
             channel: ShellChannel.review,
+            subject: widget.entryId,
             interrupts: true,
           );
         }
@@ -827,6 +874,7 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
             // on a unit of several. Not drawn where it would do
             // nothing.
             oneTrack: detail.trackCount == 1,
+            askedFrom: _asked,
           ),
         ],
         const SizedBox(height: WaxSpace.s20),
@@ -1105,9 +1153,13 @@ class _IdentifySearch extends ConsumerStatefulWidget {
     required this.openAtMount,
     required this.identifying,
     required this.oneTrack,
+    required this.askedFrom,
   });
 
   final String entryId;
+
+  /// Where a search from here is asked from: the view's own answer.
+  final AskedFrom Function() askedFrom;
 
   /// What the last re-identify searched for; the fields open on it.
   final ReviewOverride? stored;
@@ -1221,7 +1273,7 @@ class _IdentifySearchState extends ConsumerState<_IdentifySearch>
     // of pressing it, not a way around it.
     if (widget.identifying) return Future<void>.value();
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = widget.askedFrom();
     return ref.read(pendingActionsProvider.notifier).runAll(
       [
         PendingAction.reviewEntry(widget.entryId),
@@ -1239,7 +1291,13 @@ class _IdentifySearchState extends ConsumerState<_IdentifySearch>
         } on WaxDeckApiException catch (e) {
           // Names it typed, so the server's own refusal is what says which
           // of them it could not act on.
-          messenger.show(explainRefusal(l10n, e));
+          asked.say(
+            explainRefusal(l10n, e),
+            about: NotificationKind.reviewQueue,
+            location: WaxRoute.reviewEntry(widget.entryId),
+            channel: ShellChannel.review,
+            subject: widget.entryId,
+          );
         }
       },
     );

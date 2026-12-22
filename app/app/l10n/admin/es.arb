@@ -318,6 +318,7 @@
   "adminMigrateDryRunHelp": "Informa de lo que coincidiría. No cambia nada.",
   "adminMigrateDryRunTitle": "Simulación",
   "adminMigrateExportPick": "Elegir el archivo de exportación",
+  "adminMigrateExportReady": "{name} se subió y está listo para importar",
   "adminMigrateExportStaged": "{files, plural, =1{1 archivo listo para leer de {name}} other{{files} archivos listos para leer de {name}}}",
   "adminMigrateHistoryTitle": "Historial de escucha",
   "adminMigrateJellyfin": "Jellyfin",

@@ -648,6 +648,141 @@ func TestAClearedJobTakesNoPageSlot(t *testing.T) {
 	}
 }
 
+// listedPIDs is what the list holds for uc.
+func listedPIDs(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx) []string {
+	t.Helper()
+	jobs, err := svc.Jobs.List(ctx, uc, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pids []string
+	for _, j := range jobs {
+		pids = append(pids, j.PID)
+	}
+	return pids
+}
+
+func runScan(t *testing.T, ctx context.Context, svc *Library) string {
+	t.Helper()
+	res, err := svc.lib.Scan(ctx, waxbin.ScanRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return apiPID(PrefixJob, res.JobPID)
+}
+
+func TestClearingOneJobHidesItFromTheCallerAlone(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc := openEnrichFixture(t, func(*Config) {})
+	acct, err := svc.Identity.CreateAccount(ctx, AccountCreate{
+		Username: "deputy", Password: "correct-horse", Roles: []string{"admin"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deputy := *uc
+	deputy.ID = acct.User.ID
+	cleared, kept := runScan(t, ctx, svc), runScan(t, ctx, svc)
+
+	// A repeat succeeds.
+	for range 2 {
+		if err := svc.Jobs.ClearJob(ctx, uc, cleared); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mine := listedPIDs(t, ctx, svc, uc)
+	if slices.Contains(mine, cleared) || !slices.Contains(mine, kept) {
+		t.Errorf("the caller lists %v, want %s without %s", mine, kept, cleared)
+	}
+	if theirs := listedPIDs(t, ctx, svc, &deputy); !slices.Contains(theirs, cleared) {
+		t.Errorf("another administrator lists %v, want %s still", theirs, cleared)
+	}
+	if job, err := svc.Jobs.Status(ctx, cleared); err != nil || job.State != string(model.JobDone) {
+		t.Errorf("status of the cleared job = (%q, %v), want done", job.State, err)
+	}
+	// So does one the clear-finished mark already covers.
+	if _, err := svc.Jobs.ClearFinishedJobs(ctx, uc); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Jobs.ClearJob(ctx, uc, kept); err != nil {
+		t.Errorf("clearing a job the mark hides = %v", err)
+	}
+}
+
+func TestClearingOneJobRefusesWhatItCannotHide(t *testing.T) {
+	t.Parallel()
+	a := gatedLyricist("a")
+	defer a.open()
+	ctx, svc, uc, _ := openLyricsFixture(t, a)
+	ended := runScan(t, ctx, svc)
+	pid, err := svc.lib.StartEnrich(ctx, waxbin.EnrichOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer waitForJob(t, ctx, svc, pid)
+	defer a.open()
+	<-a.asked
+	running := apiPID(PrefixJob, pid)
+	member := *uc
+	member.Admin = false
+
+	for _, tc := range []struct {
+		name string
+		uc   *UserCtx
+		pid  string
+		want ErrorKind
+	}{
+		{"a running job", uc, running, KindConflict},
+		{"no such job", uc, apiPID(PrefixJob, model.NewPID()), KindNotFound},
+		{"another kind of pid", uc, apiPID(PrefixTrack, pid), KindNotFound},
+		{"not a pid", uc, "nonsense", KindNotFound},
+		{"a member", &member, ended, KindForbidden},
+	} {
+		if err := svc.Jobs.ClearJob(ctx, tc.uc, tc.pid); KindOf(err) != tc.want {
+			t.Errorf("%s: %v, want kind %v", tc.name, err, tc.want)
+		}
+	}
+	got := listedPIDs(t, ctx, svc, uc)
+	if !slices.Contains(got, running) || !slices.Contains(got, ended) {
+		t.Errorf("after the refusals the list is %v, want both jobs", got)
+	}
+}
+
+// A job cleared on its own takes no page slot either, and clear-finished
+// counts the others alone, leaving no hide behind its mark.
+func TestAJobClearedOnItsOwnTakesNoPageSlot(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc := openEnrichFixture(t, func(*Config) {})
+	older := runScan(t, ctx, svc)
+	newer := runScan(t, ctx, svc)
+	if err := svc.Jobs.ClearJob(ctx, uc, newer); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := svc.Jobs.List(ctx, uc, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 1 || jobs[0].PID != older {
+		t.Fatalf("jobs with a limit of one = %+v, want %s", jobs, older)
+	}
+
+	latest := runScan(t, ctx, svc)
+	listed := listedPIDs(t, ctx, svc, uc)
+	if !slices.Contains(listed, latest) {
+		t.Fatalf("list = %v, want the later scan %s", listed, latest)
+	}
+	n, err := svc.Jobs.ClearFinishedJobs(ctx, uc)
+	if err != nil || n != len(listed) {
+		t.Errorf("clear-finished = (%d, %v), want the %d listed", n, err, len(listed))
+	}
+	if hides, err := svc.db.HiddenJobs(ctx, uc.ID); err != nil || len(hides) != 0 {
+		t.Errorf("hides after clear-finished = (%v, %v), want none", hides, err)
+	}
+	if after := listedPIDs(t, ctx, svc, uc); len(after) != 0 {
+		t.Errorf("list after clear-finished = %v, want empty", after)
+	}
+}
+
 // A page is filled from as far back as it takes: the pass below ended after
 // the clear, behind more cleared scans than one read of the catalog holds
 // for a limit of one, and it is still the page.
@@ -748,6 +883,10 @@ func TestListedJobs(t *testing.T) {
 	ended := func(kind string, at int64) *model.Job {
 		return &model.Job{Kind: kind, State: model.JobDone, StartedAt: at - 1, FinishedAt: at}
 	}
+	hidden := func(j *model.Job) *model.Job {
+		j.PID = "hidden"
+		return j
+	}
 	targeted := func(j *model.Job) *model.Job {
 		j.TargetType = "item"
 		return j
@@ -772,8 +911,11 @@ func TestListedJobs(t *testing.T) {
 		{"a delete running", running(ended("delete", 40)), true},
 		{"a targeted enrichment", targeted(ended("enrich", 60)), false},
 		{"a kind change", targeted(ended("set-kind", 60)), true},
+		{"a scan cleared on its own", hidden(ended("scan", 60)), false},
+		{"a kind change cleared on its own", hidden(targeted(ended("set-kind", 60))), false},
+		{"a running job among the hidden", hidden(running(ended("scan", 60))), true},
 	} {
-		if got := listedJob(tc.job, cleared); got != tc.want {
+		if got := listedJob(tc.job, cleared, map[string]bool{"hidden": true}); got != tc.want {
 			t.Errorf("%s: listed = %v, want %v", tc.name, got, tc.want)
 		}
 	}

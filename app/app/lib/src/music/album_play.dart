@@ -56,7 +56,7 @@ Future<void> playAlbumPid(
       shuffle: shuffle,
     );
   } on WaxDeckApiException catch (error) {
-    messenger.showLocalized((l10n) => explainError(l10n, error));
+    messenger.answerLocalized((l10n) => explainError(l10n, error));
   }
 }
 

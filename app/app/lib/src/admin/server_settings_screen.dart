@@ -3,9 +3,10 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
+import '../shell/asked_from.dart';
 import '../shell/async_box_face.dart';
 import '../shell/semantics_ids.dart';
-import '../shell/shell_messages.dart';
 import 'admin_console.dart';
 import 'admin_providers.dart';
 
@@ -76,12 +77,16 @@ class _Switches extends ConsumerWidget {
   ) async {
     // Taken before the write: a refusal has to be sayable even when the
     // section has been left, and `ref` past its widget throws.
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final l10n = context.l10n;
     try {
       await ref.read(adminSettingsProvider.notifier).edit(change);
     } on WaxDeckApiException catch (error) {
-      messenger.show(explainError(l10n, error));
+      asked.say(
+        explainError(l10n, error),
+        about: NotificationKind.administration,
+        location: asked.location,
+      );
     }
   }
 
@@ -183,7 +188,7 @@ class _TranscodingGroupState extends ConsumerState<_TranscodingGroup> {
     if (_busy) return;
     setState(() => _busy = true);
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     try {
       await ref
           .read(transcodingLimitsProvider.notifier)
@@ -200,9 +205,13 @@ class _TranscodingGroupState extends ConsumerState<_TranscodingGroup> {
                   current.defaultMaxBitrateKbps,
             ),
           );
-      messenger.show(l10n.adminServerTranscodingSaved);
+      asked.messenger.answer(l10n.adminServerTranscodingSaved);
     } on WaxDeckApiException catch (error) {
-      messenger.show(explainRefusal(l10n, error));
+      asked.say(
+        explainRefusal(l10n, error),
+        about: NotificationKind.administration,
+        location: asked.location,
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -398,18 +407,18 @@ class _RetentionGroupState extends ConsumerState<_RetentionGroup> {
   Future<void> _save() async {
     if (_busy) return;
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     // Refused outright rather than falling back to the stored value and
     // still reporting success. One save writes both windows, so each
     // message names its own field.
     final parsed = int.tryParse(_days.text.trim());
     if (parsed == null || parsed < 0) {
-      messenger.show(l10n.adminServerTrashDaysInvalid);
+      asked.messenger.answer(l10n.adminServerTrashDaysInvalid);
       return;
     }
     final parsedTasks = int.tryParse(_taskDays.text.trim());
     if (parsedTasks == null || parsedTasks < 0) {
-      messenger.show(l10n.adminServerTaskDaysInvalid);
+      asked.messenger.answer(l10n.adminServerTaskDaysInvalid);
       return;
     }
     setState(() => _busy = true);
@@ -433,9 +442,13 @@ class _RetentionGroupState extends ConsumerState<_RetentionGroup> {
         _days.text = '$_storedDays';
         _taskDays.text = '$_storedTaskDays';
       }
-      messenger.show(l10n.adminServerRetentionSaved);
+      asked.messenger.answer(l10n.adminServerRetentionSaved);
     } on WaxDeckApiException catch (error) {
-      messenger.show(explainRefusal(l10n, error));
+      asked.say(
+        explainRefusal(l10n, error),
+        about: NotificationKind.administration,
+        location: asked.location,
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }

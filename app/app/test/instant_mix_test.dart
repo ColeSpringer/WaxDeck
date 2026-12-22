@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck/src/discovery/discovery_actions.dart';
 import 'package:waxdeck/src/discovery/track_list_screen.dart';
+import 'package:waxdeck/src/l10n/explain_error.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/player/deck_bar_host.dart';
 import 'package:waxdeck/src/queue/queue_controller.dart';
@@ -17,6 +18,7 @@ import 'fakes.dart';
 import 'player_host.dart';
 import 'routed_host.dart';
 import 'row_finders.dart';
+import 'sheet_notes.dart';
 
 const _seedPid = 'tr-01JZX5N8QW3F4V9T2B7KDSEED01';
 const _mixPid1 = 'tr-01JZX5N8QW3F4V9T2B7KDMIX001';
@@ -191,6 +193,74 @@ void main() {
     expect(engine.playing, isFalse);
   });
 
+  // The sheet lies over the page the shell draws its bar on.
+  testWidgets('a mix that fails says so in its sheet, until the next try', (
+    tester,
+  ) async {
+    const failure = WaxDeckApiException(code: 'internal', message: 'boom');
+    final repo = FakeRepository(items: [testItem(_seedPid)])
+      ..discoveryError = failure;
+    final harness = PlayerHarness(
+      playbackContainer(repo: repo, engine: FakeEngine()),
+    );
+    await pumpApp(
+      tester,
+      _MixLauncher(seed: testItem(_seedPid)),
+      container: harness.container,
+      pushed: true,
+    );
+    await tester.tap(find.text('Mix from here'));
+    await tester.pumpAndSettle();
+    final run = find.bySemanticsIdentifier(SemanticsIds.instantMixRun);
+
+    await tester.tap(run);
+    await tester.pumpAndSettle();
+
+    final said = explainError(AppLocalizationsEn(), failure);
+    expectSaidIn(tester, find.byType(InstantMixSheet), said);
+    expect(raisedMessage(tester), isNull);
+
+    repo
+      ..discoveryError = null
+      ..instantMixGate = Completer<void>();
+    await tester.tap(run);
+    await tester.pump();
+    expect(find.text(said), findsNothing);
+    repo.instantMixGate!.complete();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('a mix that fails once its sheet was dismissed says nothing', (
+    tester,
+  ) async {
+    final gate = Completer<void>();
+    final repo = FakeRepository(items: [testItem(_seedPid)])
+      ..instantMixGate = gate;
+    final harness = PlayerHarness(
+      playbackContainer(repo: repo, engine: FakeEngine()),
+    );
+    await pumpApp(
+      tester,
+      _MixLauncher(seed: testItem(_seedPid)),
+      container: harness.container,
+      pushed: true,
+    );
+    await tester.tap(find.text('Mix from here'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.instantMixRun));
+    await tester.pump();
+
+    await tester.tapAt(const Offset(4, 4));
+    await tester.pump();
+    gate.completeError(
+      const WaxDeckApiException(code: 'internal', message: 'boom'),
+    );
+    await tester.pumpAndSettle();
+
+    expect(repo.instantMixCalls, hasLength(1));
+    expect(raisedMessage(tester), isNull);
+  });
+
   testWidgets('a mix that lands once something was opened over its sheet '
       'plays, and its list is offered there', (tester) async {
     // The visitor went to what they opened: the sheet, done with, is taken
@@ -238,7 +308,7 @@ void main() {
     );
     expect(engine.playing, isTrue);
     final offer = raisedMessage(tester);
-    expect(shellMessageText(offer), 'Playing an instant mix');
+    expect(shellMessageText(offer), 'Started playing an instant mix');
     expect(offer?.actionLabelIn(AppLocalizationsEn()), 'Open');
     Navigator.of(tester.element(find.text('Over it'))).pop();
     await tester.pumpAndSettle();

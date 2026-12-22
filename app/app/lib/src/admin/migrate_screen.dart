@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -7,14 +8,16 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 
 import '../auth/auth_controller.dart';
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../providers.dart';
 import '../settings/integrations_controller.dart';
+import '../shell/asked_from.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
-import '../shell/shell_messages.dart';
 import '../tools/tool_tasks_provider.dart';
 import '../uploads/file_picker_port.dart';
 import 'admin_console.dart';
+import 'admin_providers.dart';
 import 'users_screen.dart';
 
 /// The importable sources, and what each one needs to be asked for.
@@ -98,11 +101,6 @@ class _MigrateScreenState extends ConsumerState<MigrateScreen> {
   /// is the administrator moving their own library.
   String? _account;
 
-  /// The uploaded export a file-reading source will import from, and
-  /// the name it was uploaded under.
-  MigrationExport? _export;
-  String _exportName = '';
-  var _uploading = false;
   var _dryRun = false;
   var _stars = true;
   var _ratings = true;
@@ -113,6 +111,12 @@ class _MigrateScreenState extends ConsumerState<MigrateScreen> {
   @override
   void initState() {
     super.initState();
+    // Back to an upload, sent or still being sent, on the source that
+    // reads it.
+    final upload = ref.read(stagedExportProvider);
+    if (upload.uploading || _offered(upload.held) != null) {
+      _source = _MigrationSource.values.firstWhere((s) => s.usesExport);
+    }
     // Every field the submit gate reads: what counts as a complete form
     // is per source now, so a rebuild on the address alone would leave
     // the button disabled after the last credential was typed.
@@ -130,12 +134,21 @@ class _MigrateScreenState extends ConsumerState<MigrateScreen> {
     super.dispose();
   }
 
+  /// The held upload, while the server still has it.
+  static StagedExport? _offered(StagedExport? held) =>
+      held != null && clock.now().isBefore(held.export.expiresAt) ? held : null;
+
   Future<void> _submit() async {
     if (_busy) return;
     setState(() => _busy = true);
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final router = GoRouter.of(context);
+    // The container, not `ref`, past the await: the screen may be left.
+    final container = ProviderScope.containerOf(context, listen: false);
+    final staged = _source.usesExport
+        ? ref.read(stagedExportProvider).held?.export
+        : null;
     try {
       await ref
           .read(repositoryProvider)
@@ -150,7 +163,7 @@ class _MigrateScreenState extends ConsumerState<MigrateScreen> {
             // guessing at run time.
             password: _source.usesPassword ? _password.text : null,
             token: _source.usesToken ? _token.text.trim() : null,
-            exportId: _source.usesExport ? _export?.pid : null,
+            exportId: staged?.pid,
             options: MigrationOptions(
               stars: _stars,
               ratings: _ratings,
@@ -171,19 +184,16 @@ class _MigrateScreenState extends ConsumerState<MigrateScreen> {
       // tracks to decline, so a run with stars turned off still reads
       // all of it, and guessing otherwise leaves the form holding an id
       // that names nothing.
-      final files = _export?.files ?? const <String>[];
+      final files = staged?.files ?? const <String>[];
       final library = files.any((f) => f.endsWith('YourLibrary.json'));
       final history = files.any((f) => !f.endsWith('YourLibrary.json'));
       final consumed =
           !_dryRun && (!library || _stars) && (!history || _history);
-      if (consumed && mounted) {
-        setState(() {
-          _export = null;
-          _exportName = '';
-        });
+      if (consumed && staged != null) {
+        container.read(stagedExportProvider.notifier).consumed(staged.pid);
       }
-      ref.invalidate(toolTasksProvider);
-      messenger.show(
+      container.invalidate(toolTasksProvider);
+      asked.messenger.answer(
         l10n.adminMigrateStarted,
         actionLabel: l10n.adminOpenTasks,
         actionSemanticsId: SemanticsIds.adminAction('migrate-tasks'),
@@ -191,7 +201,11 @@ class _MigrateScreenState extends ConsumerState<MigrateScreen> {
       );
     } on WaxDeckApiException catch (e) {
       // The address and credentials somebody just typed.
-      messenger.show(explainRefusal(l10n, e));
+      asked.say(
+        explainRefusal(l10n, e),
+        about: NotificationKind.administration,
+        location: asked.location,
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -260,10 +274,13 @@ class _MigrateScreenState extends ConsumerState<MigrateScreen> {
   /// counts as enough is: an address for the servers, an account name
   /// for the public histories, an uploaded file for the exports.
   bool get _ready {
-    if (_busy || _uploading) return false;
+    if (_busy) return false;
     if (_source.needsUrl && _serverUrl.text.trim().isEmpty) return false;
     if (_source.usesUsername && _username.text.trim().isEmpty) return false;
-    if (_source.usesExport && _export == null) return false;
+    if (_source.usesExport) {
+      final upload = ref.read(stagedExportProvider);
+      if (upload.uploading || _offered(upload.held) == null) return false;
+    }
     // A credential where one is required, read only off the fields this
     // source draws. The controllers outlive a change of source, so a
     // password typed for one server would otherwise satisfy the next
@@ -280,13 +297,15 @@ class _MigrateScreenState extends ConsumerState<MigrateScreen> {
   /// Uploads an account data export and holds what came back.
   Future<void> _pickExport() async {
     final picker = ref.read(filePickerProvider);
-    if (picker == null || _uploading) return;
+    if (picker == null || ref.read(stagedExportProvider).uploading) return;
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     // Read before the picker's await rather than after it: the screen
     // can be gone by the time a file comes back, and a provider read on
     // a disposed container throws where nothing is left to catch it.
     final repository = ref.read(repositoryProvider);
+    final container = ProviderScope.containerOf(context, listen: false);
+    final account = container.read(signedInAccountProvider);
     final file = await picker.pickFile(
       extensions: const {'zip'},
       label: l10n.adminMigrateSpotifyExport,
@@ -294,7 +313,12 @@ class _MigrateScreenState extends ConsumerState<MigrateScreen> {
     );
     final openRead = file?.openRead;
     if (file == null || openRead == null || !mounted) return;
-    setState(() => _uploading = true);
+    void failed(String text) => asked.say(
+      text,
+      about: NotificationKind.administration,
+      location: asked.location,
+    );
+    final uploads = container.read(stagedExportProvider.notifier)..began();
     try {
       // Read lazily off the picked file and its length declared, so a
       // server with no room refuses before reading any of it.
@@ -302,32 +326,39 @@ class _MigrateScreenState extends ConsumerState<MigrateScreen> {
         sizeBytes: file.size,
         openRead: () => openRead(),
       );
+      // Another account by now: nothing of this one's is theirs to see,
+      // and the server's sweep takes the upload.
+      if (container.read(signedInAccountProvider) != account) return;
+      final replaced = uploads.hold((export: staged, name: file.name));
       // The one this replaces is nobody's any more: hand it back rather
       // than leaving a household's listening history on the server for
       // the sweep to notice a day later.
-      final replaced = _export;
       if (replaced != null) {
         unawaited(
           repository
-              .discardMigrationExport(replaced.pid)
+              .discardMigrationExport(replaced.export.pid)
               .catchError((Object _) {}),
         );
       }
-      if (!mounted) return;
-      setState(() {
-        _export = staged;
-        _exportName = file.name;
-      });
+      // A page gone back to is the same page with a new screen on it,
+      // which has not heard of this upload.
+      if (asked.left || !mounted) {
+        asked.say(
+          l10n.adminMigrateExportReady(file.name),
+          about: NotificationKind.administration,
+          location: WaxRoute.migrate,
+        );
+      }
     } on WaxDeckApiException catch (e) {
       // The archive somebody just picked, so the server's own sentence
       // about it is the useful one.
-      messenger.show(explainRefusal(l10n, e));
+      failed(explainRefusal(l10n, e));
     } on Object catch (e) {
       // A connection that dropped mid-upload is not an API refusal, and
       // without this it would leave the form silent and unchanged.
-      messenger.show(explainError(l10n, e));
+      failed(explainError(l10n, e));
     } finally {
-      if (mounted) setState(() => _uploading = false);
+      if (container.read(signedInAccountProvider) == account) uploads.ended();
     }
   }
 
@@ -341,6 +372,8 @@ class _MigrateScreenState extends ConsumerState<MigrateScreen> {
     final lastfmReady =
         ref.watch(scrobblingAdminConfigProvider).value?.lastfmConfigured ??
         true;
+    final upload = ref.watch(stagedExportProvider);
+    final held = _offered(upload.held);
     return WaxScaffold(
       title: l10n.adminMigrateTitle,
       largeTitle: false,
@@ -439,10 +472,10 @@ class _MigrateScreenState extends ConsumerState<MigrateScreen> {
                       label: l10n.adminMigrateExportPick,
                       kind: WaxButtonKind.tonal,
                       expand: true,
-                      busy: _uploading,
+                      busy: upload.uploading,
                       onPressed: _pickExport,
                     ),
-                    if (_export case final staged?)
+                    if (held case (export: final staged, :final name))
                       Padding(
                         padding: const EdgeInsets.only(top: WaxSpace.s8),
                         child: Semantics(
@@ -451,7 +484,7 @@ class _MigrateScreenState extends ConsumerState<MigrateScreen> {
                             key: const Key(SemanticsIds.migrateExportStatus),
                             l10n.adminMigrateExportStaged(
                               staged.files.length,
-                              _exportName,
+                              name,
                             ),
                           ),
                         ),

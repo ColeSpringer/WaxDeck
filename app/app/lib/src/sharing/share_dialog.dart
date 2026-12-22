@@ -4,8 +4,11 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../providers.dart';
+import '../shell/asked_from.dart';
 import '../shell/semantics_ids.dart';
+import '../shell/sheet_note.dart';
 import '../shell/shell_messages.dart';
 import 'shares_controller.dart';
 
@@ -83,9 +86,15 @@ class _ShareLinkDialogState extends ConsumerState<ShareLinkDialog> {
   var _startAtPosition = false;
   var _busy = false;
 
+  /// Why the last try was refused, said in the dialog while it is up.
+  String? _refusal;
+
   Future<void> _create() async {
     if (_busy) return;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _refusal = null;
+    });
     // Everything taken off this State is taken here, before the request:
     // the dialog can be dismissed while the link is minted, and the link
     // is copied and its listings told either way. The container outlives
@@ -94,7 +103,7 @@ class _ShareLinkDialogState extends ConsumerState<ShareLinkDialog> {
     final route = ModalRoute.of(context);
     final l10n = context.l10n;
     final container = ProviderScope.containerOf(context, listen: false);
-    final messenger = container.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final base = container.read(serverBaseUrlProvider);
     try {
       final share = await container
@@ -113,15 +122,21 @@ class _ShareLinkDialogState extends ConsumerState<ShareLinkDialog> {
       // Dismissed while the link was being minted, or on its way out: popping
       // again would take the screen underneath with it.
       if (route?.isCurrent ?? false) navigator.pop();
-      messenger.show(l10n.sharingLinkCopied, channel: ShellChannel.shares);
+      asked.messenger.answer(
+        l10n.sharingLinkCopied,
+        channel: ShellChannel.shares,
+      );
     } on WaxDeckApiException catch (e) {
       // The one conflict a link meets is an episode nobody could hear
       // through it, which the generic sentence would misread as
       // something having changed underneath.
-      messenger.show(
+      asked.refused(
         e.code == 'conflict'
             ? l10n.podcastNoAudioToShare
             : explainError(l10n, e),
+        inline: (refusal) => setState(() => _refusal = refusal),
+        about: NotificationKind.settings,
+        location: asked.location,
         channel: ShellChannel.shares,
       );
     } finally {
@@ -181,6 +196,10 @@ class _ShareLinkDialogState extends ConsumerState<ShareLinkDialog> {
                 onChanged: (value) => setState(() => _startAtPosition = value),
               ),
             ),
+          if (_refusal case final refusal?) ...[
+            const SizedBox(height: WaxSpace.s8),
+            SheetNote(refusal),
+          ],
         ],
       ),
       actions: <Widget>[

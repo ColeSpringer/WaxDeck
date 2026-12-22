@@ -3,8 +3,11 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck/src/auth/auth_controller.dart';
+import 'package:waxdeck/src/l10n/explain_error.dart';
+import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/player/bookmarks.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
+import 'package:waxdeck/src/shell/shell_messages.dart';
 import 'package:waxdeck/src/sync/server_event_bus.dart';
 import 'package:waxdeck/src/sync/sync_providers.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
@@ -15,6 +18,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import 'app_host.dart';
 import 'fakes.dart';
 import 'player_host.dart';
+import 'sheet_notes.dart';
 
 const _bookPid = 'bk-01JZX5N8QW3F4V9T2B7KD3M9R6';
 const _me = 'us-1';
@@ -395,11 +399,123 @@ void main() {
     await rig.mark(tester);
 
     expect(
-      shellMessageText(raisedMessage(tester)),
-      'This book already holds as many bookmarks as it can. Remove one to '
-      'mark another.',
+      find.text(
+        'This book already holds as many bookmarks as it can. Remove one to '
+        'mark another.',
+      ),
+      findsOneWidget,
     );
     expect(await rig.outbox(), isEmpty);
+  });
+
+  // The sheet lies over the player, so a bar raised under it is not read.
+  group('what the sheet says for itself', () {
+    const refusal = WaxDeckApiException(
+      code: 'internal',
+      message: 'boom',
+      statusCode: 500,
+    );
+    final en = AppLocalizationsEn();
+    Finder sheet() => find.byType(BottomSheet);
+    Finder byId(String id) => find.bySemanticsIdentifier(id);
+
+    /// The sheet with no mirror, as on the web: a write is the server's to
+    /// refuse.
+    Future<(FakeRepository, ProviderContainer)> open(
+      WidgetTester tester,
+    ) async {
+      final repo = FakeRepository(sessionState: testListenerSession())
+        ..books[_bookPid] = testBook(_bookPid, durationMs: 3600000)
+        ..bookmarks[_bookPid] = [_mark('bm-01JZX5N8QW3F4V9T2B7KD3M9R6', 60000)];
+      final engine = FakeEngine(mediaDuration: const Duration(hours: 1));
+      final container = playbackContainer(
+        repo: repo,
+        engine: engine,
+        extra: [syncEngineProvider.overrideWithValue(null)],
+      );
+      await container.read(authControllerProvider.future);
+      await pumpPlayer(
+        tester,
+        repo: repo,
+        engine: engine,
+        item: _book(),
+        container: container,
+      );
+      await tester.tap(byId(SemanticsIds.playerBookmarks));
+      await tester.pumpAndSettle();
+      return (repo, container);
+    }
+
+    Future<void> press(WidgetTester tester, String id) async {
+      await tester.tap(byId(id));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a refused add, until the next one', (tester) async {
+      final (repo, container) = await open(tester);
+      repo.createBookmarkError = refusal;
+
+      await press(tester, SemanticsIds.playerBookmarkAdd);
+      final said = explainRefusal(en, refusal);
+      expectSaidIn(tester, sheet(), said);
+      expect(container.read(shellMessagesProvider), isNull);
+
+      repo
+        ..createBookmarkError = null
+        ..createBookmarkGate = Completer<void>();
+      await tester.tap(byId(SemanticsIds.playerBookmarkAdd));
+      await tester.pump();
+      expect(find.text(said), findsNothing);
+      repo.createBookmarkGate!.complete();
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('a refused remove, until the next one', (tester) async {
+      final (repo, container) = await open(tester);
+      repo.deleteBookmarkError = refusal;
+
+      await press(tester, SemanticsIds.playerBookmarkDelete(0));
+      final said = explainRefusal(en, refusal);
+      expectSaidIn(tester, sheet(), said);
+      expect(container.read(shellMessagesProvider), isNull);
+
+      repo.deleteBookmarkError = null;
+      await press(tester, SemanticsIds.playerBookmarkDelete(0));
+      expect(find.text(said), findsNothing);
+    });
+
+    testWidgets('a full book', (tester) async {
+      final (repo, container) = await open(tester);
+      repo.bookmarks[_bookPid] = [
+        for (var i = 0; i < bookmarkCap; i++)
+          _mark('bm-01JZX5N8QW3F4V9T2B7KD${i.toString().padLeft(3, '0')}', i),
+      ];
+      container.invalidate(bookmarksProvider(_bookPid));
+      await tester.pumpAndSettle();
+
+      await press(tester, SemanticsIds.playerBookmarkAdd);
+
+      expectSaidIn(tester, sheet(), en.playerBookmarksFull);
+      expect(container.read(shellMessagesProvider), isNull);
+    });
+
+    testWidgets('a refusal that lands once it was dismissed is on the bell', (
+      tester,
+    ) async {
+      final (repo, container) = await open(tester);
+      repo
+        ..createBookmarkError = refusal
+        ..createBookmarkGate = Completer<void>();
+      await tester.tap(byId(SemanticsIds.playerBookmarkAdd));
+      await tester.pump();
+
+      Navigator.of(tester.element(sheet())).pop();
+      await tester.pumpAndSettle();
+      repo.createBookmarkGate!.complete();
+      await tester.pumpAndSettle();
+
+      expect(reportedOnBell(container), [explainRefusal(en, refusal)]);
+    });
   });
 
   group('natively', () {

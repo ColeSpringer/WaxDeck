@@ -4,11 +4,12 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../providers.dart';
 import '../settings/settings_registry.dart';
+import '../shell/asked_from.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
-import '../shell/shell_messages.dart';
 import '../tools/tool_tasks_provider.dart';
 
 /// A catalog check's counts and when they were read.
@@ -68,7 +69,7 @@ class CatalogCheckSection extends ConsumerWidget {
 
   Future<void> _repair(BuildContext context, WidgetRef ref) async {
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final router = GoRouter.of(context);
     final check = ref.read(catalogCheckProvider.notifier);
     final confirmed = await showDialog<bool>(
@@ -92,7 +93,7 @@ class CatalogCheckSection extends ConsumerWidget {
       ),
     );
     if (confirmed != true) return;
-    void followInTasks(String message) => messenger.show(
+    void followInTasks(String message) => asked.messenger.answer(
       message,
       actionLabel: l10n.commonOpenTasks,
       actionSemanticsId: SemanticsIds.openTasks,
@@ -105,7 +106,11 @@ class CatalogCheckSection extends ConsumerWidget {
       if (e.code == 'conflict') {
         followInTasks(l10n.healthCatalogRepairRunning);
       } else {
-        messenger.show(explainError(l10n, e));
+        asked.say(
+          explainError(l10n, e),
+          about: NotificationKind.health,
+          location: asked.location,
+        );
       }
     }
   }

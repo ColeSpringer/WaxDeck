@@ -25,14 +25,14 @@ class PlayStateController extends OptimisticStateController<PlayState> {
   @override
   Future<PlayState> fetch() => ref.watch(repositoryProvider).getPlayState(pid);
 
-  Future<void> setStarred(bool starred) => mutate(
+  Future<bool> setStarred(bool starred) => mutate(
     optimistic: (s) => _copy(s, starred: starred),
     call: () => ref.read(repositoryProvider).setStar(pid, starred),
     queue: (engine, owner) => engine.queueStar(pid, starred, owner: owner),
   );
 
   /// Rates the item 0 to 100, or clears the rating with null.
-  Future<void> rate(int? rating) => mutate(
+  Future<bool> rate(int? rating) => mutate(
     optimistic: (s) => _copy(s, rating: rating, setRating: true),
     call: () => ref.read(repositoryProvider).setRating(pid, rating),
     queue: (engine, owner) => engine.queueRating(pid, rating, owner: owner),

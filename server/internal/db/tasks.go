@@ -290,6 +290,22 @@ func (d *DB) ListToolTasks(ctx context.Context, userID string, beforeNS int64, b
 	return out, rows.Err()
 }
 
+// CountActiveToolTasks counts the queued and running tasks; userID empty
+// counts everyone's (administrators).
+func (d *DB) CountActiveToolTasks(ctx context.Context, userID string) (int, error) {
+	q := `SELECT COUNT(*) FROM tool_tasks WHERE state IN ('queued', 'running')`
+	args := []any{}
+	if userID != "" {
+		q += ` AND user_id = ?`
+		args = append(args, userID)
+	}
+	var n int
+	if err := d.r.QueryRowContext(ctx, q, args...).Scan(&n); err != nil {
+		return 0, fmt.Errorf("db: counting active tool tasks: %w", err)
+	}
+	return n, nil
+}
+
 // TaskTypes narrows a lease to the task types in Only, when it names any,
 // and away from those in Except, so a worker can keep to its own share of
 // the queue. The zero value leases any type.

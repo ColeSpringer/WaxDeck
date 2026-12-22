@@ -4,10 +4,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:waxdeck/src/artwork/artwork_providers.dart';
+import 'package:waxdeck/src/auth/auth_controller.dart';
 import 'package:waxdeck/src/books/book_bucket_screen.dart';
 import 'package:waxdeck/src/books/book_dimension.dart';
 import 'package:waxdeck/src/books/book_screen.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
+import 'package:waxdeck/src/library/item_detach.dart';
 import 'package:waxdeck/src/library/item_kind.dart';
 import 'package:waxdeck/src/music/album_detail.dart';
 import 'package:waxdeck/src/music/album_screen.dart';
@@ -16,6 +18,7 @@ import 'package:waxdeck/src/music/entity_facts.dart';
 import 'package:waxdeck/src/music/index_screen.dart';
 import 'package:waxdeck/src/music/listing_screen.dart';
 import 'package:waxdeck/src/music/music_controllers.dart';
+import 'package:waxdeck/src/notifications/notifications_controller.dart';
 import 'package:waxdeck/src/player/play_progress.dart';
 import 'package:waxdeck/src/metadata/metadata_screen.dart';
 import 'package:waxdeck/src/queue/queue_controller.dart';
@@ -852,6 +855,74 @@ void main() {
       expect(shellMessageText(raised.last), 'Detached from the release.');
       expect(raised.last.onAction, isNull);
     });
+
+    for (final (admin, owed) in [(true, false), (true, true), (false, true)]) {
+      testWidgets('a detach left before it answered, '
+          '${!owed ? 'with nothing owed, is no news' : 'its file owed, leads '
+                    '${admin ? 'an administrator to Health' : 'an uploader to '
+                              'the library'}'}', (tester) async {
+        final repository =
+            FakeRepository(
+                sessionState: admin
+                    ? _adminSession
+                    : const SessionState(
+                        authenticated: true,
+                        user: WaxDeckUser(
+                          id: 'us-2',
+                          username: 'sam',
+                          roles: ['user'],
+                        ),
+                      ),
+              )
+              ..facetItems['album 1'] = <ItemSummary>[_track('One', track: 1)]
+              ..detachStripsOwed = owed ? 1 : null;
+        repository.albums['al-1'] = const AlbumDetail(
+          pid: 'al-1',
+          title: 'Long Exposure',
+          mbid: '33333333-3333-3333-3333-333333333333',
+        );
+        final container = await _pump(
+          tester,
+          const AlbumScreen(pid: 'al-1'),
+          repository,
+        );
+        await container.read(authControllerProvider.future);
+        final gate = repository.detachGate = Completer<void>();
+        unawaited(
+          confirmDetachItem(
+            tester.element(find.byType(AlbumScreen)),
+            pid: 'tr-One',
+          ),
+        );
+        await tester.pumpAndSettle();
+        if (owed) {
+          await tester.tap(_byId(SemanticsIds.itemMenuDetachWriteBack));
+          await tester.pump();
+        }
+        await tester.tap(_byId(SemanticsIds.itemMenuDetachConfirm));
+        await tester.pumpAndSettle();
+        final asked = routerOf(tester)
+            .routerDelegate
+            .currentConfiguration
+            .uri
+            .path;
+        routerOf(tester).go(WaxRoute.notifications);
+        await tester.pumpAndSettle();
+        gate.complete();
+        await tester.pumpAndSettle();
+
+        expect(
+          shellMessageText(container.read(shellMessagesProvider)),
+          startsWith('Detached'),
+        );
+        final rows = container.read(notificationsViewProvider).rows;
+        expect(rows.map((row) => row.location), [
+          // The track is still there, so the row leads back to where it
+          // was asked, unless the health rule lists its file.
+          if (owed) admin ? WaxRoute.healthRule('write-unsynced') : asked,
+        ]);
+      });
+    }
 
     testWidgets('a detach whose file cannot be written points at Health in '
         'place of offering the write', (tester) async {

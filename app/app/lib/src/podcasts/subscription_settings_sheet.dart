@@ -6,10 +6,13 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../providers.dart';
 import '../settings/client_prefs.dart';
-import '../shell/navigation_history.dart';
+import '../shell/asked_from.dart';
+import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
+import '../shell/sheet_note.dart';
 import '../shell/shell_messages.dart';
 import 'podcasts_controller.dart';
 import 'speed_slider.dart';
@@ -50,6 +53,9 @@ class _SubscriptionSettingsSheetState
   /// screen had, then what is stored once it is read.
   late SubscriptionSettings _base = widget.initial;
   var _busy = false;
+
+  /// A refused save, said in the sheet.
+  String? _refusal;
 
   // A field with nothing stored is drawn as playback has it: at this
   // device's default.
@@ -191,9 +197,11 @@ class _SubscriptionSettingsSheetState
 
   Future<void> _save() async {
     if (_busy) return;
-    setState(() => _busy = true);
-    final messenger = ref.read(shellMessengerProvider);
-    final route = ModalRoute.of(context);
+    setState(() {
+      _busy = true;
+      _refusal = null;
+    });
+    final asked = AskedFrom.of(context);
     final l10n = context.l10n;
     // Read off the fields before the first await: a sheet swiped away
     // takes its controllers and its `ref` with it.
@@ -258,11 +266,17 @@ class _SubscriptionSettingsSheetState
       // Only while this sheet is still there: a save outlives a sheet
       // somebody swiped away, and popping then takes the show screen
       // underneath with it.
-      closeFinished(route);
+      asked.closeFinished();
     } on WaxDeckApiException catch (e) {
       // The fields carry values somebody just typed, so a refusal of one
       // keeps the server's own words about it.
-      messenger.show(explainRefusal(l10n, e), channel: ShellChannel.podcasts);
+      asked.refused(
+        explainRefusal(l10n, e),
+        about: NotificationKind.podcasts,
+        location: WaxRoute.show(widget.pid),
+        inline: (refusal) => setState(() => _refusal = refusal),
+        channel: ShellChannel.podcasts,
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -385,6 +399,10 @@ class _SubscriptionSettingsSheetState
               helperText: l10n.podcastRetentionHelp,
             ),
             const SizedBox(height: WaxSpace.s16),
+            if (_refusal case final refusal?) ...<Widget>[
+              SheetNote(refusal),
+              const SizedBox(height: WaxSpace.s8),
+            ],
             Align(
               alignment: Alignment.centerRight,
               child: WaxButton(

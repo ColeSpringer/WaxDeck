@@ -20,6 +20,9 @@ mixin FakeBooks on FakeRepositoryState implements BooksApi {
   /// Holds [putBookSettings] until completed.
   Completer<void>? putBookSettingsGate;
 
+  /// Thrown by [putBookSettings] when set.
+  WaxDeckApiException? putBookSettingsError;
+
   /// Bookmarks by book pid, in the order they were made. The listing
   /// orders them by position, which is what the contract promises and
   /// what the server's own `ORDER BY position_ms` does; the controller's
@@ -85,6 +88,7 @@ mixin FakeBooks on FakeRepositoryState implements BooksApi {
     BookSettings settings,
   ) async {
     await putBookSettingsGate?.future;
+    if (putBookSettingsError case final error?) throw error;
     putBookSettingsCalls.add((pid: pid, settings: settings));
     storedBookSettings[pid] = settings;
     return settings;

@@ -134,7 +134,7 @@ class SessionHistorySection extends ConsumerWidget {
     final undo = ref.read(queueControllerProvider).undo;
     ref
         .read(shellMessengerProvider)
-        .show(
+        .answer(
           // "Restored", because restore's contract is put-it-back,
           // paused: nothing is playing when this shows.
           l10n.queueRestored(_title(l10n, session)),

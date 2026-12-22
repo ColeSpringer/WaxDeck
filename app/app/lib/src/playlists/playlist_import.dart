@@ -7,9 +7,9 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../providers.dart';
 import '../shell/asked_from.dart';
-import '../shell/navigation_history.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/shell_messages.dart';
@@ -318,7 +318,7 @@ class _ImportDialogState extends ConsumerState<_ImportDialog> {
       // dismissed while the import ran, or something opened over it, they
       // have moved on, and the report is offered where they are.
       final here = from.route?.isCurrent ?? false;
-      closeFinished(from.route);
+      from.closeFinished();
       // This dialog's own context died with the pop; the navigator's
       // context hosts the report.
       Future<void> report() async {
@@ -332,10 +332,10 @@ class _ImportDialogState extends ConsumerState<_ImportDialog> {
       if (here) {
         await report();
       } else {
-        from.messenger.show(
+        from.messenger.report(
           l10n.playlistImportReady(result.resolved, result.requested),
-          actionLabel: l10n.commonOpen,
-          onAction: () => unawaited(report()),
+          about: NotificationKind.playlists,
+          open: () => unawaited(report()),
           channel: ShellChannel.playlists,
         );
       }
@@ -352,6 +352,7 @@ class _ImportDialogState extends ConsumerState<_ImportDialog> {
   void _refused(AskedFrom from, String refusal) => from.refused(
     refusal,
     inline: (refusal) => setState(() => _error = refusal),
+    about: NotificationKind.playlists,
     channel: ShellChannel.playlists,
   );
 
@@ -422,7 +423,7 @@ class _ImportDialogState extends ConsumerState<_ImportDialog> {
       // out: popping would take the screen underneath. The playlist
       // exists either way.
       final here = from.route?.isCurrent ?? false;
-      closeFinished(from.route);
+      from.closeFinished();
       if (here) router.go(WaxRoute.playlist(created.pid));
     } on WaxDeckApiException catch (e) {
       _refused(from, explainRefusal(l10n, e));
@@ -489,8 +490,8 @@ class _ImportDialogState extends ConsumerState<_ImportDialog> {
       // Only while this dialog is still there: an import outlives a
       // dialog somebody dismissed, and popping then takes the screen
       // underneath with it.
-      closeFinished(from.route);
-      from.messenger.show(
+      from.closeFinished();
+      from.say(
         result.unmatched == 0
             ? l10n.playlistImportedAll(result.playlist.name, result.matched)
             : l10n.playlistImportedPartial(
@@ -498,6 +499,8 @@ class _ImportDialogState extends ConsumerState<_ImportDialog> {
                 result.matched,
                 result.unmatched,
               ),
+        about: NotificationKind.playlists,
+        location: WaxRoute.playlist(result.playlist.pid),
         channel: ShellChannel.playlists,
       );
     } on WaxDeckApiException catch (e) {

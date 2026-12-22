@@ -10,6 +10,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../auth/auth_controller.dart';
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 
 /// The runs of messages the shell coalesces, one per feature that raises
 /// them in bursts. Named here so a run cannot be mistyped into queueing,
@@ -50,43 +51,23 @@ enum ShellChannel {
   uploads,
 }
 
-/// One transient message, raised through a [ShellMessenger] and drawn by
-/// [ShellMessageHost] around every page.
+/// One transient message, raised through a [ShellMessenger], which alone
+/// makes one, and drawn by [ShellMessageHost] around every page.
 /// `lifecycle_banners.dart` is the same shape for standing state.
 class ShellMessage {
-  ShellMessage({
-    required String text,
+  ShellMessage._(
+    this._account,
+    this.build, {
+    required this.onAction,
+    required this.actionSemanticsId,
+    required this.channel,
+    required this.subject,
     this.actionLabel,
-    this.onAction,
-    this.actionSemanticsId,
-    this.channel,
+    this.actionLabelOf,
     this.persist = false,
     this.clearsBar = true,
     this.interrupts = false,
-    this.subject,
-  }) : build = ((_) => text),
-       actionLabelOf = null;
-
-  /// A message whose words are chosen where they are drawn rather than
-  /// where they are raised.
-  ///
-  /// Most callers have a `BuildContext` and read `context.l10n` at the
-  /// leaf, which is the rule. A notifier has neither, and the two ways
-  /// around that - holding a context or reading a locale from a
-  /// provider - are both the thing the rule forbids. So the caller
-  /// hands over what to say and the shell says it, in the locale the
-  /// shell is being built in.
-  ShellMessage.localized(
-    this.build, {
-    this.actionLabelOf,
-    this.onAction,
-    this.actionSemanticsId,
-    this.channel,
-    this.subject,
-  }) : actionLabel = null,
-       persist = false,
-       clearsBar = true,
-       interrupts = false;
+  });
 
   /// The words, as a function of the locale drawing them. A message
   /// whose text was fixed where it was raised is one of these too, over
@@ -97,7 +78,7 @@ class ShellMessage {
   final String? actionLabel;
 
   /// The action's label chosen where it is drawn, for a caller with no
-  /// locale to word it in (see [ShellMessage.localized]).
+  /// locale to word it in.
   final String Function(AppLocalizations l10n)? actionLabelOf;
   final VoidCallback? onAction;
   final String? actionSemanticsId;
@@ -109,7 +90,10 @@ class ShellMessage {
 
   /// What the shell coalesces by: the channel, else the action's
   /// identifier, since the same offer raised twice is the same message.
-  Object? get run => channel ?? actionSemanticsId;
+  Object? get run => _runOf(channel, actionSemanticsId);
+
+  static Object? _runOf(ShellChannel? channel, String? actionSemanticsId) =>
+      channel ?? actionSemanticsId;
 
   /// Whether an offer's bar waits for its action rather than timing out,
   /// until the next message takes its place. For an undo worth the wait.
@@ -129,12 +113,13 @@ class ShellMessage {
   final bool interrupts;
 
   /// What the message is about, with its [channel]: so it can be taken
-  /// back once that is settled some other way (see [ShellMessenger.withdraw]).
+  /// back once that is settled some other way (see [ShellMessenger.withdraw]),
+  /// and a report's row keeps apart from another's of its run.
   final Object? subject;
 
   /// The account whose session raised it, as its [ShellMessenger] was
   /// taken; null for a page outside a session.
-  String? _account;
+  final String? _account;
 
   /// The words to draw, in the locale the shell has.
   String resolve(AppLocalizations l10n) => build(l10n);
@@ -154,7 +139,7 @@ class ShellMessages extends Notifier<ShellMessage?> {
 
   /// Drops the delivered message, so its action closure is not held for
   /// the session on a notifier nothing disposes.
-  void clear() => state = null;
+  void _clear() => state = null;
 }
 
 final shellMessagesProvider = NotifierProvider<ShellMessages, ShellMessage?>(
@@ -163,13 +148,31 @@ final shellMessagesProvider = NotifierProvider<ShellMessages, ShellMessage?>(
 
 /// The shell's transient-message channel, for the session it is taken in.
 ///
+/// Every message is one of two things, and the call says which:
+///
+///  * an [answer] to a tap just made on the screen in front of the
+///    listener (saved, added to the queue, a refusal), gone once read;
+///  * a [report] of something they did not just do (a playback fault, a
+///    setting that could not be saved offline, a result that came after
+///    its screen was left or covered), which also leaves a row on the
+///    notifications bell for as long as the app is open.
+///
+/// An outcome that takes long enough for the visitor to have walked away
+/// is whichever it turns out to be as it lands: `AskedFrom.say`.
+///
 /// A message belongs to the session it is raised in, which is the account
 /// signed in as its messenger is taken, or none on a page outside a
 /// session. A raiser takes it before an await to speak once its work
 /// answers; if that session has ended by then, its answer is drawn
-/// nowhere, neither on a sign-in screen nor in another account's session.
+/// nowhere, neither on a sign-in screen nor in another account's session,
+/// and its report is no row either.
 class ShellMessenger {
-  ShellMessenger._(this._messages, this._withdrawn, this._account);
+  ShellMessenger._(
+    this._container,
+    this._messages,
+    this._withdrawn,
+    this._account,
+  );
 
   /// The messenger, for a caller holding a context rather than a ref.
   static ShellMessenger of(BuildContext context) => ProviderScope.containerOf(
@@ -177,13 +180,17 @@ class ShellMessenger {
     listen: false,
   ).read(shellMessengerProvider);
 
+  final ProviderContainer _container;
   final ShellMessages _messages;
   final _Withdrawn _withdrawn;
 
   /// The account signed in as this was taken.
   final String? _account;
 
-  void show(
+  /// Answers a tap just made on the screen in front of the listener. One
+  /// about a [subject] says how that stands now, so what was reported about
+  /// it on the same [channel] comes off the bell.
+  void answer(
     String text, {
     String? actionLabel,
     VoidCallback? onAction,
@@ -193,9 +200,10 @@ class ShellMessenger {
     bool clearsBar = true,
     bool interrupts = false,
     Object? subject,
-  }) => _messages._raise(
-    ShellMessage(
-      text: text,
+  }) => _answer(
+    ShellMessage._(
+      _account,
+      (_) => text,
       actionLabel: actionLabel,
       onAction: onAction,
       actionSemanticsId: actionSemanticsId,
@@ -204,41 +212,170 @@ class ShellMessenger {
       clearsBar: clearsBar,
       interrupts: interrupts,
       subject: subject,
-    ).._account = _account,
+    ),
   );
 
-  /// Takes back the message on [channel] about [subject], as its own
-  /// action takes it: off the bar, or out of the queue. For an offer
-  /// answered somewhere else than on its bar. Like a message, it belongs
-  /// to the session this was taken in, and reaches no other.
-  void withdraw(ShellChannel channel, Object subject) =>
-      _withdrawn.send((channel: channel, subject: subject, account: _account));
-
-  /// Raises a message whose sentence is picked where it is drawn, for a
-  /// caller with no `BuildContext` to read one from.
-  void showLocalized(
+  /// An [answer] whose sentence is picked where it is drawn, for a caller
+  /// with no `BuildContext` to read one from.
+  void answerLocalized(
     String Function(AppLocalizations l10n) build, {
     String Function(AppLocalizations l10n)? actionLabelOf,
     VoidCallback? onAction,
     String? actionSemanticsId,
     ShellChannel? channel,
     Object? subject,
-  }) => _messages._raise(
-    ShellMessage.localized(
+  }) => _answer(
+    ShellMessage._(
+      _account,
       build,
       actionLabelOf: actionLabelOf,
       onAction: onAction,
       actionSemanticsId: actionSemanticsId,
       channel: channel,
       subject: subject,
-    ).._account = _account,
+    ),
   );
+
+  void _answer(ShellMessage message) {
+    if (message case ShellMessage(:final channel?, :final subject?)) {
+      _bell?.withdrawReport(channel, subject);
+    }
+    _messages._raise(message);
+  }
+
+  /// Reports something the listener did not just do: drawn as an [answer]
+  /// is, and kept on the bell as a row [about] a surface.
+  ///
+  /// The row leads to that surface, or to [location] where the news is
+  /// better met there. [open] is for a result only this session holds (a
+  /// mix's list, an import's outcome): the bar offers it as Open and the
+  /// row opens it too. An [actionLabel] and [onAction] of its own (a
+  /// retry) belong to the bar alone, in place of that Open. [details] are
+  /// the row's alone: lines under the sentence on the Notifications screen,
+  /// for news longer than a bar, which the bell opens the screen for.
+  void report(
+    String text, {
+    required NotificationKind about,
+    List<String> details = const <String>[],
+    String? location,
+    VoidCallback? open,
+    String? actionLabel,
+    VoidCallback? onAction,
+    String? actionSemanticsId,
+    ShellChannel? channel,
+    bool persist = false,
+    bool interrupts = false,
+    Object? subject,
+  }) => _report(
+    (_) => text,
+    about: about,
+    details: details,
+    location: location,
+    open: open,
+    actionLabelOf: actionLabel == null ? null : (_) => actionLabel,
+    onAction: onAction,
+    actionSemanticsId: actionSemanticsId,
+    channel: channel,
+    persist: persist,
+    interrupts: interrupts,
+    subject: subject,
+  );
+
+  /// A [report] worded where it is drawn, on the bar and on the bell.
+  void reportLocalized(
+    String Function(AppLocalizations l10n) build, {
+    required NotificationKind about,
+    String? location,
+    VoidCallback? open,
+    String Function(AppLocalizations l10n)? actionLabelOf,
+    VoidCallback? onAction,
+    String? actionSemanticsId,
+    ShellChannel? channel,
+    Object? subject,
+  }) => _report(
+    build,
+    about: about,
+    location: location,
+    open: open,
+    actionLabelOf: actionLabelOf,
+    onAction: onAction,
+    actionSemanticsId: actionSemanticsId,
+    channel: channel,
+    subject: subject,
+  );
+
+  void _report(
+    String Function(AppLocalizations l10n) build, {
+    required NotificationKind about,
+    List<String> details = const <String>[],
+    required String? location,
+    required VoidCallback? open,
+    required String Function(AppLocalizations l10n)? actionLabelOf,
+    required VoidCallback? onAction,
+    required String? actionSemanticsId,
+    required ShellChannel? channel,
+    required Object? subject,
+    bool persist = false,
+    bool interrupts = false,
+  }) {
+    final own = onAction != null;
+    final act = onAction ?? open;
+    final bell = _bell;
+    final row = bell?.recordReport(
+      build,
+      about: about,
+      details: details,
+      location: location,
+      open: open,
+      run: ShellMessage._runOf(channel, actionSemanticsId),
+      subject: subject,
+    );
+    _messages._raise(
+      ShellMessage._(
+        _account,
+        build,
+        actionLabelOf: own || open == null
+            ? actionLabelOf
+            : (l10n) => l10n.commonOpen,
+        onAction: act == null || row == null
+            ? act
+            : () {
+                // Before it runs, which may raise the run's next.
+                bell?.markRead(row);
+                act();
+              },
+        actionSemanticsId: actionSemanticsId,
+        channel: channel,
+        persist: persist,
+        interrupts: interrupts,
+        subject: subject,
+      ),
+    );
+  }
+
+  /// The bell's rows of this device, while the session this was taken in
+  /// lasts; null outside one and once it has ended.
+  LocalNotifications? get _bell =>
+      _account != null && _container.read(signedInAccountProvider) == _account
+      ? _container.read(localNotificationsProvider.notifier)
+      : null;
+
+  /// Takes back the message on [channel] about [subject], as its own
+  /// action takes it: off the bar, or out of the queue, and a report's row
+  /// off the bell with it. For an offer answered somewhere else than on
+  /// its bar. Like a message, it belongs to the session this was taken in,
+  /// and reaches no other.
+  void withdraw(ShellChannel channel, Object subject) {
+    _bell?.withdrawReport(channel, subject);
+    _withdrawn.send((channel: channel, subject: subject, account: _account));
+  }
 }
 
 /// A [ShellMessenger] for the account signed in now: one taken earlier
 /// keeps the account it was taken for.
 final shellMessengerProvider = Provider<ShellMessenger>(
   (ref) => ShellMessenger._(
+    ref.container,
     ref.watch(shellMessagesProvider.notifier),
     ref.watch(_withdrawnProvider.notifier),
     ref.watch(signedInAccountProvider),
@@ -630,7 +767,7 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
       // A session's host under this one draws it.
       if (next == null || _inner.isNotEmpty) return;
       // Delivered, so the action closure is not held for the session.
-      ref.read(shellMessagesProvider.notifier).clear();
+      ref.read(shellMessagesProvider.notifier)._clear();
       // Another session's word, its answer come after that session ended.
       if (!_owns(next._account)) return;
       _heard(next);

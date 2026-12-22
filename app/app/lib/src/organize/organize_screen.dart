@@ -8,7 +8,9 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../admin/admin_console.dart';
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../providers.dart';
+import '../shell/asked_from.dart';
 import '../shell/async_box_face.dart';
 import '../shell/navigation_history.dart';
 import '../shell/routes.dart';
@@ -215,7 +217,7 @@ class _OrganizeScreenState extends ConsumerState<OrganizeScreen> {
       _report = null;
     });
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final from = AskedFrom.of(context);
     final under = _profilesKey(ref.read(organizeProfilesProvider).value);
     try {
       final request = ref
@@ -236,7 +238,11 @@ class _OrganizeScreenState extends ConsumerState<OrganizeScreen> {
     } on WaxDeckApiException catch (e) {
       // The profile came off the server's own list rather than out of a
       // field, so the table's sentence is the right one.
-      messenger.show(explainError(l10n, e));
+      from.say(
+        explainError(l10n, e),
+        about: NotificationKind.administration,
+        location: WaxRoute.organize,
+      );
     } finally {
       if (mounted) setState(() => _busy = _previewing = false);
     }
@@ -246,7 +252,7 @@ class _OrganizeScreenState extends ConsumerState<OrganizeScreen> {
     if (_busy) return;
     final l10n = context.l10n;
     setState(() => _busy = _applying = true);
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final writes = ref.read(catalogWritesProvider);
     try {
       final report = await ref
@@ -260,13 +266,22 @@ class _OrganizeScreenState extends ConsumerState<OrganizeScreen> {
           _reportOfApply = true;
           _plan = null;
         });
-      } else {
+      }
+      if (!mounted || asked.left) {
         // The report is drawn here; with the screen left, what it moved
         // is said where the administrator is.
-        messenger.show(l10n.organizeApplied(report.moved));
+        asked.messenger.report(
+          l10n.organizeApplied(report.moved),
+          about: NotificationKind.administration,
+          location: WaxRoute.organize,
+        );
       }
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainError(l10n, e));
+      asked.say(
+        explainError(l10n, e),
+        about: NotificationKind.administration,
+        location: WaxRoute.organize,
+      );
     } finally {
       if (mounted) {
         ref.invalidate(organizeHistoryProvider);
@@ -279,12 +294,16 @@ class _OrganizeScreenState extends ConsumerState<OrganizeScreen> {
     if (_busy) return;
     final l10n = context.l10n;
     setState(() => _busy = true);
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final writes = ref.read(catalogWritesProvider);
     try {
       final report = await ref.read(repositoryProvider).undoOrganize(jobPid);
       writes.landed();
-      messenger.show(l10n.organizeUndone(report.moved));
+      asked.say(
+        l10n.organizeUndone(report.moved),
+        about: NotificationKind.administration,
+        location: WaxRoute.organize,
+      );
       if (mounted) {
         setState(() {
           _report = report;
@@ -293,7 +312,11 @@ class _OrganizeScreenState extends ConsumerState<OrganizeScreen> {
         });
       }
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainError(l10n, e));
+      asked.say(
+        explainError(l10n, e),
+        about: NotificationKind.administration,
+        location: WaxRoute.organize,
+      );
     } finally {
       if (mounted) {
         ref.invalidate(organizeHistoryProvider);
@@ -750,7 +773,7 @@ class _HistorySection extends ConsumerWidget {
     try {
       await ref.read(organizeHistoryProvider.notifier).loadMore();
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainError(l10n, e));
+      messenger.answer(explainError(l10n, e));
     }
   }
 

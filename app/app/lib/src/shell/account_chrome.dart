@@ -8,8 +8,8 @@ import 'adaptive_shell.dart';
 /// The account menu, in a screen's top app bar.
 ///
 /// The layout system puts the avatar in the top app bar and the shell
-/// owns no app bar, so the control lives here and every tab root adds it
-/// to its own bar, exactly as the search control does. Until this existed
+/// owns no app bar, so the control lives here and every tab root ends its
+/// own bar with it, after search (`tabRootActions`). Until this existed
 /// the shell drew it into a fixed cell at the trailing end of the compact
 /// tab bar, because the screens that had bars were the ones written
 /// before the design system and none of them was a tab root.

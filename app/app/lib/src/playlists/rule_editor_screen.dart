@@ -6,8 +6,10 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../presenters/media_tiles.dart';
 import '../providers.dart';
+import '../shell/asked_from.dart';
 import '../shell/async_sliver_face.dart';
 import '../shell/navigation_history.dart';
 import '../shell/routes.dart';
@@ -350,7 +352,7 @@ class _RuleEditorScreenState extends ConsumerState<RuleEditorScreen> {
     if (_busy || _limitInvalid) return;
     setState(() => _busy = true);
     final router = GoRouter.of(context);
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final l10n = context.l10n;
     // The editor's own page, which a save leaves only while it is still
     // on top: a visitor who went elsewhere meanwhile keeps their screen,
@@ -388,7 +390,17 @@ class _RuleEditorScreenState extends ConsumerState<RuleEditorScreen> {
     } on WaxDeckApiException catch (e) {
       // A rule somebody just wrote, so the server's own refusal: it
       // names the field or the shape it would not take.
-      messenger.show(explainRefusal(l10n, e), channel: ShellChannel.playlists);
+      // The editor's own location leads to the playlist anyway, opened
+      // without the list it edits.
+      asked.say(
+        explainRefusal(l10n, e),
+        about: NotificationKind.playlists,
+        location: switch (widget.editing) {
+          final editing? => WaxRoute.playlist(editing.pid),
+          null => WaxRoute.playlists,
+        },
+        channel: ShellChannel.playlists,
+      );
     } finally {
       if (mounted && !leaving) setState(() => _busy = false);
     }

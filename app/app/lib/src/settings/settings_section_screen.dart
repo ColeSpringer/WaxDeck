@@ -949,7 +949,7 @@ class _ArtworkCacheRowState extends ConsumerState<_ArtworkCacheRow> {
     try {
       await ref.read(artworkStoreProvider).forgetEverything();
       ref.read(paletteCacheProvider).clear();
-      messenger.show(cleared);
+      messenger.answer(cleared);
     } finally {
       if (mounted) setState(() => _clearing = false);
     }

@@ -14,6 +14,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import 'app_host.dart';
 import 'fakes.dart';
+import 'sheet_notes.dart';
 
 const _admin = WaxDeckUser(
   id: 'us-01JZX5N8QW3F4V9T2B7KDEXAMPLE',
@@ -194,7 +195,9 @@ void main() {
     expect(call.url, 'https://tube.example/playlist?list=PLnew');
     expect(call.mode, 'append');
     expect(call.intervalHours, 12);
-    expect(shellMessageText(raisedMessage(tester)), 'Sync settings saved');
+    // In the sheet, which stays up over the bar.
+    expectSaidIn(tester, find.byType(BottomSheet), 'Sync settings saved');
+    expect(raisedMessage(tester), isNull);
     // The binding landed, so the running verbs appear.
     expect(
       find.bySemanticsIdentifier(SemanticsIds.playlistSyncNow),
@@ -243,7 +246,7 @@ void main() {
         warned ? findsOneWidget : findsNothing,
         reason: '$count videos, $mode',
       );
-      expect(shellMessageText(raisedMessage(tester)), 'Sync settings saved');
+      expectSaidIn(tester, find.byType(BottomSheet), 'Sync settings saved');
     }
   });
 
@@ -363,7 +366,7 @@ void main() {
     await tester.tap(find.bySemanticsIdentifier(SemanticsIds.playlistSyncNow));
     await tester.pumpAndSettle();
     expect(repo.syncPlaylistSourceCalls, [pl.pid]);
-    expect(shellMessageText(raisedMessage(tester)), 'Sync started');
+    expectSaidIn(tester, find.byType(BottomSheet), 'Sync started');
 
     await tester.tap(
       find.bySemanticsIdentifier(SemanticsIds.playlistSyncUnbind),
@@ -725,7 +728,7 @@ void main() {
     final call = repo.setPlaylistSourceCalls.single;
     expect(call.url, isNull);
     expect(call.intervalHours, isNull, reason: 'a matched binding takes none');
-    expect(shellMessageText(raisedMessage(tester)), 'Sync settings saved');
+    expectSaidIn(tester, find.byType(BottomSheet), 'Sync settings saved');
   });
 
   testWidgets('clearing the URL is a refused rebind, not a settings save', (

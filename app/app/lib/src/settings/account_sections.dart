@@ -4,10 +4,10 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../auth/auth_controller.dart';
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../providers.dart';
 import '../shell/asked_from.dart';
 import '../shell/async_box_face.dart';
-import '../shell/navigation_history.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/shell_messages.dart';
 import 'about_screen.dart';
@@ -201,8 +201,8 @@ class _PasswordDialogState extends ConsumerState<_PasswordDialog> {
       // taps the scrim, and a pop past a dismissed dialog pops the screen
       // underneath it. The password still changed, so the confirmation is
       // shown either way.
-      closeFinished(from.route);
-      from.messenger.show(changed);
+      from.closeFinished();
+      from.messenger.answer(changed);
     } on WaxDeckApiException catch (e) {
       // The server's wrong-current-password sentence: the table's
       // `forbidden` would say the account may not do this at all.
@@ -222,6 +222,8 @@ class _PasswordDialogState extends ConsumerState<_PasswordDialog> {
             _nextError = refusal;
           }
         }),
+        about: NotificationKind.settings,
+        location: from.location,
       );
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -291,7 +293,7 @@ class _DeviceSessions extends ConsumerWidget {
     DeviceSession session,
   ) async {
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -329,7 +331,11 @@ class _DeviceSessions extends ConsumerWidget {
         await ref.read(authControllerProvider.notifier).signOutLocally();
       }
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainError(l10n, e));
+      asked.say(
+        explainError(l10n, e),
+        about: NotificationKind.settings,
+        location: asked.location,
+      );
     }
   }
 
@@ -451,7 +457,7 @@ class _DeviceRenameDialogState extends ConsumerState<_DeviceRenameDialog> {
       await ref
           .read(sessionsControllerProvider.notifier)
           .rename(widget.session.id, name);
-      closeFinished(from.route);
+      from.closeFinished();
     } on WaxDeckApiException catch (e) {
       // A refusal keeps the server's sentence (what a device name may be
       // is its rule) under the field that broke it, or in the shell once
@@ -459,6 +465,8 @@ class _DeviceRenameDialogState extends ConsumerState<_DeviceRenameDialog> {
       from.refused(
         explainRefusal(l10n, e),
         inline: (refusal) => setState(() => _error = refusal),
+        about: NotificationKind.settings,
+        location: from.location,
         channel: ShellChannel.devices,
       );
     } finally {

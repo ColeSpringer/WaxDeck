@@ -362,7 +362,7 @@ final List<WaxCommand> waxStandingCommands = <WaxCommand>[
     // container's life. isAdminProvider rather than a fourth spelling
     // of roles.contains.
     offered: (ref) => ref.watch(isAdminProvider),
-    run: (context, ref) => unawaited(startLibraryScan(ref)),
+    run: (context, ref) => unawaited(startLibraryScan(ref, fromPage: false)),
   ),
   WaxCommand(
     id: 'shortcuts',

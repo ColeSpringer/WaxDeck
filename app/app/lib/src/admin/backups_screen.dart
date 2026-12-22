@@ -3,12 +3,13 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../providers.dart';
 import '../shell/asked_from.dart';
 import '../shell/async_box_face.dart';
 import '../shell/pending_actions.dart';
+import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
-import '../shell/shell_messages.dart';
 import '../uploads/audio_drop_area.dart';
 import '../uploads/file_picker_port.dart';
 import 'admin_console.dart';
@@ -25,7 +26,7 @@ class BackupsScreen extends ConsumerWidget {
 
   Future<void> _createBackup(BuildContext context, WidgetRef ref) async {
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final container = ProviderScope.containerOf(context, listen: false);
     await container.read(pendingActionsProvider.notifier).run(
       PendingAction.backup,
@@ -34,7 +35,11 @@ class BackupsScreen extends ConsumerWidget {
           await container.read(repositoryProvider).createBackup();
           container.invalidate(backupsProvider);
         } on WaxDeckApiException catch (e) {
-          messenger.show(explainError(l10n, e));
+          asked.say(
+            explainError(l10n, e),
+            about: NotificationKind.administration,
+            location: asked.location,
+          );
         }
       },
     );
@@ -62,7 +67,7 @@ class BackupsScreen extends ConsumerWidget {
     PickedAudioFile file,
   ) async {
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final openRead = file.openRead;
     if (openRead == null) return;
     final container = ProviderScope.containerOf(context, listen: false);
@@ -74,9 +79,17 @@ class BackupsScreen extends ConsumerWidget {
               .read(repositoryProvider)
               .importBackup(sizeBytes: file.size, openRead: () => openRead());
           container.invalidate(backupsProvider);
-          messenger.show(l10n.adminBackupImported(file.name));
+          asked.say(
+            l10n.adminBackupImported(file.name),
+            about: NotificationKind.administration,
+            location: WaxRoute.backups,
+          );
         } on WaxDeckApiException catch (e) {
-          messenger.show(explainError(l10n, e));
+          asked.say(
+            explainError(l10n, e),
+            about: NotificationKind.administration,
+            location: WaxRoute.backups,
+          );
         }
       },
     );
@@ -84,14 +97,18 @@ class BackupsScreen extends ConsumerWidget {
 
   Future<void> _cancelRestore(BuildContext context, WidgetRef ref) async {
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     // The container, not `ref`, past the await: the screen may be gone.
     final container = ProviderScope.containerOf(context, listen: false);
     try {
       await container.read(repositoryProvider).cancelStagedRestore();
       container.invalidate(stagedRestoreProvider);
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainError(l10n, e));
+      asked.say(
+        explainError(l10n, e),
+        about: NotificationKind.administration,
+        location: asked.location,
+      );
     }
   }
 
@@ -245,7 +262,6 @@ class _BackupRow extends ConsumerWidget {
 
   Future<void> _stageRestore(BuildContext context, WidgetRef ref) async {
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -280,13 +296,17 @@ class _BackupRow extends ConsumerWidget {
         builder: (_) => _RestorePlanDialog(plan: plan),
       );
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainError(l10n, e));
+      from.say(
+        explainError(l10n, e),
+        about: NotificationKind.administration,
+        location: WaxRoute.backups,
+      );
     }
   }
 
   Future<void> _delete(BuildContext context, WidgetRef ref) async {
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     // The container, not `ref`, past the awaits: the screen may be gone.
     final container = ProviderScope.containerOf(context, listen: false);
     final confirmed = await showDialog<bool>(
@@ -314,7 +334,11 @@ class _BackupRow extends ConsumerWidget {
       await container.read(repositoryProvider).deleteBackup(backup.id);
       container.invalidate(backupsProvider);
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainError(l10n, e));
+      asked.say(
+        explainError(l10n, e),
+        about: NotificationKind.administration,
+        location: asked.location,
+      );
     }
   }
 
@@ -543,7 +567,7 @@ class _RetentionFieldsState extends ConsumerState<_RetentionFields> {
     if (count == null || mb == null) return;
     setState(() => _busy = true);
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     try {
       await ref
           .read(adminSettingsProvider.notifier)
@@ -562,9 +586,13 @@ class _RetentionFieldsState extends ConsumerState<_RetentionFields> {
         _keepCount.text = '$_storedCount';
         _keepMb.text = '$_storedMb';
       }
-      messenger.show(l10n.adminBackupRetentionSaved);
+      asked.messenger.answer(l10n.adminBackupRetentionSaved);
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainRefusal(l10n, e));
+      asked.say(
+        explainRefusal(l10n, e),
+        about: NotificationKind.administration,
+        location: asked.location,
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }

@@ -8,9 +8,11 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../artwork/artwork_providers.dart';
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
+import '../shell/asked_from.dart';
 import '../shell/in_flight.dart';
 import '../shell/semantics_ids.dart';
-import '../shell/shell_messages.dart';
+import '../shell/sheet_note.dart';
 import 'share_card_export.dart';
 
 /// The platform's way of keeping a finished card.
@@ -139,6 +141,9 @@ class _ShareCardSheetState extends ConsumerState<_ShareCardSheet>
   /// exporting a card whose pictures were a frame away.
   Future<void>? _fetchingCovers;
 
+  /// What the last export came to, said in the sheet.
+  SheetLine? _note;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -228,8 +233,20 @@ class _ShareCardSheetState extends ConsumerState<_ShareCardSheet>
 
   Future<void> _export(ShareCardFormat format) {
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final exporter = ref.read(shareCardExporterProvider);
+    void show(String text, {required bool failed}) =>
+        setState(() => _note = (text: text, failed: failed));
+    void kept(String text) => asked.stillThere
+        ? show(text, failed: false)
+        : asked.messenger.answer(text);
+    void notKept(String text) => asked.refused(
+      text,
+      about: NotificationKind.library,
+      location: asked.location,
+      inline: (text) => show(text, failed: true),
+    );
+    setState(() => _note = null);
     return runAs(format, () async {
       try {
         // Bounded, because offline honesty beats a spinner that never
@@ -242,7 +259,8 @@ class _ShareCardSheetState extends ConsumerState<_ShareCardSheet>
         if (!mounted) return;
         final png = await _renderPng(format);
         if (png == null) {
-          messenger.show(l10n.statsCardDrawFailed);
+          // Dismissed before it was drawn: nothing to keep, or to say.
+          if (mounted) notKept(l10n.statsCardDrawFailed);
           return;
         }
         final outcome = await exporter.export(
@@ -250,20 +268,19 @@ class _ShareCardSheetState extends ConsumerState<_ShareCardSheet>
           fileName: 'waxdeck-${widget.data.year}-${format.name}.png',
           subject: l10n.statsCardSubject(widget.data.year),
         );
-        messenger.show(switch (outcome) {
-          ShareCardShared() => l10n.statsCardShared,
-          ShareCardSaved(:final where) => l10n.statsCardSaved(where),
-          ShareCardFailed(:final kind, :final detail) => _failureMessage(
-            l10n,
-            kind,
-            detail,
-          ),
-        });
+        switch (outcome) {
+          case ShareCardShared():
+            kept(l10n.statsCardShared);
+          case ShareCardSaved(:final where):
+            kept(l10n.statsCardSaved(where));
+          case ShareCardFailed(:final kind, :final detail):
+            notKept(_failureMessage(l10n, kind, detail));
+        }
       } on Object {
         // A raster that would not encode, a platform directory that does
         // not exist: this is a button, and it has to say so rather than
         // going quiet and un-busying.
-        messenger.show(l10n.statsCardExportFailed);
+        notKept(l10n.statsCardExportFailed);
       }
     });
   }
@@ -313,6 +330,10 @@ class _ShareCardSheetState extends ConsumerState<_ShareCardSheet>
                   message: l10n.statsCardNoExport,
                   tone: WaxBannerTone.caution,
                 ),
+              if (_note case final note?) ...<Widget>[
+                SheetNote(note.text, failed: note.failed),
+                const SizedBox(height: WaxSpace.s8),
+              ],
               // A scrolled Row, not a ListView: the export captures a
               // painted boundary, and a lazy list paints no child that
               // is scrolled out. Unheighted, so text scale can grow it.

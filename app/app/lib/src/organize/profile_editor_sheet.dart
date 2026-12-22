@@ -5,10 +5,11 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../providers.dart';
 import '../shell/asked_from.dart';
 import '../shell/in_flight.dart';
-import '../shell/navigation_history.dart';
+import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import 'organize_screen.dart';
 
@@ -123,6 +124,8 @@ class _ProfileEditorSheetState extends ConsumerState<_ProfileEditorSheet>
   void _refused(AskedFrom from, String message) => from.refused(
     message,
     inline: (message) => setState(() => _refusal = message),
+    about: NotificationKind.administration,
+    location: WaxRoute.organize,
   );
 
   Future<void> _save() async {
@@ -146,8 +149,8 @@ class _ProfileEditorSheetState extends ConsumerState<_ProfileEditorSheet>
               compilationFolder: _compilationFolder,
             );
         container.invalidate(organizeProfilesProvider);
-        from.messenger.show(l10n.organizeProfileSaved(name));
-        closeFinished(from.route);
+        from.messenger.answer(l10n.organizeProfileSaved(name));
+        from.closeFinished();
       } on WaxDeckApiException catch (error) {
         _refused(from, explainRefusal(l10n, error));
       }
@@ -184,8 +187,8 @@ class _ProfileEditorSheetState extends ConsumerState<_ProfileEditorSheet>
       try {
         await container.read(repositoryProvider).deleteOrganizeProfile(name);
         container.invalidate(organizeProfilesProvider);
-        from.messenger.show(l10n.organizeProfileDeleted(name));
-        closeFinished(from.route);
+        from.messenger.answer(l10n.organizeProfileDeleted(name));
+        from.closeFinished();
       } on WaxDeckApiException catch (error) {
         // What the contract says each refusal of a delete means.
         _refused(from, switch (error.code) {

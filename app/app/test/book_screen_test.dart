@@ -15,6 +15,7 @@ import 'package:waxdeck/src/l10n/l10n.dart';
 import 'package:waxdeck/src/player/now_playing_controller.dart';
 import 'package:waxdeck/src/player/playback_session.dart';
 import 'package:waxdeck/src/settings/client_prefs.dart';
+import 'package:waxdeck/src/shell/routes.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck/src/shell/shell_messages.dart';
 import 'package:waxdeck/src/tools/tasks_screen.dart';
@@ -27,8 +28,10 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import 'app_host.dart';
 import 'entity_header_bar.dart';
 import 'fakes.dart';
+import 'left_page.dart';
 import 'router_stack.dart';
 import 'row_finders.dart';
+import 'sheet_notes.dart';
 import 'wax_finders.dart';
 
 const bookPid = 'bk-01JZX5N8QW3F4V9T2B7KDBOOK01';
@@ -62,6 +65,34 @@ FakeRepository _repo() => FakeRepository()
       ChapterMark(index: 1, title: 'Roast Mutton', startMs: 600000),
     ],
   );
+
+/// Refuses the one write carrying flags and position together.
+class _AtomicRefused extends FakeRepository {
+  @override
+  Future<PlayState> setPlayed(
+    String pid, {
+    required bool played,
+    required bool finished,
+    int? playCount,
+    int? positionMs,
+    DateTime? recordedAt,
+  }) async {
+    if (positionMs != null) {
+      throw const WaxDeckApiException(
+        statusCode: 503,
+        code: 'unavailable',
+        message: 'the catalog is busy',
+      );
+    }
+    return super.setPlayed(
+      pid,
+      played: played,
+      finished: finished,
+      playCount: playCount,
+      recordedAt: recordedAt,
+    );
+  }
+}
 
 /// A single-file book with a chapter mark inside it: one a split can cut.
 BookDetail _splittableBook() => testBook(
@@ -753,10 +784,12 @@ void main() {
 
     expect(repo.putBookSettingsCalls, isEmpty);
     expect(find.byType(BookSettingsSheet), findsOneWidget);
-    expect(
-      shellMessageText(container.read(shellMessagesProvider)),
+    expectSaidIn(
+      tester,
+      find.byType(BookSettingsSheet),
       explainError(AppLocalizationsEn(), unreachable),
     );
+    expect(container.read(shellMessagesProvider), isNull);
   });
 
   testWidgets('the settings sheet shows the stored settings once they are '
@@ -1069,6 +1102,116 @@ void main() {
 
       expect(tester.takeException(), isNull);
       expect(repo.putPlayStateCalls.last.positionMs, 600000);
+      expect(
+        shellMessageText(raisedMessage(tester)),
+        explainError(AppLocalizationsEn(), repo.playStateError!),
+      );
+    });
+
+    testWidgets('a refused position write of the old pair is said too', (
+      tester,
+    ) async {
+      final repo = _repo()
+        ..playPositions[bookPid] = 600000
+        ..setPlayedIgnoresPosition = true;
+      await _pump(tester, repo);
+
+      await openOverflow(tester);
+      await _tap(tester, SemanticsIds.bookMarkFinished);
+      const refusal = WaxDeckApiException(
+        statusCode: 503,
+        code: 'unavailable',
+        message: 'the catalog is busy',
+      );
+      repo.putPlayStateError = refusal;
+      await pressRaisedAction(tester);
+
+      expect(
+        shellMessageText(raisedMessage(tester)),
+        explainError(AppLocalizationsEn(), refusal),
+      );
+    });
+
+    testWidgets('an undo the old pair carried out says nothing', (
+      tester,
+    ) async {
+      final repo = _AtomicRefused()..books[bookPid] = _repo().books[bookPid]!;
+      repo.playPositions[bookPid] = 600000;
+      await _pump(tester, repo);
+
+      await openOverflow(tester);
+      await _tap(tester, SemanticsIds.bookMarkFinished);
+      await pressRaisedAction(tester);
+
+      expect(repo.playPositions[bookPid], 600000);
+      expect(repo.finishedPids, isNot(contains(bookPid)));
+      expect(raisedMessage(tester)!.actionLabel, 'Undo');
+    });
+
+    testWidgets('an undo refused once its book was left is on the bell', (
+      tester,
+    ) async {
+      final repo = _repo()..playPositions[bookPid] = 600000;
+      final container = await openPushed(
+        tester,
+        const BookScreen(pid: bookPid),
+        repo,
+      );
+      await openOverflow(tester);
+      await _tap(tester, SemanticsIds.bookMarkFinished);
+      final gate = Completer<void>();
+      const refusal = WaxDeckApiException(
+        statusCode: 503,
+        code: 'unavailable',
+        message: 'the catalog is busy',
+      );
+      repo
+        ..mutationGate = gate.future
+        ..playStateError = refusal
+        ..putPlayStateError = refusal;
+
+      raisedMessage(tester)!.onAction!();
+      await tester.pump();
+      await leavePage(tester, BookScreen);
+      await answer(tester, gate);
+
+      final row = bellRows(container).single;
+      expect(
+        row.words!(AppLocalizationsEn()),
+        explainError(AppLocalizationsEn(), refusal),
+      );
+      expect(row.location, WaxRoute.book(bookPid));
+    });
+
+    testWidgets('an undo tapped after the book was left is said on the bar', (
+      tester,
+    ) async {
+      final repo = _repo()..playPositions[bookPid] = 600000;
+      final container = await openPushed(
+        tester,
+        const BookScreen(pid: bookPid),
+        repo,
+      );
+      await openOverflow(tester);
+      await _tap(tester, SemanticsIds.bookMarkFinished);
+      await leavePage(tester, BookScreen);
+      const refusal = WaxDeckApiException(
+        statusCode: 503,
+        code: 'unavailable',
+        message: 'the catalog is busy',
+      );
+      repo
+        ..playStateError = refusal
+        ..putPlayStateError = refusal;
+
+      raisedMessage(tester)!.onAction!();
+      await frames(tester);
+
+      expect(
+        shellMessageText(raisedMessage(tester)),
+        explainError(AppLocalizationsEn(), refusal),
+      );
+      expect(bellRows(container), isEmpty);
     });
 
     testWidgets('undoing a book that was already played keeps its count', (
@@ -1653,6 +1796,77 @@ void main() {
       expect(_byId(SemanticsIds.itemMenuDelete), findsNothing);
       // The position verbs are everyone's.
       expect(find.text('Mark finished'), findsOneWidget);
+    });
+  });
+
+  // The sheet lies over the page the shell draws its bar on.
+  group('what the settings sheet says for itself', () {
+    final en = AppLocalizationsEn();
+    const refusal = WaxDeckApiException(
+      code: 'internal',
+      message: 'boom',
+      statusCode: 500,
+    );
+    Finder sheet() => find.byType(BookSettingsSheet);
+    final save = _byId(SemanticsIds.bookSettingsSave);
+
+    Future<ProviderContainer> open(
+      WidgetTester tester,
+      FakeRepository repo,
+    ) async {
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final container = await _pump(tester, repo);
+      await _tap(tester, SemanticsIds.bookSettingsOpen);
+      return container;
+    }
+
+    testWidgets('a refused save, until the next try', (tester) async {
+      final repo = _repo()
+        ..sessionState = testListenerSession()
+        ..putBookSettingsError = refusal;
+      final container = await open(tester, repo);
+      final raised = <ShellMessage>[];
+      final heard = container.listen(shellMessagesProvider, (_, next) {
+        if (next != null) raised.add(next);
+      });
+      addTearDown(heard.close);
+
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      final said = explainError(en, refusal);
+      expectSaidIn(tester, sheet(), said);
+      expect(raised, isEmpty);
+
+      repo
+        ..putBookSettingsError = null
+        ..putBookSettingsGate = Completer<void>();
+      await tester.tap(save);
+      await tester.pump();
+      expect(find.text(said), findsNothing);
+      repo.putBookSettingsGate!.complete();
+      await tester.pumpAndSettle();
+      expect(sheet(), findsNothing);
+    });
+
+    testWidgets('a refusal that lands once it was dismissed is on the bell', (
+      tester,
+    ) async {
+      final repo = _repo()
+        ..sessionState = testListenerSession()
+        ..putBookSettingsError = refusal
+        ..putBookSettingsGate = Completer<void>();
+      final container = await open(tester, repo);
+      await tester.tap(save);
+      await tester.pump();
+
+      Navigator.of(tester.element(sheet())).pop();
+      await tester.pumpAndSettle();
+      repo.putBookSettingsGate!.complete();
+      await tester.pumpAndSettle();
+
+      expect(reportedOnBell(container), [explainError(en, refusal)]);
     });
   });
 }

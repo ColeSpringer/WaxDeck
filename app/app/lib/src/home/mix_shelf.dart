@@ -10,10 +10,12 @@ import '../discovery/discovery_actions.dart';
 import '../l10n/l10n.dart';
 import '../music/genre_open.dart';
 import '../music/music_controllers.dart';
+import '../notifications/notifications_controller.dart';
 import '../player/now_playing_controller.dart';
 import '../presenters/media_tiles.dart';
 import '../providers.dart';
 import '../queue/queue_state.dart';
+import '../shell/asked_from.dart';
 import '../shell/navigation_history.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
@@ -103,7 +105,7 @@ Future<void> playMixCard(
 }) async {
   final router = GoRouter.of(context);
   final from = pageOnTop(router);
-  final messenger = ref.read(shellMessengerProvider);
+  final asked = AskedFrom.of(context);
   final l10n = context.l10n;
   final title = card.titleOf(l10n);
   final playback = ref.read(nowPlayingProvider.notifier);
@@ -117,7 +119,12 @@ Future<void> playMixCard(
           size: instantMixSize,
         );
     if (mix.items.isEmpty) {
-      messenger.show(l10n.homeMixEmpty(title), channel: ShellChannel.mixes);
+      asked.say(
+        l10n.homeMixEmpty(title),
+        about: NotificationKind.library,
+        location: WaxRoute.home,
+        channel: ShellChannel.mixes,
+      );
       return;
     }
     // A mix takes a moment to build, and the tap that asked for it is a
@@ -147,15 +154,20 @@ Future<void> playMixCard(
     if (await stillShowing(router, from)) {
       open();
     } else {
-      messenger.show(
+      asked.messenger.report(
         l10n.homeMixReady(title),
-        actionLabel: l10n.commonOpen,
-        onAction: open,
+        about: NotificationKind.library,
+        open: open,
         channel: ShellChannel.mixes,
       );
     }
   } on WaxDeckApiException catch (e) {
-    messenger.show(explainError(l10n, e), channel: ShellChannel.mixes);
+    asked.say(
+      explainError(l10n, e),
+      about: NotificationKind.library,
+      location: WaxRoute.home,
+      channel: ShellChannel.mixes,
+    );
   }
 }
 

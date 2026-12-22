@@ -34,8 +34,7 @@ mixin _NowPlayingInstall
   }) async {
     final token = ++_startToken;
     _starting = token;
-    _resumeOnReconnect = false;
-    _armedOnline = null;
+    _endWait();
     _unplayable = null;
     _setPark(null);
     if (entry.queueId != _sessionEntryId) _sessionEntryLoaded = false;
@@ -272,8 +271,7 @@ mixin _NowPlayingInstall
     _dropStartIntent();
     // A failed start waiting for the server must not take the engine back
     // from the station when it returns.
-    _resumeOnReconnect = false;
-    _armedOnline = null;
+    _endWait();
     _adopting = null;
     // The park is the entry's state now: a queue edit under the station
     // skips nothing past it, and the press that takes it back plays.
@@ -310,6 +308,7 @@ mixin _NowPlayingInstall
   void _stop() {
     _startToken++;
     _dropStartIntent();
+    _endWait();
     _adopting = null;
     _sessionEntryId = null;
     _setPark(null);

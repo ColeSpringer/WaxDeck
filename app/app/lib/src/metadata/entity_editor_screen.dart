@@ -8,14 +8,15 @@ import '../artwork/art_source_label.dart';
 import '../artwork/artwork_providers.dart';
 import '../l10n/l10n.dart';
 import '../music/music_controllers.dart';
+import '../notifications/notifications_controller.dart';
 import '../providers.dart';
 import '../settings/settings_registry.dart';
+import '../shell/asked_from.dart';
 import '../shell/async_box_face.dart';
 import '../shell/async_sliver_face.dart';
 import '../shell/forbidden_page.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
-import '../shell/shell_messages.dart';
 import '../sync/catalog_writes.dart';
 import 'artwork_manager.dart';
 import 'rename_section.dart';
@@ -255,7 +256,7 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
   Future<void> _save(Map<String, String> changed) async {
     if (_busy) return;
     setState(() => _busy = true);
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final l10n = context.l10n;
     final follow = EditFollow.of(context, pid: widget.pid);
     final writes = ref.read(catalogWritesProvider);
@@ -294,6 +295,10 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
       }
       // The editor's stored fields are among the reads this sweeps.
       writes.landed();
+      // What is owed on a cleared ID points at the files already; else
+      // nothing on this screen says which kept their old tags.
+      final unwritten =
+          result.writeBackFailures.isNotEmpty && result.stripsOwed == null;
       // An mbid clear is the one edit that can re-key the entity onto a
       // heuristic twin, which deletes this pid. Follow the survivor
       // rather than leaving the screen on a row that is gone, whether or
@@ -304,19 +309,33 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
               .merged(
                 survivor,
                 said: (l10n) => l10n.musicAlbumEditorSaved,
+                also: <String Function(AppLocalizations)>[
+                  if (unwritten) (l10n) => l10n.metadataWriteBackWarning,
+                ],
                 folded: result.folded,
               )
-              .then((_) => owed.say(result)),
+              .then((on) => owed.say(result, followed: on)),
         );
       } else {
         unawaited(follow.folded(result.folded));
-        if (!owed.say(result)) messenger.show(l10n.musicAlbumEditorSaved);
+        if (owed.say(result)) return;
+        if (unwritten) {
+          asked.say(
+            l10n.metadataWriteBackWarning,
+            about: NotificationKind.library,
+            location: WaxRoute.metadata(widget.pid),
+          );
+        } else {
+          asked.messenger.answer(l10n.musicAlbumEditorSaved);
+        }
       }
     } on WaxDeckApiException catch (e) {
-      messenger.show(
+      asked.say(
         e.code == 'field-locked'
             ? '${e.message}. ${l10n.metadataFieldLockedHint}'
             : explainRefusal(l10n, e),
+        about: NotificationKind.library,
+        location: WaxRoute.metadata(widget.pid),
       );
     } finally {
       if (mounted) setState(() => _busy = false);

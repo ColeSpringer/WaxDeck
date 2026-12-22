@@ -1,8 +1,10 @@
 import 'dart:ui' show CheckedState, Tristate;
 
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:waxdeck_ui/src/components/controls/glyph_badge.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 Widget _host(Widget child, {double height = 200}) => MaterialApp(
@@ -379,6 +381,68 @@ void main() {
 
       expect(chosen, 'a');
       expect(shown, 1);
+    });
+
+    testWidgets('a row cuts a long label where it is told to, still spoken '
+        'whole, and any other draws all of its own', (tester) async {
+      final handle = tester.ensureSemantics();
+      final long = 'word ' * 200;
+      await tester.pumpWidget(
+        _host(
+          WaxMenuButton<String>(
+            items: <WaxMenuItem<String>>[
+              WaxMenuItem<String>(
+                value: 'cut',
+                label: 'Cut $long',
+                labelMaxLines: 3,
+                semanticsId: 'cut',
+              ),
+              WaxMenuItem<String>(value: 'whole', label: 'Whole $long'),
+            ],
+            onSelected: (_) {},
+          ),
+        ),
+      );
+      await tester.tap(find.byType(WaxMenuButton<String>));
+      await tester.pumpAndSettle();
+
+      RenderParagraph drawn(String label) =>
+          tester.renderObject<RenderParagraph>(find.text(label));
+      expect(drawn('Cut $long').didExceedMaxLines, isTrue);
+      expect(drawn('Cut $long').maxLines, 3);
+      expect(drawn('Whole $long').didExceedMaxLines, isFalse);
+      expect(
+        tester
+            .getSemantics(find.bySemanticsIdentifier('cut'))
+            .getSemanticsData()
+            .label,
+        'Cut $long',
+      );
+      handle.dispose();
+    });
+
+    testWidgets('a dot sits on the trigger and its value is spoken', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(
+        _host(
+          WaxMenuButton<String>(
+            items: const <WaxMenuItem<String>>[],
+            onSelected: (_) {},
+            semanticsId: 'menu',
+            dot: true,
+            value: 'Two waiting',
+          ),
+        ),
+      );
+
+      expect(find.byType(BadgeDot), findsOneWidget);
+      expect(
+        tester.getSemantics(find.bySemanticsIdentifier('menu')).value,
+        'Two waiting',
+      );
+      handle.dispose();
     });
 
     testWidgets('a menu dismissed while still appearing was never shown', (

@@ -3,7 +3,8 @@ import 'dart:async';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
-import '../shell/shell_messages.dart';
+import '../notifications/notifications_controller.dart';
+import '../shell/asked_from.dart';
 
 /// Runs a preference write, and says so where it fails.
 ///
@@ -27,11 +28,16 @@ import '../shell/shell_messages.dart';
 /// the defect log, which is the trade `pinned_controller` already makes
 /// where it catches `on Object` for the same reason.
 void saveSetting(BuildContext context, Future<void> write) {
-  final messenger = ShellMessenger.of(context);
+  final asked = AskedFrom.of(context);
   final l10n = context.l10n;
   unawaited(
     write.catchError((Object error) {
-      messenger.show(explainError(l10n, error));
+      // A write that times out answers long after the switch was tapped.
+      asked.say(
+        explainError(l10n, error),
+        about: NotificationKind.settings,
+        location: asked.location,
+      );
     }),
   );
 }

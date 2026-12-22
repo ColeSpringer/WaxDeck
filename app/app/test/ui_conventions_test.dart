@@ -169,6 +169,27 @@ void main() {
       );
     });
 
+    test('a message is raised as an answer or as a report', () {
+      // Which of the two it is decides whether the bell keeps it, so a
+      // site cannot raise one without saying: the channel is written by
+      // its messenger alone.
+      final offenders = <String>[
+        for (final path in _sourcesMatching(const <String>['lib'], _rawMessage))
+          if (path != _shellMessages) path,
+      ];
+      expect(
+        _rawMessage.hasMatch('container.read(shellMessagesProvider)'),
+        isTrue,
+      );
+      expect(
+        offenders,
+        isEmpty,
+        reason:
+            'raise it with ShellMessenger.answer, ShellMessenger.report or '
+            'AskedFrom.say:\n${offenders.join('\n')}',
+      );
+    });
+
     test('no host installs a generated delegate list', () {
       // gen-l10n's lists name the SDK's Material tables, which material_ui
       // never reads: under es there is no Material table of its type at all.
@@ -241,7 +262,23 @@ void main() {
     test('reads a name by what it ends in', () {
       expect(found("ratingLabel: (n) => 'stars',"), hasLength(1));
       expect(found("emptyMessage: 'nothing here',"), hasLength(1));
-      expect(found("messenger.show('started'),"), hasLength(1));
+      for (final raise in <String>[
+        'answer',
+        'report',
+        'answerLocalized',
+        'reportLocalized',
+        'say',
+      ]) {
+        expect(
+          found("messenger.$raise('started'),"),
+          hasLength(1),
+          reason: raise,
+        );
+      }
+      expect(
+        found("messenger.reportLocalized((l10n) => 'x y'),"),
+        hasLength(1),
+      );
       // A field's copy arrives under a name ending in Text, not Label.
       expect(found("labelText: 'Username',"), hasLength(1));
       expect(found("helperText: 'At least 8 characters',"), hasLength(1));
@@ -565,6 +602,21 @@ void main() {
       }
     });
 
+    test('a refusal handed to an answer', () {
+      int hits(String code) => _AnsweredRefusalRule().find(code).length;
+      expect(hits('messenger.answer(explainError(l10n, e));'), 1);
+      expect(
+        hits(
+          'messenger.answer(a ? l.busy : explainRefusal(l, e), channel: c);',
+        ),
+        1,
+      );
+      expect(hits('m.answerLocalized((l) => explainError(l, e));'), 1);
+      expect(hits("_answer(messenger, l.moved(explainError(l, e)));"), 1);
+      expect(hits('asked.say(explainError(l10n, e), about: kind);'), 0);
+      expect(hits('messenger.answer(l10n.saved); explainError(l10n, e);'), 0);
+    });
+
     test('error-only faces', () {
       // A face that reads its error off AsyncError alone draws its wait
       // through Riverpod's retry backoff: the state is AsyncLoading then,
@@ -823,6 +875,14 @@ final _rawSheet = RegExp(r'\bshowModalBottomSheet\b');
 
 final _rawToast = RegExp(r'\bScaffoldMessenger(?:State)?\b');
 
+/// A message built, or put on the shell's channel, by hand.
+final _rawMessage = RegExp(
+  r'\bshellMessagesProvider\b|\bShellMessage(?:\.\w+)?\(',
+);
+
+/// Where the one messenger that does is.
+const _shellMessages = 'lib/src/shell/shell_messages.dart';
+
 /// Whether an `AlertDialog(` in [code] takes a bare `Text` as its content.
 bool _dialogWithBareText(String code) {
   for (final match in RegExp(r'\bAlertDialog\(').allMatches(code)) {
@@ -1074,7 +1134,7 @@ class _CopyRule extends _Rule {
         pattern: RegExp(
           r'\b(?:(?:Selectable)?Text|WaxProse)\(\s*|'
           // The shell messenger takes its sentence positionally.
-          r'\.show\(\s*|'
+          r'\.(?:answer|report)(?:Localized)?\(\s*|\.say\(\s*|'
           // So does a download notification, both its title and its body.
           r'\bTaskNotification\(\s*|'
           // `debugLabel` names a diagnostic-tree node no reader sees.
@@ -1478,6 +1538,7 @@ final _rules = <_Rule>[
   _UnexplainedFailureRule(),
   _ProseSlotRule(),
   _RawMediaTileRule(),
+  _AnsweredRefusalRule(),
   _CopyRule(),
 ];
 
@@ -1500,6 +1561,63 @@ class _RawMediaTileRule extends _Rule {
   @override
   bool appliesTo(String path) =>
       path.startsWith('lib/') && !path.startsWith('lib/src/presenters/');
+}
+
+/// The refusal rule: a failure sentence handed to an answer, which is a
+/// bar for a few seconds and then nothing. A write or a start can be
+/// refused after its page was left, and only a report reaches the bell.
+///
+/// The argument list is walked whole, so a ternary, a closure and a
+/// helper whose name ends in `answer` are read too.
+class _AnsweredRefusalRule extends _Rule {
+  _AnsweredRefusalRule()
+    : super(
+        name: 'answered-refusal',
+        pattern: RegExp(r'answer(?:Localized)?\('),
+        fix:
+            'say a refused write or start with AskedFrom.say, its AskedFrom '
+            'taken before the await, so it is a row on the bell once the '
+            'page was left. An answer is for a read, a play or a queue '
+            'request, a load-more, a command to another device, a refused '
+            'seek, a page outside a session, an OS picker that failed, or a '
+            'dialog still up that says it itself',
+      );
+
+  static final _failure = RegExp(r'\bexplain(?:Error|Refusal)\(');
+
+  @override
+  bool appliesTo(String path) => path.startsWith('lib/');
+
+  @override
+  Iterable<_Hit> find(String code) sync* {
+    for (final match in pattern.allMatches(code)) {
+      if (_failure.hasMatch(_call(code, match.end))) yield _Hit(match.start);
+    }
+  }
+
+  /// Everything from [start] to the bracket that closes the call, nested
+  /// calls and closures included.
+  static String _call(String code, int start) {
+    var depth = 1;
+    String? quote;
+    for (var i = start; i < code.length; i++) {
+      final char = code[i];
+      if (quote != null) {
+        if (char == r'\') {
+          i++;
+        } else if (char == quote) {
+          quote = null;
+        }
+      } else if (char == "'" || char == '"') {
+        quote = char;
+      } else if (char == '(') {
+        depth++;
+      } else if (char == ')' && --depth == 0) {
+        return code.substring(start, i);
+      }
+    }
+    return code.substring(start);
+  }
 }
 
 /// The error-only-face rule: an `AsyncError` pattern, and a `when` family

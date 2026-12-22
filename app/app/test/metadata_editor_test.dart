@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:waxdeck/src/artwork/art_slot.dart';
+import 'package:waxdeck/src/auth/auth_controller.dart';
 import 'package:waxdeck/src/books/book_bucket_screen.dart';
 import 'package:waxdeck/src/books/book_dimension.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
@@ -958,7 +959,8 @@ void main() {
   ) async {
     final repo = _repo();
     final container = _container(repo, picker: _ImagePicker(_png()));
-    await _pump(tester, container);
+    // Routed, as the app pumps it: an unrouted screen reads as a sheet.
+    await _pump(tester, container, routed: true);
 
     await tester.tap(
       find.bySemanticsIdentifier(SemanticsIds.artSlotSet('booklet')),
@@ -1036,7 +1038,8 @@ void main() {
         WriteBackFailure(filePid: 'f-1', reason: 'read-only file'),
       ];
     final container = _container(repo, picker: _ImagePicker(_png()));
-    await _pump(tester, container);
+    // Routed, as the app pumps it: an unrouted screen reads as a sheet.
+    await _pump(tester, container, routed: true);
 
     await tester.tap(
       find.bySemanticsIdentifier(SemanticsIds.artSlotSet('booklet')),
@@ -1077,7 +1080,8 @@ void main() {
         ),
       ),
     );
-    await _pump(tester, container);
+    // Routed, as the app pumps it: an unrouted screen reads as a sheet.
+    await _pump(tester, container, routed: true);
 
     await tester.tap(
       find.bySemanticsIdentifier(SemanticsIds.artSlotSet('front')),
@@ -1502,9 +1506,90 @@ void main() {
     ]);
   });
 
+  for (final (what, failures, said, reported)
+      in <(String, List<WriteBackFailure>, String, bool)>[
+        ('replaced', const [], 'Booklet replaced', false),
+        (
+          'its file would not take',
+          const [WriteBackFailure(filePid: 'f-1', reason: 'read-only file')],
+          "Booklet replaced, but the file's tags could not be updated",
+          true,
+        ),
+      ]) {
+    testWidgets('an image $what once the editor was left is '
+        '${reported ? 'on the bell' : 'an answer'}', (tester) async {
+      final repo = _repo(admin: true)
+        ..setItemArtworkFailures = failures
+        ..setItemArtworkGate = Completer<void>();
+      final container = _container(repo, picker: _ImagePicker(_png()));
+      await container.read(authControllerProvider.future);
+      await _pump(tester, container);
+      final raised = _raised(container);
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.artSlotSet('booklet')),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      await leaveScreen(tester, container);
+      repo.setItemArtworkGate!.complete();
+      await tester.pumpAndSettle();
+
+      expect(raised.map(shellMessageText), [said]);
+      expect(reportedOnBell(container), reported ? [said] : isEmpty);
+    });
+  }
+
+  for (final (result, said, reported) in [
+    (const EnrichItemResult(), 'Nothing to fetch', false),
+    (
+      const EnrichItemResult(skipped: ['lyrics: no provider']),
+      'Skipped: lyrics: no provider',
+      true,
+    ),
+  ]) {
+    testWidgets('a fetch that ends in "$said" once the editor was left is '
+        '${reported ? 'on the bell' : 'an answer'}', (tester) async {
+      final repo = _repo(admin: true)
+        ..enrichPreview = const EnrichPreview(
+          fields: [
+            EnrichFieldProposal(
+              name: 'genre',
+              proposed: 'Jazz',
+              provider: 'listenfake',
+            ),
+          ],
+        )
+        ..enrichItemResult = result
+        ..enrichItemGate = Completer<void>();
+      final container = _container(repo);
+      await container.read(authControllerProvider.future);
+      await _pump(tester, container);
+      final raised = _raised(container);
+      final enrich = find.bySemanticsIdentifier(SemanticsIds.metadataEnrich);
+      await tester.ensureVisible(enrich);
+      await tester.pumpAndSettle();
+      await tester.tap(enrich);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.enrichPreviewApply),
+      );
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      await leaveScreen(tester, container);
+      repo.enrichItemGate!.complete();
+      await tester.pumpAndSettle();
+
+      expect(raised.map(shellMessageText), [said]);
+      expect(reportedOnBell(container), reported ? [said] : isEmpty);
+    });
+  }
+
   testWidgets('an origin corrected once the editor has gone says so where '
       'the visitor is, and the item is read again', (tester) async {
-    final repo = _repo()
+    final repo = _repo(admin: true)
       ..itemAcquisition['tr-1'] = ItemAcquisition(
         sourceType: 'manual',
         sourceUrl: 'https://wrong.example.test/ep-99.mp3',
@@ -1512,6 +1597,7 @@ void main() {
       )
       ..setItemAcquisitionGate = Completer<void>();
     final container = _container(repo);
+    await container.read(authControllerProvider.future);
     await _pump(tester, container);
     container.listen(metadataControllerProvider('tr-1'), (_, _) {});
     await tester.tap(
@@ -1533,6 +1619,7 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(repo.setItemAcquisitionCalls.single.sourceType, 'rss');
     expect(raised.map(shellMessageText), ['Origin updated']);
+    expect(reportedOnBell(container), isEmpty);
     expect(
       container
           .read(metadataControllerProvider('tr-1'))
@@ -3582,6 +3669,44 @@ void main() {
       await tester.pumpAndSettle();
     });
   });
+
+  // The banner beside Save is on the form, so a save that lands without it
+  // on screen has to say the files kept their old tags.
+  for (final left in <bool>[false, true]) {
+    testWidgets('files a save could not write are '
+        '${left ? 'on the bell once the editor was left' : 'the banner\'s '
+                  'while the editor is up'}', (tester) async {
+      final repo = _repo(admin: true)
+        ..itemWriteBackFailures = const [
+          WriteBackFailure(filePid: 'fl-1', path: 'a.flac', reason: 'denied'),
+        ]
+        ..editItemMetadataGate = Completer<void>();
+      final container = _container(repo);
+      await container.read(authControllerProvider.future);
+      await _pump(tester, container);
+      final raised = _raised(container);
+      final writeBack = find.bySemanticsIdentifier(
+        SemanticsIds.metadataWriteback,
+      );
+      await tester.ensureVisible(writeBack);
+      await tester.pumpAndSettle();
+      await tester.tap(writeBack);
+      await tester.pumpAndSettle();
+      await tester.enterText(_field('title'), 'New Title');
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.metadataSave));
+      await tester.pump();
+
+      if (left) await leaveScreen(tester, container);
+      repo.editItemMetadataGate!.complete();
+      await tester.pumpAndSettle();
+
+      final warning = AppLocalizationsEn().metadataWriteBackWarning;
+      expect(raised.map(shellMessageText), left ? [warning] : isEmpty);
+      expect(reportedOnBell(container), left ? [warning] : isEmpty);
+      expect(find.text(warning), left ? findsNothing : findsOneWidget);
+    });
+  }
 }
 
 /// A one-file audiobook with two stored chapters, for the chapter

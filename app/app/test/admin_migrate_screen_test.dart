@@ -1,8 +1,12 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:waxdeck/src/admin/admin_providers.dart';
 import 'package:waxdeck/src/admin/migrate_screen.dart';
+import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
+import 'package:waxdeck/src/shell/routes.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck/src/shell/shell_messages.dart';
 import 'package:waxdeck/src/uploads/file_picker_port.dart';
@@ -11,6 +15,8 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import 'app_host.dart';
 import 'fakes.dart';
+import 'left_page.dart';
+import 'router_stack.dart';
 import 'wax_finders.dart';
 
 /// A picker resolving pickFile to one fixed archive, standing in for
@@ -324,6 +330,199 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(repo.stagedExports, isEmpty);
+  });
+
+  testWidgets('an export that lands after Migrate was left waits there', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final repo = FakeRepository();
+    final container = await openPushed(
+      tester,
+      const MigrateScreen(),
+      repo,
+      extra: [filePickerProvider.overrideWithValue(_ZipPicker())],
+    );
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.migrateSource));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Spotify data export').last);
+    await tester.pumpAndSettle();
+    final upload = repo.stageExportGate = Completer<void>();
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.migrateExportPick),
+    );
+    await tester.pump();
+
+    await leavePage(tester, MigrateScreen);
+    await answer(tester, upload);
+
+    final row = bellRows(container).single;
+    expect(
+      row.words!(AppLocalizationsEn()),
+      'my_spotify_data.zip is uploaded and ready to import',
+    );
+    expect(row.leadsTo, WaxRoute.migrate);
+
+    // Back on Migrate the form is on the source that reads it.
+    await _pump(tester, repo, container);
+    expect(
+      find.byKey(const Key(SemanticsIds.migrateExportStatus)),
+      findsOneWidget,
+    );
+    await tester.tap(_submitButton());
+    await tester.pumpAndSettle();
+    expect(
+      repo.createMigrationCalls.single.exportId,
+      repo.stagedExports.single.pid,
+    );
+    expect(repo.discardedExports, isEmpty);
+  });
+
+  testWidgets('back on Migrate before the upload lands, the form waits on it', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final repo = FakeRepository();
+    final container = await openPushed(
+      tester,
+      const MigrateScreen(),
+      repo,
+      extra: [filePickerProvider.overrideWithValue(_ZipPicker())],
+    );
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.migrateSource));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Spotify data export').last);
+    await tester.pumpAndSettle();
+    final upload = repo.stageExportGate = Completer<void>();
+    final pick = waxControl<WaxButton>(SemanticsIds.migrateExportPick);
+    await tester.tap(pick);
+    await tester.pump();
+
+    // To another page and back to Migrate, on a screen of its own.
+    final router = routerOf(tester);
+    router.go('/screen-under-test');
+    await frames(tester);
+    expect(find.byType(MigrateScreen), findsNothing);
+    router.go('/screen-under-test/pushed');
+    await frames(tester);
+
+    expect(tester.widget<WaxButton>(pick).busy, isTrue);
+    await tester.tap(pick);
+    await tester.pump();
+
+    // A server source has nothing to wait for.
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.migrateSource));
+    await frames(tester);
+    await tester.tap(find.text('Navidrome').last);
+    await frames(tester);
+    await tester.enterText(
+      find.bySemanticsIdentifier(SemanticsIds.migrateServerUrl),
+      'https://navi.example',
+    );
+    await tester.enterText(
+      find.bySemanticsIdentifier(SemanticsIds.migrateUsername),
+      'bar',
+    );
+    await tester.enterText(
+      find.bySemanticsIdentifier(SemanticsIds.migratePassword),
+      'but',
+    );
+    await tester.pump();
+    expect(tester.widget<WaxButton>(_submitButton()).onPressed, isNotNull);
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.migrateSource));
+    await frames(tester);
+    await tester.tap(find.text('Spotify data export').last);
+    await frames(tester);
+    expect(tester.widget<WaxButton>(_submitButton()).onPressed, isNull);
+
+    await answer(tester, upload);
+
+    expect(repo.stagedExports, hasLength(1));
+    expect(tester.widget<WaxButton>(pick).busy, isFalse);
+    expect(
+      find.byKey(const Key(SemanticsIds.migrateExportStatus)),
+      findsOneWidget,
+    );
+    expect(tester.widget<WaxButton>(_submitButton()).onPressed, isNotNull);
+    expect(
+      shellMessageText(container.read(shellMessagesProvider)),
+      'my_spotify_data.zip is uploaded and ready to import',
+    );
+  });
+
+  testWidgets('an export the server has dropped is not offered', (
+    tester,
+  ) async {
+    final repo = FakeRepository();
+    final container = appContainer(
+      repo: repo,
+      extra: [filePickerProvider.overrideWithValue(_ZipPicker())],
+    );
+    container.read(stagedExportProvider.notifier).hold((
+      export: MigrationExport(
+        pid: 'mx-OLD',
+        source: 'spotify',
+        files: const ['Streaming_History_Audio_2025_1.json'],
+        sizeBytes: 4096,
+        expiresAt: clock.now().subtract(const Duration(minutes: 1)),
+      ),
+      name: 'old_data.zip',
+    ));
+    await _pump(tester, repo, container);
+
+    // Not opened on the source that would read it.
+    expect(
+      find.bySemanticsIdentifier(SemanticsIds.migrateExportPick),
+      findsNothing,
+    );
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.migrateSource));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Spotify data export').last);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const Key(SemanticsIds.migrateExportStatus)),
+      findsNothing,
+    );
+    expect(tester.widget<WaxButton>(_submitButton()).onPressed, isNull);
+  });
+
+  testWidgets('an import that ends after Migrate was left empties what it '
+      'read', (tester) async {
+    tester.view.physicalSize = const Size(1200, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final repo = FakeRepository();
+    final container = await openPushed(
+      tester,
+      const MigrateScreen(),
+      repo,
+      extra: [filePickerProvider.overrideWithValue(_ZipPicker())],
+    );
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.migrateSource));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Spotify data export').last);
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.migrateExportPick),
+    );
+    await tester.pumpAndSettle();
+    final run = repo.createMigrationGate = Completer<void>();
+    await tester.tap(_submitButton());
+    await tester.pump();
+
+    await leavePage(tester, MigrateScreen);
+    await answer(tester, run);
+
+    expect(tester.takeException(), isNull);
+    await _pump(tester, repo, container);
+    expect(
+      find.byKey(const Key(SemanticsIds.migrateExportStatus)),
+      findsNothing,
+    );
   });
 
   testWidgets('the upload and the import each draw their own wait', (

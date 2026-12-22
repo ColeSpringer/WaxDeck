@@ -2,10 +2,13 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:waxdeck/src/auth/auth_controller.dart';
+import 'package:waxdeck/src/l10n/explain_error.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/l10n/l10n.dart';
 import 'package:waxdeck/src/radio/radio_controller.dart';
 import 'package:waxdeck/src/radio/radio_saved_controller.dart';
+import 'package:waxdeck/src/radio/radio_saved_menu.dart';
 import 'package:waxdeck/src/radio/radio_saved_screen.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck/src/shell/shell_messages.dart';
@@ -17,6 +20,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import 'app_host.dart';
 import 'fakes.dart';
 import 'router_stack.dart';
+import 'sheet_notes.dart';
 
 RadioSavedSong _song({
   required String pid,
@@ -609,6 +613,78 @@ void main() {
     expect(find.textContaining('No pending single tracks'), findsOneWidget);
     expect(repo.reidentifyCalls, isEmpty);
   });
+
+  // The sheet lies over the list the shell draws its bar on.
+  group('what the identify sheet says for itself', () {
+    const refusal = WaxDeckApiException(
+      code: 'internal',
+      message: 'boom',
+      statusCode: 500,
+    );
+    final en = AppLocalizationsEn();
+    Finder sheet() => find.byType(RadioSavedIdentifySheet);
+    Finder entry() => find.bySemanticsIdentifier(
+      SemanticsIds.radioSavedIdentifyEntry('rv-1'),
+    );
+
+    Future<(FakeRepository, ProviderContainer)> open(
+      WidgetTester tester,
+    ) async {
+      final repo = FakeRepository(sessionState: testListenerSession())
+        ..seedSavedSong(_song(pid: 'rw-1', line: 'Coastal FM overnight'));
+      repo.reviewEntries = <ReviewEntry>[_reviewEntry('rv-1')];
+      final container = await _pump(tester, repo, size: const Size(400, 800));
+      // A bell row is a signed-in visitor's.
+      await container.read(authControllerProvider.future);
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.radioSavedMore('rw-1')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.radioSavedIdentify),
+      );
+      await tester.pumpAndSettle();
+      return (repo, container);
+    }
+
+    testWidgets('a refused search, until the next try', (tester) async {
+      final (repo, container) = await open(tester);
+      repo.reviewError = refusal;
+
+      await tester.tap(entry());
+      await tester.pumpAndSettle();
+      final said = explainError(en, refusal);
+      expectSaidIn(tester, sheet(), said);
+      expect(container.read(shellMessagesProvider), isNull);
+
+      repo.reidentifyGate = Completer<void>();
+      await tester.tap(entry());
+      await tester.pump();
+      expect(find.text(said), findsNothing);
+      repo.reidentifyGate!.complete();
+      await tester.pumpAndSettle();
+      expectSaidIn(tester, sheet(), said);
+    });
+
+    testWidgets('a refusal that lands once it was dismissed is on the bell', (
+      tester,
+    ) async {
+      final (repo, container) = await open(tester);
+      repo
+        ..reviewError = refusal
+        ..reidentifyGate = Completer<void>();
+      await tester.tap(entry());
+      await tester.pump();
+
+      Navigator.of(tester.element(sheet())).pop();
+      await tester.pumpAndSettle();
+      repo.reidentifyGate!.complete();
+      await tester.pumpAndSettle();
+
+      expect(reportedOnBell(container), [explainError(en, refusal)]);
+    });
+  });
+
   group('paging', () {
     Future<void> toTheEnd(WidgetTester tester) async {
       for (var i = 0; i < 20; i++) {

@@ -3,8 +3,10 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../organize/organize_screen.dart';
 import '../providers.dart';
+import '../shell/asked_from.dart';
 import '../shell/async_box_face.dart';
 import '../shell/pending_actions.dart';
 import '../shell/semantics_ids.dart';
@@ -183,7 +185,7 @@ class _LibraryTable extends ConsumerWidget {
                       repository.setLibraryFolderFallback(library.pid, on),
                   afterSave: (messenger, on) {
                     if (!on) return;
-                    messenger.show(l10n.adminLibraryFolderFallbackRescan);
+                    messenger.answer(l10n.adminLibraryFolderFallbackRescan);
                   },
                 ),
         ),
@@ -327,7 +329,7 @@ class _LibraryMenu extends ConsumerWidget {
     final l10n = context.l10n;
     // The row can be gone by the answer, and the container outlives it.
     final container = ProviderScope.containerOf(context, listen: false);
-    final messenger = container.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final confirmed = await showTypedConfirm(
       context,
       title: l10n.adminLibraryReconcileTitle(library.name),
@@ -341,9 +343,13 @@ class _LibraryMenu extends ConsumerWidget {
     if (!confirmed) return;
     try {
       await container.read(repositoryProvider).reconcileLibrary(library.pid);
-      messenger.show(l10n.adminLibraryReconciling(library.name));
+      asked.messenger.answer(l10n.adminLibraryReconciling(library.name));
     } on WaxDeckApiException catch (error) {
-      messenger.show(explainError(l10n, error));
+      asked.say(
+        explainError(l10n, error),
+        about: NotificationKind.administration,
+        location: asked.location,
+      );
     }
     container
       ..invalidate(librariesProvider)
@@ -355,7 +361,7 @@ class _LibraryMenu extends ConsumerWidget {
     final l10n = context.l10n;
     // The row is gone by the answer; the container outlives it.
     final container = ProviderScope.containerOf(context, listen: false);
-    final messenger = container.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final confirmed = await showTypedConfirm(
       context,
       title: l10n.adminLibraryRemoveTitle(library.name),
@@ -369,9 +375,13 @@ class _LibraryMenu extends ConsumerWidget {
     if (!confirmed) return;
     try {
       await container.read(repositoryProvider).removeLibrary(library.pid);
-      messenger.show(l10n.adminLibraryRemoving(library.name));
+      asked.messenger.answer(l10n.adminLibraryRemoving(library.name));
     } on WaxDeckApiException catch (error) {
-      messenger.show(explainError(l10n, error));
+      asked.say(
+        explainError(l10n, error),
+        about: NotificationKind.administration,
+        location: asked.location,
+      );
     }
     // A refusal for a running job proves the job list stale too.
     container
@@ -412,7 +422,7 @@ class _MediaChoice extends ConsumerWidget {
     final l10n = context.l10n;
     // The row can be gone by the answer; the container outlives it.
     final container = ProviderScope.containerOf(context, listen: false);
-    final messenger = container.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final books = media == 'audiobook';
     final confirmed = await showDialog<bool>(
       context: context,
@@ -447,7 +457,7 @@ class _MediaChoice extends ConsumerWidget {
         ..invalidate(librariesProvider);
       // The scan it started belongs in the job list, as a rescan's does.
       if (scanning) container.invalidate(adminJobsProvider);
-      messenger.show(
+      asked.messenger.answer(
         scanning
             ? l10n.adminLibraryMediaChanged(library.name)
             : books
@@ -455,7 +465,11 @@ class _MediaChoice extends ConsumerWidget {
             : l10n.adminLibraryMediaScanWaitsReread(library.name),
       );
     } on WaxDeckApiException catch (error) {
-      messenger.show(explainRefusal(l10n, error));
+      asked.say(
+        explainRefusal(l10n, error),
+        about: NotificationKind.administration,
+        location: asked.location,
+      );
     }
   }
 }
@@ -494,14 +508,17 @@ class _MatchingChoice extends ConsumerWidget {
 
   Future<void> _set(BuildContext context, WidgetRef ref, String mode) async {
     final l10n = context.l10n;
-    // Read before the await: a refusal is said with the screen left too.
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     try {
       await ref
           .read(libraryMatchingProvider(library.pid).notifier)
           .setMode(mode);
     } on WaxDeckApiException catch (error) {
-      messenger.show(explainError(l10n, error));
+      asked.say(
+        explainError(l10n, error),
+        about: NotificationKind.administration,
+        location: asked.location,
+      );
     }
   }
 }
@@ -536,7 +553,7 @@ class _ProfileChoice extends ConsumerWidget {
     final l10n = context.l10n;
     // The row can be gone by the answer; the container outlives it.
     final container = ProviderScope.containerOf(context, listen: false);
-    final messenger = container.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     try {
       await container
           .read(repositoryProvider)
@@ -545,7 +562,11 @@ class _ProfileChoice extends ConsumerWidget {
         ..invalidate(libraryCountsProvider)
         ..invalidate(librariesProvider);
     } on WaxDeckApiException catch (error) {
-      messenger.show(explainError(l10n, error));
+      asked.say(
+        explainError(l10n, error),
+        about: NotificationKind.administration,
+        location: asked.location,
+      );
     }
   }
 }
@@ -600,17 +621,21 @@ class _LibraryFlagSwitchState extends ConsumerState<_LibraryFlagSwitch> {
   Future<void> _flip(bool on) async {
     final l10n = context.l10n;
     final container = ProviderScope.containerOf(context, listen: false);
-    final messenger = container.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final afterSave = widget.afterSave;
     setState(() => _set = on);
     try {
       await widget.save(container.read(repositoryProvider), on);
     } on WaxDeckApiException catch (error) {
       if (mounted) setState(() => _set = null);
-      messenger.show(explainError(l10n, error));
+      asked.say(
+        explainError(l10n, error),
+        about: NotificationKind.administration,
+        location: asked.location,
+      );
       return;
     }
-    afterSave?.call(messenger, on);
+    afterSave?.call(asked.messenger, on);
     container
       ..invalidate(libraryCountsProvider)
       ..invalidate(librariesProvider);
@@ -640,7 +665,7 @@ class _RescanButton extends ConsumerWidget {
 
   Future<void> _rescan(BuildContext context, WidgetRef ref) async {
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     // Confirmed first, because the button sits on one row and the scan
     // covers everything; the dialog is also where the repair pass
     // lives. The dashboard's quick action stays plain - it never
@@ -660,14 +685,16 @@ class _RescanButton extends ConsumerWidget {
             ..invalidate(adminJobsProvider)
             ..invalidate(librariesProvider)
             ..invalidate(libraryCountsProvider);
-          messenger.show(l10n.adminLibraryScanning);
+          asked.messenger.answer(l10n.adminLibraryScanning);
         } on WaxDeckApiException catch (error) {
           // A job already running proves the job list stale too.
           if (error.code == 'conflict') container.invalidate(adminJobsProvider);
-          messenger.show(
+          asked.say(
             error.code == 'conflict'
                 ? l10n.adminScanBusy
                 : explainError(l10n, error),
+            about: NotificationKind.administration,
+            location: asked.location,
           );
         }
       },
@@ -762,11 +789,11 @@ class _AddLibraryFormState extends ConsumerState<_AddLibraryForm> {
   Future<void> _create() async {
     if (_busy) return;
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final name = _name.text.trim();
     final path = _path.text.trim();
     if (name.isEmpty || path.isEmpty) {
-      messenger.show(l10n.adminLibraryNamePathRequired);
+      asked.messenger.answer(l10n.adminLibraryNamePathRequired);
       return;
     }
     setState(() => _busy = true);
@@ -802,7 +829,7 @@ class _AddLibraryFormState extends ConsumerState<_AddLibraryForm> {
         _absent = false;
         _warning = created.streamingWarning;
       });
-      messenger.show(
+      asked.messenger.answer(
         created.scanStarted == false
             ? l10n.adminLibraryCreatedNoScan(name)
             : l10n.adminLibraryCreated(name),
@@ -810,7 +837,11 @@ class _AddLibraryFormState extends ConsumerState<_AddLibraryForm> {
     } on WaxDeckApiException catch (error) {
       // The path somebody just typed: the server names the root that
       // already covers it, which a translated conflict cannot.
-      messenger.show(explainRefusal(l10n, error));
+      asked.say(
+        explainRefusal(l10n, error),
+        about: NotificationKind.administration,
+        location: asked.location,
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }

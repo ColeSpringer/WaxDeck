@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:waxdeck/src/auth/auth_controller.dart';
 import 'package:waxdeck/src/l10n/l10n.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck/src/shell/shell_messages.dart';
@@ -49,6 +50,8 @@ Future<void> _open(
   ProviderContainer container,
   Locale locale,
 ) async {
+  // The bell keeps a report only for an account signed in.
+  await container.read(authControllerProvider.future);
   await mountApp(
     tester,
     Consumer(
@@ -329,6 +332,7 @@ void main() {
         gate.complete();
         await tester.pumpAndSettle();
         expect(message(container), l10n.errorSourceLive);
+        expect(reportedOnBell(container), isEmpty, reason: 'nobody left');
         expect(fieldError(tester), isNull);
         expect(_url(), findsOne);
         expect(tester.widget<WaxButton>(_submit()).busy, isFalse);
@@ -548,6 +552,7 @@ void main() {
         gate.complete();
         await tester.pumpAndSettle();
         expect(message(container), l10n.errorSourceLive);
+        expect(reportedOnBell(container), hasLength(1));
       });
 
       testWidgets('answered while it closes, it pops nothing more', (

@@ -13,7 +13,9 @@ import '../artwork/artwork_providers.dart';
 import '../auth/auth_controller.dart';
 import '../l10n/l10n.dart';
 import '../media_view.dart';
+import '../notifications/notifications_controller.dart';
 import '../settings/client_prefs.dart';
+import '../shell/asked_from.dart';
 import '../shell/async_box_face.dart';
 import '../shell/in_flight.dart';
 import '../shell/navigation_history.dart';
@@ -494,7 +496,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
     // the newest key's answer is the bar, and nothing older comes back.
     void refuse(String text) => ref
         .read(shellMessengerProvider)
-        .show(text, channel: ShellChannel.review, interrupts: true);
+        .answer(text, channel: ShellChannel.review, interrupts: true);
     // The candidates it would approve belong to the search being
     // replaced. A skip or an unofficial release takes none of them.
     if (action == 'approve' && entry.identifying) {
@@ -552,7 +554,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
     ],
     () async {
       final l10n = context.l10n;
-      final messenger = ref.read(shellMessengerProvider);
+      final asked = _asked();
       final container = ProviderScope.containerOf(context, listen: false);
       final open = widget.openEntryId == entryId;
       try {
@@ -565,7 +567,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
               mediaType: mediaType,
               useSuggested: args.useSuggested,
             );
-        showReviewDecided(container, l10n, entryId, decided);
+        showReviewDecided(container, l10n, entryId, decided, asked: asked);
         _release({entryId});
         // A key on the entry the pane shows moves the pane as its buttons
         // do, the pane having come to that entry meanwhile included.
@@ -578,13 +580,16 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
         // A `conflict` names the file the library cannot take, which the
         // table's "something changed first" would hide.
         showRefusal(
-          messenger,
+          asked,
           l10n,
           explainRefusal(l10n, e),
+          about: NotificationKind.reviewQueue,
+          location: WaxRoute.reviewEntry(entryId),
           refused: {entryId: e.code},
           mounted: () => mounted,
           retry: (_) => _send(entryId, action, args, mediaType),
           channel: ShellChannel.review,
+          subject: entryId,
           interrupts: true,
         );
       }
@@ -677,6 +682,10 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
     ], () => _sendClaimed(action, ids, held, toPane));
   }
 
+  /// The queue as where a decision is asked from: beside it the pane goes
+  /// from entry to entry, each a location of its own.
+  AskedFrom _asked() => AskedFrom.of(context, within: WaxRoute.review);
+
   /// Sends [ids] and says how it went, [held] counting the entries held
   /// back, by the reason each is, [toPane] those held for their pane.
   Future<void> _sendClaimed(
@@ -686,7 +695,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
     Set<String> toPane,
   ) async {
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = _asked();
     final shown = widget.openEntryId;
     try {
       final outcomes = ids.isEmpty
@@ -713,8 +722,16 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
           ),
       }..remove('');
       final warnings = [for (final o in outcomes) ...o.warnings];
+      final took = {
+        for (final o in outcomes)
+          if (o.ok) o.entryId,
+      };
+      // Decided at last, so what was said of an earlier try is settled.
+      for (final id in took) {
+        asked.messenger.withdraw(ShellChannel.review, id);
+      }
       showRefusal(
-        messenger,
+        asked,
         l10n,
         [
           if (outcomes.isNotEmpty)
@@ -737,6 +754,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
           if (warnings.length > _bulkWarningLines)
             l10n.reviewBulkMoreWarnings(warnings.length - _bulkWarningLines),
         ].join('\n'),
+        about: NotificationKind.reviewQueue,
         refused: {for (final o in failed) o.entryId: o.code},
         mounted: () => mounted,
         retry: (again) => _decideBulk(action, again),
@@ -744,10 +762,6 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
       // The pane leaves an entry the bulk took, for one it did not: the
       // one it shows now, which may not be the one it showed at the send.
       // With this screen gone, the one it showed is what is left of it.
-      final took = {
-        for (final o in outcomes)
-          if (o.ok) o.entryId,
-      };
       final open = mounted ? widget.openEntryId : shown;
       if (open != null && took.contains(open)) {
         unawaited(_follow(open, gone: took));
@@ -762,7 +776,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
       _forPane.addAll(toPane);
       _release({...took, ...toPane});
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainError(l10n, e));
+      asked.say(explainError(l10n, e), about: NotificationKind.reviewQueue);
     }
   }
 
@@ -1083,7 +1097,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
       final failedNow = next.value?.loadError ?? false;
       final failedBefore = prev?.value?.loadError ?? false;
       if (failedNow && !failedBefore) {
-        ref.read(shellMessengerProvider).show(l10n.reviewLoadMoreFailed);
+        ref.read(shellMessengerProvider).answer(l10n.reviewLoadMoreFailed);
       }
     });
     final page = AppShortcuts(
@@ -1504,8 +1518,8 @@ class _MatchingModeMenu extends ConsumerWidget {
         for (final library in libraries) ..._libraryRows(ref, l10n, library),
       ],
       onSelected: (choice) => choice.$2 == _singlesAction
-          ? _toggleSingles(l10n, ref, choice.$1)
-          : _set(l10n, ref, choice.$1, choice.$2),
+          ? _toggleSingles(context, ref, choice.$1)
+          : _set(context, ref, choice.$1, choice.$2),
     );
   }
 
@@ -1542,26 +1556,37 @@ class _MatchingModeMenu extends ConsumerWidget {
     ];
   }
 
+  /// Says a setting the server refused, on the queue or on the bell.
+  static void _sayRefused(AskedFrom asked, String refusal) => asked.say(
+    refusal,
+    about: NotificationKind.reviewQueue,
+    location: WaxRoute.review,
+  );
+
   Future<void> _set(
-    AppLocalizations l10n,
+    BuildContext context,
     WidgetRef ref,
     String libraryPid,
     String mode,
   ) async {
+    final l10n = context.l10n;
+    final asked = AskedFrom.of(context, within: WaxRoute.review);
     try {
       await ref
           .read(libraryMatchingProvider(libraryPid).notifier)
           .setMode(mode);
     } on WaxDeckApiException catch (e) {
-      ref.read(shellMessengerProvider).show(explainError(l10n, e));
+      _sayRefused(asked, explainError(l10n, e));
     }
   }
 
   Future<void> _toggleSingles(
-    AppLocalizations l10n,
+    BuildContext context,
     WidgetRef ref,
     String libraryPid,
   ) async {
+    final l10n = context.l10n;
+    final asked = AskedFrom.of(context, within: WaxRoute.review);
     final on =
         ref.read(libraryMatchingProvider(libraryPid)).value?.singlesAutoApply ??
         false;
@@ -1570,7 +1595,7 @@ class _MatchingModeMenu extends ConsumerWidget {
           .read(libraryMatchingProvider(libraryPid).notifier)
           .setSinglesAutoApply(!on);
     } on WaxDeckApiException catch (e) {
-      ref.read(shellMessengerProvider).show(explainError(l10n, e));
+      _sayRefused(asked, explainError(l10n, e));
     }
   }
 }

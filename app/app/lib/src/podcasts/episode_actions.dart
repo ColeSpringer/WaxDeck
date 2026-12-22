@@ -3,10 +3,12 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../player/now_playing_controller.dart';
 import '../player/play_progress.dart';
 import '../providers.dart';
 import '../queue/queue_state.dart';
+import '../shell/asked_from.dart';
 import '../shell/pending_actions.dart';
 import '../shell/shell_messages.dart';
 import '../sync/catalog_writes.dart';
@@ -28,21 +30,25 @@ class EpisodeActions {
   /// fetch can refresh the rows that show its state.
   final String? showPid;
 
-  static void _report(ShellMessenger messenger, String message) =>
-      messenger.show(message, channel: ShellChannel.episodes);
+  static void _answer(ShellMessenger messenger, String message) =>
+      messenger.answer(message, channel: ShellChannel.episodes);
+
+  static void _refused(AskedFrom asked, String refusal) => asked.say(
+    refusal,
+    about: NotificationKind.podcasts,
+    location: asked.location,
+    channel: ShellChannel.episodes,
+  );
 
   /// What a verb that awaits reads before it does: the container, which
-  /// outlives the row or screen that asked, and the messenger its answer
-  /// is said through, wherever the visitor has gone by then.
-  static ({ProviderContainer container, ShellMessenger messenger}) _asked(
+  /// outlives the row or screen that asked, and where it was asked, to
+  /// say how it went wherever the visitor has gone by then.
+  static ({ProviderContainer container, AskedFrom asked}) _asked(
     BuildContext context,
-  ) {
-    final container = ProviderScope.containerOf(context, listen: false);
-    return (
-      container: container,
-      messenger: container.read(shellMessengerProvider),
-    );
-  }
+  ) => (
+    container: ProviderScope.containerOf(context, listen: false),
+    asked: AskedFrom.of(context),
+  );
 
   /// Whether this server can put audio on the wire for [episode] right
   /// now.
@@ -98,11 +104,11 @@ class EpisodeActions {
   void enqueue(BuildContext context, EpisodeSummary episode) {
     final messenger = ref.read(shellMessengerProvider);
     if (!playable(episode)) {
-      _report(messenger, context.l10n.podcastNoAudioToQueue);
+      _answer(messenger, context.l10n.podcastNoAudioToQueue);
       return;
     }
     ref.read(nowPlayingProvider.notifier).enqueue(<ItemSummary>[episode]);
-    _report(messenger, context.l10n.podcastAddedToQueue);
+    _answer(messenger, context.l10n.podcastAddedToQueue);
   }
 
   /// Queues a server-side fetch.
@@ -110,12 +116,12 @@ class EpisodeActions {
     // Read before the await, like every other table this class needs:
     // the request outlives the frame that asked for it.
     final l10n = context.l10n;
-    final (:container, :messenger) = _asked(context);
+    final (:container, :asked) = _asked(context);
     try {
       await _fetch(container, episode);
-      _report(messenger, l10n.podcastFetchingToServer);
+      _answer(asked.messenger, l10n.podcastFetchingToServer);
     } on WaxDeckApiException catch (e) {
-      _report(messenger, explainError(l10n, e));
+      _refused(asked, explainError(l10n, e));
     }
   }
 
@@ -128,12 +134,12 @@ class EpisodeActions {
     EpisodeSummary episode,
   ) async {
     final l10n = context.l10n;
-    final (:container, :messenger) = _asked(context);
+    final (:container, :asked) = _asked(context);
     try {
       await _fetch(container, episode);
-      _report(messenger, l10n.podcastFetchingBeforePlay);
+      _answer(asked.messenger, l10n.podcastFetchingBeforePlay);
     } on WaxDeckApiException catch (e) {
-      _report(messenger, explainError(l10n, e));
+      _refused(asked, explainError(l10n, e));
     }
   }
 
@@ -142,7 +148,7 @@ class EpisodeActions {
     EpisodeSummary episode,
   ) async {
     final l10n = context.l10n;
-    final (:container, :messenger) = _asked(context);
+    final (:container, :asked) = _asked(context);
     final pid = episode.pid;
     final writes = container.read(catalogWritesProvider);
     try {
@@ -155,9 +161,9 @@ class EpisodeActions {
         await container.read(repositoryProvider).removeEpisodeDownload(pid);
         writes.landed();
       }
-      _report(messenger, l10n.podcastRemovedFromServer);
+      _answer(asked.messenger, l10n.podcastRemovedFromServer);
     } on WaxDeckApiException catch (e) {
-      _report(messenger, explainError(l10n, e));
+      _refused(asked, explainError(l10n, e));
     }
   }
 
@@ -173,7 +179,7 @@ class EpisodeActions {
     String progressKey,
   ) async {
     final l10n = context.l10n;
-    final (:container, :messenger) = _asked(context);
+    final (:container, :asked) = _asked(context);
     bool? done;
     try {
       await container.read(pendingActionsProvider.notifier).run(
@@ -186,12 +192,12 @@ class EpisodeActions {
       );
       final marked = done;
       if (marked == null) return;
-      _report(
-        messenger,
+      _answer(
+        asked.messenger,
         marked ? l10n.podcastMarkedAsPlayed : l10n.podcastNoDurationToFinish,
       );
     } on WaxDeckApiException catch (e) {
-      _report(messenger, explainError(l10n, e));
+      _refused(asked, explainError(l10n, e));
     }
   }
 

@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
@@ -9,6 +8,7 @@ import '../settings/integrations_sections.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import 'notifications_controller.dart';
+import 'open_notification.dart';
 
 /// Notifications as a topic: what happened, and how this account is told
 /// about it.
@@ -20,10 +20,11 @@ import 'notifications_controller.dart';
 /// one screen answer the whole question.
 ///
 /// The list is the account's own inbox, which the server keeps and
-/// prunes, merged with the refetch hints this session minted. So a row
-/// survives a relaunch and reaches the other device, and the hints -
-/// which say a surface moved and nothing more - do not, because there
-/// was never anything for the server to keep.
+/// prunes, merged with what this device had to say while the app was open:
+/// its finished transfer, and each report nobody had just asked for. So an
+/// inbox row survives a relaunch and reaches the other device, and this
+/// device's own do not, because there was never anything for the server to
+/// keep.
 ///
 /// Read is a state here rather than a disappearance: unread rows are
 /// emphasized and say so, and dealing with one leaves it in place,
@@ -150,7 +151,9 @@ class NotificationsScreen extends ConsumerWidget {
                       l10n.relativeSpaced(row.at),
                     ),
                   ].join('\n'),
-                  subtitleMaxLines: 4,
+                  // A report's sentence is the whole of its news, and can
+                  // name several files.
+                  subtitleMaxLines: row.isReport ? 40 : 4,
                   semanticsId: row.semanticsId,
                   // Unread rows are emphasized and say so: the overline
                   // carries the state in words, because colour alone
@@ -160,17 +163,24 @@ class NotificationsScreen extends ConsumerWidget {
                   // The subtitle already says Unread; the house word for
                   // an active row is Playing.
                   activeLabel: null,
-                  trailing: row.fromInbox
-                      ? WaxIconButton(
-                          glyph: WaxIcons.close,
-                          label: l10n.bellDelete,
-                          semanticsId: SemanticsIds.notificationDelete(row.id!),
-                          onPressed: () => unawaited(notifier.delete(row.id!)),
-                        )
-                      : const WaxIcon(WaxIcons.forward, size: 16),
+                  trailing: switch (row.rowId) {
+                    final id? => WaxIconButton(
+                      glyph: WaxIcons.close,
+                      label: l10n.bellDelete,
+                      semanticsId: SemanticsIds.notificationDelete(id),
+                      onPressed: () => row.fromInbox
+                          ? unawaited(notifier.delete(id))
+                          : ref
+                                .read(localNotificationsProvider.notifier)
+                                .delete(row),
+                    ),
+                    null => const WaxIcon(WaxIcons.forward, size: 16),
+                  },
                   // A resolved row has nowhere left to go: what it
                   // pointed at is done, or gone.
-                  onTap: row.resolved ? null : () => context.go(row.location),
+                  onTap: row.resolved
+                      ? null
+                      : () => openNotification(context, row),
                 ),
             const SizedBox(height: WaxSpace.s24),
             const PersonalNotificationTargetsSection(),

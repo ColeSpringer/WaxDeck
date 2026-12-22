@@ -1613,6 +1613,16 @@
   "@adminMigrateExportPick": {
     "description": "Button that opens the file picker for an account data export archive."
   },
+  "adminMigrateExportReady": "{name} is uploaded and ready to import",
+  "@adminMigrateExportReady": {
+    "description": "Message when an export upload finished after the administrator left the Migrate screen, where it now waits. {name} is the file's own name and is not translated.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "my_spotify_data.zip"
+      }
+    }
+  },
   "adminMigrateExportStaged": "{files, plural, =1{1 file ready to read from {name}} other{{files} files ready to read from {name}}}",
   "@adminMigrateExportStaged": {
     "description": "Line after an export was uploaded, saying how much of it will be read. {name} is the file's own name and is not translated.",

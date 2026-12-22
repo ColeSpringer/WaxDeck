@@ -8,6 +8,8 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../admin/admin_providers.dart';
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
+import '../shell/asked_from.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/shell_messages.dart';
 
@@ -154,7 +156,8 @@ String _jobLabel(AppLocalizations l10n, String kind) => switch (kind) {
 };
 
 /// One catalog job: what it is, how far along, what it said, and once
-/// finished what it did. A running one the server can stop has a cancel.
+/// finished what it did and can be dismissed. A running one the server can
+/// stop has a cancel.
 class JobRow extends ConsumerWidget {
   const JobRow({super.key, required this.job});
 
@@ -329,7 +332,7 @@ class JobRow extends ConsumerWidget {
   /// enrichment keeps what it did, and its next run carries on unless it
   /// was forced.
   Future<void> _cancel(BuildContext context, WidgetRef ref) async {
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final jobs = ref.read(adminJobsProvider.notifier);
     final l10n = context.l10n;
     final confirmed = await showDialog<bool>(
@@ -355,7 +358,27 @@ class JobRow extends ConsumerWidget {
     try {
       await jobs.cancel(job.pid);
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainError(l10n, e), channel: ShellChannel.tasks);
+      asked.say(
+        explainError(l10n, e),
+        about: NotificationKind.tasks,
+        location: asked.location,
+        channel: ShellChannel.tasks,
+      );
+    }
+  }
+
+  Future<void> _dismiss(BuildContext context, WidgetRef ref) async {
+    final asked = AskedFrom.of(context);
+    final l10n = context.l10n;
+    try {
+      await ref.read(adminJobsProvider.notifier).dismiss(job.pid);
+    } on WaxDeckApiException catch (e) {
+      asked.say(
+        explainError(l10n, e),
+        about: NotificationKind.tasks,
+        location: asked.location,
+        channel: ShellChannel.tasks,
+      );
     }
   }
 
@@ -464,7 +487,15 @@ class JobRow extends ConsumerWidget {
                 ],
               ),
             ),
-            if (job.cancelable && !_winding) ...<Widget>[
+            if (job.ended) ...<Widget>[
+              const SizedBox(width: WaxSpace.s8),
+              WaxIconButton(
+                glyph: WaxIcons.close,
+                label: l10n.toolsDismissTask(_jobTitle(l10n, job)),
+                semanticsId: SemanticsIds.jobDismiss(job.pid),
+                onPressed: () => unawaited(_dismiss(context, ref)),
+              ),
+            ] else if (job.cancelable && !_winding) ...<Widget>[
               const SizedBox(width: WaxSpace.s8),
               WaxIconButton(
                 glyph: WaxIcons.close,

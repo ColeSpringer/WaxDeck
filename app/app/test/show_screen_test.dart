@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:waxdeck/src/auth/auth_controller.dart';
 import 'package:waxdeck/src/auth/oidc_flow.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/l10n/l10n.dart';
@@ -14,13 +16,16 @@ import 'package:waxdeck/src/podcasts/episode_screen.dart';
 import 'package:waxdeck/src/podcasts/podcasts_controller.dart';
 import 'package:waxdeck/src/podcasts/show_actions.dart';
 import 'package:waxdeck/src/podcasts/show_screen.dart';
+import 'package:waxdeck/src/podcasts/subscription_settings_sheet.dart';
 import 'package:waxdeck/src/providers.dart';
 import 'package:waxdeck/src/queue/queue_controller.dart';
 import 'package:waxdeck/src/queue/queue_state.dart';
 import 'package:waxdeck/src/settings/client_prefs.dart';
 import 'package:waxdeck/src/shell/async_sliver_face.dart';
+import 'package:waxdeck/src/shell/routes.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck/src/shell/shell_messages.dart';
+import 'package:waxdeck/src/uploads/file_picker_port.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_player_testing/waxdeck_player_testing.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
@@ -28,7 +33,9 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import 'app_host.dart';
 import 'entity_header_bar.dart';
 import 'fakes.dart';
+import 'router_stack.dart';
 import 'secondary_click.dart';
+import 'sheet_notes.dart';
 import 'wax_finders.dart';
 
 const showPid = 'pc-01JZX5N8QW3F4V9T2B7KDSHOW01';
@@ -473,6 +480,45 @@ void main() {
     expect(repo.putPlayStateCalls.single.positionMs, 214000);
     expect(shellMessageText(raisedMessage(tester)), '1 marked played');
   });
+
+  for (final (landed, said) in [
+    (1, '1 marked played. the server is restarting'),
+    (0, 'the server is restarting'),
+  ]) {
+    testWidgets('a batch that failed with $landed marked says both', (
+      tester,
+    ) async {
+      final repo = _repo();
+      repo.episodesByShow[showPid] = <EpisodeSummary>[
+        testEpisode(downloadedPid, title: 'Fetched Episode'),
+        testEpisode(remotePid, title: 'Remote Episode', downloaded: false),
+      ];
+      await _pump(tester, repo);
+      await tester.longPress(
+        find.bySemanticsIdentifier(SemanticsIds.episode(downloadedPid)),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.episode(remotePid)),
+      );
+      await tester.pumpAndSettle();
+
+      final gate = Completer<void>();
+      repo.putPlayStateHolds.addAll([if (landed > 0) null, gate]);
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.selectionMarkPlayed),
+      );
+      await tester.pump();
+      repo.putPlayStateError = const WaxDeckApiException(
+        code: 'unavailable',
+        message: 'the server is restarting',
+      );
+      gate.complete();
+      await tester.pumpAndSettle();
+
+      expect(shellMessageText(raisedMessage(tester)), said);
+    });
+  }
 
   testWidgets('an episode row opens the item menu from its kebab', (
     tester,
@@ -1134,10 +1180,12 @@ void main() {
       find.bySemanticsIdentifier(SemanticsIds.podcastSettingsSave),
       findsOneWidget,
     );
-    expect(
-      shellMessageText(container.read(shellMessagesProvider)),
+    expectSaidIn(
+      tester,
+      find.byType(SubscriptionSettingsSheet),
       explainRefusal(AppLocalizationsEn(), unreachable),
     );
+    expect(container.read(shellMessagesProvider), isNull);
   });
 
   testWidgets('the keyword filter is dimmed while auto-download is off', (
@@ -1534,6 +1582,236 @@ void main() {
     expect(find.bySemanticsIdentifier(SemanticsIds.showSetCover), findsNothing);
   });
 
+  // Both sheets lie over the page the shell draws its bar on, so what they
+  // have to say they say themselves.
+  group('what the cover sheet says for itself', () {
+    final en = AppLocalizationsEn();
+    const refusal = WaxDeckApiException(
+      code: 'internal',
+      message: 'boom',
+      statusCode: 500,
+    );
+    Finder sheet() => find.byType(ShowCoverSheet);
+    Finder byId(String id) => find.bySemanticsIdentifier(id);
+
+    Future<ProviderContainer> open(
+      WidgetTester tester,
+      FakeRepository repo, {
+      int size = 64,
+      bool readable = true,
+      String name = 'cover.png',
+    }) async {
+      tester.view.physicalSize = const Size(400, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final container = await pumpApp(
+        tester,
+        const ShowScreen(pid: showPid),
+        container: appContainer(
+          repo: repo,
+          extra: [
+            filePickerProvider.overrideWithValue(
+              _OneFile(
+                PickedAudioFile(
+                  name: name,
+                  size: size,
+                  openRead: readable
+                      ? ([int? start, int? end]) =>
+                            Stream<List<int>>.value(Uint8List(64))
+                      : null,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+      await tester.tap(byId(SemanticsIds.showOverflow));
+      await tester.pumpAndSettle();
+      await tester.tap(byId(SemanticsIds.showSetCover));
+      await tester.pumpAndSettle();
+      return container;
+    }
+
+    Future<void> set(WidgetTester tester) async {
+      await tester.tap(byId(SemanticsIds.artSlotSet('front')));
+      await tester.pumpAndSettle();
+    }
+
+    for (final (what, size, readable, said) in <(String, int, bool, String)>[
+      (
+        'too large',
+        kArtworkMaxBytes + 1,
+        true,
+        en.artworkTooLarge('cover.png'),
+      ),
+      ('unreadable', 64, false, en.artworkUnreadable('cover.png')),
+    ]) {
+      testWidgets('an image that is $what', (tester) async {
+        final repo = _curatorRepo(managePodcasts: true);
+        final container = await open(
+          tester,
+          repo,
+          size: size,
+          readable: readable,
+        );
+        final raised = _heard(container);
+
+        await set(tester);
+
+        expectSaidIn(tester, sheet(), said);
+        expect(raised, isEmpty);
+      });
+    }
+
+    testWidgets('a refused image until the next try replaces it', (
+      tester,
+    ) async {
+      final repo = _curatorRepo(managePodcasts: true);
+      final container = await open(tester, repo);
+      final raised = _heard(container);
+      repo.metadataError = refusal;
+
+      await set(tester);
+      expectSaidIn(tester, sheet(), explainError(en, refusal));
+
+      repo
+        ..metadataError = null
+        ..entityArtworkGate = Completer<void>();
+      await tester.tap(byId(SemanticsIds.artSlotSet('front')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text(explainError(en, refusal)), findsNothing);
+      repo.entityArtworkGate!.complete();
+      await tester.pumpAndSettle();
+
+      expectSaidIn(tester, sheet(), en.artworkReplaced('Front cover'));
+      expect(raised, isEmpty);
+    });
+
+    testWidgets('a refused clear', (tester) async {
+      final repo = _curatorRepo(managePodcasts: true)
+        ..artRoles.add(const ArtRoleInfo(role: 'front', format: 'jpeg'));
+      final container = await open(tester, repo);
+      final raised = _heard(container);
+      repo.metadataError = refusal;
+
+      await tester.tap(byId(SemanticsIds.artSlotClear('front')));
+      await tester.pumpAndSettle();
+      await tester.enterText(byId(SemanticsIds.confirmField), 'clear');
+      await tester.pumpAndSettle();
+      await tester.tap(byId(SemanticsIds.confirmAccept));
+      await tester.pumpAndSettle();
+
+      expectSaidIn(tester, sheet(), explainError(en, refusal));
+      expect(raised, isEmpty);
+    });
+
+    testWidgets('a refused pin, and one that took', (tester) async {
+      final repo = _curatorRepo(managePodcasts: true);
+      final container = await open(tester, repo);
+      final raised = _heard(container);
+      repo.metadataError = refusal;
+
+      await tester.ensureVisible(byId(SemanticsIds.artLock));
+      await tester.pumpAndSettle();
+      await tester.tap(byId(SemanticsIds.artLock));
+      await tester.pumpAndSettle();
+      expectSaidIn(tester, sheet(), explainError(en, refusal));
+
+      repo.metadataError = null;
+      await tester.tap(byId(SemanticsIds.artLock));
+      await tester.pumpAndSettle();
+      expectSaidIn(tester, sheet(), en.artworkLockPinned);
+      expect(raised, isEmpty);
+    });
+
+    testWidgets('a refusal that lands once it was dismissed is on the bell', (
+      tester,
+    ) async {
+      final repo = _curatorRepo(managePodcasts: true)
+        ..entityArtworkGate = Completer<void>();
+      final container = await open(tester, repo);
+      await tester.tap(byId(SemanticsIds.artSlotSet('front')));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      Navigator.of(tester.element(sheet())).pop();
+      await tester.pumpAndSettle();
+      repo.metadataError = refusal;
+      repo.entityArtworkGate!.complete();
+      await tester.pumpAndSettle();
+
+      expect(reportedOnBell(container), [explainError(en, refusal)]);
+    });
+  });
+
+  group('what the settings sheet says for itself', () {
+    final en = AppLocalizationsEn();
+    const refusal = WaxDeckApiException(
+      code: 'invalid-request',
+      message: 'a filter term is too long',
+      statusCode: 400,
+    );
+    Finder sheet() => find.byType(SubscriptionSettingsSheet);
+    Finder save() =>
+        find.bySemanticsIdentifier(SemanticsIds.podcastSettingsSave);
+
+    Future<ProviderContainer> open(
+      WidgetTester tester,
+      FakeRepository repo,
+    ) async {
+      final container = await _pump(tester, repo, size: const Size(400, 640));
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.podcastSettingsOpen),
+      );
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(save());
+      await tester.pumpAndSettle();
+      return container;
+    }
+
+    testWidgets('a refused save, until the next try', (tester) async {
+      final repo = _curatorRepo(managePodcasts: false)
+        ..putSubscriptionSettingsError = refusal;
+      final container = await open(tester, repo);
+      final raised = _heard(container);
+
+      await tester.tap(save());
+      await tester.pumpAndSettle();
+      final said = explainRefusal(en, refusal);
+      expectSaidIn(tester, sheet(), said);
+      expect(raised, isEmpty);
+
+      repo
+        ..putSubscriptionSettingsError = null
+        ..putSubscriptionSettingsGate = Completer<void>();
+      await tester.ensureVisible(save());
+      await tester.pumpAndSettle();
+      await tester.tap(save());
+      await tester.pump();
+      expect(find.text(said), findsNothing);
+      repo.putSubscriptionSettingsGate!.complete();
+      await tester.pumpAndSettle();
+      expect(sheet(), findsNothing);
+    });
+
+    testWidgets('a refusal that lands once it was dismissed is on the bell', (
+      tester,
+    ) async {
+      final repo = _curatorRepo(managePodcasts: false)
+        ..putSubscriptionSettingsError = refusal
+        ..putSubscriptionSettingsGate = Completer<void>();
+      final container = await open(tester, repo);
+      await tester.tap(save());
+      await tester.pump();
+
+      Navigator.of(tester.element(sheet())).pop();
+      await tester.pumpAndSettle();
+      repo.putSubscriptionSettingsGate!.complete();
+      await tester.pumpAndSettle();
+
+      expect(reportedOnBell(container), [explainRefusal(en, refusal)]);
+    });
+  });
+
   testWidgets('the batch download retries failures and skips what is queued, '
       'unknown states included', (tester) async {
     const failedPid = 'tr-01JZX5N8QW3F4V9T2B7KDEP0003';
@@ -1576,7 +1854,7 @@ void main() {
 
   testWidgets('a batch fetch answered once the show was left is confirmed '
       'in the shell', (tester) async {
-    final repo = _repo();
+    final repo = _repo()..sessionState = testListenerSession();
     final container = await _pump(tester, repo);
     final gate = repo.fetchEpisodeGate = Completer<void>();
 
@@ -1588,7 +1866,9 @@ void main() {
       find.bySemanticsIdentifier(SemanticsIds.selectionDownload),
     );
     await tester.pump();
-    await leaveScreen(tester, container);
+    await container.read(authControllerProvider.future);
+    routerOf(tester).go(WaxRoute.notifications);
+    await tester.pumpAndSettle();
     gate.complete();
     await tester.pumpAndSettle();
 
@@ -1598,7 +1878,84 @@ void main() {
       shellMessageText(container.read(shellMessagesProvider)),
       '1 queued for download',
     );
+    expect(reportedOnBell(container), isEmpty);
   });
+
+  for (final (durationMs, said, reported) in [
+    (214000, '1 marked played', false),
+    (0, null, true),
+  ]) {
+    testWidgets('a batch marked played once the show was left is '
+        '${reported ? 'on the bell where some were skipped' : 'an answer'}', (
+      tester,
+    ) async {
+      final repo = _repo()..sessionState = testListenerSession();
+      repo.episodesByShow[showPid] = <EpisodeSummary>[
+        testEpisode(downloadedPid, title: 'Fetched Episode'),
+        testEpisode(
+          remotePid,
+          title: 'Remote Episode',
+          durationMs: durationMs,
+          downloaded: false,
+        ),
+      ];
+      final container = await _pump(tester, repo);
+      await container.read(authControllerProvider.future);
+      for (final pid in [remotePid, if (reported) downloadedPid]) {
+        final row = find.bySemanticsIdentifier(SemanticsIds.episode(pid));
+        pid == remotePid ? await tester.longPress(row) : await tester.tap(row);
+        await tester.pumpAndSettle();
+      }
+      final gate = Completer<void>();
+      repo.putPlayStateHolds.add(gate);
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.selectionMarkPlayed),
+      );
+      await tester.pump();
+      routerOf(tester).go(WaxRoute.notifications);
+      await tester.pumpAndSettle();
+      gate.complete();
+      await tester.pumpAndSettle();
+
+      final raised = shellMessageText(container.read(shellMessagesProvider));
+      expect(raised, said ?? startsWith('1 marked played'));
+      expect(reportedOnBell(container), reported ? [raised] : isEmpty);
+    });
+  }
+
+  for (final (found, said, reported) in [
+    (0, 'No new episodes', false),
+    (2, null, true),
+  ]) {
+    testWidgets('a feed read once its page was left is '
+        '${reported ? 'on the bell with what it found' : 'no news with '
+                  'nothing new'}', (tester) async {
+      final repo = _repo()
+        ..sessionState = testListenerSession()
+        ..refreshNewEpisodes[showPid] = found;
+      final container = await _pump(tester, repo);
+      await container.read(authControllerProvider.future);
+      final gate = repo.refreshPodcastGate = Completer<void>();
+      final screen = tester.element(find.byType(ShowScreen));
+      final running = runShowAction(
+        screen,
+        screen as WidgetRef,
+        ShowAction.refresh,
+        pid: showPid,
+        title: 'Show',
+        hasArtwork: false,
+      );
+      routerOf(tester).go(WaxRoute.notifications);
+      await tester.pumpAndSettle();
+      gate.complete();
+      await running;
+      await tester.pumpAndSettle();
+
+      final raised = shellMessageText(container.read(shellMessagesProvider));
+      if (said != null) expect(raised, said);
+      expect(reportedOnBell(container), reported ? [raised] : isEmpty);
+    });
+  }
 }
 
 /// A signed-in non-admin session whose podcast-curation right is the
@@ -1800,6 +2157,45 @@ Future<void> _playerStores(
 }
 
 /// A server whose show read fails while [podcastReadError] is set.
+/// Every message raised to the shell over [container] from here on.
+List<ShellMessage> _heard(ProviderContainer container) {
+  final heard = <ShellMessage>[];
+  final watch = container.listen(shellMessagesProvider, (_, next) {
+    if (next != null) heard.add(next);
+  });
+  addTearDown(watch.close);
+  return heard;
+}
+
+/// Hands back [file] whatever is asked for.
+class _OneFile implements FilePickerPort {
+  const _OneFile(this.file);
+
+  final PickedAudioFile file;
+
+  @override
+  bool get canPickFolders => false;
+
+  @override
+  Future<List<PickedAudioFile>> pickAudioFiles({
+    String audioLabel = '',
+    String anyLabel = '',
+    UploadFormatSets formats = const UploadFormatSets(),
+  }) async => const [];
+
+  @override
+  Future<FolderPick> pickAudioFolder({
+    UploadFormatSets formats = const UploadFormatSets(),
+  }) async => const FolderPick();
+
+  @override
+  Future<PickedAudioFile?> pickFile({
+    required Set<String> extensions,
+    required String label,
+    String anyLabel = '',
+  }) async => file;
+}
+
 class _ShowReadFails extends FakeRepository {
   WaxDeckApiException? podcastReadError;
 

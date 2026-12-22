@@ -5,10 +5,10 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../providers.dart';
 import '../shell/asked_from.dart';
 import '../shell/async_box_face.dart';
-import '../shell/navigation_history.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/shell_messages.dart';
 import 'playlist_create.dart';
@@ -50,6 +50,7 @@ class _AddToPlaylistSheetState extends ConsumerState<AddToPlaylistSheet> {
   void _refused(AskedFrom from, String message) => from.refused(
     message,
     inline: (message) => setState(() => _refusal = message),
+    about: NotificationKind.playlists,
     channel: ShellChannel.playlists,
   );
 
@@ -89,8 +90,8 @@ class _AddToPlaylistSheetState extends ConsumerState<AddToPlaylistSheet> {
       ]);
       // A request outlives a sheet somebody swiped away, and popping
       // then takes the screen underneath.
-      closeFinished(from.route);
-      from.messenger.show(
+      from.closeFinished();
+      from.messenger.answer(
         l10n.playlistAddedTo(widget.item.title, playlist.name),
         channel: ShellChannel.playlists,
       );
@@ -124,8 +125,8 @@ class _AddToPlaylistSheetState extends ConsumerState<AddToPlaylistSheet> {
             kind: 'static',
             itemPids: <String>[widget.item.pid],
           );
-      closeFinished(from.route);
-      from.messenger.show(
+      from.closeFinished();
+      from.messenger.answer(
         l10n.playlistAddedTo(widget.item.title, name),
         channel: ShellChannel.playlists,
       );

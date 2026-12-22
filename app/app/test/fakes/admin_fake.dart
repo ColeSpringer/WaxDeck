@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 
 import 'state.dart';
@@ -621,7 +622,7 @@ mixin FakeAdmin on FakeRepositoryState implements AdminApi {
       source: 'spotify',
       files: const ['Streaming_History_Audio_2026_1.json'],
       sizeBytes: sizeBytes,
-      expiresAt: DateTime.utc(2026, 7, 21, 14),
+      expiresAt: clock.now().add(const Duration(days: 1)),
     );
     stagedExports.add(export);
     return export;
@@ -912,6 +913,39 @@ mixin FakeAdmin on FakeRepositoryState implements AdminApi {
       startedAt: job.startedAt,
       target: job.target,
     );
+  }
+
+  /// Every pid [clearJob] was asked to clear, refusals included.
+  final List<String> clearJobCalls = [];
+
+  /// Thrown by [clearJob] when set.
+  Object? clearJobError;
+
+  /// Awaited by [clearJob] before it answers, when set.
+  Future<void>? clearJobHeld;
+
+  /// The server's clear of one job: an ended one leaves the caller's list.
+  @override
+  Future<void> clearJob(String pid) async {
+    clearJobCalls.add(pid);
+    if (clearJobHeld case final held?) await held;
+    if (clearJobError case final error?) throw error;
+    final i = jobs.indexWhere((job) => job.pid == pid);
+    if (i < 0) {
+      throw WaxDeckApiException(
+        code: 'not-found',
+        message: 'no job $pid',
+        statusCode: 404,
+      );
+    }
+    if (!jobs[i].ended) {
+      throw const WaxDeckApiException(
+        code: 'conflict',
+        message: 'the job has not ended',
+        statusCode: 409,
+      );
+    }
+    (clearedJobPids[sessionState.user?.id] ??= {}).add(pid);
   }
 
   /// How many single-job reads were made.

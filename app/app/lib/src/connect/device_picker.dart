@@ -443,7 +443,7 @@ class _DevicePickerSheet extends ConsumerWidget {
         if (pids == null || pids.isEmpty) {
           // Said plainly rather than minted as an API failure: nothing
           // was refused, because nothing was ever sent.
-          messenger.show(l10n.devicesNothingToSend, channel: _channel);
+          messenger.answer(l10n.devicesNothingToSend, channel: _channel);
           return;
         }
         started = await repository.createPlaybackSession(
@@ -466,7 +466,7 @@ class _DevicePickerSheet extends ConsumerWidget {
       // The bar follows the sound: a session on another endpoint is what
       // it now shows, and the transport on it is routed there.
       remoteController.adopt(started);
-      messenger.show(l10n.devicesPlayingOn(endpoint.name));
+      messenger.answer(l10n.devicesPlayingOn(endpoint.name));
     } on WaxDeckApiException catch (e) {
       _explain(l10n, messenger, e);
     }
@@ -558,7 +558,7 @@ class _DevicePickerSheet extends ConsumerWidget {
     ShellMessenger messenger,
     WaxDeckApiException error,
   ) {
-    messenger.show(explainError(l10n, error), channel: _channel);
+    messenger.answer(explainError(l10n, error), channel: _channel);
   }
 }
 

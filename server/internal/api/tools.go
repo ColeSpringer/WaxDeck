@@ -217,3 +217,11 @@ func (s *Server) ClearFinishedToolTasks(ctx context.Context, req ClearFinishedTo
 	}
 	return ClearFinishedToolTasks200JSONResponse(ToolTasksCleared{Deleted: deleted, Kept: kept}), nil
 }
+
+func (s *Server) GetActiveTaskCount(ctx context.Context, _ GetActiveTaskCountRequestObject) (GetActiveTaskCountResponseObject, error) {
+	count, err := s.svc.Tools.ActiveTaskCountFor(ctx, userCtx(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return GetActiveTaskCount200JSONResponse(ActiveTaskCount{ToolTasks: count.ToolTasks, Jobs: count.Jobs}), nil
+}

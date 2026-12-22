@@ -1,6 +1,30 @@
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
+import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
+import '../shell/asked_from.dart';
 import '../shell/semantics_ids.dart';
+import '../shell/shell_messages.dart';
+
+/// Says a star or a rating the server refused: on the page it was tapped
+/// on, or on the bell once that page was left. [write] answers false where
+/// it was refused. [location] is where the row leads for a control that
+/// lies over pages which do not show what it starred.
+Future<void> sayRefusedRating(
+  BuildContext context,
+  Future<bool> Function() write, {
+  String? location,
+}) async {
+  final asked = AskedFrom.of(context);
+  final l10n = context.l10n;
+  if (await write()) return;
+  asked.say(
+    l10n.playerRatingFailed,
+    about: NotificationKind.library,
+    location: location ?? asked.location,
+    channel: ShellChannel.rating,
+  );
+}
 
 /// Star toggle plus the five-star rating row, shared by the item
 /// controls and their artist/album twin. Ratings map star N to N times

@@ -181,6 +181,22 @@ Map<String, Object?> encodeAcquisitionRequest(AcquisitionRequest value) => {
   'acceptBestMatch': ?value.acceptBestMatch,
 };
 
+ActiveTaskCount decodeActiveTaskCount(
+  Map<String, Object?> json,
+  WireContext ctx,
+) {
+  const type = 'ActiveTaskCount';
+  return ActiveTaskCount(
+    toolTasks: readRequired(json, 'toolTasks', type, wireInt),
+    jobs: readRequired(json, 'jobs', type, wireInt),
+  );
+}
+
+Map<String, Object?> encodeActiveTaskCount(ActiveTaskCount value) => {
+  'toolTasks': value.toolTasks,
+  'jobs': value.jobs,
+};
+
 AdminSettings decodeAdminSettings(Map<String, Object?> json, WireContext ctx) {
   const type = 'AdminSettings';
   return AdminSettings(

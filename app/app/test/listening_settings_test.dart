@@ -2,8 +2,11 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
+import 'package:waxdeck/src/notifications/notifications_controller.dart';
 import 'package:waxdeck/src/settings/settings_registry.dart';
 import 'package:waxdeck/src/settings/settings_section_screen.dart';
+import 'package:waxdeck/src/shell/router.dart';
+import 'package:waxdeck/src/shell/routes.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
@@ -103,6 +106,40 @@ void main() {
     await tester.tap(switchFinder);
     await tester.pumpAndSettle();
     expect(repo.prefs.sharedStatsOptOut, isFalse);
+  });
+
+  testWidgets('a switch whose write fails once its page was left is on the '
+      'bell, leading back to it', (tester) async {
+    final gate = Completer<void>();
+    final repo = _signedInRepo()
+      ..putPrefsGate = gate
+      ..putPrefsError = const WaxDeckApiException(
+        code: 'transport-timeout',
+        message: 'no answer',
+      );
+    final container = await pumpWholeApp(
+      tester,
+      container: appContainer(repo: repo),
+    );
+    final at = WaxRoute.settingsSection(SettingsSection.account);
+    final router = container.read(routerProvider)..go(at);
+    await tester.pumpAndSettle();
+    await _show(tester, const Key(SemanticsIds.sharedStatsSwitch));
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const Key(SemanticsIds.sharedStatsSwitch)),
+        matching: find.byType(WaxSwitch),
+      ),
+    );
+    await tester.pump();
+    router.go(WaxRoute.radio);
+    await tester.pumpAndSettle();
+    gate.complete();
+    await tester.pumpAndSettle();
+
+    expect(reportedOnBell(container), ['The server did not answer in time.']);
+    expect(container.read(notificationsViewProvider).rows.single.location, at);
+    await tester.pump(const Duration(seconds: 5));
   });
 
   testWidgets('the timezone editor saves and shows the stored zone', (

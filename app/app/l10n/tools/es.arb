@@ -60,7 +60,7 @@
   "toolsCountUnreadable": "ilegibles {count}",
   "toolsCountUpdated": "actualizados {count}",
   "toolsDamaged": "Cerca de {duration} del audio de origen estaba dañado o faltaba: los tramos dañados suenan como silencio y un final cortado se omite.",
-  "toolsDismiss": "Descartar",
+  "toolsDismissTask": "Descartar {task}",
   "toolsEmptyTitle": "No hay tareas",
   "toolsEmptyTitleUnderJobs": "No hay tareas de herramientas",
   "toolsEntriesMore": "{count, plural, =1{y 1 más} other{y {count} más}}",

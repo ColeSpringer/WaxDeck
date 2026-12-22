@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck/src/artwork/artwork_store.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
+import 'package:waxdeck/src/notifications/notifications_controller.dart';
 import 'package:waxdeck/src/shell/shell_messages.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_data/waxdeck_data.dart';
@@ -78,6 +79,12 @@ export 'fakes/users_fake.dart';
 /// no reading of one that does not name a locale.
 String? shellMessageText(ShellMessage? message) =>
     message?.resolve(AppLocalizationsEn());
+
+/// What the reports on the bell say in English, newest first.
+List<String> reportedOnBell(ProviderContainer container) => <String>[
+  for (final row in container.read(notificationsViewProvider).rows)
+    if (row.isReport) row.detailOf(AppLocalizationsEn()),
+];
 
 /// The last message the app [tester] pumped raised to the shell, which a
 /// test host does not draw.

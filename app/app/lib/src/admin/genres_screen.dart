@@ -4,12 +4,13 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../providers.dart';
+import '../shell/asked_from.dart';
 import '../shell/async_box_face.dart';
 import '../shell/in_flight.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
-import '../shell/shell_messages.dart';
 import 'admin_console.dart';
 import 'admin_providers.dart';
 
@@ -162,19 +163,23 @@ class _GenreTreeScreenState extends ConsumerState<GenreTreeScreen>
 
   Future<void> _save() {
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     return runAs(_GenreWork.save, () async {
       try {
         await ref.read(genreTreeProvider.notifier).save(_genres);
         // Said with the screen left meanwhile too, through the messenger
         // read before the await.
         if (mounted) setState(() => _dirty = false);
-        messenger.show(l10n.adminGenreSaved);
+        asked.messenger.answer(l10n.adminGenreSaved);
       } on WaxDeckApiException catch (error) {
         // The vocabulary somebody just edited: the server names the node
         // or the alias it refused, which is what makes a 200-genre tree
         // searchable.
-        messenger.show(explainRefusal(l10n, error));
+        asked.say(
+          explainRefusal(l10n, error),
+          about: NotificationKind.administration,
+          location: asked.location,
+        );
       }
     });
   }
@@ -196,7 +201,7 @@ class _GenreTreeScreenState extends ConsumerState<GenreTreeScreen>
       cancelSemanticsId: SemanticsIds.confirmCancel,
     );
     if (!confirmed || !mounted) return;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     await runAs(_GenreWork.revert, () async {
       try {
         await ref.read(genreTreeProvider.notifier).save(const <GenreNode>[]);
@@ -207,30 +212,38 @@ class _GenreTreeScreenState extends ConsumerState<GenreTreeScreen>
             _dirty = false;
           });
         }
-        messenger.show(l10n.adminGenreReverted);
+        asked.messenger.answer(l10n.adminGenreReverted);
       } on WaxDeckApiException catch (error) {
-        messenger.show(explainError(l10n, error));
+        asked.say(
+          explainError(l10n, error),
+          about: NotificationKind.administration,
+          location: asked.location,
+        );
       }
     });
   }
 
   Future<void> _normalize({required bool dryRun}) {
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     // Hoisted: the offer outlives this screen.
     final router = GoRouter.of(context);
     // Each press queues a whole-catalog pass, so a second one waits.
     return runAs(dryRun ? _GenreWork.preview : _GenreWork.normalize, () async {
       try {
         await ref.read(repositoryProvider).normalizeGenres(dryRun: dryRun);
-        messenger.show(
+        asked.messenger.answer(
           dryRun ? l10n.adminGenreDryRunStarted : l10n.adminGenreNormalizing,
           actionLabel: l10n.adminOpenTasks,
           actionSemanticsId: SemanticsIds.adminAction('genre-tasks'),
           onAction: () => router.go(WaxRoute.tasks),
         );
       } on WaxDeckApiException catch (error) {
-        messenger.show(explainError(l10n, error));
+        asked.say(
+          explainError(l10n, error),
+          about: NotificationKind.administration,
+          location: asked.location,
+        );
       }
     });
   }

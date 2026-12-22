@@ -83,10 +83,10 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
       // what it would have said is said where they are.
       forgetFinished(router, from.location, extra);
       if (result.pending) {
-        asked.messenger.show(l10n.authSignupPendingNotice);
+        asked.messenger.answer(l10n.authSignupPendingNotice);
       } else {
         final onLogin = pageOnTop(router)?.location == WaxRoute.login;
-        asked.messenger.show(
+        asked.messenger.answer(
           l10n.authSignupReady(username),
           actionLabel: onLogin ? null : l10n.authBackToSignIn,
           onAction: onLogin ? null : () => router.go(WaxRoute.login),
@@ -101,6 +101,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
           _submitting = false;
           _error = refusal;
         }),
+        about: null,
       );
     }
   }

@@ -493,6 +493,10 @@
   "@libraryKindStillRunning": {
     "description": "Message, with a Tasks action, when a kind change is still running after the dialog stopped watching it (administrators)."
   },
+  "libraryKindStoppedElsewhere": "What was playing is now part of the book, so it stopped",
+  "@libraryKindStoppedElsewhere": {
+    "description": "Line of the message when a kind change folded the item playing into a book, which stopped it, for a user who is not taken to that book: they left the page they asked on, or cannot open it."
+  },
   "libraryKindStoppedPlaying": "Now in the book. Play from here.",
   "@libraryKindStoppedPlaying": {
     "description": "Message when a kind change folded the item playing into a book, which stopped it; the book's screen opens after it."

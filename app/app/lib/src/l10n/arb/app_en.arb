@@ -1700,6 +1700,16 @@
   "@adminMigrateExportPick": {
     "description": "Button that opens the file picker for an account data export archive."
   },
+  "adminMigrateExportReady": "{name} is uploaded and ready to import",
+  "@adminMigrateExportReady": {
+    "description": "Message when an export upload finished after the administrator left the Migrate screen, where it now waits. {name} is the file's own name and is not translated.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "my_spotify_data.zip"
+      }
+    }
+  },
   "adminMigrateExportStaged": "{files, plural, =1{1 file ready to read from {name}} other{{files} files ready to read from {name}}}",
   "@adminMigrateExportStaged": {
     "description": "Line after an export was uploaded, saying how much of it will be read. {name} is the file's own name and is not translated.",
@@ -3718,9 +3728,9 @@
   "@autoQueuedItem": {
     "description": "Stands in for the title of a queued item that has not loaded yet, in the up-next list a lock screen or car shows."
   },
-  "bellActivityBlurb": "This device's transfers show only while the app is open.",
+  "bellActivityBlurb": "This device's news shows only while the app is open.",
   "@bellActivityBlurb": {
-    "description": "Line under the activity heading on the notifications screen: this device's own transfers are listed only while the app is open."
+    "description": "Line under the activity heading on the notifications screen: what this device had to say itself (a finished download, a track it could not play, a setting that did not save) is listed only while the app is open."
   },
   "bellActivityTitle": "Recent activity",
   "@bellActivityTitle": {
@@ -4913,9 +4923,9 @@
   "@discoveryMixEmpty": {
     "description": "Snackbar when the server built a mix with nothing in it."
   },
-  "discoveryMixReady": "Playing an instant mix",
+  "discoveryMixReady": "Started playing an instant mix",
   "@discoveryMixReady": {
-    "description": "Message when an instant mix started playing after the listener had moved on from where they asked for it; its action opens the mix's list."
+    "description": "Message when an instant mix started playing after the listener had moved on from where they asked for it; its action opens the mix's list. Also a line in the notifications, read later when something else may be playing, so in the past tense."
   },
   "discoverySimilarReady": "Found tracks similar to {title}",
   "@discoverySimilarReady": {
@@ -6471,9 +6481,9 @@
   "@homeMixPlay": {
     "description": "Row in a mix card's menu: mints the mix and plays it."
   },
-  "homeMixReady": "Playing {title}",
+  "homeMixReady": "Started playing {title}",
   "@homeMixReady": {
-    "description": "Message when a mix card's mix started playing after the listener had moved on from home; its action opens the mix's list. {title} is the card's own name.",
+    "description": "Message when a mix card's mix started playing after the listener had moved on from home; its action opens the mix's list. Also a line in the notifications, read later when something else may be playing, so in the past tense. {title} is the card's own name.",
     "placeholders": {
       "title": {
         "type": "String",
@@ -7130,6 +7140,10 @@
   "libraryKindStillRunning": "Still changing. Follow it in Tasks.",
   "@libraryKindStillRunning": {
     "description": "Message, with a Tasks action, when a kind change is still running after the dialog stopped watching it (administrators)."
+  },
+  "libraryKindStoppedElsewhere": "What was playing is now part of the book, so it stopped",
+  "@libraryKindStoppedElsewhere": {
+    "description": "Line of the message when a kind change folded the item playing into a book, which stopped it, for a user who is not taken to that book: they left the page they asked on, or cannot open it."
   },
   "libraryKindStoppedPlaying": "Now in the book. Play from here.",
   "@libraryKindStoppedPlaying": {
@@ -16300,6 +16314,16 @@
   "@shellNavNotifications": {
     "description": "Navigation entry for the notifications screen: what happened, and where this account is told about it."
   },
+  "shellNavNotificationsUnread": "{count, plural, =1{1 unread} other{{count} unread}}",
+  "@shellNavNotificationsUnread": {
+    "description": "Spoken after the notifications navigation entry while some are unread: what the count drawn on the entry stands for. The whole count, where the drawing caps it at 99+.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
   "shellNavPlaylists": "Playlists",
   "@shellNavPlaylists": {
     "description": "Navigation entry for playlists, under Music. Kept short: it shares a sidebar column with six others."
@@ -16341,6 +16365,16 @@
   "shellNavTasks": "Tasks",
   "@shellNavTasks": {
     "description": "Navigation entry for the background-task screen."
+  },
+  "shellNavTasksActive": "{count, plural, =1{1 active} other{{count} active}}",
+  "@shellNavTasksActive": {
+    "description": "Spoken after the background-task navigation entry while work is queued or running: what the count drawn on the entry stands for. The whole count, where the drawing caps it at 99+.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
   },
   "shellNavTracks": "Tracks",
   "@shellNavTracks": {
@@ -17531,9 +17565,15 @@
       }
     }
   },
-  "toolsDismiss": "Dismiss",
-  "@toolsDismiss": {
-    "description": "Accessible name of the control that removes one finished task from the list."
+  "toolsDismissTask": "Dismiss {task}",
+  "@toolsDismissTask": {
+    "description": "Accessible name of the control that removes one finished task or library job from the list, naming it by its row title so rows are told apart.",
+    "placeholders": {
+      "task": {
+        "type": "String",
+        "example": "URL download: Long Division"
+      }
+    }
   },
   "toolsEmptyTitle": "No tasks",
   "@toolsEmptyTitle": {
@@ -18584,6 +18624,26 @@
   "uploadsRetry": "Retry upload",
   "@uploadsRetry": {
     "description": "Accessible name of the control that sends a failed upload again."
+  },
+  "uploadsRunFailed": "{count, plural, =1{1 file was not uploaded} other{{count} files were not uploaded}}",
+  "@uploadsRunFailed": {
+    "description": "How many files of one upload (a pick, a folder, a drop or a phone share) failed, said from the second failure on. The notification row under it names each file with its reason as uploadsFileFailed.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "uploadsRunMore": "{count, plural, =1{and 1 more} other{and {count} more}}",
+  "@uploadsRunMore": {
+    "description": "The last line under uploadsRunFailed where more files failed than it names.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "4"
+      }
+    }
   },
   "uploadsSessionsTitle": "Past uploads",
   "@uploadsSessionsTitle": {

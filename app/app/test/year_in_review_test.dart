@@ -4,7 +4,9 @@ import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck/src/artwork/artwork_store.dart';
+import 'package:waxdeck/src/auth/auth_controller.dart';
 import 'package:waxdeck/src/books/book_bucket_screen.dart';
+import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck/src/shell/shell_messages.dart';
 import 'package:waxdeck/src/stats/share_card_export.dart';
@@ -15,14 +17,22 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import 'app_host.dart';
 import 'fakes.dart';
+import 'sheet_notes.dart';
 import 'wax_finders.dart';
 
 /// Keeps whatever it is handed, so a test can read the card back.
 class _FakeExporter implements ShareCardExporter {
-  _FakeExporter({this.canExport = true});
+  _FakeExporter({
+    this.canExport = true,
+    this.outcome = const ShareCardSaved('Downloads'),
+  });
 
   @override
   final bool canExport;
+
+  /// What the next export comes to, once [gate] opens.
+  ShareCardOutcome outcome;
+  Completer<void>? gate;
 
   final List<({List<int> png, String fileName})> exports = [];
 
@@ -33,7 +43,8 @@ class _FakeExporter implements ShareCardExporter {
     required String subject,
   }) async {
     exports.add((png: png, fileName: fileName));
-    return const ShareCardSaved('Downloads');
+    await gate?.future;
+    return outcome;
   }
 }
 
@@ -477,10 +488,96 @@ void main() {
     // wraps the card's own 1080-wide layout and the shrinking is a
     // transform above it.
     expect(_pngSize(exporter.exports.single.png), (1080, 1080));
-    expect(
-      shellMessageText(container.read(shellMessagesProvider)),
-      'Saved to Downloads',
-    );
+    await tester.pumpAndSettle();
+    // In the sheet: a bar on the page under it would go unread.
+    expectSaidIn(tester, find.byType(BottomSheet), 'Saved to Downloads');
+    expect(container.read(shellMessagesProvider), isNull);
+  });
+
+  group('what the card sheet says for itself', () {
+    final exportSquare = SemanticsIds.shareCardExport('square');
+
+    Future<ProviderContainer> open(
+      WidgetTester tester,
+      _FakeExporter exporter,
+    ) async {
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final repo = FakeRepository(sessionState: testListenerSession())
+        ..yearInReview = _recap(DateTime.now().year);
+      final container = _container(repo, exporter: exporter);
+      // A bell row is a signed-in visitor's.
+      await container.read(authControllerProvider.future);
+      await _pump(tester, container);
+      final door = find.bySemanticsIdentifier(SemanticsIds.shareCardOpen);
+      await tester.ensureVisible(door);
+      await tester.pumpAndSettle();
+      await tester.tap(door);
+      await tester.pumpAndSettle();
+      return container;
+    }
+
+    /// Taps the square export and waits out the raster work.
+    Future<void> export(WidgetTester tester, _FakeExporter exporter) async {
+      final before = exporter.exports.length;
+      final button = find.bySemanticsIdentifier(exportSquare);
+      await tester.ensureVisible(button);
+      await tester.pumpAndSettle();
+      await tester.runAsync(() async {
+        await tester.tap(button);
+        for (var waited = 0; waited < 5000; waited += 10) {
+          await tester.pump();
+          if (exporter.exports.length > before) break;
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+      });
+    }
+
+    testWidgets('why a card was not kept, until the next try', (tester) async {
+      final exporter = _FakeExporter(
+        outcome: const ShareCardFailed(ShareCardFailure.noDestination),
+      );
+      final container = await open(tester, exporter);
+      final said = AppLocalizationsEn().statsCardNoDestination;
+
+      await export(tester, exporter);
+      await tester.pumpAndSettle();
+      expectSaidIn(tester, find.byType(BottomSheet), said);
+      expect(container.read(shellMessagesProvider), isNull);
+
+      exporter
+        ..outcome = const ShareCardShared()
+        ..gate = Completer<void>();
+      await export(tester, exporter);
+      expect(find.text(said), findsNothing);
+      exporter.gate!.complete();
+      await tester.pumpAndSettle();
+      expectSaidIn(
+        tester,
+        find.byType(BottomSheet),
+        AppLocalizationsEn().statsCardShared,
+      );
+    });
+
+    testWidgets('a failure that lands once it was dismissed is on the bell', (
+      tester,
+    ) async {
+      final exporter = _FakeExporter(
+        outcome: const ShareCardFailed(ShareCardFailure.writeFailed),
+      )..gate = Completer<void>();
+      final container = await open(tester, exporter);
+      await export(tester, exporter);
+
+      Navigator.of(tester.element(find.byType(BottomSheet))).pop();
+      await tester.pump(const Duration(seconds: 1));
+      exporter.gate!.complete();
+      await tester.pumpAndSettle();
+
+      expect(reportedOnBell(container), [
+        AppLocalizationsEn().statsCardExportFailed,
+      ]);
+    });
   });
 
   // The card used to be names alone, with `TopEntry.artUrl` arriving on

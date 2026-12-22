@@ -11,11 +11,13 @@ import '../auth/auth_controller.dart';
 import '../books/book_dimension.dart';
 import '../l10n/l10n.dart';
 import '../music/music_controllers.dart';
+import '../notifications/notifications_controller.dart';
 import '../player/deck_bar_host.dart';
 import '../review/review_controller.dart';
 import '../search/search_controller.dart';
 import '../settings/client_settings_providers.dart';
 import '../sync/sync_providers.dart';
+import '../tools/tool_tasks_provider.dart';
 import 'lifecycle_banners.dart';
 import 'navigation_history.dart';
 import 'routes.dart';
@@ -310,16 +312,18 @@ enum WaxNavTarget {
     WaxNavTarget.admin => l10n.shellNavAdmin,
   };
 
-  /// This target as the chrome draws it, with [waiting] on its badge
+  /// This target as the chrome draws it, with [counted] on its badge
   /// when that is above zero.
-  WaxDestination destinationOf(AppLocalizations l10n, {int? waiting}) {
-    final count = (waiting ?? 0) > 0 ? waiting : null;
+  WaxDestination destinationOf(AppLocalizations l10n, {int? counted}) {
+    final count = (counted ?? 0) > 0 ? counted : null;
     return WaxDestination(
       name: name,
       label: labelOf(l10n),
       glyph: glyph,
       badge: count == null ? null : l10n.formatBadgeCount(count),
       badgeLabel: count == null ? null : _spokenCount(l10n, count),
+      // Tasks counts what is running, which is nobody's to answer.
+      badgeWaits: this != WaxNavTarget.tasks,
       semanticsId: SemanticsIds.navDestination(name),
       discloseSemanticsId: SemanticsIds.navDisclose(name),
       children: <WaxDestination>[
@@ -328,10 +332,12 @@ enum WaxNavTarget {
     );
   }
 
-  /// What this target's count stands for, spoken after its name. Review
-  /// is the one target the chrome counts. Null reads a badge as drawn.
+  /// What this target's count stands for, spoken after its name, for the
+  /// targets the chrome counts. Null reads a badge as drawn.
   String? _spokenCount(AppLocalizations l10n, int count) => switch (this) {
     WaxNavTarget.review => l10n.shellNavReviewWaiting(count),
+    WaxNavTarget.tasks => l10n.shellNavTasksActive(count),
+    WaxNavTarget.notifications => l10n.shellNavNotificationsUnread(count),
     _ => null,
   };
 }
@@ -513,7 +519,7 @@ class ShellChrome {
     required this.visible,
     required this.byName,
     required this.accountName,
-    this.waiting = const <WaxNavTarget, int>{},
+    this.counts = const <WaxNavTarget, int>{},
   });
 
   /// Every target this account may be offered, in declaration order.
@@ -524,10 +530,10 @@ class ShellChrome {
   /// Who is signed in. A username rather than copy.
   final String accountName;
 
-  /// What waits behind a target, for its badge. Part of what this chrome
-  /// is rather than of the cache below: the provider makes a new chrome
-  /// when a count moves.
-  final Map<WaxNavTarget, int> waiting;
+  /// What a target counts, for its badge: what waits behind it, or on
+  /// Tasks what is running. Part of what this chrome is rather than of
+  /// the cache below: the provider makes a new chrome when a count moves.
+  final Map<WaxNavTarget, int> counts;
 
   /// The words the three below were built from, and the whole cache
   /// key. Held, because the shell rebuilds on every navigation and the
@@ -553,7 +559,7 @@ class ShellChrome {
     return _destinations ??= <WaxDestination>[
       for (final target in visible)
         if (target.section == WaxNavSection.primary)
-          target.destinationOf(l10n, waiting: waiting[target]),
+          target.destinationOf(l10n, counted: counts[target]),
     ];
   }
 
@@ -568,7 +574,7 @@ class ShellChrome {
     return _secondary ??= <WaxNavEntry>[
       for (final target in visible)
         if (target.section == WaxNavSection.secondary)
-          WaxNavLink(target.destinationOf(l10n, waiting: waiting[target])),
+          WaxNavLink(target.destinationOf(l10n, counted: counts[target])),
     ];
   }
 
@@ -605,20 +611,29 @@ final shellChromeProvider = Provider.autoDispose<ShellChrome>((ref) {
         ),
       )
       .toList();
-  // Read only where the queue is offered, so an account that cannot see
-  // it never asks for the stats. Selected down to the settled count, so
+  // Each count is read only where its row is offered, so an account that
+  // cannot see the row never asks. Selected down to the settled count, so
   // a refresh in flight keeps the chrome it has and only a new number
   // makes a new one.
   final reviewWaiting = visible.contains(WaxNavTarget.review)
       ? ref.watch(pendingReviewCountProvider.select(_settledCount))
       : null;
+  final tasksActive = visible.contains(WaxNavTarget.tasks)
+      ? ref.watch(activeTasksCountProvider.select(_settledCount))
+      : null;
+  // Offered to every account.
+  final unread = ref.watch(unseenNotificationsProvider);
   return ShellChrome(
     visible: visible,
     byName: <String, WaxNavTarget>{
       for (final target in visible) target.name: target,
     },
     accountName: user?.username ?? '',
-    waiting: <WaxNavTarget, int>{WaxNavTarget.review: ?reviewWaiting},
+    counts: <WaxNavTarget, int>{
+      WaxNavTarget.review: ?reviewWaiting,
+      WaxNavTarget.tasks: ?tasksActive,
+      WaxNavTarget.notifications: unread,
+    },
   );
 });
 

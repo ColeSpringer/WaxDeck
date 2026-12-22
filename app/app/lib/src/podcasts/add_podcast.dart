@@ -5,9 +5,11 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../providers.dart';
 import '../shell/asked_from.dart';
 import '../shell/in_flight.dart';
+import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/shell_messages.dart';
 import 'podcasts_controller.dart';
@@ -24,7 +26,7 @@ Future<String?> subscribeToDirectoryEntry(
   WidgetRef ref,
   PodcastDirectoryEntry entry,
 ) async {
-  final messenger = ref.read(shellMessengerProvider);
+  final asked = AskedFrom.of(context);
   final l10n = context.l10n;
   try {
     // A directory match is always an RSS feed, so no source kind is asked
@@ -32,13 +34,15 @@ Future<String?> subscribeToDirectoryEntry(
     // that the answer is already known. Through the controller rather
     // than the repository, so the hub's grid holds the new show without
     // being told about it separately.
-    await ref
+    final subscription = await ref
         .read(subscriptionsProvider.notifier)
         .subscribe(url: entry.feedUrl);
     // Safe from the dialog too: it pops on success, so the message is
     // uncovered by the time it matters.
-    messenger.show(
+    asked.say(
       l10n.searchSubscribed(entry.name),
+      about: NotificationKind.podcasts,
+      location: WaxRoute.show(subscription.show.pid),
       channel: ShellChannel.podcasts,
     );
     return null;
@@ -202,7 +206,6 @@ class _SubscribeDialogState extends ConsumerState<SubscribeDialog>
   /// A throw nothing converts (a decode failure) still clears the wait,
   /// or every control in the dialog would read as disabled.
   Future<void> _subscribeToEntry(PodcastDirectoryEntry entry) {
-    final navigator = Navigator.of(context);
     final from = AskedFrom.of(context);
     return runAs(entry.feedUrl, () async {
       setState(() => _error = null);
@@ -211,7 +214,7 @@ class _SubscribeDialogState extends ConsumerState<SubscribeDialog>
         // Only while this dialog is still the top route: a subscribe
         // outlives a dialog dismissed while it was in flight, or still on
         // its way out, and popping then takes whatever is under it.
-        if (from.route?.isCurrent ?? false) navigator.pop();
+        if (from.route?.isCurrent ?? false) from.closeFinished();
         return;
       }
       _refused(from, refusal);
@@ -224,13 +227,13 @@ class _SubscribeDialogState extends ConsumerState<SubscribeDialog>
   void _refused(AskedFrom from, String refusal) => from.refused(
     refusal,
     inline: (refusal) => setState(() => _error = refusal),
+    about: NotificationKind.podcasts,
     channel: ShellChannel.podcasts,
   );
 
   Future<void> _subscribeToUrl() async {
     final url = _urlController.text.trim();
     if (url.isEmpty) return;
-    final navigator = Navigator.of(context);
     final from = AskedFrom.of(context);
     final l10n = context.l10n;
     await runAs(_Wait.url, () async {
@@ -240,7 +243,7 @@ class _SubscribeDialogState extends ConsumerState<SubscribeDialog>
             .read(subscriptionsProvider.notifier)
             .subscribe(url: url, sourceType: _sourceType);
         // As for a directory match: not over a dialog on its way out.
-        if (from.route?.isCurrent ?? false) navigator.pop();
+        if (from.route?.isCurrent ?? false) from.closeFinished();
       } on WaxDeckApiException catch (e) {
         // The URL was just typed, so the server's own words about it:
         // "the feed's own server did not answer" names the address.

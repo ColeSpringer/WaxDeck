@@ -9,6 +9,7 @@ import 'package:waxdeck/src/admin/admin_providers.dart';
 import 'package:waxdeck/src/admin/backups_screen.dart';
 import 'package:waxdeck/src/notifications/notifications_controller.dart';
 import 'package:waxdeck/src/providers.dart';
+import 'package:waxdeck/src/shell/routes.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck/src/shell/shell_messages.dart';
 import 'package:waxdeck/src/uploads/file_picker_port.dart';
@@ -366,6 +367,61 @@ void main() {
     expect(repo.importBackupByteCounts, [zipBytes.length]);
     // The imported archive joined the listing.
     expect(find.textContaining('imported'), findsWidgets);
+  });
+
+  testWidgets('an import that ends once the page was left is on the bell, '
+      'leading back to it', (tester) async {
+    for (final (error, sentence) in const [
+      (null, 'waxdeck-elsewhere.zip imported. Stage its restore.'),
+      (
+        WaxDeckApiException(code: 'conflict', message: 'busy'),
+        'Something else changed this first. Take another look and try again.',
+      ),
+    ]) {
+      final sent = Completer<void>();
+      final repo = FakeRepository(
+        sessionState: const SessionState(
+          authenticated: true,
+          user: WaxDeckUser(id: 'us-1', username: 'admin', roles: ['admin']),
+        ),
+      );
+      final bytes = Uint8List.fromList(List.filled(8, 7));
+      final container = await pumpApp(
+        tester,
+        const BackupsScreen(),
+        container: appContainer(
+          repo: repo,
+          extra: [
+            filePickerProvider.overrideWithValue(
+              _ZipPicker(
+                PickedAudioFile(
+                  name: 'waxdeck-elsewhere.zip',
+                  size: bytes.length,
+                  openRead: ([start, end]) => Stream.fromFuture(
+                    sent.future.then(
+                      (_) => error == null ? bytes : throw error,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+      final router = GoRouter.of(tester.element(find.byType(BackupsScreen)));
+      await tester.tap(find.byKey(const Key(SemanticsIds.backupImport)));
+      await tester.pump();
+      router.go(WaxRoute.notifications);
+      await tester.pumpAndSettle();
+      sent.complete();
+      await tester.pumpAndSettle();
+
+      expect(reportedOnBell(container), [sentence]);
+      expect(
+        container.read(notificationsViewProvider).rows.single.location,
+        WaxRoute.backups,
+      );
+    }
   });
 
   testWidgets('hides the import button without a picker port', (tester) async {

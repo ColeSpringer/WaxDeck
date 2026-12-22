@@ -7,10 +7,9 @@ import '../home/item_shelf.dart';
 import '../home/mix_shelf.dart';
 import '../l10n/l10n.dart';
 import '../library/hub_tiles.dart';
-import '../search/search_chrome.dart';
-import '../shell/account_chrome.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
+import '../shell/tab_root_actions.dart';
 import '../uploads/add_to_library.dart';
 import 'music_controllers.dart';
 
@@ -85,8 +84,7 @@ class MusicHubScreen extends ConsumerWidget {
             onPressed: () =>
                 showAddToLibrarySheet(context, ref, fixed: MediaType.music),
           ),
-        const SearchAction(),
-        const AccountAction(),
+        ...tabRootActions,
       ],
       slivers: <Widget>[
         HubTiles(tiles: tiles, semanticsIdOf: SemanticsIds.musicTile),

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck/src/auth/auth_controller.dart';
+import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/providers.dart';
 import 'package:waxdeck/src/settings/client_settings_providers.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
@@ -366,6 +367,65 @@ void main() {
     );
   });
 
+  testWidgets('a share says once what it could not send, naming each file, '
+      'and apart from a batch that would not finish', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('share-intake-test');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final files = [
+      for (final name in ['a.flac', 'b.flac', 'c.flac'])
+        SharedFile(
+          path: (File('${dir.path}/$name')..writeAsBytesSync([1, 2])).path,
+          name: name,
+        ),
+    ];
+    final repo = FakeRepository(sessionState: testUploaderSession())
+      ..onCreateUpload = (name) {
+        if (name == 'c.flac') return;
+        throw WaxDeckApiException(
+          code: name == 'a.flac' ? 'storage-full' : 'unsupported-format',
+          message: 'refused',
+          statusCode: 400,
+        );
+      };
+    final finish = repo.completeUploadBatchGate = Completer<void>();
+    final container = appContainer(
+      repo: repo,
+      extra: [
+        shareIntakeProvider.overrideWithValue(
+          FakeShareIntake(intake: SharedFilesIntake(files)),
+        ),
+      ],
+    );
+    await tester.runAsync(() async {
+      await container.read(authControllerProvider.future);
+      await mountApp(
+        tester,
+        const ShareIntakeGate(child: Scaffold(body: Text('library'))),
+        container: container,
+      );
+      for (var waited = 0; waited < 5000; waited += 10) {
+        if (repo.completeUploadBatchCalls.isNotEmpty) break;
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      finish.completeError(
+        const WaxDeckApiException(
+          code: 'internal',
+          message: 'refused',
+          statusCode: 500,
+        ),
+      );
+    });
+    await tester.pumpAndSettle();
+
+    final l10n = AppLocalizationsEn();
+    expect(reportedOnBell(container), [
+      l10n.errorInternal,
+      '2 files were not uploaded\n'
+          'a.flac: ${l10n.errorStorageFull}\n'
+          'b.flac: ${l10n.errorUnsupportedFormat}',
+    ]);
+  });
+
   testWidgets('a shared file over the whole allowance is worded as a '
       'picked one is', (tester) async {
     // Staged on disk for the reason the test above gives; the share
@@ -374,7 +434,7 @@ void main() {
     addTearDown(() => dir.deleteSync(recursive: true));
     final book = File('${dir.path}/share-1-book.flac')
       ..writeAsBytesSync(List<int>.filled(2048, 1));
-    final repo = FakeRepository()
+    final repo = FakeRepository(sessionState: testUploaderSession())
       ..uploadPageQuota = const UploadQuota(bytesInUse: 0, quotaBytes: 1024)
       ..createUploadRefusal = const WaxDeckApiException(
         code: 'quota-exceeded',
@@ -406,10 +466,12 @@ void main() {
       }
     });
 
-    expect(
-      shellMessageText(container.read(shellMessagesProvider)),
-      'book.flac: Larger than your whole upload limit of 1 KB, so clearing '
-      'Past uploads cannot make room. An administrator can raise the limit.',
-    );
+    const refused =
+        'book.flac: Larger than your whole upload limit of 1 KB, so clearing '
+        'Past uploads cannot make room. An administrator can raise the limit.';
+    expect(shellMessageText(container.read(shellMessagesProvider)), refused);
+    // The share sheet is a gesture made in another app, so what became of
+    // it stays on the bell.
+    expect(reportedOnBell(container), [refused]);
   });
 }

@@ -6,9 +6,12 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
 import '../library/item_delete.dart';
+import '../notifications/notifications_controller.dart';
 import '../shell/asked_from.dart';
 import '../shell/in_flight.dart';
+import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
+import '../shell/sheet_note.dart';
 import '../shell/shell_messages.dart';
 import 'playlist_import.dart';
 import 'playlist_sync_controller.dart';
@@ -55,6 +58,9 @@ class _PlaylistSyncSheetState extends ConsumerState<_PlaylistSyncSheet>
 
   /// What the last save's answer warned of, for the same reason.
   String? _warning;
+
+  /// What a save or a sync came to, said here while the sheet is up.
+  String? _done;
 
   /// How many entries one sync reads, the server's cap.
   static const _syncCap = 1000;
@@ -144,10 +150,12 @@ class _PlaylistSyncSheetState extends ConsumerState<_PlaylistSyncSheet>
     void refused(String message) => from.refused(
       message,
       inline: (message) => setState(() => _refusal = message),
+      about: NotificationKind.playlists,
+      location: WaxRoute.playlist(widget.pid),
     );
 
     return runAs(by, () async {
-      setState(() => _refusal = _warning = null);
+      setState(() => _refusal = _warning = _done = null);
       try {
         await action();
       } on FormatException catch (e) {
@@ -160,6 +168,12 @@ class _PlaylistSyncSheetState extends ConsumerState<_PlaylistSyncSheet>
       }
     });
   }
+
+  /// Says a success in the sheet, which stays up over the shell's bar, or
+  /// there once it has gone.
+  void _succeeded(AskedFrom from, String words) => from.stillThere
+      ? setState(() => _done = words)
+      : from.messenger.answer(words);
 
   /// The body Save and Preview both send, so the dry run is always of
   /// what the button beside it would do.
@@ -192,7 +206,7 @@ class _PlaylistSyncSheetState extends ConsumerState<_PlaylistSyncSheet>
 
   Future<void> _save(PlaylistSource? bound) =>
       _run(refusal: true, by: SemanticsIds.playlistSyncSave, () async {
-        final messenger = ref.read(shellMessengerProvider);
+        final from = AskedFrom.of(context);
         final l10n = context.l10n;
         final body = _body(bound, l10n);
         final stored = await ref
@@ -208,7 +222,7 @@ class _PlaylistSyncSheetState extends ConsumerState<_PlaylistSyncSheet>
         // What is stored now, so a second save that only moves the mode is
         // a settings-only one: the seed never ran for a binding made here.
         _seededUrl = _url.text;
-        messenger.show(l10n.playlistSyncSaved);
+        _succeeded(from, l10n.playlistSyncSaved);
         // The count the source states comes with a bind that read it.
         if (stored.videoCount case final count? when count > _syncCap) {
           if (mounted) {
@@ -225,10 +239,10 @@ class _PlaylistSyncSheetState extends ConsumerState<_PlaylistSyncSheet>
 
   Future<void> _syncNow() =>
       _run(refusal: true, by: SemanticsIds.playlistSyncNow, () async {
-        final messenger = ref.read(shellMessengerProvider);
+        final from = AskedFrom.of(context);
         final l10n = context.l10n;
         await ref.read(playlistSyncProvider(widget.pid).notifier).syncNow();
-        messenger.show(l10n.playlistSyncQueued);
+        _succeeded(from, l10n.playlistSyncQueued);
       });
 
   Future<void> _unbind() =>
@@ -238,7 +252,7 @@ class _PlaylistSyncSheetState extends ConsumerState<_PlaylistSyncSheet>
         final navigator = Navigator.of(context);
         final sheet = ModalRoute.of(context);
         await ref.read(playlistSyncProvider(widget.pid).notifier).unbind();
-        messenger.show(l10n.playlistSyncUnbound);
+        messenger.answer(l10n.playlistSyncUnbound);
         // Closes itself only while it is still the route on top: closed
         // meanwhile, the pop would take the page under it.
         if (mounted && (sheet?.isCurrent ?? false)) navigator.pop();
@@ -296,6 +310,10 @@ class _PlaylistSyncSheetState extends ConsumerState<_PlaylistSyncSheet>
               const SizedBox(height: WaxSpace.s12),
               if (_refusal case final refusal?) ...<Widget>[
                 WaxBanner(message: refusal, tone: WaxBannerTone.caution),
+                const SizedBox(height: WaxSpace.s12),
+              ],
+              if (_done case final done?) ...<Widget>[
+                SheetNote(done, failed: false),
                 const SizedBox(height: WaxSpace.s12),
               ],
               if (_warning case final warning?) ...<Widget>[

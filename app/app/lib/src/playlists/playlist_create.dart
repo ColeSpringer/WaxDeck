@@ -6,8 +6,8 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../shell/asked_from.dart';
-import '../shell/navigation_history.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/shell_messages.dart';
@@ -260,7 +260,7 @@ class _CreatePlaylistDialogState extends ConsumerState<_CreatePlaylistDialog> {
       // out: popping would take the screen underneath. The list exists
       // either way.
       final here = from.route?.isCurrent ?? false;
-      closeFinished(from.route);
+      from.closeFinished();
       if (here) router.go(WaxRoute.playlist(created.pid));
     } on WaxDeckApiException catch (e) {
       // The server's own words: a name it refused is a value somebody
@@ -269,6 +269,7 @@ class _CreatePlaylistDialogState extends ConsumerState<_CreatePlaylistDialog> {
       from.refused(
         explainRefusal(l10n, e),
         inline: (refusal) => setState(() => _error = refusal),
+        about: NotificationKind.playlists,
         channel: ShellChannel.playlists,
       );
     } finally {

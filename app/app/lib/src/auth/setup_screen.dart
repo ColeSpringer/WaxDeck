@@ -78,6 +78,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
           _submitting = false;
           _error = refusal;
         }),
+        about: null,
       );
     }
   }

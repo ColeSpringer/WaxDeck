@@ -15,9 +15,9 @@ import '../music/music_controllers.dart';
 import '../podcasts/episode_fetch.dart';
 import '../settings/settings_registry.dart';
 import '../sharing/share_dialog.dart';
+import '../shell/asked_from.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
-import '../shell/shell_messages.dart';
 import '../uploads/add_to_library.dart';
 import 'item_delete.dart';
 import 'item_detach.dart';
@@ -104,11 +104,11 @@ Future<void> showItemMenuSheet(
 }) async {
   // Captured before the sheet, which outlives the row that opened it: a
   // queue entry scrolls into collapsed history, a sync delta rewrites a
-  // playlist. The root navigator, the router, and the messenger all
-  // outlive the row, so what was tapped still happens.
+  // playlist. The root navigator, the router, and [asked] all outlive the
+  // row, so what was tapped still happens.
   final rootContext = Navigator.of(context, rootNavigator: true).context;
   final router = GoRouter.of(context);
-  final messenger = ref.read(shellMessengerProvider);
+  final asked = AskedFrom.of(context);
   final l10n = context.l10n;
   final pinnedController = ref.read(pinnedEntitiesProvider.notifier);
   // The page that raised the sheet, when it is a branch page: read off
@@ -295,7 +295,7 @@ Future<void> showItemMenuSheet(
                       close();
                       unawaited(
                         togglePinCaptured(
-                          messenger: messenger,
+                          asked: asked,
                           l10n: l10n,
                           pinned: pinnedController,
                           pid: target.pid,
@@ -400,7 +400,7 @@ Future<void> showAlbumMenuSheet(
 }) async {
   // Captured for the reason the item menu writes out.
   final rootContext = Navigator.of(context, rootNavigator: true).context;
-  final messenger = ref.read(shellMessengerProvider);
+  final asked = AskedFrom.of(context);
   final l10n = context.l10n;
   final pinnedController = ref.read(pinnedEntitiesProvider.notifier);
   final PinTarget target = (pid: pid, what: 'album', name: title);
@@ -426,7 +426,7 @@ Future<void> showAlbumMenuSheet(
                   close();
                   unawaited(
                     togglePinCaptured(
-                      messenger: messenger,
+                      asked: asked,
                       l10n: l10n,
                       pinned: pinnedController,
                       pid: pid,

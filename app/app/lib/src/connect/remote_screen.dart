@@ -254,7 +254,7 @@ class _Remote extends ConsumerWidget {
       await work;
       return true;
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainRefusal(l10n, e), channel: ShellChannel.remote);
+      messenger.answer(explainRefusal(l10n, e), channel: ShellChannel.remote);
       return false;
     }
   }

@@ -21,6 +21,7 @@ import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck/src/sync/refresh_in_place.dart';
 import 'package:waxdeck/src/sync/refresh_pacing.dart';
 import 'package:waxdeck/src/sync/sync_binder.dart';
+import 'package:waxdeck/src/tools/tool_tasks_provider.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_data/waxdeck_data.dart';
 
@@ -128,6 +129,16 @@ class _Server extends FakeRepository {
     if (down) throw _refused;
     reviewStatsReads++;
     return super.getReviewStats();
+  }
+
+  /// Every read of the active task count answered.
+  var taskCountReads = 0;
+
+  @override
+  Future<ActiveTaskCount> getActiveTaskCount() async {
+    if (down) throw _refused;
+    taskCountReads++;
+    return super.getActiveTaskCount();
   }
 
   /// Every read of the caller's playlists answered.
@@ -825,6 +836,44 @@ void main() {
     final before = s.server.reviewStatsReads;
     await _reconnect(tester, s, const {'unchanged': true});
     expect(s.server.reviewStatsReads, before + 1);
+    await _end(tester, s);
+  });
+
+  testWidgets('the active task count that failed during the outage is read '
+      'again, once, at a reconnect whose user pull finds nothing', (
+    tester,
+  ) async {
+    final s = await _offlineSession();
+    await _failWhileAway(tester, s, activeTasksCountProvider);
+    final before = s.server.taskCountReads;
+    await _reconnect(tester, s, const {'unchanged': true});
+    expect(s.server.taskCountReads, before + 1);
+    await _end(tester, s);
+  });
+
+  for (final (count, reads) in [(2, 1), (0, 0)]) {
+    testWidgets('an active task count of $count held through the outage is '
+        '${reads == 0 ? 'not read again' : 'read again, once,'} at a '
+        'reconnect whose user pull finds nothing', (tester) async {
+      // A job a restart cut short ends with no marker.
+      final s = await _offlineSession();
+      s.server.activeTaskCount = ActiveTaskCount(toolTasks: count, jobs: 0);
+      await _holdOpen(tester, s, activeTasksCountProvider);
+      expect(s.server.taskCountReads, 1);
+      s.server.activeTaskCount = const ActiveTaskCount(toolTasks: 0, jobs: 0);
+      await _reconnect(tester, s, const {'unchanged': true});
+      expect(s.server.taskCountReads, 1 + reads);
+      expect(s.container.read(activeTasksCountProvider).value, 0);
+      await _end(tester, s);
+    });
+  }
+
+  testWidgets('a session that holds no active task count reads none at a '
+      'reconnect', (tester) async {
+    final s = await _offlineSession();
+    s.server.activeTaskCount = const ActiveTaskCount(toolTasks: 2, jobs: 0);
+    await _reconnect(tester, s, const {'unchanged': true});
+    expect(s.server.taskCountReads, 0);
     await _end(tester, s);
   });
 

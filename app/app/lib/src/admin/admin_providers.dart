@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 
+import '../auth/auth_controller.dart';
 import '../notifications/notifications_controller.dart';
 import '../providers.dart';
 import '../sync/catalog_writes.dart';
@@ -190,13 +191,46 @@ class AdminJobsController extends AsyncNotifier<List<Job>> {
   /// ended or gone.
   final _canceled = <String>{};
 
+  /// The jobs dismissed here, until a read no longer holds them: this list
+  /// is read again on every step of a running job, and a read the server
+  /// answered before the hide must not bring a row back.
+  final _dismissed = <String>{};
+
+  /// The account that dismissed them.
+  String? _account;
+
   @override
   Future<List<Job>> build() async {
+    // A dismiss hides a job from one account: another's list holds it.
+    final account = ref.watch(signedInAccountProvider);
+    if (account != _account) _dismissed.clear();
+    _account = account;
     _reads++;
     final jobs = await ref.watch(repositoryProvider).listJobs();
     _canceled.retainWhere((pid) => jobs.any((job) => job.pid == pid));
-    return _keepCancels(jobs);
+    _dismissed.retainWhere((pid) => jobs.any((job) => job.pid == pid));
+    return _keepCancels(_withoutDismissed(jobs));
   }
+
+  /// Takes one ended job out of this account's list, in place as a tool
+  /// task's dismiss does. A job gone since counts as dismissed. Other
+  /// refusals propagate; the row's control answers for them.
+  Future<void> dismiss(String pid) async {
+    try {
+      await ref.read(repositoryProvider).clearJob(pid);
+    } on WaxDeckApiException catch (e) {
+      if (e.statusCode != 404) rethrow;
+    }
+    if (!ref.mounted) return;
+    _dismissed.add(pid);
+    final current = state.value;
+    if (current != null) state = AsyncData(_withoutDismissed(current));
+  }
+
+  List<Job> _withoutDismissed(List<Job> jobs) => [
+    for (final job in jobs)
+      if (!_dismissed.contains(job.pid)) job,
+  ];
 
   /// Asks a job to stop, and puts the server's answer in its row until
   /// the list's next read: running with the cancel asked for, or as it
@@ -566,3 +600,44 @@ final enrichmentCacheProvider =
       EnrichmentCacheController,
       EnrichmentCacheReport
     >(EnrichmentCacheController.new, retry: (_, _) => null);
+
+/// An account export uploaded for an import, under the name it was
+/// picked by.
+typedef StagedExport = ({MigrationExport export, String name});
+
+/// The upload a file-reading import will run from, and whether one is
+/// still being sent.
+typedef ExportUpload = ({StagedExport? held, bool uploading});
+
+/// Held for the session: it waits for whoever comes back to Migrate,
+/// until a run reads it or another replaces it.
+class StagedExportController extends Notifier<ExportUpload> {
+  @override
+  ExportUpload build() {
+    ref.watch(signedInAccountProvider);
+    return (held: null, uploading: false);
+  }
+
+  void began() => state = (held: state.held, uploading: true);
+
+  void ended() => state = (held: state.held, uploading: false);
+
+  /// Holds [staged], answering the one it replaces.
+  StagedExport? hold(StagedExport staged) {
+    final replaced = state.held;
+    state = (held: staged, uploading: state.uploading);
+    return replaced;
+  }
+
+  /// Lets go of [exportId], which a run has read.
+  void consumed(String exportId) {
+    if (state.held?.export.pid == exportId) {
+      state = (held: null, uploading: state.uploading);
+    }
+  }
+}
+
+final stagedExportProvider =
+    NotifierProvider<StagedExportController, ExportUpload>(
+      StagedExportController.new,
+    );

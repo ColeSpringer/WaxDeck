@@ -157,6 +157,16 @@
   "@shellNavNotifications": {
     "description": "Navigation entry for the notifications screen: what happened, and where this account is told about it."
   },
+  "shellNavNotificationsUnread": "{count, plural, =1{1 unread} other{{count} unread}}",
+  "@shellNavNotificationsUnread": {
+    "description": "Spoken after the notifications navigation entry while some are unread: what the count drawn on the entry stands for. The whole count, where the drawing caps it at 99+.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
   "shellNavPlaylists": "Playlists",
   "@shellNavPlaylists": {
     "description": "Navigation entry for playlists, under Music. Kept short: it shares a sidebar column with six others."
@@ -198,6 +208,16 @@
   "shellNavTasks": "Tasks",
   "@shellNavTasks": {
     "description": "Navigation entry for the background-task screen."
+  },
+  "shellNavTasksActive": "{count, plural, =1{1 active} other{{count} active}}",
+  "@shellNavTasksActive": {
+    "description": "Spoken after the background-task navigation entry while work is queued or running: what the count drawn on the entry stands for. The whole count, where the drawing caps it at 99+.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
   },
   "shellNavTracks": "Tracks",
   "@shellNavTracks": {

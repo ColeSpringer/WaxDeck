@@ -1,10 +1,10 @@
+import 'dart:async';
+
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../l10n/l10n.dart';
-import '../shell/shell_messages.dart';
 import 'entity_play_state_controller.dart';
-import 'optimistic_state.dart';
 import 'star_rating_row.dart';
 
 /// Star toggle plus the five-star rating row for a catalog entity (an
@@ -29,18 +29,7 @@ class EntityStarRatingRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // A failed mutation rolls the value back and lands here as an error
-    // still carrying that previous value; tell the user the tap did not
-    // stick while the row keeps rendering the real state. A read refused
-    // (an artist merged away) is no tap of theirs.
     final l10n = context.l10n;
-    ref.listen(entityPlayStateControllerProvider(pid), (previous, next) {
-      if (rejectedMutation(previous, next)) {
-        ref
-            .read(shellMessengerProvider)
-            .show(l10n.playerRatingFailed, channel: ShellChannel.rating);
-      }
-    });
     final playState = ref.watch(entityPlayStateControllerProvider(pid)).value;
     final notifier = ref.read(entityPlayStateControllerProvider(pid).notifier);
 
@@ -48,8 +37,11 @@ class EntityStarRatingRow extends ConsumerWidget {
       starred: playState?.starred ?? false,
       rating: playState?.rating,
       enabled: playState != null,
-      onStar: notifier.setStarred,
-      onRate: notifier.rate,
+      onStar: (starred) => unawaited(
+        sayRefusedRating(context, () => notifier.setStarred(starred)),
+      ),
+      onRate: (rating) =>
+          unawaited(sayRefusedRating(context, () => notifier.rate(rating))),
       idPrefix: 'entity-',
       starLabel: (starred) =>
           starred ? l10n.playerUnstarThis(label) : l10n.playerStarThis(label),

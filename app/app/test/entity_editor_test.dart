@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:waxdeck/src/artwork/artwork_store.dart';
+import 'package:waxdeck/src/auth/auth_controller.dart';
 import 'package:waxdeck/src/l10n/explain_error.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_es.dart';
@@ -13,6 +14,7 @@ import 'package:waxdeck/src/music/artist_screen.dart';
 import 'package:waxdeck/src/music/index_screen.dart';
 import 'package:waxdeck/src/music/listing_screen.dart';
 import 'package:waxdeck/src/music/music_controllers.dart';
+import 'package:waxdeck/src/notifications/notifications_controller.dart';
 import 'package:waxdeck/src/shell/navigation_history.dart';
 import 'package:waxdeck/src/shell/router.dart';
 import 'package:waxdeck/src/shell/routes.dart';
@@ -25,6 +27,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import 'app_host.dart';
 import 'fakes.dart';
+import 'router_stack.dart';
 import 'wax_finders.dart';
 
 // The artist and release-group editors: curation-seeded fields, sparse
@@ -467,6 +470,42 @@ void main() {
 
     expect(repo.entityEdits.single.writeBack, isTrue);
   });
+
+  // The editor shows no list of the files a write-back missed, so the
+  // message is all there is to say it.
+  for (final merged in <bool>[false, true]) {
+    testWidgets(
+      'files a ${merged ? 'merging ' : ''}save could not write are said',
+      (tester) async {
+        final repo = _repo()
+          ..entityEditResult = MetadataEditResult(
+            applied: true,
+            mergedInto: merged ? _survivor : null,
+            writeBackFailures: const [
+              WriteBackFailure(
+                filePid: 'fl-1',
+                path: 'a.flac',
+                reason: 'denied',
+              ),
+            ],
+          );
+        await _pump(tester, repo, entity: EditableEntity.artist, pid: _artist);
+        final raised = _raised(tester);
+        final en = AppLocalizationsEn();
+
+        await tester.enterText(_field('sort'), 'Bree Trio, The');
+        await tester.pump();
+        await _save(tester);
+
+        expect(
+          raised.map(shellMessageText).single,
+          merged
+              ? contains(en.metadataWriteBackWarning)
+              : en.metadataWriteBackWarning,
+        );
+      },
+    );
+  }
 
   testWidgets('a release-group id can reach the member files', (tester) async {
     final repo = _repo();
@@ -1447,6 +1486,87 @@ void main() {
             'them under "File tags out of sync with the catalog"',
       ]);
       expect(raised.last.actionSemanticsId, SemanticsIds.entityStripsOpen);
+    });
+
+    for (final owed in [null, twoOwed]) {
+      testWidgets(
+        'a clear left before it answered, '
+        '${owed == null ? 'with nothing owed, is no news' : 'with files owed, leads to Health'}',
+        (tester) async {
+          final repo = grouped(owed);
+          await _pump(
+            tester,
+            repo,
+            entity: EditableEntity.releaseGroup,
+            pid: _group,
+          );
+          final raised = _raised(tester);
+          final container = ProviderScope.containerOf(
+            tester.element(find.byType(Navigator).first),
+            listen: false,
+          );
+          await container.read(authControllerProvider.future);
+          await tester.enterText(_field('mbid'), '');
+          await tester.pump();
+          final save = find.bySemanticsIdentifier(SemanticsIds.metadataSave);
+          await tester.ensureVisible(save);
+          await tester.pumpAndSettle();
+          final gate = repo.editEntityGate = Completer<void>();
+          await tester.tap(save);
+          await tester.pump();
+          routerOf(tester).go(WaxRoute.notifications);
+          await tester.pump(const Duration(seconds: 1));
+          gate.complete();
+          await tester.pumpAndSettle();
+
+          expect(raised, hasLength(1));
+          if (owed == null) {
+            expect(shellMessageText(raised.single), 'Saved');
+          } else {
+            expect(
+              raised.single.actionLabelIn(AppLocalizationsEn()),
+              'Write to files',
+            );
+          }
+          expect(
+            container
+                .read(notificationsViewProvider)
+                .rows
+                .map((row) => row.location),
+            [if (owed != null) WaxRoute.healthRule('write-unsynced')],
+          );
+        },
+      );
+    }
+
+    testWidgets('the write offered, left before it answered, is no news', (
+      tester,
+    ) async {
+      final repo = grouped(twoOwed);
+      await _pump(
+        tester,
+        repo,
+        entity: EditableEntity.releaseGroup,
+        pid: _group,
+      );
+      final raised = _raised(tester);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(Navigator).first),
+        listen: false,
+      );
+      await container.read(authControllerProvider.future);
+      await _clearMbid(tester);
+      repo.entityEditResult = const MetadataEditResult(applied: true);
+      final gate = repo.editEntityGate = Completer<void>();
+      raised.single.onAction!();
+      await tester.pump();
+      routerOf(tester).go(WaxRoute.notifications);
+      await tester.pump(const Duration(seconds: 1));
+      gate.complete();
+      await tester.pumpAndSettle();
+
+      expect(raised.map(shellMessageText).last, 'Saved');
+      expect(reportedOnBell(container), isEmpty);
     });
 
     testWidgets('a clear that left nothing owed just says Saved', (

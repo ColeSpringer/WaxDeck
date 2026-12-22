@@ -9,16 +9,17 @@ import '../connect/queue_gateway.dart';
 import '../l10n/l10n.dart';
 import '../metadata/metadata_controller.dart';
 import '../music/music_controllers.dart';
+import '../notifications/notifications_controller.dart';
 import '../player/now_playing_controller.dart';
 import '../player/now_playing_slot.dart';
 import '../providers.dart';
 import '../queue/queue_controller.dart';
 import '../queue/queue_item.dart';
 import '../settings/settings_registry.dart';
+import '../shell/asked_from.dart';
 import '../shell/navigation_history.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
-import '../shell/shell_messages.dart';
 import '../sync/catalog_writes.dart';
 
 /// How often the dialog asks after a running kind change, and how many
@@ -48,7 +49,8 @@ Future<void> confirmSetKind(
 }) async {
   final l10n = context.l10n;
   final container = ProviderScope.containerOf(context, listen: false);
-  final messenger = container.read(shellMessengerProvider);
+  final asked = AskedFrom.of(context);
+  final messenger = asked.messenger;
   final writes = container.read(catalogWritesProvider);
   final router = GoRouter.of(context);
   // Gone from only while the page it was asked on is still on top.
@@ -61,7 +63,11 @@ Future<void> confirmSetKind(
   if (outcome == null) return;
   final error = outcome.error;
   if (error != null) {
-    messenger.show(explainRefusal(l10n, error));
+    asked.say(
+      explainRefusal(l10n, error),
+      about: NotificationKind.library,
+      location: asked.location,
+    );
     return;
   }
   final job = outcome.job!;
@@ -82,11 +88,14 @@ Future<void> confirmSetKind(
       // the server's words, as a failed job carries no code to translate.
       await _letGoOfFolded(container, job.result);
       _forgetConverted(container, job.result);
-      _forgetOldPages(router, _oldPages(job.result, to));
+      final gone = _oldPages(job.result, to);
+      _forgetOldPages(router, gone);
       reread();
       final why = job.error?.trim() ?? '';
-      messenger.show(
+      asked.say(
         why.isEmpty ? l10n.libraryKindFailed : l10n.libraryKindFailedWhy(why),
+        about: NotificationKind.library,
+        location: _leadsTo(asked, pids, gone),
       );
       return;
     default:
@@ -94,7 +103,7 @@ Future<void> confirmSetKind(
       // contract says is not finished yet.
       reread();
       if (container.read(isAdminProvider)) {
-        messenger.show(
+        messenger.answer(
           l10n.libraryKindStillRunning,
           actionLabel: l10n.bookToolTasks,
           onAction: () => router.go(WaxRoute.tasks),
@@ -102,7 +111,7 @@ Future<void> confirmSetKind(
           persist: true,
         );
       } else {
-        messenger.show(l10n.libraryKindQueued);
+        messenger.answer(l10n.libraryKindQueued);
       }
       return;
   }
@@ -111,23 +120,26 @@ Future<void> confirmSetKind(
     // Every item named already had the kind (a view drawn before another
     // device changed it), which the server skips rather than refuses.
     reread();
-    messenger.show(
+    messenger.answer(
       to == 'audiobook'
           ? l10n.libraryKindAlreadyBook(pids.length)
           : l10n.libraryKindAlreadyMusic(pids.length),
     );
     return;
   }
-  final notes = <String>[];
   final failures = result['writeBackFailures'];
-  if (failures is List && failures.isNotEmpty) {
-    notes.add(l10n.metadataWriteBackWarning);
-  }
-  if (await _letGoOfFolded(container, result)) {
-    notes.add(l10n.libraryKindStoppedPlaying);
-  }
+  final tagsFailed = failures is List && failures.isNotEmpty;
+  final stopped = await _letGoOfFolded(container, result);
   _forgetConverted(container, result);
-  if (_joinedUnseen(result)) notes.add(l10n.libraryKindJoinedUnseen);
+  final joinedUnseen = _joinedUnseen(result);
+  // [here] is whether the page of what it became opens under the message,
+  // which one of them names ("Play from here").
+  List<String> notes({required bool here}) => <String>[
+    if (tagsFailed) l10n.metadataWriteBackWarning,
+    if (stopped)
+      here ? l10n.libraryKindStoppedPlaying : l10n.libraryKindStoppedElsewhere,
+    if (joinedUnseen) l10n.libraryKindJoinedUnseen,
+  ];
   // Where to go is read before the listings are dropped, so the screen
   // still showing the old kind does not refetch it and draw its error
   // while the destination loads.
@@ -143,25 +155,42 @@ Future<void> confirmSetKind(
         (page) => page == from || _isUnder(page.location, old),
       );
   if (on) {
-    if (notes.isNotEmpty) messenger.show(notes.join('\n'));
+    final said = notes(here: true);
+    if (said.isNotEmpty) messenger.answer(said.join('\n'));
     router.go(destination);
   } else if (destination != null) {
     // Elsewhere by now: offered there, not forced on them.
-    messenger.show(
+    messenger.report(
       [
         to == 'audiobook'
             ? l10n.libraryKindReadyBook
             : l10n.libraryKindReadyMusic,
-        ...notes,
+        ...notes(here: false),
       ].join('\n'),
-      actionLabel: l10n.commonOpen,
-      onAction: () => unawaited(router.pushInShell<void>(destination)),
+      about: NotificationKind.library,
+      open: () => unawaited(router.pushInShell<void>(destination)),
     );
-  } else if (notes.isNotEmpty) {
-    messenger.show(notes.join('\n'));
+  } else {
+    final said = notes(here: false);
+    if (said.isNotEmpty) {
+      asked.say(
+        said.join('\n'),
+        about: NotificationKind.library,
+        location: _leadsTo(asked, pids, old),
+      );
+    }
   }
   // After the move, so the visit it leaves goes with the rest.
   _forgetOldPages(router, old);
+}
+
+/// Where a row about [pids] leads: back to the page asked on, unless it is
+/// one of [gone], which showed them as they no longer are.
+String? _leadsTo(AskedFrom asked, List<String> pids, List<String> gone) {
+  final from = asked.location;
+  return from != null && _isUnder(from, gone)
+      ? WaxRoute.hubOf(pids.first)
+      : from;
 }
 
 /// The pages that show what [result] says changed as it no longer is:

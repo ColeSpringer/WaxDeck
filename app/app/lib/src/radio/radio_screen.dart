@@ -8,16 +8,17 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import '../artwork/artwork_providers.dart';
 import '../l10n/l10n.dart';
 import '../media_view.dart';
+import '../notifications/notifications_controller.dart';
 import '../player/output_volume.dart';
 import '../presenters/media_tiles.dart';
 import '../providers.dart';
-import '../search/search_chrome.dart';
+import '../shell/asked_from.dart';
 import '../shell/async_sliver_face.dart';
-import '../shell/account_chrome.dart';
 import '../settings/client_prefs.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/shell_messages.dart';
+import '../shell/tab_root_actions.dart';
 import 'add_station.dart';
 import 'radio_controller.dart';
 
@@ -56,8 +57,7 @@ class RadioScreen extends ConsumerWidget {
           semanticsId: SemanticsIds.radioAdd,
           onPressed: () => unawaited(showAddStationDialog(context)),
         ),
-        const SearchAction(),
-        const AccountAction(),
+        ...tabRootActions,
       ],
       slivers: <Widget>[
         if (dial.length >= _dialMinimum)
@@ -492,14 +492,16 @@ class _StationTile extends ConsumerWidget {
   /// go: a full dial is actionable, and a refused write would otherwise be
   /// a star that silently springs back.
   Future<void> _pin(BuildContext context, WidgetRef ref) async {
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final l10n = context.l10n;
     final refusal = await ref
         .read(radioFavoritesProvider.notifier)
         .toggle(station.pid);
     if (refusal == null) return;
-    messenger.show(
+    asked.say(
       radioPinRefusalMessage(l10n, refusal),
+      about: NotificationKind.radio,
+      location: WaxRoute.radio,
       channel: ShellChannel.radio,
     );
   }
@@ -518,7 +520,7 @@ class _StationTile extends ConsumerWidget {
   }
 
   Future<void> _remove(BuildContext context, WidgetRef ref) async {
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final l10n = context.l10n;
     final favorites = ref.read(radioFavoritesProvider.notifier);
     final playbackController = ref.read(radioPlaybackProvider.notifier);
@@ -527,7 +529,12 @@ class _StationTile extends ConsumerWidget {
       await ref.read(radioStationsProvider.notifier).remove(station.pid);
       if (wasPlaying) await playbackController.stop();
     } on WaxDeckApiException catch (e) {
-      messenger.show(explainError(l10n, e), channel: ShellChannel.radio);
+      asked.say(
+        explainError(l10n, e),
+        about: NotificationKind.radio,
+        location: WaxRoute.radio,
+        channel: ShellChannel.radio,
+      );
       return;
     }
     // A pin outlives the station it names: the dial draws nothing, but the
@@ -536,8 +543,10 @@ class _StationTile extends ConsumerWidget {
     if (!favorites.contains(station.pid)) return;
     final refusal = await favorites.toggle(station.pid);
     if (refusal == null) return;
-    messenger.show(
+    asked.say(
       radioPinRefusalMessage(l10n, refusal),
+      about: NotificationKind.radio,
+      location: WaxRoute.radio,
       channel: ShellChannel.radio,
     );
   }
@@ -571,7 +580,7 @@ Future<void> _tune(
   try {
     await ref.read(radioPlaybackProvider.notifier).stop();
   } on Exception catch (e) {
-    messenger.show(
+    messenger.answer(
       e is WaxDeckApiException
           ? explainError(l10n, e)
           : l10n.radioCouldNotStop(station.name),
@@ -587,15 +596,16 @@ Future<void> tuneStation(
   WidgetRef ref,
   RadioStation station,
 ) async {
-  final messenger = ref.read(shellMessengerProvider);
+  final asked = AskedFrom.of(context);
   final l10n = context.l10n;
   try {
     await ref.read(radioPlaybackProvider.notifier).play(station);
   } on Exception catch (e) {
-    messenger.show(
+    asked.say(
       e is WaxDeckApiException
           ? explainError(l10n, e)
           : l10n.radioCouldNotTune(station.name),
+      about: NotificationKind.radio,
       channel: ShellChannel.radio,
     );
   }

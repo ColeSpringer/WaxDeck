@@ -7,14 +7,17 @@ import 'package:go_router/go_router.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../player/now_playing_controller.dart';
 import '../providers.dart';
 import '../queue/queue_controller.dart';
 import '../queue/queue_state.dart';
 import '../queue/queue_view.dart';
+import '../shell/asked_from.dart';
 import '../shell/navigation_history.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
+import '../shell/sheet_note.dart';
 import '../shell/shell_messages.dart';
 
 /// How large an instant mix is asked to be.
@@ -63,9 +66,15 @@ class _InstantMixSheetState extends ConsumerState<InstantMixSheet> {
   late double _adventurousness = ref.read(mixAdventurousnessProvider);
   var _busy = false;
 
+  /// A mix that failed, said in the sheet.
+  String? _refusal;
+
   Future<void> _mix() async {
     if (_busy) return;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _refusal = null;
+    });
     ref.read(mixAdventurousnessProvider.notifier).set(_adventurousness);
     // The sheet's own route closes the sheet; pushes go through
     // the router, whose stack outlives it. Playback likewise: the
@@ -74,9 +83,11 @@ class _InstantMixSheetState extends ConsumerState<InstantMixSheet> {
     // the mix was building.
     final route = ModalRoute.of(context);
     final router = GoRouter.of(context);
-    final shell = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final l10n = context.l10n;
     final playback = ref.read(nowPlayingProvider.notifier);
+    // Dismissed while the mix was building, or on its way out: a cancel.
+    bool canceled() => !mounted || !(route?.isActive ?? false);
     // What the mix must not repeat, as it stands when the mix is asked
     // for: the current entry and what is still coming. Played history is
     // left mixable - on a small library the whole queue was the whole
@@ -101,10 +112,8 @@ class _InstantMixSheetState extends ConsumerState<InstantMixSheet> {
             // is already in it. Harmless when there is no queue.
             excludePids: queued,
           );
-      // Dismissed while the mix was building, or on its way out: that is
-      // a cancel, and popping again from here would take the screen
-      // underneath with it.
-      if (!mounted || !(route?.isActive ?? false)) return;
+      // Popping again from here would take the screen underneath with it.
+      if (canceled()) return;
       // Read through the sheet before it closes, which can unmount it.
       final queuing = ref.read(queueControllerProvider).isNotEmpty;
       // The visitor's place while it is on top; something opened over it
@@ -115,7 +124,7 @@ class _InstantMixSheetState extends ConsumerState<InstantMixSheet> {
         // Two different empty answers: candidates that are all already
         // queued, and a seed with no candidates at all. The count is
         // what tells them apart.
-        shell.show(
+        asked.messenger.answer(
           mix.excluded > 0
               ? l10n.discoveryMixAllQueued
               : l10n.discoveryMixEmpty,
@@ -131,7 +140,7 @@ class _InstantMixSheetState extends ConsumerState<InstantMixSheet> {
         // screen was asked to change, and the message is the way to what
         // did.
         playback.enqueue(mix.items);
-        shell.show(
+        asked.messenger.answer(
           mix.items.length == 1
               ? l10n.queueAddedOne(mix.items.first.title)
               : l10n.queueAddedMany(mix.items.length),
@@ -162,10 +171,10 @@ class _InstantMixSheetState extends ConsumerState<InstantMixSheet> {
       if (here) {
         open();
       } else {
-        shell.show(
+        asked.messenger.report(
           l10n.discoveryMixReady,
-          actionLabel: l10n.commonOpen,
-          onAction: open,
+          about: NotificationKind.library,
+          open: open,
           channel: ShellChannel.instantMix,
         );
       }
@@ -177,7 +186,8 @@ class _InstantMixSheetState extends ConsumerState<InstantMixSheet> {
         source: const QueueSource(kind: QueueSourceKind.mix, label: ''),
       );
     } on WaxDeckApiException catch (e) {
-      shell.show(explainError(l10n, e), channel: ShellChannel.instantMix);
+      if (canceled()) return;
+      setState(() => _refusal = explainError(l10n, e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -226,6 +236,10 @@ class _InstantMixSheetState extends ConsumerState<InstantMixSheet> {
               ],
             ),
             const SizedBox(height: WaxSpace.s8),
+            if (_refusal case final refusal?) ...<Widget>[
+              SheetNote(refusal),
+              const SizedBox(height: WaxSpace.s8),
+            ],
             WaxButton(
               label: l10n.discoveryMixAction,
               semanticsId: SemanticsIds.instantMixRun,
@@ -253,7 +267,7 @@ Future<void> openSimilarTracks(
 ) async {
   final router = GoRouter.of(context);
   final from = pageOnTop(router);
-  final messenger = ref.read(shellMessengerProvider);
+  final asked = AskedFrom.of(context);
   final l10n = context.l10n;
   try {
     final similar = await ref
@@ -274,14 +288,18 @@ Future<void> openSimilarTracks(
     if (await stillShowing(router, from)) {
       open();
     } else {
-      messenger.show(
+      asked.messenger.report(
         l10n.discoverySimilarReady(seed.title),
-        actionLabel: l10n.commonOpen,
-        onAction: open,
+        about: NotificationKind.library,
+        open: open,
         channel: ShellChannel.similarTracks,
       );
     }
   } on WaxDeckApiException catch (e) {
-    messenger.show(explainError(l10n, e), channel: ShellChannel.similarTracks);
+    asked.say(
+      explainError(l10n, e),
+      about: NotificationKind.library,
+      channel: ShellChannel.similarTracks,
+    );
   }
 }

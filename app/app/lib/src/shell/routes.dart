@@ -129,6 +129,15 @@ abstract final class WaxRoute {
   /// declared parent is the hub, so it is gone to from there and pushed
   /// from anywhere else (a search hit, a home shelf).
   static const books = '/books';
+
+  /// Where an item's kind is listed, told by its pid: for news of an item
+  /// whose own page is gone.
+  static String hubOf(String pid) => switch (pid.split('-').first) {
+    'bk' => books,
+    'ep' || 'pc' => podcasts,
+    _ => music,
+  };
+
   static String book(String pid) => '$books/$pid';
 
   /// The series index, and one series beneath it. Both are locations a

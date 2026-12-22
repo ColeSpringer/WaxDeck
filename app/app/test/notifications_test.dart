@@ -14,6 +14,7 @@ import 'package:waxdeck/src/review/review_entry_screen.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck/src/shell/router.dart';
 import 'package:waxdeck/src/shell/routes.dart';
+import 'package:waxdeck/src/shell/shell_messages.dart';
 import 'package:waxdeck/src/sync/server_event_bus.dart';
 import 'package:waxdeck/src/sync/sync_providers.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
@@ -93,11 +94,16 @@ void main() {
       }
       // A signup request is answered on the users screen's requests.
       expect(NotificationKind.signupRequested.location, WaxRoute.userRequests);
-      // The one kind this client mints for itself: it has a token so a
+      // The kinds this client mints for itself: each has a token so a
       // spec can address its row, and no event on the stream is called
       // that.
       expect(NotificationKind.download.token, 'download');
-      expect(NotificationKind.forEvent('download'), isNull);
+      final own = NotificationKind.values.where((kind) => kind.isHint);
+      expect(own, contains(NotificationKind.playback));
+      for (final kind in own) {
+        expect(events.values, isNot(contains(kind.token)));
+        expect(NotificationKind.forEvent(kind.token), isNull);
+      }
       // The three refetch markers have no row of their own any more.
       final tokens = NotificationKind.values.map((kind) => kind.token);
       expect(tokens, isNot(contains('review')));
@@ -604,6 +610,376 @@ void main() {
     local.markSeen(container.read(notificationRowsProvider));
     expect(container.read(notificationsViewProvider).rows.single.read, isTrue);
     expect(container.read(notificationRowsProvider), isEmpty);
+  });
+
+  // What this device had to say that nobody had just asked for. The bar it
+  // is said on goes after four seconds; the row stays for the session.
+  group('what a report leaves on the bell', () {
+    late FakeRepository repo;
+    late ProviderContainer container;
+    late LocalNotifications local;
+    late ShellMessenger messenger;
+
+    setUp(() async {
+      repo = FakeRepository(
+        sessionState: const SessionState(authenticated: true, user: _user),
+      );
+      container = _signedIn(repo);
+      await container.read(authControllerProvider.future);
+      local = container.read(localNotificationsProvider.notifier);
+      messenger = container.read(shellMessengerProvider);
+    });
+
+    List<WaxNotification> rows() =>
+        container.read(notificationsViewProvider).rows;
+    int unread() => container.read(unseenNotificationsProvider);
+    List<String> sentences() => <String>[
+      for (final row in rows()) row.detailOf(AppLocalizationsEn()),
+    ];
+
+    /// The router's word that the visitor is at [location].
+    void at(String location) =>
+        container.read(notificationsProvider.notifier).dismissUnder(location);
+
+    test('a report is a row about its surface, and an answer is none', () {
+      messenger.answer('Saved');
+      expect(rows(), isEmpty);
+      expect(unread(), 0);
+
+      messenger.report('Skipped', about: NotificationKind.playback);
+      final row = rows().single;
+      expect(row.kind, NotificationKind.playback);
+      expect(row.location, WaxRoute.nowPlaying);
+      expect(row.read, isFalse);
+      expect(unread(), 1);
+    });
+
+    test('a report leads where it says, else to its surface', () {
+      messenger
+        ..report(
+          'Not saved',
+          about: NotificationKind.library,
+          location: WaxRoute.metadata('tr-1'),
+        )
+        ..report('Not found', about: NotificationKind.library);
+      expect(rows().map((row) => row.location), <String>[
+        WaxRoute.music,
+        WaxRoute.metadata('tr-1'),
+      ]);
+    });
+
+    test('a row is worded in the locale it is drawn in', () {
+      messenger.reportLocalized(
+        (l10n) => l10n.settingsOfflineNotSaved,
+        about: NotificationKind.settings,
+      );
+      final row = rows().single;
+      final en = AppLocalizationsEn();
+      final es = AppLocalizationsEs();
+      expect(row.detailOf(en), en.settingsOfflineNotSaved);
+      expect(row.detailOf(es), es.settingsOfflineNotSaved);
+      expect(row.surfaceOf(es), 'Ajustes');
+    });
+
+    test('one row for a run, with its newest words, and unread again', () {
+      void skipped(int count) => messenger.report(
+        'Skipped $count',
+        about: NotificationKind.playback,
+        channel: ShellChannel.skippedUnplayable,
+      );
+      skipped(1);
+      local.markAllSeen();
+      expect(unread(), 0);
+
+      skipped(2);
+      expect(sentences(), <String>['Skipped 2']);
+      expect(unread(), 1);
+
+      // Another run's is a row of its own.
+      messenger.report(
+        'Could not tune',
+        about: NotificationKind.radio,
+        channel: ShellChannel.radio,
+      );
+      expect(sentences(), hasLength(2));
+    });
+
+    test('a run keeps apart what each report is about and where it leads', () {
+      void refused(String text, {Object? subject, String? location}) =>
+          messenger.report(
+            text,
+            about: NotificationKind.podcasts,
+            location: location,
+            channel: ShellChannel.podcasts,
+            subject: subject,
+          );
+      refused('one failed', location: WaxRoute.show('pc-1'));
+      refused('two failed', location: WaxRoute.show('pc-2'));
+      refused('a refused', subject: 'a');
+      refused('b refused', subject: 'b');
+      expect(sentences(), <String>[
+        'b refused',
+        'a refused',
+        'two failed',
+        'one failed',
+      ]);
+
+      refused('one failed again', location: WaxRoute.show('pc-1'));
+      refused('a refused again', subject: 'a');
+      expect(sentences(), <String>[
+        'a refused again',
+        'one failed again',
+        'b refused',
+        'two failed',
+      ]);
+    });
+
+    test('an answer about the same thing takes a report back, and no other '
+        'does', () {
+      void refused(String entry) => messenger.report(
+        '$entry refused',
+        about: NotificationKind.reviewQueue,
+        channel: ShellChannel.review,
+        subject: entry,
+      );
+      refused('rv-1');
+      refused('rv-2');
+      messenger
+        ..answer('Search refused', channel: ShellChannel.review)
+        ..answer('Pinned', channel: ShellChannel.pins, subject: 'rv-1');
+      expect(sentences(), <String>['rv-2 refused', 'rv-1 refused']);
+
+      messenger.answer(
+        'Decided 1 entry',
+        channel: ShellChannel.review,
+        subject: 'rv-1',
+      );
+      expect(sentences(), <String>['rv-2 refused']);
+      messenger.answerLocalized(
+        (_) => 'Decided 1 entry',
+        channel: ShellChannel.review,
+        subject: 'rv-2',
+      );
+      expect(rows(), isEmpty);
+    });
+
+    test("a report's lines are the row's detail, and neither its bar's nor "
+        "the bell's", () {
+      messenger.report(
+        '2 files were not uploaded',
+        about: NotificationKind.uploads,
+        details: const <String>['a.flac: No room', 'b.flac: No room'],
+      );
+      final l10n = AppLocalizationsEn();
+      final row = rows().single.asRead();
+      expect(
+        row.detailOf(l10n),
+        '2 files were not uploaded\na.flac: No room\nb.flac: No room',
+      );
+      expect(row.bellLineOf(l10n), '2 files were not uploaded');
+      expect(
+        shellMessageText(container.read(shellMessagesProvider)),
+        '2 files were not uploaded',
+      );
+    });
+
+    test('one that holds a result neither takes the place of its run\'s last '
+        'nor gives up its own', () {
+      final opened = <String>[];
+      void imported(String name) => messenger.report(
+        '$name imported',
+        about: NotificationKind.playlists,
+        channel: ShellChannel.playlists,
+        open: () => opened.add(name),
+      );
+      void refused(String text) => messenger.report(
+        text,
+        about: NotificationKind.playlists,
+        channel: ShellChannel.playlists,
+      );
+      refused('Not created');
+      imported('one');
+      imported('two');
+      refused('Not added');
+      expect(sentences(), <String>[
+        'Not added',
+        'two imported',
+        'one imported',
+      ]);
+      for (final row in rows()) {
+        row.open?.call();
+      }
+      expect(opened, <String>['two', 'one']);
+
+      for (var i = 0; i < LocalNotifications.reportCap; i++) {
+        imported('$i');
+      }
+      expect(rows(), hasLength(LocalNotifications.reportCap));
+    });
+
+    test('with no channel, the action names the run', () {
+      for (final word in <String>['one', 'two']) {
+        messenger.report(
+          word,
+          about: NotificationKind.uploads,
+          actionLabel: 'Open review',
+          onAction: () {},
+          actionSemanticsId: SemanticsIds.uploadIdentifyingReview,
+        );
+      }
+      expect(sentences(), <String>['two']);
+    });
+
+    test('reports of no run are a row each, told apart', () {
+      messenger
+        ..report('a.flac failed', about: NotificationKind.uploads)
+        ..report('b.flac failed', about: NotificationKind.uploads);
+      expect(rows(), hasLength(2));
+      expect(rows().map((row) => row.semanticsId).toSet(), hasLength(2));
+    });
+
+    test('twenty reports at most, the oldest gone first, beside the '
+        'download row', () {
+      local.recordDownloadCompleted();
+      for (var i = 0; i < 25; i++) {
+        messenger.report('failed $i', about: NotificationKind.uploads);
+      }
+      final reports = rows().where((row) => row.isReport).toList();
+      expect(reports, hasLength(20));
+      expect(sentences(), isNot(contains('failed 4')));
+      expect(sentences(), containsAll(<String>['failed 5', 'failed 24']));
+      expect(
+        rows().where((row) => row.kind == NotificationKind.download),
+        hasLength(1),
+      );
+
+      // A finished download takes its own row's place and no report's.
+      local.recordDownloadCompleted();
+      expect(rows(), hasLength(21));
+    });
+
+    test('is read once the Notifications screen is left, not as it is '
+        'arrived at', () {
+      messenger.report('Skipped', about: NotificationKind.playback);
+      at(WaxRoute.notifications);
+      expect(unread(), 1);
+      // One that lands while the list is open is on it too.
+      messenger.report('Not saved', about: NotificationKind.settings);
+      expect(unread(), 2);
+
+      at(WaxRoute.home);
+      expect(unread(), 0);
+      expect(rows(), hasLength(2), reason: 'read, not dropped');
+
+      messenger.report('Skipped more', about: NotificationKind.playback);
+      at(WaxRoute.books);
+      expect(unread(), 1, reason: 'left from somewhere else');
+    });
+
+    test('leaving the Notifications screen reads a finished download too, '
+        'which a visit to Downloads still drops', () {
+      local.recordDownloadCompleted();
+      messenger.report('Skipped', about: NotificationKind.playback);
+      at(WaxRoute.notifications);
+      expect(unread(), 2);
+
+      at(WaxRoute.home);
+      expect(unread(), 0);
+      expect(rows(), hasLength(2), reason: 'read, not dropped');
+
+      at(WaxRoute.downloads);
+      expect(rows().single.isReport, isTrue);
+    });
+
+    test('raised with its own surface on screen, is recorded and badges '
+        'nothing', () {
+      at(WaxRoute.nowPlaying);
+      messenger.report('Skipped', about: NotificationKind.playback);
+      expect(rows().single.read, isTrue);
+      expect(unread(), 0);
+
+      messenger.report('Not saved', about: NotificationKind.settings);
+      expect(unread(), 1, reason: 'elsewhere it is news');
+    });
+
+    test('is judged by where it leads, not by its kind', () {
+      at(WaxRoute.music);
+      messenger.report(
+        'Not saved',
+        about: NotificationKind.library,
+        location: WaxRoute.metadata('tr-1'),
+      );
+      expect(unread(), 1);
+
+      at(WaxRoute.metadata('tr-2'));
+      messenger.report(
+        'Not saved either',
+        about: NotificationKind.library,
+        location: WaxRoute.metadata('tr-2'),
+      );
+      expect(unread(), 1, reason: 'that editor is on screen');
+    });
+
+    test('that holds a result badges wherever the visitor is', () {
+      at(WaxRoute.music);
+      messenger.report(
+        'Your mix is ready',
+        about: NotificationKind.library,
+        open: () {},
+      );
+      expect(unread(), 1);
+    });
+
+    test('a visit to its surface neither drops nor reads it', () {
+      messenger.report('Skipped', about: NotificationKind.playback);
+      at(WaxRoute.nowPlaying);
+      expect(rows(), hasLength(1));
+      expect(unread(), 1);
+    });
+
+    test('is read by the bell that showed it and by Mark all read', () async {
+      messenger.report('Skipped', about: NotificationKind.playback);
+      final drawn = container.read(notificationRowsProvider);
+      messenger.report('Not saved', about: NotificationKind.settings);
+      local.markSeen(drawn);
+      expect(unread(), 1, reason: 'the one that came after was not shown');
+
+      await container.read(notificationsProvider.notifier).markAllRead();
+      expect(unread(), 0);
+      expect(rows(), hasLength(2));
+    });
+
+    test('Delete takes one', () {
+      messenger
+        ..report('a.flac failed', about: NotificationKind.uploads)
+        ..report('b.flac failed', about: NotificationKind.uploads);
+      local.delete(rows().last);
+      expect(sentences(), <String>['b.flac failed']);
+    });
+
+    test('is the account\'s that raised it', () async {
+      messenger.report('Skipped', about: NotificationKind.playback);
+      repo.signsIn = const WaxDeckUser(
+        id: 'u-2',
+        username: 'rosie',
+        roles: <String>[],
+      );
+      final auth = container.read(authControllerProvider.notifier);
+      await auth.logout();
+      expect(rows(), isEmpty);
+      // Outside a session there is nobody to keep it for.
+      container
+          .read(shellMessengerProvider)
+          .report('Unreachable', about: NotificationKind.settings);
+      expect(rows(), isEmpty);
+
+      await auth.login(username: 'rosie', password: 'pw');
+      expect(container.read(signedInAccountProvider), 'u-2');
+      // The first account's answer, landing in the next one's session.
+      messenger.report('Skipped 2', about: NotificationKind.playback);
+      expect(rows(), isEmpty);
+      expect(unread(), 0);
+    });
   });
 
   test('a new account starts with an empty list', () async {

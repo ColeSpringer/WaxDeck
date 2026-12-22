@@ -384,7 +384,7 @@ Future<void> _expectMessageReached(
   var acted = 0;
   container
       .read(shellMessengerProvider)
-      .show(
+      .answer(
         _guardMessage,
         actionLabel: _guardAction,
         onAction: () => acted++,
