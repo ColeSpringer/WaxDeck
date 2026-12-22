@@ -155,6 +155,68 @@ note.
   the library's rule, as the track figures already are, and each type's
   total beside them. Shipped workaround: WaxDeck caps the artist and
   book enriched figures at the totals it counts itself.
+- **One lookup MusicBrainz refuses ends the enrichment pass.** The
+  client asks once: a 503 is neither waited out by its `Retry-After`
+  nor asked again. `runSweep` then returns any identity error but a 404
+  as the run's (`enrich/enrich.go`). The identity phases come first, so
+  the art, lyrics and field phases, which ask other services, are
+  skipped with them. Real use: MusicBrainz sheds load. On 2026-12-20 it
+  answered 503 ("currently busy", `Retry-After: 1`) to half to two
+  thirds of WaxDeck's identification lookups, at every pace tried. With
+  `WAXDECK_ENRICHMENT_CONTACT` set, the nightly pass ends almost at once
+  on such a night (against a stand-in refusing 55%, passes over 200
+  artists ended after one to six requests), and a single stray 503 ends
+  a quiet night's. Wanted: a 429 or 503 asked again a few times, each
+  after its `Retry-After`, before it counts as a failure, and a
+  MusicBrainz that stays out ending its own phases rather than the run,
+  as a provider that trips ends its own (`stall`). Shipped workaround:
+  none. The next night's pass goes on from where the last one ended.
+- **A picture in an artist's folder is not read.** A scan looks for a
+  cover in a track's own folder, or in the album folder above a disc
+  subfolder (`scan/scan.go` `coverDirs`), and no higher, so an artist's
+  front comes only from an enrichment provider or `SetEntityArt`. Real
+  use: Lidarr with its Kodi and Emby metadata on, and Jellyfin saving
+  artwork beside the media, both write an artist's picture as
+  `folder.jpg` in the artist's folder, and a library kept for Navidrome
+  can hold `artist.jpg` there, the first place Navidrome looks by
+  default. WaxDeck passes over all of these. It asks fanart.tv, which
+  needs a key, and Deezer, which goes by name and can answer with a
+  namesake's face, and with `WAXDECK_ARTIST_ART=false` the artist stays
+  initials. Wanted: `folder.*` or `artist.*` read as an artist's front
+  from the folder that holds that album artist's albums and nobody
+  else's, never the library root, ahead of the providers and leaving a
+  pinned front alone. Shipped workaround: none. An administrator sets
+  the picture by hand.
+- **An RSS episode download cannot be paced.** The built-in `rss`
+  provider copies an enclosure over the internal `netsafe` client as
+  fast as the host sends it. Neither `PodcastConfig` nor `Options`
+  carries a rate, a transport or a hook on the bytes, and
+  `source.NewHTTP` takes the internal client, so a host can only swap
+  the provider for one with its own address guard, login rule and media
+  check. Real use: a WaxDeck server on a home connection downloads the
+  new episodes its listeners' subscriptions ask for, and each can take
+  the whole line while it runs. A limit on its downloads can hold
+  URL downloads, playlist sync and YouTube shows through WaxTap's
+  `HTTPClient`, which leaves RSS episodes the one bulk download outside
+  it. Wanted: a hook on `Options` that the built-in provider calls for
+  each stretch of an enclosure's bytes, such as
+  `func(ctx context.Context, n int) error`, read live as
+  `EnrichmentProviderList` is, so a limit can change without reopening
+  the catalog. Time spent in it should not count as the host's silence,
+  as time spent writing the file does not (`quietWrite`). Shipped
+  workaround: none. WaxDeck has no download limit yet.
+- **Nothing says how big a library is.** The catalog holds each file's
+  size (`file.size`), and no read adds them up: `Stats` counts items and
+  duration over the whole catalog, `Libraries` lists the roots, and an
+  item's `FileSize` is its primary file's, so summing a listing misses a
+  book's other parts and counts a CUE rip once per track. Real use: an
+  administrator choosing which libraries' audio a WaxDeck backup takes
+  has to see each one's size beside the space free where backups go, and
+  a choice that will not fit has to be refused before it starts. Wanted:
+  each library's file count and bytes in one call, the podcast library
+  included. Shipped workaround: none. WaxDeck's backups hold its two
+  databases only, and taking audio without this means walking every root
+  and reading each file's size, over the network for a library on a NAS.
 
 ## WaxTap
 
@@ -176,3 +238,21 @@ note.
   (`internal/coverart` `Square`) exported, which serves the playlist
   cover alone: WaxBin fetches a show's and an episode's image by its
   URL. Shipped workaround: none.
+
+## WaxFlow
+
+- **A timeline takes one fade for every seam.** `crossfadeSeconds` is a
+  single number on `POST /hls/timeline` and on the signed render
+  (`ConcatOptions.Crossfade`), so a queue fades at every seam or at
+  none. Real use: an account with Crossfade set casts a live album, or
+  plays it in a browser with Gapless playback on, and tracks that run
+  into each other are faded at every join. A short track costs more: a
+  fade it cannot carry on both sides refuses the whole timeline
+  (`checkCrossfade`), so a ten-second interlude under a six-second fade
+  leaves a cast queue playing file by file, with a gap at every seam.
+  Wanted: a fade per seam, zero for a butt join, in the mint's
+  boundaries and the render alike, so WaxDeck can join album neighbours
+  and shorten or drop the fade beside a short track. The render reads
+  its fade from the signed URL rather than from the timeline, so the
+  values have to reach it there for a queue of hundreds. Shipped
+  workaround: none.
