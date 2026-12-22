@@ -69,6 +69,8 @@ type Renderer struct {
 	noPosition bool
 	// playTakes is how long a Play holds the renderer in STOPPED.
 	playTakes time.Duration
+	// stopTakes is how long a Stop's answer comes after it.
+	stopTakes time.Duration
 	actions   []Action
 	uris      []string
 	metaByURI map[string]string
@@ -181,6 +183,13 @@ func (r *Renderer) PlayTakes(d time.Duration) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.playTakes = d
+}
+
+// StopTakes has each Stop answer d after the renderer stopped.
+func (r *Renderer) StopTakes(d time.Duration) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.stopTakes = d
 }
 
 // FaultNextSetURI makes the next SetAVTransportURI answer a UPnP
@@ -373,6 +382,12 @@ func (r *Renderer) serveControl(w http.ResponseWriter, req *http.Request, servic
 		time.Sleep(wait)
 	}
 	out, code, desc := r.dispatch(service, action, args)
+	if action == "Stop" {
+		r.mu.Lock()
+		wait := r.stopTakes
+		r.mu.Unlock()
+		time.Sleep(wait)
+	}
 	if action == "GetPositionInfo" {
 		r.mu.Lock()
 		h := r.posHold

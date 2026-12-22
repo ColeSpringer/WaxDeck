@@ -27,3 +27,5 @@ List of current bugs or correctness issues. Also an area for me to keep my rambl
 [12-21-26] In the album page the letter shortcuts on the right overlap the scrollbar. You can only see part of the scrollbar either at the very top of the page or very bottom. Should find and fix other instances of this type of UI clash issue.
 
 [12-21-26] In music over pretty much all sections, there is a "Most First" button. It sorts the relavant objects from high to low based on relavant criteria but the wording doesn't make sense for all sections to have there. I think a general overhaul of those overhead sort buttons is needed for the sections (can even remove them if a sort doesn't really make sense for anything other than A-Z such as genre). (books have this same thing going on. i havent checked podcasts or radio)
+
+[12-21-26] Track metadata editor should show track length. Should be able to edit where track starts and ends.

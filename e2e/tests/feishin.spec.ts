@@ -100,8 +100,13 @@ test.describe('a real Subsonic client', () => {
     browser,
   }) => {
     const minted = await app.seed.appPassword('feishin-e2e-rows');
-    const earlier = await app.seed.item('Alpha Song');
-    const later = await app.seed.item('Long Division');
+    // A search hit names no length, and the listens below need one.
+    const track = async (title: string) => {
+      const { pid } = await app.seed.item(title);
+      return app.api.get('/items/{pid}', { path: { pid } });
+    };
+    const earlier = await track('Alpha Song');
+    const later = await track('Long Division');
     const run = Date.now().toString(36);
     const now = Date.now();
     await app.api.post('/listens', {

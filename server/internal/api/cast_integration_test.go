@@ -81,6 +81,13 @@ func TestConnectCastSession(t *testing.T) {
 	if !strings.HasPrefix(loaded[0].ContentID, h.lanBase) {
 		t.Fatalf("load URL not on the advertise base: %s", loaded[0].ContentID)
 	}
+	// The receiver says its level as it is connected to, and this one says
+	// it no more until it is changed.
+	waitFor2(t, func() bool {
+		var now struct{ Volume *float64 }
+		pGet(t, h, "/api/v1/player/sessions/"+sess.Id, h.token, &now)
+		return now.Volume != nil && *now.Volume == recv.VolumeLevel()
+	})
 
 	// Verbs relay from a controller client to the device.
 	controller := dialWS(t, h, h.token)

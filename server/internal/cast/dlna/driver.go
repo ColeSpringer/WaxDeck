@@ -89,6 +89,7 @@ func (dev Device) Dial(group *supervise.Group, log Logger) connect.DialFunc {
 			accepts:      accepts,
 			pollInterval: defaultPollInterval,
 			events:       make(chan connect.DriverEvent, eventBuffer),
+			turn:         connect.NewTurn(),
 			lastVolume:   -1,
 		}, nil
 	}
@@ -109,6 +110,7 @@ type driver struct {
 	pollInterval time.Duration
 
 	events chan connect.DriverEvent
+	turn   connect.Turn
 
 	mu       sync.Mutex
 	items    []connect.MediaItem
@@ -129,13 +131,13 @@ type driver struct {
 	closed     bool
 	cancelPoll context.CancelFunc
 	pollDone   chan struct{}
-	// load numbers the loads and seeks the renderer took, stamped on
-	// every report so the session can drop what describes playback one
-	// of them has since moved.
+	// load numbers the loads, seeks, plays, pauses and stops the renderer
+	// took, stamped on every report so the session can drop what
+	// describes playback one of them has since changed.
 	load uint64
 	// moved counts what takes the renderer off the item it plays or
-	// moves the playhead, a load as it goes out and the close included. A
-	// seek still waiting gives up once it has changed.
+	// moves the playhead, a load and a stop as they go out and the close
+	// included. A seek still waiting gives up once it has changed.
 	moved uint64
 }
 
@@ -174,6 +176,11 @@ func (d *driver) Load(ctx context.Context, items []connect.MediaItem, index int,
 	if index < 0 || index >= len(items) {
 		return fmt.Errorf("dlna: load index %d out of range for %d items", index, len(items))
 	}
+	give, err := d.turn.Take(ctx)
+	if err != nil {
+		return err
+	}
+	defer give()
 	polling := d.stopPoll()
 	d.mu.Lock()
 	closed := d.closed
@@ -288,20 +295,50 @@ func (d *driver) Play(ctx context.Context) error {
 	startMS := d.startMS
 	d.startMS = 0
 	d.mu.Unlock()
-	return d.playFrom(ctx, startMS)
+	return d.count(d.playFrom(ctx, startMS))
 }
 
-func (d *driver) Pause(ctx context.Context) error { return d.cl.pause(ctx) }
+func (d *driver) Pause(ctx context.Context) error { return d.count(d.cl.pause(ctx)) }
 
-// Stop leaves alone what somebody else has put on the renderer since.
+// count numbers a command the renderer answered with err, if it took it: a
+// poll that began before it reports what the command has since changed.
+func (d *driver) count(err error) error {
+	if err == nil {
+		d.mu.Lock()
+		d.load++
+		d.mu.Unlock()
+	}
+	return err
+}
+
+// Stop leaves alone what somebody else has put on the renderer since. No
+// poll runs until it is answered: one that found the renderer stopped would
+// take that for the item's end, and start the next.
 func (d *driver) Stop(ctx context.Context) error {
+	d.mu.Lock()
+	d.moved++
+	d.mu.Unlock()
+	give, err := d.turn.Take(ctx)
+	if err != nil {
+		return err
+	}
+	defer give()
 	d.mu.Lock()
 	taken := d.taken
 	d.mu.Unlock()
 	if taken {
 		return nil
 	}
-	return d.cl.stop(ctx)
+	if d.stopPoll() {
+		defer d.startPoll()
+	}
+	err = d.count(d.cl.stop(ctx))
+	// Nothing came to an end, so nothing follows. A renderer that refused
+	// plays on, and the next poll has its item come to an end again.
+	d.mu.Lock()
+	d.finished = true
+	d.mu.Unlock()
+	return err
 }
 
 func (d *driver) SeekTo(ctx context.Context, positionMS int64) error {
@@ -329,7 +366,7 @@ func (d *driver) SetRate(context.Context, float64) error {
 
 func (d *driver) Events() <-chan connect.DriverEvent { return d.events }
 
-// CurrentLoad is the number of the newest load or seek the renderer took.
+// CurrentLoad is the number of the newest load or command the renderer took.
 func (d *driver) CurrentLoad() uint64 {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -347,29 +384,30 @@ func (d *driver) AcceptedFormats() []string { return d.accepts }
 // of the device, not whatever the device is doing.
 func (d *driver) Close() error {
 	d.mu.Lock()
-	d.moved++
-	d.mu.Unlock()
-	d.stopPoll()
-	d.mu.Lock()
 	if d.closed {
 		d.mu.Unlock()
 		return nil
 	}
 	d.closed = true
+	d.moved++
 	d.mu.Unlock()
+	// Nothing starts another from here on, a load still under way included.
+	d.stopPoll()
 	close(d.events)
 	return nil
 }
 
 // startPoll spawns the poll worker for the current load under its own
-// context, detached from the Load request's.
+// context, detached from the Load request's. A closed driver gets none.
 func (d *driver) startPoll() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed {
+		return
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	d.mu.Lock()
-	d.cancelPoll = cancel
-	d.pollDone = done
-	d.mu.Unlock()
+	d.cancelPoll, d.pollDone = cancel, done
 	d.group.GoOnce(ctx, "dlna-poll-"+d.udn, func(ctx context.Context) error {
 		defer close(done)
 		d.poll(ctx)

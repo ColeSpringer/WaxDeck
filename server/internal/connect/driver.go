@@ -63,22 +63,24 @@ type DriverEvent struct {
 	Unplaced   bool
 	Fatal      bool
 	Err        error
-	// Load is the load or seek the observation describes, numbered as
-	// the driver's LoadCounter numbers them. Zero is a driver that does
-	// not say, and its observations are all read as current.
+	// Load is the load or command the observation describes, numbered as
+	// the driver's LoadCounter numbers them: zero is from before the
+	// first. The observations of a driver without one are all read as
+	// current.
 	Load uint64
 }
 
 // LoadCounter is the optional capability of a driver that numbers what
-// moves its playback - each load and each seek the device takes - and
-// stamps each event with the one it describes. Events queue between the
-// driver and the session, so a report from before a reload or a seek
-// can reach the session after the command set the position itself; the
-// session drops an event older than CurrentLoad. A driver counts a
-// command no later than the call returns, which is before the session
-// writes, and does not count one the device refused: the media it
-// still plays is what its reports go on describing. CurrentLoad is
-// called under the session lock and must not block.
+// changes its playback - each load and each seek the device takes, and
+// each play, pause and stop where a report can be under way across one -
+// and stamps each event with the one it describes. Events queue between
+// the driver and the session, so a report from before a load or a
+// command can reach the session after that set the state itself; of an
+// event older than CurrentLoad the session reads the volume alone. A
+// driver counts a command no later than the call returns, which is
+// before the session writes, and does not count one the device refused:
+// the media it still plays is what its reports go on describing.
+// CurrentLoad is called under the session lock and must not block.
 type LoadCounter interface {
 	CurrentLoad() uint64
 }
@@ -129,11 +131,30 @@ type Idler interface {
 	Idle(ctx context.Context) (idle bool, detail string)
 }
 
+// Turn has a driver's loads and stops wait for one another. A stop that
+// overtakes a load under way comes before what that goes on to play, and
+// leaves the device playing with its session over.
+type Turn chan struct{}
+
+func NewTurn() Turn { return make(Turn, 1) }
+
+// Take waits for the turn, or for ctx to end, and answers what gives the
+// turn up again.
+func (t Turn) Take(ctx context.Context) (give func(), err error) {
+	select {
+	case t <- struct{}{}:
+		return func() { <-t }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
 // Driver drives one physical output for one load at a time. Load
 // replaces whatever is playing. Implementations serialize their own
-// protocol I/O; calls may block on the device. Events delivers state
-// observations until Close; it is never closed by the driver before
-// Close so consumers can range freely.
+// protocol I/O, a Stop after the Load it finds under way (Turn); calls
+// may block on the device. Events delivers state observations until
+// Close; it is never closed by the driver before Close so consumers can
+// range freely.
 type Driver interface {
 	Load(ctx context.Context, items []MediaItem, index int, positionMS int64, play bool) error
 	Play(ctx context.Context) error

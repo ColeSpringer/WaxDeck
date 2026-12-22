@@ -215,39 +215,68 @@ func TestDriverStampsTheLoadEachReportDescribes(t *testing.T) {
 	}
 }
 
-// TestDriverPollFromBeforeASeekNamesTheLoadBefore: a poll that read the
-// renderer before a seek can report after the session wrote the seek's
-// position, so it must not be stamped as describing what the seek made.
-func TestDriverPollFromBeforeASeekNamesTheLoadBefore(t *testing.T) {
-	r := testrenderer.Start(t)
-	d := dialDriver(t, r)
-	ctx := context.Background()
-	if err := d.Load(ctx, testItems(1), 0, 0, true); err != nil {
-		t.Fatalf("load: %v", err)
-	}
-	waitEvent(t, d, "playing", func(ev connect.DriverEvent) bool { return ev.Playing })
+// TestDriverPollFromBeforeACommandNamesTheLoadBefore: a poll that read the
+// renderer before a command can report after the session wrote what the
+// command made, so it must not be stamped as describing that.
+func TestDriverPollFromBeforeACommandNamesTheLoadBefore(t *testing.T) {
+	for name, command := range map[string]struct {
+		paused bool
+		send   func(context.Context, *driver) error
+		before func(connect.DriverEvent) bool
+	}{
+		"a seek": {
+			send:   func(ctx context.Context, d *driver) error { return d.SeekTo(ctx, 20_000) },
+			before: func(ev connect.DriverEvent) bool { return ev.PositionMS < 20_000 },
+		},
+		"a pause": {
+			send:   func(ctx context.Context, d *driver) error { return d.Pause(ctx) },
+			before: func(ev connect.DriverEvent) bool { return ev.Playing },
+		},
+		"a play": {
+			paused: true,
+			send:   func(ctx context.Context, d *driver) error { return d.Play(ctx) },
+			before: func(ev connect.DriverEvent) bool { return !ev.Playing },
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := testrenderer.Start(t)
+			d := dialDriver(t, r)
+			ctx := context.Background()
+			if err := d.Load(ctx, testItems(1), 0, 0, true); err != nil {
+				t.Fatalf("load: %v", err)
+			}
+			waitEvent(t, d, "playing", func(ev connect.DriverEvent) bool { return ev.Playing })
+			if command.paused {
+				if err := d.Pause(ctx); err != nil {
+					t.Fatalf("pause: %v", err)
+				}
+				waitEvent(t, d, "paused", func(ev connect.DriverEvent) bool { return !ev.Playing })
+			}
 
-	reached, release := r.HoldNextPositionRead()
-	t.Cleanup(release)
-	select {
-	case <-reached:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the poll never read the position")
-	}
-	for len(d.Events()) > 0 {
-		<-d.Events()
-	}
-	if err := d.SeekTo(ctx, 20_000); err != nil {
-		t.Fatalf("seek: %v", err)
-	}
-	release()
-	ev := waitEvent(t, d, "the held poll's report", func(connect.DriverEvent) bool { return true })
-	if ev.PositionMS >= 20_000 {
-		t.Fatalf("the held poll reads %dms, want the playhead from before the seek", ev.PositionMS)
-	}
-	if ev.Load >= d.CurrentLoad() {
-		t.Fatalf("a poll that read the renderer before the seek names load %d with %d current, want an older one",
-			ev.Load, d.CurrentLoad())
+			reached, release := r.HoldNextPositionRead()
+			t.Cleanup(release)
+			select {
+			case <-reached:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the poll never read the position")
+			}
+			for len(d.Events()) > 0 {
+				<-d.Events()
+			}
+			if err := command.send(ctx, d); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			release()
+			ev := waitEvent(t, d, "the held poll's report", func(connect.DriverEvent) bool { return true })
+			if !command.before(ev) {
+				t.Fatalf("the held poll reads %+v, want the renderer from before %s", ev, name)
+			}
+			if ev.Load >= d.CurrentLoad() {
+				t.Fatalf("a poll that read the renderer before %s names load %d with %d current, want an older one",
+					name, ev.Load, d.CurrentLoad())
+			}
+		})
 	}
 }
 
@@ -479,6 +508,112 @@ func TestDriverAPauseGivenUpStartsNothing(t *testing.T) {
 	}
 }
 
+// TestDriverAStopStartsNothing: a renderer told to stop has come to the end
+// of nothing, however long it takes to say it has stopped, so the queue does
+// not go on. Started again at the renderer, it does.
+func TestDriverAStopStartsNothing(t *testing.T) {
+	for name, takes := range map[string]time.Duration{"answered at once": 0, "answered late": 60 * time.Millisecond} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := testrenderer.Start(t)
+			d := dialDriver(t, r)
+			ctx := context.Background()
+			items := testItems(2)
+			if err := d.Load(ctx, items, 0, 0, true); err != nil {
+				t.Fatalf("load: %v", err)
+			}
+			waitEvent(t, d, "playing", func(ev connect.DriverEvent) bool { return ev.Playing })
+			r.StopTakes(takes)
+			if err := d.Stop(ctx); err != nil {
+				t.Fatalf("stop: %v", err)
+			}
+			for range 3 {
+				ev := waitEvent(t, d, "a report on the stop", func(ev connect.DriverEvent) bool { return ev.Load == d.CurrentLoad() })
+				if ev.Playing || !ev.Idle || ev.Finished || ev.Index != 0 {
+					t.Fatalf("the stop reads %+v, want an idle device on the first item", ev)
+				}
+			}
+			if uris := r.URIsSet(); len(uris) != 1 || r.TransportState() != "STOPPED" {
+				t.Fatalf("the renderer is %s with uris %v, want it stopped and nothing started", r.TransportState(), uris)
+			}
+
+			if err := d.cl.play(ctx); err != nil {
+				t.Fatal(err)
+			}
+			waitEvent(t, d, "playing again", func(ev connect.DriverEvent) bool { return ev.Playing && ev.Index == 0 })
+			r.Advance(31 * time.Second)
+			waitEvent(t, d, "the next item", func(ev connect.DriverEvent) bool { return ev.Playing && ev.Index == 1 })
+		})
+	}
+}
+
+// TestDriverAStopComesAfterALoadUnderWay: Next and then Stop, while the
+// renderer is still opening the item. Overtaken, the load would play it with
+// its session over.
+func TestDriverAStopComesAfterALoadUnderWay(t *testing.T) {
+	for name, slow := range map[string]struct {
+		how        func(*testrenderer.Renderer)
+		positionMS int64
+		begun      string
+	}{
+		"starting to play": {how: func(r *testrenderer.Renderer) { r.PlayTakes(60 * time.Millisecond) }, begun: "Play"},
+		// Which refuses the seek to the item's place for as long as it does.
+		"opening its stream": {how: func(r *testrenderer.Renderer) { r.StartSlowly(1 << 20) }, positionMS: 9000, begun: "Seek"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := testrenderer.Start(t)
+			d := dialDriver(t, r)
+			ctx := context.Background()
+			slow.how(r)
+			loaded := make(chan error, 1)
+			go func() { loaded <- d.Load(ctx, testItems(2), 0, slow.positionMS, true) }()
+			for {
+				if _, ok := findAction(r, slow.begun); ok {
+					break
+				}
+				time.Sleep(time.Millisecond)
+			}
+			began := time.Now()
+			if err := d.Stop(ctx); err != nil {
+				t.Fatalf("stop: %v", err)
+			}
+			if took := time.Since(began); took > seekStartWait/2 {
+				t.Errorf("the stop waited %v on the load's seek", took)
+			}
+			d.Close()
+			if err := <-loaded; err != nil {
+				t.Errorf("load: %v", err)
+			}
+			if got := r.TransportState(); got != "STOPPED" {
+				t.Errorf("with the session over the renderer is %s, want it stopped", got)
+			}
+		})
+	}
+}
+
+// TestDriverClosedDuringALoadPollsNoMore: a queue that takes the renderer
+// over closes the driver before it whatever that was doing.
+func TestDriverClosedDuringALoadPollsNoMore(t *testing.T) {
+	t.Parallel()
+	r := testrenderer.Start(t)
+	d := dialDriver(t, r)
+	r.PlayTakes(40 * time.Millisecond)
+	loaded := make(chan error, 1)
+	go func() { loaded <- d.Load(context.Background(), testItems(1), 0, 0, true) }()
+	for len(r.URIsSet()) == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	d.Close()
+	if err := <-loaded; err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	time.Sleep(5 * d.pollInterval)
+	if _, polled := findAction(r, "GetTransportInfo"); polled {
+		t.Error("a closed driver went on to poll the renderer")
+	}
+}
+
 // TestDriverSeeksOnceTheRendererHasStarted: a renderer refuses a seek
 // while it is still opening its stream, which is when a load with a
 // position and a listener's place both ask for one.
@@ -536,11 +671,7 @@ func TestDriverSomebodyElsesMediaIsNotTheLoads(t *testing.T) {
 			d := dialDriver(t, r)
 			ctx := context.Background()
 			items := testItems(2)
-			index := 0
-			if name == "stopped" {
-				index = 1 // the last, so its stop starts nothing
-			}
-			if err := d.Load(ctx, items, index, 0, true); err != nil {
+			if err := d.Load(ctx, items, 0, 0, true); err != nil {
 				t.Fatalf("load: %v", err)
 			}
 			waitEvent(t, d, "playing", func(ev connect.DriverEvent) bool { return ev.Playing && ev.Own })
@@ -556,8 +687,8 @@ func TestDriverSomebodyElsesMediaIsNotTheLoads(t *testing.T) {
 				t.Helper()
 				for range 3 {
 					ev := waitEvent(t, d, when, func(connect.DriverEvent) bool { return true })
-					if ev.Playing || !ev.Idle || ev.Own || ev.Finished || ev.PositionMS != 0 || ev.Index != index {
-						t.Fatalf("%s reads %+v, want an idle device on item %d", when, ev, index)
+					if ev.Playing || !ev.Idle || ev.Own || ev.Finished || ev.PositionMS != 0 || ev.Index != 0 {
+						t.Fatalf("%s reads %+v, want an idle device on the first item", when, ev)
 					}
 				}
 			}

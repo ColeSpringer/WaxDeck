@@ -1149,11 +1149,8 @@ func (s *Service) onDriverEvent(sessionID string, gen int, ev DriverEvent) {
 		s.cfg.InvalidatePlayer()
 		return
 	}
-	if lc, ok := sess.driver.(LoadCounter); ok && ev.Load != 0 && ev.Load < lc.CurrentLoad() {
-		s.mu.Unlock()
-		return
-	}
-	if sess.moving > 0 {
+	lc, counts := sess.driver.(LoadCounter)
+	if sess.moving > 0 || counts && ev.Load < lc.CurrentLoad() {
 		// The next report comes within seconds, and the volume a renderer
 		// reports only as it changes.
 		if ev.Volume != nil {

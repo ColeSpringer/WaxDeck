@@ -58,6 +58,9 @@ func Dial(cfg Config, group *supervise.Group) connect.DialFunc {
 			events: make(chan connect.DriverEvent, 16),
 			volume: 1,
 		}
+		// The level, which nothing else says until it is changed.
+		level := d.volume
+		d.emit(connect.DriverEvent{At: time.Now(), Volume: &level})
 		return d, nil
 	}
 }
@@ -90,6 +93,10 @@ func (d *driver) Load(ctx context.Context, items []connect.MediaItem, index int,
 		return fmt.Errorf("jukebox: empty load")
 	}
 	d.mu.Lock()
+	if d.closed {
+		d.mu.Unlock()
+		return fmt.Errorf("jukebox: driver is closed")
+	}
 	if d.cancel != nil {
 		d.cancel()
 	}
@@ -472,7 +479,8 @@ func (d *driver) emit(ev connect.DriverEvent) { d.emitFrom(context.Background(),
 // out, and delivers it, unless ctx,
 // a play loop's, has ended: Load cancels the loop it replaces under the
 // same lock it bumps gen under, so what that loop reports after is
-// never stamped as the new load's.
+// never stamped as the new load's. A pause lands while the loop waits on
+// the player, and what the loop reports then is no word of playing on.
 func (d *driver) emitFrom(ctx context.Context, ev connect.DriverEvent) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -481,6 +489,7 @@ func (d *driver) emitFrom(ctx context.Context, ev connect.DriverEvent) {
 	}
 	ev.Load = uint64(d.gen)
 	ev.Idle = d.index >= len(d.items)
+	ev.Playing = ev.Playing && !d.paused
 	select {
 	case d.events <- ev:
 	default:

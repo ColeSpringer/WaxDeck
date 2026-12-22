@@ -71,6 +71,7 @@ func (d Device) Dial(group *supervise.Group, log Logger) connect.DialFunc {
 			conn:   c,
 			log:    log,
 			events: make(chan connect.DriverEvent, 32),
+			turn:   connect.NewTurn(),
 			idle:   true,
 		}
 		group.GoOnce(c.runCtx, "castv2-status-"+d.Host, drv.pump)
@@ -85,6 +86,7 @@ type driver struct {
 	conn   *conn
 	log    Logger
 	events chan connect.DriverEvent
+	turn   connect.Turn
 
 	closeOnce sync.Once
 
@@ -287,6 +289,11 @@ func (d *driver) Load(ctx context.Context, items []connect.MediaItem, index int,
 	if len(items) == 0 {
 		return fmt.Errorf("castv2: load called with no items")
 	}
+	give, err := d.turn.Take(ctx)
+	if err != nil {
+		return err
+	}
+	defer give()
 	transport, err := d.ensureApp(ctx)
 	if err != nil {
 		return err
@@ -390,8 +397,14 @@ func (d *driver) Play(ctx context.Context) error  { return d.mediaVerb(ctx, "PLA
 func (d *driver) Pause(ctx context.Context) error { return d.mediaVerb(ctx, "PAUSE") }
 
 // Stop stops the load's media. A driver whose load was refused knows of
-// none, and stops what the receiver says it plays instead.
+// none, and stops what the receiver says it plays instead. The media
+// session is read once a load under way has named its own.
 func (d *driver) Stop(ctx context.Context) error {
+	give, err := d.turn.Take(ctx)
+	if err != nil {
+		return fmt.Errorf("castv2: stop: %w", err)
+	}
+	defer give()
 	d.mu.Lock()
 	transport, session := d.transportID, d.mediaSessionID
 	d.mu.Unlock()

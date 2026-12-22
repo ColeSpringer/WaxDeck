@@ -779,7 +779,9 @@ func (s *Service) CreateSession(ctx context.Context, userID, userName string, re
 	if err != nil {
 		return Session{}, err
 	}
-	s.attachDriver(sess, loaded)
+	s.mu.Lock()
+	pumpCtx, gen := s.bindDeviceLocked(sess, loaded)
+	s.mu.Unlock()
 	// The rate is the driver's own setting rather than part of a load.
 	if rate != 1 {
 		if err := loaded.driver.SetRate(ctx, rate); err != nil {
@@ -787,6 +789,9 @@ func (s *Service) CreateSession(ctx context.Context, userID, userName string, re
 		}
 	}
 	snap := s.adoptSession(ctx, sess)
+	// Not before: a report finds no session until it is adopted, and a
+	// device may say its level once, as it is connected to.
+	s.startPump(pumpCtx, sess.id, gen, loaded.driver)
 	s.endHandoffSource(ctx, userID, handoffSource, sess.id)
 	return snap, nil
 }
@@ -1089,15 +1094,6 @@ func timelineLocate(tm *TimelineMedia, absMS int64) (int, int64) {
 	return idx, absMS - offsetMS
 }
 
-// attachDriver binds a loaded device to a session nothing can reach
-// yet and starts its event pump.
-func (s *Service) attachDriver(sess *session, loaded loadedDevice) {
-	s.mu.Lock()
-	pumpCtx, gen := s.bindDeviceLocked(sess, loaded)
-	s.mu.Unlock()
-	s.startPump(pumpCtx, sess.id, gen, loaded.driver)
-}
-
 // bindDeviceLocked makes a loaded device the session's driver, its
 // reports read through the load's mapping under a new generation that
 // fences the previous driver's pump. Callers hold s.mu, and start the
@@ -1274,6 +1270,10 @@ func (s *Service) Transfer(ctx context.Context, userID, sessionID, targetEndpoin
 	play := sess.q.Playing
 	entries := sess.q.Entries
 	rate := sess.q.Rate
+	if !target.RateControl {
+		// It plays at 1.0, and the session says so, as one started there.
+		rate = 1
+	}
 	repeat := sess.q.Repeat
 	source := sess.q.Source
 	oldEndpoint := sess.endpointID
@@ -1360,6 +1360,9 @@ func (s *Service) Transfer(ctx context.Context, userID, sessionID, targetEndpoin
 	sess.q.PositionMS = positionMS
 	sess.q.PositionAt = s.cfg.Now()
 	sess.q.Playing = play
+	sess.q.Rate = rate
+	// The old endpoint's level. The new one says its own.
+	sess.q.Volume = nil
 	s.jumpLocked(sess, positionMS, s.cfg.Now())
 	sess.updatedAt = s.cfg.Now()
 	snap := s.snapshotLocked(sess)

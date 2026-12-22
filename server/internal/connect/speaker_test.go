@@ -146,6 +146,132 @@ func TestPlayOnAStoppedDeviceCarriesOnFromThePlace(t *testing.T) {
 	}
 }
 
+// countedDriver is a fakeDriver that numbers its loads and seeks, as every
+// real driver does.
+type countedDriver struct{ *fakeDriver }
+
+func (d countedDriver) CurrentLoad() uint64 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return uint64(len(d.loads) + len(d.seeks))
+}
+
+// A Chromecast answers that it holds nothing as it is connected to, and the
+// session can hear that after the queue has loaded. It is no word of the
+// queue, which plays on and takes a seek; the volume with it is the device's
+// own, and is kept.
+func TestWhatADeviceSaidBeforeTheLoadIsNotOfTheQueue(t *testing.T) {
+	t.Parallel()
+	for _, how := range []string{"create", "transfer"} {
+		t.Run(how, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			sp := newSpeaker(t, nil, 0, "bk-one", "tr-one")
+			sp.plays(0, 0)
+			d := countedDriver{newFakeDriver()}
+			den := deviceOnline(t, sp.svc, "cast-dev-2", d)
+			var on Session
+			var err error
+			if how == "create" {
+				on, err = sp.svc.CreateSession(ctx, "us-alice", "Alice", SessionRequest{EndpointID: den, PIDs: []string{"bk-one", "tr-one"}, Play: true})
+			} else {
+				on, err = sp.svc.Transfer(ctx, "us-alice", sp.id, den)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			sp.id, sp.driver = on.ID, d.fakeDriver
+
+			sp.reports(DriverEvent{Idle: true, Unplaced: true})
+			if !sp.session().Playing {
+				t.Error("the queue reads as stopped by what the device said before it")
+			}
+			// Seven seconds into the book is its second part, another file.
+			target := int64(7000)
+			sp.does("seek", CommandArgs{PositionMS: &target})
+			if load := d.lastLoad(t); sp.loads() != 2 || load.index != 1 || load.positionMS != 3000 {
+				t.Errorf("the seek left the device on %+v (load %d), want the second part at 3 seconds", load, sp.loads())
+			}
+		})
+	}
+}
+
+// slowPlaces is a sink that takes a while to read a place, which a session
+// waits for as it starts.
+type slowPlaces struct{ ProgressSink }
+
+func (s slowPlaces) Place(ctx context.Context, ownerID, pid string) int64 {
+	time.Sleep(50 * time.Millisecond)
+	return s.ProgressSink.Place(ctx, ownerID, pid)
+}
+
+// A Chromecast and the server's own output say their level as they are
+// connected to, and maybe never again. A session that missed it has the
+// remote draw full volume over a quiet speaker.
+func TestACreatedSessionKnowsTheLevelItsDeviceSaidFirst(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := newTestService(t, func(cfg *Config) { cfg.Sink = slowPlaces{cfg.Sink} })
+	d := countedDriver{newFakeDriver()}
+	level := 0.3
+	d.events <- DriverEvent{At: time.Now(), Idle: true, Unplaced: true, Volume: &level}
+	snap, err := svc.CreateSession(context.Background(), "us-alice", "Alice", SessionRequest{
+		EndpointID: deviceOnline(t, svc, "cast-dev-2", d), PIDs: []string{"tr-one"}, Play: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		s, err := svc.Session("us-alice", snap.ID)
+		return err == nil && s.Volume != nil && *s.Volume == level
+	})
+}
+
+// A queue moves with where it is and how it repeats. The level stays with
+// the device that was at it, and so does a speed the next one cannot play
+// at: positions are extrapolated with it.
+func TestATransferLeavesWhatWasTheDevices(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	svc, _, _ := newTestService(t)
+	phone := func(session string) (*ClientLink, *wireEndpointCommand) {
+		loaded := &wireEndpointCommand{}
+		link := NewClientLink("us-alice", "Alice", session, session, func(v any) bool {
+			if cmd, ok := v.(wireEndpointCommand); ok {
+				if cmd.Verb == "load" {
+					*loaded = cmd
+				}
+				svc.HandleCommandResult(cmd.ID, true, "", "")
+			}
+			return true
+		})
+		svc.HandleRegister(link, session, true, true)
+		return link, loaded
+	}
+	first, _ := phone("se-first")
+	second, loaded := phone("se-second")
+	snap, _ := svc.HandleSessionReport(ctx, first, SessionReport{
+		Playing: true, PositionMS: 4000, Rate: new(1.5), Volume: new(0.8), Repeat: "all", ItemPids: []string{"bk-one"},
+	})
+	if snap == nil || snap.Rate != 1.5 || snap.Volume == nil {
+		t.Fatalf("the phone's session = %+v", snap)
+	}
+
+	moved, err := svc.Transfer(ctx, "us-alice", snap.ID, clientEndpointID(second.SessionID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Rate == nil || *loaded.Rate != 1.5 || moved.Rate != 1.5 || moved.Volume != nil || moved.Repeat != "all" {
+		t.Errorf("on another phone the session = %+v, loaded at %v; want the speed and the repeat and no level", moved, loaded.Rate)
+	}
+	moved, err = svc.Transfer(ctx, "us-alice", snap.ID, deviceEndpointID(t, svc, "us-alice"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if moved.Rate != 1 || moved.Volume != nil || moved.Repeat != "all" || moved.PositionMS < 4000 {
+		t.Errorf("on a speaker the session = %+v, want normal speed, the repeat and no level", moved)
+	}
+}
+
 // timelineResolver renders every queue as one stream of its entries.
 type timelineResolver struct{ *fakeResolver }
 

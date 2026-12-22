@@ -25,7 +25,8 @@ A few rules follow from "a device plays one thing":
 - Sending your audio somewhere else is a handoff, not a copy. The whole
   queue goes - the running order, where you are in it, the speed, repeat
   and shuffle - the target picks it up where you left off, and the
-  device you sent it from goes quiet.
+  device you sent it from goes quiet. A speaker plays at normal speed,
+  whatever you were listening at.
 - What the target was playing ends there, its place kept. If a speaker
   then refuses the queue you sent, it goes quiet too, rather than playing
   on with nothing left to control it.

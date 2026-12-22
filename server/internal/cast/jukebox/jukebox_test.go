@@ -391,6 +391,83 @@ func TestARanOutQueueHoldsNoPlayback(t *testing.T) {
 	}
 }
 
+// TestTheLevelIsSaidFromTheStart: nothing else says it until it is changed,
+// and a session that moved here has only its last device's to go by.
+func TestTheLevelIsSaidFromTheStart(t *testing.T) {
+	group := supervise.NewGroup(nil)
+	drv, err := Dial(Config{Command: []string{"cat"}, Log: quietLog{}}, group)(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { drv.Close(); group.Wait() })
+	select {
+	case ev := <-drv.Events():
+		if ev.Volume == nil || *ev.Volume != 1 || ev.Load != 0 || ev.Playing {
+			t.Errorf("the first report reads %+v, want full level and nothing loaded", ev)
+		}
+	default:
+		t.Error("the jukebox says nothing of its level")
+	}
+}
+
+// pausedMidWrite is a player's pipe the listener pauses behind, as the
+// write numbered at goes through.
+type pausedMidWrite struct {
+	d  *driver
+	at int
+	n  int
+}
+
+func (w *pausedMidWrite) Write(p []byte) (int, error) {
+	if w.n++; w.n == w.at {
+		w.d.Pause(context.Background())
+	}
+	return len(p), nil
+}
+
+// TestAPausedJukeboxDoesNotSayItPlays: the loop spends its time in a write
+// the player drinks at its own pace, so a pause lands during one. What the
+// loop says of that write comes after the pause, and nothing after it.
+func TestAPausedJukeboxDoesNotSayItPlays(t *testing.T) {
+	d := newSilentDriver(t)
+	d.items = []connect.MediaItem{{PID: "tr-X"}}
+	header := wavBytes(t, 176400, 16)
+	ctx, cancel := context.WithCancel(context.Background())
+	pumped := make(chan error, 1)
+	go func() {
+		// The header is the first write, the audio the second.
+		pumped <- d.pump(ctx, bytes.NewReader(append(header, make([]byte, 64*1024)...)), &pausedMidWrite{d: d, at: 2}, 0, 0)
+	}()
+	t.Cleanup(func() { cancel(); <-pumped })
+	for _, what := range []string{"the pause", "the write it landed in"} {
+		select {
+		case ev := <-d.Events():
+			if ev.Playing {
+				t.Errorf("%s reads %+v, want a paused device", what, ev)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no report of %s", what)
+		}
+	}
+}
+
+// TestAClosedJukeboxTakesNoLoad: a skip still being rendered as its session
+// ends would otherwise play with nothing left to stop it.
+func TestAClosedJukeboxTakesNoLoad(t *testing.T) {
+	_, header := numberedWAV(t, 0)
+	host := &heldHost{header: header, fetches: make(chan string, 1)}
+	srv := httptest.NewServer(host)
+	t.Cleanup(srv.Close)
+	d := newSilentDriver(t)
+	d.Close()
+	if err := d.Load(context.Background(), []connect.MediaItem{{PID: "tr-X", URL: srv.URL, DurationMS: 60_000}}, 0, 0, true); err == nil {
+		t.Error("a closed driver took a load")
+	}
+	if cut, fetched := host.nextFetch(200 * time.Millisecond); fetched {
+		t.Errorf("a closed driver fetched from %q", cut)
+	}
+}
+
 // oddReads hands out what it holds in reads of the sizes it cycles
 // through, as a network body does whatever its framing.
 type oddReads struct {

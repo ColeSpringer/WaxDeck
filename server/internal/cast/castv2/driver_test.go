@@ -7,6 +7,8 @@ package castv2_test
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"testing"
 	"time"
@@ -622,5 +624,38 @@ func TestAStopAfterARefusedLoadStopsWhatPlays(t *testing.T) {
 	}
 	if got := r.PlayerState(); got != "IDLE" {
 		t.Errorf("player state after Stop = %q, want IDLE", got)
+	}
+}
+
+// TestAStopComesAfterALoadUnderWay: Next and then Stop, while the receiver
+// is still opening the media. Overtaken, the load would play on with its
+// session over: the stop names a media session the load replaces.
+func TestAStopComesAfterALoadUnderWay(t *testing.T) {
+	r, drv := newTestDriver(t)
+	ctx := context.Background()
+	if err := drv.Load(ctx, testItems(1), 0, 0, true); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	opening := make(chan struct{}, 1)
+	slow := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		opening <- struct{}{}
+		time.Sleep(60 * time.Millisecond)
+	}))
+	t.Cleanup(slow.Close)
+	r.FetchMedia()
+	loaded := make(chan error, 1)
+	go func() {
+		loaded <- drv.Load(ctx, []connect.MediaItem{{URL: slow.URL, MimeType: "audio/mpeg"}}, 0, 0, true)
+	}()
+	<-opening
+	if err := drv.Stop(ctx); err != nil {
+		t.Errorf("Stop: %v", err)
+	}
+	drv.Close()
+	if err := <-loaded; err != nil {
+		t.Errorf("Load: %v", err)
+	}
+	if got := r.PlayerState(); got != "IDLE" {
+		t.Errorf("with the session over the receiver is %s, want it stopped", got)
 	}
 }
