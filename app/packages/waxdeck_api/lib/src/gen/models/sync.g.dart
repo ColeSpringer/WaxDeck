@@ -360,8 +360,8 @@ class ServerSyncEvent {
   /// account.
   ///
   /// `listens` carries no `pid`: the caller's listening record grew (a client's
-  /// listens were accepted, or the server's stream proxy recorded a radio
-  /// tune-in starting or ending), so re-read the listening stats.
+  /// listen sessions were accepted, or the server's stream proxy recorded a
+  /// radio tune-in starting or ending), so re-read the listening stats.
   ///
   /// Further markers are announcements rather than refetch hints, carrying the
   /// same news as the notification-target event of the same name:

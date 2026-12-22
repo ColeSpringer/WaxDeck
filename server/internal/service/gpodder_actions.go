@@ -128,7 +128,8 @@ func (l *Podcasts) gpodderWriteThrough(ctx context.Context, uc *UserCtx, actions
 // show's when two share one. The action's time, when it has one, makes
 // the checkpoint an offline replay, so the per-medium reconciliation
 // applies; without one it lands as a live checkpoint. played and finished
-// derive from the catalog's own episode duration.
+// derive from the catalog's own episode duration, and one that reached the
+// total its client measured is at the end whatever that is.
 func (l *Podcasts) gpodderApplyPlay(ctx context.Context, uc *UserCtx, names *gpodderNames, episodes map[model.PID]map[string]*model.Episode, a wdb.GpodderAction, id int64) error {
 	device, err := names.device(ctx, l, uc, a.DeviceID)
 	if err != nil {
@@ -165,7 +166,11 @@ func (l *Podcasts) gpodderApplyPlay(ctx context.Context, uc *UserCtx, names *gpo
 	// success there as it is everywhere else. The change is the stored
 	// action's, so the gpodder surface does not say it again as the
 	// server's own while the log keeps that action.
-	_, err = l.Playback.checkpoint(ctx, uc, apiPID(PrefixEpisode, ep.PID), *a.PositionSec*1000, recordedAt, playChange(id))
+	_, err = l.Playback.checkpoint(ctx, uc, apiPID(PrefixEpisode, ep.PID), *a.PositionSec*1000, placeWrite{
+		recordedAt: recordedAt,
+		by:         playChange(id),
+		atEnd:      a.TotalSec != nil && *a.TotalSec > 0 && *a.PositionSec >= *a.TotalSec,
+	})
 	return err
 }
 

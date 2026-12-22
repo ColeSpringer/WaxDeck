@@ -66,7 +66,7 @@ test('reported listens surface in stats and the year in review', async ({ app })
   const hoursTotal = app.stats.figure(/\d+h \d+m\s+listened/);
   await expect(hoursTotal.first()).toBeVisible();
   // Anchored, since every ranked row counts its listens too.
-  await expect(app.stats.figure(/^\d+\s+listens$/).first()).toBeVisible();
+  await expect(app.stats.figure(/^\d+\s+listens?$/).first()).toBeVisible();
 
   // The page opens on music, which the seeded track is. Podcasts hold
   // none of these listens; music again holds them all.
@@ -89,7 +89,7 @@ test('reported listens surface in stats and the year in review', async ({ app })
   // The server-wide recap aggregates every enrolled listener, which is
   // a number this test does not own and does not assert - what it
   // asserts is that the view renders a total at all.
-  await app.stats.openServerRecap(app.stats.figure('listeners counted in').first());
+  await app.stats.openServerRecap(app.stats.figure(/listeners? counted in/).first());
   await expect(app.stats.figure(/\d+h \d+m\s+listened together/).first()).toBeVisible();
 
   // The music top list ranks the seeded track's artist first, and the
@@ -98,14 +98,14 @@ test('reported listens surface in stats and the year in review', async ({ app })
   await app.stats.openTopEntry(0, 'Fixture Artist', app.music.entityShuffle());
 });
 
-// A listen too short to cross the played threshold moves no play state,
-// so only the server's own listens marker can tell an open stats page.
+// The listen is reported from outside the page, so only the server's own
+// listens marker can tell an open stats page that its total moved.
 test('a listen reported while stats is open moves its total', async ({ app }) => {
   const { pid } = await app.seed.item('Charlie Song');
   const listens = async () =>
     (await app.api.get('/stats/listening', { query: { range: '30d', mediaType: 'music' } }))
       .sessions;
-  const shown = (n: number) => app.stats.figure(new RegExp(`^${n}\\s+listens$`)).first();
+  const shown = (n: number) => app.stats.figure(new RegExp(`^${n}\\s+listens?$`)).first();
 
   await app.nav.enter('stats');
   const before = await listens();

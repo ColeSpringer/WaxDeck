@@ -505,8 +505,8 @@ class Subscription {
   final DateTime subscribedAt;
 
   /// How many of this show's cataloged episodes the caller has never started:
-  /// no saved position, and not past the played threshold (which is derived the
-  /// same way `played` is everywhere else - from the position reached against
+  /// no saved position, and not past the played threshold (which is derived as
+  /// an episode's `played` is everywhere - from the position reached against
   /// the episode's duration, never from a listened-milliseconds ratio). Started
   /// counts as handled, so a badge stops asking for something already underway;
   /// the `unplayed` episode filter and the episode row's own unheard marker use

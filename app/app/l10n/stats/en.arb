@@ -55,9 +55,15 @@
   "@statsCardFactDifferentThings": {
     "description": "Caption on the card under how many separate items were played. Lower case: it sits under a figure."
   },
-  "statsCardFactListeners": "listeners",
+  "statsCardFactListeners": "{count, plural, =1{listener} other{listeners}}",
   "@statsCardFactListeners": {
-    "description": "Caption on the server card under how many accounts it covers. Lower case: it sits under a figure."
+    "description": "Caption on the server card under how many accounts it covers. The figure is drawn above it, so the number is not repeated. Lower case: it sits under a figure.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "4"
+      }
+    }
   },
   "statsCardFormatSquare": "Square",
   "@statsCardFormatSquare": {
@@ -281,9 +287,15 @@
       }
     }
   },
-  "statsListensCaption": "listens",
+  "statsListensCaption": "{count, plural, =1{listen} other{listens}}",
   "@statsListensCaption": {
-    "description": "Caption under how many listens were recorded, the word each ranked row counts in. Lower case: it sits under a figure."
+    "description": "Caption under how many listens were recorded, the word each ranked row counts in. The figure is drawn above it, so the number is not repeated. Lower case: it sits under a figure.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "42"
+      }
+    }
   },
   "statsLoadError": "Could not load your listening stats",
   "@statsLoadError": {
@@ -491,9 +503,15 @@
   "@statsYearNothingPlayed": {
     "description": "Drawn in place of a recap for a year with no sessions in it."
   },
-  "statsYearParticipants": "listeners counted in",
+  "statsYearParticipants": "{count, plural, =1{listener counted in} other{listeners counted in}}",
   "@statsYearParticipants": {
-    "description": "Caption under how many accounts the server-wide recap covers. Lower case: it sits under a figure."
+    "description": "Caption under how many accounts the server-wide recap covers. The figure is drawn above it, so the number is not repeated. Lower case: it sits under a figure.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "4"
+      }
+    }
   },
   "statsYearPersonal": "My year",
   "@statsYearPersonal": {

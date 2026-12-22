@@ -4,6 +4,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
 import '../player/play_progress.dart';
+import '../player/session_registry.dart';
 import '../providers.dart';
 import '../shell/navigation_history.dart';
 import '../shell/semantics_ids.dart';
@@ -135,6 +136,7 @@ class _MarkOlderPlayedDialogState extends ConsumerState<MarkOlderPlayedDialog> {
     final container = ProviderScope.containerOf(context, listen: false);
     final messenger = container.read(shellMessengerProvider);
     final repository = container.read(repositoryProvider);
+    final playing = container.read(currentSessionRegistryProvider);
     var done = 0;
     String? failure;
     // The backlog walk is a paged read and can fail like any other.
@@ -161,7 +163,7 @@ class _MarkOlderPlayedDialogState extends ConsumerState<MarkOlderPlayedDialog> {
         final end = (at + _batch).clamp(0, episodes.length);
         final outcomes = await Future.wait(<Future<String?>>[
           for (final episode in episodes.sublist(at, end))
-            _checkpoint(l10n, repository, episode),
+            _checkpoint(l10n, repository, playing, episode),
         ]);
         for (final outcome in outcomes) {
           if (outcome == null) {
@@ -225,10 +227,14 @@ class _MarkOlderPlayedDialogState extends ConsumerState<MarkOlderPlayedDialog> {
   Future<String?> _checkpoint(
     AppLocalizations l10n,
     WaxDeckRepository repository,
+    CurrentSessionRegistry playing,
     EpisodeSummary episode,
   ) async {
     try {
-      await repository.putPlayState(episode.pid, episode.durationMs);
+      await playing.marking(
+        episode.pid,
+        () => repository.putPlayState(episode.pid, episode.durationMs),
+      );
       return null;
     } on WaxDeckApiException catch (e) {
       return explainError(l10n, e);

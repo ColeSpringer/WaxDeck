@@ -60,6 +60,9 @@ const baselineSchema = `
 	-- to leave a batch still being marked alone, and a replayed or
 	-- imported play is backdated by design, so started_at would leave
 	-- exactly those rows unprotected.
+	--
+	-- counted is whether the listen counted, decided once as the row is
+	-- first written, from the item's length then.
 	CREATE TABLE listen_sessions (
 		id            INTEGER PRIMARY KEY,
 		user_id       TEXT    NOT NULL,
@@ -74,6 +77,7 @@ const baselineSchema = `
 		source        TEXT    NOT NULL DEFAULT 'live',
 		received_at_ns INTEGER NOT NULL,
 		mark_state    INTEGER NOT NULL DEFAULT 0,
+		counted       INTEGER NOT NULL DEFAULT 0,
 		UNIQUE (user_id, session_id)
 	);
 	CREATE INDEX listen_sessions_by_item ON listen_sessions (user_id, item_pid, started_at_ns);
@@ -767,7 +771,13 @@ const baselineSchema = `
 		state         TEXT    NOT NULL,
 		active        INTEGER NOT NULL DEFAULT 1,
 		created_at_ns INTEGER NOT NULL,
-		updated_at_ns INTEGER NOT NULL
+		updated_at_ns INTEGER NOT NULL,
+		-- What the queue was built from, so that a user's ended rows
+		-- hold each queue once.
+		source_key    TEXT    NOT NULL DEFAULT '',
+		-- Whether it stands on a track. A user keeps so many ended rows
+		-- that do and so many that do not.
+		music         INTEGER NOT NULL DEFAULT 0
 	);
 	CREATE INDEX playback_sessions_user ON playback_sessions (user_id, active, updated_at_ns);
 

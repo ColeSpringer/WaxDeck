@@ -414,7 +414,7 @@ components:
 
 
             `listens` carries no `pid`: the caller's listening record grew
-            (a client's listens were accepted, or the server's stream
+            (a client's listen sessions were accepted, or the server's stream
             proxy recorded a radio tune-in starting or ending), so re-read
             the listening stats.
 

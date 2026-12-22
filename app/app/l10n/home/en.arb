@@ -5,9 +5,13 @@
   "@homeAddAction": {
     "description": "Opens the sheet that adds audio to the library. Both the top-right button on home and the action on its first-run empty state."
   },
+  "homeContinueLibrary": "Your library",
+  "@homeContinueLibrary": {
+    "description": "Name of a Continue listening card for a queue that was built from the whole library."
+  },
   "homeContinueTitle": "Continue listening",
   "@homeContinueTitle": {
-    "description": "Shelf of items with a saved position."
+    "description": "Shelf of what was left part way: items with a saved position, queues that stopped, and the last radio station."
   },
   "homeDownloadedTitle": "On this device",
   "@homeDownloadedTitle": {

@@ -42,8 +42,15 @@ type MediaItem struct {
 // are absolute: Index and PositionMS locate playback inside the loaded
 // items at the At instant. Finished means the whole load ran out (not
 // a single track ending; drivers advance through their items
-// themselves). Fatal means the endpoint is gone and the driver is
-// dead; the session ends.
+// themselves). Idle means the device holds no playback - stopped,
+// loaded and not started, its media or its app gone - so Index and
+// PositionMS say nothing: a stopped device answers zero for both.
+// Own means the device names what it plays as an item of the load, which
+// not every device can say. Unplaced means the report does not say where
+// playback is: the item is still loading, or the report is of the volume
+// alone. PositionMS is then zero and means nothing.
+// Fatal means the endpoint is gone and the
+// driver is dead; the session ends.
 type DriverEvent struct {
 	At         time.Time
 	Playing    bool
@@ -51,6 +58,9 @@ type DriverEvent struct {
 	PositionMS int64
 	Volume     *float64
 	Finished   bool
+	Idle       bool
+	Own        bool
+	Unplaced   bool
 	Fatal      bool
 	Err        error
 	// Load is the load or seek the observation describes, numbered as

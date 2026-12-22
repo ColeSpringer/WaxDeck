@@ -21,7 +21,9 @@ mixin _NowPlayingInstall
   ///
   /// Spoken word is untouched whatever the flag says: a book and a
   /// podcast come back to their checkpoints, which is what a checkpoint
-  /// is for. Only music starts at the head.
+  /// is for. Music starts at the head, a track of any length: the flag is
+  /// how a queue put back, and a card for a longer track part way through
+  /// ([_NowPlayingQueue.play]), ask for its place.
   ///
   /// Precedence: `_pendingPositionMs` still wins over both.
   /// `undoReplace`, `playPids(positionMs:)` and resume-after-error all
@@ -39,6 +41,7 @@ mixin _NowPlayingInstall
     _setPark(null);
     if (entry.queueId != _sessionEntryId) _sessionEntryLoaded = false;
     _sessionEntryId = entry.queueId;
+    if (_letGo?.entry.pid != entry.pid) _letGo = null;
     var positionMs = _pendingPositionMs;
     final useSaved = useSavedPosition || _pendingUseSaved;
     _entryUseSaved = useSaved;
@@ -52,6 +55,7 @@ mixin _NowPlayingInstall
     _pendingPaused = false;
     state = NowPlaying(entry: entry, item: _known[entry.pid], loading: true);
     TimelineSlot? slot;
+    var installed = false;
     try {
       // Live radio bypasses sessions; loading an item takes the engine
       // back, so the radio surface must stop claiming it - and stop its
@@ -86,6 +90,11 @@ mixin _NowPlayingInstall
           item.mediaType == MediaType.music) {
         positionMs = 0;
       }
+      final before = _before(entry);
+      final sameEntry = before?.entry.queueId == entry.queueId;
+      final marked = before != null && before.session.marked;
+      // The mark's own write is what the store would say.
+      if (marked && sameEntry) positionMs ??= before.atMs;
       // The head, not "unspecified": a retry after a failed start would
       // otherwise read the checkpoint and resume music mid-track.
       _entryPositionMs = positionMs;
@@ -101,9 +110,17 @@ mixin _NowPlayingInstall
               ref.read(queueControllerProvider),
             );
       if (_superseded(token)) return;
+      final farewell = _farewellFor(entry, positionMs: positionMs);
       final session = _build(
         item,
         initialPositionMs: positionMs,
+        // The same item taken up again or started over: a read would find
+        // what the session before this one wrote. A new entry resuming at
+        // the stored place takes its earlier place from there too.
+        placeBeforeMs: sameEntry || positionMs != null
+            ? (marked ? 0 : before?.placeMs)
+            : null,
+        marked: marked && sameEntry && positionMs != null,
         timeline: slot,
       );
       // The engine's owner changes as start() begins, so the outgoing
@@ -112,8 +129,8 @@ mixin _NowPlayingInstall
       // this point changed how the start lands; one after it reaches the
       // session, which folds it into its own load.
       final starting = session.start(autoplay: _startPlays ?? true);
-      _install(session, entry);
-      _startInstalled = true;
+      _install(session, entry, farewell);
+      _startInstalled = installed = true;
       _settleStartSeek(session);
       await starting;
       if (_superseded(token)) return;
@@ -129,6 +146,9 @@ mixin _NowPlayingInstall
       };
       state = NowPlaying(entry: entry, item: named, session: session);
       _sessionEntryLoaded = true;
+      // The place it read for itself is known now, and one that landed
+      // paused has nothing else to report it by.
+      if (positionMs == null) _connect.onPlaybackChanged();
       await _syncPreload();
     } on Object catch (error) {
       if (_superseded(token)) return;
@@ -139,8 +159,16 @@ mixin _NowPlayingInstall
       // session could let go while this one loaded: it has to let go
       // too, or Connect keeps reporting an endpoint playing an item that
       // never loaded, and anything reaching for the live session finds
-      // one that cannot drive the engine.
-      unawaited(_release(_session, _Farewell.stop));
+      // one that cannot drive the engine. One that failed before that lets
+      // go of the entry it took the place of.
+      unawaited(
+        _release(
+          _session,
+          installed
+              ? _Farewell.stop
+              : _farewellFor(entry, positionMs: positionMs),
+        ),
+      );
       _setSession(null);
       _settleStartSeek(null);
       if (slot != null) {
@@ -198,6 +226,7 @@ mixin _NowPlayingInstall
     _sessionEntryId = entry.queueId;
     _entryPositionMs = null;
     _entryUseSaved = false;
+    var installed = false;
     try {
       var item = _known[entry.pid];
       if (item == null) {
@@ -229,7 +258,8 @@ mixin _NowPlayingInstall
       final adopting = copy != null
           ? session.adoptCopy(copy)
           : session.adopt(armed.info!);
-      _install(session, entry);
+      _install(session, entry, _farewellFor(entry, positionMs: 0));
+      installed = true;
       // Published as soon as the session exists rather than once it
       // settles: the item is already playing and this session speaks
       // for it from here, so a crossing with the summary in hand
@@ -244,7 +274,12 @@ mixin _NowPlayingInstall
     } on Object catch (error) {
       if (_superseded(token)) return;
       debugPrint('playback rollover failed: $error');
-      unawaited(_release(_session, _Farewell.stop));
+      unawaited(
+        _release(
+          _session,
+          installed ? _Farewell.stop : _farewellFor(entry, positionMs: 0),
+        ),
+      );
       _setSession(null);
       // A roll-over is playback already running.
       _startFailed(entry, _known[entry.pid], error, meantToPlay: true);
@@ -315,6 +350,7 @@ mixin _NowPlayingInstall
     _feeder.clear();
     unawaited(_dropPreload());
     unawaited(_release(_session, _Farewell.stop));
+    _letGo = null;
     _setSession(null);
     state = NowPlaying.nothing;
   }
@@ -360,9 +396,36 @@ mixin _NowPlayingInstall
     await farewell;
   }
 
+  /// How the live session lets go for a start of [entry] at [positionMs]
+  /// (null reads the item's stored place): left behind for another item,
+  /// or for its own started afresh. A start that reads the place this
+  /// session writes (a lost timeline, a queue put back over itself, an
+  /// episode tapped again) carries it on instead, and has to find it.
+  _Farewell _farewellFor(QueueEntry entry, {required int? positionMs}) =>
+      positionMs == null && _liveEntry?.pid == entry.pid
+      ? _Farewell.stop
+      : _Farewell.leave;
+
+  /// What the session before a start of [entry] leaves it: the live one, or
+  /// the one last let go. Null for another item.
+  _LetGo? _before(QueueEntry entry) {
+    final live = _session;
+    final before = live == null ? _letGo : _leaving(live);
+    return before?.entry.pid == entry.pid ? before : null;
+  }
+
+  _LetGo _leaving(PlaybackSession session) => (
+    entry: _liveEntry!,
+    session: session,
+    placeMs: session.placeToHandOn,
+    atMs: session.standsAtMs,
+  );
+
   PlaybackSession _build(
     ItemSummary item, {
     int? initialPositionMs,
+    int? placeBeforeMs,
+    bool marked = false,
     TimelineSlot? timeline,
   }) => PlaybackSession(
     repository: ref.read(repositoryProvider),
@@ -372,6 +435,8 @@ mixin _NowPlayingInstall
     sync: ref.read(syncEngineProvider),
     downloads: ref.read(downloadManagerProvider),
     initialPositionMs: initialPositionMs,
+    placeBeforeMs: placeBeforeMs,
+    marked: marked,
     // Read at build, so a default changed mid-book does not re-rate
     // what is playing. The two domains keep separate defaults
     // because they are listened to differently: 1.5x is ordinary for
@@ -390,11 +455,13 @@ mixin _NowPlayingInstall
         : null,
   );
 
-  /// Makes [session] the live one: the previous session lets go, Connect
-  /// and the session registry are pointed here, and the feeds this layer
-  /// runs on hang off it.
-  void _install(PlaybackSession session, QueueEntry entry) {
-    unawaited(_release(_session, _Farewell.stop));
+  /// Makes [session] the live one: the previous session lets go as
+  /// [farewell] says, Connect and the session registry are pointed here,
+  /// and the feeds this layer runs on hang off it.
+  void _install(PlaybackSession session, QueueEntry entry, _Farewell farewell) {
+    unawaited(_release(_session, farewell));
+    _letGo = null;
+    _liveEntry = entry;
     _sessionEntryId = entry.queueId;
     _registry.register(session);
     _setSession(session);
@@ -408,6 +475,7 @@ mixin _NowPlayingInstall
       _preload = null;
       unawaited(_syncPreload());
     });
+    _seekedSub = session.seekLanded.listen((_) => _connect.onSeeked());
     session.reopening.addListener(_republishOpening);
     final sleepTimer = ref.read(sleepTimerProvider.notifier)
       // The chapter boundary belonged to the item that armed it: another
@@ -442,8 +510,8 @@ mixin _NowPlayingInstall
   /// the endpoint mirrors is whichever session owns the engine, and
   /// between these two calls that is nothing.
   ///
-  /// Returns the farewell rather than swallowing it. Three of the four
-  /// callers ignore it, which is the design; [goingAway] is the one
+  /// Returns the farewell rather than swallowing it. The other callers
+  /// ignore it, which is the design; [goingAway] is the one
   /// that has to know the checkpoint and the listen report landed
   /// before the process goes, and a session finalizes once - a second
   /// `handOver` beside this one returns on the disposed guard without
@@ -458,6 +526,7 @@ mixin _NowPlayingInstall
     unawaited(_failedSub?.cancel());
     unawaited(_moveFailedSub?.cancel());
     unawaited(_loadedSub?.cancel());
+    unawaited(_seekedSub?.cancel());
     unawaited(_positionFeed?.cancel());
     unawaited(_stopReachedSub?.cancel());
     _chapterEnd?.close();
@@ -465,14 +534,20 @@ mixin _NowPlayingInstall
     _failedSub = null;
     _moveFailedSub = null;
     _loadedSub = null;
+    _seekedSub = null;
     _positionFeed = null;
     _stopReachedSub = null;
     _chapterEnd = null;
     if (session == null) return Future<void>.value();
     session.reopening.removeListener(_republishOpening);
     _registry.unregister(session);
+    _letGo = switch (farewell) {
+      _Farewell.stop || _Farewell.handOver => _leaving(session),
+      _Farewell.leave || _Farewell.boundary => null,
+    };
     return switch (farewell) {
       _Farewell.stop => session.dispose(),
+      _Farewell.leave => session.leave(),
       _Farewell.boundary => session.finishAtBoundary(),
       _Farewell.handOver => session.handOver(),
     };

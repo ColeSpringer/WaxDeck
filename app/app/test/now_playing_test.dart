@@ -265,7 +265,11 @@ void main() {
         expect(reported.single.msPlayed, 4000);
         expect(reported.single.finished, isFalse);
         expect(h.repo.putPlayStateCalls.last.pid, _a);
-        expect(h.repo.putPlayStateCalls.last.positionMs, 4000);
+        expect(
+          h.repo.putPlayStateCalls.last.positionMs,
+          0,
+          reason: 'left for another item, a track goes back to its head',
+        );
       },
     );
 
@@ -1123,10 +1127,11 @@ void main() {
       // preload minted rather than resolving its own.
       expect(h.repo.playInfoCalls.where((c) => c.pid == _b), hasLength(1));
 
-      // The outgoing item is finalized at its own end, not at the
-      // engine's position, which by then belongs to the new item.
+      // The outgoing item is finalized as ended, which puts a track back
+      // at its head, not at the engine's position, which by then belongs
+      // to the new item.
       final checkpoint = h.repo.putPlayStateCalls.where((c) => c.pid == _a);
-      expect(checkpoint.last.positionMs, _trackMs);
+      expect(checkpoint.last.positionMs, 0);
       final reported = h.repo.reportedSessions.where((s) => s.pid == _a);
       expect(reported, hasLength(1));
       expect(reported.single.finished, isTrue);

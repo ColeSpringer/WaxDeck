@@ -422,3 +422,36 @@ func TestADormantRequestersHoldKeepsNothing(t *testing.T) {
 		t.Errorf("holds once the file went = %+v (%v), want none", holds, err)
 	}
 }
+
+// Playing the episode asked for again takes its finished mark off a while
+// in, which is not hearing it: the download stays until they finish it.
+func TestAHeardEpisodeBeingHeardAgainKeepsItsDownload(t *testing.T) {
+	s := newLandingShow(t)
+	s.keepTwo(t)
+	pid := s.episodes["Episode 1"]
+	mark := func(finished bool) {
+		t.Helper()
+		if _, err := s.svc.Playback.SetPlayed(s.ctx, s.admin, pid, true, finished, nil, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mark(true)
+	if err := s.svc.Podcasts.QueueEpisodeFetch(s.ctx, s.admin, pid); err != nil {
+		t.Fatal(err)
+	}
+	if !s.svc.Podcasts.DrainFetchQueue(s.ctx) {
+		t.Fatal("the fetch did not run")
+	}
+	// What a checkpoint does part way through a finished episode, whose
+	// fixture is too short to be half a minute in.
+	mark(false)
+	s.sweep(t)
+	if got := s.downloaded(t); !slices.Contains(got, "Episode 1") {
+		t.Fatalf("downloads while its requester hears it again = %v, want it kept", got)
+	}
+	mark(true)
+	s.sweep(t)
+	if got := s.downloaded(t); slices.Contains(got, "Episode 1") {
+		t.Errorf("downloads once they finished it again = %v, want it gone", got)
+	}
+}

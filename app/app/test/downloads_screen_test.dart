@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+// Override lives here rather than in the root library.
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck/src/artwork/artwork_store.dart';
 import 'package:waxdeck/src/artwork/artwork_store_io.dart';
@@ -16,19 +18,25 @@ import 'package:waxdeck/src/music/album_screen.dart';
 import 'package:waxdeck/src/music/music_controllers.dart';
 import 'package:waxdeck/src/notifications/notifications_controller.dart';
 import 'package:waxdeck/src/notifications/notifications_screen.dart';
+import 'package:waxdeck/src/player/now_playing_controller.dart';
+import 'package:waxdeck/src/providers.dart';
+import 'package:waxdeck/src/queue/queue_controller.dart';
+import 'package:waxdeck/src/queue/queue_state.dart';
 import 'package:waxdeck/src/settings/client_prefs.dart';
 import 'package:waxdeck/src/shell/async_sliver_face.dart';
 import 'package:waxdeck/src/shell/router.dart';
 import 'package:waxdeck/src/shell/routes.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck_api/waxdeck_api.dart'
-    show AlbumDetail, SessionState, WaxDeckUser;
-import 'package:waxdeck_data/waxdeck_data.dart';
+    show AlbumDetail, ItemSummary, SessionState, WaxDeckUser;
+import 'package:waxdeck_data/waxdeck_data.dart' hide QueueEntry;
+import 'package:waxdeck_player_testing/waxdeck_player_testing.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import 'app_host.dart';
 import 'artwork_fixtures.dart';
 import 'fakes.dart';
+import 'player_host.dart';
 
 const _track = 'tr-01JZX5N8QW3F4V9T2B7KDTRACK1';
 const _episode = 'tr-01JZX5N8QW3F4V9T2B7KDEP0001';
@@ -66,6 +74,55 @@ Future<MirrorDatabase> _mirror() async {
   return db;
 }
 
+Future<void> _addEpisode(MirrorDatabase db, String pid, String title) => db
+    .into(db.mirrorItems)
+    .insert(
+      MirrorItemsCompanion.insert(
+        pid: pid,
+        ulid: pid.substring(3),
+        mediaType: 'podcast',
+        title: title,
+        durationMs: 3600000,
+        sortKey: title.toLowerCase(),
+      ),
+    );
+
+/// [pid]'s mark as it is written while a listing of it is up.
+Future<void> _moveOn(
+  MirrorDatabase db,
+  String pid, {
+  required int positionMs,
+  bool finished = false,
+}) => db
+    .into(db.mirrorPlayStates)
+    .insertOnConflictUpdate(
+      MirrorPlayStatesCompanion.insert(
+        pid: pid,
+        positionMs: Value(positionMs),
+        finished: Value(finished),
+      ),
+    );
+
+/// Records whether each play asked for the item's saved place.
+class _AskedPlace extends RecordingNowPlaying {
+  _AskedPlace(this.plays) : super(<({String pid, int? positionMs})>[]);
+
+  final List<bool> plays;
+
+  @override
+  bool play(
+    List<ItemSummary> items, {
+    required QueueSource source,
+    int startIndex = 0,
+    bool shuffle = false,
+    int? positionMs,
+    bool useSavedPosition = false,
+  }) {
+    plays.add(useSavedPosition);
+    return true;
+  }
+}
+
 Finder _byId(String id) => find.byWidgetPredicate(
   (widget) => widget is Semantics && widget.properties.identifier == id,
 );
@@ -97,6 +154,8 @@ void main() {
     WifiOnlyGate? gate,
     MirrorDatabase? mirror,
     ArtworkStore? store,
+    FakeEngine? engine,
+    List<Override> extra = const <Override>[],
   }) async {
     downloads.setStored(stored);
     final db = mirror ?? await _mirror();
@@ -117,6 +176,7 @@ void main() {
       const DownloadsScreen(),
       container: appContainer(
         repo: repo,
+        engine: engine,
         mirror: db,
         downloads: downloads,
         artwork: store ?? artwork,
@@ -125,7 +185,10 @@ void main() {
           repository: repo,
           channelFactory: deadChannelFactory(),
         ),
-        extra: [if (gate != null) transferGateProvider.overrideWithValue(gate)],
+        extra: [
+          if (gate != null) transferGateProvider.overrideWithValue(gate),
+          ...extra,
+        ],
       ),
     );
   }
@@ -265,23 +328,77 @@ void main() {
     expect(shellMessageText(raisedMessage(tester)), 'Removed 1 episode');
   });
 
+  testWidgets('remove-finished goes by the marks as they are now', (
+    tester,
+  ) async {
+    const second = 'tr-01JZX5N8QW3F4V9T2B7KDEP0002';
+    final db = await _mirror();
+    await _addEpisode(db, second, 'Second Breakfast');
+    await pump(
+      tester,
+      mirror: db,
+      stored: <DownloadedItem>[_stored(_episode), _stored(second)],
+      positions: <String, int>{_episode: 3600000, second: 1200000},
+      finished: <String>{_episode},
+    );
+    // Since the list was read, one was taken up again and one heard out.
+    await _moveOn(db, _episode, positionMs: 1200000);
+    await _moveOn(db, second, positionMs: 3600000, finished: true);
+
+    await _tap(tester, SemanticsIds.downloadsOverflow);
+    await _tap(tester, SemanticsIds.downloadsRemoveFinished);
+
+    expect(downloads.removed, <String>[second]);
+    expect(shellMessageText(raisedMessage(tester)), 'Removed 1 episode');
+  });
+
+  test('the sweep keeps an episode taken up again since the list was '
+      'read', () async {
+    downloads.setStored(<DownloadedItem>[_stored(_episode)]);
+    final db = await _mirror();
+    final longAgo = DateTime.now().subtract(const Duration(days: 3));
+    await db
+        .into(db.mirrorPlayStates)
+        .insert(
+          MirrorPlayStatesCompanion.insert(
+            pid: _episode,
+            positionMs: const Value(3600000),
+            finished: const Value(true),
+            updatedAt: Value(longAgo),
+          ),
+        );
+    final repo = FakeRepository();
+    final container = appContainer(
+      repo: repo,
+      mirror: db,
+      downloads: downloads,
+      artwork: artwork,
+      sync: SyncEngine(
+        db: db,
+        repository: repo,
+        channelFactory: deadChannelFactory(),
+      ),
+    );
+    await container.read(downloadsProvider.future);
+    await _moveOn(db, _episode, positionMs: 1200000);
+
+    final removed = await container
+        .read(downloadsProvider.notifier)
+        .removeFinishedEpisodes(
+          finishedBefore: DateTime.now().subtract(const Duration(hours: 24)),
+        );
+
+    expect(removed, 0);
+    expect(downloads.removed, isEmpty);
+    expect(artwork.unpinned, isEmpty);
+  });
+
   test('the sweep waits out its grace window', () async {
     // Two finished episodes, one past the window and one not.
     const stale = 'tr-01JZX5N8QW3F4V9T2B7KDEP0002';
     downloads.setStored(<DownloadedItem>[_stored(_episode), _stored(stale)]);
     final db = await _mirror();
-    await db
-        .into(db.mirrorItems)
-        .insert(
-          MirrorItemsCompanion.insert(
-            pid: stale,
-            ulid: stale.substring(3),
-            mediaType: 'podcast',
-            title: 'Second Breakfast',
-            durationMs: 3600000,
-            sortKey: 'second breakfast',
-          ),
-        );
+    await _addEpisode(db, stale, 'Second Breakfast');
     for (final row in <(String, DateTime)>[
       (_episode, DateTime.now().subtract(const Duration(minutes: 10))),
       (stale, DateTime.now().subtract(const Duration(days: 3))),
@@ -323,7 +440,7 @@ void main() {
     final alive = container.listen(downloadsTidyBinderProvider, (_, _) {});
     addTearDown(alive.close);
     await container.read(downloadsProvider.future);
-    await Future<void>.delayed(Duration.zero);
+    await pumpEventQueue();
 
     expect(downloads.removed, <String>[stale]);
     expect(artwork.unpinned, <String>[stale]);
@@ -356,6 +473,113 @@ void main() {
     // `download` is what compares essence hashes per file and re-fetches
     // only what moved, so asking for everything is the stale sweep.
     expect(downloads.downloaded, containsAll(<String>[_track, _book]));
+  });
+
+  group('a row', () {
+    testWidgets('plays its stored item where it stands, from the mirror', (
+      tester,
+    ) async {
+      final queue = <({String pid, int? positionMs})>[];
+      await pump(
+        tester,
+        stored: <DownloadedItem>[
+          _stored(_track),
+          _stored(_episode),
+          _stored(_book),
+        ],
+        positions: <String, int>{_book: 900000},
+        extra: [
+          nowPlayingProvider.overrideWith(() => RecordingNowPlaying(queue)),
+        ],
+      );
+
+      for (final pid in <String>[_book, _episode, _track]) {
+        final row = _byId(SemanticsIds.downloadRow(pid));
+        expect(
+          tester.getSemantics(row.first),
+          isSemantics(isButton: true, hasTapAction: true),
+        );
+        await _tap(tester, SemanticsIds.downloadRow(pid));
+      }
+
+      expect(queue, <({String pid, int? positionMs})>[
+        (pid: _book, positionMs: null),
+        (pid: _episode, positionMs: null),
+        (pid: _track, positionMs: null),
+      ]);
+      expect(find.byType(DownloadsScreen), findsOneWidget);
+    });
+
+    testWidgets('heard on since the list was read plays from its new place', (
+      tester,
+    ) async {
+      final db = await _mirror();
+      final engine = FakeEngine(mediaDuration: const Duration(hours: 1));
+      await pump(
+        tester,
+        mirror: db,
+        stored: <DownloadedItem>[_stored(_episode)],
+        positions: <String, int>{_episode: 300000},
+        engine: engine,
+      );
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(DownloadsScreen)),
+      );
+      // Heard on to 40:00, on the server and on the mirror behind it.
+      (container.read(
+        repositoryProvider,
+      ) as FakeRepository).playPositions[_episode] = 2400000;
+      await _moveOn(db, _episode, positionMs: 2400000);
+
+      await _tap(tester, SemanticsIds.downloadRow(_episode));
+
+      expect(engine.position, const Duration(minutes: 40));
+      container.read(queueControllerProvider.notifier).clear();
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('of a long track asks for the place it was given since', (
+      tester,
+    ) async {
+      final db = await _mirror();
+      final plays = <bool>[];
+      await pump(
+        tester,
+        mirror: db,
+        stored: <DownloadedItem>[_stored(_track)],
+        extra: [nowPlayingProvider.overrideWith(() => _AskedPlace(plays))],
+      );
+      await _moveOn(db, _track, positionMs: 2400000);
+
+      await _tap(tester, SemanticsIds.downloadRow(_track));
+
+      expect(plays, <bool>[true]);
+    });
+
+    testWidgets('with no catalog entry, or still downloading, takes no tap', (
+      tester,
+    ) async {
+      const gone = 'tr-01JZX5N8QW3F4V9T2B7KDGONE001';
+      await pump(
+        tester,
+        stored: <DownloadedItem>[
+          _stored(gone),
+          const DownloadedItem(
+            pid: _track,
+            sizeBytes: 4194304,
+            files: 1,
+            complete: false,
+          ),
+        ],
+      );
+
+      for (final pid in <String>[gone, _track]) {
+        expect(
+          tester.getSemantics(_byId(SemanticsIds.downloadRow(pid)).first),
+          isSemantics(isButton: false, hasTapAction: false),
+        );
+      }
+    });
   });
 
   group('transfers in flight', () {

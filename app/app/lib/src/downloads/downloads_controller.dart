@@ -6,6 +6,7 @@ import 'package:waxdeck_data/waxdeck_data.dart';
 
 import '../artwork/artwork_providers.dart';
 import '../auth/auth_controller.dart';
+import '../player/play_progress.dart';
 import '../providers.dart';
 import '../settings/client_prefs.dart';
 import '../sync/sync_providers.dart';
@@ -27,6 +28,12 @@ class DownloadEntry {
   /// server: this screen is the one most likely to be open with no
   /// network, and a played dot that needs a round trip is no dot at all.
   final PlayState? progress;
+
+  /// [progress] as the play button's label reads it.
+  PlayProgress get place => switch (progress) {
+    final state? => PlayProgress.of(state),
+    null => PlayProgress.none,
+  };
 
   String get pid => record.pid;
   String get title => item?.title ?? pid;
@@ -201,28 +208,39 @@ class DownloadsController extends AsyncNotifier<DownloadsState> {
 
   /// Episodes only: a book played through is one somebody may want
   /// again. Sequential for [removeAll]'s reason. [finishedBefore] is the
-  /// sweep's grace window; the menu item passes none.
+  /// sweep's grace window; the menu item passes none. Each mark is read
+  /// again before its file goes: the listing's can be hours old, and an
+  /// episode taken up again since keeps its file.
   Future<int> removeFinishedEpisodes({DateTime? finishedBefore}) async {
     final port = _port;
     if (port == null) return 0;
     final store = ref.read(artworkStoreProvider);
-    final done = <DownloadEntry>[
+    final sync = ref.read(syncEngineProvider);
+    final episodes = <DownloadEntry>[
       for (final entry in state.value?.stored ?? const <DownloadEntry>[])
-        if (entry.mediaType == MediaType.podcast &&
-            (finishedBefore == null
-                ? entry.finished
-                : entry.finishedBefore(finishedBefore)))
-          entry,
+        if (entry.mediaType == MediaType.podcast) entry,
     ];
-    for (final entry in done) {
+    var removed = 0;
+    for (final listed in episodes) {
+      final entry = DownloadEntry(
+        record: listed.record,
+        item: listed.item,
+        progress: await sync?.localPlayState(listed.pid),
+      );
+      if (finishedBefore == null
+          ? !entry.finished
+          : !entry.finishedBefore(finishedBefore)) {
+        continue;
+      }
       await port.remove(entry.pid);
       await store.unpin(entry.pid);
+      removed++;
     }
-    if (done.isNotEmpty) {
+    if (removed > 0) {
       ref.invalidateSelf();
       await future;
     }
-    return done.length;
+    return removed;
   }
 
   /// Asks for every held item again.

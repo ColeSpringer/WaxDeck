@@ -1,6 +1,8 @@
 import { test, expect } from './fixtures';
+import { App, T, clickUntilRequested } from './driver';
 import { SemanticsIds } from './semantics-ids';
 import { emptyFirstPages } from './support/listings';
+import { MediaTraffic } from './support/media';
 
 // The landing surface over the real stack: shelves drawn from the
 // discovery lists, the account menu in the top app bar rather than in the
@@ -185,10 +187,10 @@ test('an album pinned from its own screen turns up on home', async ({
 test('continue listening holds a book part way through with no play counted', async ({
   app,
 }) => {
-  // Spoken word joins the shelf from its first saved position, where a
-  // track waits for a counted play: a chapter is seldom finished in one
-  // sitting, and a listen that stops short counts none. Seeded rather than
-  // played, so no listen is reported at all.
+  // Spoken word joins the shelf from its first saved position: a chapter
+  // is seldom finished in one sitting, and a listen that stops short
+  // counts none. Seeded rather than played, so no listen is reported at
+  // all.
   const book = await app.seed.book('The Chaptered Fixture');
   await app.seed.setPosition(book.pid, 2000);
 
@@ -197,16 +199,132 @@ test('continue listening holds a book part way through with no play counted', as
   await expect(app.home.card('continue', book.pid)).toBeVisible();
 });
 
+/// Plays the fixture album with `track` held mid-fetch, so playback comes
+/// to rest part way through it and the queue moves only when a test moves
+/// it; the tracks are seconds long and would march past the assertions.
+async function playAlbumUpTo(app: App, traffic: MediaTraffic, track: string): Promise<string> {
+  const { pid } = await app.seed.item(track);
+  await traffic.holdFromTop(app.seed, pid);
+  await app.music.playAlbumOf(pid);
+  return pid;
+}
+
+/// Pauses on `pid`, and loads Home over it: the page going is what ends
+/// the session. Answers the one queue it left.
+async function leaveWhileOn(app: App, pid: string) {
+  await app.player.pauseDocked();
+  await expect
+    .poll(
+      async () => {
+        const live = (await app.api.get('/player/sessions')).sessions[0];
+        return live?.playing === false ? live.entries?.[live.index]?.pid : undefined;
+      },
+      { message: 'the server should hold the queue paused on the track' },
+    )
+    .toBe(pid);
+  await app.nav.enter('home');
+  let left: Awaited<ReturnType<typeof stopped>> = [];
+  await expect
+    .poll(async () => (left = await stopped(app)).length, {
+      message: 'the queue should be one to come back to',
+    })
+    .toBe(1);
+  return left[0];
+}
+
+const stopped = async (app: App) => (await app.api.get('/player/sessions/history')).sessions;
+
+test('an album left part way comes back from continue listening', async ({ app }) => {
+  const traffic = await MediaTraffic.watch(app.page);
+  const alpha = await playAlbumUpTo(app, traffic, 'Alpha Song');
+  await expect
+    .poll(() => traffic.furthest(alpha), { message: 'the track should be part way through' })
+    .toBeGreaterThan(0.1);
+  const left = await leaveWhileOn(app, alpha);
+  expect(left.source?.kind).toBe('album');
+  expect(left.index).toBe(0);
+  expect(left.positionMs).toBeGreaterThan(100);
+
+  // One card, called by the album and the track it stopped on, and none
+  // for the track itself.
+  await app.home.revealShelf('continue');
+  const card = app.home.card('continue', left.id);
+  await expect(card).toHaveAccessibleName(/Fixture Album.*Alpha Song/s);
+  await expect(app.home.card('continue', alpha)).toHaveCount(0);
+
+  // A tap plays it on from there, with everything that followed it.
+  await clickUntilRequested(app.page, card, (req) =>
+    req.url().includes(`/items/${alpha}/play-info`),
+  );
+  await expect
+    .poll(async () => (await traffic.played(alpha))?.from ?? -1, {
+      message: 'the album should play on',
+    })
+    .toBeGreaterThan(left.positionMs / 1000 - 0.05);
+  await expect
+    .poll(async () => (await app.api.get('/player/sessions')).sessions[0]?.entries?.length)
+    .toBe(left.entries.length);
+  // It is playing, so it is not one to come back to.
+  await expect(card).toHaveCount(0);
+});
+
+test('after Next the card names the track it moved to', async ({ app, page }) => {
+  const traffic = await MediaTraffic.watch(app.page);
+  await playAlbumUpTo(app, traffic, 'Alpha Song');
+  const { pid: bravo } = await app.seed.item('Bravo Song');
+  await traffic.holdFromTop(app.seed, bravo);
+  await clickUntilRequested(page, app.player.deckNext(), (req) =>
+    req.url().includes(`/items/${bravo}/play-info`),
+  );
+  const left = await leaveWhileOn(app, bravo);
+
+  await app.home.revealShelf('continue');
+  await expect(app.home.card('continue', left.id)).toHaveAccessibleName(
+    /Fixture Album.*Bravo Song/s,
+  );
+});
+
+test('a queue that ran out leaves nothing to come back to', async ({ app, page }) => {
+  // Without the mix that would otherwise keep it going.
+  await app.page.route(
+    (url) => url.pathname.endsWith('/mixes/instant'),
+    (route) => route.abort(),
+  );
+  const { pid } = await app.seed.item('Alpha Song');
+  await app.seed.setPosition(pid, 0);
+  await app.music.playAlbumOf(pid);
+  await expect
+    .poll(
+      async () => {
+        const live = (await app.api.get('/player/sessions')).sessions[0];
+        return live !== undefined && !live.playing && live.index === live.entries!.length - 1;
+      },
+      { message: 'the album should play out', timeout: T.fetch },
+    )
+    .toBe(true);
+
+  const read = page.waitForResponse(
+    (r) => r.url().endsWith('/player/sessions/history') && r.ok(),
+    { timeout: T.nav },
+  );
+  await app.nav.enter('home');
+  await read;
+  await expect.poll(async () => (await stopped(app)).length).toBe(1);
+  // The player topic has it read again, so a card would have come by the
+  // time the shelves below are drawn.
+  await app.home.revealShelf('most-played');
+  await expect(app.home.shelf('continue')).toHaveCount(0);
+});
+
 test("a shelf card's menu reaches the album and the editor door", async ({
   app,
 }) => {
-  // The continue shelf draws from this account's own play state, so its
-  // contents are owned pids alone - deterministic under parallel
-  // workers, where the library-wide shelves shuffle as other accounts
-  // upload. A track joins it once a play of it has counted, which only a
-  // real listen does (a direct played-flag edit deliberately never stamps
-  // last_played_at), so a listen past the music threshold is reported and
-  // the track then left mid-way: heard before, in progress now.
+  // Most played draws from this account's own listens, so its contents
+  // are owned pids alone - deterministic under parallel workers, where the
+  // library-wide shelves shuffle as other accounts upload. A track joins it
+  // once a play of it has counted, which only a real listen does (a direct
+  // played-flag edit deliberately never stamps last_played_at), so a
+  // listen past the music threshold is reported.
   const { pid } = await app.seed.item('Bravo Song');
   await app.api.post('/listens', {
     data: {
@@ -222,11 +340,10 @@ test("a shelf card's menu reaches the album and the editor door", async ({
       ],
     },
   });
-  await app.seed.setPosition(pid, 1000);
 
   await app.nav.enter('home');
-  await app.home.revealShelf('continue');
-  await expect(app.home.card('continue', pid)).toBeVisible();
+  await app.home.revealShelf('most-played');
+  await expect(app.home.card('most-played', pid)).toBeVisible();
 
   // A right click is the card's overflow gesture; the sheet's "Go to
   // album" lands on the release the card belongs to. The album screen
@@ -237,7 +354,7 @@ test("a shelf card's menu reaches the album and the editor door", async ({
   // strip, which the screen omits for an album carrying no identity
   // fields, as the fixture album does.
   await app.home.chooseFromCardMenu(
-    'continue',
+    'most-played',
     pid,
     app.home.control(SemanticsIds.itemMenuGoAlbum),
     app.home.control(SemanticsIds.albumTrackMore(0)),
@@ -250,8 +367,8 @@ test("a shelf card's menu reaches the album and the editor door", async ({
   // would refuse. The door itself, and the editor behind it, belong to
   // the accounts that can use them.
   await app.nav.enter('home');
-  await app.home.revealShelf('continue');
-  await app.home.openCardMenu('continue', pid);
+  await app.home.revealShelf('most-played');
+  await app.home.openCardMenu('most-played', pid);
   await expect(app.home.control(SemanticsIds.itemMenuGoArtist)).toBeVisible();
   await expect(app.metadata.editEntry(pid)).toBeHidden();
 });

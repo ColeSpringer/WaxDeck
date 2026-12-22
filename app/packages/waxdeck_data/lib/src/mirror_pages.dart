@@ -128,21 +128,40 @@ Future<List<String>> mirrorDownloadedPids(
   return [for (final row in await query.get()) row.read(t.pid)!];
 }
 
-/// Pids with listening progress (a position past the start, not yet
-/// finished), most recently updated first. Feeds the Auto browse
-/// tree's Continue folder.
-Future<List<String>> mirrorInProgressPids(
+/// Items left part way (a position past the start, not finished), the most
+/// recent first, with when each was. Music counts from [longTrack] on:
+/// anything shorter keeps no place of its own, and is carried on by the
+/// queue it was heard in. Feeds the Auto browse tree's Continue folder.
+Future<List<({ItemSummary item, DateTime? at})>> mirrorInProgress(
   MirrorDatabase db, {
+  required Duration longTrack,
   int limit = 50,
 }) async {
-  final rows =
-      await (db.select(db.mirrorPlayStates)
-            ..where((t) => t.positionMs.isBiggerThanValue(0))
-            ..where((t) => t.finished.equals(false))
-            ..orderBy([(t) => OrderingTerm.desc(t.updatedAt)])
-            ..limit(limit))
-          .get();
-  return [for (final r in rows) r.pid];
+  final items = db.mirrorItems;
+  final states = db.mirrorPlayStates;
+  final query =
+      db.select(states).join([
+          innerJoin(items, items.pid.equalsExp(states.pid)),
+        ])
+        ..where(states.positionMs.isBiggerThanValue(0))
+        ..where(states.finished.equals(false))
+        ..where(
+          items.mediaType.equals(MediaType.music.wireName).not() |
+              items.durationMs.isBiggerOrEqualValue(longTrack.inMilliseconds),
+        )
+        ..orderBy([OrderingTerm.desc(states.updatedAt)])
+        ..limit(limit);
+  final rows = await query.get();
+  final summaries = await _summaries(
+    db,
+    [for (final row in rows) row.readTable(items)],
+    null,
+    null,
+  );
+  return [
+    for (final (i, row) in rows.indexed)
+      (item: summaries[i], at: row.readTable(states).updatedAt),
+  ];
 }
 
 /// The pid the mirror holds for [pid]'s item when that is another one.

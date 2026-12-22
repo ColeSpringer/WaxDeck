@@ -104,6 +104,9 @@ type mediaState struct {
 	currentItem int
 	posBase     float64
 	clockBase   float64
+	// loadingItem and extended say what an IDLE receiver is loading.
+	loadingItem int
+	extended    string
 }
 
 // senderConn serializes writes to one sender, so replies and
@@ -158,6 +161,8 @@ type Receiver struct {
 	// announceLoad makes the next load broadcast its own status before
 	// the reply goes out.
 	announceLoad bool
+	// bareReply makes the next load's answer name no media session.
+	bareReply bool
 	// keepSessionID makes loads keep the media session id, which some
 	// receivers do.
 	keepSessionID bool
@@ -358,6 +363,15 @@ func (r *Receiver) handleMedia(sc *senderConn, msg castv2.Message, req request) 
 	}
 	r.actions = append(r.actions, req.Type)
 	switch req.Type {
+	case "PLAY", "PAUSE", "STOP", "SEEK":
+		if req.MediaSessionID != r.media.sessionID {
+			r.mu.Unlock()
+			sc.send(reply(msg, castv2.NamespaceMedia,
+				fmt.Sprintf(`{"type":"INVALID_REQUEST","requestId":%d,"reason":"INVALID_MEDIA_SESSION_ID"}`, req.RequestID)))
+			return
+		}
+	}
+	switch req.Type {
 	case "LOAD":
 		if r.loadFailure != "" {
 			reason := r.loadFailure
@@ -447,6 +461,10 @@ func (r *Receiver) handleMedia(sc *senderConn, msg castv2.Message, req request) 
 		r.announceLoad = false
 	}
 	payload := r.mediaStatusLocked(req.RequestID)
+	if isLoad && r.bareReply {
+		r.bareReply = false
+		payload = fmt.Sprintf(`{"type":"MEDIA_STATUS","requestId":%d,"status":[]}`, req.RequestID)
+	}
 	fetch := r.fetch
 	var urls []string
 	if fetch {
@@ -526,6 +544,17 @@ func (r *Receiver) mediaStatusLocked(requestID int) string {
 		if r.media.currentItem != 0 {
 			status["currentItemId"] = r.media.currentItem
 		}
+		if r.media.loadingItem != 0 {
+			status["loadingItemId"] = r.media.loadingItem
+		}
+		if r.media.extended != "" {
+			status["extendedStatus"] = map[string]any{"playerState": r.media.extended}
+		}
+		for _, e := range r.media.items {
+			if e.itemID == r.media.currentItem {
+				status["media"] = e.media
+			}
+		}
 		if len(r.media.items) > 1 {
 			items := make([]any, 0, len(r.media.items))
 			for _, e := range r.media.items {
@@ -544,18 +573,20 @@ func (r *Receiver) mediaStatusLocked(requestID int) string {
 func (r *Receiver) broadcast() {
 	r.mu.Lock()
 	payload := r.mediaStatusLocked(0)
+	r.mu.Unlock()
+	r.sendAll(transportID, castv2.NamespaceMedia, payload)
+}
+
+// sendAll sends one message to every connected sender.
+func (r *Receiver) sendAll(source, namespace, payload string) {
+	r.mu.Lock()
 	conns := make([]*senderConn, 0, len(r.conns))
 	for sc := range r.conns {
 		conns = append(conns, sc)
 	}
 	r.mu.Unlock()
 	for _, sc := range conns {
-		sc.send(castv2.Message{
-			SourceID:      transportID,
-			DestinationID: "*",
-			Namespace:     castv2.NamespaceMedia,
-			PayloadUTF8:   payload,
-		})
+		sc.send(castv2.Message{SourceID: source, DestinationID: "*", Namespace: namespace, PayloadUTF8: payload})
 	}
 }
 
@@ -594,6 +625,27 @@ func (r *Receiver) AnnounceNextLoad() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.announceLoad = true
+}
+
+// AnswerNextLoadBare makes the next load's reply carry no status, so the
+// media session it plays under is first named by a later one.
+func (r *Receiver) AnswerNextLoadBare() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.bareReply = true
+}
+
+// LoadFromElsewhere has another sender load url into the running receiver
+// and play it at seconds, which every connected sender is told.
+func (r *Receiver) LoadFromElsewhere(url string, seconds float64) {
+	r.mu.Lock()
+	r.newSessionLocked()
+	r.media.items = []queueEntry{{itemID: 1, media: mediaJSON{ContentID: url}}}
+	r.media.currentItem = 1
+	r.media.posBase, r.media.clockBase = seconds, r.clock
+	r.media.playerState, r.media.idleReason = "PLAYING", ""
+	r.mu.Unlock()
+	r.broadcast()
 }
 
 // KeepSessionID makes every load keep the media session id the first
@@ -643,6 +695,55 @@ func (r *Receiver) FinishCurrent() {
 	r.media.currentItem = 0
 	r.mu.Unlock()
 	r.broadcast()
+}
+
+// LoadNext has the receiver come to the end of an item and load the next
+// of its queue: IDLE with FINISHED, and what it is doing in the item it
+// names or in its extended status.
+func (r *Receiver) LoadNext(named bool) {
+	r.mu.Lock()
+	r.media.posBase = 0
+	r.media.playerState, r.media.idleReason = "IDLE", "FINISHED"
+	if named {
+		r.media.loadingItem = r.media.currentItem + 1
+	} else {
+		r.media.extended = "LOADING"
+	}
+	r.mu.Unlock()
+	r.broadcast()
+}
+
+// StartNext has the item being loaded play.
+func (r *Receiver) StartNext() {
+	r.mu.Lock()
+	r.media.currentItem++
+	r.media.loadingItem, r.media.extended = 0, ""
+	r.media.posBase, r.media.clockBase = 0, r.clock
+	r.media.playerState, r.media.idleReason = "PLAYING", ""
+	r.mu.Unlock()
+	r.broadcast()
+}
+
+// StopCurrent stops playback the way a voice command or another app
+// does: IDLE at zero with the reason given, broadcast to every sender.
+func (r *Receiver) StopCurrent(idleReason string) {
+	r.mu.Lock()
+	r.media.posBase = 0
+	r.media.playerState = "IDLE"
+	r.media.idleReason = idleReason
+	r.mu.Unlock()
+	r.broadcast()
+}
+
+// QuitApp closes the running app the way a device does for another one,
+// or when told to stop casting: a RECEIVER_STATUS naming no app is all a
+// sender hears of it.
+func (r *Receiver) QuitApp() {
+	r.mu.Lock()
+	r.launched = ""
+	payload := r.receiverStatusLocked(0)
+	r.mu.Unlock()
+	r.sendAll("receiver-0", castv2.NamespaceReceiver, payload)
 }
 
 // Advance steps the mock clock: PLAYING positions move by seconds.

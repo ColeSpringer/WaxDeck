@@ -15,6 +15,7 @@ mixin FakePlayer on FakeRepositoryState implements PlayerApi {
       double? rate,
       String? repeat,
       bool? shuffle,
+      PlaybackQueueSource? source,
       String? handoffFrom,
     })
   >
@@ -146,6 +147,7 @@ mixin FakePlayer on FakeRepositoryState implements PlayerApi {
     double? rate,
     String? repeat,
     bool? shuffle,
+    PlaybackQueueSource? source,
     String? handoffFrom,
   }) async {
     final error = createSessionError;
@@ -158,6 +160,7 @@ mixin FakePlayer on FakeRepositoryState implements PlayerApi {
       rate: rate,
       repeat: repeat,
       shuffle: shuffle,
+      source: source,
       handoffFrom: handoffFrom,
     ));
     return PlaybackSessionInfo(

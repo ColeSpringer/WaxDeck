@@ -1916,14 +1916,17 @@ func TestMigrateSpotifySkipIsNotAPlay(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	sum := f.runMigration(t, ctx, MigrationRequest{
-		Source: "spotify", ExportID: staged.PID, History: true, Stars: true,
-	})
-	if sum.Listens != 3 {
-		t.Fatalf("listens = %d, want every play recorded: %+v", sum.Listens, sum)
+	// All three are recorded; what is counted, by the play count, Stats and
+	// the summary of a dry run and a real one alike, is the one that was
+	// actually listened to.
+	for _, dry := range []bool{true, false} {
+		sum := f.runMigration(t, ctx, MigrationRequest{
+			Source: "spotify", ExportID: staged.PID, History: true, Stars: true, DryRun: dry,
+		})
+		if sum.Listens != 1 {
+			t.Fatalf("dry run %v: listens = %d, want the one that counted: %+v", dry, sum.Listens, sum)
+		}
 	}
-	// Recorded, all three; counted, only the one that was actually
-	// listened to.
 	if st := f.playState(t, ctx, alpha); st.PlayCount != 1 {
 		t.Fatalf("play count = %d, want the one real play", st.PlayCount)
 	}

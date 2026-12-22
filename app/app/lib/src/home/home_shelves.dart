@@ -2,8 +2,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 
+import '../connect/connect_providers.dart';
 import '../l10n/l10n.dart';
 import '../library/page_walk.dart';
+import '../player/long_track.dart';
 import '../player/play_progress.dart';
 import '../podcasts/podcast_shelves.dart';
 import '../providers.dart';
@@ -48,8 +50,8 @@ const HomeShelfItems _emptyShelf = (
 /// [withProgress] asks for the caller's positions alongside the rows.
 /// Only the shelves that draw a ring want every one: the rest are about
 /// what a thing is rather than how far through it you are. They still
-/// read their spoken word's, whose press resumes and whose label says so;
-/// a page of music asks for none.
+/// read those of what [keepsPlace], whose press resumes and whose label says
+/// so; a page of ordinary tracks asks for none.
 Future<HomeShelfItems> readShelf(
   Ref ref,
   DiscoveryList list, {
@@ -74,7 +76,7 @@ Future<HomeShelfItems> readShelf(
       seed ??= page.seed;
       final pids = <String>[
         for (final item in page.items)
-          if (withProgress || item.mediaType != MediaType.music) item.pid,
+          if (withProgress || keepsPlace(item)) item.pid,
       ];
       if (pids.isEmpty) return page;
       final List<PlayState> read;
@@ -104,17 +106,29 @@ Future<HomeShelfItems> readShelf(
   );
 }
 
-/// What the caller is part way through, across every medium, most
-/// recently progressed first.
-///
-/// The server's in-progress list: an episode or a book from its first
-/// saved position, whether or not a play has counted, and a track only
-/// once one has, so a track skipped a few seconds in is not offered back
-/// as something to carry on with.
+/// Whether [item] comes back to where it was left: spoken word, and a long
+/// track.
+bool keepsPlace(ItemSummary item) =>
+    item.mediaType != MediaType.music ||
+    isLongTrack(item.mediaType, item.durationMs);
+
+/// The items the caller is part way through, across every medium, most
+/// recently progressed first: the server's in-progress list. Music shorter
+/// than a long track is carried on by its queue instead, which
+/// [sessionHistoryProvider] holds.
 final continueListeningShelfProvider =
     FutureProvider.autoDispose<HomeShelfItems>(
       (ref) => readShelf(ref, DiscoveryList.inProgress, withProgress: true),
     );
+
+/// The listen counted last, null where nothing has been. What says whether
+/// radio was the last thing played, and which station.
+final newestListenProvider = FutureProvider.autoDispose<ListenLogEntry?>((
+  ref,
+) async {
+  final log = await ref.watch(repositoryProvider).listListenLog(limit: 1);
+  return log.sessions.firstOrNull;
+});
 
 /// What the library gained most recently.
 final recentlyAddedShelfProvider = FutureProvider.autoDispose<HomeShelfItems>(
@@ -313,12 +327,16 @@ final List<ProviderBase<Object?>> homeUserShelfProviders =
 /// The episode shelf is invalidated beside the rest rather than listed
 /// in [homeShelfProviders]: it belongs to the podcast domain, the
 /// invalidation fan-out already reaches it from there, and listing it
-/// twice would have the fan-out refetch it twice per hint.
+/// twice would have the fan-out refetch it twice per hint. The stopped
+/// queues and the last listen are beside it because a change of the
+/// catalog moves neither.
 Future<void> refreshHome(WidgetRef ref) async {
   for (final provider in homeShelfProviders) {
     ref.invalidate(provider);
   }
   ref.invalidate(latestEpisodesProvider);
+  ref.invalidate(sessionHistoryProvider);
+  ref.invalidate(newestListenProvider);
   // The review banner is on this screen too, and the pull gesture is
   // the one way somebody asks home to re-check itself.
   ref.invalidate(pendingReviewCountProvider);

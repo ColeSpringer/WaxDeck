@@ -240,7 +240,7 @@ func (l *Playback) SaveSubsonicBookmark(ctx context.Context, uc *UserCtx, apiIte
 		return &Error{Kind: KindInternal, Err: err}
 	}
 	if resume {
-		if _, err := l.Checkpoint(ctx, uc, pid, positionMS, nil); err != nil {
+		if _, err := l.checkpointKeepingFinished(ctx, uc, pid, positionMS, nil); err != nil {
 			return err
 		}
 	}
@@ -259,7 +259,7 @@ func (l *Playback) DeleteSubsonicBookmark(ctx context.Context, uc *UserCtx, apiI
 		return &Error{Kind: KindInternal, Err: err}
 	}
 	if bookmarkIsResume(it.Kind) {
-		if _, err := l.Checkpoint(ctx, uc, pid, 0, nil); err != nil {
+		if _, err := l.checkpointKeepingFinished(ctx, uc, pid, 0, nil); err != nil {
 			return err
 		}
 	}

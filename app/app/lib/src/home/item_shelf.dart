@@ -41,10 +41,7 @@ class ItemShelf extends ConsumerWidget {
     required this.shelf,
     required this.title,
     required this.provider,
-    this.withProgress = false,
-    this.orderedByProgress = false,
     this.allLocation,
-    this.tapResumes = false,
   });
 
   /// The handle stem, and what a spec calls this shelf. Not the title: a
@@ -54,72 +51,45 @@ class ItemShelf extends ConsumerWidget {
   final String title;
   final FutureProvider<HomeShelfItems> provider;
 
-  /// Whether cards draw a progress ring and a remaining-time readout.
-  final bool withProgress;
-
-  /// Whether the list is ordered by progress, most recent first, so a
-  /// position the stream reports reorders it as well as moving a ring.
-  /// Only with [withProgress], whose reports it reads.
-  final bool orderedByProgress;
-
   /// Where "Show all" goes, on the shelves that have a surface behind
   /// them. The collection shelves do not: nothing enumerates "never
   /// played" but the shelf itself, and a door onto a screen that does not
   /// exist is worse than no door.
   final String? allLocation;
 
-  /// Whether a book's or an episode's tap carries it on in place rather
-  /// than opening its screen, for the shelf that exists to continue. The
-  /// screen is in the card's menu instead; a track plays either way.
-  final bool tapResumes;
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final async = ref.watch(provider);
     if (!async.hasValue) {
-      if (async.hasError) {
-        return SliverToBoxAdapter(
-          child: Semantics(
-            container: true,
-            explicitChildNodes: true,
-            identifier: SemanticsIds.shelf(shelf),
-            child: Padding(
-              padding:
-                  WaxSizeClass.of(context).gutter +
-                  const EdgeInsets.only(bottom: WaxSpace.s24),
-              child: SectionHeader(
+      return SliverToBoxAdapter(
+        child: async.hasError
+            ? FailedShelf(
+                shelf: shelf,
                 title: title,
-                actionLabel: context.l10n.homeShelfRetry,
-                onAction: () => ref.invalidate(provider),
-              ),
-            ),
-          ),
-        );
-      }
-      return SliverToBoxAdapter(child: DelayedShelfSkeleton(title: title));
+                onRetry: () => ref.invalidate(provider),
+              )
+            : DelayedShelfSkeleton(title: title),
+      );
     }
     final state = async.value;
-    final read = state?.items ?? const <ItemSummary>[];
-    if (read.isEmpty) {
+    final items = state?.items ?? const <ItemSummary>[];
+    if (items.isEmpty) {
       return const SliverToBoxAdapter(child: SizedBox.shrink());
     }
     final progress = state?.progress ?? PlayProgressView.empty;
-    // A position the stream reported after the shelf was read: a
-    // checkpoint moves the ring without the shelf being read again. This
-    // shelf's own items only, since the reports are replaced whole on
-    // every report, for any item.
+    // A position the stream reported after the shelf was read, which
+    // says whether a press resumes. This shelf's own items
+    // only, since the reports are replaced whole on every report, for any
+    // item.
     final streamed = <String, PlayState>{
-      for (final item in read)
-        if (withProgress || item.mediaType != MediaType.music)
+      for (final item in items)
+        if (keepsPlace(item))
           item.pid: ?ref.watch(
             streamedPlayStatesProvider.select((all) => all[item.pid]),
           ),
     };
     PlayProgress positionOf(String pid) =>
         newerProgress(progress[pid], streamed[pid]);
-    final items = orderedByProgress
-        ? _reportedFirst(read, progress, streamed)
-        : read;
     final store = ref.watch(artworkStoreProvider);
     final l10n = context.l10n;
     final wax = context.waxL10n;
@@ -130,7 +100,6 @@ class ItemShelf extends ConsumerWidget {
           l10n: l10n,
           wax: wax,
           store: store,
-          progress: withProgress ? positionOf(item.pid) : null,
           // Scoped by shelf, because the shelves overlap by construction:
           // a fresh unplayed track is on Recently added and on Never
           // played at once, and one handle on two cards makes a click a
@@ -167,10 +136,6 @@ class ItemShelf extends ConsumerWidget {
               final at = tiles.indexOf(tile);
               if (at < 0) return;
               final item = items[at];
-              if (tapResumes && item.mediaType != MediaType.music) {
-                playOrResumeItem(ref, item, positionOf(item.pid));
-                return;
-              }
               openHomeItem(context, ref, item, positionOf(item.pid));
             },
             // The cover is the thing that plays here, so it says so
@@ -190,58 +155,44 @@ class ItemShelf extends ConsumerWidget {
               final progress = positionOf(item.pid);
               // Home is where the pinned shelf lives, so its cards pin
               // from here the way a listing row does.
-              unawaited(
-                showItemCardMenu(
-                  context,
-                  ref,
-                  item,
-                  progress,
-                  // Where the tap resumes, the menu is the way in.
-                  withOpen: tapResumes,
-                ),
-              );
+              unawaited(showItemCardMenu(context, ref, item, progress));
             },
           ),
         ),
       ),
     );
   }
+}
 
-  /// [items] with the cards whose position the stream moved since [read]
-  /// in front, newest report first, and the rest in the order read.
-  ///
-  /// For a list ordered by progress: a report newer than its card's read
-  /// is progress made after the read, so newer than anything the read
-  /// ordered by. A finished one keeps its place until the read that
-  /// takes it off, and a report that moved no position (a star) leaves
-  /// the order alone.
-  static List<ItemSummary> _reportedFirst(
-    List<ItemSummary> items,
-    PlayProgressView read,
-    Map<String, PlayState> streamed,
-  ) {
-    DateTime? movedAt(ItemSummary item) {
-      final report = streamed[item.pid];
-      final held = read[item.pid];
-      if (report == null || report.finished) return null;
-      if (report.positionMs == held.positionMs) return null;
-      if (identical(newerProgress(held, report), held)) return null;
-      return report.updatedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
-    }
+/// A shelf whose read failed: its name, and a quiet way to ask again.
+class FailedShelf extends StatelessWidget {
+  const FailedShelf({
+    super.key,
+    required this.shelf,
+    required this.title,
+    required this.onRetry,
+  });
 
-    final moved = <(ItemSummary, DateTime)>[
-      for (final item in items)
-        if (movedAt(item) case final at?) (item, at),
-    ];
-    if (moved.isEmpty) return items;
-    moved.sort((a, b) => b.$2.compareTo(a.$2));
-    final ahead = <String>{for (final (item, _) in moved) item.pid};
-    return <ItemSummary>[
-      for (final (item, _) in moved) item,
-      for (final item in items)
-        if (!ahead.contains(item.pid)) item,
-    ];
-  }
+  final String shelf;
+  final String title;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    explicitChildNodes: true,
+    identifier: SemanticsIds.shelf(shelf),
+    child: Padding(
+      padding:
+          WaxSizeClass.of(context).gutter +
+          const EdgeInsets.only(bottom: WaxSpace.s24),
+      child: SectionHeader(
+        title: title,
+        actionLabel: context.l10n.homeShelfRetry,
+        onAction: onRetry,
+      ),
+    ),
+  );
 }
 
 /// A shelf's ghost - its heading and a row of blank cards - shown only
@@ -310,9 +261,8 @@ void openHomeItem(
   BuildContext context,
   WidgetRef ref,
   ItemSummary item,
-  PlayProgress progress, {
-  bool fromMirror = false,
-}) {
+  PlayProgress progress,
+) {
   switch (item.mediaType) {
     case MediaType.audiobook:
       unawaited(context.push(WaxRoute.book(item.pid)));
@@ -324,6 +274,6 @@ void openHomeItem(
       // about whether its feed still holds audio.
       unawaited(context.push(WaxRoute.episode(item.pid)));
     case MediaType.music:
-      playHomeItem(ref, item, progress, fromMirror: fromMirror);
+      playHomeItem(ref, item, progress);
   }
 }

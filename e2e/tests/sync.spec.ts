@@ -121,8 +121,9 @@ test('an offline replay reconciles instead of clobbering', async ({ app }) => {
 
   // A live checkpoint, then a stale offline replay from an hour ago:
   // the live state wins (music is furthest-position with a recency
-  // guard, and the replay is both nearer and far older).
-  await app.seed.setPosition(pid, 90_000);
+  // guard, and the replay is both nearer and far older). Both places
+  // lie short of the track's end, which is stored as no place.
+  await app.seed.setPosition(pid, 2_000);
   const staleAt = new Date(Date.now() - 60 * 60 * 1000).toISOString();
   const replay = await app.api.raw.put('/items/{pid}/play-state', {
     path: { pid },
@@ -130,7 +131,7 @@ test('an offline replay reconciles instead of clobbering', async ({ app }) => {
   });
   expect(replay.status(), 'the offline replay should land').toBe(204);
   const state = await app.api.get('/items/{pid}/play-state', { path: { pid } });
-  expect(state.positionMs).toBe(90_000);
+  expect(state.positionMs).toBe(2_000);
 });
 
 test('the original bytes download with ranges and a strong validator', async ({

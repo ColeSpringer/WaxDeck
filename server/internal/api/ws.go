@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -17,13 +18,16 @@ import (
 // WebSocket timings. The subscribe deadline bounds a connection that
 // upgrades and never speaks; the write deadline bounds a peer that
 // stopped reading; pings keep intermediaries from reaping
-// idle-but-live sockets. The outbound queue bounds a slow reader:
+// idle-but-live sockets. The answer deadline is a ping's where the same
+// device has opened another connection, so that one left behind is let go
+// of within seconds. The outbound queue bounds a slow reader:
 // invalidations cannot overflow (flags and one position), and
 // command-bus frames are best-effort or answer-or-close, so a full queue
 // means the connection is dead anyway.
 const (
 	wsSubscribeDeadline = 5 * time.Second
 	wsWriteDeadline     = 10 * time.Second
+	wsAnswerDeadline    = 3 * time.Second
 	wsPingInterval      = 30 * time.Second
 	wsOutboundQueue     = 64
 	wsMaxFrameBytes     = 64 * 1024
@@ -75,7 +79,8 @@ type wsClientFrame struct {
 	Message string `json:"message"`
 
 	// session-report
-	Playing bool `json:"playing"`
+	Playing bool                 `json:"playing"`
+	Source  *PlaybackQueueSource `json:"source"`
 
 	// ping
 	T *int64 `json:"t"`
@@ -101,6 +106,13 @@ type wsPongFrame struct {
 	T    int64  `json:"t"`
 	At   int64  `json:"at"`
 }
+
+// wsTurns counts the read loop's turns on a connection: one as a frame
+// comes in and one as it is dealt with, so it is odd in between. The
+// answer to a ping is read on that loop as well, and waits as long as the
+// frame does, so only a client that neither answers nor is being served
+// has gone quiet.
+type wsTurns struct{ atomic.Uint64 }
 
 // ServeWS upgrades the event channel and command bus. It runs behind
 // AuthMiddleware (mounted on the mux with it), so a principal is
@@ -186,6 +198,8 @@ func (s *Server) ServeWS(hub *events.Hub) http.HandlerFunc {
 		// the client would see 1006 instead. The library CAS-guards a
 		// second Close, so the loser of a race is a no-op.
 		out := make(chan any, wsOutboundQueue)
+		var turns wsTurns
+		probes := make(chan struct{}, 1)
 		s.group.GoOnce(ctx, "ws-writer", func(wctx context.Context) error {
 			pings := time.NewTicker(s.wsPingEvery)
 			defer pings.Stop()
@@ -211,7 +225,12 @@ func (s *Server) ServeWS(hub *events.Hub) http.HandlerFunc {
 						endSession()
 						return nil
 					}
-					if err := s.wsPing(wctx, c); err != nil {
+					if err := s.wsPing(wctx, c, &turns, wsWriteDeadline); err != nil {
+						cancelAll()
+						return nil
+					}
+				case <-probes:
+					if err := s.wsPing(wctx, c, &turns, s.wsAnswerWait); err != nil {
 						cancelAll()
 						return nil
 					}
@@ -246,6 +265,12 @@ func (s *Server) ServeWS(hub *events.Hub) http.HandlerFunc {
 				deviceName = p.Session.DeviceName
 			}
 			link = connect.NewClientLink(p.User.ID, p.User.Username, sessionID, deviceName, send)
+			link.OnProbe(func() {
+				select {
+				case probes <- struct{}{}:
+				default: // asked already
+				}
+			})
 			defer s.connect.OnDisconnect(context.Background(), link)
 		}
 
@@ -260,7 +285,9 @@ func (s *Server) ServeWS(hub *events.Hub) http.HandlerFunc {
 				}
 				return
 			}
+			turns.Add(1)
 			s.dispatchWS(ctx, conn, link, out, cancelAll, data)
+			turns.Add(1)
 		}
 	}
 }
@@ -358,6 +385,7 @@ func (s *Server) dispatchWS(ctx context.Context, conn *events.Conn, link *connec
 			ItemPids:   f.ItemPids,
 			Repeat:     f.Repeat,
 			Shuffle:    f.Shuffle,
+			Source:     queueSource(f.Source),
 		}
 		if snap, answer := s.connect.HandleSessionReport(ctx, link, rep); answer && snap != nil {
 			enqueue(connect.WireSessionFrame(*snap, link.UserID, true))
@@ -458,8 +486,17 @@ func (s *Server) wsWrite(ctx context.Context, c *websocket.Conn, v any) error {
 	return c.Write(wctx, websocket.MessageText, data)
 }
 
-func (s *Server) wsPing(ctx context.Context, c *websocket.Conn) error {
-	pctx, cancel := context.WithTimeout(ctx, wsWriteDeadline)
+// wsPing asks the client to show it is there, and fails when nothing is
+// heard of it within wait. One being served is there, and is not asked.
+func (s *Server) wsPing(ctx context.Context, c *websocket.Conn, turns *wsTurns, wait time.Duration) error {
+	before := turns.Load()
+	if before%2 == 1 {
+		return nil
+	}
+	pctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
-	return c.Ping(pctx)
+	if err := c.Ping(pctx); err != nil && turns.Load() == before {
+		return err
+	}
+	return nil
 }

@@ -139,6 +139,12 @@ WAXDECK_FLOW_API_KEY=devkey \
   short-lived tokenized stream URL playable by bare audio elements.
 - Resume: playback positions checkpoint to the server, so a killed
   client picks up where it left off on any device.
+  **Continue listening** on Home holds what you left part way: books,
+  episodes and tracks of half an hour or more, each at its own place,
+  and the last few queues that stopped or are paused on another device,
+  an album, a playlist or a mix, which a tap puts back at the same track
+  and position. If radio was the last thing you played, its station is
+  there too.
 - Listen accounting: clients report listen sessions with idempotency
   IDs, so offline replays never double-count.
 - Real accounts: argon2id passwords, per-device sessions with remote

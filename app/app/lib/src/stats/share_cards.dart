@@ -57,7 +57,7 @@ class ShareCardData {
         headline: l10n.formatListenTime(recap.totalMs),
         headlineLabel: l10n.statsListened,
         facts: <(String, String)>[
-          ('${recap.sessions}', l10n.statsListensCaption),
+          ('${recap.sessions}', l10n.statsListensCaption(recap.sessions)),
           ('${recap.distinctItems}', l10n.statsCardFactDifferentThings),
           ('${recap.longestStreakDays}', l10n.statsCardFactDayStreak),
         ],
@@ -75,8 +75,11 @@ class ShareCardData {
     headline: l10n.formatListenTime(recap.totalMs),
     headlineLabel: l10n.statsYearListenedTogether,
     facts: <(String, String)>[
-      ('${recap.participants}', l10n.statsCardFactListeners),
-      ('${recap.sessions}', l10n.statsListensCaption),
+      (
+        '${recap.participants}',
+        l10n.statsCardFactListeners(recap.participants),
+      ),
+      ('${recap.sessions}', l10n.statsListensCaption(recap.sessions)),
     ],
     artists: <ShareCardArtist>[
       for (final entry in recap.topArtists)

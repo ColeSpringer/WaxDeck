@@ -64,11 +64,12 @@ func (l *Playback) lockPlayed(userID string, itemPID model.PID) func() {
 	return m.Unlock
 }
 
-// Played thresholds per medium. A session marks its item played when
-// msPlayed crosses the medium's threshold; the rules differ because
-// "played" means different things per medium (it drives archive and
-// retention for podcasts, completion for books). Defaults follow the
-// plan of record; configuration arrives with the settings surface.
+// Played thresholds per medium. Music is played by the time heard of it
+// (countsAsPlay), a podcast or a book by the position reached; the rules
+// differ because "played" means different things per medium (it drives
+// archive and retention for podcasts, completion for books). Defaults
+// follow the plan of record; configuration arrives with the settings
+// surface.
 const (
 	musicPlayedFloor    = 4 * time.Minute // or half the track, whichever is less
 	musicPlayedFraction = 0.5
@@ -85,7 +86,37 @@ const (
 	// percent is played yet unfinished. Its own constant so tuning
 	// the audiobook played threshold can never move completion.
 	spokenFinishedFraction = 0.99
+	// spokenListenFloor is the sitting a podcast or a book needs to be a
+	// listen. It decides no mark: those go by the position reached.
+	spokenListenFloor = 30 * time.Second
+	// playedAgainFloor is how far into a finished podcast or book a
+	// checkpoint says it is being played again.
+	playedAgainFloor = 30 * time.Second
+	// playedAgainAfter is how long after an item's flags changed such a
+	// checkpoint must have been taken. A session's last checkpoint and its
+	// finished listen are sent together and land in either order.
+	playedAgainAfter = 10 * time.Second
+	// A track's tail is its last trackTail, or its last tenth when that is
+	// less: a position in it is the end, which is no place to resume.
+	trackTail        = 3 * time.Second
+	trackTailDivisor = 10
 )
+
+// inTrackTail reports whether a position on a track is in its tail.
+func inTrackTail(it *model.ItemView, positionMS int64) bool {
+	return it.Kind == model.KindTrack && it.DurationMS > 0 &&
+		positionMS >= it.DurationMS-min(trackTail.Milliseconds(), it.DurationMS/trackTailDivisor)
+}
+
+// placeAt is the place kept for a position reached: none in a track's
+// tail. A track has no finished flag from listening, so a long one left
+// at its end would otherwise stand part way through for good.
+func placeAt(it *model.ItemView, positionMS int64) int64 {
+	if inTrackTail(it, positionMS) {
+		return 0
+	}
+	return positionMS
+}
 
 // PlayState returns the calling user's state for one item. Items never
 // played return a zero state.
@@ -191,13 +222,24 @@ func applyReplayedPosition(recencyPrim bool, positionMS, recNS, curPositionMS, s
 // recordedAt is a live checkpoint and always applies; a non-nil one is
 // an offline replay, reconciled per medium against the position stamp.
 //
+// It is what WaxDeck's own clients and players write, so one part way
+// through a finished item says the item is being played again
+// (progressFlags).
+//
 // The reported applied says whether the position moved. A skipped
 // replay is a success, not an error - the winning state is already in
 // the event stream - but a caller counting what it wrote (a migration
 // report) must not count one, so the outcome is returned rather than
 // hidden behind a nil error.
 func (l *Playback) Checkpoint(ctx context.Context, uc *UserCtx, apiItemPID string, positionMS int64, recordedAt *time.Time) (applied bool, err error) {
-	return l.checkpoint(ctx, uc, apiItemPID, positionMS, recordedAt, changeFirstParty)
+	return l.checkpoint(ctx, uc, apiItemPID, positionMS, placeWrite{recordedAt: recordedAt, reopens: true})
+}
+
+// checkpointKeepingFinished is Checkpoint for a position that does not
+// come from playing here: another protocol's bookmark, or a history moved
+// in. It never takes finished off an item.
+func (l *Playback) checkpointKeepingFinished(ctx context.Context, uc *UserCtx, apiItemPID string, positionMS int64, recordedAt *time.Time) (applied bool, err error) {
+	return l.checkpoint(ctx, uc, apiItemPID, positionMS, placeWrite{recordedAt: recordedAt})
 }
 
 // playChange says who moved a play state: WaxDeck's own surfaces, or the
@@ -207,7 +249,36 @@ type playChange int64
 
 const changeFirstParty playChange = 0
 
-func (l *Playback) checkpoint(ctx context.Context, uc *UserCtx, apiItemPID string, positionMS int64, recordedAt *time.Time, by playChange) (applied bool, err error) {
+// placeWrite is what a checkpoint says of itself beside its position.
+type placeWrite struct {
+	recordedAt *time.Time // when an offline replay was taken, nil for a live one
+	by         playChange
+	// reopens says a place part way through a finished item means it is
+	// being played again.
+	reopens bool
+	// atEnd says the player measured this position as the item's end,
+	// whatever length the catalog holds.
+	atEnd bool
+	// takenUp is when a session the server drives took the item up, zero
+	// for anyone else's write. An item finished since was finished
+	// somewhere else, and nothing is written over that.
+	takenUp time.Time
+	// from is the place the write gives back an earlier one for, nil for
+	// a place reached: it applies only while that is still the stored one.
+	from *int64
+}
+
+// overtaken reports whether what the item's state holds by now leaves the
+// write nothing to say.
+func (w placeWrite) overtaken(it *model.ItemView, st *model.PlayState) bool {
+	if !w.takenUp.IsZero() && st != nil && st.Finished && st.PlayedChangedAt > w.takenUp.UnixNano() {
+		return true
+	}
+	return w.from != nil && (st == nil || st.PositionMS != placeAt(it, *w.from))
+}
+
+// checkpoint is every checkpoint's entry.
+func (l *Playback) checkpoint(ctx context.Context, uc *UserCtx, apiItemPID string, positionMS int64, w placeWrite) (applied bool, err error) {
 	it, err := l.Grants.getVisibleItem(ctx, uc, apiItemPID)
 	if err != nil {
 		return false, err
@@ -215,7 +286,7 @@ func (l *Playback) checkpoint(ctx context.Context, uc *UserCtx, apiItemPID strin
 	if positionMS < 0 {
 		return false, errInvalid("positionMs must not be negative")
 	}
-	applied, err = l.checkpointLocked(ctx, uc, it, positionMS, recordedAt, by)
+	applied, err = l.checkpointLocked(ctx, uc, it, positionMS, w)
 	if err != nil || !applied {
 		return applied, err
 	}
@@ -240,16 +311,27 @@ func (l *Playback) checkpoint(ctx context.Context, uc *UserCtx, apiItemPID strin
 // meanwhile - which is neither of the two sequential outcomes, since
 // running second the replay would have read the undo's newer stamp and
 // been dropped as stale.
-func (l *Playback) checkpointLocked(ctx context.Context, uc *UserCtx, it *model.ItemView, positionMS int64, recordedAt *time.Time, by playChange) (bool, error) {
+//
+// The state is read once, for all of it: the reconciliation's current
+// position and the flags the position may change.
+func (l *Playback) checkpointLocked(ctx context.Context, uc *UserCtx, it *model.ItemView, reachedMS int64, w placeWrite) (bool, error) {
 	unlock := l.lockPlayed(uc.ID, it.PID)
 	defer unlock()
+	st, err := l.lib.Playback().State(ctx, model.PID(uc.CatalogPID), it.PID)
+	if err != nil {
+		return false, classify(err)
+	}
+	if w.overtaken(it, st) {
+		return false, nil
+	}
+	positionMS := placeAt(it, reachedMS)
 	stampNS := time.Now().UnixNano()
 	// A replay's catalog writes land at the time they were recorded,
 	// not now: the catalog stamps last-progress there and never moves a
 	// stamp backwards, so a checkpoint flushed from an offline outbox
 	// keeps its place on the in-progress shelf instead of jumping to
 	// the top. A live checkpoint passes nil and stamps the server clock.
-	at := asOfNS(recordedAt)
+	at := asOfNS(w.recordedAt)
 	if at != nil {
 		recNS := *at
 		stamp, err := l.db.PlayStamp(ctx, uc.ID, string(it.PID))
@@ -257,14 +339,8 @@ func (l *Playback) checkpointLocked(ctx context.Context, uc *UserCtx, it *model.
 			return false, &Error{Kind: KindInternal, Err: err}
 		}
 		var curPos int64
-		if !recencyPrimary(it) {
-			cur, err := l.lib.Playback().State(ctx, model.PID(uc.CatalogPID), it.PID)
-			if err != nil {
-				return false, classify(err)
-			}
-			if cur != nil {
-				curPos = cur.PositionMS
-			}
+		if st != nil {
+			curPos = st.PositionMS
 		}
 		if !applyReplayedPosition(recencyPrimary(it), positionMS, recNS, curPos, stamp.PositionNS) {
 			// Skipped replays answer success: the winning state is
@@ -280,10 +356,16 @@ func (l *Playback) checkpointLocked(ctx context.Context, uc *UserCtx, it *model.
 	if err := l.writePosition(ctx, uc, it, positionMS, at); err != nil {
 		return false, err
 	}
-	if err := l.db.StampPlayState(ctx, uc.ID, string(it.PID), stampNS, int64(by)); err != nil {
+	if err := l.db.StampPlayState(ctx, uc.ID, string(it.PID), stampNS, int64(w.by)); err != nil {
 		l.log.Warn("stamping position", "pid", string(it.PID), "err", err)
 	}
-	l.markSpokenWordProgress(ctx, uc, it, positionMS, at, by)
+	measured := it
+	if w.atEnd {
+		own := *it
+		own.DurationMS = reachedMS
+		measured = &own
+	}
+	l.applyProgress(ctx, uc, it, progressFlags(measured, st, reachedMS, at, w.reopens), at, w.by)
 	return true, nil
 }
 
@@ -308,20 +390,86 @@ func (l *Playback) writePosition(ctx context.Context, uc *UserCtx, it *model.Ite
 	return &Error{Kind: KindInternal, Msg: "the resume position could not be written", Err: err}
 }
 
-// markSpokenWordProgress derives played and finished for podcasts and
-// audiobooks from the position reached against the item's full
-// duration, marking only on a transition. Position, never a
+// flagChange is what a position reached does to an item's flags.
+type flagChange int
+
+const (
+	flagsKept     flagChange = iota
+	flagsPlayed              // counts a play
+	flagsFinished            // counts a play that reached the end
+	flagsEnded               // finishes an item whose play is counted already
+	flagsReopened            // takes finished off an item being played again
+)
+
+// progressFlags decides what a checkpoint at positionMS changes of the
+// flags st holds: played and finished for a podcast or a book, by the
+// position reached against its whole length, and finished taken off any
+// item a listener plays again, where reopens allows it. Position, never a
 // listened-milliseconds ratio, so silence trimming and speed changes
 // cannot distort the thresholds; for multi-file books the position is
-// already book-timeline by contract. Best effort on the checkpoint
-// path: a missed mark self-heals at the next checkpoint.
-func (l *Playback) markSpokenWordProgress(ctx context.Context, uc *UserCtx, it *model.ItemView, positionMS int64, asOf *int64, by playChange) {
-	crossed, finished, err := l.spokenWordCrossing(ctx, uc, it, positionMS, asOf)
-	if err != nil || !crossed {
-		return
+// already book-timeline by contract.
+//
+// recordedAt is the time a replayed checkpoint was taken at, nil for a
+// live one. A flag change recorded after it has decided already, and one
+// less than playedAgainAfter before it is not undone.
+func progressFlags(it *model.ItemView, st *model.PlayState, positionMS int64, recordedAt *int64, reopens bool) flagChange {
+	if crossed, finished := spokenWordCrossing(it, st, positionMS, recordedAt); crossed {
+		if finished {
+			return flagsFinished
+		}
+		return flagsPlayed
 	}
-	if err := l.lib.Playback().MarkPlayed(ctx, model.PID(uc.CatalogPID), it.PID, finished, asOf); err != nil {
-		l.log.Warn("marking spoken word played", "pid", string(it.PID), "err", err)
+	if st == nil || !st.Played || (recordedAt != nil && *recordedAt <= st.PlayedChangedAt) {
+		return flagsKept
+	}
+	switch {
+	case !st.Finished && atSpokenEnd(it, positionMS):
+		return flagsEnded
+	case st.Finished && reopens && playedAgain(it, positionMS):
+		at := time.Now().UnixNano()
+		if recordedAt != nil {
+			at = *recordedAt
+		}
+		if at-st.PlayedChangedAt >= playedAgainAfter.Nanoseconds() {
+			return flagsReopened
+		}
+	}
+	return flagsKept
+}
+
+// atSpokenEnd reports whether a position finishes a podcast or a book.
+func atSpokenEnd(it *model.ItemView, positionMS int64) bool {
+	return it.Kind != model.KindTrack && it.DurationMS > 0 &&
+		float64(positionMS) >= spokenFinishedFraction*float64(it.DurationMS)
+}
+
+// playedAgain reports whether a position on a finished item is part way
+// through it: anywhere outside a track's tail, and from playedAgainFloor
+// to the finished bar of a podcast or a book, whose length must be known
+// for that.
+func playedAgain(it *model.ItemView, positionMS int64) bool {
+	if it.Kind == model.KindTrack {
+		return !inTrackTail(it, positionMS)
+	}
+	return it.DurationMS > 0 && positionMS >= playedAgainFloor.Milliseconds() && !atSpokenEnd(it, positionMS)
+}
+
+// applyProgress writes the flags a checkpoint changed. Best effort on the
+// checkpoint path: a missed one self-heals at the next checkpoint.
+func (l *Playback) applyProgress(ctx context.Context, uc *UserCtx, it *model.ItemView, change flagChange, asOf *int64, by playChange) {
+	var err error
+	user := model.PID(uc.CatalogPID)
+	switch change {
+	case flagsKept:
+		return
+	case flagsPlayed, flagsFinished:
+		err = l.lib.Playback().MarkPlayed(ctx, user, it.PID, change == flagsFinished, asOf)
+	case flagsEnded, flagsReopened:
+		// The count stays: the play was counted when the item was marked.
+		_, err = l.lib.Playback().SetPlayed(ctx, user, it.PID, true, change == flagsEnded, nil, asOf)
+	}
+	if err != nil {
+		l.log.Warn("marking progress", "pid", string(it.PID), "err", err)
 		return
 	}
 	l.touchPlayStamp(ctx, uc, it, by)
@@ -342,18 +490,18 @@ func (l *Playback) touchPlayStamp(ctx context.Context, uc *UserCtx, it *model.It
 }
 
 // spokenWordCrossing evaluates the position-derived played rules for
-// podcasts and audiobooks: whether a mark is due now (a transition the
-// stored state has not recorded) and whether it also finishes the
-// item. Non-spoken-word items never cross here.
+// podcasts and audiobooks against the state st holds: whether a play is
+// due now and whether it also finishes the item. Non-spoken-word items
+// never cross here.
 //
 // recordedAt is the time a derived crossing was taken at, for a
 // replayed checkpoint; nil for a live one and for a listen session's
 // own mark, which is a distinct event and counts whatever the flags
 // say. See the deferral below for why the two differ.
-func (l *Playback) spokenWordCrossing(ctx context.Context, uc *UserCtx, it *model.ItemView, positionMS int64, recordedAt *int64) (crossed, finished bool, err error) {
+func spokenWordCrossing(it *model.ItemView, st *model.PlayState, positionMS int64, recordedAt *int64) (crossed, finished bool) {
 	mt := mediaTypeForKind(it.Kind)
 	if mt != "podcast" && mt != "audiobook" {
-		return false, false, nil
+		return false, false
 	}
 	// The catalog's duration already covers an episode nobody has
 	// fetched: the item is fileless, and the view coalesces to the
@@ -361,34 +509,23 @@ func (l *Playback) spokenWordCrossing(ctx context.Context, uc *UserCtx, it *mode
 	// reports. So a backlog is markable without a fetch, which is what
 	// "mark older episodes as played" needs, since a fresh
 	// subscription's episodes are all in exactly that state, and this
-	// needs no lookup of its own. Passthrough makes streaming an
-	// unfetched episode ordinary, and a checkpoint arrives every few
-	// seconds while one plays, so a read here would be a read per tick.
+	// needs no lookup of its own.
 	if it.DurationMS <= 0 {
-		return false, false, nil
+		return false, false
 	}
 	frac := podcastFraction
 	if mt == "audiobook" {
 		frac = audiobookFraction
 	}
 	if float64(positionMS) < frac*float64(it.DurationMS) {
-		return false, false, nil
-	}
-	finished = float64(positionMS) >= spokenFinishedFraction*float64(it.DurationMS)
-	st, err := l.lib.Playback().State(ctx, model.PID(uc.CatalogPID), it.PID)
-	if err != nil {
-		return false, false, classify(err)
+		return false, false
 	}
 	if st != nil && st.Played {
-		// One mark per listen-through: the catalog's mark increments
-		// the play count unconditionally and offers no count-free way
-		// to set finished afterwards, so a played item never marks
-		// again (letting the later completion crossing through counted
-		// every finished podcast as two plays). The recorded trade: a
-		// podcast that crosses its 90 percent played bar first keeps
-		// finished false when it later reaches the end; stats count
-		// one play, which is the truth that matters.
-		return false, false, nil
+		// One play per listen-through: a mark counts unconditionally, so
+		// a played item never marks again. A podcast crosses its played
+		// bar first and its finished bar later, which finishes it without
+		// a second play (progressFlags).
+		return false, false
 	}
 	if recordedAt != nil && st != nil && st.PlayedChangedAt > *recordedAt {
 		// A flag change recorded after this checkpoint - an un-mark on
@@ -403,9 +540,9 @@ func (l *Playback) spokenWordCrossing(ctx context.Context, uc *UserCtx, it *mode
 		// A listen session passes nil here and still counts: it is a
 		// play that happened, and an un-mark that keeps the count says
 		// so. A crossing is derived state, not an event, so it defers.
-		return false, false, nil
+		return false, false
 	}
-	return true, finished, nil
+	return true, atSpokenEnd(it, positionMS)
 }
 
 // asOfNS projects a client-reported change time onto the catalog's
@@ -494,10 +631,10 @@ func (l *Playback) SetRating(ctx context.Context, uc *UserCtx, apiItemPID string
 
 // SetPlayed sets the acting user's played and finished flags directly
 // and returns the resulting state. This is the direction the completion
-// rules cannot go: markSpokenWordProgress refuses to re-mark a played
-// item on purpose, and MarkPlayed is monotonic by construction, so
-// undoing a mis-tapped "mark finished" needs its own verb rather than
-// another position write.
+// rules cannot go: a checkpoint never un-plays an item or takes a count
+// back, and MarkPlayed is monotonic by construction, so undoing a
+// mis-tapped "mark finished" needs its own verb rather than another
+// position write.
 //
 // playCount is three-way and the caller means the difference: nil keeps
 // the stored count, a zero clears it so an undo takes the play the
@@ -655,6 +792,7 @@ func (l *Playback) ingestListens(ctx context.Context, uc *UserCtx, sessions []Li
 			Finished:  r.s.Finished,
 			Client:    r.s.Client,
 			Source:    r.source,
+			Counted:   countsAsListen(r),
 		}
 	}
 	claimed, err := l.db.InsertListens(ctx, claims)
@@ -674,6 +812,9 @@ func (l *Playback) ingestListens(ctx context.Context, uc *UserCtx, sessions []Li
 			continue
 		}
 		res.Accepted++
+		if claims[i].Counted {
+			res.Counted++
+		}
 		out := l.markListenPlayed(ctx, uc, r.it, r.s, r.mt)
 		if out.permanent != nil {
 			// The mark can never apply (the item vanished mid-batch);
@@ -695,6 +836,9 @@ func (l *Playback) ingestListens(ctx context.Context, uc *UserCtx, sessions []Li
 			// out; what is already marked stays, and the retry redoes
 			// exactly the rest.
 			res.Accepted--
+			if claims[i].Counted {
+				res.Counted--
+			}
 			undo := unmarkedTail(rows, claimed, i)
 			// Detached from the request's context on purpose: a
 			// cancelled one is the likeliest reason the mark failed at
@@ -1039,8 +1183,11 @@ type listenMarkOutcome struct {
 func (l *Playback) markListenPlayed(ctx context.Context, uc *UserCtx, it *model.ItemView, s ListenSession, mt string) listenMarkOutcome {
 	unlock := l.lockPlayed(uc.ID, it.PID)
 	defer unlock()
-	crossed := false
-	finished := s.Finished
+	playedAt := listenPlayedAt(s)
+	// A track is never finished by hearing it: finished stays false, and
+	// the listen's own row keeps the session's word for the log. ends is
+	// an episode finished on the session's word, apart from its play.
+	crossed, finished, ends := false, false, false
 	switch mt {
 	case "podcast", "audiobook":
 		// Spoken word derives played from the position reached, never
@@ -1061,26 +1208,56 @@ func (l *Playback) markListenPlayed(ctx context.Context, uc *UserCtx, it *model.
 		if st != nil {
 			pos = st.PositionMS
 		}
-		var evalErr error
 		// nil, not the session's own time: a listen is an event, and a
 		// later un-mark keeps the count by contract. See the deferral
 		// in spokenWordCrossing.
-		crossed, finished, evalErr = l.spokenWordCrossing(ctx, uc, it, pos, nil)
-		if evalErr != nil {
-			return listenMarkOutcome{fatal: evalErr}
-		}
-		if mt == "podcast" && s.Finished && (st == nil || !st.Played) {
-			crossed = true
-			finished = true
+		crossed, finished = spokenWordCrossing(it, st, pos, nil)
+		if mt == "podcast" && s.Finished && (st == nil || !st.Finished) {
+			// The position may never say so: an episode is measured by its
+			// feed's length, and the file it streamed can be shorter. Its
+			// play may be counted already, at the played mark on the way.
+			crossed = st == nil || !st.Played
+			finished = false
+			if crossed && s.Source == "import" {
+				// The play carries the finish: set after it at the same
+				// recorded time, the finish would read as a replay.
+				finished = true
+			} else {
+				// A change since the session stands: an un-mark, or the
+				// episode taken up again elsewhere. The mark on the way to
+				// this end is none, though a session that was paused ends
+				// before it by its own time: a play moves both stamps.
+				ends = st == nil || st.PlayedChangedAt <= max(playedAt, st.LastPlayedAt)
+			}
 		}
 	default:
-		crossed = crossedPlayedThreshold(mt, s.MsPlayed, it.DurationMS) || s.Finished
+		crossed = countsAsPlay(s.MsPlayed, it.DurationMS, s.Finished, s.Source == "import")
 	}
-	if !crossed {
+	if !crossed && !ends {
 		return listenMarkOutcome{}
 	}
-	playedAt := listenPlayedAt(s)
-	if err := l.lib.Playback().MarkPlayed(ctx, model.PID(uc.CatalogPID), it.PID, finished, &playedAt); err != nil {
+	user := model.PID(uc.CatalogPID)
+	var err error
+	if crossed {
+		err = l.lib.Playback().MarkPlayed(ctx, user, it.PID, finished, &playedAt)
+	}
+	if ends && err == nil {
+		// Now for a session just played, whose own time leaves out its
+		// pauses: the checkpoint sent with it is told from playing again by
+		// when this changed.
+		asOf := &playedAt
+		if s.Source != "import" {
+			asOf = nil
+		}
+		_, err = l.lib.Playback().SetPlayed(ctx, user, it.PID, true, true, nil, asOf)
+		if err != nil && crossed {
+			// The play is counted, and failing the batch would count it
+			// again on the retry.
+			l.log.Warn("finishing an episode", "pid", string(it.PID), "err", err)
+			err = nil
+		}
+	}
+	if err != nil {
 		err = classify(err)
 		switch KindOf(err) {
 		case KindNotFound, KindInvalid:
@@ -1137,26 +1314,29 @@ var (
 	listenFutureSkew = 24 * time.Hour
 )
 
-// crossedPlayedThreshold applies the per-medium played rules.
-func crossedPlayedThreshold(mediaType string, msPlayed, durationMS int64) bool {
-	if msPlayed <= 0 {
+// countsAsPlay is the one rule for music: half the track, or four
+// minutes of one no longer than musicLongTrack. Reaching the end is not
+// hearing it, so finished decides only where the length is not known. A
+// history moved in is taken at its source's word that a play finished:
+// the source applied a rule of its own.
+func countsAsPlay(msPlayed, durationMS int64, finished, imported bool) bool {
+	switch {
+	case finished && (imported || durationMS <= 0):
+		return true
+	case msPlayed <= 0 || durationMS <= 0:
 		return false
+	case float64(msPlayed) >= musicPlayedFraction*float64(durationMS):
+		return true
 	}
-	if durationMS <= 0 {
-		return false
+	return msPlayed >= musicPlayedFloor.Milliseconds() && durationMS <= musicLongTrack.Milliseconds()
+}
+
+// countsAsListen says whether a reported session is a listen, decided
+// once from the item's length as the session is recorded.
+func countsAsListen(r resolvedListen) bool {
+	imported := r.source == "import"
+	if r.mt == "music" {
+		return countsAsPlay(r.s.MsPlayed, r.it.DurationMS, r.s.Finished, imported)
 	}
-	switch mediaType {
-	case "podcast":
-		return float64(msPlayed) >= podcastFraction*float64(durationMS)
-	case "audiobook":
-		return float64(msPlayed) >= audiobookFraction*float64(durationMS)
-	default:
-		if float64(msPlayed) >= musicPlayedFraction*float64(durationMS) {
-			return true
-		}
-		// The four-minute floor applies to ordinary track lengths only;
-		// long tracks (DJ sets, live recordings) count proportionally.
-		return msPlayed >= musicPlayedFloor.Milliseconds() &&
-			durationMS <= musicLongTrack.Milliseconds()
-	}
+	return r.s.MsPlayed >= spokenListenFloor.Milliseconds() || (imported && r.s.Finished)
 }

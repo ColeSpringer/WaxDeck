@@ -478,6 +478,147 @@ void main() {
     expect(listens.single.msPlayed, greaterThan(0));
   });
 
+  group('places on this device with the server out of reach', () {
+    const bookPid = 'bk-01JZX5N8QW3F4V9T2B7KDBOOK03';
+    const setPid = 'tr-01JZX5N8QW3F4V9T2B7KDLONGS1';
+    const hours = 4 * 3600000;
+
+    late MirrorDatabase db;
+    late SyncEngine sync;
+    late FakeRepository repo;
+
+    setUp(() {
+      db = inMemoryMirrorDatabase();
+      repo = FakeRepository()
+        ..playInfoError = unreachable
+        ..getPlayStateError = unreachable
+        ..putPlayStateError = unreachable
+        ..reportError = unreachable;
+      sync = SyncEngine(
+        db: db,
+        repository: repo,
+        channelFactory: deadChannelFactory(),
+      );
+    });
+    tearDown(() async {
+      sync.dispose();
+      await db.close();
+    });
+
+    Future<void> mirrored(
+      String pid,
+      int positionMs, {
+      bool finished = false,
+    }) => db
+        .into(db.mirrorPlayStates)
+        .insert(
+          MirrorPlayStatesCompanion.insert(
+            pid: pid,
+            positionMs: Value(positionMs),
+            played: Value(finished),
+            finished: Value(finished),
+          ),
+        );
+
+    (PlaybackSession, FakeEngine) build(
+      String pid,
+      MediaType type, {
+      int lengthMs = hours,
+      int? initialPositionMs,
+    }) {
+      final engine = FakeEngine(
+        mediaDuration: Duration(milliseconds: lengthMs),
+      );
+      final session = PlaybackSession(
+        repository: repo,
+        engine: engine,
+        item: testItem(pid, mediaType: type, durationMs: lengthMs),
+        clientId: 'test',
+        sync: sync,
+        initialPositionMs: initialPositionMs,
+        downloads: FakeDownloads(
+          local: {pid: testLocal('/downloads/one.flac', durationMs: lengthMs)},
+        ),
+      );
+      return (session, engine);
+    }
+
+    Future<void> listen(FakeEngine engine, int seconds) async {
+      for (var i = 0; i < seconds; i++) {
+        engine.advance(const Duration(seconds: 1));
+        await pumpEventQueue(times: 2);
+      }
+    }
+
+    test('a finished book heard again carries on where it was left', () async {
+      await mirrored(bookPid, hours, finished: true);
+      final (first, engine) = build(bookPid, MediaType.audiobook);
+      await first.start();
+      expect(engine.position, Duration.zero);
+
+      // A few seconds in it is still finished, as the server has it.
+      await listen(engine, 10);
+      await engine.pause();
+      await pumpEventQueue();
+      expect((await sync.localPlayState(bookPid))!.finished, isTrue);
+
+      await first.seek(const Duration(hours: 2));
+      await pumpEventQueue();
+      await first.dispose();
+      final kept = (await sync.localPlayState(bookPid))!;
+      expect(kept.positionMs, 2 * 3600000);
+      expect(kept.finished, isFalse);
+      expect(kept.played, isTrue);
+
+      final (second, again) = build(bookPid, MediaType.audiobook);
+      await second.start();
+      expect(again.position, const Duration(hours: 2));
+      await second.dispose();
+    });
+
+    test('a book heard through again stays finished', () async {
+      await mirrored(bookPid, hours, finished: true);
+      final (session, engine) = build(
+        bookPid,
+        MediaType.audiobook,
+        initialPositionMs: hours - 1000,
+      );
+      await session.start();
+      await listen(engine, 2);
+      await session.dispose();
+      expect((await sync.localPlayState(bookPid))!.finished, isTrue);
+    });
+
+    test('a long track started at its head gets its place back when left '
+        'at once', () async {
+      await mirrored(setPid, 1500000);
+      final (session, engine) = build(
+        setPid,
+        MediaType.music,
+        initialPositionMs: 0,
+      );
+      await session.start();
+      await listen(engine, 5);
+      await session.leave();
+      expect((await sync.localPlayState(setPid))!.positionMs, 1500000);
+    });
+
+    test('a track goes to its place under a finished flag, and to its head '
+        'from its end', () async {
+      await mirrored(setPid, 1500000, finished: true);
+      final (session, engine) = build(setPid, MediaType.music);
+      await session.start(autoplay: false);
+      expect(engine.position, const Duration(milliseconds: 1500000));
+      await session.dispose();
+
+      await mirrored('tr-ended', hours, finished: true);
+      final (ended, over) = build('tr-ended', MediaType.music);
+      await ended.start(autoplay: false);
+      expect(over.position, Duration.zero);
+      await ended.dispose();
+    });
+  });
+
   // On the test binding's clock: a deadline is crossed by pumping to it.
   group('a start beside a download', () {
     const bookPid = 'bk-01JZX5N8QW3F4V9T2B7KDBOOK02';
@@ -760,7 +901,7 @@ void main() {
 
       testWidgets('a paused load asks the server and waits for it, however '
           'long it takes, then stands where the server says, and writes back '
-          'nothing older', (tester) async {
+          'nothing', (tester) async {
         final (repo, sync) = await outOfReach(tester, book: storedBook());
         repo.playPositions[bookPid] = 75000;
         await mirrored(bookPid, 90000);
@@ -780,7 +921,7 @@ void main() {
         expect(engine.playing, isFalse);
 
         await session.dispose();
-        expect(repo.putPlayStateCalls.map((c) => c.positionMs), [75000]);
+        expect(repo.putPlayStateCalls, isEmpty);
         await done(tester, sync, const []);
       });
 
@@ -1377,7 +1518,7 @@ void main() {
       });
 
       testWidgets('a paused load asks a slow server and waits for it, then '
-          'stands where the server says, and writes back nothing older', (
+          'stands where the server says, and writes back nothing', (
         tester,
       ) async {
         final (repo, sync) = await notKnown(tester, book: storedBook());
@@ -1401,7 +1542,7 @@ void main() {
 
         // Let go without a press: the server's position is the one kept.
         await session.dispose();
-        expect(repo.putPlayStateCalls.map((c) => c.positionMs), [75000]);
+        expect(repo.putPlayStateCalls, isEmpty);
         await done(tester, sync, const []);
       });
 
@@ -1431,7 +1572,7 @@ void main() {
 
       testWidgets('a press taken back before anything sounded makes it a '
           'paused load again: it waits for the server, stands where it says, '
-          'and writes back nothing older', (tester) async {
+          'and writes back nothing', (tester) async {
         final (repo, sync) = await notKnown(tester, book: storedBook());
         repo.playPositions[bookPid] = 75000;
         await mirrored(bookPid, 90000);
@@ -1456,7 +1597,7 @@ void main() {
         expect(engine.playing, isFalse);
 
         await session.dispose();
-        expect(repo.putPlayStateCalls.map((c) => c.positionMs), [75000]);
+        expect(repo.putPlayStateCalls, isEmpty);
         await done(tester, sync, const []);
       });
 

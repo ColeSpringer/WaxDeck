@@ -293,6 +293,7 @@ table library_roots
   autoindex pk|unique=1|(path)
 table listen_sessions
   column client|TEXT|notnull=1|default=''|pk=0
+  column counted|INTEGER|notnull=1|default=0|pk=0
   column finished|INTEGER|notnull=1|default=0|pk=0
   column id|INTEGER|notnull=0|default=<none>|pk=1
   column item_pid|TEXT|notnull=1|default=<none>|pk=0
@@ -425,6 +426,8 @@ table playback_sessions
   column created_at_ns|INTEGER|notnull=1|default=<none>|pk=0
   column endpoint_id|TEXT|notnull=1|default=<none>|pk=0
   column id|TEXT|notnull=1|default=<none>|pk=1
+  column music|INTEGER|notnull=1|default=0|pk=0
+  column source_key|TEXT|notnull=1|default=''|pk=0
   column state|TEXT|notnull=1|default=<none>|pk=0
   column updated_at_ns|INTEGER|notnull=1|default=<none>|pk=0
   column user_id|TEXT|notnull=1|default=<none>|pk=0

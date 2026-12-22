@@ -33,6 +33,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import 'app_host.dart';
 import 'entity_header_bar.dart';
 import 'fakes.dart';
+import 'player_host.dart';
 import 'router_stack.dart';
 import 'secondary_click.dart';
 import 'sheet_notes.dart';
@@ -479,6 +480,32 @@ void main() {
     expect(repo.putPlayStateCalls.single.pid, remotePid);
     expect(repo.putPlayStateCalls.single.positionMs, 214000);
     expect(shellMessageText(raisedMessage(tester)), '1 marked played');
+  });
+
+  testWidgets('a batch mark on the episode playing stands', (tester) async {
+    final repo = _repo();
+    final container = await _pump(tester, repo);
+    final playing = repo.findEpisode(remotePid)!;
+    container.read(nowPlayingProvider.notifier).play([
+      playing,
+    ], source: playedAlone(playing));
+    await tester.pumpAndSettle();
+    final engine = container.read(audioEngineProvider) as FakeEngine
+      ..advance(const Duration(seconds: 40));
+    await tester.pump();
+
+    await tester.longPress(
+      find.bySemanticsIdentifier(SemanticsIds.episode(remotePid)),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.selectionMarkPlayed),
+    );
+    await tester.pumpAndSettle();
+    await engine.pause();
+    await tester.pumpAndSettle();
+
+    expect(repo.playPositions[remotePid], 214000);
   });
 
   for (final (landed, said) in [

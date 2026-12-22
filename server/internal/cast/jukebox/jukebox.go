@@ -468,7 +468,8 @@ func scalePCM16(b []byte, vol float64) {
 
 func (d *driver) emit(ev connect.DriverEvent) { d.emitFrom(context.Background(), ev) }
 
-// emitFrom stamps ev with the current load and delivers it, unless ctx,
+// emitFrom stamps ev with the current load, and as idle once that has run
+// out, and delivers it, unless ctx,
 // a play loop's, has ended: Load cancels the loop it replaces under the
 // same lock it bumps gen under, so what that loop reports after is
 // never stamped as the new load's.
@@ -479,6 +480,7 @@ func (d *driver) emitFrom(ctx context.Context, ev connect.DriverEvent) {
 		return
 	}
 	ev.Load = uint64(d.gen)
+	ev.Idle = d.index >= len(d.items)
 	select {
 	case d.events <- ev:
 	default:

@@ -163,7 +163,7 @@ class _PersonalRecap extends ConsumerWidget {
                       StatFigure(
                         key: const Key('yir-sessions'),
                         value: '${value.sessions}',
-                        caption: l10n.statsListensCaption,
+                        caption: l10n.statsListensCaption(value.sessions),
                       ),
                       StatFigure(
                         key: const Key('yir-distinct'),
@@ -274,7 +274,7 @@ class _ServerRecap extends ConsumerWidget {
                       StatFigure(
                         key: const Key('yir-participants'),
                         value: '${value.participants}',
-                        caption: l10n.statsYearParticipants,
+                        caption: l10n.statsYearParticipants(value.participants),
                       ),
                       StatFigure(
                         key: const Key('yir-server-total'),
@@ -284,7 +284,7 @@ class _ServerRecap extends ConsumerWidget {
                       StatFigure(
                         key: const Key('yir-server-sessions'),
                         value: '${value.sessions}',
-                        caption: l10n.statsListensCaption,
+                        caption: l10n.statsListensCaption(value.sessions),
                       ),
                     ],
                   ),

@@ -1688,6 +1688,7 @@ class ShelfRow extends StatefulWidget {
     this.onPlayItem,
     this.onMoreItem,
     this.itemHasActions,
+    this.itemHasMenu,
     this.moreSemanticsIdAt,
     this.playSemanticsIdAt,
     this.playLabelAt,
@@ -1718,6 +1719,10 @@ class ShelfRow extends StatefulWidget {
   /// Which cards [onPlayItem] and [onMoreItem] reach, for a shelf whose
   /// cards differ. Null reaches every card.
   final bool Function(MediaTileData item)? itemHasActions;
+
+  /// Which of those cards [onMoreItem] reaches, for one that plays and has
+  /// nothing to put in a menu. Null reaches every card.
+  final bool Function(MediaTileData item)? itemHasMenu;
 
   /// Each card's overflow chip identifier, by position, for cards whose
   /// own handles are positional too: a card keyed by its item carries its
@@ -1919,7 +1924,10 @@ class _ShelfRowState extends State<ShelfRow> {
                             final acts =
                                 widget.itemHasActions?.call(item) ?? true;
                             final onPlay = acts ? widget.onPlayItem : null;
-                            final onMore = acts ? widget.onMoreItem : null;
+                            final menu =
+                                acts &&
+                                (widget.itemHasMenu?.call(item) ?? true);
+                            final onMore = menu ? widget.onMoreItem : null;
                             return MediaCard(
                               key: keys[index],
                               data: item,

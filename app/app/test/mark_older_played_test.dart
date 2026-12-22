@@ -4,15 +4,19 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck/src/l10n/explain_error.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
+import 'package:waxdeck/src/player/now_playing_controller.dart';
 import 'package:waxdeck/src/player/play_progress.dart';
 import 'package:waxdeck/src/podcasts/mark_older_played_dialog.dart';
 import 'package:waxdeck/src/podcasts/show_screen.dart';
+import 'package:waxdeck/src/providers.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
+import 'package:waxdeck_player_testing/waxdeck_player_testing.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import 'app_host.dart';
 import 'fakes.dart';
+import 'player_host.dart';
 import 'sheet_notes.dart';
 
 const showPid = 'pc-01JZX5N8QW3F4V9T2B7KDSHOW01';
@@ -55,6 +59,28 @@ Future<ProviderContainer> _open(
 }
 
 void main() {
+  testWidgets('an episode of the backlog that is playing keeps its mark', (
+    tester,
+  ) async {
+    final repo = _repo(episodes: 2);
+    final container = await _open(tester, repo);
+    final playing = repo.episodesByShow[showPid]!.first;
+    container.read(nowPlayingProvider.notifier).play([
+      playing,
+    ], source: playedAlone(playing));
+    await tester.pumpAndSettle();
+    final engine = container.read(audioEngineProvider) as FakeEngine
+      ..advance(const Duration(seconds: 40));
+    await tester.pump();
+
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.markOlderConfirm));
+    await tester.pumpAndSettle();
+    await engine.pause();
+    await tester.pumpAndSettle();
+
+    expect(repo.playPositions[playing.pid], 214000);
+  });
+
   testWidgets('marking a backlog played walks it oldest first', (tester) async {
     final repo = _repo(episodes: 4);
     await _open(tester, repo);

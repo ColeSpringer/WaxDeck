@@ -1,8 +1,11 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -206,5 +209,51 @@ func TestStatsMediaAndTopKinds(t *testing.T) {
 	_, hasArt := e["artUrl"]
 	if hasPID || hasArt || string(e["name"]) != `"Genre Song"` || string(e["ms"]) != "60000" {
 		t.Errorf("trashed track entry = %s, want its name and time with no pid and no artUrl", raw)
+	}
+}
+
+// A log row names its picture: an item's cover under the art route with
+// its version, and a station's logo under the radio route.
+func TestTheListenLogCarriesPictureURLs(t *testing.T) {
+	t.Parallel()
+	h := newHarnessWith(t, func(cfg *service.Config) { cfg.AllowPrivateRadioHosts = true })
+	music := decode[ItemPage](t, get(t, h.ts, "/api/v1/library/items?mediaType=music", h.token)).Items
+	if len(music) == 0 {
+		t.Fatal("the demo library holds no music")
+	}
+	track := music[0].Pid
+	wantStatus(t, metadataPutBytes(t, h.ts, "/api/v1/items/"+track+"/artwork", h.token, tinyPNG(t)), 200, "set front")
+	res := decode[ListenIngestResult](t, h.postJSON(t, "/api/v1/listens", map[string]any{"sessions": []map[string]any{{
+		"sessionId": "log-track", "pid": track, "msPlayed": 60_000,
+		"startedAt": time.Now().Add(-time.Minute).UTC().Format(time.RFC3339),
+	}}}))
+	if res.Accepted != 1 {
+		t.Fatalf("ingest = %+v", res)
+	}
+	// The stream proxy records a tune-in, so it is recorded through that.
+	stream := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(stream.Close)
+	st := decodeStatus[RadioStation](t, h.postJSON(t, "/api/v1/radio/stations", map[string]any{
+		"name": "Logo FM", "streamUrl": stream.URL + "/stream",
+	}), 201, "create the station")
+	user := decode[SessionInfo](t, get(t, h.ts, "/api/v1/auth/session", h.token)).User.Id
+	if !h.svc.Radio.RecordRadioListen(context.Background(), user, "log-radio", st.Pid, time.Now().Add(-5*time.Minute), 4*time.Minute, true) {
+		t.Fatal("the tune-in was not queued")
+	}
+
+	rows := map[string]ListenLogEntry{}
+	// The radio row is written on a worker.
+	deadline := time.Now().Add(5 * time.Second)
+	for len(rows) < 2 && !time.Now().After(deadline) {
+		for _, e := range decode[ListenLogPage](t, get(t, h.ts, "/api/v1/stats/sessions", h.token)).Sessions {
+			rows[e.SessionId] = e
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got, want := deref(rows["log-track"].ArtUrl), "/api/v1/items/"+track+"/art?v="; !strings.HasPrefix(got, want) {
+		t.Errorf("track artUrl = %q, want %s...", got, want)
+	}
+	if got, want := deref(rows["log-radio"].ArtUrl), "/api/v1/radio/stations/"+st.Pid+"/logo"; got != want {
+		t.Errorf("station artUrl = %q, want %q", got, want)
 	}
 }

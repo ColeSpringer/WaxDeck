@@ -11,7 +11,8 @@ abstract interface class StatsApi {
   /// The caller's listening time over a range, bucketed for charts. Calendar
   /// bucketing uses the caller's preferred timezone (UTC when unset).
   /// `timeSavedMs` sums the silence-trim and speed-up savings clients report on
-  /// their listen sessions.
+  /// their listen sessions. Time totals take every session; `sessions` figures
+  /// count listens that counted (see `ListenSession`).
   Future<ListeningStats> getListeningStats({
     String? range,
     String? bucket,
@@ -21,9 +22,11 @@ abstract interface class StatsApi {
   /// `GET /stats/heatmap`: Calendar heatmap and streaks.
   ///
   /// Per-day listening for one calendar year in the caller's preferred
-  /// timezone, plus listening streaks. Days without listening are omitted. The
-  /// current streak counts consecutive days ending today or yesterday (an
-  /// unfinished today does not break it).
+  /// timezone, plus listening streaks. Days without listening are omitted. Days
+  /// and streaks go by time heard, while `sessions` counts listens that
+  /// counted, so a listed day can have none. The current streak counts
+  /// consecutive days ending today or yesterday (an unfinished today does not
+  /// break it).
   Future<ListeningHeatmap> getListeningHeatmap({
     int? year,
     StatsMediaType? mediaType,
@@ -32,13 +35,14 @@ abstract interface class StatsApi {
   /// `GET /stats/top`: Top artists, albums, tracks, genres, shows, episodes,
   /// books, authors, or stations.
   ///
-  /// The caller's most-listened entries of one kind over a range, ranked by
-  /// listening time. Each kind counts one medium's listen sessions: `artists`,
-  /// `albums`, `tracks`, and `genres` count music; `shows` and `episodes`
-  /// podcasts; `books` and `authors` audiobooks; `stations` radio. Every kind
-  /// but `genres` groups by its entity, so two albums that share a title are
-  /// two entries and one artist credited under two spellings is one; a listen
-  /// whose item has no such entity counts under the name the item gives it. In
+  /// The caller's most-listened entries of one kind over a range, ranked by the
+  /// time of listens that counted; a session that did not count adds neither
+  /// time nor a play. Each kind counts one medium: `artists`, `albums`,
+  /// `tracks`, and `genres` count music; `shows` and `episodes` podcasts;
+  /// `books` and `authors` audiobooks; `stations` radio. Every kind but
+  /// `genres` groups by its entity, so two albums that share a title are two
+  /// entries and one artist credited under two spellings is one; a listen whose
+  /// item has no such entity counts under the name the item gives it. In
   /// `artists`, `albums`, `genres`, `shows`, and `authors`, a listen whose item
   /// has left, or whose item carries no such entity or name (a track with no
   /// artist, a book with no author, an episode whose show has no title), counts
@@ -47,7 +51,7 @@ abstract interface class StatsApi {
 
   /// `GET /stats/sessions`: Listen session log.
   ///
-  /// The caller's recorded listen sessions, newest first, with the reporting
+  /// The caller's listens that counted, newest first, with the reporting
   /// client, so "what played on which device when" is answerable. Optionally
   /// filtered to one client label.
   Future<ListenLogPage> listListenLog({
@@ -61,8 +65,9 @@ abstract interface class StatsApi {
   /// The caller's listening recap for one calendar year in the caller's
   /// preferred timezone: totals, month-by-month shape, top lists across music,
   /// podcasts, and audiobooks, the longest streak, and what joined the library.
-  /// Always available for any year with data (rolling stats, not
-  /// December-only).
+  /// Time totals and the streak take every session; `sessions`,
+  /// `distinctItems`, and the top lists take only listens that counted. Always
+  /// available for any year with data (rolling stats, not December-only).
   Future<YearInReview> getYearInReview({int? year});
 
   /// `GET /stats/server-year-in-review`: Server-wide year in review.
@@ -73,6 +78,8 @@ abstract interface class StatsApi {
   /// every figure, and `participants` counts only the enrolled). Visible to
   /// every signed-in user; the top artists, tracks, and genres leave out items
   /// the caller cannot see, by library grant or content settings, while the
-  /// totals stay the server's. Bucketing uses each participant's own timezone.
+  /// totals stay the server's. `sessions` and the top lists take only listens
+  /// that counted; `totalMs` takes every session. Bucketing uses each
+  /// participant's own timezone.
   Future<ServerYearInReview> getServerYearInReview({int? year});
 }

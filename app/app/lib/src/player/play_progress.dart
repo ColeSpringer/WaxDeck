@@ -9,6 +9,7 @@ import '../auth/auth_controller.dart';
 import '../providers.dart';
 import '../recency_map.dart';
 import '../sync/streamed_play_states.dart';
+import 'session_registry.dart';
 
 /// How far through an item the caller is, as rows and cards draw it.
 ///
@@ -176,7 +177,10 @@ class PlayProgressController extends AsyncNotifier<Map<String, PlayProgress>> {
   Future<bool> markPlayed(String pid, int durationMs) async {
     if (durationMs <= 0) return false;
     final self = ref;
-    await self.read(repositoryProvider).putPlayState(pid, durationMs);
+    final repository = self.read(repositoryProvider);
+    await self
+        .read(currentSessionRegistryProvider)
+        .marking(pid, () => repository.putPlayState(pid, durationMs));
     // A window read again meanwhile holds the newer answer. For the same
     // account the stream brings this mark to it; another account's
     // window must not get it, and that account's stream never sends it.

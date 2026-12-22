@@ -1,4 +1,5 @@
-import 'package:waxdeck_api/waxdeck_api.dart' show ItemSummary, MediaType;
+import 'package:waxdeck_api/waxdeck_api.dart'
+    show ItemSummary, MediaType, PlaybackQueueSource;
 import 'package:waxdeck_data/waxdeck_data.dart';
 
 /// The most items a local queue holds, mirroring the server's Connect
@@ -106,6 +107,32 @@ class QueueSource {
     kind: QueueSourceKind.unknown,
     label: '',
   );
+
+  /// A source another device or an earlier session named, [none] for a
+  /// queue without one. Never [rolling]: where its listing stood is not
+  /// among what the wire carries.
+  factory QueueSource.fromWire(PlaybackQueueSource? source) => source == null
+      ? none
+      : QueueSource(
+          kind: QueueSourceKind.fromWire(source.kind),
+          label: source.label ?? '',
+          pid: source.pid,
+        );
+
+  /// What the server and other devices are told, null for a queue that
+  /// came from nothing it can name.
+  PlaybackQueueSource? get wire => kind == QueueSourceKind.unknown
+      ? null
+      : PlaybackQueueSource(
+          kind: kind.wireName,
+          label: label.isEmpty ? null : label,
+          pid: pid,
+        );
+
+  /// Whether [other] names the same thing, wherever each stands in its
+  /// listing.
+  bool sameAs(QueueSource other) =>
+      kind == other.kind && label == other.label && pid == other.pid;
 
   final QueueSourceKind kind;
   final String label;

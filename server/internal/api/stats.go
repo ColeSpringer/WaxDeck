@@ -129,20 +129,20 @@ func topEntriesJSON(entries []service.TopEntry) []TopEntry {
 		if e.PID != "" {
 			te.Pid = new(e.PID)
 		}
-		if e.ArtPID != "" {
-			// A station's picture comes from the logo proxy, not from
-			// the item store: it is not a catalog item, and the item
-			// art route would answer 404 for every entry in a Top
-			// stations list.
-			if strings.HasPrefix(e.ArtPID, service.PrefixRadioStation+"-") {
-				te.ArtUrl = new("/api/v1/radio/stations/" + url.PathEscape(e.ArtPID) + "/logo")
-			} else {
-				te.ArtUrl = artURL(e.ArtPID, e.ArtHash)
-			}
-		}
+		te.ArtUrl = statsArtURL(e.ArtPID, e.ArtHash)
 		out = append(out, te)
 	}
 	return out
+}
+
+// statsArtURL is the URL of a stats row's picture, nil for none. A
+// station's comes from the logo proxy: it is not a catalog item, so the
+// item art route would answer 404 for it.
+func statsArtURL(artPID, hash string) *string {
+	if strings.HasPrefix(artPID, service.PrefixRadioStation+"-") {
+		return new("/api/v1/radio/stations/" + url.PathEscape(artPID) + "/logo")
+	}
+	return artURL(artPID, hash)
 }
 
 func (s *Server) ListListenLog(ctx context.Context, req ListListenLogRequestObject) (ListListenLogResponseObject, error) {
@@ -166,6 +166,7 @@ func (s *Server) ListListenLog(ctx context.Context, req ListListenLogRequestObje
 			Finished:  e.Finished,
 			Client:    e.Client,
 			Source:    ListenLogEntrySource(e.Source),
+			ArtUrl:    statsArtURL(e.ArtPID, e.ArtHash),
 		}
 		if e.Title != "" {
 			entry.Title = new(e.Title)

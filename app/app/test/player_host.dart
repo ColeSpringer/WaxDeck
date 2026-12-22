@@ -27,6 +27,36 @@ ProviderContainer playbackContainer({
   List<Override> extra = const <Override>[],
 }) => appContainer(repo: repo, engine: engine, extra: extra);
 
+/// A playback controller that records what it was asked to play rather
+/// than playing it: what this test is about is the position the card
+/// handed over.
+class RecordingNowPlaying extends NowPlayingController {
+  RecordingNowPlaying(this.queue);
+
+  final List<({String pid, int? positionMs})> queue;
+
+  /// The queue indexes taken back through [playEntryAt].
+  final List<int> takenBack = <int>[];
+
+  @override
+  Future<void> playEntryAt(int index) async => takenBack.add(index);
+
+  @override
+  bool play(
+    List<ItemSummary> items, {
+    required QueueSource source,
+    int startIndex = 0,
+    bool shuffle = false,
+    int? positionMs,
+    bool useSavedPosition = false,
+  }) {
+    for (final item in items) {
+      queue.add((pid: item.pid, positionMs: positionMs));
+    }
+    return items.isNotEmpty;
+  }
+}
+
 /// A test's grip on playback, which lives in the container rather than
 /// in any screen: what is playing survives the player being mounted,
 /// left ([leaveScreen]), or never mounted at all. A mounted player's tree

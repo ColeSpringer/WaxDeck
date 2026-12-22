@@ -26,6 +26,9 @@ A few rules follow from "a device plays one thing":
   queue goes - the running order, where you are in it, the speed, repeat
   and shuffle - the target picks it up where you left off, and the
   device you sent it from goes quiet.
+- What the target was playing ends there, its place kept. If a speaker
+  then refuses the queue you sent, it goes quiet too, rather than playing
+  on with nothing left to control it.
 - A remote control reaches the session it is showing and nothing else.
   A device that has moved on since the list was drawn ignores what
   arrives for a session it is no longer playing, rather than pausing
@@ -40,6 +43,22 @@ A few rules follow from "a device plays one thing":
   book it is remembered like any other, so the next episode plays at
   it; set on a track it lasts as long as a local one does, which is
   until the next track.
+
+A speaker keeps your places the way the app does. Skipping to an
+episode, a book or a track of 30 minutes or more starts it where you
+left it, and so does the speaker moving on to one by itself or by its
+own Next button. Skipping away from one keeps where you were: always for
+a book, and for an episode or a long track once you have heard 30
+seconds of it. Before that it goes back to the place it had, so stepping
+through a queue loses nothing. A shorter track keeps no place when you
+skip it. An episode or a book that plays to its end is finished.
+Pausing, stopping or moving the audio to another device keeps the place
+as it is, and so does stopping at the speaker, by voice or from another
+app: play after that carries on from there. What another app starts on
+the speaker is never taken for your own listening, and Play on a
+renderer's own remote carries on from your place too, where the renderer
+says what it plays. What you finish on another device meanwhile stays
+finished, whatever the speaker was paused on.
 
 Audiobooks play on a Chromecast, a renderer, and the jukebox like
 anything else, including the ones held as several files. The device is

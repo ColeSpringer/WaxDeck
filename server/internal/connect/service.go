@@ -47,11 +47,23 @@ type MediaResolver interface {
 // ProgressSink is the write-through to per-user playback state. Only
 // remote sessions write through it: a mirror session's owning client
 // checkpoints itself over REST, and double-writing would fight it.
+//
+// A position carries when its session took the item up: as the entry
+// became current, or the listener's last seek on it. An item finished
+// since then was finished somewhere else, and the sink writes nothing
+// over that.
 type ProgressSink interface {
-	Progress(userID, pid string, positionMS int64)
-	Checkpoint(ctx context.Context, userID, pid string, positionMS int64)
+	Progress(userID, pid string, positionMS int64, takenUp time.Time)
+	Checkpoint(ctx context.Context, userID, pid string, positionMS int64, takenUp time.Time)
 	SetQueue(ctx context.Context, userID string, pids []string)
 	Listen(ctx context.Context, userID, pid string, msPlayed int64, startedAt time.Time)
+	// Left keeps the place of an entry a session moved off: a skip, the
+	// device moving on, a replaced queue, a queue that ran out. A pause,
+	// a stop, the session's end and a transfer checkpoint in place.
+	Left(ctx context.Context, userID string, e LeftEntry)
+	// Place answers where an entry the session moves onto starts: the
+	// listener's place on it, zero for one that keeps none.
+	Place(ctx context.Context, userID, pid string) int64
 }
 
 // Bases are the URL prefixes endpoints fetch media from, in the order
@@ -103,7 +115,8 @@ type Config struct {
 	Sink     ProgressSink
 	Bases    Bases
 	// InvalidatePlayer fans a player-topic invalidation out to every
-	// connected client (lifecycle changes only).
+	// connected client: a session or an endpoint came or went, or a
+	// session the server drives started or stopped playing.
 	InvalidatePlayer func()
 	// SharedOutputsAllowed gates control of shared device endpoints
 	// (cast targets, DLNA renderers, the jukebox) per user; nil allows
@@ -137,7 +150,7 @@ const (
 	reportGrace        = 3 * time.Second
 	checkpointInterval = 5 * time.Second
 	watcherTick        = time.Second
-	sessionKeepPerUser = 5
+	sessionKeepPerKind = 5 // of music, and of the rest
 	maxQueueItems      = 500
 )
 
@@ -201,15 +214,12 @@ type routeResult struct {
 type endMark struct {
 	sessionID string
 	at        time.Time
-}
-
-// listenTrack accumulates played milliseconds for one remote session's
-// current entry.
-type listenTrack struct {
-	pid       string
-	startedAt time.Time
-	playedMS  int64
-	lastPos   int64
+	// key names the queue it ended on, with where that stood and when it
+	// was last heard out elsewhere, for the client that comes back with it.
+	// Empty for one that moved to another endpoint.
+	key        string
+	still      stillness
+	heardOutAt time.Time
 }
 
 // New builds the service and boots crash recovery (active rows from a
@@ -287,7 +297,7 @@ func (s *Service) Run(ctx context.Context) error {
 			}
 			if now.Sub(lastPrune) >= time.Hour {
 				lastPrune = now
-				if err := s.cfg.Store.PrunePlaybackSessions(ctx, sessionKeepPerUser); err != nil {
+				if err := s.cfg.Store.PrunePlaybackSessions(ctx, sessionKeepPerKind); err != nil {
 					s.cfg.Logger.Warn("pruning playback sessions", "err", err)
 				}
 			}
@@ -484,19 +494,63 @@ func (s *Service) Sessions(userID string) []Session {
 	return out
 }
 
-// SessionHistory reads back the caller's ended sessions, newest
-// first, as the state each stopped in.
+// SessionHistory reads back the caller's stopped queues, newest first, as
+// the state each stopped in: those of ended sessions, and those of live
+// ones paused on any endpoint but that of the device session asking, which
+// is empty for a caller that is no device.
+//
+// Each queue appears once, as it last stood, and not at all while one of
+// the caller's sessions plays it or the asking device holds it. The newest
+// few that stand on music and the newest few others are answered.
 //
 // Scoped by user id alone: the shared-endpoint visibility that lets
 // housemates see each other's live sessions has no counterpart here,
 // and reusing it would hand someone else's finished queue to whoever
 // happens to be near the speaker.
-func (s *Service) SessionHistory(ctx context.Context, userID string) ([]EndedSession, error) {
-	rows, err := s.cfg.Store.EndedPlaybackSessions(ctx, userID, sessionKeepPerUser)
+func (s *Service) SessionHistory(ctx context.Context, userID, deviceSession string) ([]EndedSession, error) {
+	asking := ""
+	if deviceSession != "" {
+		asking = clientEndpointID(deviceSession)
+	}
+	type stopped struct {
+		EndedSession
+		key   string
+		music bool
+	}
+	var all []stopped
+	var held []string
+	s.mu.Lock()
+	for _, sess := range s.sessions {
+		if sess.ownerID != userID {
+			continue
+		}
+		key := queueKey(sess.q.Source, sess.q.Entries)
+		if sess.q.Playing || sess.endpointID == asking {
+			held = append(held, key)
+			continue
+		}
+		if sess.behind() {
+			continue
+		}
+		all = append(all, stopped{EndedSession{
+			ID:         sess.id,
+			EndpointID: sess.endpointID,
+			Authority:  sess.authority,
+			Index:      sess.q.Index,
+			PositionMS: sess.q.PositionMS,
+			PositionAt: sess.still.since,
+			Rate:       sess.q.Rate,
+			Repeat:     sess.q.Repeat,
+			Shuffle:    sess.q.Shuffle,
+			Entries:    sess.q.Entries,
+			Source:     sess.q.Source,
+		}, key, sess.q.onMusic()})
+	}
+	s.mu.Unlock()
+	rows, err := s.cfg.Store.EndedPlaybackSessions(ctx, userID, held, sessionKeepPerKind)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]EndedSession, 0, len(rows))
 	for _, row := range rows {
 		var ps persistedState
 		if err := json.Unmarshal([]byte(row.State), &ps); err != nil {
@@ -511,27 +565,42 @@ func (s *Service) SessionHistory(ctx context.Context, userID string) ([]EndedSes
 			Authority:  row.Authority,
 			Index:      ps.Index,
 			PositionMS: ps.PositionMS,
-			// endSessionLocked sets q.PositionAt and updatedAt from
-			// one instant, and the row's timestamp is that write, so
-			// updated_at_ns is faithfully when the final position was
-			// true. persistedState carries no timestamp of its own.
+			// persist stamps a row that is not playing with when its
+			// position was reached. persistedState carries no timestamp
+			// of its own.
 			PositionAt: time.Unix(0, row.UpdatedAtNS),
 			Rate:       ps.Rate,
 			Repeat:     ps.Repeat,
 			Shuffle:    ps.Shuffle,
+			Source:     ps.Source,
 		}
+		for _, pe := range ps.Entries {
+			e.Entries = append(e.Entries, QueueEntry(pe))
+		}
+		all = append(all, stopped{e, row.SourceKey, row.Music})
+	}
+	slices.SortStableFunc(all, func(a, b stopped) int { return b.PositionAt.Compare(a.PositionAt) })
+	out := []EndedSession{}
+	seen := map[string]bool{}
+	kept := map[bool]int{}
+	for _, key := range held {
+		seen[key] = true
+	}
+	for _, e := range all {
+		if seen[e.key] || kept[e.music] == sessionKeepPerKind {
+			continue
+		}
+		seen[e.key] = true
+		kept[e.music]++
 		if e.Rate <= 0 {
 			e.Rate = 1
 		}
 		// The endpoint may be long gone - a client endpoint goes with
 		// its connection - so the name is absent rather than an error.
-		if ep, ok := s.reg.Lookup(userID, row.EndpointID); ok {
+		if ep, ok := s.reg.Lookup(userID, e.EndpointID); ok {
 			e.EndpointName = ep.Name
 		}
-		for _, pe := range ps.Entries {
-			e.Entries = append(e.Entries, QueueEntry(pe))
-		}
-		out = append(out, e)
+		out = append(out, e.EndedSession)
 	}
 	return out, nil
 }
@@ -578,6 +647,10 @@ type SessionRequest struct {
 	// Repeat mode to start in; empty means "off".
 	Repeat  string
 	Shuffle bool
+
+	// Source is what the queue was built from, nil for one put together
+	// by hand.
+	Source *QueueSource
 
 	// HandoffFrom names a client endpoint of the caller's whose
 	// session this create replaces.
@@ -679,6 +752,7 @@ func (s *Service) CreateSession(ctx context.Context, userID, userName string, re
 			Repeat:       repeat,
 			Shuffle:      req.Shuffle,
 			QueueVersion: 1,
+			Source:       req.Source,
 		},
 		createdAt: s.cfg.Now(),
 		updatedAt: s.cfg.Now(),
@@ -687,7 +761,7 @@ func (s *Service) CreateSession(ctx context.Context, userID, userName string, re
 	if ep.Kind == KindClient {
 		sess.authority = AuthorityMirror
 		s.markLoadPending(req.EndpointID, sess.id)
-		err := s.loadOnClient(ctx, sess.id, pids, req.EndpointID, req.Index, req.PositionMS, req.Play, sess.q.Rate, sess.q.Repeat)
+		err := s.loadOnClient(ctx, sess.id, pids, req.EndpointID, req.Index, req.PositionMS, req.Play, sess.q.Rate, sess.q.Repeat, req.Source)
 		if err != nil {
 			s.clearLoadPending(req.EndpointID)
 			return Session{}, err
@@ -760,6 +834,13 @@ func (s *Service) endHandoffSource(ctx context.Context, userID, endpointID, keep
 // adoptSession installs a successfully loaded session as its
 // endpoint's active one, ending any predecessor.
 func (s *Service) adoptSession(ctx context.Context, sess *session) Session {
+	if sess.authority == AuthorityRemote {
+		// Before the session is live, so before anything writes for it.
+		sess.entry = s.placeAtStart(ctx, sess.ownerID, sess.q.currentPID(), sess.q.PositionMS)
+		if sess.q.Playing && sess.q.PositionMS > 0 {
+			sess.entry.keptMS = -1 // the caller's position, not written yet
+		}
+	}
 	s.mu.Lock()
 	if oldID, ok := s.byEndpoint[sess.endpointID]; ok && oldID != sess.id {
 		if old, ok := s.sessions[oldID]; ok {
@@ -826,14 +907,31 @@ func (s *Service) loadOnDevice(ctx context.Context, ownerID string, ep Endpoint,
 		return loadedDevice{}, InvalidError{Msg: "no advertise base is configured for casting"}
 	}
 	ttl := mediaTTL(entries)
+	// refused lets go of a device that took nothing. The session vacated
+	// for it is over, so what still plays has nothing else to stop it.
+	vacated, playsOn := false, false
+	refused := func(err error) (loadedDevice, error) {
+		if playsOn {
+			stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			if err := driver.Stop(stopCtx); err != nil {
+				s.cfg.Logger.Warn("stopping a device that refused a queue", "endpoint", ep.ID, "err", err)
+			}
+			cancel()
+		}
+		driver.Close()
+		return loadedDevice{}, err
+	}
 	var lastErr error
 	for _, base := range bases {
 		rendered, err := s.renderQueue(ctx, ownerID, ep, driver, entries, base, ttl)
 		if err != nil {
 			// The queue itself is unplayable here, which no other base
 			// would change.
-			driver.Close()
-			return loadedDevice{}, err
+			return refused(err)
+		}
+		if !vacated {
+			vacated = true
+			playsOn = s.vacate(ep.ID)
 		}
 		mediaIndex, err := loadRendering(ctx, driver, rendered, index, positionMS, play)
 		if err != nil {
@@ -842,8 +940,33 @@ func (s *Service) loadOnDevice(ctx context.Context, ownerID string, ep Endpoint,
 		}
 		return loadedDevice{driver: driver, load: rendered, mediaIndex: mediaIndex}, nil
 	}
-	driver.Close()
-	return loadedDevice{}, fmt.Errorf("%w: %v", ErrEndpointOffline, lastErr)
+	return refused(fmt.Errorf("%w: %v", ErrEndpointOffline, lastErr))
+}
+
+// vacate ends the session on a device another queue is about to load
+// onto, where it stands, and closes its driver before it returns: left
+// open, that would read the new queue as its own and drive the device on
+// to its own next item. It reports whether the device still holds that
+// session's playback, which the caller stops where the load is refused.
+func (s *Service) vacate(endpointID string) (playsOn bool) {
+	s.mu.Lock()
+	old := s.sessions[s.byEndpoint[endpointID]]
+	if old == nil {
+		s.mu.Unlock()
+		return false
+	}
+	playsOn = !old.idle
+	driver, cancel := old.driver, old.driverCancel
+	old.driver, old.driverCancel = nil, nil
+	s.endSessionLocked(old, false)
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if driver != nil {
+		driver.Close()
+	}
+	return playsOn
 }
 
 // deviceLoad is one advertise base's rendering of a queue: either the
@@ -887,6 +1010,7 @@ func (s *Service) driveLoad(ctx context.Context, sess *session, driver Driver, d
 	sess.timeline = d.tm
 	sess.slots = d.slots
 	sess.mediaIndex = mediaIdx
+	sess.idle = false
 	s.mu.Unlock()
 	return nil
 }
@@ -985,6 +1109,7 @@ func (s *Service) bindDeviceLocked(sess *session, loaded loadedDevice) (context.
 	sess.timeline = loaded.load.tm
 	sess.slots = loaded.load.slots
 	sess.mediaIndex = loaded.mediaIndex
+	sess.idle = false
 	s.driverGen[sess.id]++
 	return pumpCtx, s.driverGen[sess.id]
 }
@@ -1009,7 +1134,7 @@ func (s *Service) startPump(ctx context.Context, sessionID string, gen int, driv
 }
 
 // loadOnClient routes a load command to the owning client endpoint.
-func (s *Service) loadOnClient(ctx context.Context, sessionID string, pids []string, endpointID string, index int, positionMS int64, play bool, rate float64, repeat string) error {
+func (s *Service) loadOnClient(ctx context.Context, sessionID string, pids []string, endpointID string, index int, positionMS int64, play bool, rate float64, repeat string, source *QueueSource) error {
 	link, ok := s.reg.link(endpointID)
 	if !ok {
 		return ErrEndpointOffline
@@ -1022,6 +1147,7 @@ func (s *Service) loadOnClient(ctx context.Context, sessionID string, pids []str
 		Index:      &index,
 		PositionMS: &positionMS,
 		Play:       &play,
+		Source:     source,
 	}
 	// The modes ride the load rather than being recorded and forgotten.
 	// A book handed over at 1.5x and repeat-all otherwise arrives at
@@ -1149,6 +1275,7 @@ func (s *Service) Transfer(ctx context.Context, userID, sessionID, targetEndpoin
 	entries := sess.q.Entries
 	rate := sess.q.Rate
 	repeat := sess.q.Repeat
+	source := sess.q.Source
 	oldEndpoint := sess.endpointID
 	oldDriver := sess.driver
 	oldCancel := sess.driverCancel
@@ -1156,9 +1283,10 @@ func (s *Service) Transfer(ctx context.Context, userID, sessionID, targetEndpoin
 	s.mu.Unlock()
 
 	var loaded loadedDevice
+	var entry *entryPlace
 	if target.Kind == KindClient {
 		s.markLoadPending(target.ID, sessionID)
-		if err := s.loadOnClient(ctx, sessionID, entryPIDs(entries), target.ID, index, positionMS, play, rate, repeat); err != nil {
+		if err := s.loadOnClient(ctx, sessionID, entryPIDs(entries), target.ID, index, positionMS, play, rate, repeat, source); err != nil {
 			s.clearLoadPending(target.ID)
 			return Session{}, err
 		}
@@ -1166,6 +1294,9 @@ func (s *Service) Transfer(ctx context.Context, userID, sessionID, targetEndpoin
 		var err error
 		if loaded, err = s.loadOnDevice(ctx, sess.ownerID, target, entries, index, positionMS, play); err != nil {
 			return Session{}, err
+		}
+		if index >= 0 && index < len(entries) {
+			entry = s.placeAtStart(ctx, sess.ownerID, entries[index].PID, positionMS)
 		}
 	}
 
@@ -1195,9 +1326,21 @@ func (s *Service) Transfer(ctx context.Context, userID, sessionID, targetEndpoin
 	}
 	sess.endpointID = target.ID
 	s.byEndpoint[target.ID] = sess.id
+	// The listen goes on with the entry on another device. A client
+	// reports its own, so what was heard up to here is a listen by itself.
+	s.hearLocked(sess, positionMS, now)
+	var heard *listenTrack
+	var kept *keep
+	if sess.q.Index == index {
+		sess.q.PositionMS = positionMS
+		kept = sess.keepLocked()
+	}
+	sess.entry = entry
 	var pumpCtx context.Context
 	var gen int
 	if target.Kind == KindClient {
+		heard = s.listen[sess.id]
+		delete(s.listen, sess.id)
 		sess.authority = AuthorityMirror
 		sess.driver = nil
 		sess.driverCancel = nil
@@ -1217,6 +1360,7 @@ func (s *Service) Transfer(ctx context.Context, userID, sessionID, targetEndpoin
 	sess.q.PositionMS = positionMS
 	sess.q.PositionAt = s.cfg.Now()
 	sess.q.Playing = play
+	s.jumpLocked(sess, positionMS, s.cfg.Now())
 	sess.updatedAt = s.cfg.Now()
 	snap := s.snapshotLocked(sess)
 	delete(s.pendingLoads, target.ID)
@@ -1245,9 +1389,8 @@ func (s *Service) Transfer(ctx context.Context, userID, sessionID, targetEndpoin
 		}
 	}
 
-	if oldAuthority == AuthorityRemote && oldDriver != nil {
-		s.cfg.Sink.Checkpoint(ctx, sess.ownerID, currentPID(snap), positionMS)
-	}
+	s.checkpoint(ctx, sess.ownerID, kept)
+	s.flushListen(ctx, sess.ownerID, heard)
 	s.persist(ctx, sess, true)
 	s.notifyWatchers(sess.id)
 	s.cfg.InvalidatePlayer()
@@ -1306,21 +1449,33 @@ func (s *Service) End(ctx context.Context, userID, sessionID string) error {
 
 // endSessionLocked tears a session down: stops remote playback (async
 // where it can block), notifies watchers terminally, and keeps the
-// final row as history. Callers hold s.mu.
+// final row as history. A session stands where it was last heard to be,
+// so one whose connection died ends then and not when that was noticed,
+// and one that went while paused at its pause. Callers hold s.mu.
 func (s *Service) endSessionLocked(sess *session, stopPlayback bool) {
 	if sess.ended {
 		return
 	}
 	sess.ended = true
-	sess.q.PositionMS = sess.q.extrapolate(s.cfg.Now())
-	sess.q.PositionAt = s.cfg.Now()
+	at := s.cfg.Now()
+	if sess.q.Playing || !stopPlayback {
+		at = sess.stoodAt(at)
+	}
+	sess.q.PositionMS = sess.q.extrapolate(at)
+	s.hearLocked(sess, sess.q.PositionMS, at)
+	kept := sess.keepLocked()
+	sess.q.PositionAt = at
 	sess.q.Playing = false
-	sess.updatedAt = s.cfg.Now()
+	sess.still = stillness{pid: sess.q.currentPID(), positionMS: sess.q.PositionMS, since: at}
+	sess.updatedAt = at
 	delete(s.sessions, sess.id)
 	if s.byEndpoint[sess.endpointID] == sess.id {
 		delete(s.byEndpoint, sess.endpointID)
 	}
-	s.recentEnds[sess.endpointID] = endMark{sessionID: sess.id, at: s.cfg.Now()}
+	s.recentEnds[sess.endpointID] = endMark{
+		sessionID: sess.id, at: s.cfg.Now(),
+		key: queueKey(sess.q.Source, sess.q.Entries), still: sess.still, heardOutAt: sess.heardOutAt,
+	}
 	driver := sess.driver
 	cancel := sess.driverCancel
 	sess.driver = nil
@@ -1357,13 +1512,14 @@ func (s *Service) endSessionLocked(sess *session, stopPlayback bool) {
 			}
 		}
 		if authority == AuthorityRemote {
-			if pid := currentPID(snap); pid != "" {
-				s.cfg.Sink.Checkpoint(bg, ownerID, pid, snap.PositionMS)
-			}
+			s.checkpoint(bg, ownerID, kept)
 			s.flushListen(bg, ownerID, lt)
 		}
 		s.persist(bg, sess, false)
 		s.notifyEnded(snap)
+		// Whoever ended the session has announced that already, before
+		// this row could be read back.
+		s.cfg.InvalidatePlayer()
 		return nil
 	})
 }
@@ -1376,9 +1532,15 @@ func (s *Service) flushListen(ctx context.Context, userID string, lt *listenTrac
 	s.cfg.Sink.Listen(ctx, userID, lt.pid, lt.playedMS, lt.startedAt)
 }
 
-// persist checkpoints the session row.
+// persist checkpoints the session row. One that ended behind a place its
+// queue was heard out from leaves none.
 func (s *Service) persist(ctx context.Context, sess *session, active bool) {
 	s.mu.Lock()
+	at := sess.updatedAt
+	behind := sess.behind()
+	if !sess.q.Playing {
+		at = sess.still.since
+	}
 	row := db.PlaybackSessionRow{
 		ID:          sess.id,
 		UserID:      sess.ownerID,
@@ -1387,10 +1549,23 @@ func (s *Service) persist(ctx context.Context, sess *session, active bool) {
 		State:       sess.persisted(),
 		Active:      active && !sess.ended,
 		CreatedAtNS: sess.createdAt.UnixNano(),
-		UpdatedAtNS: sess.updatedAt.UnixNano(),
+		UpdatedAtNS: at.UnixNano(),
+		SourceKey:   queueKey(sess.q.Source, sess.q.Entries),
+		Music:       sess.q.onMusic(),
 	}
 	s.mu.Unlock()
+	if behind && !row.Active {
+		s.dropPlaces(ctx, row.UserID, row.SourceKey, at)
+		return
+	}
 	if err := s.cfg.Store.SavePlaybackSession(ctx, row); err != nil {
 		s.cfg.Logger.Warn("checkpointing playback session", "err", err)
+	}
+}
+
+// dropPlaces forgets every place of a queue up to at.
+func (s *Service) dropPlaces(ctx context.Context, userID, key string, at time.Time) {
+	if err := s.cfg.Store.DropPlaybackSessions(ctx, userID, key, at.UnixNano()); err != nil {
+		s.cfg.Logger.Warn("dropping a queue's older places", "err", err)
 	}
 }

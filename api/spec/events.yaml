@@ -263,7 +263,9 @@ components:
       description: >
         Client-to-server: declare this connection a controllable
         player endpoint. Answered with an ack carrying `endpointId`.
-        The endpoint lives while the connection does.
+        The endpoint lives while any connection of the same device
+        session does, and answers to the one that last reported the
+        session on it.
       required: [type, id]
       properties:
         type:
@@ -361,6 +363,12 @@ components:
         shuffle:
           type: boolean
           description: For `set-shuffle`.
+        source:
+          allOf:
+            - $ref: "#/components/schemas/PlaybackQueueSource"
+          description: >
+            For `load`, what the queue was built from, so a queue handed
+            over keeps its name.
 
     WsCommandResultFrame:
       type: object
@@ -398,11 +406,19 @@ components:
         `itemPids` rides only the reports where the queue itself
         changed, together with a bumped `queueVersion`, plus the
         first report of a connection that is already playing (the one
-        that creates or re-creates the mirror session; a creating
-        report without `itemPids` is ignored, since a session without
-        a queue is unrenderable). The server answers a creating report
-        with a `session` frame carrying the assigned id; other reports
-        are unacknowledged.
+        that creates or re-creates the mirror session, since a session
+        without a queue is unrenderable) and the next report after a
+        `session` frame with `ended` true. `source` rides with
+        `itemPids`: a report carrying a queue and no `source` is of a
+        queue put together by hand. The server answers a creating report, or one
+        that takes the session over from another connection of the same
+        device, with a `session` frame carrying the assigned id. A
+        report without `itemPids` is answered with a terminal one when
+        there is no session on the endpoint or another connection has
+        put its own queue on it. An empty `itemPids` says the queue was
+        cleared: the session ends where the report says it stood, and
+        nothing happens where there is none, or where another
+        connection has it. Other reports are unacknowledged.
       required: [type, playing, positionMs, index]
       properties:
         type:
@@ -435,7 +451,9 @@ components:
           type: array
           description: >
             The queue in play order, only on reports where it changed
-            (and on the creating report).
+            (and on the creating report, and on the next one after a
+            terminal `session` frame). Empty when it was cleared, which
+            ends the session.
           maxItems: 500
           items:
             type: string
@@ -452,6 +470,13 @@ components:
         shuffle:
           type: boolean
           description: Whether shuffle is on.
+        source:
+          allOf:
+            - $ref: "#/components/schemas/PlaybackQueueSource"
+          description: >
+            What the queue was built from, only on reports that carry
+            `itemPids`. A client that keeps a finished queue going with a
+            mix of its own reports the mix once playback is on it.
 
     WsSessionFrame:
       type: object
@@ -460,7 +485,11 @@ components:
         session on every change and about once per second while
         playing, and to a reporting client when its session identity
         changes or ends. A frame whose session carries `ended` true is
-        terminal for that id.
+        terminal: a watcher gets no more of that id, and a reporting
+        client no longer has the session, because it ended, because
+        another connection of the same device took it over, or because
+        its report named no queue and there is none to read it against.
+        That client's next report carries its queue again.
       required: [type, session]
       properties:
         type:

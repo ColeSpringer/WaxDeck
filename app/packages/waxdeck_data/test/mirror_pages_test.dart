@@ -13,6 +13,7 @@ Future<void> _item(
   String pid, {
   String mediaType = 'music',
   String? title,
+  int durationMs = 60000,
 }) => db
     .into(db.mirrorItems)
     .insert(
@@ -21,7 +22,7 @@ Future<void> _item(
         ulid: pid.substring(3),
         mediaType: mediaType,
         title: title ?? pid,
-        durationMs: 60000,
+        durationMs: durationMs,
         sortKey: (title ?? pid).toLowerCase(),
       ),
     );
@@ -48,6 +49,67 @@ void main() {
 
   setUp(() => db = inMemoryMirrorDatabase());
   tearDown(() => db.close());
+
+  group('what was left part way', () {
+    Future<void> left(
+      String pid, {
+      String mediaType = 'music',
+      int durationMs = 60000,
+      int positionMs = 5000,
+      bool finished = false,
+      DateTime? at,
+    }) async {
+      await _item(db, pid, mediaType: mediaType, durationMs: durationMs);
+      await db
+          .into(db.mirrorPlayStates)
+          .insert(
+            MirrorPlayStatesCompanion.insert(
+              pid: pid,
+              positionMs: Value(positionMs),
+              finished: Value(finished),
+              updatedAt: Value(at),
+            ),
+          );
+    }
+
+    Future<List<String>> pids({int limit = 50}) async => [
+      for (final row in await mirrorInProgress(
+        db,
+        longTrack: const Duration(minutes: 30),
+        limit: limit,
+      ))
+        row.item.pid,
+    ];
+
+    test('is the newest first, with when it was left', () async {
+      final at = DateTime.utc(2026, 10, 3);
+      await left('bk-A', mediaType: 'audiobook', at: DateTime.utc(2026, 10));
+      await left('ep-B', mediaType: 'podcast', at: at);
+      await left('bk-AT-HEAD', mediaType: 'audiobook', positionMs: 0);
+      await left('bk-DONE', mediaType: 'audiobook', finished: true);
+
+      expect(await pids(), ['ep-B', 'bk-A']);
+      final newest = (await mirrorInProgress(
+        db,
+        longTrack: const Duration(minutes: 30),
+      )).first;
+      expect(newest.at!.isAtSameMomentAs(at), isTrue);
+    });
+
+    test('holds music from the length that keeps a place, and songs take '
+        'none of the limit', () async {
+      await left('tr-SONG-1', at: DateTime.utc(2026, 10, 9));
+      await left(
+        'tr-SONG-2',
+        durationMs: 1799999,
+        at: DateTime.utc(2026, 10, 8),
+      );
+      await left('tr-SET', durationMs: 1800000, at: DateTime.utc(2026, 10, 2));
+      await left('ep-B', mediaType: 'podcast', at: DateTime.utc(2026, 10));
+
+      expect(await pids(limit: 2), ['tr-SET', 'ep-B']);
+    });
+  });
 
   group('a hydrated summary carries the cover pinned for it', () {
     setUp(() async {

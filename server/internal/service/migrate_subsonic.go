@@ -568,7 +568,7 @@ func (l *Migrate) runSubsonicImport(ctx context.Context, t *wdb.ToolTask, uc *Us
 			ok, err := write(func() error {
 				// A live replay (no recorded time) always applies, so
 				// there is no skipped case to account for here.
-				_, err := l.Playback.Checkpoint(ctx, uc, pid, st.bookmarkMS, nil)
+				_, err := l.Playback.checkpointKeepingFinished(ctx, uc, pid, st.bookmarkMS, nil)
 				return err
 			})
 			if err != nil {

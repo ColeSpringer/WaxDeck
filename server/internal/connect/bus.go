@@ -2,6 +2,7 @@ package connect
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -23,7 +24,8 @@ type CommandArgs struct {
 
 // SessionReport is one state report from a playing client. The steady
 // fields carry current truth on every report; ItemPids rides only
-// queue changes (and the creating report). The reported queue version
+// queue changes (and the creating report): nil says nothing of the queue,
+// and empty says it is cleared. The reported queue version
 // is an edge signal only; the server publishes its own counter.
 type SessionReport struct {
 	Playing    bool
@@ -34,13 +36,33 @@ type SessionReport struct {
 	ItemPids   []string
 	Repeat     string
 	Shuffle    *bool
+	// Source is what the queue in ItemPids was built from, read only
+	// with it: nil then is a queue put together by hand.
+	Source *QueueSource
 }
 
 // HandleRegister registers the connection as a controllable client
-// endpoint and returns its endpoint id.
+// endpoint and returns its endpoint id. An endpoint with a session on it,
+// or one being loaded, goes on answering to the connection that has it: a
+// second tab opening is no reason to stop hearing the one that plays.
 func (s *Service) HandleRegister(link *ClientLink, name string, volumeControl, rateControl bool) string {
-	ep := s.reg.RegisterClient(link, name, volumeControl, rateControl)
+	endpointID := clientEndpointID(link.SessionID)
+	s.mu.Lock()
+	_, held := s.byEndpoint[endpointID]
+	if !held {
+		_, held = s.pendingLoads[endpointID]
+	}
+	ep := s.reg.RegisterClient(link, name, volumeControl, rateControl, held)
+	s.mu.Unlock()
 	link.setRegistered(true)
+	for _, other := range s.reg.others(link) {
+		// Another tab of the browser, or what an app that was killed or
+		// changed networks left behind: that one keeps the endpoint and its
+		// session until it is found gone.
+		if other.probe != nil {
+			other.probe()
+		}
+	}
 	s.cfg.InvalidatePlayer()
 	return ep.ID
 }
@@ -215,38 +237,42 @@ func (s *Service) routeCommandToClient(ctx context.Context, sessionID, endpointI
 // (driver events refine it).
 func (s *Service) applyRemoteCommand(ctx context.Context, sess *session, driver Driver, tm *TimelineMedia, verb string, args CommandArgs) error {
 	now := s.cfg.Now()
-	switch verb {
-	case "play":
-		if err := driver.Play(ctx); err != nil {
-			return commandFailed(err)
-		}
+	// here settles where the session stands before mutate changes how it
+	// plays on.
+	here := func(mutate func()) {
 		s.updateSession(sess, func() {
 			sess.q.PositionMS = sess.q.extrapolate(now)
 			sess.q.PositionAt = now
-			sess.q.Playing = true
+			s.hearLocked(sess, sess.q.PositionMS, now)
+			mutate()
 		})
+	}
+	switch verb {
+	case "play":
+		s.mu.Lock()
+		idle := sess.idle
+		s.mu.Unlock()
+		if idle {
+			return s.playIdle(ctx, sess)
+		}
+		if err := driver.Play(ctx); err != nil {
+			return commandFailed(err)
+		}
+		here(func() { sess.q.Playing = true })
 	case "pause":
 		if err := driver.Pause(ctx); err != nil {
 			return commandFailed(err)
 		}
-		s.updateSession(sess, func() {
-			sess.q.PositionMS = sess.q.extrapolate(now)
-			sess.q.PositionAt = now
-			sess.q.Playing = false
-		})
+		here(func() { sess.q.Playing = false })
 		s.checkpointRemote(ctx, sess)
 	case "stop":
 		if err := driver.Stop(ctx); err != nil {
 			return commandFailed(err)
 		}
-		s.updateSession(sess, func() {
-			sess.q.PositionMS = sess.q.extrapolate(now)
-			sess.q.PositionAt = now
-			sess.q.Playing = false
-		})
+		here(func() { sess.q.Playing, sess.idle = false, true })
 		s.checkpointRemote(ctx, sess)
 	case "seek":
-		return s.remoteSeek(ctx, sess, driver, tm, *args.PositionMS)
+		return s.remoteSeek(ctx, sess, driver, tm, *args.PositionMS, true)
 	case "next", "previous":
 		return s.remoteSkip(ctx, sess, driver, tm, verb == "next")
 	case "set-volume":
@@ -259,11 +285,7 @@ func (s *Service) applyRemoteCommand(ctx context.Context, sess *session, driver 
 		if err := driver.SetRate(ctx, *args.Rate); err != nil {
 			return commandFailed(err)
 		}
-		s.updateSession(sess, func() {
-			sess.q.PositionMS = sess.q.extrapolate(now)
-			sess.q.PositionAt = now
-			sess.q.Rate = *args.Rate
-		})
+		here(func() { sess.q.Rate = *args.Rate })
 	case "set-queue":
 		return s.remoteSetQueue(ctx, sess, args)
 	case "set-repeat":
@@ -279,22 +301,28 @@ func (s *Service) applyRemoteCommand(ctx context.Context, sess *session, driver 
 // as one timeline seeks that stream; a queue loaded per item seeks
 // inside the loaded item, unless the target lies in another part of a
 // multi-file audiobook - a different file, so the device is reloaded at
-// it and the chapter jump costs a brief gap.
-func (s *Service) remoteSeek(ctx context.Context, sess *session, driver Driver, tm *TimelineMedia, target int64) error {
+// it and the chapter jump costs a brief gap. An idle device has nothing
+// to seek in: the session moves alone, and the next play starts there.
+// chosen says the listener picked the target, which takes the entry up
+// anew and is written at once.
+func (s *Service) remoteSeek(ctx context.Context, sess *session, driver Driver, tm *TimelineMedia, target int64, chosen bool) error {
 	s.mu.Lock()
 	index := sess.q.Index
+	s.hearLocked(sess, sess.q.extrapolate(s.cfg.Now()), s.cfg.Now())
 	mediaIdx, inMediaMS := place(sess.slots, index, target)
 	loaded := sess.mediaIndex
-	playing := sess.q.Playing
+	playing, idle := sess.q.Playing, sess.idle
+	version, entries := sess.q.QueueVersion, sess.q.Entries
 	s.mu.Unlock()
 
 	switch {
+	case idle:
 	case tm != nil:
 		if err := driver.SeekTo(ctx, timelineAbsoluteMS(tm, index, target)); err != nil {
 			return commandFailed(err)
 		}
 	case mediaIdx != loaded:
-		if err := s.reloadRemote(ctx, sess, index, target, playing); err != nil {
+		if err := s.reloadRemote(ctx, sess, entries, index, target, playing); err != nil {
 			return err
 		}
 	default:
@@ -304,9 +332,19 @@ func (s *Service) remoteSeek(ctx context.Context, sess *session, driver Driver, 
 	}
 	now := s.cfg.Now()
 	s.updateSession(sess, func() {
+		if !sess.on(index, version) {
+			return
+		}
 		sess.q.PositionMS = target
 		sess.q.PositionAt = now
+		s.jumpLocked(sess, target, now)
+		if chosen && sess.entry != nil {
+			sess.entry.takenUp, sess.entry.ended = now, false
+		}
 	})
+	if chosen {
+		s.checkpointRemote(ctx, sess)
+	}
 	return nil
 }
 
@@ -314,21 +352,61 @@ func commandFailed(err error) error {
 	return InvalidError{Msg: "the endpoint rejected the command: " + err.Error()}
 }
 
+// updateSession runs mutate in one hold, and announces a session that
+// starts or stops playing by it.
 func (s *Service) updateSession(sess *session, mutate func()) {
 	s.mu.Lock()
+	played := sess.q.Playing
 	mutate()
-	sess.updatedAt = s.cfg.Now()
+	if !sess.ended {
+		sess.updatedAt = s.cfg.Now()
+	}
+	turned := sess.q.Playing != played
 	s.mu.Unlock()
+	if turned {
+		s.cfg.InvalidatePlayer()
+	}
 }
 
-// remoteSkip moves to the adjacent queue entry.
+// playIdle plays on where the session stands on a device that holds
+// nothing to resume: a load. An entry that ended there starts over.
+func (s *Service) playIdle(ctx context.Context, sess *session) error {
+	s.mu.Lock()
+	index, version, entries := sess.q.Index, sess.q.QueueVersion, sess.q.Entries
+	startMS := sess.q.PositionMS
+	over := sess.entry != nil && sess.entry.ended
+	if over {
+		startMS = 0
+	}
+	sess.moving++
+	s.mu.Unlock()
+	err := s.reloadRemote(ctx, sess, entries, index, startMS, true)
+	s.updateSession(sess, func() {
+		sess.moving--
+		if err != nil || !sess.on(index, version) {
+			return
+		}
+		s.landLocked(sess, index, startMS, true)
+		if over {
+			sess.entry.takenUp, sess.entry.ended = s.cfg.Now(), false
+		}
+	})
+	if err != nil {
+		return err
+	}
+	s.persist(ctx, sess, true)
+	return nil
+}
+
+// remoteSkip moves to the adjacent queue entry, which starts at the
+// listener's own place on it. Nothing is written for that entry here: the
+// place it starts at is the one already kept.
 func (s *Service) remoteSkip(ctx context.Context, sess *session, driver Driver, tm *TimelineMedia, forward bool) error {
 	s.mu.Lock()
-	index := sess.q.Index
+	from := sess.q.Index
+	index := from - 1
 	if forward {
-		index++
-	} else {
-		index--
+		index = from + 1
 	}
 	if index < 0 {
 		index = 0
@@ -343,25 +421,61 @@ func (s *Service) remoteSkip(ctx context.Context, sess *session, driver Driver, 
 			return InvalidError{Msg: "already at the end of the queue", Code: "queue-end"}
 		}
 	}
+	// Where it stands now, before the time the device takes to load.
+	now := s.cfg.Now()
+	stood := sess.q.extrapolate(now)
+	version, entries := sess.q.QueueVersion, sess.q.Entries
+	loads := tm == nil || sess.idle
+	starts := loads || !sess.q.Playing
+	sess.moving++
 	s.mu.Unlock()
 
-	if tm != nil {
-		abs := timelineAbsoluteMS(tm, index, 0)
-		if err := driver.SeekTo(ctx, abs); err != nil {
-			return commandFailed(err)
-		}
-	} else {
-		if err := s.reloadRemote(ctx, sess, index, 0, true); err != nil {
-			return err
+	// A skip that stays on the entry (previous on the first, next round a
+	// queue of one) restarts it.
+	moves := index != from
+	var entry *entryPlace
+	var startMS int64
+	if moves {
+		entry = s.placeOf(ctx, sess.ownerID, entries[index].PID)
+		startMS = entry.hadMS
+	}
+	var err error
+	if loads {
+		err = s.reloadRemote(ctx, sess, entries, index, startMS, true)
+	} else if err = driver.SeekTo(ctx, timelineAbsoluteMS(tm, index, startMS)); err != nil {
+		err = commandFailed(err)
+	} else if starts {
+		// A seek leaves a paused device paused.
+		if err = driver.Play(ctx); err != nil {
+			err = commandFailed(err)
 		}
 	}
-	s.flushEntryListen(ctx, sess)
+	var left *departure
 	s.updateSession(sess, func() {
-		sess.q.Index = index
-		sess.q.PositionMS = 0
-		sess.q.PositionAt = s.cfg.Now()
+		sess.moving--
+		// Ended, or moved by another command meanwhile: what this one left
+		// is settled already.
+		if err != nil || !sess.on(from, version) {
+			return
+		}
+		left = s.departLocked(sess, stood, reachedEnd(stood, sess.q.currentDurationMS(), 0), now)
+		if moves {
+			sess.entry = entry
+			entry.takenUp = s.cfg.Now()
+		} else if sess.entry != nil {
+			sess.entry.takenUp, sess.entry.ended = s.cfg.Now(), false
+		}
+		s.landLocked(sess, index, startMS, sess.q.Playing || starts)
 	})
-	s.checkpointRemote(ctx, sess)
+	switch {
+	case err != nil || left == nil:
+		return err
+	case moves:
+		s.settleDeparture(ctx, left)
+	default:
+		s.flushListen(ctx, left.ownerID, left.listen)
+	}
+	s.persist(ctx, sess, true)
 	return nil
 }
 
@@ -379,20 +493,9 @@ func (s *Service) remoteSetQueue(ctx context.Context, sess *session, args Comman
 	if args.PositionMS != nil {
 		positionMS = *args.PositionMS
 	}
-	s.mu.Lock()
-	sess.q.Entries = entries
-	sess.q.QueueVersion++
-	s.mu.Unlock()
-	if err := s.reloadRemote(ctx, sess, index, positionMS, true); err != nil {
+	if err := s.loadQueue(ctx, sess, entries, index, positionMS, true); err != nil {
 		return err
 	}
-	s.updateSession(sess, func() {
-		sess.q.Index = index
-		sess.q.PositionMS = positionMS
-		sess.q.PositionAt = s.cfg.Now()
-		sess.q.Playing = true
-	})
-	s.persist(ctx, sess, true)
 	s.cfg.Sink.SetQueue(ctx, sess.ownerID, args.ItemPids)
 	s.cfg.InvalidatePlayer()
 	return nil
@@ -401,39 +504,78 @@ func (s *Service) remoteSetQueue(ctx context.Context, sess *session, args Comman
 // remoteSetShuffle reorders the remaining queue and reloads.
 func (s *Service) remoteSetShuffle(ctx context.Context, sess *session, on bool) error {
 	s.mu.Lock()
-	sess.q.Shuffle = on
+	entries := sess.q.Entries
 	if on {
-		sess.q.Entries = shuffledEntries(sess.q.Entries, sess.q.Index)
-		sess.q.Index = 0
-		sess.q.QueueVersion++
+		entries = shuffledEntries(entries, sess.q.Index)
 	}
-	index := sess.q.Index
-	positionMS := sess.q.extrapolate(s.cfg.Now())
-	playing := sess.q.Playing
+	positionMS, playing := sess.q.extrapolate(s.cfg.Now()), sess.q.Playing
 	s.mu.Unlock()
-	if !on {
-		// Turning shuffle off keeps the current order by contract (the
-		// spec states it; there is no original order to restore once
-		// the remainder was reshuffled). Only the flag changes.
-		s.updateSession(sess, func() {})
-		s.persist(ctx, sess, true)
-		return nil
+	if on {
+		if err := s.loadQueue(ctx, sess, entries, 0, positionMS, playing); err != nil {
+			return err
+		}
 	}
-	if err := s.reloadRemote(ctx, sess, index, positionMS, playing); err != nil {
-		return err
-	}
+	// Turning shuffle off keeps the current order by contract (the spec
+	// states it; there is no original order to restore once the remainder
+	// was reshuffled). Only the flag changes.
+	s.updateSession(sess, func() { sess.q.Shuffle = on })
 	s.persist(ctx, sess, true)
-	s.cfg.InvalidatePlayer()
+	if on {
+		s.cfg.InvalidatePlayer()
+	}
 	return nil
 }
 
-// reloadRemote re-renders the current queue onto the session's
-// endpoint (queue edits, shuffle, repeat-driven reloads).
-func (s *Service) reloadRemote(ctx context.Context, sess *session, index int, positionMS int64, play bool) error {
+// loadQueue puts another queue on the session's device, and moves the
+// session onto it once the device has taken it. The entry the session was
+// on is left, unless the new queue goes on with it: an edit of what comes
+// after sends the whole queue too.
+func (s *Service) loadQueue(ctx context.Context, sess *session, entries []QueueEntry, index int, positionMS int64, play bool) error {
+	now := s.cfg.Now()
+	s.mu.Lock()
+	from, version := sess.q.Index, sess.q.QueueVersion
+	stood := sess.q.extrapolate(now)
+	sess.moving++
+	s.mu.Unlock()
+	entry := s.placeAtStart(ctx, sess.ownerID, entries[index].PID, positionMS)
+	err := s.reloadRemote(ctx, sess, entries, index, positionMS, play)
+	var left *departure
+	s.updateSession(sess, func() {
+		sess.moving--
+		if err != nil || sess.ended {
+			return
+		}
+		if !sess.on(from, version) {
+			// Another command moved it meanwhile, and this queue still
+			// replaces what that left it on.
+			now = s.cfg.Now()
+			stood = sess.q.extrapolate(now)
+		}
+		if sess.q.currentPID() == entries[index].PID {
+			s.hearLocked(sess, stood, now)
+		} else {
+			left = s.departLocked(sess, stood, reachedEnd(stood, sess.q.currentDurationMS(), 0), now)
+			sess.entry = entry
+			entry.takenUp = s.cfg.Now()
+		}
+		sess.q.Entries = entries
+		sess.q.QueueVersion++
+		s.landLocked(sess, index, positionMS, play)
+	})
+	if err != nil {
+		return err
+	}
+	s.settleDeparture(ctx, left)
+	s.persist(ctx, sess, true)
+	return nil
+}
+
+// reloadRemote renders entries, the session's queue or the one to replace
+// it, onto the session's endpoint.
+func (s *Service) reloadRemote(ctx context.Context, sess *session, entries []QueueEntry, index int, positionMS int64, play bool) error {
 	s.mu.Lock()
 	ep, ok := s.reg.Lookup(sess.ownerID, sess.endpointID)
 	driver := sess.driver
-	entries := sess.q.Entries
 	ownerID := sess.ownerID
 	s.mu.Unlock()
 	if !ok || driver == nil {
@@ -455,8 +597,7 @@ func (s *Service) reloadRemote(ctx context.Context, sess *session, index int, po
 		return nil
 	}
 	// Nothing loaded, so nothing on the device answers to the mapping
-	// the session was holding - and after a queue edit the entries it
-	// spoke for are gone too. Reports stop being read as positions
+	// the session was holding. Reports stop being read as positions
 	// until a load lands, and the queue carries on from where it was
 	// rather than adopting a number in units it no longer knows.
 	s.forgetLoad(sess)
@@ -488,9 +629,17 @@ func (s *Service) HandleCommandResult(id string, ok bool, code, message string) 
 
 // HandleSessionReport mirrors a playing client's state. The bool
 // result says whether a session frame should be sent back (identity
-// assigned or the reported session ended).
+// assigned, or the terminal one of reportTargetLocked).
+//
+// The session, and the endpoint with it, belongs to the connection that
+// last reported it. Another one takes both over by reporting its own
+// queue, and the one before it is told.
 func (s *Service) HandleSessionReport(ctx context.Context, link *ClientLink, rep SessionReport) (*Session, bool) {
 	endpointID := clientEndpointID(link.SessionID)
+	if rep.ItemPids != nil && len(rep.ItemPids) == 0 {
+		s.queueCleared(ctx, endpointID, link, rep)
+		return nil, false
+	}
 	if !link.isRegistered() {
 		// An unregistered connection reporting playback implicitly
 		// registers with defaults: reports are what make Connect see
@@ -499,7 +648,7 @@ func (s *Service) HandleSessionReport(ctx context.Context, link *ClientLink, rep
 	}
 
 	s.mu.Lock()
-	sess, answer, keep := s.reportTargetLocked(endpointID, link.UserID, rep)
+	sess, answer, keep := s.reportTargetLocked(endpointID, link, rep)
 	var entries []QueueEntry
 	if keep && len(rep.ItemPids) > 0 {
 		// The queue's titles are a catalog read, taken off the lock for a
@@ -510,13 +659,20 @@ func (s *Service) HandleSessionReport(ctx context.Context, link *ClientLink, rep
 		s.mu.Unlock()
 		entries = s.reportedEntries(ctx, link.UserID, rep.ItemPids)
 		s.mu.Lock()
-		sess, answer, keep = s.reportTargetLocked(endpointID, link.UserID, rep)
+		sess, answer, keep = s.reportTargetLocked(endpointID, link, rep)
 	}
 	if !keep {
 		s.mu.Unlock()
 		return answer, answer != nil
 	}
-	created := false
+	created, taken := false, false
+	if before, ok := s.reg.link(endpointID); ok && before != link {
+		if sess != nil {
+			taken = true
+			before.Send(WireSessionFrame(s.endedAnswer(sess.id, endpointID, before.UserID), before.UserID, false))
+		}
+		s.reg.AnswerThrough(link)
+	}
 	if sess == nil {
 		sess = &session{
 			id:         newSessionID(),
@@ -530,10 +686,26 @@ func (s *Service) HandleSessionReport(ctx context.Context, link *ClientLink, rep
 		s.sessions[sess.id] = sess
 		s.byEndpoint[endpointID] = sess.id
 		created = true
+		if mark := s.recentEnds[endpointID]; mark.key == queueKey(rep.Source, entries) {
+			// The queue its last session ended on: where that was paused,
+			// this one has been since.
+			sess.still, sess.heardOutAt = mark.still, mark.heardOutAt
+		}
 	}
 
 	now := s.cfg.Now()
 	queueChanged := len(rep.ItemPids) > 0
+	turned := !created && sess.q.Playing != rep.Playing
+	if sess.q.Playing {
+		sess.heard += sess.q.heardUntil(now).Sub(sess.q.PositionAt)
+	}
+	// The queue this one replaces, saved before the row it shared is
+	// written over, or the key of one that is over.
+	var left *session
+	over, overAt := "", time.Time{}
+	if queueChanged && !created {
+		left, over, overAt = s.supersedeLocked(sess, rep.Source, entries, now)
+	}
 	sess.authority = AuthorityMirror
 	sess.q.Playing = rep.Playing
 	sess.q.PositionMS = rep.PositionMS
@@ -556,14 +728,25 @@ func (s *Service) HandleSessionReport(ctx context.Context, link *ClientLink, rep
 		// counter; the client's number is only the change signal.
 		sess.q.QueueVersion++
 		sess.q.Entries = entries
+		sess.q.Source = rep.Source
 	}
+	sess.settle()
 	sess.updatedAt = now
 	snap := s.snapshotLocked(sess)
 	s.mu.Unlock()
 
+	if left != nil {
+		s.persist(ctx, left, false)
+	}
+	if over != "" {
+		s.dropPlaces(ctx, link.UserID, over, overAt)
+	}
 	if queueChanged {
 		s.cfg.Sink.SetQueue(ctx, link.UserID, rep.ItemPids)
 		s.persist(ctx, sess, true)
+		s.cfg.InvalidatePlayer()
+	} else if turned {
+		// A queue paused here is one to carry on elsewhere, until it plays.
 		s.cfg.InvalidatePlayer()
 	}
 	if created {
@@ -571,24 +754,80 @@ func (s *Service) HandleSessionReport(ctx context.Context, link *ClientLink, rep
 		s.cfg.InvalidatePlayer()
 	}
 	s.notifyWatchers(sess.id)
-	if created {
+	if created || taken {
 		return &snap, true
 	}
 	return nil, false
 }
 
+// queueCleared ends the session of a client that emptied its queue, where
+// the report says it stood. Another connection's session is not its to
+// end.
+func (s *Service) queueCleared(ctx context.Context, endpointID string, link *ClientLink, rep SessionReport) {
+	s.mu.Lock()
+	sess := s.drivenByLocked(endpointID, link)
+	if sess == nil {
+		s.mu.Unlock()
+		return
+	}
+	sess.q.Playing = false
+	sess.q.Index = rep.Index
+	sess.q.PositionMS = rep.PositionMS
+	sess.q.PositionAt = s.cfg.Now()
+	s.endLastReportedLocked(sess)
+	s.mu.Unlock()
+	// Ahead of the teardown's own write, as End does it.
+	s.persist(ctx, sess, false)
+	s.cfg.InvalidatePlayer()
+}
+
+// drivenByLocked is the mirror session on an endpoint that answers to this
+// connection, or nil. The caller holds s.mu.
+func (s *Service) drivenByLocked(endpointID string, link *ClientLink) *session {
+	if held, ok := s.reg.link(endpointID); !ok || held != link {
+		return nil
+	}
+	if sess := s.sessions[s.byEndpoint[endpointID]]; sess != nil && sess.authority == AuthorityMirror {
+		return sess
+	}
+	return nil
+}
+
+// endLastReportedLocked ends a mirror session its client has said the last
+// of. No stale report of it can follow, so the next one from its endpoint
+// is a queue of its own and not one to refuse. The caller holds s.mu.
+func (s *Service) endLastReportedLocked(sess *session) {
+	s.endSessionLocked(sess, false)
+	mark := s.recentEnds[sess.endpointID]
+	mark.at = time.Time{}
+	s.recentEnds[sess.endpointID] = mark
+}
+
 // reportTargetLocked finds the session a report applies to, nil for one
 // it would create. keep is false for a report that is not applied, and
-// answer is then the terminal frame owed for a session the server just
-// ended. The caller holds s.mu.
-func (s *Service) reportTargetLocked(endpointID, userID string, rep SessionReport) (sess *session, answer *Session, keep bool) {
+// answer is then the terminal frame it is owed: for a session the server
+// just ended, or for a report without a queue that needs one, there being
+// no session or another connection having put its own queue on it. The
+// client sends its queue again by that. The caller holds s.mu.
+func (s *Service) reportTargetLocked(endpointID string, link *ClientLink, rep SessionReport) (sess *session, answer *Session, keep bool) {
+	queued := len(rep.ItemPids) > 0
+	ended := func(id string) *Session {
+		snap := s.endedAnswer(id, endpointID, link.UserID)
+		return &snap
+	}
 	if id, ok := s.byEndpoint[endpointID]; ok {
 		sess = s.sessions[id]
 	}
 	if sess != nil {
 		// An endpoint id collision across users cannot happen (ids
 		// derive from the device session), but stay fail-closed.
-		return sess, nil, sess.ownerID == userID
+		if sess.ownerID != link.UserID {
+			return nil, nil, false
+		}
+		if held, ok := s.reg.link(endpointID); ok && held != link && !queued {
+			return nil, ended(sess.id), false
+		}
+		return sess, nil, true
 	}
 	if _, pending := s.pendingLoads[endpointID]; pending {
 		// A routed load is installing this endpoint's session; the
@@ -598,23 +837,44 @@ func (s *Service) reportTargetLocked(endpointID, userID string, rep SessionRepor
 	}
 	// A recently server-ended session on this endpoint answers
 	// terminally instead of spawning a ghost from a stale report.
-	if mark, ok := s.recentEnds[endpointID]; ok && s.cfg.Now().Sub(mark.at) < reportGrace {
-		now := s.cfg.Now()
-		return nil, &Session{ID: mark.sessionID, EndpointID: endpointID, OwnerUserID: userID, Authority: AuthorityMirror, Ended: true, UpdatedAt: now, PositionAt: now, Rate: 1}, false
+	mark, ok := s.recentEnds[endpointID]
+	if ok && s.cfg.Now().Sub(mark.at) < reportGrace {
+		return nil, ended(mark.sessionID), false
 	}
-	// A creating report must carry the queue; a session without one
-	// is unrenderable, so the report is ignored.
-	return nil, nil, len(rep.ItemPids) > 0
+	if queued {
+		return nil, nil, true
+	}
+	// A creating report must carry the queue: a session without one is
+	// unrenderable.
+	if !ok {
+		mark.sessionID = newSessionID() // nothing of this endpoint's to name
+	}
+	return nil, ended(mark.sessionID), false
+}
+
+// endedAnswer is the terminal frame that tells a client the session it
+// reports under is not its own any more.
+func (s *Service) endedAnswer(id, endpointID, userID string) Session {
+	now := s.cfg.Now()
+	return Session{ID: id, EndpointID: endpointID, OwnerUserID: userID, Authority: AuthorityMirror, Ended: true, UpdatedAt: now, PositionAt: now, Rate: 1}
 }
 
 // reportedEntries is a reported queue hydrated for display. A read that
 // fails leaves the titles out, not the queue: its pids are what the
 // client plays, and a transfer loads them, resolving each for the owner
-// again.
+// again. An item deleted since, or withheld, is left bare alone.
 func (s *Service) reportedEntries(ctx context.Context, userID string, pids []string) []QueueEntry {
 	entries, err := s.cfg.Resolver.Entries(ctx, userID, pids)
 	if err == nil {
 		return entries
+	}
+	if errors.Is(err, ErrNotFound) {
+		if len(pids) == 1 {
+			return []QueueEntry{{PID: pids[0]}}
+		}
+		// The refusal does not say which, so the queue is halved down to it.
+		half := len(pids) / 2
+		return append(s.reportedEntries(ctx, userID, pids[:half]), s.reportedEntries(ctx, userID, pids[half:])...)
 	}
 	s.cfg.Logger.Warn("reading a mirrored queue's titles", "err", err)
 	bare := make([]QueueEntry, len(pids))
@@ -686,20 +946,19 @@ func (s *Service) HandleWatch(link *ClientLink, sessionID string) (found, sent b
 	return true, true
 }
 
-// OnDisconnect tears down a connection's registrations: its endpoint,
-// its watch, and any mirror session it was driving.
+// OnDisconnect tears down a connection's registrations: its hold on its
+// endpoint, its watch, and the mirror session it was driving, if the
+// endpoint still answered to it.
 func (s *Service) OnDisconnect(ctx context.Context, link *ClientLink) {
 	endpointID := clientEndpointID(link.SessionID)
 	s.mu.Lock()
 	delete(s.watchers, link)
-	if id, ok := s.byEndpoint[endpointID]; ok {
-		if sess, ok := s.sessions[id]; ok && sess.authority == AuthorityMirror {
-			s.endSessionLocked(sess, false)
-		}
+	if sess := s.drivenByLocked(endpointID, link); sess != nil {
+		s.endLastReportedLocked(sess)
 	}
+	s.reg.UnregisterClient(link)
 	s.mu.Unlock()
 	if link.isRegistered() {
-		s.reg.UnregisterClient(link)
 		s.cfg.InvalidatePlayer()
 	}
 }
@@ -826,61 +1085,52 @@ func (s *Service) pushPlayingToWatchers() {
 // crash or restart mid-album used to leave its history entry at
 // whatever the last queue change said, which is usually the first
 // track at zero.
+//
+// No position is written for an entry whose place has not been read yet,
+// or while the session is moving and its index is not settled.
 func (s *Service) checkpointPlaying(ctx context.Context) {
 	s.mu.Lock()
 	type cp struct {
-		sess *session
-		pid  string
-		pos  int64
+		sess    *session
+		pid     string
+		pos     int64
+		takenUp time.Time
 	}
 	var cps []cp
 	for _, sess := range s.sessions {
 		if !sess.q.Playing {
+			sess.settle()
 			continue
 		}
 		c := cp{sess: sess}
-		if sess.authority == AuthorityRemote {
-			snap := s.snapshotLocked(sess)
-			c.pid = currentPID(snap)
-			c.pos = snap.PositionMS
+		if sess.authority == AuthorityRemote && sess.moving == 0 && sess.entry != nil {
+			c.pid = sess.q.currentPID()
+			c.pos = sess.q.extrapolate(sess.q.heardUntil(s.cfg.Now()))
+			c.takenUp = sess.entry.takenUp
 		}
 		cps = append(cps, c)
 	}
 	s.mu.Unlock()
 	for _, c := range cps {
 		if c.pid != "" {
-			s.cfg.Sink.Progress(c.sess.ownerID, c.pid, c.pos)
+			s.cfg.Sink.Progress(c.sess.ownerID, c.pid, c.pos, c.takenUp)
 		}
 		s.persist(ctx, c.sess, true)
 	}
 }
 
 // checkpointRemote writes one remote session's position through
-// immediately (pause, stop, track change).
+// immediately (pause, stop, a listener's seek).
 func (s *Service) checkpointRemote(ctx context.Context, sess *session) {
 	s.mu.Lock()
-	snap := s.snapshotLocked(sess)
-	authority := sess.authority
+	remote := sess.authority == AuthorityRemote
+	kept := sess.keepLocked()
 	s.mu.Unlock()
-	if authority != AuthorityRemote {
+	if !remote {
 		return
 	}
-	if pid := currentPID(snap); pid != "" {
-		s.cfg.Sink.Checkpoint(ctx, sess.ownerID, pid, snap.PositionMS)
-	}
+	s.checkpoint(ctx, sess.ownerID, kept)
 	s.persist(ctx, sess, true)
-}
-
-// flushEntryListen closes the listen accumulator for the session's
-// current entry (call before changing entries). Caller holds no lock
-// requirements; uses its own.
-func (s *Service) flushEntryListen(ctx context.Context, sess *session) {
-	s.mu.Lock()
-	lt := s.listen[sess.id]
-	delete(s.listen, sess.id)
-	owner := sess.ownerID
-	s.mu.Unlock()
-	s.flushListen(ctx, owner, lt)
 }
 
 // onDriverEvent folds a driver observation into the session.
@@ -903,6 +1153,15 @@ func (s *Service) onDriverEvent(sessionID string, gen int, ev DriverEvent) {
 		s.mu.Unlock()
 		return
 	}
+	if sess.moving > 0 {
+		// The next report comes within seconds, and the volume a renderer
+		// reports only as it changes.
+		if ev.Volume != nil {
+			sess.q.Volume = ev.Volume
+		}
+		s.mu.Unlock()
+		return
+	}
 
 	now := ev.At
 	if now.IsZero() {
@@ -919,8 +1178,11 @@ func (s *Service) onDriverEvent(sessionID string, gen int, ev DriverEvent) {
 	// position where the table is gone, an index into a render the
 	// queue has since replaced - and publishing it moves a listener's
 	// place in a book by hours.
-	index, posMS := sess.q.Index, sess.q.extrapolate(now)
+	stood, durationMS := sess.q.extrapolate(now), sess.q.currentDurationMS()
+	index, posMS := sess.q.Index, stood
 	switch {
+	case sess.timeline != nil && ev.Unplaced:
+		// One stream has nothing but its position to say which entry plays.
 	case sess.timeline != nil:
 		index, posMS = timelineLocate(sess.timeline, ev.PositionMS)
 	case ev.Index >= 0 && ev.Index < len(sess.slots):
@@ -934,11 +1196,45 @@ func (s *Service) onDriverEvent(sessionID string, gen int, ev DriverEvent) {
 		// until a load lands.
 		index, posMS = ev.Index, ev.PositionMS
 	}
-	// Bounded against the queue as it is now, not as the render saw it:
-	// a queue edit swaps the entries before the reload that follows it,
-	// and a report landing in that gap resolves through the old table.
+	// Bounded against the queue as it is now, not as the render saw it.
 	if index < 0 || index >= len(sess.q.Entries) {
-		index, posMS = sess.q.Index, sess.q.extrapolate(now)
+		index, posMS = sess.q.Index, stood
+	}
+	// A device that was paused and then says its load ran out gave the
+	// load up, and one that says so again has said it before.
+	finished := ev.Finished && sess.q.Playing
+	idle := ev.Idle || ev.Finished
+	if idle {
+		// It has no position. Out of things to play it may still name the
+		// end it came to, which counts where that is further.
+		if finished && index == sess.q.Index {
+			posMS = max(posMS, stood)
+		} else {
+			posMS = stood
+		}
+		index = sess.q.Index
+	}
+	if !sess.q.Playing && !ev.Playing && index == sess.q.Index && max(posMS-stood, stood-posMS) < listenSlackMS {
+		// Paused, the session stands where the pause put it: the device
+		// says the same place in whole seconds, and is not moving it.
+		posMS = stood
+	}
+
+	// Play on the stopped device's own remote starts its file from the
+	// top. An entry that ended starts over by it. Otherwise, where the
+	// device says the file is this load's, the session carries on at its
+	// place instead.
+	replayed := false
+	if !idle && index == sess.q.Index {
+		switch e := sess.entry; {
+		case ev.Playing && e != nil && e.ended:
+			e.takenUp, e.ended = s.cfg.Now(), false
+		case sess.idle && ev.Playing && ev.Own && stood-posMS >= listenSlackMS:
+			replayed = true
+			posMS = stood
+		case ev.Unplaced:
+			posMS = stood
+		}
 	}
 
 	// Entry indices, so stepping from one part of a book to the next is
@@ -946,108 +1242,134 @@ func (s *Service) onDriverEvent(sessionID string, gen int, ev DriverEvent) {
 	// listen accumulator's delta across the seam is the ordinary
 	// forward motion it looks like.
 	indexChanged := index != sess.q.Index
-	pauseEdge := sess.q.Playing && !ev.Playing
+	turned := sess.q.Playing != ev.Playing
 
-	// Listen accounting: accumulate forward motion while playing.
-	lt := s.listen[sessionID]
-	pid := ""
-	if sess.q.Index >= 0 && sess.q.Index < len(sess.q.Entries) {
-		pid = sess.q.Entries[sess.q.Index].PID
-	}
-	if lt == nil && pid != "" && ev.Playing {
-		lt = &listenTrack{pid: pid, startedAt: now, lastPos: posMS}
-		s.listen[sessionID] = lt
-	}
-	if lt != nil && !indexChanged && sess.q.Playing {
-		delta := posMS - lt.lastPos
-		if delta > 0 && delta < 30000 {
-			lt.playedMS += delta
+	var left *departure
+	switch {
+	case indexChanged:
+		ended := reachedEnd(stood, durationMS, entryEndSlackMS)
+		if ended {
+			stood = durationMS
 		}
-		lt.lastPos = posMS
-	}
-
-	var finishedListen *listenTrack
-	owner := sess.ownerID
-	if indexChanged {
-		finishedListen = lt
-		delete(s.listen, sessionID)
+		left = s.departLocked(sess, stood, ended, now)
+		sess.entry = nil
+	case finished:
+		if reachedEnd(posMS, durationMS, loadEndSlackMS) {
+			posMS = durationMS
+		}
+		s.hearLocked(sess, posMS, now)
+	default:
+		s.hearLocked(sess, posMS, now)
 	}
 
 	sess.q.Index = index
 	sess.q.PositionMS = posMS
 	sess.q.PositionAt = now
-	sess.q.Playing = ev.Playing
+	sess.idle = idle
+	if finished {
+		// Whether it stops is onLoadFinished's to say: a repeat plays on.
+		turned = false
+	} else {
+		sess.q.Playing = ev.Playing
+	}
 	if ev.Volume != nil {
 		sess.q.Volume = ev.Volume
 	}
+	if pid := sess.q.currentPID(); pid != "" && ev.Playing && s.listen[sessionID] == nil {
+		s.listen[sessionID] = newListenTrack(pid, posMS, now)
+	}
 	sess.updatedAt = s.cfg.Now()
 
-	repeat := sess.q.Repeat
-	finished := ev.Finished
-	snap := s.snapshotLocked(sess)
+	owner, pid := sess.ownerID, sess.q.currentPID()
+	driver, tm := sess.driver, sess.timeline
+	var kept *keep
+	var takenUp time.Time
+	switch {
+	case finished || sess.entry == nil:
+	case turned && !ev.Playing:
+		kept = sess.keepLocked()
+	case ev.Playing:
+		takenUp = sess.entry.takenUp
+	}
 	s.mu.Unlock()
 
-	if finishedListen != nil {
-		s.flushListen(ctx, owner, finishedListen)
+	if turned {
+		s.cfg.InvalidatePlayer()
 	}
-	if pid := currentPID(snap); pid != "" && (indexChanged || pauseEdge) {
-		s.cfg.Sink.Checkpoint(ctx, owner, pid, snap.PositionMS)
-	} else if pid != "" && snap.Playing {
-		s.cfg.Sink.Progress(owner, pid, snap.PositionMS)
+	switch {
+	case finished:
+		s.onLoadFinished(ctx, sess)
+		return
+	case indexChanged:
+		// Nothing is written for the entry it moved onto: the place it
+		// has is where it carries on, and what leaving it soon puts back.
+		s.settleDeparture(ctx, left)
+		s.carryOn(ctx, sess, pid)
+	case replayed:
+		if err := s.remoteSeek(ctx, sess, driver, tm, posMS, false); err != nil {
+			s.cfg.Logger.Warn("carrying on at the session's place", "pid", pid, "err", err)
+		}
+	case !takenUp.IsZero():
+		s.cfg.Sink.Progress(owner, pid, posMS, takenUp)
+	default:
+		s.checkpoint(ctx, owner, kept)
 	}
 	s.notifyWatchers(sessionID)
-
-	if finished {
-		s.onLoadFinished(ctx, sess, repeat)
-	}
 }
 
-// onLoadFinished applies repeat policy when the whole load ran out.
-// A failed reload falls through to the stopped shape: the physical
-// output is silent, and the session must say so.
-func (s *Service) onLoadFinished(ctx context.Context, sess *session, repeat string) {
-	switch repeat {
-	case "all":
-		if err := s.reloadRemote(ctx, sess, 0, 0, true); err != nil {
-			s.cfg.Logger.Warn("repeat-all reload", "err", err)
-			s.settleFinished(ctx, sess)
-			return
-		}
-		s.updateSession(sess, func() {
-			sess.q.Index = 0
-			sess.q.PositionMS = 0
-			sess.q.PositionAt = s.cfg.Now()
-			sess.q.Playing = true
-		})
-		s.notifyWatchers(sess.id)
-	case "one":
-		s.mu.Lock()
-		index := sess.q.Index
-		s.mu.Unlock()
-		if err := s.reloadRemote(ctx, sess, index, 0, true); err != nil {
-			s.cfg.Logger.Warn("repeat-one reload", "err", err)
-			s.settleFinished(ctx, sess)
-			return
-		}
-		s.updateSession(sess, func() {
-			sess.q.PositionMS = 0
-			sess.q.PositionAt = s.cfg.Now()
-			sess.q.Playing = true
-		})
-		s.notifyWatchers(sess.id)
-	default:
-		s.settleFinished(ctx, sess)
+// onLoadFinished applies repeat policy when the whole load ran out: the
+// queue or its last entry plays again, the queue's first carrying on at
+// its own place as anything a session moves onto does. A failed reload
+// falls through to the stopped shape: the physical output is silent, and
+// the session must say so.
+func (s *Service) onLoadFinished(ctx context.Context, sess *session) {
+	s.entryRanOut(ctx, sess)
+	s.mu.Lock()
+	repeat, ran, version, entries := sess.q.Repeat, sess.q.Index, sess.q.QueueVersion, sess.q.Entries
+	again := (repeat == "all" || repeat == "one") && ran < len(entries)
+	if again {
+		sess.moving++
 	}
+	s.mu.Unlock()
+	if !again {
+		s.settleFinished(ctx, sess)
+		return
+	}
+	index := ran
+	if repeat == "all" {
+		index = 0
+	}
+	entry := s.placeOf(ctx, sess.ownerID, entries[index].PID)
+	var startMS int64
+	if index != ran {
+		startMS = entry.hadMS
+	}
+	err := s.reloadRemote(ctx, sess, entries, index, startMS, true)
+	s.updateSession(sess, func() {
+		sess.moving--
+		if err != nil || !sess.on(ran, version) {
+			return
+		}
+		sess.entry = entry
+		entry.takenUp = s.cfg.Now()
+		s.landLocked(sess, index, startMS, true)
+	})
+	if err != nil {
+		s.cfg.Logger.Warn("reloading a queue to repeat it", "repeat", repeat, "err", err)
+		s.settleFinished(ctx, sess)
+		return
+	}
+	s.notifyWatchers(sess.id)
 }
 
 // settleFinished parks a session whose load ran out (or whose repeat
-// reload failed): stopped, listen flushed, checkpointed, watchers told.
+// reload failed): stopped, kept, watchers told. The entry it stopped on
+// is settled already (entryRanOut).
 func (s *Service) settleFinished(ctx context.Context, sess *session) {
 	s.updateSession(sess, func() {
 		sess.q.Playing = false
 	})
-	s.flushEntryListen(ctx, sess)
-	s.checkpointRemote(ctx, sess)
+	s.persist(ctx, sess, true)
 	s.notifyWatchers(sess.id)
 }
 

@@ -345,17 +345,24 @@ connection:
   "volumeControl": true, "rateControl": true }
 ```
 
-The `ack` carries the endpoint's `endpointId`. The endpoint id is derived
-from the client's device session, so the same signed-in device keeps its
-id across reconnects; a second connection registering under the same
-device session replaces the first as the routing target. The endpoint
-exists while its connection lives: closing the socket removes it from
-`/player/endpoints` and ends any active session on it (the session's
-final state is checkpointed server-side). After a reconnect the client's
-first report creates a fresh session id; session ids never survive their
-session. Client endpoints are visible only to their owning user; device
-endpoints the server itself drives (cast, DLNA renderers, the jukebox)
-are shared and visible to every user.
+The `ack` carries the endpoint's `endpointId`. The endpoint id is
+derived from the client's device session, so the same signed-in device
+keeps its id across reconnects. Several connections can share one: the
+tabs of a browser, or a phone's new connection and the old one the
+server has not given up yet. The endpoint answers to the connection that
+last reported the session on it, and with no session to the one that
+last reported or registered; routed commands go there. It exists while
+any of its connections lives. Closing the one it answers to ends the
+session on it (the session's final state is checkpointed server-side),
+and closing another ends nothing; the last one closing removes it from
+`/player/endpoints`. A new one makes the server ask the others whether
+they are still there, and close any that has not answered within a few
+seconds. After a reconnect the client's first report creates a fresh
+session id, or carries on the session its old connection still held;
+session ids never survive their session. Client endpoints are visible
+only to their owning user; device endpoints the server itself drives
+(cast, DLNA renderers, the jukebox) are shared and visible to every
+user.
 
 ### Routed commands (server to player client)
 
@@ -370,8 +377,9 @@ client endpoint, the server routes it to that client:
 
 Verbs are the command verbs plus `load` (start this queue at this index
 and position; the client resolves play-info for the pids itself, so token
-shaping stays where it lives). The client executes against its local
-engine and answers exactly once:
+shaping stays where it lives), and `source` names what the queue was
+built from, so a queue handed over keeps its name. The client executes
+against its local engine and answers exactly once:
 
 ```json
 { "type": "cmd-result", "id": "e42", "ok": true }
@@ -404,16 +412,31 @@ the reports where the queue itself changed, with a bumped
 `queueVersion`, plus the first report of a connection that is already
 playing, since that report creates (or, after a reconnect, re-creates
 under a fresh id) the client's mirror session, and a session without a
-queue is unrenderable; a creating report without `itemPids` is ignored.
-The server answers a creating report with a `session` frame carrying
-the assigned session id; subsequent reports are unacknowledged. The
-queue version the server publishes on the session is its own monotone
-counter (stable across transfers); the reported `queueVersion` is only
-the change signal. A report for a session the server has ended (for
-example, a transfer moved playback elsewhere and this client kept
-reporting) is answered with a `session` frame for the ended id and
-`ended` true, telling the client to stop treating its local playback as
-that session.
+queue is unrenderable. `source`, what the queue was built from, rides
+with `itemPids`; a queue reported without one was put together by hand.
+The server answers a creating report with a `session` frame carrying the
+assigned session id, and a report by which a connection takes the session
+over from another of the same device likewise; subsequent reports are
+unacknowledged. The queue version the server publishes on the session is
+its own monotone counter (stable across transfers); the reported
+`queueVersion` is only the change signal.
+
+A client whose queue was cleared says so with an empty `itemPids`. The
+session ends where that report says it stood, as it does when its
+connection closes, and the next queue the client reports starts another.
+With no session on the endpoint, or with another connection of the same
+device having it, the report does nothing. It is not answered.
+
+A `session` frame with `ended` true tells a reporting client to stop
+treating its local playback as that session. It comes in answer to a
+report for a session the server has just ended (for example, a transfer
+moved playback elsewhere and this client kept reporting), and to a report
+without `itemPids` that cannot be read without them: there is no session
+on the endpoint, or another connection of the same device has put its own
+queue on it. The connection that had the session is also sent one as
+another takes it over. A client that is still playing goes on reporting,
+and its next report carries `itemPids` again, whether its queue changed
+or not. It can be answered with the same session id.
 
 After a `load` routed to a client endpoint, the client's own session
 reports continue under the same session id the load named: the session
@@ -459,12 +482,12 @@ or left your visibility (a transfer to a private endpoint); re-list
 are dropped rather than queued for a slow connection, because the next
 report supersedes them anyway.
 
-Play and pause flips on an unwatched session deliberately do not
-invalidate the `player` topic (position movement never does): a device
-picker rendering many sessions refetches when opened and watches the
-one it focuses. What does invalidate `player` is lifecycle: sessions
-starting, ending, changing endpoint, or replacing their queue, and
-endpoints appearing or going offline.
+What invalidates `player` is lifecycle: sessions starting, ending,
+changing endpoint, or replacing their queue, a session pausing or
+playing on (a paused queue is one the caller's other devices list in
+`/player/sessions/history`), and endpoints appearing or going offline.
+Position movement never does: a device picker rendering many sessions
+watches the one it focuses.
 
 ### Naming the station being listened to (client to server)
 

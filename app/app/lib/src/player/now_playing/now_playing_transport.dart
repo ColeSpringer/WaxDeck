@@ -237,17 +237,19 @@ mixin _NowPlayingTransport on _NowPlayingCore, _NowPlayingPark {
     _inFlight = _start(entry, useSavedPosition: !(parked && park.fresh));
   }
 
-  /// Puts a queue back in play at its checkpoint, paused unless
-  /// [autoplay] says to play it: a queue restored at launch waits, and
-  /// the launch offer's Resume is a press of play.
+  /// Puts a queue back in play at [positionMs], or at its checkpoint
+  /// without one, paused unless [autoplay] says to play it: a queue
+  /// restored at launch waits, and the launch offer's Resume is a press of
+  /// play.
   /// [offerUndo] keeps what this displaced, for the surfaces that offer
   /// to put it back. Without it the offer is a button that cannot work.
   void restore(
     QueueState queue, {
+    int? positionMs,
     bool offerUndo = false,
     bool autoplay = false,
   }) {
-    _pendingPositionMs = null;
+    _pendingPositionMs = positionMs;
     _pendingPaused = !autoplay;
     // The one music case that legitimately comes back mid-track: this is
     // the listen the app was closed in the middle of. Armed only across
@@ -255,6 +257,8 @@ mixin _NowPlayingTransport on _NowPlayingCore, _NowPlayingPark {
     // inside it; disarmed the moment it returns, so no unrelated start
     // can pick it up.
     _pendingUseSaved = true;
+    // Of the queue going: an entry of this one under its id is not skipped.
+    _unplayable = null;
     final began = _startToken;
     try {
       ref
@@ -292,6 +296,12 @@ mixin _NowPlayingTransport on _NowPlayingCore, _NowPlayingPark {
   /// because the queue notifies its listeners as it is assigned and the
   /// start this lands on is already reading these.
   ///
+  /// The displaced entry's queue id can be the playing one's and say
+  /// nothing of it, as [restore] finds too. Only the very entry the live
+  /// session plays, with no start under way to replace it, is seeked where
+  /// it is: any other session would take this position for its own item's.
+  /// Everything else is started.
+  ///
   /// Playing rather than paused, unlike a restore: an undo answers an
   /// accident that happened mid-listen, and silence would be the second
   /// surprise rather than the end of the first.
@@ -306,16 +316,20 @@ mixin _NowPlayingTransport on _NowPlayingCore, _NowPlayingPark {
     if (pending == null || only != null && !identical(pending, only)) return;
     _pendingPositionMs = pending.positionMs;
     _pendingPaused = false;
+    // Of the queue going: an entry coming back under its id is not skipped.
+    _unplayable = null;
+    final began = _startToken;
     ref.read(queueControllerProvider.notifier).undoReplace();
-    // The displaced queue was standing on the entry that is playing
-    // (a replacement that only changed what follows), so no start is
-    // coming to consume the position: seek to it here instead.
-    if (ref.read(queueControllerProvider).currentEntry?.queueId ==
-        _sessionEntryId) {
+    if (_startToken != began) return;
+    final entry = ref.read(queueControllerProvider).currentEntry;
+    if (entry == null) return;
+    final session = _session;
+    if (session != null && _starting == null && identical(entry, _liveEntry)) {
       _pendingPositionMs = null;
-      _pendingPaused = false;
-      unawaited(_session?.seek(Duration(milliseconds: pending.positionMs)));
+      unawaited(session.seek(Duration(milliseconds: pending.positionMs)));
+      return;
     }
+    _inFlight = _start(entry);
   }
 
   /// Takes the entry playing out of the queue, for an item that stopped

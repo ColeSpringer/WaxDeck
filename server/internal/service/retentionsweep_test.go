@@ -351,7 +351,7 @@ func TestARetentionSweepWaitsForARemoteSessionsTicks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.svc.Playback.PlayerProgress(acct.User.ID, s.episodes["Episode 1"], 500)
+	s.svc.Playback.PlayerProgress(acct.User.ID, s.episodes["Episode 1"], 500, time.Now())
 	s.svc.Podcasts.SweepRetention(s.ctx)
 	if got := s.downloaded(t); len(got) != 3 {
 		t.Errorf("downloads while a renderer plays one = %v, want all three", got)
@@ -369,7 +369,7 @@ func TestRemovingADownloadWaitsForARemoteSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.svc.Playback.PlayerProgress(acct.User.ID, s.episodes["Episode 2"], 500)
+	s.svc.Playback.PlayerProgress(acct.User.ID, s.episodes["Episode 2"], 500, time.Now())
 	if err := s.svc.Podcasts.RemoveEpisodeDownload(s.ctx, s.admin, s.episodes["Episode 2"]); KindOf(err) != KindConflict {
 		t.Errorf("removing a download a renderer plays = %v, want a conflict", err)
 	}

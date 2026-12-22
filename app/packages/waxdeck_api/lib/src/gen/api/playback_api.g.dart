@@ -114,17 +114,34 @@ abstract interface class PlaybackApi {
   /// writes through, so clients keep the cadence coarse: checkpoint on pause,
   /// stop, and track change, and every few seconds during playback, never per
   /// tick.
+  ///
+  /// A book or an episode is finished from the last hundredth of its length on.
+  /// A track has no finished state from listening: reaching its end clears its
+  /// place, so a position in a track's last three seconds (or last tenth,
+  /// whichever is shorter) is stored as 0.
+  ///
+  /// A checkpoint part way through a finished item (from 30 seconds in for a
+  /// book or an episode, at any place for a track) clears `finished` and keeps
+  /// `played` and the play count: the listener is playing it again. One made
+  /// less than ten seconds after the flags changed clears nothing, so a
+  /// session's last checkpoint and its finished listen can arrive in either
+  /// order.
+  ///
+  /// A client that leaves an item for another one says so by the position it
+  /// writes: 0 for a track under 30 minutes; for an episode or a longer track
+  /// where it stood when at least 30 seconds were heard, else the place it had
+  /// before; for a book always where it stood.
   Future<void> putPlayState(String pid, int positionMs, {DateTime? recordedAt});
 
   /// `PUT /items/{pid}/played`: Set or clear an item's played and finished
   /// flags.
   ///
   /// Sets the calling user's played and finished flags for the item directly
-  /// and returns the resulting playback state. This is the other direction from
-  /// the completion rules, which are monotonic by construction: a position
-  /// checkpoint can mark an item played and finished but never un-mark it, so
-  /// undoing a mis-tapped "mark finished" needs its own verb. Send `positionMs`
-  /// to restore the resume position in the same write. That is what undoing a
+  /// and returns the resulting playback state. A position checkpoint can mark
+  /// an item played and finished but never takes `played` or a count back (it
+  /// clears `finished` only when a finished item is played again), so undoing a
+  /// mis-tapped "mark finished" needs its own verb. Send `positionMs` to
+  /// restore the resume position in the same write. That is what undoing a
   /// mis-tapped "mark finished" needs: position and flags move together, so a
   /// completion checkpoint arriving from another device lands either wholly
   /// before the undo or wholly after it, instead of being refused its finished

@@ -54,13 +54,32 @@ typedef _Armed = ({QueueEntry entry, PlayInfo? info, LocalPlayback? copy});
 /// exactly that.
 const Duration kPreloadLead = Duration(seconds: 30);
 
+/// What a session leaves for the next one of its item: the entry it
+/// played, the earlier place to hand on and where it stood, read as it let
+/// go. The session itself says whether a mark holds its places, which one
+/// made or undone since still changes.
+typedef _LetGo = ({
+  QueueEntry entry,
+  PlaybackSession session,
+  int? placeMs,
+  int? atMs,
+});
+
 /// How a session lets go of the engine.
 enum _Farewell {
-  /// The ordinary case: checkpoint where it stands, stop the media.
+  /// The item keeps its place (the queue emptied, the container going, a
+  /// start that failed, the same item starting again): checkpoint where it
+  /// stands, or where it ended, and stop the media.
   stop,
 
+  /// Another entry takes its place: checkpoint what the item is left with
+  /// ([PlaybackSession.placeIfLeft]), which for a track is its head, and
+  /// stop the media.
+  leave,
+
   /// The engine walked out of this item into the one prepared behind it:
-  /// finalize at the item's own end and leave the stream running.
+  /// finalize as ended, not at the engine's position, and leave the stream
+  /// running.
   boundary,
 
   /// Something else is taking the engine and will drive it directly
@@ -117,6 +136,15 @@ abstract class _NowPlayingCore extends Notifier<NowPlaying> {
   late final CurrentSessionRegistry _registry;
 
   PlaybackSession? _session;
+
+  /// The entry [_session] was installed for, where [_sessionEntryId] is
+  /// already the one starting.
+  QueueEntry? _liveEntry;
+
+  /// The session let go with its item keeping its place, for the start that
+  /// takes the item up again (a retry, a park given back). Null once one
+  /// did, another item starts or the queue empties.
+  _LetGo? _letGo;
   String? _sessionEntryId;
 
   /// Whether a session for [_sessionEntryId] has loaded since it became
@@ -165,6 +193,7 @@ abstract class _NowPlayingCore extends Notifier<NowPlaying> {
   StreamSubscription<Object>? _failedSub;
   StreamSubscription<Object>? _moveFailedSub;
   StreamSubscription<void>? _loadedSub;
+  StreamSubscription<void>? _seekedSub;
   StreamSubscription<Duration>? _positionFeed;
   StreamSubscription<void>? _stopReachedSub;
   ProviderSubscription<int?>? _chapterEnd;
@@ -252,11 +281,12 @@ abstract class _NowPlayingCore extends Notifier<NowPlaying> {
   Duration? _startSeek;
   Completer<bool>? _startSeekLanded;
 
-  /// Armed by [NowPlayingController.restore] across the one synchronous
-  /// call that can consume it, so the start the queue's own notification
-  /// lands on knows it is putting a listen back rather than beginning one.
-  /// Every other caller says so with [_start]'s parameter; this one cannot,
-  /// because the start it means happens inside `queue.restore`.
+  /// Armed by [NowPlayingController.restore], and by a play that carries a
+  /// longer track on, across the one synchronous call that can consume it,
+  /// so the start the queue's own notification lands on knows it is putting
+  /// a listen back rather than beginning one.
+  /// Every other caller says so with [_start]'s parameter; these cannot,
+  /// because the start they mean happens inside the queue's own call.
   bool _pendingUseSaved = false;
 
   /// Where the entry being played was asked to start, so a retry asks
@@ -483,6 +513,20 @@ class NowPlayingController extends _NowPlayingCore
   /// what Connect mirrors and what a command routed here while an item
   /// is still loading belongs to.
   PlaybackSession? get liveSession => _session;
+
+  /// Where the queue's current entry stands: its session's place once that
+  /// has loaded, and until then the place its start was asked for, or the
+  /// head for one that reads its own. Until it has, the engine is still at
+  /// the outgoing item's position, and [liveSession] can be that item's.
+  int get currentPositionMs {
+    final session = _session;
+    if (session != null &&
+        session.isLoaded &&
+        identical(_liveEntry, ref.read(queueControllerProvider).currentEntry)) {
+      return session.displayPosition.inMilliseconds;
+    }
+    return _entryPositionMs ?? 0;
+  }
 
   /// The queue's current entry while a station holds it back: not
   /// playing, and started again only through [playEntryAt].

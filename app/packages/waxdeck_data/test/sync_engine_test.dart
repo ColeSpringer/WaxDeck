@@ -3929,6 +3929,123 @@ void main() {
     expect(st.starred, isTrue);
   });
 
+  test('a finished item played again offline keeps its place', () async {
+    Future<void> finished(String pid) => db
+        .into(db.mirrorPlayStates)
+        .insertOnConflictUpdate(
+          MirrorPlayStatesCompanion.insert(
+            pid: pid,
+            positionMs: const Value(14400000),
+            played: const Value(true),
+            finished: const Value(true),
+            playCount: const Value(1),
+          ),
+        );
+    await finished('bk-A');
+    await engine.queueCheckpoint('bk-A', 7200000, playedAgain: true);
+    var st = (await engine.localPlayState('bk-A'))!;
+    expect(st.positionMs, 7200000);
+    expect(st.finished, isFalse);
+    expect(st.played, isTrue);
+    expect(st.playCount, 1);
+
+    // Not yet far enough in to be one: the flag stands.
+    await finished('bk-A');
+    await engine.queueCheckpoint('bk-A', 5000);
+    st = (await engine.localPlayState('bk-A'))!;
+    expect(st.positionMs, 5000);
+    expect(st.finished, isTrue);
+  });
+
+  test('a place saved offline carries its own time, until the server '
+      'answers', () async {
+    final heard = DateTime.now().subtract(const Duration(days: 3));
+    for (final pid in ['bk-A', 'bk-B']) {
+      await db
+          .into(db.mirrorItems)
+          .insert(
+            MirrorItemsCompanion.insert(
+              pid: pid,
+              ulid: pid.substring(3),
+              mediaType: 'audiobook',
+              title: pid,
+              durationMs: 14400000,
+              sortKey: pid,
+            ),
+          );
+    }
+    await db.batch(
+      (b) => b.insertAll(db.mirrorPlayStates, [
+        MirrorPlayStatesCompanion.insert(
+          pid: 'bk-A',
+          positionMs: const Value(1000),
+          starred: const Value(true),
+          updatedAt: Value(heard),
+        ),
+        MirrorPlayStatesCompanion.insert(
+          pid: 'bk-B',
+          positionMs: const Value(1000),
+          updatedAt: Value(heard.add(const Duration(days: 1))),
+        ),
+      ]),
+    );
+
+    await engine.queueCheckpoint('bk-A', 60000);
+    // And one never heard before.
+    await engine.queueCheckpoint('bk-C', 60000);
+    for (final pid in ['bk-A', 'bk-C']) {
+      final at = (await engine.localPlayState(pid))!.updatedAt;
+      expect(
+        at != null && DateTime.now().difference(at).inMinutes == 0,
+        isTrue,
+        reason: '$pid at $at',
+      );
+    }
+    expect((await engine.localPlayState('bk-A'))!.starred, isTrue);
+    expect(
+      [
+        for (final row in await mirrorInProgress(
+          db,
+          longTrack: const Duration(minutes: 30),
+        ))
+          row.item.pid,
+      ],
+      ['bk-A', 'bk-B'],
+    );
+
+    // The server's answer replaces it, whichever clock is ahead.
+    final answered = DateTime.utc(2026, 7, 18);
+    repo.serverPages.add(
+      const ServerSyncPage(userId: 'us-1', nextSince: 'scur-1'),
+    );
+    await engine.pullServer(); // mints
+    repo.serverPages.add(
+      ServerSyncPage(
+        userId: 'us-1',
+        events: [
+          ServerSyncEvent(
+            kind: 'play-state',
+            pid: 'bk-A',
+            playState: PlayState(
+              pid: 'bk-A',
+              positionMs: 90000,
+              played: false,
+              finished: false,
+              playCount: 0,
+              starred: true,
+              updatedAt: answered,
+            ),
+          ),
+        ],
+        nextSince: 'scur-2',
+      ),
+    );
+    await engine.pullServer();
+    final now = (await engine.localPlayState('bk-A'))!;
+    expect(now.positionMs, 90000);
+    expect(now.updatedAt!.isAtSameMomentAs(answered), isTrue);
+  });
+
   test('a transient failure keeps the entry; the retry replays it', () async {
     await engine.queueCheckpoint('tr-A', 1000);
     await engine.queueStar('tr-B', true);

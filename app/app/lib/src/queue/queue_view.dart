@@ -332,9 +332,9 @@ List<Widget> queueSlivers(BuildContext context, WidgetRef ref) {
   // of it, and a divider at the top of the list would be a second
   // section heading under "Up next" claiming a boundary that has passed.
   final continuesAt =
-      continued.isEmpty || continued.contains(queue.currentEntry?.queueId ?? '')
+      continued.isEmpty || continued.contains(queue.currentEntry)
       ? -1
-      : upNextIds.indexWhere(continued.contains);
+      : upNext.indexWhere(continued.contains);
   final selected = <String>{
     for (final id in ref.watch(queueSelectionProvider))
       if (upNextSet.contains(id)) id,

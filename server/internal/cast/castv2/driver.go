@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -70,6 +71,7 @@ func (d Device) Dial(group *supervise.Group, log Logger) connect.DialFunc {
 			conn:   c,
 			log:    log,
 			events: make(chan connect.DriverEvent, 32),
+			idle:   true,
 		}
 		group.GoOnce(c.runCtx, "castv2-status-"+d.Host, drv.pump)
 		return drv, nil
@@ -97,13 +99,15 @@ type driver struct {
 	// loadSeq is where the load that this media state belongs to went
 	// out, or where the newest seek's reply came back, so a status the
 	// device sent before either cannot be folded in as describing it.
-	loadSeq        uint64
-	itemIDs        []int
-	loaded         bool
-	played         bool
-	lastIndex      int
-	lastPlaying    bool
-	lastPositionMS int64
+	loadSeq     uint64
+	itemIDs     []int
+	loaded      bool
+	played      bool
+	lastIndex   int
+	lastPlaying bool
+	// idle says the receiver holds no media: nothing loaded, the media
+	// over or stopped, or the app gone.
+	idle bool
 
 	// load numbers the loads and seeks the device has taken, stamped on
 	// every event so the session can drop what describes playback one of
@@ -113,6 +117,15 @@ type driver struct {
 	// status the device sent before it read the LOAD can arrive after
 	// the LOAD went out, past loadSeq; it still names that session.
 	replacedSession int
+	// sessionGiven says mediaSessionID is one the device minted for this
+	// load, so a status under another is another sender's media. It is
+	// not while the load's answer named none, or the id it already used.
+	sessionGiven bool
+	// answerSeq is where the load's answer came in. A status under another
+	// media session from before it is of the media the load replaced.
+	answerSeq uint64
+	// urls are the addresses of the load's items.
+	urls []string
 
 	// op numbers the loads and seeks begun. While the newest one's reply
 	// is outstanding (holdFor), media statuses are held: only the reply
@@ -290,8 +303,9 @@ func (d *driver) Load(ctx context.Context, items []connect.MediaItem, index int,
 	d.mu.Unlock()
 	startSeconds := float64(positionMS) / 1000
 	var st *mediaStatus
+	var answered uint64
 	if len(items) == 1 {
-		st, _, err = d.conn.mediaCall(ctx, transport, func(id int) any {
+		st, answered, err = d.conn.mediaCall(ctx, transport, func(id int) any {
 			return loadRequest{
 				Type:        "LOAD",
 				RequestID:   id,
@@ -305,7 +319,7 @@ func (d *driver) Load(ctx context.Context, items []connect.MediaItem, index int,
 		for i, item := range items {
 			qItems[i] = queueLoadItem{Media: mediaInfoFor(item), Autoplay: true}
 		}
-		st, _, err = d.conn.mediaCall(ctx, transport, func(id int) any {
+		st, answered, err = d.conn.mediaCall(ctx, transport, func(id int) any {
 			return queueLoadRequest{
 				Type:        "QUEUE_LOAD",
 				RequestID:   id,
@@ -330,6 +344,12 @@ func (d *driver) Load(ctx context.Context, items []connect.MediaItem, index int,
 	d.load++
 	d.loadSeq = max(d.loadSeq, sent)
 	d.replacedSession = replaced
+	d.sessionGiven = false
+	d.answerSeq = answered
+	d.urls = make([]string, len(items))
+	for i, item := range items {
+		d.urls[i] = item.URL
+	}
 	d.loaded = true
 	d.played = st != nil && (st.PlayerState == statePlaying || st.PlayerState == stateBuffering)
 	d.itemIDs = nil
@@ -338,16 +358,17 @@ func (d *driver) Load(ctx context.Context, items []connect.MediaItem, index int,
 		d.lastIndex = index
 	}
 	// What was asked for, until the device says otherwise: a receiver
-	// status carries these two forward, and the previous session's
-	// playhead is not this one's.
+	// status carries it forward.
 	d.lastPlaying = play
-	d.lastPositionMS = positionMS
+	d.idle = false
 	if st != nil {
 		if st.MediaSessionID != 0 {
 			// A device that kept the id across the load leaves it
 			// nothing to tell old from new by; arrival order has to do.
 			if st.MediaSessionID == replaced {
 				d.replacedSession = 0
+			} else {
+				d.sessionGiven = true
 			}
 			d.mediaSessionID = st.MediaSessionID
 		}
@@ -367,7 +388,27 @@ func (d *driver) Load(ctx context.Context, items []connect.MediaItem, index int,
 
 func (d *driver) Play(ctx context.Context) error  { return d.mediaVerb(ctx, "PLAY") }
 func (d *driver) Pause(ctx context.Context) error { return d.mediaVerb(ctx, "PAUSE") }
-func (d *driver) Stop(ctx context.Context) error  { return d.mediaVerb(ctx, "STOP") }
+
+// Stop stops the load's media. A driver whose load was refused knows of
+// none, and stops what the receiver says it plays instead.
+func (d *driver) Stop(ctx context.Context) error {
+	d.mu.Lock()
+	transport, session := d.transportID, d.mediaSessionID
+	d.mu.Unlock()
+	if transport == "" || session != 0 {
+		return d.mediaVerb(ctx, "STOP")
+	}
+	st, _, err := d.conn.mediaCall(ctx, transport, func(id int) any {
+		return getStatusRequest{Type: "GET_STATUS", RequestID: id}
+	})
+	if err != nil {
+		return fmt.Errorf("castv2: stop: %w", err)
+	}
+	if st == nil || st.MediaSessionID == 0 {
+		return nil
+	}
+	return d.command(ctx, transport, st.MediaSessionID, "STOP")
+}
 
 // mediaVerb issues one media command against the current session.
 func (d *driver) mediaVerb(ctx context.Context, verb string) error {
@@ -375,7 +416,11 @@ func (d *driver) mediaVerb(ctx context.Context, verb string) error {
 	if err != nil {
 		return err
 	}
-	_, _, err = d.conn.mediaCall(ctx, transport, func(id int) any {
+	return d.command(ctx, transport, session, verb)
+}
+
+func (d *driver) command(ctx context.Context, transport string, session int, verb string) error {
+	_, _, err := d.conn.mediaCall(ctx, transport, func(id int) any {
 		return mediaCommandRequest{Type: verb, RequestID: id, MediaSessionID: session}
 	})
 	if err != nil {
@@ -395,6 +440,8 @@ func (d *driver) session() (string, int, error) {
 	return d.transportID, d.mediaSessionID, nil
 }
 
+// SeekTo names no state to resume in, so the receiver keeps the one it is
+// in: a paused one stays paused.
 func (d *driver) SeekTo(ctx context.Context, positionMS int64) error {
 	transport, session, err := d.session()
 	if err != nil {
@@ -411,7 +458,6 @@ func (d *driver) SeekTo(ctx context.Context, positionMS int64) error {
 			RequestID:      id,
 			MediaSessionID: session,
 			CurrentTime:    float64(positionMS) / 1000,
-			ResumeState:    "PLAYBACK_START",
 		}
 	})
 	d.mu.Lock()
@@ -421,7 +467,6 @@ func (d *driver) SeekTo(ctx context.Context, positionMS int64) error {
 		// before its answer is about the playhead it left.
 		d.load++
 		d.loadSeq = max(d.loadSeq, seq-1)
-		d.lastPositionMS = positionMS
 	}
 	if d.holdFor == op {
 		d.releaseLocked()
@@ -524,14 +569,18 @@ func (d *driver) handleStatus(u statusUpdate) {
 			d.transportID, d.sessionID = "", ""
 			d.mediaSessionID = 0
 			d.loaded = false
+			// No media status follows from an app that is gone.
+			d.lastPlaying, d.idle = false, true
 		}
+		// It says nothing of where playback is.
 		d.emit(connect.DriverEvent{
-			At:         now,
-			Load:       d.load,
-			Playing:    d.lastPlaying,
-			Index:      d.lastIndex,
-			PositionMS: d.lastPositionMS,
-			Volume:     u.receiver.Volume.Level,
+			At:       now,
+			Load:     d.load,
+			Playing:  d.lastPlaying,
+			Index:    d.lastIndex,
+			Unplaced: true,
+			Idle:     d.idle,
+			Volume:   u.receiver.Volume.Level,
 		})
 	case u.media != nil:
 		if u.seq <= d.loadSeq {
@@ -544,7 +593,7 @@ func (d *driver) handleStatus(u statusUpdate) {
 			d.held = append(d.held, heldStatus{u: u, at: now})
 			return
 		}
-		d.applyMediaLocked(u.media, now)
+		d.applyMediaLocked(u, now)
 	}
 }
 
@@ -555,20 +604,40 @@ func (d *driver) releaseLocked() {
 	d.held, d.holdFor = nil, 0
 	for _, h := range held {
 		if h.u.seq > d.loadSeq {
-			d.applyMediaLocked(h.u.media, h.at)
+			d.applyMediaLocked(h.u, h.at)
 		}
 	}
 }
 
 // applyMediaLocked folds one media status into driver state and emits
 // the observation; d.mu held.
-func (d *driver) applyMediaLocked(ms *mediaStatus, now time.Time) {
+func (d *driver) applyMediaLocked(u statusUpdate, now time.Time) {
+	ms := u.media
 	if ms.MediaSessionID != 0 && ms.MediaSessionID == d.replacedSession {
 		return
 	}
 	ev := connect.DriverEvent{At: now, Load: d.load}
-	if ms.MediaSessionID != 0 {
-		d.mediaSessionID = ms.MediaSessionID
+	if ms.MediaSessionID != 0 && ms.MediaSessionID != d.mediaSessionID {
+		if d.sessionGiven && !d.namesLoadLocked(ms) {
+			if u.seq < d.answerSeq {
+				return
+			}
+			// Another sender loaded its own media here. This load's session
+			// keeps its id, so no verb reaches theirs.
+			d.lastPlaying, d.idle = false, true
+			ev.Index, ev.Idle = d.lastIndex, true
+			d.emit(ev)
+			return
+		}
+		d.mediaSessionID, d.sessionGiven = ms.MediaSessionID, true
+	}
+	if ms.loading() {
+		// The item it was on is over and the next has not started: neither
+		// the end of the queue nor a place in it.
+		d.idle = false
+		ev.Playing, ev.Index, ev.Unplaced = d.lastPlaying, d.lastIndex, true
+		d.emit(ev)
+		return
 	}
 	if len(ms.Items) > 0 {
 		d.itemIDs = d.itemIDs[:0]
@@ -589,14 +658,32 @@ func (d *driver) applyMediaLocked(ms *mediaStatus, now time.Time) {
 		d.played = true
 	}
 	d.lastPlaying = playing
-	d.lastPositionMS = int64(ms.CurrentTime * 1000)
+	d.idle = ms.PlayerState == stateIdle
 	ev.Playing = playing
 	ev.Index = d.lastIndex
-	ev.PositionMS = d.lastPositionMS
+	ev.PositionMS = int64(ms.CurrentTime * 1000)
+	ev.Idle = d.idle
 	// Finished only after something played: receivers report IDLE
 	// before the first load too, and that must not end a session.
 	ev.Finished = ms.PlayerState == stateIdle && ms.IdleReason == idleFinished && d.played
 	d.emit(ev)
+}
+
+// loading reports whether the receiver is idle only because it is loading
+// an item.
+func (ms *mediaStatus) loading() bool {
+	return ms.PlayerState == stateIdle &&
+		(ms.LoadingItemID != 0 || ms.ExtendedStatus != nil && ms.ExtendedStatus.PlayerState == stateLoading)
+}
+
+// namesLoadLocked reports whether a status names an address of the load,
+// which a receiver that gives a queue's items sessions of their own still
+// does; d.mu held.
+func (d *driver) namesLoadLocked(ms *mediaStatus) bool {
+	if ms.Media != nil && slices.Contains(d.urls, ms.Media.ContentID) {
+		return true
+	}
+	return slices.ContainsFunc(ms.Items, func(it mediaQueueItem) bool { return slices.Contains(d.urls, it.Media.ContentID) })
 }
 
 // emit delivers without blocking the pump: when the consumer lags, the

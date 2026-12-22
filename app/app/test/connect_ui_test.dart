@@ -163,6 +163,27 @@ void main() {
     expect(container.read(remoteSessionProvider)?.id, 'ps-created');
   });
 
+  testWidgets('this device says it is playing only while it is', (
+    tester,
+  ) async {
+    final repo = FakeRepository(items: [testItem('tr-current')])
+      ..playerEndpoints = [_endpoint];
+    final container = _container(repo: repo);
+    await mountApp(
+      tester,
+      const _PickerHost(currentPid: null),
+      container: container,
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.text('This device'), findsOneWidget);
+    expect(find.text('Playing here'), findsNothing);
+
+    PlayerHarness(container).play([testItem('tr-current')]);
+    await tester.pumpAndSettle();
+    expect(find.text('Playing here'), findsOneWidget);
+  });
+
   // Both faces can be live at once, so which session moves is the face's
   // answer: inferring it sent the observed session to the picked endpoint
   // and left the album playing here where it was.
@@ -245,6 +266,7 @@ void main() {
     expect(call.repeat, 'all');
     expect(call.shuffle, isFalse);
     expect(call.rate, 1.0);
+    expect(call.source?.kind, 'single');
     // Named itself, so the server can end a mirror session this client
     // never learned the id of.
     expect(call.handoffFrom, 'pe-me');

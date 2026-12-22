@@ -16,11 +16,11 @@ class HeatmapDay {
   /// Milliseconds listened that day.
   final int ms;
 
-  /// Listen sessions that day.
+  /// Listens that counted that day.
   final int sessions;
 }
 
-/// One recorded listen session.
+/// One listen that counted.
 class ListenLogEntry {
   const ListenLogEntry({
     required this.sessionId,
@@ -33,6 +33,7 @@ class ListenLogEntry {
     required this.source,
     this.title,
     this.artist,
+    this.artUrl,
     this.skippedMs,
   });
 
@@ -50,6 +51,12 @@ class ListenLogEntry {
 
   /// The item's display artist, author, or show.
   final String? artist;
+
+  /// The URL of the item's cover, origin-relative, carrying its version in `v`,
+  /// or a station's logo. Absent when the item or station has left, when the
+  /// caller cannot open it now, and when it has no cover.
+  /// Arrives resolved against the client's base URL.
+  final String? artUrl;
 
   final StatsMediaType mediaType;
 
@@ -76,7 +83,7 @@ class ListenLogEntry {
   final String source;
 }
 
-/// One page of the caller's listen session log, newest first.
+/// One page of the caller's listens that counted, newest first.
 class ListenLogPage {
   const ListenLogPage({required this.sessions, this.nextCursor});
 
@@ -106,7 +113,7 @@ class ListeningBucket {
   /// Milliseconds listened in the bucket.
   final int ms;
 
-  /// Listen sessions in the bucket.
+  /// Listens that counted in the bucket.
   final int sessions;
 }
 
@@ -164,7 +171,7 @@ class ListeningStats {
   /// Total milliseconds listened in the range.
   final int totalMs;
 
-  /// Listen sessions in the range.
+  /// Listens that counted in the range.
   final int sessions;
 
   /// Milliseconds saved by silence trimming and speed-up in the range, as
@@ -191,7 +198,7 @@ class MediaTypeListening {
   /// Milliseconds listened.
   final int ms;
 
-  /// Listen sessions.
+  /// Listens that counted.
   final int sessions;
 }
 
@@ -209,7 +216,7 @@ class MonthListening {
   /// Milliseconds listened that month.
   final int ms;
 
-  /// Listen sessions that month.
+  /// Listens that counted that month.
   final int sessions;
 }
 
@@ -237,7 +244,7 @@ class ServerYearInReview {
   /// Total milliseconds listened across participants.
   final int totalMs;
 
-  /// Listen sessions across participants.
+  /// Listens that counted across participants.
   final int sessions;
 
   /// The server's most-listened music artists that year.
@@ -288,10 +295,10 @@ class TopEntry {
   /// Arrives resolved against the client's base URL.
   final String? artUrl;
 
-  /// Listen sessions attributed to the entry in the range.
+  /// Listens that counted, attributed to the entry in the range.
   final int plays;
 
-  /// Milliseconds listened in the range.
+  /// Milliseconds of those listens.
   final int ms;
 }
 
@@ -344,10 +351,10 @@ class YearInReview {
   /// Total milliseconds listened that year.
   final int totalMs;
 
-  /// Listen sessions that year.
+  /// Listens that counted that year.
   final int sessions;
 
-  /// Distinct tracks, episodes, and books played that year.
+  /// Distinct tracks, episodes, and books with a listen that counted that year.
   final int distinctItems;
 
   /// Tracks and books that joined the library that year, of the ones the caller

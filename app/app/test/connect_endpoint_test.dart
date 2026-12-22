@@ -9,7 +9,9 @@ import 'package:waxdeck/src/connect/queue_gateway.dart';
 import 'package:waxdeck/src/player/autoplay_gate.dart';
 import 'package:waxdeck/src/settings/prefs_controller.dart';
 import 'package:waxdeck/src/player/now_playing_controller.dart';
+import 'package:waxdeck/src/queue/queue_continuation.dart';
 import 'package:waxdeck/src/queue/queue_controller.dart';
+import 'package:waxdeck/src/queue/queue_persistence.dart';
 import 'package:waxdeck/src/radio/radio_controller.dart';
 import 'package:waxdeck/src/queue/queue_state.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
@@ -30,6 +32,31 @@ const _album = QueueSource(
   kind: QueueSourceKind.album,
   label: 'Kind of Blue',
   pid: 'al-1',
+);
+
+/// A stopped queue of the three tracks, on the second at 42 seconds.
+PlaybackSessionHistoryEntry _stopped({
+  List<String> pids = const [pidA, pidB, pidC],
+  int index = 1,
+  int durationMs = _trackMs,
+  PlaybackQueueSource source = const PlaybackQueueSource(
+    kind: 'album',
+    label: 'Kind of Blue',
+    pid: 'al-1',
+  ),
+}) => PlaybackSessionHistoryEntry(
+  id: 'ps-1',
+  endpointId: 'pe-1',
+  authority: 'mirror',
+  index: index,
+  positionMs: 42000,
+  positionAt: DateTime.utc(2026, 10, 2, 12),
+  rate: 1,
+  source: source,
+  entries: [
+    for (final pid in pids)
+      PlaybackSessionEntry(pid: pid, title: 'T', durationMs: durationMs),
+  ],
 );
 
 /// The whole client wiring, as the app builds it: the endpoint
@@ -749,10 +776,8 @@ void main() {
   test(
     'a play with nothing left behind it is refused, not answered ok',
     () async {
-      // The queue drained under a session this device still reports: the
-      // play has nothing to start. It used to fall through every rung and
-      // answer `ok` - a head unit told that a button which did nothing
-      // worked.
+      // The emptied queue ended its session, so a play sent for it, from a
+      // remote that has yet to hear, names one that is gone.
       final h = _build();
       await _cmd(
         h,
@@ -771,7 +796,7 @@ void main() {
       final result = _ofType(h.sent, 'cmd-result').last;
       expect(result['id'], 'e3');
       expect(result['ok'], isFalse);
-      expect(result['code'], 'endpoint-idle');
+      expect(result['code'], 'no-session');
     },
   );
 
@@ -1005,6 +1030,558 @@ void main() {
       greaterThan(before),
       reason: 'local playback keeps reporting',
     );
+  });
+
+  test('a report names what its queue was built from', () async {
+    final h = _build();
+    final queue = h.container.read(queueControllerProvider.notifier);
+    h.container.playback.play([testItem(pidA), testItem(pidB)], source: _album);
+    await pumpEventQueue();
+    expect(_queued(h.sent).single['source'], {
+      'kind': 'album',
+      'label': 'Kind of Blue',
+      'pid': 'al-1',
+    });
+
+    // Only with a queue: a steady report says neither.
+    queue.jumpTo(1);
+    await pumpEventQueue();
+    expect(
+      _ofType(h.sent, 'session-report').last.containsKey('source'),
+      isFalse,
+    );
+
+    // A mix from one track has no name to give, and a queue put together
+    // by hand no source.
+    h.container.playback.play([
+      testItem(pidB),
+    ], source: const QueueSource(kind: QueueSourceKind.mix, label: ''));
+    await pumpEventQueue();
+    expect(_queued(h.sent).last['source'], {'kind': 'mix'});
+    h.container.playback.play([testItem(pidC)], source: QueueSource.none);
+    await pumpEventQueue();
+    expect(_queued(h.sent).last.containsKey('source'), isFalse);
+  });
+
+  test('the same tracks from another source are another queue', () async {
+    final h = _build();
+    h.container.playback.play([testItem(pidA), testItem(pidB)], source: _album);
+    await pumpEventQueue();
+    h.container.playback.play(
+      [testItem(pidA), testItem(pidB)],
+      source: const QueueSource(
+        kind: QueueSourceKind.playlist,
+        label: 'Slow',
+        pid: 'pl-1',
+      ),
+    );
+    await pumpEventQueue();
+    final last = _queued(h.sent).last;
+    expect(_queued(h.sent), hasLength(2));
+    expect(last['itemPids'], [pidA, pidB]);
+    expect((last['source'] as Map)['pid'], 'pl-1');
+  });
+
+  test('an album that runs into the mix after it reports the mix', () async {
+    final h = _build(
+      seed: (repo) => repo.instantMixResult = InstantMix(
+        basis: MixBasis.sonic,
+        items: [testItem(pidB), testItem(pidC)],
+      ),
+    );
+    final bound = h.container.listen(queueContinuationProvider, (_, _) {});
+    addTearDown(bound.close);
+    h.container.playback.play([testItem(pidA)], source: _album);
+    await pumpEventQueue();
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    expect(_queued(h.sent).last['itemPids'], [pidA, pidB, pidC]);
+    expect((_queued(h.sent).last['source'] as Map)['kind'], 'album');
+
+    await h.container.playback.next();
+    await pumpEventQueue();
+    final last = _ofType(h.sent, 'session-report').last;
+    expect(last['itemPids'], [pidA, pidB, pidC]);
+    expect(last['source'], {'kind': 'mix'});
+  });
+
+  test('a queue put back after a mix is not that mix', () async {
+    const lone = 'tr-01JZX5N8QW3F4V9T2B7KDDDDDD4';
+    final mixed = [
+      for (var i = 0; i < 6; i++) testItem('tr-01JZX5N8QW3F4V9T2B7KDMIXX0$i'),
+    ];
+    final h = _build(
+      items: [
+        for (final pid in [pidA, pidB, pidC, lone]) testItem(pid),
+        ...mixed,
+      ],
+      seed: (repo) => repo.instantMixResult = InstantMix(
+        basis: MixBasis.sonic,
+        items: mixed,
+      ),
+    );
+    final bound = h.container.listen(queueContinuationProvider, (_, _) {});
+    addTearDown(bound.close);
+    // A tapped song, whose mix is behind it at once.
+    h.container.playback.play(
+      [testItem(lone)],
+      source: const QueueSource(
+        kind: QueueSourceKind.single,
+        label: 'Alone',
+        pid: lone,
+      ),
+    );
+    await pumpEventQueue();
+    expect(h.container.queue.length, 7);
+
+    h.container.playback.restore(
+      queueFromSession(_stopped()),
+      positionMs: 42000,
+      autoplay: true,
+    );
+    await pumpEventQueue();
+    final last = _queued(h.sent).last;
+    expect(last['itemPids'], [pidA, pidB, pidC]);
+    expect(last['source'], {
+      'kind': 'album',
+      'label': 'Kind of Blue',
+      'pid': 'al-1',
+    });
+    expect(h.container.read(queueContinuationProvider), isEmpty);
+  });
+
+  test('a mix taken back with undo is still the mix', () async {
+    final h = _build(
+      seed: (repo) => repo.instantMixResult = InstantMix(
+        basis: MixBasis.sonic,
+        items: [testItem(pidC)],
+      ),
+    );
+    final bound = h.container.listen(queueContinuationProvider, (_, _) {});
+    addTearDown(bound.close);
+    h.container.playback.play([testItem(pidA)], source: _album);
+    await pumpEventQueue();
+    await h.container.playback.next();
+    await pumpEventQueue();
+    final displaced = h.container.queue.pids;
+    h.container.playback.restore(
+      queueFromSession(_stopped(pids: const [pidB, pidA], index: 0)),
+      positionMs: 42000,
+      offerUndo: true,
+    );
+    await pumpEventQueue();
+    h.container.playback.undoReplace();
+    await pumpEventQueue();
+    expect(_queued(h.sent).last['itemPids'], displaced);
+    expect(_queued(h.sent).last['source'], {'kind': 'mix'});
+  });
+
+  for (final kind in ['single', 'search']) {
+    test('a $kind item put back with its mix behind it is that item until it '
+        'plays on into the mix', () async {
+      final h = _build();
+      h.container.playback.restore(
+        queueFromSession(
+          _stopped(
+            index: 0,
+            source: PlaybackQueueSource(kind: kind, label: 'A', pid: pidA),
+          ),
+        ),
+        positionMs: 42000,
+        autoplay: true,
+      );
+      await pumpEventQueue();
+      expect((_queued(h.sent).last['source'] as Map)['kind'], kind);
+
+      await h.container.playback.next();
+      await pumpEventQueue();
+      final last = _ofType(h.sent, 'session-report').last;
+      expect(last['index'], 1);
+      expect(last['itemPids'], [pidA, pidB, pidC]);
+      expect(last['source'], {'kind': 'mix'});
+    });
+  }
+
+  test('an item played from a head unit is named by its pid', () async {
+    final h = _build();
+    await h.container.read(queueGatewayProvider).playItem(pidB);
+    await pumpEventQueue();
+    expect(_queued(h.sent).single['source'], {'kind': 'single', 'pid': pidB});
+  });
+
+  test('a queue put back paused is reported where it stands', () async {
+    final h = _build();
+    h.container.playback.restore(
+      queueFromSession(_stopped()),
+      positionMs: 42000,
+    );
+    await pumpEventQueue();
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    for (final report in _ofType(h.sent, 'session-report')) {
+      expect(report['playing'], isFalse);
+      expect(report['index'], 1);
+      expect(report['positionMs'], 42000);
+    }
+    expect(_queued(h.sent), hasLength(1));
+  });
+
+  test('a queue put back over another is never reported elsewhere', () async {
+    final h = _build();
+    h.container.playback.play([testItem(pidC)], source: QueueSource.none);
+    await pumpEventQueue();
+    h.engine.advance(const Duration(seconds: 90));
+    await pumpEventQueue();
+    h.sent.clear();
+
+    h.container.playback.restore(
+      queueFromSession(_stopped()),
+      positionMs: 42000,
+      autoplay: true,
+    );
+    // The item before it is still the one loaded.
+    final gateway = h.container.read(queueGatewayProvider);
+    expect(gateway.snapshot()!.index, 1);
+    expect(gateway.snapshot()!.positionMs, 42000);
+    await pumpEventQueue();
+    final reports = _ofType(h.sent, 'session-report').toList();
+    expect(reports, isNotEmpty);
+    for (final report in reports) {
+      expect(report['positionMs'], 42000);
+    }
+
+    // And the next one from its start, not from where this one stood.
+    h.container.read(queueControllerProvider.notifier).skipNext();
+    expect(gateway.snapshot()!.index, 2);
+    expect(gateway.snapshot()!.positionMs, 0);
+  });
+
+  test('a long track put back is reported at the place it keeps', () async {
+    const longMs = 45 * 60 * 1000;
+    final h = _build(
+      items: [
+        testItem(pidA),
+        testItem(pidB, durationMs: longMs),
+      ],
+    );
+    h.repo.playInfoDurations[pidB] = longMs;
+    h.engine.mediaDuration = const Duration(milliseconds: longMs);
+    // Heard on from the session's place on another device since.
+    h.repo.playPositions[pidB] = 1200000;
+    final session = _stopped(pids: const [pidA, pidB], durationMs: longMs);
+    h.container.playback.restore(
+      queueFromSession(session),
+      positionMs: restorePosition(session),
+    );
+    await pumpEventQueue();
+    final last = _ofType(h.sent, 'session-report').last;
+    expect(last['playing'], isFalse);
+    expect(last['positionMs'], 1200000);
+  });
+
+  test('where a window stands in its listing is no change of queue', () async {
+    final h = _build();
+    h.container.playback.play([
+      testItem(pidA),
+      testItem(pidB),
+    ], source: _album.copyWith(rolling: true, cursor: 'c1'));
+    await pumpEventQueue();
+    h.container.read(queueControllerProvider.notifier).sealWindow();
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    expect(_queued(h.sent), hasLength(1));
+  });
+
+  test('a load names what it was playing from', () async {
+    final h = _build();
+    await _cmd(
+      h,
+      'load',
+      args: {
+        'itemPids': [pidA, pidB],
+        'source': {'kind': 'playlist', 'label': 'Slow', 'pid': 'pl-1'},
+      },
+    );
+    final source = h.container.queue.source;
+    expect(source.kind, QueueSourceKind.playlist);
+    expect(source.label, 'Slow');
+    expect(source.pid, 'pl-1');
+    expect(source.rolling, isFalse);
+    expect(_queued(h.sent).single['source'], {
+      'kind': 'playlist',
+      'label': 'Slow',
+      'pid': 'pl-1',
+    });
+
+    await _cmd(
+      h,
+      'set-queue',
+      args: {
+        'itemPids': [pidC],
+      },
+    );
+    expect(h.container.queue.source, QueueSource.none);
+  });
+
+  for (final (how, empty) in <(String, void Function(QueueController))>[
+    ('cleared', (queue) => queue.clear()),
+    ('emptied of its last entry', (queue) => queue.removeAt(0)),
+  ]) {
+    test('a queue $how is reported gone, ended where it stood', () async {
+      final h = _build();
+      h.container.playback.play([testItem(pidA)], source: _album);
+      await pumpEventQueue();
+      _mirroring(h);
+      expect(h.controller.mirrorSessionId, isNotNull);
+      // Past what the last report said.
+      await h.container.playback.transportSeek(const Duration(seconds: 42));
+      final before = _ofType(h.sent, 'session-report').length;
+
+      empty(h.container.read(queueControllerProvider.notifier));
+      await pumpEventQueue();
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+
+      final reports = _ofType(h.sent, 'session-report').skip(before).toList();
+      expect(reports, hasLength(1));
+      expect(reports.single['playing'], isFalse);
+      expect(reports.single['index'], 0);
+      expect(reports.single['positionMs'], 42000);
+      expect(reports.single['itemPids'], isEmpty);
+      expect(h.controller.mirrorSessionId, isNull);
+    });
+  }
+
+  test('a paused scrub is reported once, where it was let go', () async {
+    final h = _build();
+    h.container.playback.play([testItem(pidA)], source: _album);
+    await pumpEventQueue();
+    h.engine.advance(const Duration(seconds: 60));
+    await pumpEventQueue();
+    final session = h.container.playback.liveSession!;
+    await session.pause();
+    await pumpEventQueue();
+    final before = _ofType(h.sent, 'session-report').length;
+
+    for (final seconds in [90, 120, 180]) {
+      await session.seek(Duration(seconds: seconds));
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    final report = _ofType(h.sent, 'session-report').skip(before).single;
+    expect(report['playing'], isFalse);
+    expect(report['positionMs'], 180000);
+    expect(report.containsKey('itemPids'), isFalse);
+
+    // Previous at the front of a paused queue goes back to its start.
+    await h.container.playback.previous();
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    expect(_ofType(h.sent, 'session-report').last['positionMs'], 0);
+    expect(_ofType(h.sent, 'session-report'), hasLength(before + 2));
+  });
+
+  test('a seek while playing is reported before the next heartbeat', () async {
+    final h = _build();
+    h.container.playback.play([testItem(pidA)], source: _album);
+    await pumpEventQueue();
+    _mirroring(h);
+    final before = _ofType(h.sent, 'session-report').length;
+    await h.container.playback.liveSession!.seek(const Duration(seconds: 90));
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    var report = _ofType(h.sent, 'session-report').skip(before).single;
+    expect(report['playing'], isTrue);
+    expect(report['positionMs'], 90000);
+
+    // A routed one is answered for at once, and not again.
+    await _cmd(h, 'seek', args: {'positionMs': 30000});
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    report = _ofType(h.sent, 'session-report').skip(before + 1).single;
+    expect(report['positionMs'], 30000);
+  });
+
+  for (final (how, breaks) in <(String, void Function(FakeRepository))>[
+    ('will not load', (repo) {}),
+    (
+      'cannot be asked for',
+      (repo) => repo.playInfoError = const WaxDeckApiException(
+        code: 'transport',
+        message: 'offline',
+      ),
+    ),
+  ]) {
+    test('a tapped item that $how is reported as not playing', () async {
+      final h = _build();
+      h.container.playback.play([
+        testItem(pidA),
+        testItem(pidB),
+      ], source: _album);
+      await pumpEventQueue();
+      h.engine.advance(const Duration(seconds: 60));
+      await pumpEventQueue();
+
+      h.engine.failEveryLoad = true;
+      breaks(h.repo);
+      h.container.playback.play([testItem(pidC)], source: QueueSource.none);
+      await pumpEventQueue();
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      expect(h.container.read(nowPlayingProvider).error, isNotNull);
+
+      // The queue it was tapped into, not where the one before it stood.
+      expect(_queued(h.sent).last['itemPids'], [pidC]);
+      final last = _ofType(h.sent, 'session-report').last;
+      expect(last['playing'], isFalse);
+      expect(last['index'], 0);
+      expect(last['positionMs'], 0);
+      final sent = _ofType(h.sent, 'session-report').length;
+
+      // Played again it is reported playing, its queue already told.
+      h.engine.failEveryLoad = false;
+      h.repo.playInfoError = null;
+      h.container.playback.resume();
+      await pumpEventQueue();
+      final after = _ofType(h.sent, 'session-report').skip(sent).toList();
+      expect(after.last['playing'], isTrue);
+      expect(after.every((r) => r['itemPids'] == null), isTrue);
+    });
+  }
+
+  test('a stream that breaks is reported stopped where it broke', () async {
+    final h = _build();
+    h.container.playback.play([testItem(pidA)], source: _album);
+    await pumpEventQueue();
+    h.engine.advance(const Duration(seconds: 42));
+    await pumpEventQueue();
+    h.repo.playInfoError = const WaxDeckApiException(
+      code: 'transport',
+      message: 'offline',
+    );
+    h.engine.failPlayback();
+    await pumpEventQueue();
+    expect(h.container.read(nowPlayingProvider).error, isNotNull);
+    final last = _ofType(h.sent, 'session-report').last;
+    expect(last['playing'], isFalse);
+    expect(last['positionMs'], 42000);
+  });
+
+  test('a file skipped past is no stop', () async {
+    final h = _build();
+    h.engine.failNextLoad = true;
+    h.container.playback.play([testItem(pidA), testItem(pidB)], source: _album);
+    await pumpEventQueue();
+    expect(h.engine.loadedUrl, contains(pidB));
+    final reports = _ofType(h.sent, 'session-report');
+    expect(reports.map((r) => r['playing']), everyElement(isTrue));
+    expect(reports.last['index'], 1);
+  });
+
+  group('a client told its session is over', () {
+    void ended(ConnectBus bus, {String id = 'ps-1'}) => bus.handleFrame({
+      'type': 'session',
+      'session': <String, Object?>{
+        'id': id,
+        'mine': true,
+        'authority': 'mirror',
+        'ended': true,
+      },
+    });
+
+    testWidgets('goes on reporting what plays here, its queue first', (
+      tester,
+    ) async {
+      final h = _build();
+      h.container.playback.play([testItem(pidA)], source: _album);
+      await tester.pump();
+      _mirroring(h);
+      expect(_queued(h.sent), hasLength(1));
+
+      ended(h.bus);
+      expect(h.controller.mirrorSessionId, isNull);
+      final before = _ofType(h.sent, 'session-report').length;
+      await tester.pump(const Duration(seconds: 3));
+      expect(_ofType(h.sent, 'session-report'), hasLength(before));
+      await tester.pump(const Duration(seconds: 2));
+      final next = _ofType(h.sent, 'session-report').skip(before).single;
+      expect(next['playing'], isTrue);
+      expect(next['itemPids'], [pidA]);
+      expect((next['source'] as Map?)?['pid'], 'al-1');
+
+      _mirroring(h, id: 'ps-2');
+      expect(h.controller.mirrorSessionId, 'ps-2');
+      await tester.pump(const Duration(seconds: 5));
+      expect(_queued(h.sent), hasLength(2));
+    });
+
+    testWidgets('while paused says nothing until it is played', (tester) async {
+      final h = _build();
+      h.container.playback.play([testItem(pidA)], source: _album);
+      await tester.pump();
+      _mirroring(h);
+      await h.container.playback.transportPause();
+      await tester.pump();
+      ended(h.bus);
+      final before = _ofType(h.sent, 'session-report').length;
+      await tester.pump(const Duration(seconds: 11));
+      expect(_ofType(h.sent, 'session-report'), hasLength(before));
+      await h.container.playback.transportPlay();
+      await tester.pump();
+      expect(_ofType(h.sent, 'session-report').last['itemPids'], [pidA]);
+    });
+
+    testWidgets('still stops for the device that took it', (tester) async {
+      // Its report crossed the transfer, so it was answered before the stop
+      // that ends its playback came.
+      final h = _build();
+      h.container.playback.play([testItem(pidA)], source: _album);
+      await tester.pump();
+      _mirroring(h);
+      ended(h.bus);
+      h.bus.handleFrame({
+        'type': 'endpoint-cmd',
+        'id': 'e1',
+        'sessionId': 'ps-1',
+        'verb': 'stop',
+      });
+      await tester.pump();
+      expect(_ofType(h.sent, 'cmd-result').single['ok'], isTrue);
+      expect(h.engine.playing, isFalse);
+      expect(h.container.queue.isEmpty, isTrue);
+      final before = _ofType(h.sent, 'session-report').length;
+      await tester.pump(const Duration(seconds: 15));
+      expect(_ofType(h.sent, 'session-report'), hasLength(before));
+    });
+  });
+
+  test('a queue that moved away has nothing left to report', () async {
+    final h = _build();
+    h.container.playback.play([testItem(pidA)], source: _album);
+    await pumpEventQueue();
+    _mirroring(h);
+    var before = _ofType(h.sent, 'session-report').length;
+    await h.controller.handedOff();
+    await pumpEventQueue();
+    expect(_ofType(h.sent, 'session-report').length, before, reason: 'handoff');
+
+    h.container.playback.play([testItem(pidB)], source: _album);
+    await pumpEventQueue();
+    _mirroring(h);
+    before = _ofType(h.sent, 'session-report').length;
+    await _cmd(h, 'stop');
+    expect(_ofType(h.sent, 'session-report').length, before, reason: 'stop');
+
+    h.container.playback.play([testItem(pidC)], source: _album);
+    await pumpEventQueue();
+    _mirroring(h);
+    before = _ofType(h.sent, 'session-report').length;
+    await h.container
+        .read(radioPlaybackProvider.notifier)
+        .play(
+          RadioStation(
+            pid: 'rs-1',
+            name: 'Nightjar FM',
+            streamUrl: 'https://stream.example/rs-1',
+            createdAt: DateTime.utc(2026, 7, 1),
+          ),
+        );
+    await pumpEventQueue();
+    h.container.read(queueControllerProvider.notifier).clear();
+    await pumpEventQueue();
+    expect(_ofType(h.sent, 'session-report').length, before, reason: 'radio');
   });
 
   test('an unknown verb answers ok false', () async {

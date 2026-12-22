@@ -128,6 +128,9 @@ class _DevicePickerSheet extends ConsumerWidget {
     final onRadio =
         _here &&
         ref.watch(nowPlayingSlotProvider.select((slot) => slot is StationSlot));
+    final playsHere = ref.watch(
+      nowPlayingSlotProvider.select((slot) => slot is ItemSlot),
+    );
     final l10n = context.l10n;
     // This device's own endpoint id arrives with registration, which may
     // land after the sheet opens: listened to rather than read once, or
@@ -148,6 +151,7 @@ class _DevicePickerSheet extends ConsumerWidget {
             sessions,
             remote,
             onRadio: onRadio,
+            playsHere: playsHere,
           ),
         ),
       ),
@@ -162,6 +166,7 @@ class _DevicePickerSheet extends ConsumerWidget {
     AsyncValue<List<PlaybackSessionInfo>> sessions,
     RemoteSession? remote, {
     required bool onRadio,
+    required bool playsHere,
   }) {
     final l10n = context.l10n;
     // Whatever was listed last stays listed while a refetch runs: both
@@ -241,6 +246,7 @@ class _DevicePickerSheet extends ConsumerWidget {
           remote: remote,
           here: _here,
           onRadio: onRadio,
+          playsHere: playsHere,
           onSelect: () => unawaited(_leaveRemote(context, ref, remote!)),
         ),
         ...switch (devices) {
@@ -454,6 +460,7 @@ class _DevicePickerSheet extends ConsumerWidget {
           rate: rate,
           repeat: local?.repeat.wireName,
           shuffle: local?.shuffled,
+          source: local?.source.wire,
           handoffFrom: _here ? connect.endpointId.value : null,
         );
       }
@@ -572,6 +579,7 @@ class _ThisDevice extends StatelessWidget {
     required this.remote,
     required this.here,
     required this.onRadio,
+    required this.playsHere,
     required this.onSelect,
   });
 
@@ -583,6 +591,9 @@ class _ThisDevice extends StatelessWidget {
 
   /// Whether live radio holds the engine here.
   final bool onRadio;
+
+  /// Whether an item is up here, playing or paused.
+  final bool playsHere;
 
   final VoidCallback onSelect;
 
@@ -596,9 +607,9 @@ class _ThisDevice extends StatelessWidget {
       title: l10n.devicesThisDevice,
       subtitle: onRadio
           ? l10n.devicesPlayingRadioHere
-          : elsewhere
-          ? null
-          : l10n.devicesPlayingHere,
+          : playsHere && !elsewhere
+          ? l10n.devicesPlayingHere
+          : null,
       glyph: WaxIcons.home,
       active: here,
       selected: here,

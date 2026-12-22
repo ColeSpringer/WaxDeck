@@ -16,6 +16,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import '../artwork/artwork_store.dart';
 import '../downloads/downloads_controller.dart';
 import '../home/home_shelves.dart';
+import '../home/stopped_queues.dart';
 import '../l10n/l10n.dart';
 import '../media_view.dart';
 import '../player/play_progress.dart';
@@ -516,6 +517,26 @@ MediaTileData pinnedCardTile(
   );
 }
 
+/// A queue that stopped part way, over the track it stopped on.
+MediaTileData stoppedQueueTile(
+  StoppedQueue queue, {
+  required AppLocalizations l10n,
+  required ArtworkStore store,
+  required String semanticsId,
+}) => MediaTileData(
+  title: queue.title,
+  subtitle: queue.caption,
+  // The card clamps every line, so the full name lives on the hover
+  // tooltip, as on every other home shelf.
+  tooltip: <String?>[queue.title, queue.caption].nonNulls.join('\n'),
+  artwork: waxArtwork(store, queue.session.artUrl),
+  trailingText: switch (queue.tracks) {
+    null => null,
+    final count => l10n.musicTrackCount(count),
+  },
+  semanticsId: semanticsId,
+);
+
 // Playlists.
 
 /// Whose playlist this is, where that is not the person looking. Null on
@@ -791,8 +812,11 @@ MediaTileData downloadRowTile(
   store: store,
   downloaded: true,
   // Played state as the row already draws it: a dot for never-heard, a
-  // sliver for part way through.
-  unplayed: (entry.progress?.positionMs ?? 0) == 0,
+  // sliver for part way through. A track heard to its end is back at its
+  // head, so the position alone cannot say.
+  unplayed:
+      !(entry.progress?.played ?? false) &&
+      (entry.progress?.positionMs ?? 0) == 0,
   progress: entry.finished
       ? null
       : _playedFraction(entry.progress, entry.item?.durationMs),
@@ -899,6 +923,7 @@ MediaTileData searchHitTile(
 MediaTileData listenLogTile(
   ListenLogEntry entry, {
   required AppLocalizations l10n,
+  required ArtworkStore store,
 }) {
   final played = l10n.formatListenTime(entry.msPlayed);
   final details = <String>[
@@ -914,6 +939,7 @@ MediaTileData listenLogTile(
     // still a listen that happened.
     title: entry.title ?? l10n.statsLogRemovedItem,
     subtitle: details.join(' · '),
+    artwork: waxArtwork(store, entry.artUrl),
     domain: waxDomainOfStats(entry.mediaType),
     shape: waxShapeOfStats(entry.mediaType),
     trailingText: played,

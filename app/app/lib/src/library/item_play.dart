@@ -5,11 +5,13 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../player/long_track.dart';
 import '../player/now_playing_controller.dart';
 import '../player/now_playing_slot.dart';
 import '../player/play_progress.dart';
 import '../queue/queue_controller.dart';
 import '../queue/queue_state.dart';
+import '../sync/sync_providers.dart';
 import 'item_menu.dart';
 
 /// Starts or resumes [item] where it stands, going nowhere: the one play
@@ -18,21 +20,32 @@ import 'item_menu.dart';
 ///
 /// What this app already holds carries on in place (see [resumeInPlace]);
 /// anything else starts through [playHomeItem].
-void playOrResumeItem(
-  WidgetRef ref,
-  ItemSummary item,
-  PlayProgress progress, {
-  bool fromMirror = false,
-}) {
+void playOrResumeItem(WidgetRef ref, ItemSummary item, PlayProgress progress) {
   if (resumeInPlace(ref, item.pid, finished: progress.finished)) return;
-  playHomeItem(ref, item, progress, fromMirror: fromMirror);
+  playHomeItem(ref, item, progress);
+}
+
+/// [playOrResumeItem] for an [item] on this device, from what the mirror
+/// says of it at the press: a listing of downloads is read once, and what
+/// was heard since is not in it.
+Future<void> playDownloadedItem(WidgetRef ref, ItemSummary item) async {
+  final state = await ref.read(syncEngineProvider)?.localPlayState(item.pid);
+  if (!ref.context.mounted) return;
+  playOrResumeItem(
+    ref,
+    item,
+    state == null ? PlayProgress.none : PlayProgress.of(state),
+  );
 }
 
 /// Whether [playOrResumeItem] on [item] at [progress] carries on a saved
 /// place, which is what a "Resume" label promises: spoken word part way
-/// through. A fresh track start goes to its head, so a track reads Play.
+/// through, and a track long enough to keep its place ([isLongTrack]). Any
+/// other track starts at its head, so it reads Play.
 bool playResumes(ItemSummary item, PlayProgress progress) =>
-    item.mediaType != MediaType.music && progress.inProgress;
+    progress.inProgress &&
+    (item.mediaType != MediaType.music ||
+        isLongTrack(item.mediaType, item.durationMs));
 
 /// The label a card's cover play carries: Resume for an [item] that
 /// [playResumes], nothing for one that starts afresh.
@@ -100,18 +113,12 @@ bool resumeInPlace(WidgetRef ref, String pid, {required bool finished}) {
 /// roll inside the session and there is nothing else in the queue for
 /// them to be.
 ///
-/// The session reads the item's checkpoint (the newest, with its smart
-/// rewind) unless [fromMirror] says [progress] came off this device's
-/// mirror, the Downloaded shelf's, which is the one a caller holds
-/// with no server to ask; that one carries spoken word on, and a track
-/// starts at its head as every track does. A finished item starts from
-/// its head.
-void playHomeItem(
-  WidgetRef ref,
-  ItemSummary item,
-  PlayProgress progress, {
-  bool fromMirror = false,
-}) {
+/// It is given no place: the session reads the item's checkpoint (the
+/// newest, with its smart rewind), from the mirror where no server answers,
+/// and starts a finished item from its head. A track is asked for its
+/// checkpoint only where it [playResumes], and starts at its head
+/// otherwise, as every track does.
+void playHomeItem(WidgetRef ref, ItemSummary item, PlayProgress progress) {
   ref
       .read(nowPlayingProvider.notifier)
       .play(
@@ -123,10 +130,6 @@ void playHomeItem(
           label: item.title,
           pid: item.pid,
         ),
-        positionMs: progress.finished
-            ? 0
-            : (fromMirror && playResumes(item, progress)
-                  ? progress.positionMs
-                  : null),
+        useSavedPosition: playResumes(item, progress),
       );
 }

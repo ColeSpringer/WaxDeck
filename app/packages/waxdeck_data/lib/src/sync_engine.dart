@@ -1226,29 +1226,43 @@ class SyncEngine {
 
   /// Queues a position checkpoint for [owner], [account] by default (also
   /// applied to the local mirror so offline UI reflects it immediately,
-  /// when it is the account's whose marks the mirror holds).
-  Future<void> queueCheckpoint(String pid, int positionMs, {String? owner}) =>
-      _outboxWrite(() async {
-        final whose = owner ?? account;
-        await _coalesce('position', pid, whose);
-        await db
-            .into(db.outboxMutations)
-            .insert(
-              OutboxMutationsCompanion.insert(
-                kind: 'position',
-                pid: pid,
-                owner: Value(whose),
-                positionMs: Value(positionMs),
-                recordedAt: DateTime.now(),
-              ),
-            );
-        if (whose != account) return;
-        await db.customStatement(
-          'INSERT INTO mirror_play_states (pid, position_ms) VALUES (?, ?) '
-          'ON CONFLICT(pid) DO UPDATE SET position_ms = excluded.position_ms',
-          [pid, positionMs],
+  /// when it is the account's whose marks the mirror holds, with the time
+  /// it was saved: an offline resume rewinds by how long ago that was).
+  /// [playedAgain]
+  /// is a place part way through an item that may have been finished
+  /// before: the mirror's `finished` goes, as the server's does once the
+  /// place is sent, so the next offline start resumes there.
+  Future<void> queueCheckpoint(
+    String pid,
+    int positionMs, {
+    String? owner,
+    bool playedAgain = false,
+  }) => _outboxWrite(() async {
+    final whose = owner ?? account;
+    final now = DateTime.now();
+    await _coalesce('position', pid, whose);
+    await db
+        .into(db.outboxMutations)
+        .insert(
+          OutboxMutationsCompanion.insert(
+            kind: 'position',
+            pid: pid,
+            owner: Value(whose),
+            positionMs: Value(positionMs),
+            recordedAt: now,
+          ),
         );
-      });
+    if (whose != account) return;
+    final place = MirrorPlayStatesCompanion(
+      pid: Value(pid),
+      positionMs: Value(positionMs),
+      finished: playedAgain ? const Value(false) : const Value.absent(),
+      updatedAt: Value(now),
+    );
+    await db
+        .into(db.mirrorPlayStates)
+        .insert(place, onConflict: DoUpdate((_) => place));
+  });
 
   /// Queues a star for [owner], [account] by default; applied to the
   /// mirror only when it is [account]'s, as [queueCheckpoint] is.

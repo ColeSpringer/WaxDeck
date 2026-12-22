@@ -448,6 +448,11 @@ final _rows = <_Row>[
       index: 1,
       positionMs: 4000,
       play: false,
+      source: const PlaybackQueueSource(
+        kind: 'album',
+        label: 'Blue',
+        pid: 'al-1',
+      ),
     ),
     'POST',
     '/player/sessions',
@@ -457,6 +462,7 @@ final _rows = <_Row>[
       'index': 1,
       'positionMs': 4000,
       'play': false,
+      'source': {'kind': 'album', 'label': 'Blue', 'pid': 'al-1'},
     },
   ),
   _Row(

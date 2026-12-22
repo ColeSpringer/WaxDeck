@@ -4653,6 +4653,12 @@ ListenLogEntry decodeListenLogEntry(
     pid: readRequired(json, 'pid', type, wireString),
     title: readOptional(json, 'title', type, wireString),
     artist: readOptional(json, 'artist', type, wireString),
+    artUrl: readOptional(
+      json,
+      'artUrl',
+      type,
+      (v, at) => resolveMediaUrl(ctx.baseUrl, wireString(v, at)),
+    ),
     mediaType: readRequired(
       json,
       'mediaType',
@@ -4673,6 +4679,7 @@ Map<String, Object?> encodeListenLogEntry(ListenLogEntry value) => {
   'pid': value.pid,
   'title': ?value.title,
   'artist': ?value.artist,
+  'artUrl': ?value.artUrl,
   'mediaType': value.mediaType.wireName,
   'startedAt': value.startedAt.toUtc().toIso8601String(),
   'msPlayed': value.msPlayed,
@@ -6499,6 +6506,24 @@ Map<String, Object?> encodePlayStateUpdate(PlayStateUpdate value) => {
   if (value.recordedAt case final v?) 'recordedAt': v.toUtc().toIso8601String(),
 };
 
+PlaybackQueueSource decodePlaybackQueueSource(
+  Map<String, Object?> json,
+  WireContext ctx,
+) {
+  const type = 'PlaybackQueueSource';
+  return PlaybackQueueSource(
+    kind: readRequired(json, 'kind', type, wireString),
+    label: readOptional(json, 'label', type, wireString),
+    pid: readOptional(json, 'pid', type, wireString),
+  );
+}
+
+Map<String, Object?> encodePlaybackQueueSource(PlaybackQueueSource value) => {
+  'kind': value.kind,
+  'label': ?value.label,
+  'pid': ?value.pid,
+};
+
 PlaybackSessionCreate decodePlaybackSessionCreate(
   Map<String, Object?> json,
   WireContext ctx,
@@ -6518,6 +6543,12 @@ PlaybackSessionCreate decodePlaybackSessionCreate(
     rate: readOptional(json, 'rate', type, wireDouble),
     repeat: readOptional(json, 'repeat', type, wireString),
     shuffle: readOptional(json, 'shuffle', type, wireBool),
+    source: readOptional(
+      json,
+      'source',
+      type,
+      (v, at) => decodePlaybackQueueSource(wireObject(v, at), ctx),
+    ),
     handoffFrom: readOptional(json, 'handoffFrom', type, wireString),
   );
 }
@@ -6532,6 +6563,7 @@ Map<String, Object?> encodePlaybackSessionCreate(PlaybackSessionCreate value) =>
       'rate': ?value.rate,
       'repeat': ?value.repeat,
       'shuffle': ?value.shuffle,
+      if (value.source case final v?) 'source': encodePlaybackQueueSource(v),
       'handoffFrom': ?value.handoffFrom,
     };
 
@@ -6561,6 +6593,18 @@ PlaybackSessionHistoryEntry decodePlaybackSessionHistoryEntry(
         (e, at) => decodePlaybackSessionEntry(wireObject(e, at), ctx),
       ),
     ),
+    source: readOptional(
+      json,
+      'source',
+      type,
+      (v, at) => decodePlaybackQueueSource(wireObject(v, at), ctx),
+    ),
+    artUrl: readOptional(
+      json,
+      'artUrl',
+      type,
+      (v, at) => resolveMediaUrl(ctx.baseUrl, wireString(v, at)),
+    ),
   );
 }
 
@@ -6578,6 +6622,8 @@ Map<String, Object?> encodePlaybackSessionHistoryEntry(
   'repeat': ?value.repeat,
   'shuffle': value.shuffle,
   'entries': [for (final e in value.entries) encodePlaybackSessionEntry(e)],
+  if (value.source case final v?) 'source': encodePlaybackQueueSource(v),
+  'artUrl': ?value.artUrl,
 };
 
 PlaybackSessionHistoryList decodePlaybackSessionHistoryList(
@@ -10983,6 +11029,12 @@ WsEndpointCommandFrame decodeWsEndpointCommandFrame(
     rate: readOptional(json, 'rate', type, wireDouble),
     repeat: readOptional(json, 'repeat', type, wireString),
     shuffle: readOptional(json, 'shuffle', type, wireBool),
+    source: readOptional(
+      json,
+      'source',
+      type,
+      (v, at) => decodePlaybackQueueSource(wireObject(v, at), ctx),
+    ),
   );
 }
 
@@ -11001,6 +11053,7 @@ Map<String, Object?> encodeWsEndpointCommandFrame(
   'rate': ?value.rate,
   'repeat': ?value.repeat,
   'shuffle': ?value.shuffle,
+  if (value.source case final v?) 'source': encodePlaybackQueueSource(v),
 };
 
 WsErrorFrame decodeWsErrorFrame(Map<String, Object?> json, WireContext ctx) {
@@ -11138,6 +11191,12 @@ WsSessionReportFrame decodeWsSessionReportFrame(
     queueVersion: readOptional(json, 'queueVersion', type, wireInt),
     repeat: readOptional(json, 'repeat', type, wireString),
     shuffle: readOptional(json, 'shuffle', type, wireBool),
+    source: readOptional(
+      json,
+      'source',
+      type,
+      (v, at) => decodePlaybackQueueSource(wireObject(v, at), ctx),
+    ),
   );
 }
 
@@ -11152,6 +11211,7 @@ Map<String, Object?> encodeWsSessionReportFrame(WsSessionReportFrame value) => {
   'queueVersion': ?value.queueVersion,
   'repeat': ?value.repeat,
   'shuffle': ?value.shuffle,
+  if (value.source case final v?) 'source': encodePlaybackQueueSource(v),
 };
 
 WsSubscribeFrame decodeWsSubscribeFrame(

@@ -165,7 +165,7 @@ class _ListeningSection extends ConsumerWidget {
             StatFigure(
               key: const Key('stats-sessions'),
               value: '${value.sessions}',
-              caption: l10n.statsListensCaption,
+              caption: l10n.statsListensCaption(value.sessions),
             ),
             // The general claim, now that it is true: the client
             // counts what playing faster saved as well as what

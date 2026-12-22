@@ -6,6 +6,7 @@ import '../player/now_playing_controller.dart';
 import '../player/now_playing_slot.dart';
 import '../player/playback_session.dart';
 import '../providers.dart';
+import '../queue/queue_continuation.dart';
 import '../queue/queue_controller.dart';
 import '../queue/queue_state.dart';
 import '../radio/radio_controller.dart';
@@ -19,6 +20,7 @@ class QueueSnapshot {
     required this.positionMs,
     required this.repeat,
     required this.shuffled,
+    required this.source,
   });
 
   final List<String> pids;
@@ -30,6 +32,10 @@ class QueueSnapshot {
 
   final QueueRepeat repeat;
   final bool shuffled;
+
+  /// What the entry playing came from: the queue's own source, or a mix
+  /// with no name once playback is on what was added to keep it going.
+  final QueueSource source;
 }
 
 /// The local queue and the playback following it, for the surfaces that
@@ -46,6 +52,11 @@ abstract class QueueGateway {
   /// What is queued and where it stands, or null when nothing local is
   /// playing: an empty queue, or an engine live radio has taken.
   QueueSnapshot? snapshot();
+
+  /// [snapshot] for a queue that stands with no session driving it, its
+  /// entry having failed: what was to play, and where it was to start or
+  /// broke off.
+  QueueSnapshot? standing();
 
   /// Whether anything is queued at all.
   ///
@@ -69,11 +80,12 @@ abstract class QueueGateway {
   /// which moves [playing] without the engine moving.
   ValueListenable<bool> get opening;
 
-  /// Replaces the queue with [pids] and plays the entry at [index] from
-  /// [positionMs]. Throws when that entry cannot start, so a routed
-  /// command answers for it.
+  /// Replaces the queue with [pids], built from [source], and plays the
+  /// entry at [index] from [positionMs]. Throws when that entry cannot
+  /// start, so a routed command answers for it.
   Future<void> load(
     List<String> pids, {
+    required QueueSource source,
     required int index,
     required int positionMs,
     required bool play,
@@ -184,29 +196,43 @@ class LocalQueueGateway implements QueueGateway {
   bool get _itemUp => _ref.read(nowPlayingSlotProvider) is ItemSlot;
 
   @override
-  QueueSnapshot? snapshot() {
-    final session = _playback.liveSession;
-    if (session == null) return null;
+  QueueSnapshot? snapshot() =>
+      _playback.liveSession == null ? null : standing();
+
+  @override
+  QueueSnapshot? standing() {
     final queue = _ref.read(queueControllerProvider);
     if (queue.isEmpty) return null;
     return QueueSnapshot(
       pids: queue.pids,
       index: queue.currentIndex,
-      // Until media reaches the engine the position it reports is the
-      // outgoing item's, and a session is installed before its start
-      // resolves. Skipping from four minutes into one track to a
-      // shorter one would otherwise publish the new index at the old
-      // position, which reads on a controller as a scrubber past the
-      // end of what it names.
-      positionMs: session.isLoaded ? session.displayPosition.inMilliseconds : 0,
+      positionMs: _playback.currentPositionMs,
       repeat: queue.repeat,
       shuffled: queue.shuffled,
+      source: _onMix(queue)
+          ? const QueueSource(kind: QueueSourceKind.mix, label: '')
+          : queue.source,
     );
+  }
+
+  /// Whether playback is on the mix behind the queue. Behind a tapped item
+  /// everything is, which tells a queue put back with its mix already in it
+  /// too; behind any other, what the continuation says it added here. That
+  /// is asked only where the shell has it bound: reading it would start it.
+  bool _onMix(QueueState queue) {
+    final entry = queue.currentEntry;
+    final QueueSource(:kind, :pid) = queue.source;
+    if (kind == QueueSourceKind.single || kind == QueueSourceKind.search) {
+      if (pid != null && pid != entry?.pid) return true;
+    }
+    return _ref.exists(queueContinuationProvider) &&
+        _ref.read(queueContinuationProvider).contains(entry);
   }
 
   @override
   Future<void> load(
     List<String> pids, {
+    required QueueSource source,
     required int index,
     required int positionMs,
     required bool play,
@@ -228,9 +254,7 @@ class LocalQueueGateway implements QueueGateway {
         play && await _ref.read(autoplayBlockedProvider.notifier).claimStart();
     await _playback.playPids(
       pids,
-      // Pids and nothing else arrive with a load; the entity they came
-      // from stayed on the device that sent it.
-      source: QueueSource.none,
+      source: source,
       startIndex: index.clamp(0, pids.length - 1),
       positionMs: positionMs > 0 ? positionMs : null,
       autoplay: start,
@@ -243,7 +267,7 @@ class LocalQueueGateway implements QueueGateway {
     final began = _playback.startGeneration;
     await _playback.playPids([
       pid,
-    ], source: const QueueSource(kind: QueueSourceKind.single, label: ''));
+    ], source: QueueSource(kind: QueueSourceKind.single, label: '', pid: pid));
     _throwOnFailedStart(began);
   }
 

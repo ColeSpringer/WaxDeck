@@ -39,11 +39,25 @@ type wsClient struct {
 
 func dialWS(t *testing.T, h *harness, token string, topics ...string) *wsClient {
 	t.Helper()
+	return dialWSAsked(t, h, token, nil, topics...)
+}
+
+// dialWSAsked is dialWS for a client that runs asked, where given, as each
+// of the server's pings arrives and before it answers it.
+func dialWSAsked(t *testing.T, h *harness, token string, asked func(*websocket.Conn), topics ...string) *wsClient {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
 	wsURL := "ws" + strings.TrimPrefix(h.ts.URL, "http") + "/api/v1/ws"
+	var conn *websocket.Conn
 	conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
 		HTTPHeader: http.Header{"Authorization": []string{"Bearer " + token}},
+		OnPingReceived: func(context.Context, []byte) bool {
+			if asked != nil {
+				asked(conn)
+			}
+			return true
+		},
 	})
 	if err != nil {
 		t.Fatalf("dialing ws: %v", err)
@@ -268,6 +282,9 @@ func (c *wsClient) pumpEndpoint(t *testing.T, state *endpointState) {
 			if verb == "load" {
 				rep["itemPids"] = state.pids
 				rep["queueVersion"] = 1
+				if src, ok := f["source"]; ok {
+					rep["source"] = src
+				}
 			}
 			c.reply(rep)
 		}
@@ -562,7 +579,8 @@ func TestPlaybackSessionHistory(t *testing.T) {
 	pidB := items.Items[1].Pid
 
 	controllerToken := loginAs(t, h.ts, "admin", testPassword).Token
-	player := dialWS(t, h, loginAs(t, h.ts, "admin", testPassword).Token)
+	playerToken := loginAs(t, h.ts, "admin", testPassword).Token
+	player := dialWS(t, h, playerToken)
 	endpointID := player.register("Kitchen laptop")
 	st := newEndpointState()
 	player.pumpEndpoint(t, st)
@@ -598,9 +616,13 @@ func TestPlaybackSessionHistory(t *testing.T) {
 		"play": false,
 	}, http.StatusCreated, &sess)
 
-	// A live session is not history.
-	if got := history(controllerToken); len(got) != 0 {
-		t.Fatalf("a live session showed up in history: %+v", got)
+	// Paused on the laptop, it is there to carry on everywhere but on the
+	// laptop, whose own queue it is.
+	if got := history(controllerToken); len(got) != 1 || got[0].Id != sess.Id || got[0].EndpointId != endpointID || got[0].PositionMs != 1000 {
+		t.Fatalf("read from another device, history = %+v, want the paused queue", got)
+	}
+	if got := history(playerToken); len(got) != 0 {
+		t.Fatalf("the device holding the queue is offered it: %+v", got)
 	}
 
 	before := time.Now()

@@ -39,6 +39,7 @@ const (
 // Player states and idle reasons the driver reads from MEDIA_STATUS.
 const (
 	stateIdle      = "IDLE"
+	stateLoading   = "LOADING"
 	statePlaying   = "PLAYING"
 	statePaused    = "PAUSED"
 	stateBuffering = "BUFFERING"
@@ -179,7 +180,6 @@ type seekRequest struct {
 	RequestID      int     `json:"requestId"`
 	MediaSessionID int     `json:"mediaSessionId"`
 	CurrentTime    float64 `json:"currentTime"`
-	ResumeState    string  `json:"resumeState"`
 }
 
 type mediaStatusMessage struct {
@@ -195,6 +195,17 @@ type mediaStatus struct {
 	IdleReason     string           `json:"idleReason"`
 	CurrentItemID  int              `json:"currentItemId"`
 	Items          []mediaQueueItem `json:"items"`
+	// LoadingItemID and ExtendedStatus say what an IDLE receiver is
+	// loading, between two items of a queue as at its start.
+	LoadingItemID  int `json:"loadingItemId"`
+	ExtendedStatus *struct {
+		PlayerState string `json:"playerState"`
+	} `json:"extendedStatus"`
+	// Media is what plays now. Only its address is read: the rest is
+	// whatever the app that loaded it wrote.
+	Media *struct {
+		ContentID string `json:"contentId"`
+	} `json:"media"`
 }
 
 type mediaQueueItem struct {

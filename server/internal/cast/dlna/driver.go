@@ -34,6 +34,9 @@ const (
 	// absolute, so a lagging consumer loses nothing it cannot
 	// reconstruct from the next tick.
 	eventBuffer = 16
+	// seekStartWait bounds how long a seek waits for a renderer that is
+	// still starting its item.
+	seekStartWait = 5 * time.Second
 )
 
 // Dial returns a DialFunc for the device. The description is fetched
@@ -107,11 +110,21 @@ type driver struct {
 
 	events chan connect.DriverEvent
 
-	mu         sync.Mutex
-	items      []connect.MediaItem
-	index      int
-	played     bool
-	finished   bool
+	mu       sync.Mutex
+	items    []connect.MediaItem
+	index    int
+	played   bool
+	finished bool
+	// paused says the last poll found the renderer paused.
+	paused bool
+	// named says the renderer has named an item of this load as what it
+	// plays, so any other name is somebody else's media; taken says it
+	// gave one last, and holds nothing of this load until it names that
+	// again.
+	named, taken bool
+	// startMS is the position of a load made without playing, which only
+	// its first play can seek to.
+	startMS    int64
 	lastVolume int
 	closed     bool
 	cancelPoll context.CancelFunc
@@ -120,6 +133,10 @@ type driver struct {
 	// every report so the session can drop what describes playback one
 	// of them has since moved.
 	load uint64
+	// moved counts what takes the renderer off the item it plays or
+	// moves the playhead, a load as it goes out and the close included. A
+	// seek still waiting gives up once it has changed.
+	moved uint64
 }
 
 // Idle reports whether the renderer is free to be taken over. Setting
@@ -151,9 +168,8 @@ func (d *driver) Idle(ctx context.Context) (bool, string) {
 // Load replaces the renderer's queue with items starting at index. The
 // item's mime type is used as given: the caller already applied the
 // transcode floor policy, so by here every URL is device-playable.
-// When play is false only the URI is set; Play and Seek are skipped
-// because most renderers refuse Seek while stopped, so a nonzero
-// positionMS without play is dropped rather than half-applied.
+// When play is false only the URI is set: most renderers refuse Seek
+// while stopped, so positionMS waits for the Play that starts it.
 func (d *driver) Load(ctx context.Context, items []connect.MediaItem, index int, positionMS int64, play bool) error {
 	if index < 0 || index >= len(items) {
 		return fmt.Errorf("dlna: load index %d out of range for %d items", index, len(items))
@@ -161,6 +177,7 @@ func (d *driver) Load(ctx context.Context, items []connect.MediaItem, index int,
 	polling := d.stopPoll()
 	d.mu.Lock()
 	closed := d.closed
+	d.moved++
 	d.mu.Unlock()
 	if closed {
 		return fmt.Errorf("dlna: driver is closed")
@@ -180,30 +197,84 @@ func (d *driver) Load(ctx context.Context, items []connect.MediaItem, index int,
 	d.index = index
 	d.played = false
 	d.finished = false
+	d.paused = false
+	d.named, d.taken = false, false
+	d.startMS = 0
+	if !play {
+		d.startMS = positionMS
+	}
 	d.load++
 	d.mu.Unlock()
 	// The renderer holds this load now, so it is what the poll reports
 	// whatever fails next.
 	defer d.startPoll()
 	if play {
-		if err := d.cl.play(ctx); err != nil {
+		if err := d.playFrom(ctx, positionMS); err != nil {
 			return err
-		}
-		if positionMS > 0 {
-			if err := d.cl.seek(ctx, positionMS); err != nil {
-				d.log.Warn("dlna: resume seek refused", "udn", d.udn, "err", err)
-			}
 		}
 	}
 	d.setNext(ctx, items, index)
 	return nil
 }
 
+// playFrom starts the renderer, at positionMS where that is not zero. One
+// that refuses to seek plays from the top.
+func (d *driver) playFrom(ctx context.Context, positionMS int64) error {
+	if err := d.cl.play(ctx); err != nil {
+		return err
+	}
+	if positionMS > 0 {
+		if err := d.seek(ctx, positionMS); err != nil {
+			d.log.Warn("dlna: resume seek refused", "udn", d.udn, "err", err)
+		}
+	}
+	return nil
+}
+
+// seek moves the playhead. A renderer still opening its stream refuses
+// one, so a refusal from there is asked again until it plays, or until
+// something else moved it meanwhile.
+func (d *driver) seek(ctx context.Context, positionMS int64) error {
+	moves := func() uint64 {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return d.moved
+	}
+	began := moves()
+	deadline := time.Now().Add(seekStartWait)
+	for last := false; ; {
+		err := d.cl.seek(ctx, positionMS)
+		if err == nil || last || time.Now().After(deadline) {
+			return err
+		}
+		state, stateErr := d.cl.transportState(ctx)
+		switch {
+		case stateErr != nil:
+			return err
+		case state == statePlaying:
+			// It may have started between the two.
+			last = true
+		case state != stateTransitioning:
+			return err
+		default:
+			select {
+			case <-ctx.Done():
+				return err
+			case <-time.After(d.pollInterval / 4):
+			}
+		}
+		if moves() != began {
+			return err
+		}
+	}
+}
+
 // setNext arms the renderer's gapless slot with the item after index.
 // Best effort by design: SetNextAVTransportURI is optional in the wild
-// and a 718 or 602 refusal only means the poll loop does the advance.
+// and a 718 or 602 refusal only means the poll loop does the advance. The
+// same track again is left to that too: the step onto it would not show.
 func (d *driver) setNext(ctx context.Context, items []connect.MediaItem, index int) {
-	if index+1 >= len(items) {
+	if index+1 >= len(items) || items[index+1].URL == items[index].URL {
 		return
 	}
 	next := items[index+1]
@@ -212,18 +283,36 @@ func (d *driver) setNext(ctx context.Context, items []connect.MediaItem, index i
 	}
 }
 
-func (d *driver) Play(ctx context.Context) error  { return d.cl.play(ctx) }
+func (d *driver) Play(ctx context.Context) error {
+	d.mu.Lock()
+	startMS := d.startMS
+	d.startMS = 0
+	d.mu.Unlock()
+	return d.playFrom(ctx, startMS)
+}
+
 func (d *driver) Pause(ctx context.Context) error { return d.cl.pause(ctx) }
-func (d *driver) Stop(ctx context.Context) error  { return d.cl.stop(ctx) }
+
+// Stop leaves alone what somebody else has put on the renderer since.
+func (d *driver) Stop(ctx context.Context) error {
+	d.mu.Lock()
+	taken := d.taken
+	d.mu.Unlock()
+	if taken {
+		return nil
+	}
+	return d.cl.stop(ctx)
+}
 
 func (d *driver) SeekTo(ctx context.Context, positionMS int64) error {
-	if err := d.cl.seek(ctx, positionMS); err != nil {
+	if err := d.seek(ctx, positionMS); err != nil {
 		return err
 	}
 	// A seek moves playback as a load does: a poll that began before the
 	// renderer took it reports the playhead it left.
 	d.mu.Lock()
 	d.load++
+	d.moved++
 	d.mu.Unlock()
 	return nil
 }
@@ -257,6 +346,9 @@ func (d *driver) AcceptedFormats() []string { return d.accepts }
 // renderer is left as it is: closing a driver ends the session's view
 // of the device, not whatever the device is doing.
 func (d *driver) Close() error {
+	d.mu.Lock()
+	d.moved++
+	d.mu.Unlock()
 	d.stopPoll()
 	d.mu.Lock()
 	if d.closed {
@@ -356,29 +448,55 @@ func (d *driver) observe(ctx context.Context, tick int) (connect.DriverEvent, er
 	index := d.index
 	played := d.played
 	finished := d.finished
+	wasPaused, wasTaken := d.paused, d.taken
+	own := slices.ContainsFunc(items, func(it connect.MediaItem) bool { return it.URL == pos.TrackURI })
+	switch {
+	case own:
+		// Back on the load, it may be: some take up again what an
+		// announcement interrupted.
+		d.named, d.taken = true, false
+	case d.named && pos.TrackURI != "":
+		d.taken = true
+	}
+	taken := d.taken
 	d.mu.Unlock()
 
 	playing := state == statePlaying || state == stateTransitioning
-	if playing {
-		played = true
+	if playing && !taken {
+		// Started again at the renderer, a finished item has its end to
+		// come to again.
+		played, finished = true, false
 	}
 	ended := state == stateStopped || state == stateNoMedia
 	positionMS := pos.RelMS
+	// A renderer opening a stream answers zero, and some never answer.
+	unplaced := state == stateTransitioning || !pos.RelKnown
 	justFinished := false
 
 	switch {
-	case playing && index+1 < len(items) && pos.TrackURI != "" && pos.TrackURI == items[index+1].URL:
+	case taken:
+		// Another app, or the renderer's own remote, plays its media here:
+		// neither its place nor its end is this load's.
+		playing, positionMS = false, 0
+	case playing && index+1 < len(items) && pos.TrackURI != "" && pos.TrackURI == items[index+1].URL && pos.TrackURI != items[index].URL:
 		// The renderer promoted the next slot itself (gapless): the
 		// playing URI moved on without a STOPPED gap. Follow it and
 		// re-arm the slot.
 		index++
 		d.setNext(ctx, items, index)
+	case ended && (wasPaused || wasTaken):
+		// It gave up a pause, or came back to the load without playing it.
+		// Nothing came to an end, so nothing follows.
+		finished = true
 	case ended && played && !finished:
 		if index+1 < len(items) {
 			// Renderer-driven advance: load and start the next item
 			// ourselves. A failure here counts as a poll failure so a
 			// dead device still trips Fatal.
 			index++
+			d.mu.Lock()
+			d.moved++
+			d.mu.Unlock()
 			item := items[index]
 			if err := d.cl.setURI(ctx, item.URL, didlLite(item)); err != nil {
 				return connect.DriverEvent{}, err
@@ -387,12 +505,16 @@ func (d *driver) observe(ctx context.Context, tick int) (connect.DriverEvent, er
 				return connect.DriverEvent{}, err
 			}
 			d.setNext(ctx, items, index)
-			playing = true
+			playing, unplaced = true, false
 			positionMS = 0
 		} else {
 			finished = true
 			justFinished = true
 		}
+	}
+
+	if unplaced {
+		positionMS = 0
 	}
 
 	ev := connect.DriverEvent{
@@ -401,6 +523,9 @@ func (d *driver) observe(ctx context.Context, tick int) (connect.DriverEvent, er
 		Index:      index,
 		PositionMS: positionMS,
 		Finished:   justFinished,
+		Idle:       taken || (ended && !playing),
+		Own:        own && !taken,
+		Unplaced:   unplaced,
 		Load:       load,
 	}
 
@@ -419,9 +544,17 @@ func (d *driver) observe(ctx context.Context, tick int) (connect.DriverEvent, er
 	}
 
 	d.mu.Lock()
+	if d.index != index {
+		d.moved++
+	}
 	d.index = index
 	d.played = played
 	d.finished = finished
+	d.paused = state == statePaused
+	if playing {
+		// Its first play, wherever that was pressed.
+		d.startMS = 0
+	}
 	d.mu.Unlock()
 	return ev, nil
 }

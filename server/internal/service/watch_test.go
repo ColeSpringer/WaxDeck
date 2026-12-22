@@ -1336,8 +1336,9 @@ func TestACatchUpScansWhenItsLibraryHasADeferredAsk(t *testing.T) {
 	}
 
 	// A folder turned away and scanned since leaves nothing for the
-	// catch-up: WaxBin's retry answered it.
-	if _, err := svc.Rescan(ctx, false); err != nil {
+	// catch-up: WaxBin's retry answered it. Forced, as the next is, so that
+	// a job over files it knows is still running when it is asked beside.
+	if _, err := svc.Rescan(ctx, true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := rescanWith(ctx, eng, pid, album, watch.TriggerLive); !jobs.IsLeaseHeld(err) {
@@ -1356,7 +1357,7 @@ func TestACatchUpScansWhenItsLibraryHasADeferredAsk(t *testing.T) {
 
 	// A whole ask turned away, other than a catch-up, has the catch-up scan.
 	eng = testEngine(svc.Roots)
-	if _, err := svc.Rescan(ctx, false); err != nil {
+	if _, err := svc.Rescan(ctx, true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := rescanWith(ctx, eng, pid, "", watch.TriggerFollow); !jobs.IsLeaseHeld(err) {

@@ -203,11 +203,10 @@ void main() {
       await pumpEventQueue();
       expect(repo.putPlayStateCalls, isEmpty);
 
-      // Closing without playing writes the checkpoint back, so a step
-      // taken here would walk the book backwards once per launch: ten
-      // cold starts nobody listened to would lose five minutes.
+      // Closing without playing writes nothing: the place is as it was
+      // found, and another device may have moved it on since.
       await session.dispose();
-      expect(repo.putPlayStateCalls.last.positionMs, 120000);
+      expect(repo.putPlayStateCalls, isEmpty);
     });
 
     test('spends the step on the first play, however it arrives', () async {
@@ -240,6 +239,34 @@ void main() {
   });
 
   group('resuming after a pause', () {
+    test('steps back over a mark without taking it back', () async {
+      final clock = _Clock();
+      final repo = FakeRepository()
+        ..addSubscription(testShow(_showPid))
+        ..episodesByShow[_showPid] = [testEpisode(_episodePid)];
+      final engine = FakeEngine(
+        mediaDuration: const Duration(milliseconds: 900000),
+      );
+      final session = _session(
+        repo: repo,
+        engine: engine,
+        item: testEpisode(_episodePid),
+        clock: clock,
+      );
+      await session.start();
+      engine.advance(const Duration(minutes: 3));
+      await engine.pause();
+      await pumpEventQueue();
+      await session.markedBy(() => repo.putPlayState(_episodePid, 900000));
+
+      clock.advance(const Duration(hours: 3));
+      await engine.play();
+      await pumpEventQueue();
+      expect(engine.position, const Duration(seconds: 170));
+      await session.dispose();
+      expect(repo.playPositions[_episodePid], 900000);
+    });
+
     test('steps back from a play the session never saw', () async {
       final clock = _Clock();
       final repo = FakeRepository()

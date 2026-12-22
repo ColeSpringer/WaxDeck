@@ -26,6 +26,9 @@ type fakeDriver struct {
 	events   chan DriverEvent
 	closed   bool
 	failLoad bool
+	failSeek bool
+	// onLoad runs as a load reaches the device, before it lands.
+	onLoad func()
 }
 
 type fakeLoad struct {
@@ -50,6 +53,12 @@ func newFakeDriver() *fakeDriver {
 
 func (d *fakeDriver) Load(_ context.Context, items []MediaItem, index int, positionMS int64, play bool) error {
 	d.mu.Lock()
+	onLoad := d.onLoad
+	d.mu.Unlock()
+	if onLoad != nil {
+		onLoad()
+	}
+	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.failLoad {
 		return errors.New("device refused the load")
@@ -63,6 +72,9 @@ func (d *fakeDriver) Stop(context.Context) error  { return d.verb("stop") }
 func (d *fakeDriver) SeekTo(_ context.Context, positionMS int64) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.failSeek {
+		return errors.New("transition not available")
+	}
 	d.seeks = append(d.seeks, positionMS)
 	return nil
 }
@@ -178,10 +190,14 @@ type fakeSink struct {
 	checkpoints []string
 	queues      [][]string
 	listens     []string
+	placeLog
 }
 
-func (s *fakeSink) Progress(string, string, int64) {}
-func (s *fakeSink) Checkpoint(_ context.Context, _, pid string, _ int64) {
+func (s *fakeSink) Progress(_, pid string, positionMS int64, takenUp time.Time) {
+	s.wrote(pid, positionMS, takenUp)
+}
+func (s *fakeSink) Checkpoint(_ context.Context, _, pid string, positionMS int64, takenUp time.Time) {
+	s.wrote(pid, positionMS, takenUp)
 	s.mu.Lock()
 	s.checkpoints = append(s.checkpoints, pid)
 	s.mu.Unlock()
@@ -191,8 +207,9 @@ func (s *fakeSink) SetQueue(_ context.Context, _ string, pids []string) {
 	s.queues = append(s.queues, pids)
 	s.mu.Unlock()
 }
-func (s *fakeSink) Listen(_ context.Context, _, pid string, _ int64, _ time.Time) {
+func (s *fakeSink) Listen(_ context.Context, _, pid string, msPlayed int64, _ time.Time) {
 	s.mu.Lock()
+	s.heard = append(s.heard, heardListen{pid, msPlayed})
 	s.listens = append(s.listens, pid)
 	s.mu.Unlock()
 }
@@ -433,7 +450,7 @@ func TestDriverEventsAdvanceSession(t *testing.T) {
 	})
 
 	// The device advances to the second entry: index moves and the
-	// first entry's position checkpoints.
+	// first entry is left.
 	driver.events <- DriverEvent{At: time.Now(), Playing: true, Index: 1, PositionMS: 0}
 	waitFor(t, func() bool {
 		s, err := svc.Session("us-alice", snap.ID)
@@ -442,7 +459,7 @@ func TestDriverEventsAdvanceSession(t *testing.T) {
 	waitFor(t, func() bool {
 		sink.mu.Lock()
 		defer sink.mu.Unlock()
-		return len(sink.checkpoints) > 0
+		return len(sink.leaves) == 1 && sink.leaves[0].PID == "tr-one"
 	})
 
 	// A fatal event ends the session.
@@ -480,7 +497,7 @@ func TestShutdownReleasesDevices(t *testing.T) {
 	if stopped {
 		t.Fatal("shutdown stopped the device rather than letting it go")
 	}
-	history, err := svc.SessionHistory(bg, "us-alice")
+	history, err := svc.SessionHistory(bg, "us-alice", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -554,7 +571,7 @@ func TestShutdownWaitsOutSessionStart(t *testing.T) {
 	if !gate.isClosed() {
 		t.Fatal("the started session's driver outlived the shutdown")
 	}
-	history, err := svc.SessionHistory(context.Background(), "us-alice")
+	history, err := svc.SessionHistory(context.Background(), "us-alice", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -602,7 +619,7 @@ func TestShutdownWaitsOutTransfer(t *testing.T) {
 	if !source.isClosed() || !target.isClosed() {
 		t.Fatal("a device driver outlived the shutdown")
 	}
-	history, err := svc.SessionHistory(bg, "us-alice")
+	history, err := svc.SessionHistory(bg, "us-alice", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1155,9 +1172,12 @@ func TestMirrorSessionLifecycle(t *testing.T) {
 	})
 	svc.HandleRegister(link, "Alice's phone", true, true)
 
-	// A creating report without a queue is ignored.
-	if snap, answer := svc.HandleSessionReport(ctx, link, SessionReport{Playing: true, PositionMS: 1000, Index: 0}); answer || snap != nil {
-		t.Fatal("queueless creating report was not ignored")
+	// A creating report without a queue creates nothing, and is told so.
+	if snap, answer := svc.HandleSessionReport(ctx, link, SessionReport{Playing: true, PositionMS: 1000, Index: 0}); !answer || !snap.Ended {
+		t.Fatalf("queueless creating report answered %+v", snap)
+	}
+	if got := len(svc.Sessions("us-alice")); got != 0 {
+		t.Fatalf("it created %d sessions", got)
 	}
 
 	// A creating report with the queue creates the mirror session and
@@ -2129,7 +2149,7 @@ func TestBookFinishesOnItsOwnTimeline(t *testing.T) {
 	waitFor(t, func() bool {
 		sink.mu.Lock()
 		defer sink.mu.Unlock()
-		return len(sink.checkpoints) > 0 && sink.checkpoints[len(sink.checkpoints)-1] == "bk-one"
+		return len(sink.leaves) == 1 && sink.leaves[0].PID == "bk-one" && sink.leaves[0].StoodMS == 15000 && sink.leaves[0].Ended
 	})
 }
 

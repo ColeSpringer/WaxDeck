@@ -376,12 +376,12 @@ type ConnectSink struct {
 	Svc *service.Library
 }
 
-func (s *ConnectSink) Progress(userID, pid string, positionMS int64) {
-	s.Svc.Playback.PlayerProgress(userID, pid, positionMS)
+func (s *ConnectSink) Progress(userID, pid string, positionMS int64, takenUp time.Time) {
+	s.Svc.Playback.PlayerProgress(userID, pid, positionMS, takenUp)
 }
 
-func (s *ConnectSink) Checkpoint(ctx context.Context, userID, pid string, positionMS int64) {
-	s.Svc.Playback.PlayerCheckpoint(ctx, userID, pid, positionMS)
+func (s *ConnectSink) Checkpoint(ctx context.Context, userID, pid string, positionMS int64, takenUp time.Time) {
+	s.Svc.Playback.PlayerCheckpoint(ctx, userID, pid, positionMS, takenUp)
 }
 
 func (s *ConnectSink) SetQueue(ctx context.Context, userID string, pids []string) {
@@ -390,6 +390,14 @@ func (s *ConnectSink) SetQueue(ctx context.Context, userID string, pids []string
 
 func (s *ConnectSink) Listen(ctx context.Context, userID, pid string, msPlayed int64, startedAt time.Time) {
 	s.Svc.Playback.PlayerListen(ctx, userID, pid, msPlayed, startedAt)
+}
+
+func (s *ConnectSink) Left(ctx context.Context, userID string, e connect.LeftEntry) {
+	s.Svc.Playback.PlayerLeft(ctx, userID, e)
+}
+
+func (s *ConnectSink) Place(ctx context.Context, userID, pid string) int64 {
+	return s.Svc.Playback.PlayerPlace(ctx, userID, pid)
 }
 
 // --- REST handlers ---------------------------------------------------------------
@@ -449,6 +457,41 @@ func sessionJSON(userID string, snap connect.Session) PlaybackSession {
 	return out
 }
 
+// The most characters of a source this server keeps. It is client input,
+// held for as long as the queue is, and the pid it should carry is thirty.
+const (
+	maxSourceKind  = 32
+	maxSourceLabel = 256
+	maxSourcePID   = 64
+)
+
+// queueSource is a client's account of what a queue was built from,
+// bounded. One without a kind says nothing.
+func queueSource(src *PlaybackQueueSource) *connect.QueueSource {
+	if src == nil || src.Kind == "" {
+		return nil
+	}
+	out := connect.QueueSource{Kind: firstRunes(src.Kind, maxSourceKind)}
+	if src.Label != nil {
+		out.Label = firstRunes(*src.Label, maxSourceLabel)
+	}
+	if src.Pid != nil {
+		out.PID = firstRunes(*src.Pid, maxSourcePID)
+	}
+	return &out
+}
+
+// firstRunes is v cut to its first n characters.
+func firstRunes(v string, n int) string {
+	for i := range v {
+		if n == 0 {
+			return v[:i]
+		}
+		n--
+	}
+	return v
+}
+
 func queueEntriesJSON(in []connect.QueueEntry) []PlaybackSessionEntry {
 	out := make([]PlaybackSessionEntry, 0, len(in))
 	for _, e := range in {
@@ -489,6 +532,15 @@ func endedSessionJSON(e connect.EndedSession) PlaybackSessionHistoryEntry {
 	if e.Shuffle {
 		v := true
 		out.Shuffle = &v
+	}
+	if src := e.Source; src != nil {
+		out.Source = &PlaybackQueueSource{Kind: src.Kind}
+		if src.Label != "" {
+			out.Source.Label = &src.Label
+		}
+		if src.PID != "" {
+			out.Source.Pid = &src.PID
+		}
 	}
 	return out
 }
@@ -560,13 +612,32 @@ func (s *Server) ListPlaybackSessionHistory(ctx context.Context, _ ListPlaybackS
 	if s.connect == nil {
 		return ListPlaybackSessionHistory200JSONResponse{Sessions: []PlaybackSessionHistoryEntry{}}, nil
 	}
-	ended, err := s.connect.SessionHistory(ctx, p.User.ID)
+	ended, err := s.connect.SessionHistory(ctx, p.User.ID, sessionIDOf(p))
 	if err != nil {
 		return nil, err
 	}
+	art := make([]service.QueueArt, len(ended))
+	for i, e := range ended {
+		if e.Source != nil {
+			art[i].Source = e.Source.PID
+		}
+		if e.Index >= 0 && e.Index < len(e.Entries) {
+			art[i].Entry = e.Entries[e.Index].PID
+		}
+	}
+	covers, err := s.svc.Reads.QueueCovers(ctx, userCtx(ctx), art)
+	if err != nil {
+		// The queues are the answer; the pictures only draw them.
+		s.log.Warn("reading stopped queues' covers", "err", err)
+		covers = make([]service.QueueCover, len(ended))
+	}
 	out := make([]PlaybackSessionHistoryEntry, 0, len(ended))
-	for _, e := range ended {
-		out = append(out, endedSessionJSON(e))
+	for i, e := range ended {
+		entry := endedSessionJSON(e)
+		if c := covers[i]; c.PID != "" {
+			entry.ArtUrl = artURL(c.PID, c.Hash)
+		}
+		out = append(out, entry)
 	}
 	return ListPlaybackSessionHistory200JSONResponse{Sessions: out}, nil
 }
@@ -598,6 +669,7 @@ func (s *Server) CreatePlaybackSession(ctx context.Context, req CreatePlaybackSe
 	if body.Shuffle != nil {
 		create.Shuffle = *body.Shuffle
 	}
+	create.Source = queueSource(body.Source)
 	if body.HandoffFrom != nil {
 		create.HandoffFrom = *body.HandoffFrom
 	}

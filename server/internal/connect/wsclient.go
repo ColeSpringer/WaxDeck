@@ -16,7 +16,8 @@ type ClientLink struct {
 	SessionID  string // device session id (se-), the endpoint identity seed
 	DeviceName string
 
-	send func(v any) bool
+	send  func(v any) bool
+	probe func()
 
 	mu         sync.Mutex
 	registered bool
@@ -42,6 +43,11 @@ func (l *ClientLink) Send(v any) bool {
 	}
 	return l.send(v)
 }
+
+// OnProbe sets how the connection's peer is asked whether it is still
+// there. It must not block, and it ends a connection whose peer does not
+// answer. Set before the link is used.
+func (l *ClientLink) OnProbe(probe func()) { l.probe = probe }
 
 func (l *ClientLink) setRegistered(v bool) {
 	l.mu.Lock()

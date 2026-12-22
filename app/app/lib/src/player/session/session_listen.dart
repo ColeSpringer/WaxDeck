@@ -13,19 +13,19 @@ extension _SessionListen on PlaybackSession {
     _speedSavedAtSessionStart = _speedSavedMs;
   }
 
-  /// Checkpoints [at] (engine timeline; defaults to the live position),
-  /// reported to the server on the display timeline: books checkpoint
-  /// book-timeline positions. The position is read now, the write waits
-  /// its turn.
-  Future<void> _checkpoint({Duration? at}) =>
-      _checkpointMs(_display(at ?? engine.position).inMilliseconds);
+  /// Checkpoints where the item stands, or its end once it has ended
+  /// ([_placeAt]), on the display timeline: books checkpoint book-timeline
+  /// positions. The position is read now; the write waits its turn, and is
+  /// not made where it would say nothing ([_nothingToWrite]).
+  Future<void> _checkpoint() =>
+      _checkpointMs(_display(engine.position).inMilliseconds);
 
   /// [_checkpoint] at a display-timeline position already read. Settles
   /// once that position, or a newer one queued behind it, is written.
   Future<void> _checkpointMs(int positionMs) {
     final waiting = _queuedCheckpoint ??= Completer<void>()..future.ignore();
-    _queuedCheckpointMs = positionMs;
-    if (!_writingCheckpoint) unawaited(_drainCheckpoints());
+    _queuedPlace = _placeAt(positionMs);
+    if (!_writingCheckpoint) unawaited(_checkpointRun = _drainCheckpoints());
     return waiting.future;
   }
 
@@ -33,13 +33,13 @@ extension _SessionListen on PlaybackSession {
     _writingCheckpoint = true;
     try {
       while (true) {
-        final positionMs = _queuedCheckpointMs;
+        final place = _queuedPlace;
         final waiting = _queuedCheckpoint;
-        if (positionMs == null || waiting == null) return;
-        _queuedCheckpointMs = null;
+        if (place == null || waiting == null) return;
+        _queuedPlace = null;
         _queuedCheckpoint = null;
         try {
-          await _writeCheckpoint(positionMs);
+          if (!_nothingToWrite(place)) await _writeCheckpoint(place);
           waiting.complete();
         } on Object catch (error, stack) {
           debugPrint('checkpoint failed: $error');
@@ -51,9 +51,10 @@ extension _SessionListen on PlaybackSession {
     }
   }
 
-  Future<void> _writeCheckpoint(int positionMs) async {
+  Future<void> _writeCheckpoint(_Place place) async {
+    _placeLanded = null;
     try {
-      await repository.putPlayState(item.pid, positionMs);
+      await repository.putPlayState(item.pid, place.ms);
     } on WaxDeckApiException {
       // ANY failure queues, deliberately broader than the reachability
       // gate elsewhere: queued checkpoints replay with recordedAt and
@@ -62,8 +63,16 @@ extension _SessionListen on PlaybackSession {
       // position. Without an engine (web), best effort stands and the
       // next checkpoint catches up. Waits for this session's account,
       // whoever the engine sends for by now.
-      await sync?.queueCheckpoint(item.pid, positionMs, owner: _account);
+      final engine = sync;
+      if (engine == null) return;
+      await engine.queueCheckpoint(
+        item.pid,
+        place.ms,
+        owner: _account,
+        playedAgain: _playedAgain(place.ms),
+      );
     }
+    _placeLanded = place;
   }
 
   /// Milliseconds of content this listen session did not sit through,

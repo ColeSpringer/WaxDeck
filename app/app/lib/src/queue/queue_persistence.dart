@@ -9,6 +9,7 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_data/waxdeck_data.dart' hide QueueEntry;
 
 import '../artwork/artwork_providers.dart';
+import '../player/long_track.dart';
 import '../player/now_playing_controller.dart';
 import '../providers.dart';
 import '../settings/client_settings_providers.dart';
@@ -137,10 +138,15 @@ class RestorableQueue {
     required this.savedAt,
     this.currentItem,
     this.sessionId,
+    this.positionMs,
   });
 
   final QueueState queue;
   final DateTime savedAt;
+
+  /// Where a server session stood ([restorePosition]). Null off the disk,
+  /// where the item's own checkpoint says.
+  final int? positionMs;
 
   /// The entry that would resume, when the catalog mirror knows it.
   /// Absent offline for an item that never synced, which is a missing
@@ -168,9 +174,8 @@ MediaType mediaTypeOfPid(String pid) => switch (pid.split('-').first) {
 
 /// Builds a local queue out of an ended server session.
 ///
-/// The provenance stays unknown: the server records what was playing,
-/// not what it was built from, and captioning a restored queue with an
-/// endpoint name would answer a different question than "playing from".
+/// It keeps what the queue was built from, but not where that listing
+/// stood, so the queue draws no more than it held.
 QueueState queueFromSession(PlaybackSessionHistoryEntry session) {
   final entries = <QueueEntry>[
     for (var i = 0; i < session.entries.length; i++)
@@ -184,17 +189,30 @@ QueueState queueFromSession(PlaybackSessionHistoryEntry session) {
         : session.index.clamp(0, entries.length - 1),
     shuffled: session.shuffle,
     repeat: QueueRepeat.fromWire(session.repeat ?? ''),
-    source: QueueSource.none,
+    source: QueueSource.fromWire(session.source),
     nextQueueId: entries.length,
   );
+}
+
+/// Where the entry [session] stopped on starts when it is put back: at the
+/// session's own place for music, whose checkpoint leaving the track
+/// clears. Null for what keeps a place of its own, spoken word and a long
+/// track, since another device may have moved that on.
+int? restorePosition(PlaybackSessionHistoryEntry session) {
+  final entry = session.currentEntry;
+  if (entry == null) return null;
+  final type = mediaTypeOfPid(entry.pid);
+  return type != MediaType.music || isLongTrack(type, entry.durationMs ?? 0)
+      ? null
+      : session.positionMs;
 }
 
 /// What a launch found to resume, or null when there is nothing to
 /// offer. Read by the deck bar's restore affordance.
 ///
-/// The position is deliberately not part of this: the checkpointed play
-/// state already knows where the item stands, and a second copy could
-/// only disagree with it.
+/// A queue off the disk carries no position: the checkpointed play state
+/// already knows where the item stands, and a second copy could only
+/// disagree with it.
 class QueueRestoreController extends AsyncNotifier<RestorableQueue?> {
   @override
   Future<RestorableQueue?> build() async {
@@ -221,6 +239,12 @@ class QueueRestoreController extends AsyncNotifier<RestorableQueue?> {
     // and the server were being read would have its retirement
     // overwritten by the offer this build is about to return.
     if (ref.read(queueControllerProvider).isNotEmpty) return null;
+    // The mirror addresses a cover only where one is pinned. A server
+    // session's item is the server's already.
+    if (offer case RestorableQueue(sessionId: null, currentItem: final item?)
+        when item.artUrl == null) {
+      unawaited(_readCover(offer, item.pid));
+    }
     return offer;
   }
 
@@ -243,6 +267,38 @@ class QueueRestoreController extends AsyncNotifier<RestorableQueue?> {
       queue: queue,
       savedAt: stored.updatedAt,
       currentItem: item,
+    );
+  }
+
+  /// Reads [offer]'s item from the server, for the cover the mirror had
+  /// none of, behind an offer already showing. Offline, or refused, the
+  /// offer keeps its initials.
+  Future<void> _readCover(RestorableQueue offer, String pid) async {
+    final ItemSummary read;
+    try {
+      read = await ref.read(repositoryProvider).getItem(pid);
+    } on Object catch (error) {
+      debugPrint('offered item $pid unavailable: $error');
+      return;
+    }
+    if (!ref.mounted || read.artUrl == null) return;
+    // The server can answer before the offer is the state.
+    await future;
+    _redraw(offer, read);
+  }
+
+  /// [offer] drawing [item], where it is still the one standing: accepted,
+  /// declined or read again meanwhile, it is left alone.
+  void _redraw(RestorableQueue offer, ItemSummary item) {
+    if (!ref.mounted || !identical(state.value, offer)) return;
+    state = AsyncData(
+      RestorableQueue(
+        queue: offer.queue,
+        savedAt: offer.savedAt,
+        currentItem: item,
+        sessionId: offer.sessionId,
+        positionMs: offer.positionMs,
+      ),
     );
   }
 
@@ -281,6 +337,7 @@ class QueueRestoreController extends AsyncNotifier<RestorableQueue?> {
         queue: queueFromSession(session),
         savedAt: session.positionAt,
         sessionId: session.id,
+        positionMs: restorePosition(session),
         currentItem: current == null ? null : await _offeredItem(current),
       );
     }
@@ -332,7 +389,7 @@ class QueueRestoreController extends AsyncNotifier<RestorableQueue?> {
     }
   }
 
-  /// Puts the restored queue back in play, playing from its checkpoint:
+  /// Puts the restored queue back in play, playing from where it stood:
   /// the offer's control says Resume, and the tap on it is the gesture a
   /// browser needs to allow a start.
   void accept() {
@@ -341,7 +398,7 @@ class QueueRestoreController extends AsyncNotifier<RestorableQueue?> {
     final playback = ref.read(nowPlayingProvider.notifier);
     // The offer read the entry it names; the start needs no second read.
     if (offer.currentItem case final item?) playback.noteSummary(item);
-    playback.restore(offer.queue, autoplay: true);
+    playback.restore(offer.queue, positionMs: offer.positionMs, autoplay: true);
     state = const AsyncData(null);
   }
 
@@ -361,17 +418,8 @@ class QueueRestoreController extends AsyncNotifier<RestorableQueue?> {
       artUrlFor: ref.read(repositoryProvider).artUrlFor,
       servedVersion: ref.read(artworkStoreProvider).servedCoverVersion,
     );
-    // Accepted, declined or read again meanwhile: not this offer's.
-    if (!ref.mounted || !identical(state.value, offer)) return;
     if (now?.artUrl == null || now!.artUrl == item.artUrl) return;
-    state = AsyncData(
-      RestorableQueue(
-        queue: offer.queue,
-        savedAt: offer.savedAt,
-        currentItem: now,
-        sessionId: offer.sessionId,
-      ),
-    );
+    _redraw(offer, now);
   }
 
   /// Turns the offer down, and forgets the queue so it is not offered

@@ -137,3 +137,30 @@ func TestDeathIsFatalWhicheverCaseWakesThePump(t *testing.T) {
 		}
 	}
 }
+
+// TestOnlyAnotherSendersSessionIsForeign: a status under another media
+// session is somebody else's unless it names an address of this load, as
+// one from a receiver giving each queue item a session of its own does.
+func TestOnlyAnotherSendersSessionIsForeign(t *testing.T) {
+	const ours, theirs = "http://waxdeck.local/2", "http://phone.local/film.mp4"
+	d := &driver{events: make(chan connect.DriverEvent, 4)}
+	d.mediaSessionID, d.sessionGiven, d.urls = 3, true, []string{"http://waxdeck.local/1", ours}
+	for i, tt := range []struct {
+		url       string
+		idle      bool
+		sessionID int
+	}{
+		{theirs, true, 3},
+		{ours, false, 5},
+		{"", true, 5},
+	} {
+		ms := &mediaStatus{MediaSessionID: 4 + i, PlayerState: statePlaying}
+		if tt.url != "" {
+			ms.Items = []mediaQueueItem{{ItemID: 1, Media: mediaInformation{ContentID: tt.url}}}
+		}
+		d.handleStatus(statusUpdate{seq: uint64(i + 1), media: ms})
+		if ev := <-d.events; ev.Idle != tt.idle || ev.Playing == tt.idle || d.mediaSessionID != tt.sessionID {
+			t.Errorf("a status naming %q reads %+v under session %d, want idle %v under %d", tt.url, ev, d.mediaSessionID, tt.idle, tt.sessionID)
+		}
+	}
+}

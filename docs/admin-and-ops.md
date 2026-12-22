@@ -997,15 +997,16 @@ double-counts, and nothing imported is forwarded to a connected
 scrobbler - the history has usually been scrobbled once already.
 
 A dry run matches and reports without writing anything; the finished
-task's summary shows what matched, what did not, and what was
-written. An entry matches only what the account it lands on may see:
-one the library holds only in libraries that account is not granted, or
-behind its content settings, is counted as hidden from the account
-rather than unmatched. An entry naming a recording the account can see
-more than once, with nothing in it to tell the copies apart, lands on
-the present copy with the lowest id, and the summary counts it as a
-tie. Credentials for the source server are used for the run and sealed
-at rest.
+task's summary shows what matched, what did not, and what was written.
+Its listens are the plays that counted, the number Stats will show: a
+stream skipped after a moment keeps its time and is not one. An entry
+matches only what the account it lands on may see: one the library holds
+only in libraries that account is not granted, or behind its content
+settings, is counted as hidden from the account rather than unmatched.
+An entry naming a recording the account can see more than once, with
+nothing in it to tell the copies apart, lands on the present copy with
+the lowest id, and the summary counts it as a tie. Credentials for the
+source server are used for the run and sealed at rest.
 
 ## Catalog jobs and tasks
 

@@ -139,6 +139,27 @@ FakeRepository _statsRepo() => FakeRepository()
   );
 
 void main() {
+  testWidgets('a range with a single listen counts one', (tester) async {
+    final repo = _statsRepo();
+    repo.listeningStats = const ListeningStats(
+      range: '30d',
+      bucket: 'day',
+      timezone: 'UTC',
+      totalMs: 180000,
+      sessions: 1,
+      timeSavedMs: 0,
+      buckets: [],
+    );
+    await _pump(tester, repo);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('stats-sessions')),
+        matching: find.text('listen'),
+      ),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('renders totals, chart, heatmap, and streaks', (tester) async {
     final repo = _statsRepo();
     await _pump(tester, repo);

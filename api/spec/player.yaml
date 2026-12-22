@@ -116,28 +116,43 @@ paths:
   /player/sessions/history:
     get:
       operationId: listPlaybackSessionHistory
-      summary: List the caller's ended playback sessions
+      summary: List the caller's stopped queues
       description: >
-        What was playing, where, and how far in - for the sessions
-        that have stopped. This is the queue-restore surface: an
-        entry carries the whole queue with its index and position, so
-        "pick up where I left off" needs no second call. Distinct from
-        `/player/sessions`, which lists what is playing now and never
-        includes these rows.
+        What was playing, where, and how far in, for queues that have
+        stopped. This is the queue-restore surface: an entry carries the
+        whole queue with its index and position, so "pick up where I
+        left off" needs no second call. Distinct from
+        `/player/sessions`, which lists live sessions and never includes
+        ended ones.
+
+        A queue one of the caller's own live sessions is paused on is
+        here as it stands, unless that session is on the endpoint of the
+        device that asks. Carrying it on starts a new session and leaves
+        that one paused. A queue any of the caller's sessions is playing
+        is left out, and so is one the asking device holds.
+
+        Each queue appears once, at the latest place it was left. A
+        queue of several items replaced by one from another source on
+        the same device is here too, once 30 seconds of it were heard,
+        unless its source is one tapped item (`single` or `search`). One
+        that played to its end, or on into what a client added after it,
+        leaves no earlier place behind on any device.
 
         Only the caller's own sessions appear, whatever they played
         on: a shared speaker's sessions are visible to housemates
         while they are live, and become private history when they
-        end. The server retains a small number of recent sessions per
-        user (five at present) and prunes the rest, so this list is
-        short and unpaged by design; it is a resume affordance, not a
-        listening log. Ended sessions are also what a restart leaves
+        end. The server retains a small number of recent queues per
+        user and prunes the rest: at present the five newest that
+        stopped on a track and the five newest that stopped on an
+        episode or a book, so that neither pushes the other out. The
+        list is short and unpaged by design; it is a resume affordance,
+        not a listening log. Ended sessions are also what a restart leaves
         behind, since playback never resumes by itself: the session
         interrupted by a server restart is a history entry too, and
         resuming it is the caller's choice.
 
         A session ended through `DELETE /player/sessions/{sessionId}`
-        appears here as soon as that call answers. One that ends any
+        is listed as soon as that call answers. One that ends any
         other way - a playing client disconnecting, a device leaving
         the network, a server restart - appears shortly after, and its
         position is the last one checkpointed rather than the last one
@@ -146,7 +161,7 @@ paths:
       tags: [player]
       responses:
         "200":
-          description: The caller's ended sessions, most recent first.
+          description: The caller's stopped queues, most recent first.
           content:
             application/json:
               schema:
@@ -749,11 +764,12 @@ components:
     PlaybackSessionHistoryEntry:
       type: object
       description: >
-        One ended playback session, as the state it stopped in. It has
-        no live half: nothing extrapolates, `positionMs` is final, and
-        the session cannot be controlled or resumed in place - restore
-        means starting a new session from this queue, index, and
-        position. Deliberately not a `PlaybackSession` with a flag: a
+        One queue that stopped playing, as the state it stopped in: that
+        of an ended session, one a device replaced, or one a session is
+        paused on at another device. It has
+        no live half: nothing extrapolates, and it is not resumed in
+        place - restore means starting a new session from this queue,
+        index, and position. Deliberately not a `PlaybackSession` with a flag: a
         row here is history, while that schema's `ended` marks a live
         session's last frame, and one type meaning both would make
         callers ask which transport an object arrived on.
@@ -762,9 +778,10 @@ components:
         id:
           type: string
           description: >
-            The session's PID. It names a session that no longer
-            exists; the id is here to correlate with what the caller
-            may have seen live, not to address anything.
+            The entry's PID, a session PID. It is here to tell entries
+            apart and to correlate with what the caller may have seen
+            live, not to address anything: only a queue paused on
+            another device has a session behind it.
           example: ps-01JZX5N8QW3F4V9T2B7KD3M9R6
         endpointId:
           type: string
@@ -790,7 +807,7 @@ components:
         positionMs:
           type: integer
           format: int64
-          description: Final position within that entry.
+          description: Position within that entry, as it stopped.
         positionAt:
           type: string
           format: date-time
@@ -798,8 +815,9 @@ components:
             Server-clock instant `positionMs` was true. For a session
             ended deliberately that is the instant it ended; for one
             interrupted by a disconnect or a restart it is the last
-            checkpoint before the interruption, a few seconds earlier.
-            This is the sort key: the list is newest first.
+            checkpoint before the interruption, a few seconds earlier;
+            for one paused, then or still, it is the pause. This is the
+            sort key: the list is newest first.
         rate:
           type: number
           format: double
@@ -821,10 +839,24 @@ components:
           description: The queue as it stood, in play order.
           items:
             $ref: "#/components/schemas/PlaybackSessionEntry"
+        source:
+          allOf:
+            - $ref: "#/components/schemas/PlaybackQueueSource"
+          description: >
+            What the queue was built from; absent for one put together
+            by hand.
+        artUrl:
+          type: string
+          format: uri-reference
+          description: >
+            The picture of what the queue was built from where it has
+            one the caller can open, else of the entry it stopped on,
+            origin-relative; absent when neither has one.
+          example: /api/v1/items/al-01JZX5N8QW3F4V9T2B7KD3M9R6/art?v=9f2c4e1ab07d
 
     PlaybackSessionHistoryList:
       type: object
-      description: The caller's ended sessions, most recently ended first.
+      description: The caller's stopped queues, most recent first.
       required: [sessions]
       properties:
         sessions:
@@ -888,6 +920,12 @@ components:
             play order either way, so this changes nothing about what
             plays next; it records what the listener turned on, so a
             controller draws the mode the queue is in.
+        source:
+          allOf:
+            - $ref: "#/components/schemas/PlaybackQueueSource"
+          description: >
+            What the queue was built from, kept with the session. Omit
+            for a queue put together by hand.
         handoffFrom:
           type: string
           description: >

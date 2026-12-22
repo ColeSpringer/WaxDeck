@@ -364,6 +364,10 @@ void main() {
       final queue = container.read(queueControllerProvider);
       expect(queue.pids, ['tr-9', 'tr-8']);
       expect(queue.currentPid, 'tr-8');
+      // Where the session stood, waiting to be played.
+      final engine = container.read(audioEngineProvider);
+      expect(engine.position, const Duration(seconds: 42));
+      expect(engine.playing, isFalse);
     });
 
     testWidgets('the queue and its earlier sessions read in the listener\'s '
@@ -410,6 +414,29 @@ void main() {
       );
     });
 
+    testWidgets('a session stopped on a track that is gone goes by its '
+        'count', (tester) async {
+      final gone = _session('ps-1');
+      final repository = FakeRepository(items: _tracks)
+        ..sessionHistory = <PlaybackSessionHistoryEntry>[
+          PlaybackSessionHistoryEntry(
+            id: gone.id,
+            endpointId: gone.endpointId,
+            authority: gone.authority,
+            index: gone.index,
+            positionMs: gone.positionMs,
+            positionAt: gone.positionAt,
+            rate: gone.rate,
+            entries: <PlaybackSessionEntry>[
+              const PlaybackSessionEntry(pid: 'tr-gone', title: ''),
+              gone.entries.last,
+            ],
+          ),
+        ];
+      await _pump(tester, repository: repository);
+      expect(find.text('2 queued items'), findsOneWidget);
+    });
+
     testWidgets('a lone entry on a device says only where', (tester) async {
       final repository = FakeRepository(items: _tracks)
         ..sessionHistory = <PlaybackSessionHistoryEntry>[
@@ -435,7 +462,11 @@ void main() {
       container
           .read(queueControllerProvider.notifier)
           .playNow(['tr-1', 'tr-2'], source: _album, startIndex: 1);
+      final playback = container.read(nowPlayingProvider.notifier);
       await tester.pumpAndSettle();
+      final engine = container.read(audioEngineProvider) as FakeEngine
+        ..advance(const Duration(seconds: 60));
+      await tester.pump();
 
       // Every message, not only the newest, so nothing said after the
       // offer can hide it.
@@ -459,6 +490,15 @@ void main() {
       final queue = container.read(queueControllerProvider);
       expect(queue.pids, ['tr-1', 'tr-2']);
       expect(queue.currentPid, 'tr-2');
+      // Both queues stand on the same entry id, and what plays is still the
+      // one the queue names, each item at its own place.
+      expect(playback.liveSession!.item.pid, 'tr-2');
+      expect(engine.loadedUrl, contains('tr-2'));
+      expect(engine.position, const Duration(seconds: 60));
+      expect([
+        for (final call in repository.putPlayStateCalls)
+          if (call.pid == 'tr-8') call.positionMs,
+      ], isNot(contains(60000)));
     });
 
     testWidgets('a restore\'s undo takes back that restore or nothing', (

@@ -201,6 +201,7 @@ export 'models/player.g.dart'
         CastDeviceProbe,
         CastDeviceVerdict,
         CastPreflightBase,
+        PlaybackQueueSource,
         PlaybackSessionHistoryEntry,
         PlayerEndpoint,
         QueueTimeline,

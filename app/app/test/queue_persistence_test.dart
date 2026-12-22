@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck/src/auth/auth_controller.dart';
 import 'package:waxdeck/src/downloads/held_covers.dart';
 import 'package:waxdeck/src/player/now_playing_controller.dart';
+import 'package:waxdeck/src/providers.dart';
 import 'package:waxdeck/src/queue/queue_controller.dart';
 import 'package:waxdeck/src/queue/queue_persistence.dart';
 import 'package:waxdeck/src/queue/queue_state.dart';
@@ -293,6 +294,93 @@ void main() {
 
       expect(offer!.currentItem!.title, 'So What');
       expect(offer.savedAt, DateTime.utc(2026, 7, 25));
+    });
+
+    group('an offer whose mirrored item has no cover', () {
+      const art = '/api/v1/items/tr-A/art';
+
+      /// The offer off the disk over a mirror that knows its item and
+      /// pins no cover for it, the server's answer held by [gate].
+      Future<ProviderContainer> offered(FakeRepository repository) async {
+        final db = inMemoryMirrorDatabase();
+        addTearDown(db.close);
+        await db
+            .into(db.mirrorItems)
+            .insert(
+              MirrorItemsCompanion.insert(
+                pid: 'tr-A',
+                ulid: 'A',
+                mediaType: 'music',
+                title: 'So What',
+                durationMs: 545000,
+                sortKey: 'so what',
+              ),
+            );
+        return _container(
+          RecordingQueueStore()..saved = _storedTrack(),
+          db: db,
+          repository: repository,
+        );
+      }
+
+      FakeRepository serving(Completer<void> gate) => FakeRepository(
+        items: [
+          ItemSummary(
+            pid: 'tr-A',
+            mediaType: MediaType.music,
+            title: 'So What',
+            durationMs: 545000,
+            artUrl: art,
+          ),
+        ],
+      )..getItemGate = gate;
+
+      test('shows at once, and takes the server\'s when it answers', () async {
+        final gate = Completer<void>();
+        final container = await offered(serving(gate));
+
+        final before = await container.read(queueRestoreProvider.future);
+        expect(before!.currentItem!.title, 'So What');
+        expect(before.currentItem!.artUrl, isNull);
+        gate.complete();
+        await _settle();
+
+        final after = container.read(queueRestoreProvider).value!;
+        expect(after.currentItem!.artUrl, art);
+        expect(after.queue, same(before.queue));
+        expect(after.savedAt, before.savedAt);
+      });
+
+      test('takes it from a server that answers straight away', () async {
+        final container = await offered(serving(Completer<void>()..complete()));
+        await container.read(queueRestoreProvider.future);
+        await _settle();
+
+        final offer = container.read(queueRestoreProvider).value!;
+        expect(offer.currentItem!.artUrl, art);
+      });
+
+      test('keeps the mirror\'s item where the server refuses', () async {
+        final printed = await captureDebugPrints(() async {
+          final container = await offered(FakeRepository());
+          final before = await container.read(queueRestoreProvider.future);
+          await _settle();
+
+          expect(container.read(queueRestoreProvider).value, same(before));
+        });
+        expect(printed, [startsWith('offered item tr-A unavailable')]);
+      });
+
+      test('leaves an offer turned down meanwhile turned down', () async {
+        final gate = Completer<void>();
+        final container = await offered(serving(gate));
+        await container.read(queueRestoreProvider.future);
+        await container.read(queueRestoreProvider.notifier).dismiss();
+        gate.complete();
+        await _settle();
+
+        expect(container.read(queueRestoreProvider).value, isNull);
+      });
     });
 
     test('the offer carries the cover pinned for its item', () async {
@@ -608,6 +696,60 @@ void main() {
       gate.complete();
       await pumpEventQueue();
     });
+
+    // The session's own place for music, whose checkpoint is cleared as
+    // the track is left; the checkpoint for a book, which another device
+    // may have moved on.
+    for (final (pid, type, at) in <(String, MediaType, int)>[
+      ('tr-A', MediaType.music, 42),
+      ('bk-A', MediaType.audiobook, 90),
+    ]) {
+      test('accepting a server session puts $pid at $at seconds', () async {
+        final repository =
+            FakeRepository(
+                items: [testItem(pid, mediaType: type, durationMs: 545000)],
+              )
+              ..books[pid] = testBook(pid, durationMs: 545000)
+              ..playPositions[pid] = 90000
+              ..sessionHistory = <PlaybackSessionHistoryEntry>[
+                PlaybackSessionHistoryEntry(
+                  id: 'ps-1',
+                  endpointId: 'pe-1',
+                  authority: 'mirror',
+                  index: 0,
+                  positionMs: 42000,
+                  positionAt: DateTime.utc(2026, 7, 28, 9),
+                  rate: 1,
+                  entries: <PlaybackSessionEntry>[
+                    PlaybackSessionEntry(pid: pid, title: 'Left here'),
+                  ],
+                  source: const PlaybackQueueSource(
+                    kind: 'playlist',
+                    label: 'Slow',
+                    pid: 'pl-1',
+                  ),
+                ),
+              ];
+        final container = _container(
+          RecordingQueueStore(),
+          repository: repository,
+        );
+        await container.read(queueRestoreProvider.future);
+        container.read(queueRestoreProvider.notifier).accept();
+        await pumpEventQueue();
+
+        expect(
+          container.read(audioEngineProvider).position,
+          Duration(seconds: at),
+        );
+        expect(container.read(audioEngineProvider).playing, isTrue);
+        final source = container.read(queueControllerProvider).source;
+        expect(source.kind, QueueSourceKind.playlist);
+        expect(source.label, 'Slow');
+        expect(source.pid, 'pl-1');
+        expect(source.rolling, isFalse);
+      });
+    }
 
     test('accepting puts the queue back and retires the offer', () async {
       final store = RecordingQueueStore()

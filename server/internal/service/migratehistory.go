@@ -146,12 +146,7 @@ func (h *migrateHistory) add(ctx context.Context, p migratePlay) error {
 	if !p.MsMeasured && ms <= 0 {
 		ms = it.DurationMS
 	}
-	if h.dryRun {
-		h.sum.Listens++
-		return nil
-	}
-	h.touched[string(it.PID)] = true
-	h.pending = append(h.pending, ListenSession{
+	s := ListenSession{
 		SessionID: migrateSessionID(h.source, p.SourceID, 0),
 		PID:       apiPID(PrefixTrack, it.PID),
 		StartedAt: p.At,
@@ -159,21 +154,30 @@ func (h *migrateHistory) add(ctx context.Context, p migratePlay) error {
 		Finished:  p.Finished,
 		Client:    migrateClientName,
 		Source:    "import",
-	})
+	}
+	if h.dryRun {
+		if countsAsListen(resolvedListen{s: s, it: it, mt: mediaTypeForKind(it.Kind), source: s.Source}) {
+			h.sum.Listens++
+		}
+		return nil
+	}
+	h.touched[string(it.PID)] = true
+	h.pending = append(h.pending, s)
 	if len(h.pending) < migrateHistoryBatch {
 		return nil
 	}
 	return h.flush(ctx)
 }
 
-// flush ingests whatever is queued. Only new rows count: a re-import's
-// duplicates are the deterministic ids working.
+// flush ingests whatever is queued. Only new rows count, and only as the
+// stats count them: a re-import's duplicates are the deterministic ids
+// working, and a play skipped after a moment is no listen.
 func (h *migrateHistory) flush(ctx context.Context) error {
 	if len(h.pending) == 0 {
 		return nil
 	}
 	res, err := h.l.Playback.ingestListens(ctx, h.uc, h.pending, listenIngestOptions{announcedByCaller: true})
-	h.sum.Listens += res.Accepted
+	h.sum.Listens += res.Counted
 	h.sum.noteRefusedListens(res.Rejected)
 	h.pending = h.pending[:0]
 	if h.tick != nil {

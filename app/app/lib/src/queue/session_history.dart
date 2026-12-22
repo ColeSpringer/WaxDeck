@@ -2,24 +2,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
+import '../connect/connect_providers.dart';
 import '../l10n/l10n.dart';
 import '../player/now_playing_controller.dart';
-import '../providers.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/shell_messages.dart';
 import 'queue_controller.dart';
 import 'queue_persistence.dart';
-
-/// What this account was playing, on any device, before now.
-///
-/// The server keeps a few ended sessions per user and prunes the rest,
-/// so this is short and unpaged by design: a way back into what was
-/// playing, not a listening log. Auto-disposing, because it is only
-/// worth an answer while a surface is showing it.
-final sessionHistoryProvider = FutureProvider.autoDispose
-    .family<List<PlaybackSessionHistoryEntry>, void>((ref, _) async {
-      return ref.watch(repositoryProvider).listPlaybackSessionHistory();
-    });
 
 /// The queue surface's way back to an earlier session.
 ///
@@ -37,7 +26,7 @@ class SessionHistorySection extends ConsumerWidget {
     // the queue, and a launch offline should show a queue rather than an
     // error about a surface nobody asked for.
     final sessions =
-        ref.watch(sessionHistoryProvider(null)).value ??
+        ref.watch(sessionHistoryProvider).value ??
         const <PlaybackSessionHistoryEntry>[];
     final restorable = <PlaybackSessionHistoryEntry>[
       for (final session in sessions)
@@ -129,7 +118,11 @@ class SessionHistorySection extends ConsumerWidget {
     final l10n = context.l10n;
     final playback = ref.read(nowPlayingProvider.notifier);
     final displaced = ref.read(queueControllerProvider).isNotEmpty;
-    playback.restore(queueFromSession(session), offerUndo: displaced);
+    playback.restore(
+      queueFromSession(session),
+      positionMs: restorePosition(session),
+      offerUndo: displaced,
+    );
     if (!displaced) return;
     final undo = ref.read(queueControllerProvider).undo;
     ref
@@ -146,10 +139,13 @@ class SessionHistorySection extends ConsumerWidget {
   }
 
   /// What the session was on when it stopped. The entry it stopped on,
-  /// because that is what putting it back would play.
+  /// because that is what putting it back would play. One gone from the
+  /// library since has no title.
   String _title(AppLocalizations l10n, PlaybackSessionHistoryEntry session) =>
-      session.currentEntry?.title ??
-      l10n.queueSessionQueued(session.entries.length);
+      switch (session.currentEntry?.title) {
+        final title? when title.isNotEmpty => title,
+        _ => l10n.queueSessionQueued(session.entries.length),
+      };
 
   /// Empty for a lone entry from an endpoint that has since gone away,
   /// where there is nothing left to say and a blank line under the title

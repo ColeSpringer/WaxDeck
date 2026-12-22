@@ -53,13 +53,22 @@ type Renderer struct {
 	// the way a renderer refusing a URL does.
 	uriFaultCode int
 	uriFaultDesc string
+	// slowStart keeps a Play in TRANSITIONING until this many seeks were
+	// refused, as a renderer still buffering refuses them.
+	slowStart int
 	// fetch makes the renderer pull each URI it is handed, which a real
 	// one does before it can play anything. Off by default: most suites
 	// set URIs that resolve nowhere, and the wait would be theirs to
 	// pay for a byte nothing asserts on.
-	fetch     bool
-	sink      []string
-	posHold   *posHold
+	fetch   bool
+	sink    []string
+	posHold *posHold
+	// nameURI is how GetPositionInfo spells the URI that plays.
+	nameURI func(string) string
+	// noPosition makes GetPositionInfo answer NOT_IMPLEMENTED for the time.
+	noPosition bool
+	// playTakes is how long a Play holds the renderer in STOPPED.
+	playTakes time.Duration
 	actions   []Action
 	uris      []string
 	metaByURI map[string]string
@@ -135,12 +144,60 @@ func (r *Renderer) ForceState(state string) {
 	r.state = state
 }
 
+// PlayFromElsewhere has another control point load uri and start it at
+// rel, over whatever the renderer held.
+func (r *Renderer) PlayFromElsewhere(uri string, rel time.Duration) {
+	r.PutFromElsewhere(uri, rel, "PLAYING")
+}
+
+// PutFromElsewhere is PlayFromElsewhere leaving the renderer in state.
+func (r *Renderer) PutFromElsewhere(uri string, rel time.Duration, state string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.currentURI, r.currentMeta = uri, ""
+	r.nextURI, r.nextMeta = "", ""
+	r.relMS = rel.Milliseconds()
+	r.state = state
+}
+
+// NameURIs changes how GetPositionInfo spells the URI that plays: some
+// renderers answer an address of their own, and some nothing.
+func (r *Renderer) NameURIs(spell func(uri string) string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.nameURI = spell
+}
+
+// HidePosition makes the renderer answer no position, as the ones that do
+// not implement it.
+func (r *Renderer) HidePosition() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.noPosition = true
+}
+
+// PlayTakes has each Play answer after d, the renderer stopped meanwhile.
+func (r *Renderer) PlayTakes(d time.Duration) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.playTakes = d
+}
+
 // FaultNextSetURI makes the next SetAVTransportURI answer a UPnP
 // fault, which is how a renderer refuses a URL it cannot fetch.
 func (r *Renderer) FaultNextSetURI(code int, desc string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.uriFaultCode, r.uriFaultDesc = code, desc
+}
+
+// StartSlowly makes each Play answer from TRANSITIONING until refusals
+// seeks were refused there, which is how a renderer still opening its
+// stream treats them.
+func (r *Renderer) StartSlowly(refusals int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.slowStart = refusals
 }
 
 // posHold is one GetPositionInfo answer held back: reached closes once
@@ -219,6 +276,13 @@ func (r *Renderer) MetadataFor(uri string) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.metaByURI[uri]
+}
+
+// Position reports the playhead in the current item.
+func (r *Renderer) Position() time.Duration {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return time.Duration(r.relMS) * time.Millisecond
 }
 
 // TransportState reports the current transport state.
@@ -302,6 +366,12 @@ func (r *Renderer) serveControl(w http.ResponseWriter, req *http.Request, servic
 	r.actions = append(r.actions, Action{Service: service, Name: action, Args: args})
 	r.mu.Unlock()
 
+	if action == "Play" {
+		r.mu.Lock()
+		wait := r.playTakes
+		r.mu.Unlock()
+		time.Sleep(wait)
+	}
 	out, code, desc := r.dispatch(service, action, args)
 	if action == "GetPositionInfo" {
 		r.mu.Lock()
@@ -364,6 +434,9 @@ func (r *Renderer) dispatch(service, action string, args map[string]string) (out
 			return nil, 701, "Transition not available"
 		}
 		r.state = "PLAYING"
+		if r.slowStart > 0 {
+			r.state = "TRANSITIONING"
+		}
 		return nil, 0, ""
 	case "AVTransport#Pause":
 		if r.state == "PLAYING" {
@@ -382,15 +455,32 @@ func (r *Renderer) dispatch(service, action string, args map[string]string) (out
 		if !ok {
 			return nil, 711, "Illegal seek target"
 		}
+		switch r.state {
+		case "STOPPED", "NO_MEDIA_PRESENT":
+			return nil, 701, "Transition not available"
+		case "TRANSITIONING":
+			if r.slowStart--; r.slowStart <= 0 {
+				r.state = "PLAYING"
+			}
+			return nil, 701, "Transition not available"
+		}
 		r.relMS = ms
 		return nil, 0, ""
 	case "AVTransport#GetPositionInfo":
+		named := r.currentURI
+		if r.nameURI != nil {
+			named = r.nameURI(named)
+		}
+		rel := formatHMS(r.relMS)
+		if r.noPosition {
+			rel = "NOT_IMPLEMENTED"
+		}
 		return [][2]string{
 			{"Track", strconv.Itoa(r.track)},
 			{"TrackDuration", formatHMS(r.durationLocked(r.currentURI))},
 			{"TrackMetaData", r.currentMeta},
-			{"TrackURI", r.currentURI},
-			{"RelTime", formatHMS(r.relMS)},
+			{"TrackURI", named},
+			{"RelTime", rel},
 			{"AbsTime", "NOT_IMPLEMENTED"},
 			{"RelCount", "2147483647"},
 			{"AbsCount", "2147483647"},

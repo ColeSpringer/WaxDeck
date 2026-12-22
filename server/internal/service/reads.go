@@ -162,15 +162,14 @@ var browseLists = map[string]read.DiscoveryList{
 // browseNarrowing is the clause a catalog list carries where the API
 // defines its membership more tightly than the catalog does.
 var browseNarrowing = map[string]func() query.Node{
-	// The catalog holds every unfinished item with a saved position, and
-	// the player saves one for a track skipped a few seconds in as for
-	// any other. A track is part way through once a play of it has
-	// counted, which is recently-played's own membership; spoken word is
-	// from its first saved position, counted or not.
+	// The catalog holds every unfinished item with a saved position,
+	// short tracks included. What a listener carries on with there is the
+	// queue, so a track is part way through only once it is long enough
+	// to be left like an episode.
 	"in-progress": func() query.Node {
 		return query.Or{Nodes: []query.Node{
 			query.Cond{Field: "kind", Op: query.OpIsNot, Value: string(model.KindTrack)},
-			query.Cond{Field: "last_played", Op: query.OpIsPresent},
+			query.Cond{Field: "duration_ms", Op: query.OpGte, Value: musicLongTrack.Milliseconds()},
 		}}
 	},
 }
@@ -260,9 +259,8 @@ func (l *Reads) Browse(ctx context.Context, uc *UserCtx, list string, filter Ite
 	// is no longer an unfiltered case to short-circuit. The catalog
 	// validates UserPID whenever it compiles a query, so every list
 	// resolves the acting user where only a filtered one used to. Nothing
-	// an ItemFilter can name is a per-user field, but a list's narrowing
-	// can be (in-progress reads last_played), and then the per-user join
-	// is built on this user; elsewhere the lookup is validation.
+	// an ItemFilter or a list's narrowing names is a per-user field, so
+	// the lookup is validation.
 	opts := read.BrowseOptions{
 		UserPID: model.PID(uc.CatalogPID),
 		Seed:    seed,

@@ -456,7 +456,7 @@ func TestServerYearInReviewRanksOnlyWhatTheCallerCanSee(t *testing.T) {
 		rows = append(rows, wdb.ListenSession{
 			UserID: f.uc.ID, SessionID: fmt.Sprintf("recap-%d", i),
 			ItemPID: string(f.itemNamed(t, title).PID), MediaType: "music",
-			StartedAt: started, MsPlayed: int64(60000 * (2 - i)),
+			StartedAt: started, MsPlayed: int64(60000 * (2 - i)), Counted: true,
 		})
 	}
 	if _, err := f.svc.db.InsertListens(f.ctx, rows); err != nil {
@@ -496,7 +496,7 @@ func TestServerYearInReviewDrawsAnArtistFromWhatTheReaderCanSee(t *testing.T) {
 		rows = append(rows, wdb.ListenSession{
 			UserID: f.uc.ID, SessionID: fmt.Sprintf("drawn-%d", i),
 			ItemPID: string(it.PID), MediaType: "music",
-			StartedAt: started, MsPlayed: int64(60000 * (2 - i)),
+			StartedAt: started, MsPlayed: int64(60000 * (2 - i)), Counted: true,
 		})
 	}
 	if _, err := f.svc.db.InsertListens(f.ctx, rows); err != nil {
@@ -536,7 +536,7 @@ func TestServerYearInReviewHidesOnlyWhatTheReaderCannotSee(t *testing.T) {
 		rows = append(rows, wdb.ListenSession{
 			UserID: f.uc.ID, SessionID: fmt.Sprintf("kept-%d", i),
 			ItemPID: pid, MediaType: "music",
-			StartedAt: started, MsPlayed: int64(60000 * (2 - i)),
+			StartedAt: started, MsPlayed: int64(60000 * (2 - i)), Counted: true,
 		})
 	}
 	if _, err := f.svc.db.InsertListens(f.ctx, rows); err != nil {

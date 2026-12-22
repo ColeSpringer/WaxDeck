@@ -589,7 +589,7 @@ void main() {
         testEpisode('tr-new', showPid: 'pc-A', title: 'Newest'),
         testEpisode('tr-old', showPid: 'pc-A', title: 'Oldest'),
       ]
-      ..playedPids.add('tr-new')
+      ..finishedPids.add('tr-new')
       ..playPositions['tr-new'] = 200000
       ..finishedPids.add('tr-old')
       ..playPositions['tr-old'] = 214000;
@@ -611,6 +611,40 @@ void main() {
     );
     expect(engine.loadedUrl, contains('tr-new'));
     expect(engine.position, Duration.zero);
+  });
+
+  testWidgets('a show heard through carries on a replay of its newest', (
+    tester,
+  ) async {
+    // Playing a finished episode again clears finished and keeps played.
+    final repo = FakeRepository()
+      ..addSubscription(testShow('pc-A', title: 'Alpha Show'))
+      ..episodesByShow['pc-A'] = <EpisodeSummary>[
+        testEpisode('tr-new', showPid: 'pc-A', title: 'Newest'),
+        testEpisode('tr-old', showPid: 'pc-A', title: 'Oldest'),
+      ]
+      ..playedPids.add('tr-new')
+      ..playPositions['tr-new'] = 90000
+      ..finishedPids.add('tr-old')
+      ..playPositions['tr-old'] = 214000;
+    final engine = FakeEngine(
+      mediaDuration: const Duration(milliseconds: 214000),
+    );
+    final container = playbackContainer(repo: repo, engine: engine);
+    tester.view.physicalSize = const Size(900, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pumpApp(tester, const PodcastsScreen(), container: container);
+
+    await hoverPlay(
+      tester,
+      find.byWidgetPredicate(
+        (widget) => widget is MediaCard && widget.data.title == 'Alpha Show',
+      ),
+      label: 'Play latest from Alpha Show',
+    );
+    expect(engine.loadedUrl, contains('tr-new'));
+    expect(engine.position, const Duration(milliseconds: 90000));
   });
 
   testWidgets('a show whose next episode needs fetching reads its list once', (

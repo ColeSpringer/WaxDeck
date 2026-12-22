@@ -98,6 +98,28 @@ class CastPreflightBase {
   final CastDeviceVerdict? device;
 }
 
+/// What a queue was built from, as the playing client names it. A source with
+/// neither `label` nor `pid` says only how the queue came about. Where a queue
+/// carries no source at all, it was put together by hand.
+class PlaybackQueueSource {
+  const PlaybackQueueSource({required this.kind, this.label, this.pid});
+
+  /// How the queue came about (open string). The values in use: `album`,
+  /// `releaseGroup`, `artist`, `playlist`, `genre`, `year`, `mix`, `shelf`,
+  /// `search`, `library`, `show`, `book`, `single`, `unknown`. `single` and
+  /// `search` are one tapped item, named by `label` and `pid`, whatever a
+  /// client plays after it.
+  final String kind;
+
+  /// The source's display name; absent when it has none of its own (the whole
+  /// library, a mix from one track).
+  final String? label;
+
+  /// The PID of what the queue was built from, or the bucket's key for a genre
+  /// or a year; absent when there is neither.
+  final String? pid;
+}
+
 /// Start playback of a queue on an endpoint.
 class PlaybackSessionCreate {
   const PlaybackSessionCreate({
@@ -109,6 +131,7 @@ class PlaybackSessionCreate {
     this.rate,
     this.repeat,
     this.shuffle,
+    this.source,
     this.handoffFrom,
   });
 
@@ -144,6 +167,10 @@ class PlaybackSessionCreate {
   /// listener turned on, so a controller draws the mode the queue is in.
   final bool? shuffle;
 
+  /// What the queue was built from, kept with the session. Omit for a queue put
+  /// together by hand.
+  final PlaybackQueueSource? source;
+
   /// A client endpoint of the caller's whose session this create replaces. One
   /// the caller can see that is not a client endpoint of their own answers
   /// `forbidden`, because silencing it would be silencing somebody else's
@@ -164,13 +191,14 @@ class PlaybackSessionCreate {
   final String? handoffFrom;
 }
 
-/// One ended playback session, as the state it stopped in. It has no live half:
-/// nothing extrapolates, `positionMs` is final, and the session cannot be
-/// controlled or resumed in place - restore means starting a new session from
-/// this queue, index, and position. Deliberately not a `PlaybackSession` with a
-/// flag: a row here is history, while that schema's `ended` marks a live
-/// session's last frame, and one type meaning both would make callers ask which
-/// transport an object arrived on.
+/// One queue that stopped playing, as the state it stopped in: that of an ended
+/// session, one a device replaced, or one a session is paused on at another
+/// device. It has no live half: nothing extrapolates, and it is not resumed in
+/// place - restore means starting a new session from this queue, index, and
+/// position. Deliberately not a `PlaybackSession` with a flag: a row here is
+/// history, while that schema's `ended` marks a live session's last frame, and
+/// one type meaning both would make callers ask which transport an object
+/// arrived on.
 class PlaybackSessionHistoryEntry {
   const PlaybackSessionHistoryEntry({
     required this.id,
@@ -184,11 +212,13 @@ class PlaybackSessionHistoryEntry {
     this.endpointName,
     this.repeat,
     this.shuffle = false,
+    this.source,
+    this.artUrl,
   });
 
-  /// The session's PID. It names a session that no longer exists; the id is
-  /// here to correlate with what the caller may have seen live, not to address
-  /// anything.
+  /// The entry's PID, a session PID. It is here to tell entries apart and to
+  /// correlate with what the caller may have seen live, not to address
+  /// anything: only a queue paused on another device has a session behind it.
   final String id;
 
   /// The endpoint the session was playing on.
@@ -208,13 +238,14 @@ class PlaybackSessionHistoryEntry {
   /// Zero-based index of the entry it stopped on.
   final int index;
 
-  /// Final position within that entry.
+  /// Position within that entry, as it stopped.
   final int positionMs;
 
   /// Server-clock instant `positionMs` was true. For a session ended
   /// deliberately that is the instant it ended; for one interrupted by a
   /// disconnect or a restart it is the last checkpoint before the interruption,
-  /// a few seconds earlier. This is the sort key: the list is newest first.
+  /// a few seconds earlier; for one paused, then or still, it is the pause.
+  /// This is the sort key: the list is newest first.
   final DateTime positionAt;
 
   /// The rate it was playing at. 1.0 is normal speed.
@@ -229,9 +260,18 @@ class PlaybackSessionHistoryEntry {
 
   /// The queue as it stood, in play order.
   final List<PlaybackSessionEntry> entries;
+
+  /// What the queue was built from; absent for one put together by hand.
+  final PlaybackQueueSource? source;
+
+  /// The picture of what the queue was built from where it has one the caller
+  /// can open, else of the entry it stopped on, origin-relative; absent when
+  /// neither has one.
+  /// Arrives resolved against the client's base URL.
+  final String? artUrl;
 }
 
-/// The caller's ended sessions, most recently ended first.
+/// The caller's stopped queues, most recent first.
 class PlaybackSessionHistoryList {
   const PlaybackSessionHistoryList({required this.sessions});
 

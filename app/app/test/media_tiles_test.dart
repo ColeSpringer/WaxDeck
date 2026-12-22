@@ -1127,10 +1127,14 @@ void main() {
       expect(tile.domain, WaxDomain.audiobooks);
     });
 
-    PlayState state(int positionMs, {bool finished = false}) => PlayState(
+    PlayState state(
+      int positionMs, {
+      bool finished = false,
+      bool played = false,
+    }) => PlayState(
       pid: 'tr-held',
       positionMs: positionMs,
-      played: finished,
+      played: played || finished,
       finished: finished,
       playCount: 0,
       starred: false,
@@ -1164,6 +1168,19 @@ void main() {
       expect(partway.unplayed, isFalse);
       expect(partway.progress, 0.25);
       expect(finished.progress, isNull);
+    });
+
+    test('downloadRowTile draws a song heard to its end as heard', () {
+      // The end leaves a track at its head, played.
+      final heard = downloadRowTile(
+        _download(track, progress: state(0, played: true)),
+        l10n: _l10n,
+        store: store,
+        semanticsId: 'download-tr-held',
+      );
+
+      expect(heard.unplayed, isFalse);
+      expect(heard.progress, isNull);
     });
   });
 
@@ -1355,11 +1372,13 @@ void main() {
       String client = 'web',
       bool finished = false,
       StatsMediaType mediaType = StatsMediaType.music,
+      String? artUrl,
     }) => ListenLogEntry(
       sessionId: 's-1',
       pid: 'tr-1',
       title: title,
       artist: artist,
+      artUrl: artUrl,
       mediaType: mediaType,
       startedAt: DateTime.utc(2026, 7, 1, 8),
       msPlayed: 125000,
@@ -1369,7 +1388,7 @@ void main() {
     );
 
     test('listenLogTile joins who, where and when under the title', () {
-      final tile = listenLogTile(entry(), l10n: _l10n);
+      final tile = listenLogTile(entry(), l10n: _l10n, store: store);
 
       expect(tile.title, 'Song');
       expect(
@@ -1392,10 +1411,12 @@ void main() {
           mediaType: StatsMediaType.audiobook,
         ),
         l10n: _l10n,
+        store: store,
       );
       final radio = listenLogTile(
         entry(mediaType: StatsMediaType.radio),
         l10n: _l10n,
+        store: store,
       );
 
       expect(tile.title, _l10n.statsLogRemovedItem);
@@ -1409,6 +1430,18 @@ void main() {
       expect(tile.shape, ArtworkShape.portrait);
       expect(radio.domain, WaxDomain.radio);
       expect(radio.shape, ArtworkShape.square);
+    });
+
+    test('listenLogTile draws the picture the row names', () {
+      final pictured = listenLogTile(
+        entry(artUrl: '/art/log'),
+        l10n: _l10n,
+        store: store,
+      );
+      final bare = listenLogTile(entry(), l10n: _l10n, store: store);
+
+      expect(artworkUrl(pictured), '/art/log');
+      expect(artworkUrl(bare), isNull);
     });
 
     test('topEntryTile reads the kind of list for the hue and the shape', () {

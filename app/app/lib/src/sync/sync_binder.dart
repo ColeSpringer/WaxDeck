@@ -264,7 +264,7 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
     pagedProviders: [listenLogProvider],
     owed: owed,
     failed: failedRefreshes,
-    providers: [..._listenReads, listenLogProvider],
+    providers: [..._listenReads, listenLogProvider, newestListenProvider],
     families: _listenFamilies,
   );
   // A library added, restored or flagged anywhere, the CLI included. Home's
@@ -1014,7 +1014,8 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
 });
 
 /// What a listen moves, on the user pass and the listens marker's alike.
-/// The log rides the marker alone, which every accepted listen sends.
+/// The log and its newest row ride the marker alone, which every accepted
+/// listen sends.
 final List<ProviderBase<Object?>> _listenReads = [
   listeningStatsProvider,
   listeningHeatmapProvider,

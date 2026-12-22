@@ -345,7 +345,7 @@ func (l *Migrate) runJellyfinImport(ctx context.Context, t *wdb.ToolTask, uc *Us
 		}
 		if p.Progress && it.UserData.PlaybackPositionTicks > 0 {
 			ok, err := write(func() error {
-				_, err := l.Playback.Checkpoint(ctx, uc, pid, it.UserData.PlaybackPositionTicks/10000, nil)
+				_, err := l.Playback.checkpointKeepingFinished(ctx, uc, pid, it.UserData.PlaybackPositionTicks/10000, nil)
 				return err
 			})
 			if err != nil {

@@ -103,6 +103,9 @@ type Server struct {
 	// wsPingEvery is the socket keepalive, which is also when a socket
 	// re-checks that its session is alive; tests shorten it.
 	wsPingEvery time.Duration
+	// wsAnswerWait is how long a socket asked whether its client is still
+	// there may take to answer; tests shorten it.
+	wsAnswerWait time.Duration
 	// streamRecheckEvery is how often a long-lived stream re-reads its
 	// caller's session and rights; tests shorten it.
 	streamRecheckEvery time.Duration
@@ -204,6 +207,7 @@ func NewServer(version string, opts Options) *Server {
 		trusted:      opts.TrustedProxies,
 		procCtx:      opts.ProcCtx,
 		wsPingEvery:  wsPingInterval,
+		wsAnswerWait: wsAnswerDeadline,
 		// A task's progress is polled each second; the account behind
 		// the stream is re-read every few polls.
 		streamRecheckEvery: 5 * time.Second,

@@ -11,6 +11,7 @@ extension _SessionEvents on PlaybackSession {
     if (delta > Duration.zero && delta <= PlaybackSession.maxCountedStep) {
       _ensureSession();
       _msPlayed += delta.inMilliseconds;
+      _heardMs += delta.inMilliseconds;
       _countSpeedSaving(delta.inMilliseconds);
     }
     final recoveredAt = _recoveredAtMs;
@@ -57,22 +58,22 @@ extension _SessionEvents on PlaybackSession {
     if (fileMs < cutoff) return;
     _outroFired = true;
     _finished = true;
-    unawaited(engine.pause());
     // The checkpoint records the real end so resume lands past the outro.
     // Held as well as written: the engine is paused at the cutoff, so a
     // final checkpoint taken from it would put the resume point back
     // before the outro and fire this again on the next play.
-    final endMs = _mediaEndMs ?? fileMs;
-    // On the engine's clock, which [_display] reads back through the cut.
-    _endedAt = Duration(milliseconds: endMs - _cutMs);
-    unawaited(_checkpoint(at: _endedAt!));
+    _end(_mediaEndMs ?? fileMs);
+    unawaited(engine.pause());
+    unawaited(_checkpoint());
     unawaited(_reportSession(finished: true));
     _announceCompleted(SessionEnd.played);
   }
 
   void _onPlayingChanged(bool playing) {
     if (_disposed) return;
+    _stirs++;
     if (playing) {
+      _moved = true;
       _rewindForBreak();
       _ensureSession();
       _checkpointTimer?.cancel();
@@ -135,6 +136,7 @@ extension _SessionEvents on PlaybackSession {
       return;
     }
     _finished = true;
+    _end(_display(engine.position).inMilliseconds);
     unawaited(_checkpoint());
     unawaited(_reportSession(finished: true));
     _announceCompleted(SessionEnd.played);
@@ -210,6 +212,7 @@ extension _SessionEvents on PlaybackSession {
   /// which for media of no known length is where it stops.
   Future<void> _stopHere(int stopMs, {bool ended = false}) async {
     _stopping = true;
+    _stirs++;
     final mediaEnd =
         _mediaEndMs ??
         (ended ? _display(engine.position).inMilliseconds : null);
@@ -232,6 +235,7 @@ extension _SessionEvents on PlaybackSession {
             await _loadAt(_partStartMs + _loadedDurationMs);
           } else {
             _finished = true;
+            _end(_display(engine.position).inMilliseconds);
             _atEnd = _AtEnd.held;
             unawaited(_reportSession(finished: true));
           }

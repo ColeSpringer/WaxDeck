@@ -25,7 +25,12 @@ import (
 // grant change would silently falsify their totals. Item metadata for
 // display resolves best-effort; items gone from the catalog keep their
 // listening time under an empty title. What the caller cannot open now
-// keeps its name and time without its pid and picture (closeUnopenable).
+// keeps its name and time without its picture, and in a top list without
+// its pid too (closeUnopenable).
+//
+// Time heard is every session's: totals, days and streaks. A listen is
+// one that counted (wdb.ListenSession.Counted): session figures, plays,
+// rankings and the log leave the rest out.
 //
 // All calendar bucketing happens here in the user's preferred timezone
 // (UTC when unset): sessions store UTC and SQLite cannot bucket in an
@@ -106,6 +111,10 @@ type ListenLogEntry struct {
 	Finished  bool
 	Client    string
 	Source    string
+	ArtPID    string // the API pid whose picture the row draws; empty for none
+	// ArtHash is the version of ArtPID's catalog cover, empty when it has
+	// none and for a station, whose logo is no catalog cover.
+	ArtHash string
 }
 
 // ListenLogPage is one page of the log.
@@ -209,8 +218,9 @@ func (l *Reads) ListeningStats(ctx context.Context, uc *UserCtx, rng, bucket, me
 		if media != "" && r.MediaType != media {
 			return
 		}
+		listens := countedListens(r)
 		out.TotalMs += r.MsPlayed
-		out.Sessions++
+		out.Sessions += listens
 		out.TimeSavedMs += r.SkippedMs
 		start := bucketStart(r.StartedAt.In(loc), bucket)
 		b := byBucket[start]
@@ -219,14 +229,14 @@ func (l *Reads) ListeningStats(ctx context.Context, uc *UserCtx, rng, bucket, me
 			byBucket[start] = b
 		}
 		b.Ms += r.MsPlayed
-		b.Sessions++
+		b.Sessions += listens
 		m := byMedia[r.MediaType]
 		if m == nil {
 			m = &MediaTypeListening{MediaType: r.MediaType}
 			byMedia[r.MediaType] = m
 		}
 		m.Ms += r.MsPlayed
-		m.Sessions++
+		m.Sessions += listens
 	})
 	if err != nil {
 		return ListeningStats{}, &Error{Kind: KindInternal, Err: err}
@@ -237,6 +247,14 @@ func (l *Reads) ListeningStats(ctx context.Context, uc *UserCtx, rng, bucket, me
 	sort.Slice(out.Buckets, func(i, j int) bool { return out.Buckets[i].Start.Before(out.Buckets[j].Start) })
 	out.ByMediaType = sortedMedia(byMedia)
 	return out, nil
+}
+
+// countedListens is what one session adds to a count of listens.
+func countedListens(r wdb.ListenRow) int {
+	if r.Counted {
+		return 1
+	}
+	return 0
 }
 
 // bucketStart floors a local time to its bucket's first day.
@@ -300,7 +318,7 @@ func (l *Reads) ListeningHeatmap(ctx context.Context, uc *UserCtx, year int, med
 			days[dn] = d
 		}
 		d.Ms += r.MsPlayed
-		d.Sessions++
+		d.Sessions += countedListens(r)
 	})
 	if err != nil {
 		return ListeningHeatmap{}, &Error{Kind: KindInternal, Err: err}
@@ -369,7 +387,7 @@ func (l *Reads) TopListFor(ctx context.Context, uc *UserCtx, kind, rng string, l
 	}
 	totals := map[string]*itemTotals{}
 	err := l.db.ListensInRange(ctx, uc.ID, from, time.Now().Add(time.Hour), func(r wdb.ListenRow) {
-		if r.MediaType != wantMedia {
+		if r.MediaType != wantMedia || !r.Counted {
 			return
 		}
 		t := totals[r.ItemPID]
@@ -879,7 +897,7 @@ func topEntryLess(a, b TopEntry) bool {
 	return a.PID < b.PID
 }
 
-// ListenLog pages the caller's session log newest first.
+// ListenLog pages the caller's listens that counted, newest first.
 func (l *Reads) ListenLog(ctx context.Context, uc *UserCtx, client, cursor string, limit int) (ListenLogPage, error) {
 	beforeNS, beforeID, err := decodeLogCursor(cursor)
 	if err != nil {
@@ -918,6 +936,8 @@ func (l *Reads) ListenLog(ctx context.Context, uc *UserCtx, client, cursor strin
 		stationNames = l.stationNames(ctx)
 	}
 	byPID := map[string]*model.ItemView{}
+	opens := map[model.PID]bool{}
+	var art artVersions
 	if len(pids) > 0 {
 		views, err := l.lib.GetMany(ctx, pids)
 		if err != nil {
@@ -925,6 +945,13 @@ func (l *Reads) ListenLog(ctx context.Context, uc *UserCtx, client, cursor strin
 		}
 		for _, v := range views {
 			byPID[string(v.PID)] = v
+		}
+		if opens, err = l.openItems(ctx, uc, views); err != nil {
+			return ListenLogPage{}, err
+		}
+		open := slices.DeleteFunc(slices.Clone(views), func(v *model.ItemView) bool { return !opens[v.PID] })
+		if art, err = l.itemArtVersions(ctx, open); err != nil {
+			return ListenLogPage{}, err
 		}
 	}
 	out := ListenLogPage{Sessions: make([]ListenLogEntry, 0, len(rows))}
@@ -945,12 +972,15 @@ func (l *Reads) ListenLog(ctx context.Context, uc *UserCtx, client, cursor strin
 		// lookup applies at all.
 		if r.MediaType == "radio" {
 			if name, ok := stationNames[r.ItemPID]; ok {
-				e.Title = name
+				e.Title, e.ArtPID = name, e.PID
 			}
 		}
 		if v := byPID[r.ItemPID]; v != nil {
 			e.Title, e.Artist = v.Title, v.Artist
 			e.PID = itemAPIPID(v)
+			if opens[v.PID] {
+				e.ArtPID, e.ArtHash = e.PID, art[v.PID]
+			}
 		}
 		out.Sessions = append(out.Sessions, e)
 	}
@@ -1033,25 +1063,29 @@ func (l *Reads) UserYearInReview(ctx context.Context, uc *UserCtx, year int) (Ye
 			// DST edge can still land a row on the boundary.
 			return
 		}
+		listens := countedListens(r)
 		out.TotalMs += r.MsPlayed
-		out.Sessions++
+		out.Sessions += listens
 		out.TimeSavedMs += r.SkippedMs
 		// A station is not an item, so it counts toward the time and
 		// toward its own media slice but never toward "how many
 		// different things did you listen to".
-		if r.MediaType != "radio" {
+		if r.Counted && r.MediaType != "radio" {
 			distinct[r.ItemPID] = true
 		}
 		days[dayNumber(local)] = true
 		months[local.Month()-1].Ms += r.MsPlayed
-		months[local.Month()-1].Sessions++
+		months[local.Month()-1].Sessions += listens
 		m := byMedia[r.MediaType]
 		if m == nil {
 			m = &MediaTypeListening{MediaType: r.MediaType}
 			byMedia[r.MediaType] = m
 		}
 		m.Ms += r.MsPlayed
-		m.Sessions++
+		m.Sessions += listens
+		if !r.Counted {
+			return
+		}
 		var totals map[string]*itemTotals
 		switch r.MediaType {
 		case "music":
@@ -1206,8 +1240,8 @@ func (l *Reads) ServerWideYearInReview(ctx context.Context, uc *UserCtx, year in
 		// discovered later.
 		participants[r.UserID] = true
 		out.TotalMs += r.MsPlayed
-		out.Sessions++
-		if r.MediaType != "music" {
+		out.Sessions += countedListens(r)
+		if r.MediaType != "music" || !r.Counted {
 			return
 		}
 		t := musicTotals[r.ItemPID]

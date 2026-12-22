@@ -212,7 +212,7 @@ void main() {
     // wherever the stream stood when the session let go.
     final report = h.repo.reportedSessions.firstWhere((s) => s.pid == _a);
     expect(report.finished, isTrue);
-    expect(h.repo.playPositions[_a], _trackMs);
+    expect(h.repo.playPositions[_a], 0, reason: 'back at its head');
   });
 
   test('a long queue crosses every seam on the one stream', () async {
@@ -441,6 +441,65 @@ void main() {
     expect(h.engine.playing, isTrue);
     expect(h.container.read(nowPlayingProvider).error, isNull);
     expect(h.container.queueState.currentPid, _a);
+  });
+
+  group('a long track in a rendering that is given up', () {
+    const longMs = 40 * 60000;
+    final longSet = testItem(_b, title: 'Live Set', durationMs: longMs);
+
+    Future<void> leftAtOnce(
+      ({ProviderContainer container, _TimingRepository repo, FakeEngine engine})
+      h,
+    ) async {
+      expect(h.engine.loadedTimeline, isNull);
+      expect(h.engine.playing, isTrue);
+      await _play(h.engine, 4000);
+      h.container.playback.play([testItem(_c)], source: _album);
+      await pumpEventQueue();
+    }
+
+    test('mid-play keeps the place it had before', () async {
+      final h = _harness(items: [longSet, testItem(_c)]);
+      h.repo.playPositions[_b] = 600000;
+      h.container.playback.play([longSet], source: _album);
+      await pumpEventQueue();
+      expect(h.engine.loadedTimeline, isNotNull);
+      await _play(h.engine, 6000);
+      // A tick or a pause writes where it stands.
+      await h.engine.pause();
+      await pumpEventQueue();
+      await h.engine.play();
+      expect(h.repo.playPositions[_b], 6000);
+
+      h.repo.timelineError = const WaxDeckApiException(
+        code: 'conflict',
+        message: 'no',
+        statusCode: 409,
+      );
+      h.engine.loseTimeline();
+      await pumpEventQueue();
+      await leftAtOnce(h);
+      expect(h.repo.playPositions[_b], 600000);
+    });
+
+    test('as it is started again keeps the place it had before', () async {
+      final h = _harness(items: [longSet, testItem(_c)]);
+      h.repo.playPositions[_b] = 600000;
+      h.container.playback.play([longSet], source: _album);
+      await pumpEventQueue();
+      await _play(h.engine, 6000);
+      await h.engine.pause();
+      await pumpEventQueue();
+
+      h.engine
+        ..failNextLoad = true
+        ..loadFault = MediaFault.transport;
+      h.container.playback.play([longSet], source: _album);
+      await pumpEventQueue();
+      await pumpEventQueue();
+      await leftAtOnce(h);
+      expect(h.repo.playPositions[_b], 600000);
+    });
   });
 
   test('a rendering the transcode limit refused at its first fetch says '

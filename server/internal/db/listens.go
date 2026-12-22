@@ -21,6 +21,8 @@ type ListenSession struct {
 	Finished  bool
 	Client    string
 	Source    string
+	// Counted says the session is a listen, decided as it is recorded.
+	Counted bool
 }
 
 // InsertListens records a batch of sessions and reports, per input
@@ -48,8 +50,9 @@ func (d *DB) InsertListens(ctx context.Context, sessions []ListenSession) ([]boo
 	stmt, err := tx.PrepareContext(ctx, `
 		INSERT INTO listen_sessions
 			(user_id, session_id, item_pid, media_type, started_at_ns,
-			 ms_played, skipped_ms, finished, client, source, received_at_ns)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			 ms_played, skipped_ms, finished, client, source, received_at_ns,
+			 counted)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (user_id, session_id) DO NOTHING`)
 	if err != nil {
 		return nil, fmt.Errorf("db: inserting listens: %w", err)
@@ -62,6 +65,7 @@ func (d *DB) InsertListens(ctx context.Context, sessions []ListenSession) ([]boo
 		res, err := stmt.ExecContext(ctx,
 			s.UserID, s.SessionID, s.ItemPID, s.MediaType, s.StartedAt.UnixNano(),
 			s.MsPlayed, s.SkippedMs, boolInt(s.Finished), s.Client, s.Source, now,
+			boolInt(s.Counted),
 		)
 		if err != nil {
 			return nil, fmt.Errorf("db: inserting listens: %w", err)
@@ -94,14 +98,15 @@ func (d *DB) InsertListens(ctx context.Context, sessions []ListenSession) ([]boo
 // station is not a catalog item, so nothing downstream may resolve it
 // through the item store - the station table answers for it. That is
 // why the row lands already marked not-owed: a zero there would have
-// the mark sweep re-resolving a station as an item forever.
+// the mark sweep re-resolving a station as an item forever. The row
+// counts as a listen: the caller writes none below its floor.
 func (d *DB) UpsertRadioListen(ctx context.Context, s ListenSession) error {
 	_, err := d.w.ExecContext(ctx, `
 		INSERT INTO listen_sessions
 			(user_id, session_id, item_pid, media_type, started_at_ns,
 			 ms_played, skipped_ms, finished, client, source, received_at_ns,
-			 mark_state)
-		VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, 2)
+			 mark_state, counted)
+		VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, 2, 1)
 		ON CONFLICT (user_id, session_id) DO UPDATE SET
 			ms_played = excluded.ms_played,
 			received_at_ns = excluded.received_at_ns`,
@@ -261,13 +266,14 @@ type ListenRow struct {
 }
 
 // ListensInRange streams one user's sessions with started_at inside
-// [from, to) to fn, oldest first. Calendar bucketing happens in Go
+// [from, to) to fn, oldest first, counted or not: a reader that means
+// listens picks by Counted. Calendar bucketing happens in Go
 // because SQLite cannot bucket in an arbitrary IANA timezone. userID
 // empty streams every user's sessions (the server-wide recap).
 func (d *DB) ListensInRange(ctx context.Context, userID string, from, to time.Time, fn func(ListenRow)) error {
 	q := `
 		SELECT id, user_id, item_pid, media_type, started_at_ns,
-		       ms_played, skipped_ms, finished, client, source
+		       ms_played, skipped_ms, finished, client, source, counted
 		FROM listen_sessions
 		WHERE started_at_ns >= ? AND started_at_ns < ?`
 	args := []any{from.UnixNano(), to.UnixNano()}
@@ -286,7 +292,7 @@ func (d *DB) ListensInRange(ctx context.Context, userID string, from, to time.Ti
 		var startedNS int64
 		var finished int
 		if err := rows.Scan(&r.RowID, &r.UserID, &r.ItemPID, &r.MediaType,
-			&startedNS, &r.MsPlayed, &r.SkippedMs, &finished, &r.Client, &r.Source); err != nil {
+			&startedNS, &r.MsPlayed, &r.SkippedMs, &finished, &r.Client, &r.Source, &r.Counted); err != nil {
 			return fmt.Errorf("db: reading listens: %w", err)
 		}
 		r.StartedAt = time.Unix(0, startedNS).UTC()
@@ -296,8 +302,8 @@ func (d *DB) ListensInRange(ctx context.Context, userID string, from, to time.Ti
 	return rows.Err()
 }
 
-// ListenLog pages one user's sessions newest first, optionally filtered
-// to one client label. The cursor is the previous page's last
+// ListenLog pages one user's sessions that counted, newest first,
+// optionally filtered to one client label. The cursor is the previous page's last
 // (started_at_ns, id) pair.
 func (d *DB) ListenLog(ctx context.Context, userID, client string, beforeNS, beforeID int64, limit int) ([]ListenRow, error) {
 	if beforeNS == 0 {
@@ -308,7 +314,7 @@ func (d *DB) ListenLog(ctx context.Context, userID, client string, beforeNS, bef
 		SELECT id, user_id, session_id, item_pid, media_type, started_at_ns,
 		       ms_played, skipped_ms, finished, client, source
 		FROM listen_sessions
-		WHERE user_id = ? AND (started_at_ns < ? OR (started_at_ns = ? AND id < ?))`
+		WHERE user_id = ? AND counted = 1 AND (started_at_ns < ? OR (started_at_ns = ? AND id < ?))`
 	args := []any{userID, beforeNS, beforeNS, beforeID}
 	if client != "" {
 		q += ` AND client = ?`
@@ -331,7 +337,7 @@ func (d *DB) ListenLog(ctx context.Context, userID, client string, beforeNS, bef
 			return nil, fmt.Errorf("db: reading listen log: %w", err)
 		}
 		r.StartedAt = time.Unix(0, startedNS).UTC()
-		r.Finished = finished != 0
+		r.Finished, r.Counted = finished != 0, true
 		out = append(out, r)
 	}
 	return out, rows.Err()

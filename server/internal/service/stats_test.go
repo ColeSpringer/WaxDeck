@@ -286,7 +286,7 @@ func newStatsFixture(t *testing.T) *statsFixture {
 	var sessions []wdb.ListenSession
 	listen := func(bare, mt string, at time.Time, minutes int) {
 		sessions = append(sessions, wdb.ListenSession{UserID: admin.ID, SessionID: fmt.Sprintf("s-%d", len(sessions)),
-			ItemPID: bare, MediaType: mt, StartedAt: at, MsPlayed: int64(minutes) * time.Minute.Milliseconds()})
+			ItemPID: bare, MediaType: mt, StartedAt: at, MsPlayed: int64(minutes) * time.Minute.Milliseconds(), Counted: true})
 	}
 	music := map[string]int{"Halo": 5, "Formation": 3, "River": 4, "Carey": 2}
 	for title, m := range music {
@@ -697,7 +697,7 @@ func TestTopStationsFailWhenTheStationsCannotBeRead(t *testing.T) {
 	t.Parallel()
 	ctx, svc, admin := newAdminFixture(t)
 	if _, err := svc.db.InsertListens(ctx, []wdb.ListenSession{{UserID: admin.ID, SessionID: "r-1",
-		ItemPID: string(model.NewPID()), MediaType: "radio", StartedAt: time.Now().Add(-time.Minute), MsPlayed: 60_000}}); err != nil {
+		ItemPID: string(model.NewPID()), MediaType: "radio", StartedAt: time.Now().Add(-time.Minute), MsPlayed: 60_000, Counted: true}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.db.Writer().Exec(`DROP TABLE radio_stations`); err != nil {
@@ -947,7 +947,7 @@ func TestTopEntriesFollowTheExplicitToggle(t *testing.T) {
 		minutes int
 	}{{rough, 3}, {calm, 2}, {rude, 4}} {
 		sessions = append(sessions, wdb.ListenSession{UserID: admin.ID, SessionID: fmt.Sprintf("x-%d", i),
-			ItemPID: string(l.v.PID), MediaType: "podcast", StartedAt: time.Now().UTC(), MsPlayed: int64(l.minutes) * time.Minute.Milliseconds()})
+			ItemPID: string(l.v.PID), MediaType: "podcast", StartedAt: time.Now().UTC(), MsPlayed: int64(l.minutes) * time.Minute.Milliseconds(), Counted: true})
 	}
 	if _, err := svc.db.InsertListens(ctx, sessions); err != nil {
 		t.Fatal(err)
@@ -1025,7 +1025,7 @@ func TestTopArtistsFollowLibraryGrants(t *testing.T) {
 		minutes int
 	}{{high, 5}, {beta, 4}, {alpha, 3}, {low, 2}} {
 		sessions = append(sessions, wdb.ListenSession{UserID: admin.ID, SessionID: fmt.Sprintf("g-%d", i),
-			ItemPID: string(l.v.PID), MediaType: "music", StartedAt: time.Now().UTC(), MsPlayed: int64(l.minutes) * time.Minute.Milliseconds()})
+			ItemPID: string(l.v.PID), MediaType: "music", StartedAt: time.Now().UTC(), MsPlayed: int64(l.minutes) * time.Minute.Milliseconds(), Counted: true})
 	}
 	if _, err := svc.db.InsertListens(ctx, sessions); err != nil {
 		t.Fatal(err)

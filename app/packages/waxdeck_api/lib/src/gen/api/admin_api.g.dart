@@ -609,11 +609,14 @@ abstract interface class AdminApi {
   /// copies apart, matches the present copy with the lowest id, and the summary
   /// counts it under `ties`. Last.fm, ListenBrainz and Spotify carry a time per
   /// play, so their history lands at the times it happened; the sources that
-  /// report only a play count are spread backwards a week apart. Imported
-  /// listens are never forwarded to connected scrobblers. `dryRun` matches and
-  /// reports without writing. A URL must resolve to a global address unless the
-  /// server allows private fetches. Credentials are held only for the task's
-  /// duration. Administrators only.
+  /// report only a play count are spread backwards a week apart. `listens` in
+  /// the summary is how many plays counted, as the stats count them (see
+  /// `ListenSession`), in a dry run and a real one alike; a play skipped after
+  /// a moment is recorded with its time and is not in it. Imported listens are
+  /// never forwarded to connected scrobblers. `dryRun` matches and reports
+  /// without writing. A URL must resolve to a global address unless the server
+  /// allows private fetches. Credentials are held only for the task's duration.
+  /// Administrators only.
   Future<ToolTask> createMigration({
     required String source,
     String? serverUrl,

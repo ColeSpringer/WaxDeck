@@ -156,7 +156,8 @@ func (c *client) seek(ctx context.Context, positionMS int64) error {
 	return err
 }
 
-// positionInfo is one GetPositionInfo observation. RelKnown is false
+// positionInfo is one GetPositionInfo observation. TrackURI is empty when
+// the renderer does not say what it plays. RelKnown is false
 // when the renderer reported NOT_IMPLEMENTED or nothing; a stopped
 // renderer's 0:00:00 still parses as known zero.
 type positionInfo struct {
@@ -176,7 +177,9 @@ func (c *client) positionInfo(ctx context.Context) (positionInfo, error) {
 	if t, err := strconv.Atoi(strings.TrimSpace(out["Track"])); err == nil {
 		pos.Track = t
 	}
-	pos.TrackURI = strings.TrimSpace(out["TrackURI"])
+	if uri := strings.TrimSpace(out["TrackURI"]); uri != "NOT_IMPLEMENTED" {
+		pos.TrackURI = uri
+	}
 	pos.RelMS, pos.RelKnown = parseHMS(out["RelTime"])
 	pos.DurationMS, _ = parseHMS(out["TrackDuration"])
 	return pos, nil

@@ -921,14 +921,15 @@ func (l *Podcasts) liveHolds(ctx context.Context, showPID model.PID, downloaded 
 }
 
 // heardSince reports whether a requester finished an episode after
-// asking for it at heldAtNS: its played flags moved since, or its
-// position reached the end since (hearing a played episode again marks
-// nothing new).
+// asking for it at heldAtNS: it was marked finished since, a play of it
+// counted since, or its position reached the end since. Playing a
+// finished one again moves its flags too (finished comes off), and is
+// what it was asked for, so the flags moving is not enough.
 func heardSince(st *model.PlayState, heldAtNS, durationMS int64) bool {
 	if st == nil {
 		return false
 	}
-	if (st.Played || st.Finished) && st.PlayedChangedAt > heldAtNS {
+	if (st.Finished && st.PlayedChangedAt > heldAtNS) || (st.Played && st.LastPlayedAt > heldAtNS) {
 		return true
 	}
 	return durationMS > 0 && st.LastProgressAt > heldAtNS &&

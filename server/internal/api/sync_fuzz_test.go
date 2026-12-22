@@ -83,8 +83,10 @@ func runSyncModelFuzz(t *testing.T, seed uint64) {
 	rng := rand.New(rand.NewPCG(seed, seed^0x9e3779b9))
 	page := h.items(t, "")
 	pids := make([]string, 0, len(page.Items))
+	length := make(map[string]int64, len(page.Items))
 	for _, it := range page.Items {
 		pids = append(pids, it.Pid)
+		length[it.Pid] = it.DurationMs
 	}
 
 	model := make(map[string]*modelState)
@@ -117,14 +119,20 @@ func runSyncModelFuzz(t *testing.T, seed uint64) {
 		now := time.Now()
 		switch m.kind {
 		case "position":
+			// A track's last tenth (its last three seconds on a longer
+			// one) is its end, which is stored as no place at all.
+			position := m.positionMS
+			if position >= length[m.pid]-min(3000, length[m.pid]/10) {
+				position = 0
+			}
 			if !replay {
-				st.positionMS, st.posStamp = m.positionMS, now
+				st.positionMS, st.posStamp = position, now
 				return
 			}
 			apply := m.recordedAt.After(st.posStamp) ||
-				(m.positionMS > st.positionMS && st.posStamp.Sub(m.recordedAt) <= fuzzGuard)
+				(position > st.positionMS && st.posStamp.Sub(m.recordedAt) <= fuzzGuard)
 			if apply {
-				st.positionMS = m.positionMS
+				st.positionMS = position
 				// The stamp never rewinds: a further-but-older replay
 				// takes the position while the stamp keeps the newest
 				// observation time.
@@ -194,7 +202,7 @@ func runSyncModelFuzz(t *testing.T, seed uint64) {
 		switch rng.IntN(3) {
 		case 0:
 			m.kind = "position"
-			m.positionMS = int64(rng.IntN(200000))
+			m.positionMS = rng.Int64N(length[m.pid] + 1)
 		case 1:
 			m.kind = "star"
 			m.starred = rng.IntN(2) == 0
@@ -355,7 +363,8 @@ func TestClampFutureRecordedAt(t *testing.T) {
 	h := newHarness(t)
 	pid := h.items(t, "").Items[0].Pid
 
-	resp := h.putJSON(t, "/api/v1/items/"+pid+"/play-state", map[string]any{"positionMs": 9000})
+	// Short of the two-second fixture's tail, which would keep no place.
+	resp := h.putJSON(t, "/api/v1/items/"+pid+"/play-state", map[string]any{"positionMs": 1500})
 	resp.Body.Close()
 
 	future := time.Now().Add(24 * time.Hour)

@@ -140,7 +140,7 @@ var ruleFieldSpecs = []ruleFieldSpec{
 	{api: "rating", engine: "rating", kind: ruleKindNumber, userState: true, sortable: true, desc: "rating 0 to 100; unrated is missing"},
 	{api: "playCount", engine: "play_count", kind: ruleKindNumber, userState: true, sortable: true, desc: "completed plays; never missing, 0 when unplayed"},
 	{api: "played", engine: "played", kind: ruleKindBoolean, userState: true, sortable: true, desc: "reached the played threshold"},
-	{api: "finished", engine: "finished", kind: ruleKindBoolean, userState: true, sortable: true, desc: "listened to the end"},
+	{api: "finished", engine: "finished", kind: ruleKindBoolean, userState: true, sortable: true, desc: "an episode or a book heard to its end"},
 	{api: "lastPlayedAt", engine: "last_played", kind: ruleKindDate, userState: true, sortable: true, desc: "most recent play; never played is missing"},
 	{api: "playlist", engine: "playlist_pid", kind: ruleKindPlaylist, sortable: false, desc: "sits in a given playlist"},
 }

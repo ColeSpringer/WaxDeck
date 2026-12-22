@@ -56,7 +56,7 @@ test('an album row wears its play count, and the row menu opens the facts', asyn
   });
   const leading = (byArtist.items ?? []).find((item) => item.mediaType !== 'audiobook');
   expect(leading, 'the artist has a track').toBeTruthy();
-  const heard = new Set([...tracks.map((track) => track.pid), leading!.pid]);
+  const heard = new Map([...tracks, leading!].map((track) => [track.pid, track.durationMs]));
   await app.api.post('/listens', {
     data: {
       // Keyed on the track's own pid, not on where it sat in this
@@ -64,11 +64,11 @@ test('an album row wears its play count, and the row menu opens the facts', asyn
       // run, and an album whose stable order moved under a re-scan
       // would then have one row's listen dropped as a duplicate of
       // another row's.
-      sessions: [...heard].map((pid) => ({
+      sessions: [...heard].map(([pid, durationMs]) => ({
         sessionId: `facts-${pid}`,
         pid,
         startedAt: new Date().toISOString(),
-        msPlayed: 1000,
+        msPlayed: durationMs,
         finished: true,
         source: 'live' as const,
       })),

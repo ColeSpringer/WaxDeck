@@ -184,7 +184,7 @@ mixin FakePlayback on FakeRepositoryState implements PlaybackApi {
     // a transcode from a passthrough.
     final encoded = boosted || transcodedPids.contains(pid);
     final seekable = !encoded || presents;
-    final durationMs = episode?.durationMs ?? 214000;
+    final durationMs = playInfoDurations[pid] ?? episode?.durationMs ?? 214000;
     // As the server does: clamped into the item when it has a length, cut
     // where asked when a feed gave it none.
     final cut = cutAt(
@@ -213,6 +213,10 @@ mixin FakePlayback on FakeRepositoryState implements PlaybackApi {
   /// playback shape for tracks carved out of a larger file.
   final Map<String, ({int startMs, int endMs})> playInfoSpans = {};
 
+  /// Lengths served by [getPlayInfo], for a track of another length than
+  /// the one every track has here.
+  final Map<String, int> playInfoDurations = {};
+
   /// Pids the server cuts rather than passes through, so their play-info
   /// answers unseekable.
   final Set<String> transcodedPids = {};
@@ -231,9 +235,13 @@ mixin FakePlayback on FakeRepositoryState implements PlaybackApi {
   /// the other working.
   WaxDeckApiException? getPlayStateError;
 
+  /// When set, [getPlayState] waits on it before answering.
+  Completer<void>? playStateReadGate;
+
   @override
   Future<PlayState> getPlayState(String pid) async {
     playStateReads.add(pid);
+    await playStateReadGate?.future;
     final error = getPlayStateError;
     if (error != null) throw error;
     return _playStateOf(pid);

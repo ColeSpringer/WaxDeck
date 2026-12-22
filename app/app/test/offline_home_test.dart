@@ -8,9 +8,11 @@ import 'package:waxdeck/src/queue/queue_state.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_data/waxdeck_data.dart' hide QueueEntry;
+import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import 'app_host.dart';
 import 'fakes.dart';
+import 'player_host.dart';
 import 'secondary_click.dart';
 
 Finder _byId(String id) => find.bySemanticsIdentifier(id);
@@ -151,7 +153,7 @@ void main() {
         downloads: downloads,
         sync: engine,
         extra: [
-          nowPlayingProvider.overrideWith(() => _RecordingNowPlaying(queue)),
+          nowPlayingProvider.overrideWith(() => RecordingNowPlaying(queue)),
         ],
       ),
     );
@@ -167,9 +169,51 @@ void main() {
     expect(queue.single, (pid: 'tr-AAA', positionMs: null));
     await engine.stop();
   });
-  testWidgets('offline: an episode played from its cover keeps its place', (
-    tester,
-  ) async {
+  for (final (pid, mediaType, title, at, label)
+      in <(String, String, String, int?, String?)>[
+        ('bk-BK1', 'audiobook', 'Cached Book', 2400000, 'Resume Cached Book'),
+        ('bk-BK1', 'audiobook', 'Cached Book', null, null),
+        (
+          'tr-EP1',
+          'podcast',
+          'Cached Episode',
+          2400000,
+          'Resume Cached Episode',
+        ),
+        ('tr-EP1', 'podcast', 'Cached Episode', null, null),
+      ]) {
+    testWidgets('offline: a tap on a downloaded $mediaType at $at plays it '
+        'where it stands', (tester) async {
+      final queue = <({String pid, int? positionMs})>[];
+      final engine = await _pumpOffline(
+        tester,
+        queue,
+        pid: pid,
+        mediaType: mediaType,
+        title: title,
+        positionMs: at,
+      );
+      final card = _byId(SemanticsIds.shelfCard('downloaded', pid));
+      // Null is the card's own "Play {title}", as a track's reads.
+      expect(
+        tester.widget<ShelfRow>(find.byType(ShelfRow)).playLabelAt!(0),
+        label,
+      );
+
+      await tester.tap(card);
+      await tester.pumpAndSettle();
+
+      // No place of its own: the session reads the mirror's.
+      expect(queue.single, (pid: pid, positionMs: null));
+      // Where it stands: the book's and the episode's pages read only the
+      // server.
+      expect(card, findsOneWidget);
+      await engine.stop();
+    });
+  }
+
+  testWidgets('offline: an episode played from its cover finds its own '
+      'place', (tester) async {
     final queue = <({String pid, int? positionMs})>[];
     final engine = await _pumpOfflineEpisode(tester, queue);
 
@@ -178,7 +222,7 @@ void main() {
       _byId(SemanticsIds.shelfCard('downloaded', 'tr-EP1')),
       label: 'Resume Cached Episode',
     );
-    expect(queue.single, (pid: 'tr-EP1', positionMs: 2400000));
+    expect(queue.single, (pid: 'tr-EP1', positionMs: null));
     await engine.stop();
   });
 
@@ -206,39 +250,10 @@ void main() {
     expect(queue, isEmpty, reason: 'no fresh start over the park');
     final playback = ProviderScope.containerOf(
       tester.element(find.byType(HomeScreen)),
-    ).read(nowPlayingProvider.notifier) as _RecordingNowPlaying;
+    ).read(nowPlayingProvider.notifier) as RecordingNowPlaying;
     expect(playback.takenBack, hasLength(1));
     await engine.stop();
   });
-}
-
-/// A playback controller that records what it was asked to play rather
-/// than playing it: what this test is about is the position the card
-/// handed over.
-class _RecordingNowPlaying extends NowPlayingController {
-  _RecordingNowPlaying(this.queue);
-
-  final List<({String pid, int? positionMs})> queue;
-
-  /// The queue indexes taken back through [playEntryAt].
-  final List<int> takenBack = <int>[];
-
-  @override
-  Future<void> playEntryAt(int index) async => takenBack.add(index);
-
-  @override
-  bool play(
-    List<ItemSummary> items, {
-    required QueueSource source,
-    int startIndex = 0,
-    bool shuffle = false,
-    int? positionMs,
-  }) {
-    for (final item in items) {
-      queue.add((pid: item.pid, positionMs: positionMs));
-    }
-    return items.isNotEmpty;
-  }
 }
 
 /// Home offline over one downloaded episode, part way through on the
@@ -247,6 +262,26 @@ Future<SyncEngine> _pumpOfflineEpisode(
   WidgetTester tester,
   List<({String pid, int? positionMs})> queue, {
   List<Override> extra = const <Override>[],
+}) => _pumpOffline(
+  tester,
+  queue,
+  pid: 'tr-EP1',
+  mediaType: 'podcast',
+  title: 'Cached Episode',
+  positionMs: 2400000,
+  extra: extra,
+);
+
+/// Home offline over one downloaded item, at [positionMs] on the mirror
+/// where it was heard, with playback recorded into [queue].
+Future<SyncEngine> _pumpOffline(
+  WidgetTester tester,
+  List<({String pid, int? positionMs})> queue, {
+  required String pid,
+  required String mediaType,
+  required String title,
+  int? positionMs,
+  List<Override> extra = const <Override>[],
 }) async {
   final db = inMemoryMirrorDatabase();
   addTearDown(db.close);
@@ -254,33 +289,30 @@ Future<SyncEngine> _pumpOfflineEpisode(
       .into(db.mirrorItems)
       .insert(
         MirrorItemsCompanion.insert(
-          pid: 'tr-EP1',
-          ulid: 'EP1',
-          mediaType: 'podcast',
-          title: 'Cached Episode',
+          pid: pid,
+          ulid: pid.substring(3),
+          mediaType: mediaType,
+          title: title,
           durationMs: 3600000,
-          sortKey: 'cached episode',
+          sortKey: title.toLowerCase(),
         ),
       );
   // Ahead of anything the server heard, which is the point of the
   // mirror's copy: this shelf is played with no network.
-  await db
-      .into(db.mirrorPlayStates)
-      .insert(
-        MirrorPlayStatesCompanion.insert(
-          pid: 'tr-EP1',
-          positionMs: const Value(2400000),
-        ),
-      );
+  if (positionMs != null) {
+    await db
+        .into(db.mirrorPlayStates)
+        .insert(
+          MirrorPlayStatesCompanion.insert(
+            pid: pid,
+            positionMs: Value(positionMs),
+          ),
+        );
+  }
   final downloads = FakeDownloads();
   addTearDown(downloads.dispose);
   downloads.setStored(<DownloadedItem>[
-    const DownloadedItem(
-      pid: 'tr-EP1',
-      sizeBytes: 1024,
-      files: 1,
-      complete: true,
-    ),
+    DownloadedItem(pid: pid, sizeBytes: 1024, files: 1, complete: true),
   ]);
   final repo = FakeRepository();
   repo.listError = const WaxDeckApiException(
@@ -304,7 +336,7 @@ Future<SyncEngine> _pumpOfflineEpisode(
       downloads: downloads,
       sync: engine,
       extra: [
-        nowPlayingProvider.overrideWith(() => _RecordingNowPlaying(queue)),
+        nowPlayingProvider.overrideWith(() => RecordingNowPlaying(queue)),
         ...extra,
       ],
     ),

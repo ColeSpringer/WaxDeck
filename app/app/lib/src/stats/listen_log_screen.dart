@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
+import '../artwork/artwork_providers.dart';
 import '../l10n/l10n.dart';
 import '../presenters/media_tiles.dart';
 import '../shell/async_sliver_face.dart';
@@ -106,17 +107,21 @@ class _ListenLogScreenState extends ConsumerState<ListenLogScreen>
   }
 }
 
-class _ListenLogRow extends StatelessWidget {
+class _ListenLogRow extends ConsumerWidget {
   const _ListenLogRow({required this.index, required this.entry});
 
   final int index;
   final ListenLogEntry entry;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     return MediaListRow(
       key: Key('listen-log-row-$index'),
-      data: listenLogTile(entry, l10n: context.l10n),
+      data: listenLogTile(
+        entry,
+        l10n: context.l10n,
+        store: ref.watch(artworkStoreProvider),
+      ),
     );
   }
 }

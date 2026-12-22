@@ -7,6 +7,7 @@ extension _SessionLifecycle on PlaybackSession {
     // Asked on every road, before anything else: a setting the listener
     // changes meanwhile waits for it (see [_storeChoices]).
     _configLoad = _loadConfig();
+    if (initialPositionMs != null) unawaited(_readPlaceBefore());
     // The download is looked up beside the server's reads, and only the
     // mint waits on it: a copy that plays asks for no stream (see [start]
     // for what plays). Known out of reach, a start that will sound waits
@@ -116,23 +117,23 @@ extension _SessionLifecycle on PlaybackSession {
       var resumeMs = initialPositionMs;
       if (resumeMs == null) {
         final state = saved!;
+        _hadPlace(state);
         // A finished item has no resume point: its checkpoint sits at
         // its own end, and playing it again means playing it. Loading
         // media at the position it ends at also fails outright on web,
         // where the element answers "no supported source" for a source
         // it is asked to begin past, so this is the difference between
         // starting over and an error pane.
-        resumeMs = state.finished ? 0 : state.positionMs;
+        resumeMs = _placeIn(state);
         if (autoplay) {
           // Applied to the load rather than as a seek after it, so the
           // ordinary case has no stutter at the seam.
           resumeMs = _rewound(resumeMs, since: state.updatedAt);
         } else {
           // A queue put back at launch stands at its checkpoint and may
-          // never be played at all. Rewinding it here would move the
-          // position this session goes on to write back, so ten cold
-          // starts nobody listened to would walk a book backwards; the
-          // step is owed to the first play and spent there.
+          // never be played at all. The step is owed to the first play
+          // and spent there: a place nobody listened past is shown as
+          // it was left.
           _restedSince = state.updatedAt;
         }
       }
@@ -340,14 +341,7 @@ extension _SessionLifecycle on PlaybackSession {
   ) async {
     // The guards the stream's road applies: a position at or past the end
     // is not a place to start, and an episode starts past its intro.
-    var at = resumeMs;
-    if (_isBook) {
-      at = _startAt(at);
-    } else {
-      final length = _fileLengthMs(copy);
-      if (length > 0 && at >= length) at = 0;
-      at = _applyIntroSkip(at);
-    }
+    final at = _isBook ? _startAt(resumeMs) : _fileStart(copy, resumeMs);
     _loadTarget = at;
     try {
       await _loadCopy(copy, at);
@@ -364,6 +358,14 @@ extension _SessionLifecycle on PlaybackSession {
     return null;
   }
 
+  /// Where a track or an episode played from its one file [copy] starts
+  /// for a place of [placeMs]: the top for one at or past the end, and past
+  /// an episode's intro.
+  int _fileStart(LocalPlayback copy, int placeMs) {
+    final length = _fileLengthMs(copy);
+    return _applyIntroSkip(length > 0 && placeMs >= length ? 0 : placeMs);
+  }
+
   /// [_open]'s offline branch: [local] loaded at the mirrored resume
   /// position.
   Future<void> _openLocal(LocalPlayback local, {required bool autoplay}) async {
@@ -376,8 +378,9 @@ extension _SessionLifecycle on PlaybackSession {
     // the end would load at its own end with no network to correct
     // it.
     var resumeMs = initialPositionMs ?? 0;
-    if (initialPositionMs == null && saved != null && !saved.finished) {
-      resumeMs = saved.positionMs;
+    if (saved != null) _hadPlace(saved);
+    if (initialPositionMs == null && saved != null) {
+      resumeMs = _placeIn(saved);
       if (autoplay) {
         resumeMs = _rewound(resumeMs, since: saved.updatedAt);
       } else {
@@ -395,7 +398,7 @@ extension _SessionLifecycle on PlaybackSession {
       _loadTarget = at;
       await _loadPartFor(at);
     } else {
-      if (!_isBook) resumeMs = _applyIntroSkip(resumeMs);
+      if (!_isBook) resumeMs = _fileStart(local, resumeMs);
       _loadTarget = resumeMs;
       await _loadLocalFile(local, resumeMs);
     }
@@ -612,10 +615,11 @@ extension _SessionLifecycle on PlaybackSession {
 
   /// Where the item stands with no load under way: where it stood before
   /// a load that failed (the engine reads the incoming media's start
-  /// then), else the end an outro recorded, else the engine.
+  /// then), else the end it reached, else the engine.
   int _standingMs() =>
       _stoodBeforeFailedLoad ??
-      _display(_endedAt ?? engine.position).inMilliseconds;
+      _endedMs ??
+      _display(engine.position).inMilliseconds;
 
   Future<void> _shutdown({
     required int atMs,
@@ -641,6 +645,7 @@ extension _SessionLifecycle on PlaybackSession {
     unawaited(_sessionCompleted.close());
     unawaited(_sessionFailed.close());
     unawaited(_moveFailed.close());
+    unawaited(_seekLanded.close());
     // Silenced before the writes below, which can wait out a dead
     // network: a cleared queue or an app swiped away goes quiet now, not
     // once the server answers. Ownership is read before any await, for

@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../artwork/artwork_providers.dart';
@@ -10,7 +9,6 @@ import '../downloads/downloads_controller.dart';
 import '../l10n/l10n.dart';
 import '../library/item_menu.dart';
 import '../library/item_play.dart';
-import '../player/play_progress.dart';
 import '../podcasts/episode_actions.dart';
 import '../podcasts/podcast_shelves.dart';
 import '../presenters/media_tiles.dart';
@@ -24,6 +22,7 @@ import '../shell/tab_root_actions.dart';
 import '../uploads/add_to_library.dart';
 import '../uploads/audio_drop_area.dart';
 import '../uploads/uploads_controller.dart';
+import 'continue_shelf.dart';
 import 'home_shelves.dart';
 import 'item_shelf.dart';
 import 'mix_shelf.dart';
@@ -207,14 +206,7 @@ class _Shelves extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SliverMainAxisGroup(
     slivers: <Widget>[
-      ItemShelf(
-        shelf: 'continue',
-        title: context.l10n.homeContinueTitle,
-        provider: continueListeningShelfProvider,
-        withProgress: true,
-        orderedByProgress: true,
-        tapResumes: true,
-      ),
+      const ContinueShelf(),
       // Second, under what is half-finished: a pin is the strongest
       // statement a listener makes about the library, and everything
       // below is the server's opinion rather than theirs.
@@ -275,6 +267,21 @@ class _DownloadedShelf extends ConsumerWidget {
           semanticsId: SemanticsIds.shelfCard('downloaded', entry.pid),
         ),
     ];
+    // A tap plays too, whatever the item: this shelf is up only offline,
+    // where a book's or an episode's page has no server to read, and a
+    // finger has no hover to raise the cover's play.
+    void play(MediaTileData tile) {
+      final at = tiles.indexOf(tile);
+      if (at < 0) return;
+      final entry = shown[at];
+      // A row whose catalog entry has gone is still on disk and still
+      // worth listing (the manager is where it is reclaimed), but there is
+      // nothing to play it as.
+      final item = entry.item;
+      if (item == null) return;
+      unawaited(playDownloadedItem(ref, item));
+    }
+
     return SliverToBoxAdapter(
       child: Semantics(
         // A region rather than a node that swallows its subtree; see
@@ -295,47 +302,11 @@ class _DownloadedShelf extends ConsumerWidget {
             backSemanticsId: SemanticsIds.shelfBack('downloaded'),
             forwardSemanticsId: SemanticsIds.shelfForward('downloaded'),
             onAction: () => context.go(WaxRoute.downloads),
-            onTapItem: (tile) {
-              final at = tiles.indexOf(tile);
-              if (at < 0) return;
-              final entry = shown[at];
-              final item = entry.item;
-              // A row whose catalog entry has gone is still on disk and
-              // still worth listing (the manager is where it is
-              // reclaimed), but there is nothing to open it as.
-              if (item == null) return;
-              // The position comes off the mirror rather than the
-              // server, which is the whole reason the download row
-              // carries one: this is the shelf most likely to be tapped
-              // with no network, and resuming at zero there is the
-              // failure it exists to avoid.
-              openHomeItem(
-                context,
-                ref,
-                item,
-                _resume(entry.progress),
-                fromMirror: true,
-              );
-            },
+            onTapItem: play,
+            onPlayItem: play,
             playLabelAt: (at) => switch (shown[at].item) {
-              final item? => resumeLabel(
-                context.l10n,
-                item,
-                _resume(shown[at].progress),
-              ),
+              final item? => resumeLabel(context.l10n, item, shown[at].place),
               null => null,
-            },
-            onPlayItem: (tile) {
-              final at = tiles.indexOf(tile);
-              if (at < 0) return;
-              final item = shown[at].item;
-              if (item == null) return;
-              playOrResumeItem(
-                ref,
-                item,
-                _resume(shown[at].progress),
-                fromMirror: true,
-              );
             },
           ),
         ),
@@ -343,10 +314,6 @@ class _DownloadedShelf extends ConsumerWidget {
     );
   }
 }
-
-/// A download row's saved position, as the shelves draw one.
-PlayProgress _resume(PlayState? state) =>
-    state == null ? PlayProgress.none : PlayProgress.of(state);
 
 /// The newest episodes across the shows the caller follows.
 ///

@@ -343,8 +343,10 @@ turned off; the listening record only needs the connection, so radio
 time counts toward your totals, your heatmap, and a **Top stations**
 list whatever a station's metadata says - or whether it sends any.
 
-Listens that cross the played threshold queue in a durable outbox and
-deliver in the background with retries, so scrobbles survive restarts
+A track scrobbles once it counts as a listen: half of it heard, or four
+minutes of one up to 30 minutes long. Skipping to its end is not enough,
+unless its length is not known. Those listens queue in a durable outbox
+and deliver in the background with retries, so scrobbles survive restarts
 and outages; offline listens replayed later scrobble with their
 original timestamps. Tokens and session keys are sealed at rest.
 

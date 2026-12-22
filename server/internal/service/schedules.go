@@ -182,7 +182,8 @@ func (l *Integrations) RunPrune(ctx context.Context) error {
 		// A replay the tombstone refuses comes from a device offline this
 		// long, the same year the stamps guard position replays for.
 		tombstoneRetention = 365 * 24 * time.Hour
-		keepSessionsPer    = 5
+		// Stopped queues of music, and of the rest, per user.
+		keepSessionsPer = 5
 		// A week since the row last tried, because it is a give-up rather
 		// than a receipt and deleting it re-opens the work. Long enough
 		// that a file broken for good costs about five attempts a week

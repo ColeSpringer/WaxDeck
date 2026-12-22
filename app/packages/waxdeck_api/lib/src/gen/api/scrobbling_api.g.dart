@@ -10,8 +10,8 @@ abstract interface class ScrobblingApi {
   /// The calling user's outbound scrobbling connections, one entry per known
   /// service. A service is `available` when the server can offer it (Last.fm
   /// needs server-configured API credentials; ListenBrainz is always available)
-  /// and `connected` once the caller has linked an account. Accepted listens
-  /// for music are queued and delivered to every connected service, surviving
+  /// and `connected` once the caller has linked an account. Music listens that
+  /// counted are queued and delivered to every connected service, surviving
   /// restarts and outages.
   Future<List<Scrobbler>> listScrobblers();
 

@@ -2,7 +2,9 @@ package db
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -221,6 +223,7 @@ func insertListenAt(t *testing.T, d *DB, user, item, client string, at time.Time
 		StartedAt: at,
 		MsPlayed:  1000,
 		Client:    client,
+		Counted:   true,
 	}})
 	if err != nil || !ins[0] {
 		t.Fatalf("insert %s = (%v, %v), want ([true], nil)", item, ins, err)
@@ -411,5 +414,71 @@ func TestRadioListenOwesNoMark(t *testing.T) {
 	}
 	if len(pending) != 0 {
 		t.Fatalf("pending = %+v, want a radio row to owe nothing", pending)
+	}
+}
+
+// The log holds the listens that counted, picked in the query so a page
+// comes back full; a range read holds every row and says which counted.
+func TestTheListenLogHoldsOnlyWhatCounted(t *testing.T) {
+	d := openTest(t)
+	ctx := context.Background()
+	base := time.Now().Add(-time.Hour)
+	var sessions []ListenSession
+	for i := range 8 {
+		sessions = append(sessions, ListenSession{
+			UserID: "us-1", SessionID: fmt.Sprintf("s-%d", i), ItemPID: "01A", MediaType: "music",
+			StartedAt: base.Add(time.Duration(i) * time.Minute), MsPlayed: 900, Counted: i%2 == 0,
+		})
+	}
+	if _, err := d.InsertListens(ctx, sessions); err != nil {
+		t.Fatal(err)
+	}
+	first, err := d.ListenLog(ctx, "us-1", "", 0, 0, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, r := range first {
+		got = append(got, r.SessionID)
+		if !r.Counted {
+			t.Errorf("%s is in the log uncounted", r.SessionID)
+		}
+	}
+	if !slices.Equal(got, []string{"s-6", "s-4", "s-2"}) {
+		t.Fatalf("first page = %v, want the three newest that counted", got)
+	}
+	last := first[len(first)-1]
+	rest, err := d.ListenLog(ctx, "us-1", "", last.StartedAt.UnixNano(), last.RowID, 3)
+	if err != nil || len(rest) != 1 || rest[0].SessionID != "s-0" {
+		t.Fatalf("second page = %+v (%v), want s-0 alone", rest, err)
+	}
+
+	counted := map[string]int{}
+	if err := d.ListensInRange(ctx, "us-1", base.Add(-time.Minute), time.Now(), func(r ListenRow) {
+		counted[fmt.Sprint(r.Counted)]++
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if counted["true"] != 4 || counted["false"] != 4 {
+		t.Fatalf("range read = %v, want every row, four of them counted", counted)
+	}
+}
+
+// A station's row is a listen from the moment it exists, and extending
+// it leaves that alone.
+func TestARadioRowCounts(t *testing.T) {
+	d := openTest(t)
+	ctx := context.Background()
+	s := ListenSession{UserID: "us-1", SessionID: "radio-1", ItemPID: "01R", MediaType: "radio",
+		StartedAt: time.Now().Add(-time.Hour), MsPlayed: 30_000, Source: "radio"}
+	for _, ms := range []int64{30_000, 90_000} {
+		s.MsPlayed = ms
+		if err := d.UpsertRadioListen(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+		log, err := d.ListenLog(ctx, "us-1", "", 0, 0, 10)
+		if err != nil || len(log) != 1 || log[0].MsPlayed != ms {
+			t.Fatalf("log at %d ms = %+v (%v), want the one tune-in", ms, log, err)
+		}
 	}
 }

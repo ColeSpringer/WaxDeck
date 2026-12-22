@@ -337,6 +337,7 @@ type RejectedListen struct {
 // ListenIngestResult is the outcome of one ingest batch.
 type ListenIngestResult struct {
 	Accepted   int
+	Counted    int // of Accepted, the ones that are listens
 	Duplicates int
 	Rejected   []RejectedListen
 }

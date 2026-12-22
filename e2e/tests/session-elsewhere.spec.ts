@@ -24,7 +24,7 @@ async function hearTheAlbum(app: App): Promise<void> {
         sessionId: `elsewhere-${track.pid}`,
         pid: track.pid,
         startedAt: new Date().toISOString(),
-        msPlayed: 1000,
+        msPlayed: track.durationMs,
         finished: true,
         source: 'live' as const,
       })),

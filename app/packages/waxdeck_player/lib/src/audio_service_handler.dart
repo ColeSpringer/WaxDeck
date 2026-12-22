@@ -45,7 +45,7 @@ class WaxDeckAudioHandler extends BaseAudioHandler implements MediaSessionPort {
   /// Starts playback of a browse-tree leaf (the media id is the item
   /// pid). The app decides how: online play-info or the downloaded
   /// original.
-  final Future<void> Function(String pid) onPlayFromMediaId;
+  final Future<void> Function(String mediaId) onPlayFromMediaId;
 
   /// How the app starts playback, for the play raised on a lock screen,
   /// a headset button, a head unit, or a Bluetooth remote.
@@ -372,7 +372,7 @@ class WaxDeckAudioHandler extends BaseAudioHandler implements MediaSessionPort {
 /// at each launch, so a new language shows from the next one.
 Future<WaxDeckAudioHandler> initWaxDeckAudioService({
   required AudioEnginePort engine,
-  required Future<void> Function(String pid) onPlayFromMediaId,
+  required Future<void> Function(String mediaId) onPlayFromMediaId,
   required String channelName,
   required MediaControlLabels controlLabels,
   BrowseSourcePort? browse,

@@ -688,10 +688,19 @@ const Map<String, String> _unswept = {
   'lib/src/radio/radio_saved_controller.dart: '
           'RadioSavedController.loadMore: listRadioSavedSongs':
       _savedSongs,
-  'lib/src/queue/session_history.dart: sessionHistoryProvider: '
+  'lib/src/connect/connect_providers.dart: sessionHistoryProvider: '
           'listPlaybackSessionHistory':
-      'the ended sessions offered under the queue, alive only while '
-      'that offer shows and read each time it does',
+      'the stopped queues Home and the queue screen offer back, titled as '
+      'they were when they played: read again on the player topic, which a '
+      'session\'s end moves, and by Home\'s refresh',
+  'lib/src/auto/media_session_init.dart: _stoppedSessions: '
+          'listPlaybackSessionHistory':
+      'the stopped queues of the car\'s Continue folder, asked again each '
+      'time a head unit opens it',
+  'lib/src/home/home_shelves.dart: newestListenProvider: listListenLog':
+      'which station was the last thing played, by its pid: no title of '
+      'the row is drawn. The listens marker reads it again, and so does '
+      'Home\'s refresh',
   'lib/src/shell/command_palette.dart: paletteHitsProvider: search':
       'the command palette\'s matches, alive while it is open over the '
       'app and asked again with each query',
@@ -767,6 +776,9 @@ const Map<String, String> _unswept = {
       _restoreOffer,
   'lib/src/queue/queue_persistence.dart: '
           'QueueRestoreController._offeredItem: getItem':
+      _restoreOffer,
+  'lib/src/queue/queue_persistence.dart: '
+          'QueueRestoreController._readCover: getItem':
       _restoreOffer,
   'lib/src/desktop/discord_binder.dart: discordCoversProvider: getAlbum':
       'a resolver Discord presence asks for an album\'s cover: nothing '

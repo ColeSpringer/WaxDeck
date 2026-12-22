@@ -55,6 +55,7 @@ mixin _NowPlayingFailure on _NowPlayingCore, _NowPlayingTransport {
             channel: _skipChannel,
           );
       state = NowPlaying(entry: entry, item: item, error: error);
+      _connect.onPlaybackFailed();
       return;
     }
     final id = entry?.queueId;
@@ -67,6 +68,7 @@ mixin _NowPlayingFailure on _NowPlayingCore, _NowPlayingTransport {
         ? ref.read(wallClockProvider)()
         : null;
     state = NowPlaying(entry: entry, item: item, error: error);
+    _connect.onPlaybackFailed();
     _offerRetry(
       item,
       midPlay: midPlay,

@@ -306,6 +306,32 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('a replay part way through can be marked played again', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1000, 2000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final repo = _repo()
+      ..playedPids.add(episodePid)
+      ..playPositions[episodePid] = 90000;
+    await _pump(tester, repo, show: showPid);
+
+    final mark = find.bySemanticsIdentifier(SemanticsIds.episodeMarkPlayed);
+    expect(
+      tester.getSemantics(mark),
+      isSemantics(label: 'Mark played', isButton: true, isEnabled: true),
+    );
+    await tester.tap(mark);
+    await tester.pumpAndSettle();
+
+    expect(repo.putPlayStateCalls.single.positionMs, 214000);
+    expect(
+      tester.getSemantics(mark),
+      isSemantics(label: 'Played', isButton: false, hasEnabledState: false),
+    );
+  });
+
   testWidgets('an episode whose feed named no audio offers a fetch, not a '
       'play', (tester) async {
     tester.view.physicalSize = const Size(1000, 2000);

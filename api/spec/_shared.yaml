@@ -454,6 +454,38 @@ components:
           type: string
           description: The existing item's artist.
 
+    PlaybackQueueSource:
+      type: object
+      description: >
+        What a queue was built from, as the playing client names it. A
+        source with neither `label` nor `pid` says only how the queue
+        came about. Where a queue carries no source at all, it was put
+        together by hand.
+      required: [kind]
+      properties:
+        kind:
+          type: string
+          description: >
+            How the queue came about (open string). The values in use:
+            `album`, `releaseGroup`, `artist`, `playlist`, `genre`,
+            `year`, `mix`, `shelf`, `search`, `library`, `show`, `book`,
+            `single`, `unknown`. `single` and `search` are one tapped
+            item, named by `label` and `pid`, whatever a client plays
+            after it.
+          example: album
+        label:
+          type: string
+          description: >
+            The source's display name; absent when it has none of its
+            own (the whole library, a mix from one track).
+          example: Kind of Blue
+        pid:
+          type: string
+          description: >
+            The PID of what the queue was built from, or the bucket's
+            key for a genre or a year; absent when there is neither.
+          example: al-01JZX5N8QW3F4V9T2B7KD3M9R6
+
     ChapterMark:
       type: object
       description: One chapter mark on an item's timeline.

@@ -227,7 +227,7 @@ EpisodeSummary nextEpisodeOf(
 );
 
 /// Plays show [showPid] from its cover: [nextEpisodeOf] its first page,
-/// resumed at its checkpoint, or from the start when all were heard.
+/// resumed at its checkpoint, a finished one from the start.
 Future<void> playShowLatest(
   BuildContext context,
   WidgetRef ref,
@@ -260,12 +260,12 @@ Future<void> playShowLatest(
       }
       return;
     }
-    // Only an explicit zero starts a heard episode over: a null resumes
-    // its checkpoint, which sits short of the end.
+    // Finished, not played: an episode being heard again keeps its played
+    // mark, and has a place to go back to.
     EpisodeActions.playOn(
       playback,
       episode,
-      positionMs: progress[episode.pid].played ? 0 : null,
+      positionMs: progress[episode.pid].finished ? 0 : null,
     );
   } on WaxDeckApiException catch (e) {
     messenger.answer(explainError(l10n, e), channel: ShellChannel.podcasts);

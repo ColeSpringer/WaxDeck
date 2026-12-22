@@ -6,6 +6,7 @@ import 'package:waxdeck_data/waxdeck_data.dart';
 import 'package:waxdeck_player/waxdeck_player.dart';
 
 import 'listen_outbox.dart';
+import 'long_track.dart';
 import 'smart_rewind.dart';
 
 // Most of the session's private machinery lives in the parts, as extensions
@@ -15,6 +16,7 @@ part 'session/session_events.dart';
 part 'session/session_lifecycle.dart';
 part 'session/session_listen.dart';
 part 'session/session_media.dart';
+part 'session/session_place.dart';
 part 'session/session_recovery.dart';
 
 /// One member of a minted timeline: the stream and which item of it
@@ -101,6 +103,8 @@ class PlaybackSession {
     this.downloads,
     this.checkpointInterval = const Duration(seconds: 5),
     this.initialPositionMs,
+    int? placeBeforeMs,
+    bool marked = false,
     this.skipMapRetryDelay = const Duration(seconds: 30),
     this.defaultSpeed = 1.0,
     this.defaultTrimSilence = false,
@@ -111,6 +115,9 @@ class PlaybackSession {
     this.listenOutbox,
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now,
+       _placeBefore = placeBeforeMs,
+       _placeHeld = marked,
+       _moved = initialPositionMs != null,
        _account = switch (repository) {
          AccountCredentials(:final boundAccount) => boundAccount,
          _ => null,
@@ -223,6 +230,40 @@ class PlaybackSession {
   String? _sessionId;
   DateTime? _startedAt;
   int _msPlayed = 0;
+
+  /// How much was heard in this sitting, whatever listens were reported in
+  /// it: from the start of the session, or its last replay.
+  int _heardMs = 0;
+
+  /// The place the item had before this sitting, for one left again after
+  /// less than [_heardEnoughMs]. Null while nothing says. Given to the
+  /// session that takes over from one of the same item, whose own writes a
+  /// read would find.
+  int? _placeBefore;
+
+  /// How much of an item has to be heard for leaving it to move its place.
+  static const _heardEnoughMs = 30000;
+
+  /// The place last written, once the write landed: with the server, or in
+  /// the sync engine's queue. Null after one that did not.
+  _Place? _placeLanded;
+
+  /// Counts what moves the item or changes whether it plays: two places
+  /// read at the same count are the same rest.
+  int _stirs = 0;
+
+  /// Whether this session has a place of its own to write: it was asked to
+  /// start at one, or it played or was sought from the stored one it was
+  /// opened at.
+  bool _moved;
+
+  /// The item was marked played or finished while it played ([markedBy]),
+  /// under this session or the one it carries on from: a place written
+  /// after that would take the mark back.
+  bool _placeHeld;
+
+  /// How far a paused engine settles from where it stood as it paused.
+  static const _settleSlackMs = 500;
 
   // The trimmed-milliseconds counter's value when the open listen
   // session began, so each session reports only its own.
@@ -388,10 +429,10 @@ class PlaybackSession {
   static const _recoveryBudget = 2;
   static const _provenMs = 5000;
 
-  /// Where this item ended, when it ended on its own terms (an outro
-  /// cutoff). The final checkpoint uses it instead of the engine's
-  /// position, which stopped short of it by design.
-  Duration? _endedAt;
+  /// Where on the display timeline this item ended, once it has ([_end]):
+  /// the engine can stand short of it (an outro cutoff), or already be in
+  /// the next item. Null again once a seek or a replay takes the item up.
+  int? _endedMs;
 
   // Silence trimming. Spans are in the loaded file's own timeline.
   List<SkipSpan> _skipSpans = const [];
@@ -526,6 +567,20 @@ class PlaybackSession {
   /// not reopen the stream says nothing, since its stored setting is
   /// applied by the next load anyway.
   Stream<Object> get moveFailed => _moveFailed.stream;
+
+  /// Synchronous, so whoever moved the session finds it told by the time
+  /// the move answers.
+  final StreamController<void> _seekLanded = StreamController<void>.broadcast(
+    sync: true,
+  );
+
+  /// Fires as a seek or a replay lands, playing or paused: a jump the
+  /// engine's transport says nothing of.
+  Stream<void> get seekLanded => _seekLanded.stream;
+
+  void _announceSeekLanded() {
+    if (!_seekLanded.isClosed) _seekLanded.add(null);
+  }
 
   /// The book detail behind an audiobook session (chapters, parts), when
   /// it could be fetched.
@@ -705,6 +760,9 @@ class PlaybackSession {
 
   Future<void> _adopt(void Function() moveTimeline) async {
     _engineOwners[engine] = this;
+    // Crossed into at its head, whatever place it had.
+    _moved = true;
+    unawaited(_readPlaceBefore());
     await (_configLoad = _loadConfig());
     if (_disposed) return;
     await engine.setSpeed(_configuredSpeed());
@@ -902,7 +960,7 @@ class PlaybackSession {
     final back = smartRewind.rewindFor(_clock().difference(since));
     if (back <= Duration.zero) return;
     final target = displayPosition - back;
-    unawaited(seek(target < Duration.zero ? Duration.zero : target));
+    unawaited(_seekTo(target < Duration.zero ? Duration.zero : target));
   }
 
   /// The same for a resume that is a fresh start rather than a play:
@@ -949,10 +1007,20 @@ class PlaybackSession {
     // the first load is under way waits for it, below: the engine still
     // holds the item before it, and is no place to move.
     if (_disposed || !_loaded && !_busy) return false;
+    // The listener's own move: what it reaches is a place again.
+    _placeHeld = false;
+    _moved = true;
+    return _seekTo(position);
+  }
+
+  /// [seek], for a move of the session's own (the step back after a break)
+  /// too, which takes back no mark the listener made.
+  Future<bool> _seekTo(Duration position) async {
+    _stirs++;
     _atEnd = _AtEnd.none;
-    // The end an outro cutoff recorded belonged to the play that reached
-    // it; one moved back from there is listening again.
-    _endedAt = null;
+    // The end belonged to the play that reached it; one moved back from
+    // there is listening again.
+    _endedMs = null;
     var targetMs = position.inMilliseconds < 0 ? 0 : position.inMilliseconds;
     final cutoff = _outroCutoffMs;
     if (cutoff != null && targetMs - _partStartMs < cutoff) _outroFired = false;
@@ -970,7 +1038,9 @@ class PlaybackSession {
     }
     if (_busy) {
       _pendingSeekMs = targetMs;
-      return _landed!.future;
+      final landed = await _landed!.future;
+      if (landed) _announceSeekLanded();
+      return landed;
     }
     return await _moveTo(targetMs, resume: engine.playing) != _Moved.not;
   }
@@ -992,6 +1062,7 @@ class PlaybackSession {
     if (_withinPart(targetMs) && !_needsCut(targetMs)) {
       await engine.seek(_inMedia(targetMs));
       if (_disposed) return _Moved.not;
+      _announceSeekLanded();
       unawaited(_checkpoint());
       return _Moved.seeked;
     }
@@ -999,6 +1070,7 @@ class PlaybackSession {
         ? await _reloadKeeping(atMs: targetMs, resume: resume, say: true)
         : await _recover(targetMs, resume: resume);
     if (!landed) return _Moved.not;
+    _announceSeekLanded();
     unawaited(_checkpoint());
     return _Moved.reloaded;
   }
@@ -1126,7 +1198,8 @@ class PlaybackSession {
   /// asking for the start of what is already loaded. The finished
   /// session was reported when it completed, so the next counted
   /// position mints a fresh listen session id and the second play is
-  /// accounted as its own rather than extending the first.
+  /// accounted as its own rather than extending the first. A new sitting
+  /// too: nothing heard yet, and no earlier place to go back to.
   ///
   /// [play] false leaves it where a paused listener put it. Repeat-one
   /// passes true, because the engine stopped at the end of the item and
@@ -1142,10 +1215,14 @@ class PlaybackSession {
     _outroFired = false;
     _lastJumpedSpan = -1;
     _finished = false;
-    // The end an outro cutoff recorded belonged to that play. Left
-    // standing, the next checkpoint would write the item's end rather
-    // than where this play actually stopped.
-    _endedAt = null;
+    // The end belonged to that play. Left standing, the next checkpoint
+    // would write it rather than where this play actually stopped.
+    _endedMs = null;
+    _stirs++;
+    _heardMs = 0;
+    _placeBefore = 0;
+    _placeHeld = false;
+    _moved = true;
     if (_disposed || !_loaded) return;
     if (_busy) {
       // Joins the load under way: it lands at the top, as asked.
@@ -1175,7 +1252,9 @@ class PlaybackSession {
     }
   }
 
-  /// Stops playback, flushing a final checkpoint and the listen report.
+  /// Stops playback, flushing a final checkpoint and the listen report:
+  /// the item keeps its place, where it stands or where it ended. What
+  /// another item took the place of is let go with [leave] instead.
   ///
   /// The position is read here, synchronously: the engine is shared, and
   /// by the time the shutdown's awaits run a newer session may have
@@ -1183,6 +1262,72 @@ class PlaybackSession {
   /// THIS item was, and stop() must not cut off the newer session.
   Future<void> dispose() =>
       _shutdown(atMs: _exitMs(), finished: _finished, stopEngine: true);
+
+  /// [dispose], for an item another one took the place of (Next, Previous,
+  /// a jump, a tap on something else): the place it is left with is
+  /// [placeIfLeft].
+  Future<void> leave() {
+    final place = placeIfLeft;
+    // A track put back at launch and never played is left like any other.
+    if (_isShortTrack) _moved = true;
+    return _shutdown(atMs: place, finished: _finished, stopEngine: true);
+  }
+
+  /// The place this item gets if another takes over from it now: its end
+  /// where it has ended; where it stands for a book; the head for a track;
+  /// and for an episode or a longer track where it stands once enough of it
+  /// was heard this sitting, else the place it had before, as far as that
+  /// is known.
+  int get placeIfLeft {
+    final standing = _exitMs();
+    if (_endedMs != null || _isBook) return _placeAt(standing).ms;
+    if (_isShortTrack) return 0;
+    if (_heardMs >= _heardEnoughMs) return standing;
+    return _placeBefore ?? standing;
+  }
+
+  /// The earlier place for the next session of this item: the head once it
+  /// ended, what it had where nothing of it was loaded here, else
+  /// [placeIfLeft]. Null while nothing says. One marked played hands on
+  /// the head too ([marked]), which a mark can still change after this
+  /// session let go.
+  int? get placeToHandOn {
+    if (_endedMs != null) return 0;
+    return _loaded ? placeIfLeft : _placeBefore;
+  }
+
+  /// Where this session stands for one that carries on from it: the place
+  /// it was asked to start at until it has loaded.
+  int? get standsAtMs => _loaded ? _exitMs() : initialPositionMs;
+
+  /// Whether a mark made on the item holds its places ([markedBy]), for a
+  /// session that carries on from this one. One that ended has nothing to
+  /// carry on.
+  bool get marked => _placeHeld && _endedMs == null;
+
+  /// Settles once the place last asked for is written, or its write
+  /// failed.
+  Future<void> get placeWritten => _checkpointRun ?? Future<void>.value();
+
+  /// Runs [mark], a write from elsewhere in the app that says this item is
+  /// played or finished, so that no place of this session's takes it back:
+  /// the write under way lands first, and from here on none is made until
+  /// the listener seeks, replays, or undoes the mark ([takeBackMark]). One
+  /// that fails changes nothing.
+  Future<T> markedBy<T>(Future<T> Function() mark) async {
+    final held = _placeHeld;
+    _placeHeld = true;
+    try {
+      await _checkpointRun;
+      return await mark();
+    } on Object {
+      _placeHeld = held;
+      rethrow;
+    }
+  }
+
+  /// The mark [markedBy] made was undone: places are written again.
+  void takeBackMark() => _placeHeld = false;
 
   /// Lets go of the engine without stopping it, for a hand-over to
   /// something that drives it directly (live radio). The item is
@@ -1194,24 +1339,25 @@ class PlaybackSession {
   /// Finalizes this item because the engine walked out of it and into
   /// the item preloaded behind it. The checkpoint lands at this item's
   /// own end rather than at the engine's position, which already belongs
-  /// to the next item, and the listen report says finished. The media
-  /// is left running: the next item's session adopts it.
-  Future<void> finishAtBoundary() => _shutdown(
-    atMs:
+  /// to the next item, and for a track that means back at its head; the
+  /// listen report says finished. The media is left running: the next
+  /// item's session adopts it.
+  Future<void> finishAtBoundary() {
+    final end =
         _partStartMs +
-        (_loadedDurationMs > 0 ? _loadedDurationMs : item.durationMs),
-    finished: true,
-    stopEngine: false,
-  );
+        (_loadedDurationMs > 0 ? _loadedDurationMs : item.durationMs);
+    _end(end);
+    return _shutdown(atMs: end, finished: true, stopEngine: false);
+  }
 
   /// What has to reach the server if this client vanishes right now,
   /// built without awaiting anything.
   ///
   /// The web build's answer to a closing tab. Every path that ends a
-  /// session ordinarily - [dispose], [handOver], [finishAtBoundary] -
-  /// is a sequence of awaited round trips, and there are none of those
-  /// left once `pagehide` has fired. So the two facts a stop records
-  /// are read off here synchronously and sent as they are.
+  /// session ordinarily - [dispose], [leave], [handOver],
+  /// [finishAtBoundary] - is a sequence of awaited round trips, and there
+  /// are none of those left once `pagehide` has fired. So the two facts a
+  /// stop records are read off here synchronously and sent as they are.
   ///
   /// [ending] separates the two callers. A closing document is the end
   /// of the session and reports the listen; a tab merely going hidden
@@ -1219,19 +1365,25 @@ class PlaybackSession {
   /// switch that closed the session would end a listen the moment
   /// somebody checked their mail.
   ///
+  /// No position where the last write that landed already says it, or the
+  /// item never moved from the place it was opened at: a tab left paused
+  /// for a day would otherwise put its old place over a newer one made
+  /// elsewhere.
+  ///
   /// Null when there is nothing to say: a session that never loaded has
   /// no position of its own, and the engine's belongs to whatever
   /// played before it.
-  ({int positionMs, ListenSession? listen})? exitReport({
+  ({int? positionMs, ListenSession? listen})? exitReport({
     required bool ending,
   }) {
     if (_disposed || !_loaded) return null;
-    // `_endedAt` first, exactly as `dispose` and `handOver` read it: an
-    // outro cutoff pauses the engine before the credits and records the
-    // real end, so reading the engine here would put the resume point
-    // back before the cutoff and fire it again next time - the loop the
-    // held end exists to break.
-    final positionMs = _exitMs();
+    // Read as `dispose` and `handOver` read it, an end first: an outro
+    // cutoff pauses the engine before the credits and records the real
+    // end, so reading the engine here would put the resume point back
+    // before the cutoff and fire it again next time - the loop the held
+    // end exists to break.
+    final place = _placeAt(_exitMs());
+    final positionMs = _nothingToWrite(place) ? null : place.ms;
     if (!ending) return (positionMs: positionMs, listen: null);
     final sessionId = _sessionId;
     final startedAt = _startedAt;
@@ -1262,9 +1414,12 @@ class PlaybackSession {
   /// behind the listener; one waiting, the newest, since a stalled
   /// network would otherwise queue a write per tick and hold every exit
   /// behind all of them.
-  int? _queuedCheckpointMs;
+  _Place? _queuedPlace;
   Completer<void>? _queuedCheckpoint;
   bool _writingCheckpoint = false;
+
+  /// The writes under way or last made, which never fail.
+  Future<void>? _checkpointRun;
 }
 
 bool _sameParts(List<BookPart> a, List<BookPart> b) =>

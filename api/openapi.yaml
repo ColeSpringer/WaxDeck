@@ -2353,7 +2353,11 @@ paths:
         the summary counts it under `ties`. Last.fm, ListenBrainz and
         Spotify carry a time per play, so their history lands at the
         times it happened; the sources that report only a play count
-        are spread backwards a week apart. Imported listens are never
+        are spread backwards a week apart. `listens` in the summary is
+        how many plays counted, as the stats count them (see
+        `ListenSession`), in a dry run and a real one alike; a play
+        skipped after a moment is recorded with its time and is not in
+        it. Imported listens are never
         forwarded to connected scrobblers. `dryRun` matches and
         reports without writing. A URL must resolve to a global
         address unless the server allows private fetches. Credentials
@@ -7553,6 +7557,28 @@ paths:
         writes through, so clients keep the cadence coarse: checkpoint on
         pause, stop, and track change, and every few seconds during
         playback, never per tick.
+
+
+        A book or an episode is finished from the last hundredth of its
+        length on. A track has no finished state from listening:
+        reaching its end clears its place, so a position in a track's
+        last three seconds (or last tenth, whichever is shorter) is
+        stored as 0.
+
+
+        A checkpoint part way through a finished item (from 30 seconds
+        in for a book or an episode, at any place for a track) clears
+        `finished` and keeps `played` and the play count: the listener
+        is playing it again. One made less than ten seconds after the
+        flags changed clears nothing, so a session's last checkpoint and
+        its finished listen can arrive in either order.
+
+
+        A client that leaves an item for another one says so by the
+        position it writes: 0 for a track under 30 minutes; for an
+        episode or a longer track where it stood when at least 30
+        seconds were heard, else the place it had before; for a book
+        always where it stood.
       tags: [playback]
       parameters:
         - $ref: "#/components/parameters/Pid"
@@ -7580,10 +7606,10 @@ paths:
       summary: Set or clear an item's played and finished flags
       description: >
         Sets the calling user's played and finished flags for the item
-        directly and returns the resulting playback state. This is the
-        other direction from the completion rules, which are monotonic by
-        construction: a position checkpoint can mark an item played and
-        finished but never un-mark it, so undoing a mis-tapped "mark
+        directly and returns the resulting playback state. A position
+        checkpoint can mark an item played and finished but never takes
+        `played` or a count back (it clears `finished` only when a
+        finished item is played again), so undoing a mis-tapped "mark
         finished" needs its own verb.
 
         Send `positionMs` to restore the resume position in the same
@@ -8287,28 +8313,43 @@ paths:
   /player/sessions/history:
     get:
       operationId: listPlaybackSessionHistory
-      summary: List the caller's ended playback sessions
+      summary: List the caller's stopped queues
       description: >
-        What was playing, where, and how far in - for the sessions
-        that have stopped. This is the queue-restore surface: an
-        entry carries the whole queue with its index and position, so
-        "pick up where I left off" needs no second call. Distinct from
-        `/player/sessions`, which lists what is playing now and never
-        includes these rows.
+        What was playing, where, and how far in, for queues that have
+        stopped. This is the queue-restore surface: an entry carries the
+        whole queue with its index and position, so "pick up where I
+        left off" needs no second call. Distinct from
+        `/player/sessions`, which lists live sessions and never includes
+        ended ones.
+
+        A queue one of the caller's own live sessions is paused on is
+        here as it stands, unless that session is on the endpoint of the
+        device that asks. Carrying it on starts a new session and leaves
+        that one paused. A queue any of the caller's sessions is playing
+        is left out, and so is one the asking device holds.
+
+        Each queue appears once, at the latest place it was left. A
+        queue of several items replaced by one from another source on
+        the same device is here too, once 30 seconds of it were heard,
+        unless its source is one tapped item (`single` or `search`). One
+        that played to its end, or on into what a client added after it,
+        leaves no earlier place behind on any device.
 
         Only the caller's own sessions appear, whatever they played
         on: a shared speaker's sessions are visible to housemates
         while they are live, and become private history when they
-        end. The server retains a small number of recent sessions per
-        user (five at present) and prunes the rest, so this list is
-        short and unpaged by design; it is a resume affordance, not a
-        listening log. Ended sessions are also what a restart leaves
+        end. The server retains a small number of recent queues per
+        user and prunes the rest: at present the five newest that
+        stopped on a track and the five newest that stopped on an
+        episode or a book, so that neither pushes the other out. The
+        list is short and unpaged by design; it is a resume affordance,
+        not a listening log. Ended sessions are also what a restart leaves
         behind, since playback never resumes by itself: the session
         interrupted by a server restart is a history entry too, and
         resuming it is the caller's choice.
 
         A session ended through `DELETE /player/sessions/{sessionId}`
-        appears here as soon as that call answers. One that ends any
+        is listed as soon as that call answers. One that ends any
         other way - a playing client disconnecting, a device leaving
         the network, a server restart - appears shortly after, and its
         position is the last one checkpointed rather than the last one
@@ -8317,7 +8358,7 @@ paths:
       tags: [player]
       responses:
         "200":
-          description: The caller's ended sessions, most recent first.
+          description: The caller's stopped queues, most recent first.
           content:
             application/json:
               schema:
@@ -12096,7 +12137,7 @@ paths:
         per known service. A service is `available` when the server can
         offer it (Last.fm needs server-configured API credentials;
         ListenBrainz is always available) and `connected` once the
-        caller has linked an account. Accepted listens for music are
+        caller has linked an account. Music listens that counted are
         queued and delivered to every connected service, surviving
         restarts and outages.
       tags: [scrobbling]
@@ -12492,7 +12533,9 @@ paths:
         The caller's listening time over a range, bucketed for charts.
         Calendar bucketing uses the caller's preferred timezone (UTC
         when unset). `timeSavedMs` sums the silence-trim and speed-up
-        savings clients report on their listen sessions.
+        savings clients report on their listen sessions. Time totals
+        take every session; `sessions` figures count listens that
+        counted (see `ListenSession`).
       tags: [stats]
       parameters:
         - name: range
@@ -12536,9 +12579,10 @@ paths:
       description: >
         Per-day listening for one calendar year in the caller's
         preferred timezone, plus listening streaks. Days without
-        listening are omitted. The current streak counts consecutive
-        days ending today or yesterday (an unfinished today does not
-        break it).
+        listening are omitted. Days and streaks go by time heard, while
+        `sessions` counts listens that counted, so a listed day can have
+        none. The current streak counts consecutive days ending today or
+        yesterday (an unfinished today does not break it).
       tags: [stats]
       parameters:
         - name: year
@@ -12576,8 +12620,9 @@ paths:
       summary: Top artists, albums, tracks, genres, shows, episodes, books, authors, or stations
       description: >
         The caller's most-listened entries of one kind over a range,
-        ranked by listening time. Each kind counts one medium's listen
-        sessions: `artists`, `albums`, `tracks`, and `genres` count
+        ranked by the time of listens that counted; a session that did
+        not count adds neither time nor a play. Each kind counts one
+        medium: `artists`, `albums`, `tracks`, and `genres` count
         music; `shows` and `episodes` podcasts; `books` and `authors`
         audiobooks; `stations` radio. Every kind but `genres` groups by
         its entity, so two albums that share a title are two entries and
@@ -12631,7 +12676,7 @@ paths:
       operationId: listListenLog
       summary: Listen session log
       description: >
-        The caller's recorded listen sessions, newest first, with the
+        The caller's listens that counted, newest first, with the
         reporting client, so "what played on which device when" is
         answerable. Optionally filtered to one client label.
       tags: [stats]
@@ -12677,7 +12722,9 @@ paths:
         The caller's listening recap for one calendar year in the
         caller's preferred timezone: totals, month-by-month shape, top
         lists across music, podcasts, and audiobooks, the longest
-        streak, and what joined the library. Always available for any
+        streak, and what joined the library. Time totals and the streak
+        take every session; `sessions`, `distinctItems`, and the top
+        lists take only listens that counted. Always available for any
         year with data (rolling stats, not December-only).
       tags: [stats]
       parameters:
@@ -12716,8 +12763,9 @@ paths:
         counts only the enrolled). Visible to every signed-in user;
         the top artists, tracks, and genres leave out items the caller
         cannot see, by library grant or content settings, while the
-        totals stay the server's. Bucketing uses each participant's
-        own timezone.
+        totals stay the server's. `sessions` and the top lists take
+        only listens that counted; `totalMs` takes every session.
+        Bucketing uses each participant's own timezone.
       tags: [stats]
       parameters:
         - name: year
@@ -15251,6 +15299,38 @@ components:
         artist:
           type: string
           description: The existing item's artist.
+
+    PlaybackQueueSource:
+      type: object
+      description: >
+        What a queue was built from, as the playing client names it. A
+        source with neither `label` nor `pid` says only how the queue
+        came about. Where a queue carries no source at all, it was put
+        together by hand.
+      required: [kind]
+      properties:
+        kind:
+          type: string
+          description: >
+            How the queue came about (open string). The values in use:
+            `album`, `releaseGroup`, `artist`, `playlist`, `genre`,
+            `year`, `mix`, `shelf`, `search`, `library`, `show`, `book`,
+            `single`, `unknown`. `single` and `search` are one tapped
+            item, named by `label` and `pid`, whatever a client plays
+            after it.
+          example: album
+        label:
+          type: string
+          description: >
+            The source's display name; absent when it has none of its
+            own (the whole library, a mix from one track).
+          example: Kind of Blue
+        pid:
+          type: string
+          description: >
+            The PID of what the queue was built from, or the bucket's
+            key for a genre or a year; absent when there is neither.
+          example: al-01JZX5N8QW3F4V9T2B7KD3M9R6
 
     ChapterMark:
       type: object
@@ -18309,7 +18389,9 @@ components:
       description: >
         Client-to-server: declare this connection a controllable
         player endpoint. Answered with an ack carrying `endpointId`.
-        The endpoint lives while the connection does.
+        The endpoint lives while any connection of the same device
+        session does, and answers to the one that last reported the
+        session on it.
       required: [type, id]
       properties:
         type:
@@ -18407,6 +18489,12 @@ components:
         shuffle:
           type: boolean
           description: For `set-shuffle`.
+        source:
+          allOf:
+            - $ref: "#/components/schemas/PlaybackQueueSource"
+          description: >
+            For `load`, what the queue was built from, so a queue handed
+            over keeps its name.
 
     WsCommandResultFrame:
       type: object
@@ -18444,11 +18532,19 @@ components:
         `itemPids` rides only the reports where the queue itself
         changed, together with a bumped `queueVersion`, plus the
         first report of a connection that is already playing (the one
-        that creates or re-creates the mirror session; a creating
-        report without `itemPids` is ignored, since a session without
-        a queue is unrenderable). The server answers a creating report
-        with a `session` frame carrying the assigned id; other reports
-        are unacknowledged.
+        that creates or re-creates the mirror session, since a session
+        without a queue is unrenderable) and the next report after a
+        `session` frame with `ended` true. `source` rides with
+        `itemPids`: a report carrying a queue and no `source` is of a
+        queue put together by hand. The server answers a creating report, or one
+        that takes the session over from another connection of the same
+        device, with a `session` frame carrying the assigned id. A
+        report without `itemPids` is answered with a terminal one when
+        there is no session on the endpoint or another connection has
+        put its own queue on it. An empty `itemPids` says the queue was
+        cleared: the session ends where the report says it stood, and
+        nothing happens where there is none, or where another
+        connection has it. Other reports are unacknowledged.
       required: [type, playing, positionMs, index]
       properties:
         type:
@@ -18481,7 +18577,9 @@ components:
           type: array
           description: >
             The queue in play order, only on reports where it changed
-            (and on the creating report).
+            (and on the creating report, and on the next one after a
+            terminal `session` frame). Empty when it was cleared, which
+            ends the session.
           maxItems: 500
           items:
             type: string
@@ -18498,6 +18596,13 @@ components:
         shuffle:
           type: boolean
           description: Whether shuffle is on.
+        source:
+          allOf:
+            - $ref: "#/components/schemas/PlaybackQueueSource"
+          description: >
+            What the queue was built from, only on reports that carry
+            `itemPids`. A client that keeps a finished queue going with a
+            mix of its own reports the mix once playback is on it.
 
     WsSessionFrame:
       type: object
@@ -18506,7 +18611,11 @@ components:
         session on every change and about once per second while
         playing, and to a reporting client when its session identity
         changes or ends. A frame whose session carries `ended` true is
-        terminal for that id.
+        terminal: a watcher gets no more of that id, and a reporting
+        client no longer has the session, because it ended, because
+        another connection of the same device took it over, or because
+        its report named no queue and there is none to read it against.
+        That client's next report carries its queue again.
       required: [type, session]
       properties:
         type:
@@ -19195,9 +19304,9 @@ components:
         `never-played` is what the caller has never counted a play of, and
         `rediscover` is what they starred or rated at least 80 and have not
         played in six months (never counts as six months, so something
-        starred and never reached belongs there). "Played" on both is the
-        same threshold `playCount` counts, so an item abandoned early
-        enough to have never crossed it is still sealed.
+        starred and never reached belongs there). "Played" on both is
+        what `playCount` counts (`PlayState.played`), so an item left
+        before a play of it counted is still never played.
 
         Both come back A to Z, since neither is ordered by anything a
         listener would recognize: there is no play stamp to sort a
@@ -19205,14 +19314,12 @@ components:
         would put the most forgotten thing first every time the shelf is
         drawn. The others keep the orders their names describe.
 
-        `in-progress` is what the caller is part way through: a saved
-        position on something not finished, most recently progressed
-        first. An episode or an audiobook is on it from its first saved
-        position, whether or not a play has counted. A track is on it
-        only once a play of it has counted, the membership
-        `recently-played` has: a position is saved for a track skipped a
-        few seconds in as for any other, and that is not something to
-        carry on with.
+        `in-progress` is what the caller is part way through: episodes,
+        audiobooks, and tracks of 30 minutes or more with a saved
+        position and not finished, from their first saved position, most
+        recently progressed first. Shorter tracks are never on it: what
+        a listener carries on with there is the queue, which
+        `/player/sessions/history` holds.
       enum:
         - newest
         - recently-added
@@ -22832,18 +22939,25 @@ components:
         played:
           type: boolean
           description: >
-            Whether the item has crossed its played threshold. The
-            server derives this from the position reached against the
-            item's full duration (per-medium thresholds), never from a
-            listened-milliseconds ratio, so silence trimming and speed
-            changes cannot distort it.
+            Whether the item counts as played at least once. Music goes
+            by time heard: a listen that counted (see `ListenSession`).
+            For podcasts and audiobooks the server derives it from the
+            position reached against the item's full duration
+            (per-medium thresholds), never from a listened-milliseconds
+            ratio, so silence trimming and speed changes cannot distort
+            it.
         finished:
           type: boolean
           description: >
-            Whether the item was completed. For multi-file audiobooks
-            the server derives completion from the book-timeline
-            position; a client-reported finished flag alone does not
-            finish a book.
+            Whether the item was completed. A book or an episode is
+            finished from the last hundredth on. For multi-file
+            audiobooks that is the book-timeline position. A listen
+            session reported `finished` finishes an episode wherever
+            its position stands, since a streamed file can be shorter
+            than its feed says, and does not finish a book.
+            Listening does not finish a track: reaching its end clears
+            its place. Playing a finished item again clears this (see
+            `PUT /items/{pid}/play-state`).
         playCount:
           type: integer
           description: How many times the item has been played.
@@ -22986,6 +23100,29 @@ components:
         ID never double-counts. Deduplication is per user across all of the
         user's clients, so IDs must be globally random (ULID or UUID), never
         a per-device counter.
+
+
+        A session counts, and is a listen, by how much of it was heard
+        (`msPlayed`):
+
+        - Music: half the track, or four minutes of a track up to 30
+          minutes long. Reaching the end is not enough by itself, except
+          where the length is not known.
+
+        - A podcast or an audiobook: a sitting of 30 seconds.
+
+        - Radio: a tune-in of 30 seconds, which is when its row appears.
+
+        - An `import` session its source called finished, whatever was
+          heard: the source applied its own rule.
+
+
+        A session that does not count keeps its time in every total of
+        minutes. It is no listen in any `sessions` or `plays` figure,
+        ranks nothing in a top list (its time included), and is not in
+        the session log. The heatmap's days and both streaks go by time
+        heard: a day with only uncounted time is still a day with
+        listening, with `sessions` 0.
       required: [sessionId, pid, startedAt, msPlayed]
       properties:
         sessionId:
@@ -23025,7 +23162,11 @@ components:
         finished:
           type: boolean
           default: false
-          description: Whether playback reached the end of the item.
+          description: >
+            Whether playback reached the end of the item. It does not by
+            itself make a music session a listen (see above). It
+            finishes an episode, whose play is still counted once, and
+            no track or book.
         client:
           type: string
           maxLength: 128
@@ -23037,10 +23178,11 @@ components:
             Where the session originates. `live` is a WaxDeck client
             reporting its own playback; `import` is a backdated session from
             another service's history. An `import` session counts towards
-            play state exactly as a live one does and is never forwarded
-            to connected scrobblers - a history moving in has usually
-            been scrobbled once already, and re-sending it would be a
-            second copy on somebody else's service.
+            play state as a live one does, except that its `finished`
+            makes it a listen, and is never forwarded to connected
+            scrobblers - a history moving in has usually been scrobbled
+            once already, and re-sending it would be a second copy on
+            somebody else's service.
           enum: [live, import]
           default: live
 
@@ -23659,11 +23801,12 @@ components:
     PlaybackSessionHistoryEntry:
       type: object
       description: >
-        One ended playback session, as the state it stopped in. It has
-        no live half: nothing extrapolates, `positionMs` is final, and
-        the session cannot be controlled or resumed in place - restore
-        means starting a new session from this queue, index, and
-        position. Deliberately not a `PlaybackSession` with a flag: a
+        One queue that stopped playing, as the state it stopped in: that
+        of an ended session, one a device replaced, or one a session is
+        paused on at another device. It has
+        no live half: nothing extrapolates, and it is not resumed in
+        place - restore means starting a new session from this queue,
+        index, and position. Deliberately not a `PlaybackSession` with a flag: a
         row here is history, while that schema's `ended` marks a live
         session's last frame, and one type meaning both would make
         callers ask which transport an object arrived on.
@@ -23672,9 +23815,10 @@ components:
         id:
           type: string
           description: >
-            The session's PID. It names a session that no longer
-            exists; the id is here to correlate with what the caller
-            may have seen live, not to address anything.
+            The entry's PID, a session PID. It is here to tell entries
+            apart and to correlate with what the caller may have seen
+            live, not to address anything: only a queue paused on
+            another device has a session behind it.
           example: ps-01JZX5N8QW3F4V9T2B7KD3M9R6
         endpointId:
           type: string
@@ -23700,7 +23844,7 @@ components:
         positionMs:
           type: integer
           format: int64
-          description: Final position within that entry.
+          description: Position within that entry, as it stopped.
         positionAt:
           type: string
           format: date-time
@@ -23708,8 +23852,9 @@ components:
             Server-clock instant `positionMs` was true. For a session
             ended deliberately that is the instant it ended; for one
             interrupted by a disconnect or a restart it is the last
-            checkpoint before the interruption, a few seconds earlier.
-            This is the sort key: the list is newest first.
+            checkpoint before the interruption, a few seconds earlier;
+            for one paused, then or still, it is the pause. This is the
+            sort key: the list is newest first.
         rate:
           type: number
           format: double
@@ -23731,10 +23876,24 @@ components:
           description: The queue as it stood, in play order.
           items:
             $ref: "#/components/schemas/PlaybackSessionEntry"
+        source:
+          allOf:
+            - $ref: "#/components/schemas/PlaybackQueueSource"
+          description: >
+            What the queue was built from; absent for one put together
+            by hand.
+        artUrl:
+          type: string
+          format: uri-reference
+          description: >
+            The picture of what the queue was built from where it has
+            one the caller can open, else of the entry it stopped on,
+            origin-relative; absent when neither has one.
+          example: /api/v1/items/al-01JZX5N8QW3F4V9T2B7KD3M9R6/art?v=9f2c4e1ab07d
 
     PlaybackSessionHistoryList:
       type: object
-      description: The caller's ended sessions, most recently ended first.
+      description: The caller's stopped queues, most recent first.
       required: [sessions]
       properties:
         sessions:
@@ -23798,6 +23957,12 @@ components:
             play order either way, so this changes nothing about what
             plays next; it records what the listener turned on, so a
             controller draws the mode the queue is in.
+        source:
+          allOf:
+            - $ref: "#/components/schemas/PlaybackQueueSource"
+          description: >
+            What the queue was built from, kept with the session. Omit
+            for a queue put together by hand.
         handoffFrom:
           type: string
           description: >
@@ -25421,8 +25586,8 @@ components:
           description: >
             How many of this show's cataloged episodes the caller has
             never started: no saved position, and not past the played
-            threshold (which is derived the same way `played` is
-            everywhere else - from the position reached against the
+            threshold (which is derived as an episode's `played` is
+            everywhere - from the position reached against the
             episode's duration, never from a listened-milliseconds
             ratio). Started counts as handled, so a badge stops asking
             for something already underway; the `unplayed` episode
@@ -27434,7 +27599,7 @@ components:
           description: Total milliseconds listened in the range.
         sessions:
           type: integer
-          description: Listen sessions in the range.
+          description: Listens that counted in the range.
         timeSavedMs:
           type: integer
           format: int64
@@ -27468,7 +27633,7 @@ components:
           description: Milliseconds listened in the bucket.
         sessions:
           type: integer
-          description: Listen sessions in the bucket.
+          description: Listens that counted in the bucket.
 
     StatsMediaType:
       type: string
@@ -27497,7 +27662,7 @@ components:
           description: Milliseconds listened.
         sessions:
           type: integer
-          description: Listen sessions.
+          description: Listens that counted.
 
     ListeningHeatmap:
       type: object
@@ -27544,7 +27709,7 @@ components:
           description: Milliseconds listened that day.
         sessions:
           type: integer
-          description: Listen sessions that day.
+          description: Listens that counted that day.
 
     TopList:
       type: object
@@ -27610,15 +27775,15 @@ components:
           example: /api/v1/items/ar-01JZX5N8QW3F4V9T2B7KD3M9R6/art?v=9f2c4e1ab07d
         plays:
           type: integer
-          description: Listen sessions attributed to the entry in the range.
+          description: Listens that counted, attributed to the entry in the range.
         ms:
           type: integer
           format: int64
-          description: Milliseconds listened in the range.
+          description: Milliseconds of those listens.
 
     ListenLogPage:
       type: object
-      description: One page of the caller's listen session log, newest first.
+      description: One page of the caller's listens that counted, newest first.
       required: [sessions]
       properties:
         sessions:
@@ -27631,7 +27796,7 @@ components:
 
     ListenLogEntry:
       type: object
-      description: One recorded listen session.
+      description: One listen that counted.
       required: [sessionId, pid, mediaType, startedAt, msPlayed, finished, client, source]
       properties:
         sessionId:
@@ -27654,6 +27819,15 @@ components:
         artist:
           type: string
           description: The item's display artist, author, or show.
+        artUrl:
+          type: string
+          format: uri-reference
+          description: >
+            The URL of the item's cover, origin-relative, carrying its
+            version in `v`, or a station's logo. Absent when the item or
+            station has left, when the caller cannot open it now, and
+            when it has no cover.
+          example: /api/v1/items/tr-01JZX5N8QW3F4V9T2B7KD3M9R6/art?v=9f2c4e1ab07d
         mediaType:
           $ref: "#/components/schemas/StatsMediaType"
         startedAt:
@@ -27711,10 +27885,12 @@ components:
           description: Total milliseconds listened that year.
         sessions:
           type: integer
-          description: Listen sessions that year.
+          description: Listens that counted that year.
         distinctItems:
           type: integer
-          description: Distinct tracks, episodes, and books played that year.
+          description: >
+            Distinct tracks, episodes, and books with a listen that
+            counted that year.
         newInLibrary:
           type: integer
           description: >
@@ -27790,7 +27966,7 @@ components:
           description: Milliseconds listened that month.
         sessions:
           type: integer
-          description: Listen sessions that month.
+          description: Listens that counted that month.
 
     ServerYearInReview:
       type: object
@@ -27816,7 +27992,7 @@ components:
           description: Total milliseconds listened across participants.
         sessions:
           type: integer
-          description: Listen sessions across participants.
+          description: Listens that counted across participants.
         topArtists:
           type: array
           description: The server's most-listened music artists that year.
@@ -28038,7 +28214,7 @@ components:
 
 
             `listens` carries no `pid`: the caller's listening record grew
-            (a client's listens were accepted, or the server's stream
+            (a client's listen sessions were accepted, or the server's stream
             proxy recorded a radio tune-in starting or ending), so re-read
             the listening stats.
 

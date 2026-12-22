@@ -6,6 +6,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../artwork/artwork_providers.dart';
 import '../l10n/l10n.dart';
+import '../library/item_play.dart';
 import '../presenters/media_tiles.dart';
 import '../search/search_chrome.dart';
 import '../shell/async_sliver_face.dart';
@@ -393,6 +394,12 @@ class _Groups extends ConsumerWidget {
                   store: store,
                   semanticsId: SemanticsIds.downloadRow(entry.pid),
                 ),
+                // A row the catalog no longer knows has nothing to play
+                // it as.
+                onTap: switch (entry.item) {
+                  final item? => () => unawaited(playDownloadedItem(ref, item)),
+                  null => null,
+                },
                 actions: <Widget>[
                   WaxIconButton(
                     glyph: WaxIcons.delete,

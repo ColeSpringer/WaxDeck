@@ -10,13 +10,16 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
 
 	"github.com/colespringer/waxdeck/fixtures"
+	"github.com/colespringer/waxdeck/server/internal/connect"
 	"github.com/colespringer/waxdeck/server/internal/service"
 )
 
@@ -594,41 +597,43 @@ func TestOfflineReplayGuards(t *testing.T) {
 		resp.Body.Close()
 	}
 
-	// Live checkpoint establishes the state and its stamp.
-	checkpoint(5000, nil)
-	if got := state().PositionMs; got != 5000 {
-		t.Fatalf("position = %d, want 5000", got)
+	// Live checkpoint establishes the state and its stamp. Every position
+	// here sits well inside the two-second fixture: one in its tail is its
+	// end, which keeps no place.
+	checkpoint(1000, nil)
+	if got := state().PositionMs; got != 1000 {
+		t.Fatalf("position = %d, want 1000", got)
 	}
 
 	// A stale offline replay (recorded before the live write, nearer
 	// position) is skipped: the live state wins.
 	old := time.Now().Add(-time.Hour)
-	checkpoint(2000, &old)
-	if got := state().PositionMs; got != 5000 {
-		t.Fatalf("stale replay applied: position = %d, want 5000", got)
+	checkpoint(500, &old)
+	if got := state().PositionMs; got != 1000 {
+		t.Fatalf("stale replay applied: position = %d, want 1000", got)
 	}
 
 	// A further offline replay within the recency guard wins (music is
 	// furthest-position).
 	recent := time.Now().Add(-time.Minute)
-	checkpoint(8000, &recent)
-	if got := state().PositionMs; got != 8000 {
-		t.Fatalf("further replay skipped: position = %d, want 8000", got)
+	checkpoint(1500, &recent)
+	if got := state().PositionMs; got != 1500 {
+		t.Fatalf("further replay skipped: position = %d, want 1500", got)
 	}
 
 	// The applied older replay must not have rewound the stamp: a nearer
 	// replay recorded after it but before the live write still loses. A
 	// downgraded stamp would read this one as newest and apply it.
 	between := time.Now().Add(-30 * time.Second)
-	checkpoint(3000, &between)
-	if got := state().PositionMs; got != 8000 {
-		t.Fatalf("stamp rewound by applied replay: position = %d, want 8000", got)
+	checkpoint(700, &between)
+	if got := state().PositionMs; got != 1500 {
+		t.Fatalf("stamp rewound by applied replay: position = %d, want 1500", got)
 	}
 
 	// A further replay far past the guard loses to the recent state.
-	checkpoint(9500, &old)
-	if got := state().PositionMs; got != 8000 {
-		t.Fatalf("ancient further replay applied: position = %d, want 8000", got)
+	checkpoint(1700, &old)
+	if got := state().PositionMs; got != 1500 {
+		t.Fatalf("ancient further replay applied: position = %d, want 1500", got)
 	}
 
 	// Star resurrection: star, unstar, then replay the old star. The
@@ -1294,6 +1299,162 @@ func TestBackstopEndsEverySocketOfTheSession(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if named("After") {
 		t.Error("a frame sent after the session ended registered an endpoint")
+	}
+}
+
+// A phone app that was killed and opened again finds its last connection
+// still held, and with it the queue it was paused on. The server asks that
+// one as the new one registers, so the queue is there to carry on within
+// moments and not once the next keepalive has gone unanswered. A second
+// tab asks the same of the first, which answers and keeps its session.
+func TestAnotherConnectionOfTheDeviceEndsADeadOne(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.srv.wsAnswerWait = 100 * time.Millisecond
+	pid := h.items(t, "").Items[0].Pid
+	for name, dead := range map[string]bool{"a killed app": true, "a tab beside another": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, tokens, _ := wsAccount(t, h, "comes-back-"+strconv.FormatBool(dead))
+			token := tokens[0]
+			history := func() []PlaybackSessionHistoryEntry {
+				var got PlaybackSessionHistoryList
+				pGet(t, h, "/api/v1/player/sessions/history", token, &got)
+				return got.Sessions
+			}
+			paused := map[string]any{"type": "session-report", "playing": false, "positionMs": 1200, "index": 0, "itemPids": []string{pid}}
+
+			var first *wsClient
+			if dead {
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(h.ts.URL, "http")+"/api/v1/ws", &websocket.DialOptions{
+					HTTPHeader: http.Header{"Authorization": []string{"Bearer " + token}},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer conn.CloseNow()
+				for _, frame := range []map[string]any{{}, {"type": "register-endpoint", "id": "r1", "name": "Phone"}, paused} {
+					data, _ := json.Marshal(frame)
+					if err := conn.Write(ctx, websocket.MessageText, data); err != nil {
+						t.Fatal(err)
+					}
+				}
+				// Read up to the session it was given, and never again: what
+				// does not read answers no ping.
+				for given := false; !given; {
+					_, msg, err := conn.Read(ctx)
+					if err != nil {
+						t.Fatal(err)
+					}
+					given = strings.Contains(string(msg), `"type":"session"`)
+				}
+			} else {
+				first = dialWS(t, h, token)
+				first.register("Browser")
+				first.send(paused)
+				first.expect("session")
+			}
+			if got := history(); len(got) != 0 {
+				t.Fatalf("the device holding the queue is offered it: %+v", got)
+			}
+
+			dialWS(t, h, token).register("Again")
+			if !dead {
+				if !first.stillOpen(4 * h.srv.wsAnswerWait) {
+					t.Error("the first tab was closed under a second one")
+				}
+				if got := history(); len(got) != 0 {
+					t.Errorf("the first tab lost its session to the second: %+v", got)
+				}
+				return
+			}
+			for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				if got := history(); len(got) == 1 && got[0].PositionMs == 1200 {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("history = %+v, want the queue the dead connection was paused on", history())
+				}
+			}
+		})
+	}
+}
+
+// slowSpeaker takes its time over a pause.
+type slowSpeaker struct {
+	*scriptedDriver
+	asked, release chan struct{}
+}
+
+func (d *slowSpeaker) Pause(context.Context) error {
+	close(d.asked)
+	<-d.release
+	return nil
+}
+
+// A client's frames are read one at a time, so while a slow speaker holds
+// its command its answer to a ping is not read either. It is there all the
+// same: a second tab opening leaves the first its socket, its command and
+// its session.
+func TestACommandUnderWayIsNoSilence(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.srv.wsAnswerWait = 100 * time.Millisecond
+	pid := h.items(t, "").Items[0].Pid
+	for i, name := range []string{"sent before the ping", "sent as the ping arrives"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, tokens, _ := wsAccount(t, h, fmt.Sprintf("two-tabs-%d", i))
+			token := tokens[0]
+			speaker := &slowSpeaker{scriptedDriver: &scriptedDriver{started: make(chan int64, 8)}, asked: make(chan struct{}), release: make(chan struct{})}
+			release := sync.OnceFunc(func() { close(speaker.release) })
+			t.Cleanup(release)
+			ep, err := h.connect.EndpointOnline(context.Background(), "cast", name, name, "192.0.2.50:8009", true, false,
+				func(context.Context) (connect.Driver, error) { return speaker, nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+			var remote struct{ Id string }
+			pPost(t, h, "/api/v1/player/sessions", token, map[string]any{"endpointId": ep.ID, "itemPids": []string{pid}}, http.StatusCreated, &remote)
+
+			pause := map[string]any{"type": "cmd", "id": "p1", "sessionId": remote.Id, "verb": "pause"}
+			var asked func(*websocket.Conn)
+			if i == 1 {
+				var once sync.Once
+				asked = func(conn *websocket.Conn) {
+					once.Do(func() {
+						data, _ := json.Marshal(pause)
+						if err := conn.Write(context.Background(), websocket.MessageText, data); err != nil {
+							t.Errorf("sending the command: %v", err)
+						}
+					})
+				}
+			}
+			first := dialWSAsked(t, h, token, asked)
+			first.register("First tab")
+			first.send(map[string]any{"type": "session-report", "playing": false, "positionMs": 1200, "index": 0, "itemPids": []string{pid}})
+			own := first.expect("session")["session"].(map[string]any)["id"]
+			if i == 0 {
+				first.send(pause)
+				<-speaker.asked
+			}
+			dialWS(t, h, token).register("Second tab")
+			<-speaker.asked
+			if !first.stillOpen(4 * h.srv.wsAnswerWait) {
+				t.Fatal("the first tab was closed while its command ran")
+			}
+			release()
+			if ack := first.expect("ack"); ack["id"] != "p1" {
+				t.Errorf("the command was answered %v", ack)
+			}
+			var live PlaybackSessionList
+			pGet(t, h, "/api/v1/player/sessions", token, &live)
+			if !slices.ContainsFunc(live.Sessions, func(s PlaybackSession) bool { return s.Id == own }) {
+				t.Error("the first tab lost its session")
+			}
+		})
 	}
 }
 

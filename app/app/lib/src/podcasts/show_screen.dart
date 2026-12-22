@@ -10,6 +10,7 @@ import '../l10n/l10n.dart';
 import '../notifications/notifications_controller.dart';
 import '../player/now_playing_controller.dart';
 import '../player/play_progress.dart';
+import '../player/session_registry.dart';
 import '../providers.dart';
 import '../search/search_chrome.dart';
 import '../shell/asked_from.dart';
@@ -470,6 +471,7 @@ class _ShowScreenState extends ConsumerState<ShowScreen> {
     // The container, not `ref`, past the awaits: the show may be left.
     final container = ProviderScope.containerOf(context, listen: false);
     final repository = container.read(repositoryProvider);
+    final playing = container.read(currentSessionRegistryProvider);
     var marked = 0;
     var skipped = 0;
     String? failure;
@@ -481,7 +483,10 @@ class _ShowScreenState extends ConsumerState<ShowScreen> {
         continue;
       }
       try {
-        await repository.putPlayState(episode.pid, episode.durationMs);
+        await playing.marking(
+          episode.pid,
+          () => repository.putPlayState(episode.pid, episode.durationMs),
+        );
         marked++;
       } on WaxDeckApiException catch (e) {
         failure ??= explainError(l10n, e);

@@ -144,7 +144,7 @@ func (l *Migrate) runABSImport(ctx context.Context, t *wdb.ToolTask, uc *UserCtx
 			recordedAt = &ts
 		}
 		if !p.DryRun {
-			applied, err := l.Playback.Checkpoint(ctx, uc, apiPID(PrefixBook, it.PID), posMS, recordedAt)
+			applied, err := l.Playback.checkpointKeepingFinished(ctx, uc, apiPID(PrefixBook, it.PID), posMS, recordedAt)
 			if err != nil {
 				if !migrateWriteSkippable(err) {
 					return sum, err

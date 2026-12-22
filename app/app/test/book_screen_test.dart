@@ -10,10 +10,14 @@ import 'package:waxdeck/src/books/book_screen.dart';
 import 'package:waxdeck/src/books/books_controller.dart';
 import 'package:waxdeck/src/books/books_screen.dart';
 import 'package:waxdeck/src/books/series_screen.dart';
+import 'package:waxdeck/src/connect/connect_providers.dart';
+import 'package:waxdeck/src/connect/remote_session.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/l10n/l10n.dart';
 import 'package:waxdeck/src/player/now_playing_controller.dart';
 import 'package:waxdeck/src/player/playback_session.dart';
+import 'package:waxdeck/src/queue/queue_controller.dart';
+import 'package:waxdeck/src/queue/queue_state.dart';
 import 'package:waxdeck/src/settings/client_prefs.dart';
 import 'package:waxdeck/src/shell/routes.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
@@ -140,6 +144,80 @@ class _BookReadFails extends FakeRepository {
   Future<BookDetail> getBook(String pid) async {
     if (bookReadError case final error?) throw error;
     return super.getBook(pid);
+  }
+}
+
+/// A speaker with the book at 20:00, driven over the command bus. A seek it
+/// takes is written at once, as the server writes a listener's.
+class _Speaker {
+  _Speaker(this.repo);
+
+  final FakeRepository repo;
+
+  /// The code every command is refused with, when set.
+  String? refusal;
+
+  final List<String> verbs = <String>[];
+  final List<int> seeks = <int>[];
+
+  Future<ProviderContainer> pump(
+    WidgetTester tester, {
+    bool playing = false,
+    bool mine = true,
+  }) async {
+    late final ProviderContainer container;
+    container = appContainer(
+      repo: repo,
+      extra: [
+        connectSenderProvider.overrideWithValue(
+          ConnectSender()
+            ..impl = (frame) {
+              if (frame['type'] != 'cmd') return true;
+              verbs.add(frame['verb']! as String);
+              if (refusal == null) {
+                final at = frame['positionMs']! as int;
+                seeks.add(at);
+                repo.playPositions[bookPid] = at;
+              }
+              scheduleMicrotask(
+                () => container.read(connectBusProvider).handleFrame({
+                  'type': refusal == null ? 'ack' : 'error',
+                  'id': frame['id'],
+                  if (refusal != null) ...{'code': refusal, 'message': 'no'},
+                }),
+              );
+              return true;
+            },
+        ),
+      ],
+    );
+    await pumpApp(tester, const BookScreen(pid: bookPid), container: container);
+    container
+        .read(remoteSessionProvider.notifier)
+        .adopt(
+          PlaybackSessionInfo(
+            id: 'ps-kitchen',
+            endpointId: 'pe-kitchen',
+            endpointName: 'Kitchen speaker',
+            mine: mine,
+            authority: 'remote',
+            playing: playing,
+            index: 0,
+            positionMs: 1200000,
+            positionAt: DateTime.now().toUtc(),
+            rate: 1,
+            queueVersion: 1,
+            entries: const [
+              PlaybackSessionEntry(
+                pid: bookPid,
+                title: 'There And Back Again',
+                durationMs: 3600000,
+              ),
+            ],
+          ),
+        );
+    await tester.pump();
+    return container;
   }
 }
 
@@ -1260,6 +1338,40 @@ void main() {
       expect(repo.playPositions[bookPid], 600000);
     });
 
+    testWidgets('a playing book marked finished writes no more places until '
+        'the mark is undone', (tester) async {
+      final repo = _repo()..playPositions[bookPid] = 600000;
+      final engine = FakeEngine(mediaDuration: const Duration(hours: 1));
+      final container = await _pump(tester, repo, engine: engine);
+      container.read(nowPlayingProvider.notifier).play([
+        testItem(bookPid, mediaType: MediaType.audiobook, durationMs: 3600000),
+      ], source: const QueueSource(kind: QueueSourceKind.book, label: 'B'));
+      await tester.pumpAndSettle();
+      Future<void> listen() async {
+        for (var i = 0; i < 6; i++) {
+          engine.advance(const Duration(seconds: 1));
+          await tester.pump(const Duration(seconds: 1));
+        }
+      }
+
+      await listen();
+      expect(repo.playPositions[bookPid], greaterThan(600000));
+
+      await openOverflow(tester);
+      await _tap(tester, SemanticsIds.bookMarkFinished);
+      await listen();
+      expect(repo.playPositions[bookPid], 3600000);
+
+      await pressRaisedAction(tester);
+      expect(repo.finishedPids, isNot(contains(bookPid)));
+      await listen();
+      expect(repo.playPositions[bookPid], greaterThan(610000));
+      expect(repo.playPositions[bookPid], lessThan(700000));
+
+      container.read(queueControllerProvider.notifier).clear();
+      await tester.pumpAndSettle();
+    });
+
     testWidgets('starts the book over from zero', (tester) async {
       final repo = _repo()..playPositions[bookPid] = 600000;
       await _pump(tester, repo);
@@ -1269,6 +1381,147 @@ void main() {
 
       expect(repo.putPlayStateCalls.last.positionMs, 0);
       expect(shellMessageText(raisedMessage(tester)), 'Back to the beginning');
+    });
+
+    for (final playing in [true, false]) {
+      testWidgets('moves the book ${playing ? 'playing' : 'paused'} to its '
+          'start, and back on Undo', (tester) async {
+        final repo = _repo()..playPositions[bookPid] = 600000;
+        final engine = FakeEngine(mediaDuration: const Duration(hours: 1));
+        final container = await _pump(tester, repo, engine: engine);
+        await _tap(tester, SemanticsIds.bookResume);
+        engine.advance(const Duration(seconds: 1));
+        if (!playing) await engine.pause();
+        await tester.pumpAndSettle();
+
+        await openOverflow(tester);
+        await _tap(tester, SemanticsIds.bookStartOver);
+        expect(engine.position, Duration.zero);
+        expect(engine.playing, playing);
+        expect(repo.playPositions[bookPid], 0);
+        expect(
+          shellMessageText(raisedMessage(tester)),
+          'Back to the beginning',
+        );
+
+        await pressRaisedAction(tester);
+        expect(engine.position, const Duration(seconds: 601));
+        expect(engine.playing, playing);
+        expect(repo.playPositions[bookPid], 601000);
+
+        container.read(queueControllerProvider.notifier).clear();
+        await tester.pumpAndSettle();
+      });
+    }
+
+    testWidgets('undone once the book was let go puts its place back', (
+      tester,
+    ) async {
+      final repo = _repo()..playPositions[bookPid] = 600000;
+      final engine = FakeEngine(mediaDuration: const Duration(hours: 1));
+      final container = await _pump(tester, repo, engine: engine);
+      await _tap(tester, SemanticsIds.bookResume);
+      engine.advance(const Duration(seconds: 1));
+
+      await openOverflow(tester);
+      await _tap(tester, SemanticsIds.bookStartOver);
+      container.read(queueControllerProvider.notifier).clear();
+      await tester.pumpAndSettle();
+      expect(repo.playPositions[bookPid], 0);
+
+      await pressRaisedAction(tester);
+      expect(repo.playPositions[bookPid], 601000);
+    });
+
+    group('of a book playing on a speaker', () {
+      for (final playing in [true, false]) {
+        testWidgets('seeks it there while ${playing ? 'playing' : 'paused'}, '
+            'and back on Undo', (tester) async {
+          final repo = _repo()..playPositions[bookPid] = 600000;
+          final speaker = _Speaker(repo);
+          final container = await speaker.pump(tester, playing: playing);
+
+          await openOverflow(tester);
+          await _tap(tester, SemanticsIds.bookStartOver);
+          expect(speaker.seeks.single, 0);
+          expect(repo.putPlayStateCalls, isEmpty);
+          expect(
+            shellMessageText(raisedMessage(tester)),
+            'Back to the beginning',
+          );
+          expect(
+            container.read(bookResumeProvider(bookPid)).value?.positionMs,
+            0,
+            reason: 'the page reads the place the seek wrote',
+          );
+
+          await pressRaisedAction(tester);
+          expect(speaker.seeks, hasLength(2));
+          // Playing, it had moved on from its last report by the press.
+          expect(
+            speaker.seeks.last,
+            playing ? inInclusiveRange(1200000, 1260000) : 1200000,
+          );
+          expect(repo.putPlayStateCalls, isEmpty);
+          expect(speaker.verbs, everyElement('seek'));
+
+          container.read(remoteSessionProvider.notifier).release();
+          await tester.pumpAndSettle();
+        });
+      }
+
+      testWidgets('says why the speaker refused', (tester) async {
+        final repo = _repo()..playPositions[bookPid] = 600000;
+        final speaker = _Speaker(repo)..refusal = 'endpoint-failed';
+        final container = await speaker.pump(tester);
+
+        await openOverflow(tester);
+        await _tap(tester, SemanticsIds.bookStartOver);
+
+        expect(repo.putPlayStateCalls, isEmpty);
+        expect(
+          shellMessageText(raisedMessage(tester)),
+          explainError(
+            AppLocalizationsEn(),
+            const WaxDeckApiException(code: 'endpoint-failed', message: 'no'),
+          ),
+        );
+        container.read(remoteSessionProvider.notifier).release();
+        await tester.pumpAndSettle();
+      });
+
+      testWidgets('undone once that session is gone puts its place back', (
+        tester,
+      ) async {
+        final repo = _repo()..playPositions[bookPid] = 600000;
+        final speaker = _Speaker(repo);
+        final container = await speaker.pump(tester);
+
+        await openOverflow(tester);
+        await _tap(tester, SemanticsIds.bookStartOver);
+        container.read(remoteSessionProvider.notifier).release();
+        await tester.pumpAndSettle();
+        await pressRaisedAction(tester);
+
+        expect(speaker.seeks, <int>[0]);
+        expect(repo.playPositions[bookPid], 1200000);
+      });
+
+      testWidgets('leaves alone one that somebody else is listening to', (
+        tester,
+      ) async {
+        final repo = _repo()..playPositions[bookPid] = 600000;
+        final speaker = _Speaker(repo);
+        final container = await speaker.pump(tester, mine: false);
+
+        await openOverflow(tester);
+        await _tap(tester, SemanticsIds.bookStartOver);
+
+        expect(speaker.seeks, isEmpty);
+        expect(repo.putPlayStateCalls.single.positionMs, 0);
+        container.read(remoteSessionProvider.notifier).release();
+        await tester.pumpAndSettle();
+      });
     });
 
     testWidgets('an admin merges a multi-file book, asked first', (

@@ -473,8 +473,8 @@ export class Seed {
   /// with them, and the difference is a cold stack failing in whichever
   /// spec happened to ask first - as "the fixture library should hold
   /// Alpha Song", which reads like a broken fixture rather than a race.
-  async item(title: string): Promise<{ pid: string; title: string }> {
-    let hit: { pid: string; title: string } | undefined;
+  async item(title: string): Promise<{ pid: string; title: string; durationMs: number }> {
+    let hit: { pid: string; title: string; durationMs?: number } | undefined;
     await expect
       .poll(
         async () => {
@@ -492,7 +492,7 @@ export class Seed {
         { timeout: T.fetch, message: `the fixture library should hold "${title}"` },
       )
       .toBe(true);
-    return { pid: hit!.pid, title: hit!.title };
+    return { pid: hit!.pid, title: hit!.title, durationMs: hit!.durationMs ?? 0 };
   }
 
   /// Download one link as this account, identified and never taking its

@@ -221,7 +221,7 @@ class ConnectBus {
   String? get tuned => _tuned;
 
   /// Reports local playback state (the mirror contract: steady fields
-  /// every report, the queue only when it changed).
+  /// every report, the queue and its [source] only when it changed).
   void sessionReport({
     required bool playing,
     required int positionMs,
@@ -231,6 +231,7 @@ class ConnectBus {
     String? repeat,
     bool? shuffle,
     List<String>? itemPids,
+    PlaybackQueueSource? source,
     int? queueVersion,
   }) {
     send({
@@ -243,6 +244,12 @@ class ConnectBus {
       'repeat': ?repeat,
       'shuffle': ?shuffle,
       'itemPids': ?itemPids,
+      if (source != null)
+        'source': <String, Object?>{
+          'kind': source.kind,
+          'label': ?source.label,
+          'pid': ?source.pid,
+        },
       'queueVersion': ?queueVersion,
     });
   }

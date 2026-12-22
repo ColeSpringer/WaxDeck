@@ -42,6 +42,11 @@ class ConnectEndpointController {
   /// transfers this session for a position-keeping handoff.
   String? mirrorSessionId;
 
+  /// The session last taken from this client by a terminal answer. The
+  /// `stop` that ends its playback here can come after that answer, when a
+  /// report crossed the transfer, and is honoured all the same.
+  String? _endedSessionId;
+
   /// The queue as last reported, which is what a change is measured
   /// against: `itemPids` rides only the reports where the queue itself
   /// changed. Null means the next report carries it whatever it says.
@@ -54,8 +59,11 @@ class ConnectEndpointController {
   bool _lastPlaying = false;
   bool _disposed = false;
 
-  /// How long a queue edit waits before it is reported. A drag emits a
-  /// queue per frame and no frame of one is worth a socket write.
+  /// Whether a seek landed that no report has carried yet.
+  bool _seeked = false;
+
+  /// How long a queue edit or a seek waits before it is reported. A drag
+  /// emits one per frame and no frame of one is worth a socket write.
   static const Duration _queueSettleDelay = Duration(milliseconds: 400);
 
   /// Wires the bus callbacks without registering (frames can arrive
@@ -92,7 +100,7 @@ class ConnectEndpointController {
   void onPlaybackChanged() {
     if (_disposed) return;
     if (queue.snapshot() == null) {
-      _stopReporting(sessionOver: !queue.hasQueue);
+      _nothingPlaying();
       return;
     }
     _watchEngine();
@@ -105,8 +113,34 @@ class ConnectEndpointController {
   /// gesture leaves the queue, not where each frame of it does.
   void onQueueChanged() {
     if (_disposed) return;
+    if (!queue.hasQueue) _reportEmptied();
     final snapshot = queue.snapshot();
     if (snapshot == null || _nothingNewToReport(snapshot)) return;
+    _reportSettled();
+  }
+
+  /// A seek landed, playing or paused. Paused, nothing else would say so:
+  /// the mirror would keep the place the pause left, and the queue come
+  /// back there.
+  void onSeeked() {
+    if (_disposed || queue.snapshot() == null) return;
+    _seeked = true;
+    _reportSettled();
+  }
+
+  /// The entry that was to play, or was playing, failed and nothing takes
+  /// its place: the mirror stops where it stands, on the queue that start
+  /// was of. Nothing to say where no session is reported here: nothing
+  /// shows this device playing.
+  void onPlaybackFailed() {
+    if (_disposed || _reported == null) return;
+    final standing = queue.standing();
+    if (standing == null) return;
+    _lastPlaying = false;
+    _send(standing, playing: false);
+  }
+
+  void _reportSettled() {
     // Restarted on each edit, not held from the first: a drag that
     // reported on a timer from its first frame would put every
     // intermediate order on the wire and leave the last one to the
@@ -117,7 +151,7 @@ class ConnectEndpointController {
       // Re-read rather than trusted from arming time: a queue edited
       // and put back inside the window has nothing to say.
       final settled = queue.snapshot();
-      if (settled == null || _nothingNewToReport(settled)) return;
+      if (settled == null || !_seeked && _nothingNewToReport(settled)) return;
       _report();
     });
   }
@@ -137,7 +171,7 @@ class ConnectEndpointController {
     // the heartbeat should follow it.
     if (_disposed) return;
     if (queue.snapshot() == null) {
-      _stopReporting(sessionOver: !queue.hasQueue);
+      _nothingPlaying();
       return;
     }
     final playing = queue.playing;
@@ -155,10 +189,51 @@ class ConnectEndpointController {
     });
   }
 
+  /// Nothing local is playing: the queue emptied, a station has the
+  /// engine, or one entry let go before the next took over.
+  void _nothingPlaying() {
+    final over = !queue.hasQueue;
+    if (over) _reportEmptied();
+    _stopReporting(sessionOver: over);
+  }
+
+  /// Tells the mirror the queue it was last sent is gone from here: an
+  /// empty one, which ends the session where it stood. Without it every
+  /// other device goes on seeing that queue play until this one
+  /// disconnects.
+  ///
+  /// Once, and only for a queue still being reported: one that moved to
+  /// another device, was stopped from one or gave way to a station has
+  /// had its reports ended first.
+  void _reportEmptied() {
+    final last = _reported;
+    if (last == null) return;
+    _reported = null;
+    mirrorSessionId = null;
+    _queueSettle?.cancel();
+    _queueSettle = null;
+    _lastPlaying = false;
+    // The queue empties before playback lets its session go, so the
+    // position is usually still there to read.
+    final session = queue.session;
+    bus.sessionReport(
+      playing: false,
+      positionMs: session != null && session.isLoaded
+          ? session.displayPosition.inMilliseconds
+          : last.positionMs,
+      index: last.index,
+      rate: engine.speed,
+      volume: engine.volume,
+      repeat: last.repeat.wireName,
+      shuffle: last.shuffled,
+      itemPids: const <String>[],
+    );
+  }
+
   /// Stops the heartbeat.
   ///
   /// [sessionOver] also forgets what was reported, because the next
-  /// report then creates a session and the server drops a creating
+  /// report then creates a session and the server cannot read a creating
   /// report that carries no queue: playing the same album twice in a
   /// row must not come back as a queue that looks unchanged. False for
   /// the gap between two items of one queue, where the mirror is the
@@ -185,22 +260,31 @@ class ConnectEndpointController {
   }
 
   /// Whether the queue itself moved since the last report, which is
-  /// what `itemPids` rides.
-  bool _queueChanged(QueueSnapshot snapshot) =>
-      !listEquals(_reported?.pids, snapshot.pids);
+  /// what `itemPids` rides. The same items from another source are another
+  /// queue.
+  bool _queueChanged(QueueSnapshot snapshot) {
+    final reported = _reported;
+    return reported == null ||
+        !listEquals(reported.pids, snapshot.pids) ||
+        !reported.source.sameAs(snapshot.source);
+  }
 
   void _report() {
     if (_disposed) return;
     final snapshot = queue.snapshot();
-    if (snapshot == null) return;
+    if (snapshot != null) _send(snapshot, playing: queue.playing);
+  }
+
+  void _send(QueueSnapshot snapshot, {required bool playing}) {
     // Everything waiting to settle is in this frame.
     _queueSettle?.cancel();
     _queueSettle = null;
+    _seeked = false;
     final withQueue = _queueChanged(snapshot);
     if (withQueue) _queueVersion++;
     _reported = snapshot;
     bus.sessionReport(
-      playing: queue.playing,
+      playing: playing,
       positionMs: snapshot.positionMs,
       index: snapshot.index,
       rate: engine.speed,
@@ -208,6 +292,7 @@ class ConnectEndpointController {
       repeat: snapshot.repeat.wireName,
       shuffle: snapshot.shuffled,
       itemPids: withQueue ? snapshot.pids : null,
+      source: withQueue ? snapshot.source.wire : null,
       queueVersion: withQueue ? _queueVersion : null,
     );
   }
@@ -223,15 +308,21 @@ class ConnectEndpointController {
     final own = endpointId.value;
     if (own != null && session.endpointId != own) return;
     if (session.ended) {
-      // The server ended what this client was reporting (a transfer
-      // moved it, or a delete): stop treating local playback as that
-      // session. An explicit stop command arrives separately when
-      // playback itself must halt.
-      if (mirrorSessionId == session.id) mirrorSessionId = null;
-      _stopReporting();
+      // What this client reported is not its session any more: it was moved
+      // or deleted, another tab took it over, or the server had none to
+      // read the report against. An explicit stop command arrives
+      // separately when playback itself must halt, so what still plays by
+      // the next heartbeat is reported on, its queue first. Not sooner:
+      // that stop may be on its way.
+      if (mirrorSessionId == session.id) {
+        mirrorSessionId = null;
+        _endedSessionId = session.id;
+      }
+      _reported = null;
       return;
     }
     mirrorSessionId = session.id;
+    _endedSessionId = null;
   }
 
   Future<void> _onEndpointCommand(Map<String, Object?> frame) async {
@@ -248,7 +339,10 @@ class ConnectEndpointController {
       // acting on a stale list. `load` and `set-queue` are outside the
       // rule by contract: they install the session they name, which is
       // how a device with nothing playing is given something.
-      if (_transportVerbs.contains(verb) && forSession != mirrorSessionId) {
+      final ours =
+          forSession == mirrorSessionId ||
+          verb == 'stop' && forSession == _endedSessionId;
+      if (_transportVerbs.contains(verb) && !ours) {
         throw const _Refused(
           'no-session',
           'this device is not playing that session',
@@ -268,6 +362,7 @@ class ConnectEndpointController {
           }
           await queue.load(
             pids,
+            source: QueueSource.fromWire(_source(frame)),
             index: (frame['index'] as num?)?.toInt() ?? 0,
             positionMs: (frame['positionMs'] as num?)?.toInt() ?? 0,
             // A set-queue is the controller replacing what plays here,
@@ -285,6 +380,7 @@ class ConnectEndpointController {
           mirrorSessionId = sessionId != null && sessionId.isNotEmpty
               ? sessionId
               : null;
+          _endedSessionId = null;
           // The modes the queue was playing at where it came from. A
           // handoff that dropped them arrived at 1.0 and repeat-off,
           // and the first report wrote that back over the server's own
@@ -316,6 +412,9 @@ class ConnectEndpointController {
         case 'pause':
           await queue.pause();
         case 'stop':
+          // The sender ended this session, so the queue emptying here is
+          // not news.
+          _stopReporting();
           queue.clear();
           // Both, and in this order. `clear` first because the
           // checkpoint it takes reads the engine's live position and a
@@ -331,7 +430,7 @@ class ConnectEndpointController {
           // it away, so there is nothing left for this device to report
           // under and no id for it to aim a transfer at.
           mirrorSessionId = null;
-          _stopReporting();
+          _endedSessionId = null;
         case 'next':
           if (!await queue.next()) throw _nowhereToGo(forward: true);
         case 'previous':
@@ -427,6 +526,18 @@ class ConnectEndpointController {
           .whereType<String>()
           .toList(growable: false);
 
+  /// What a load's queue was built from; a `set-queue` never says.
+  PlaybackQueueSource? _source(Map<String, Object?> frame) =>
+      switch (frame['source']) {
+        {'kind': final String kind} && final Map<String, Object?> source =>
+          PlaybackQueueSource(
+            kind: kind,
+            label: source['label'] as String?,
+            pid: source['pid'] as String?,
+          ),
+        _ => null,
+      };
+
   Future<void> _activeSeek(Duration position) async {
     if (!await queue.seek(position)) {
       // The session announced the failure and is being let go; an ok
@@ -447,9 +558,11 @@ class ConnectEndpointController {
   /// command bus is down, and no stop can reach it at all.
   Future<void> handedOff() async {
     mirrorSessionId = null;
+    // First, so the queue emptying says nothing about playback that
+    // carries on elsewhere.
+    _stopReporting();
     queue.clear();
     await queue.stop();
-    _stopReporting();
   }
 
   /// Live radio took the engine.
@@ -466,6 +579,7 @@ class ConnectEndpointController {
   Future<void> onRadioTookEngine(WaxDeckRepository repository) async {
     final ending = mirrorSessionId;
     mirrorSessionId = null;
+    _endedSessionId = null;
     _stopReporting();
     if (ending == null) return;
     try {

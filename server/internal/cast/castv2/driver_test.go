@@ -6,6 +6,7 @@ package castv2_test
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -98,7 +99,7 @@ func TestLoadSingle(t *testing.T) {
 		t.Errorf("loaded item mismatch:\n got %+v\nwant %+v", got[0], want)
 	}
 
-	ev := waitEvent(t, drv, "playing event", func(ev connect.DriverEvent) bool { return ev.Playing })
+	ev := waitEvent(t, drv, "playing event", func(ev connect.DriverEvent) bool { return ev.Playing && !ev.Unplaced })
 	if ev.Index != 0 {
 		t.Errorf("event index = %d, want 0 for a single load", ev.Index)
 	}
@@ -274,24 +275,23 @@ func TestALoadReportsFromItsReply(t *testing.T) {
 	})
 }
 
-// TestASeekFromPausedReportsFromItsReply: a seek resumes playback, and a
-// receiver that broadcasts nothing says so in the reply alone.
-func TestASeekFromPausedReportsFromItsReply(t *testing.T) {
+// TestASeekKeepsThePauseItFound: scrubbing a paused receiver moves it and
+// starts nothing, which one that broadcasts nothing says in the reply
+// alone.
+func TestASeekKeepsThePauseItFound(t *testing.T) {
 	r, drv := newTestDriver(t)
 	ctx := context.Background()
 	if err := drv.Load(ctx, testItems(1), 0, 0, false); err != nil {
 		t.Fatalf("Load: %v", err)
 	}
 	waitCurrent(t, drv, "the load paused", func(ev connect.DriverEvent) bool { return !ev.Playing })
-	if got := r.PlayerState(); got != "PAUSED" {
-		t.Fatalf("player state = %q, want PAUSED before the seek", got)
-	}
 	if err := drv.SeekTo(ctx, 90_000); err != nil {
 		t.Fatalf("SeekTo: %v", err)
 	}
-	waitCurrent(t, drv, "the seek playing", func(ev connect.DriverEvent) bool {
-		return ev.Playing && ev.PositionMS >= 90_000
-	})
+	waitCurrent(t, drv, "the seek", func(ev connect.DriverEvent) bool { return ev.PositionMS >= 90_000 })
+	if got := r.PlayerState(); got != "PAUSED" {
+		t.Errorf("player state after the seek = %q, want PAUSED still", got)
+	}
 }
 
 func TestLoadQueuePausedPausesAfterStart(t *testing.T) {
@@ -364,6 +364,11 @@ func TestVolumeEventFromReceiverStatus(t *testing.T) {
 	})
 	if ev.Fatal || ev.Finished {
 		t.Errorf("volume event carried fatal/finished: %+v", ev)
+	}
+	// The receiver says nothing of where playback is by it, and what the
+	// last poll said can be seconds old.
+	if !ev.Playing || !ev.Unplaced || ev.PositionMS != 0 {
+		t.Errorf("the volume reads %+v, want playing on with no place", ev)
 	}
 }
 
@@ -441,5 +446,181 @@ func TestCloseSendsNoStop(t *testing.T) {
 	}
 	if got := r.PlayerState(); got != "PLAYING" {
 		t.Errorf("player state after Close = %q, want PLAYING", got)
+	}
+}
+
+// TestAStoppedReceiverHoldsNoPlayback: a receiver stopped by voice or by
+// another app goes idle at zero, and one whose app was closed says only
+// that nothing runs. Neither is a position, and nor is anything the
+// driver says after it, a volume report included.
+func TestAStoppedReceiverHoldsNoPlayback(t *testing.T) {
+	for name, stop := range map[string]func(*testreceiver.Receiver){
+		"stopped by voice":   func(r *testreceiver.Receiver) { r.StopCurrent("CANCELLED") },
+		"another app's load": func(r *testreceiver.Receiver) { r.StopCurrent("INTERRUPTED") },
+		"finished":           func(r *testreceiver.Receiver) { r.FinishCurrent() },
+		"its app was closed": func(r *testreceiver.Receiver) { r.QuitApp() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r, drv := newTestDriver(t)
+			ctx := context.Background()
+			if err := drv.Load(ctx, testItems(1), 0, 30_000, true); err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			waitEvent(t, drv, "playing event", func(ev connect.DriverEvent) bool { return ev.Playing && !ev.Idle })
+			stop(r)
+			ev := waitEvent(t, drv, "the stop", func(ev connect.DriverEvent) bool { return !ev.Playing })
+			if !ev.Idle || ev.Finished != (name == "finished") {
+				t.Errorf("the stop reads %+v, want an idle device", ev)
+			}
+			if err := drv.SetVolume(ctx, 0.25); err != nil {
+				t.Fatalf("SetVolume: %v", err)
+			}
+			ev = waitEvent(t, drv, "the volume", func(ev connect.DriverEvent) bool { return ev.Volume != nil && *ev.Volume == 0.25 })
+			if ev.Playing || !ev.Idle {
+				t.Errorf("the volume after the stop reads %+v, want an idle device", ev)
+			}
+
+			// Loaded again, it holds playback again, its app started anew
+			// where it was closed.
+			if err := drv.Load(ctx, testItems(1), 0, 60_000, true); err != nil {
+				t.Fatalf("Load after the stop: %v", err)
+			}
+			waitCurrent(t, drv, "playing again", func(ev connect.DriverEvent) bool {
+				return ev.Playing && !ev.Idle && ev.PositionMS >= 60_000
+			})
+		})
+	}
+}
+
+// TestAnotherSendersMediaIsNotTheLoads: Home Assistant speaks through the
+// default receiver a load plays on, or plays its own music there. That is
+// another media session, whose place, end and transport are not this
+// load's, and the next load takes the receiver back.
+func TestAnotherSendersMediaIsNotTheLoads(t *testing.T) {
+	const announcement = "http://homeassistant.local:8123/api/tts_proxy/a.mp3"
+	for name, load := range map[string]func(*testreceiver.Receiver){
+		"playing": func(*testreceiver.Receiver) {},
+		// A reply naming no session leaves it to the status after it.
+		"answered bare": func(r *testreceiver.Receiver) { r.AnswerNextLoadBare() },
+	} {
+		for _, paused := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, paused %v", name, paused), func(t *testing.T) {
+				t.Parallel()
+				r, drv := newTestDriver(t)
+				ctx := context.Background()
+				load(r)
+				if err := drv.Load(ctx, testItems(2), 1, 30_000, true); err != nil {
+					t.Fatalf("Load: %v", err)
+				}
+				r.PushStatus()
+				waitEvent(t, drv, "playing event", func(ev connect.DriverEvent) bool { return ev.Playing })
+				if paused {
+					if err := drv.Pause(ctx); err != nil {
+						t.Fatalf("Pause: %v", err)
+					}
+				}
+				// Behind every report the load has made so far.
+				if err := drv.SetVolume(ctx, 0.75); err != nil {
+					t.Fatalf("SetVolume: %v", err)
+				}
+				waitEvent(t, drv, "the volume", func(ev connect.DriverEvent) bool {
+					return ev.Volume != nil && *ev.Volume == 0.75 && ev.Playing != paused
+				})
+
+				r.LoadFromElsewhere(announcement, 2)
+				check := func(when string) {
+					t.Helper()
+					ev := waitEvent(t, drv, when, func(connect.DriverEvent) bool { return true })
+					if ev.Playing || !ev.Idle || ev.Finished || ev.Index != 1 {
+						t.Fatalf("%s reads %+v, want an idle device on item 1", when, ev)
+					}
+				}
+				check("the announcement")
+				if err := drv.Stop(ctx); err == nil || r.PlayerState() != "PLAYING" {
+					t.Errorf("a stop of this load: %v, and the announcement is %s; want it refused", err, r.PlayerState())
+				}
+				if err := drv.SetVolume(ctx, 0.25); err != nil {
+					t.Fatalf("SetVolume: %v", err)
+				}
+				check("the volume meanwhile")
+				r.FinishCurrent()
+				check("the end of the announcement")
+
+				// Its last status is on the wire as the load goes out.
+				r.LoadFromElsewhere(announcement, 2)
+				check("another announcement")
+				r.CrossNextLoad()
+				if err := drv.Load(ctx, testItems(2), 1, 30_000, true); err != nil {
+					t.Fatalf("Load over it: %v", err)
+				}
+				lc := drv.(connect.LoadCounter)
+				ev := waitEvent(t, drv, "the new load", func(ev connect.DriverEvent) bool { return ev.Load == lc.CurrentLoad() })
+				if !ev.Playing || ev.Idle || ev.PositionMS != 30_000 {
+					t.Errorf("the new load first reads %+v, want it playing at 30 seconds", ev)
+				}
+			})
+		}
+	}
+}
+
+// TestAReceiverLoadingItsNextItemIsNotDone: between two items of a queue
+// a receiver is IDLE, the last one FINISHED, and says beside that what it
+// is loading. The queue is neither over nor stopped.
+func TestAReceiverLoadingItsNextItemIsNotDone(t *testing.T) {
+	for _, named := range []bool{true, false} {
+		t.Run(fmt.Sprintf("named %v", named), func(t *testing.T) {
+			t.Parallel()
+			r, drv := newTestDriver(t)
+			if err := drv.Load(context.Background(), testItems(2), 0, 30_000, true); err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if err := drv.SetVolume(context.Background(), 0.75); err != nil {
+				t.Fatalf("SetVolume: %v", err)
+			}
+			waitEvent(t, drv, "the volume", func(ev connect.DriverEvent) bool { return ev.Volume != nil && *ev.Volume == 0.75 })
+			r.LoadNext(named)
+			ev := waitEvent(t, drv, "the load of the next item", func(connect.DriverEvent) bool { return true })
+			if !ev.Playing || ev.Idle || ev.Finished || !ev.Unplaced || ev.Index != 0 {
+				t.Errorf("the load of the next item reads %+v, want playing on with no place", ev)
+			}
+			r.StartNext()
+			ev = waitEvent(t, drv, "the next item", func(connect.DriverEvent) bool { return true })
+			if !ev.Playing || ev.Unplaced || ev.Index != 1 {
+				t.Errorf("the next item reads %+v, want it playing", ev)
+			}
+			r.FinishCurrent()
+			waitEvent(t, drv, "the end", func(ev connect.DriverEvent) bool { return ev.Finished && ev.Idle })
+		})
+	}
+}
+
+// TestAStopAfterARefusedLoadStopsWhatPlays: a driver whose load was
+// refused has no media session of its own, and is what is left to stop the
+// media an earlier one started.
+func TestAStopAfterARefusedLoadStopsWhatPlays(t *testing.T) {
+	r, first := newTestDriver(t)
+	ctx := context.Background()
+	if err := first.Load(ctx, testItems(1), 0, 0, true); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	first.Close()
+	next, err := r.Device().Dial(supervise.NewGroup(nil), nil)(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { next.Close() })
+	r.FailNextLoad("NOT_FOUND")
+	if err := next.Load(ctx, testItems(1), 0, 0, true); err == nil {
+		t.Fatal("a load the device refused succeeded")
+	}
+	if got := r.PlayerState(); got != "PLAYING" {
+		t.Fatalf("player state after the refusal = %q, want PLAYING", got)
+	}
+	if err := next.Stop(ctx); err != nil {
+		t.Errorf("Stop: %v", err)
+	}
+	if got := r.PlayerState(); got != "IDLE" {
+		t.Errorf("player state after Stop = %q, want IDLE", got)
 	}
 }

@@ -3,6 +3,7 @@ package connect
 import (
 	"context"
 	"crypto/rand"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -33,9 +34,9 @@ const (
 	KindJukebox = "jukebox"
 )
 
-// clientEndpoint is a registered first-party client: controllable over
-// its WebSocket, visible only to its owner, alive while the connection
-// is.
+// clientEndpoint is one registered connection of a first-party client:
+// controllable over its WebSocket, visible only to its owner. The
+// endpoint is alive while any of its connections is.
 type clientEndpoint struct {
 	meta Endpoint
 	link *ClientLink
@@ -56,8 +57,11 @@ type Registry struct {
 	store *db.DB
 	now   func() time.Time
 
-	mu      sync.Mutex
-	clients map[string]*clientEndpoint // endpoint id -> live client
+	mu sync.Mutex
+	// clients holds each client endpoint's connections, the one it answers
+	// to last: the tabs of a browser share an endpoint, and so do a phone's
+	// new connection and the dead one not yet given up.
+	clients map[string][]clientEndpoint
 	devices map[string]*deviceEndpoint // endpoint id -> device
 }
 
@@ -69,7 +73,7 @@ func NewRegistry(store *db.DB, now func() time.Time) *Registry {
 	return &Registry{
 		store:   store,
 		now:     now,
-		clients: make(map[string]*clientEndpoint),
+		clients: make(map[string][]clientEndpoint),
 		devices: make(map[string]*deviceEndpoint),
 	}
 }
@@ -123,10 +127,11 @@ func newEndpointID() string {
 }
 
 // RegisterClient adds (or refreshes) the calling connection as a
-// controllable client endpoint and returns its endpoint id. A second
-// registration for the same device session replaces the first: one
-// live endpoint per signed-in device.
-func (r *Registry) RegisterClient(link *ClientLink, name string, volumeControl, rateControl bool) Endpoint {
+// controllable client endpoint and returns its endpoint id. There is one
+// endpoint per signed-in device, and it answers to the connection
+// registered last, unless held says the one it answers to has playback of
+// its own: then the new one waits behind it.
+func (r *Registry) RegisterClient(link *ClientLink, name string, volumeControl, rateControl, held bool) Endpoint {
 	id := clientEndpointID(link.SessionID)
 	if name == "" {
 		name = link.DeviceName
@@ -145,20 +150,75 @@ func (r *Registry) RegisterClient(link *ClientLink, name string, volumeControl, 
 		RateControl:   rateControl,
 	}
 	r.mu.Lock()
-	r.clients[id] = &clientEndpoint{meta: meta, link: link}
-	r.mu.Unlock()
+	defer r.mu.Unlock()
+	conns := r.clients[id]
+	if at := indexOfLink(conns, link); at >= 0 {
+		conns[at].meta = meta
+		return meta
+	}
+	at := len(conns)
+	if held && at > 0 {
+		at--
+	}
+	r.clients[id] = slices.Insert(conns, at, clientEndpoint{meta: meta, link: link})
 	return meta
 }
 
-// UnregisterClient removes the connection's endpoint if it still owns
-// it (a newer registration for the same device wins).
+// AnswerThrough makes a registered connection the one its endpoint
+// answers to.
+func (r *Registry) AnswerThrough(link *ClientLink) {
+	id := clientEndpointID(link.SessionID)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	conns := r.clients[id]
+	if at := indexOfLink(conns, link); at >= 0 && at < len(conns)-1 {
+		c := conns[at]
+		r.clients[id] = append(slices.Delete(conns, at, at+1), c)
+	}
+}
+
+// UnregisterClient removes the connection from its endpoint, which goes
+// with the last one.
 func (r *Registry) UnregisterClient(link *ClientLink) {
 	id := clientEndpointID(link.SessionID)
 	r.mu.Lock()
-	if c, ok := r.clients[id]; ok && c.link == link {
+	defer r.mu.Unlock()
+	conns := r.clients[id]
+	at := indexOfLink(conns, link)
+	switch {
+	case at < 0:
+	case len(conns) == 1:
 		delete(r.clients, id)
+	default:
+		r.clients[id] = slices.Delete(conns, at, at+1)
 	}
-	r.mu.Unlock()
+}
+
+// others are the connections that share link's endpoint.
+func (r *Registry) others(link *ClientLink) []*ClientLink {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []*ClientLink
+	for _, c := range r.clients[clientEndpointID(link.SessionID)] {
+		if c.link != link {
+			out = append(out, c.link)
+		}
+	}
+	return out
+}
+
+func indexOfLink(conns []clientEndpoint, link *ClientLink) int {
+	return slices.IndexFunc(conns, func(c clientEndpoint) bool { return c.link == link })
+}
+
+// answering is the connection a client endpoint answers to. The caller
+// holds r.mu.
+func (r *Registry) answering(endpointID string) (clientEndpoint, bool) {
+	conns := r.clients[endpointID]
+	if len(conns) == 0 {
+		return clientEndpoint{}, false
+	}
+	return conns[len(conns)-1], true
 }
 
 // UpsertDevice records a discovered device endpoint and returns its
@@ -213,8 +273,8 @@ func (r *Registry) Visible(userID string) []Endpoint {
 	for _, d := range r.devices {
 		out = append(out, d.meta)
 	}
-	for _, c := range r.clients {
-		if c.meta.OwnerUserID == userID {
+	for id := range r.clients {
+		if c, ok := r.answering(id); ok && c.meta.OwnerUserID == userID {
 			out = append(out, c.meta)
 		}
 	}
@@ -240,21 +300,18 @@ func (r *Registry) Lookup(userID, endpointID string) (Endpoint, bool) {
 	if d, ok := r.devices[endpointID]; ok {
 		return d.meta, true
 	}
-	if c, ok := r.clients[endpointID]; ok && c.meta.OwnerUserID == userID {
+	if c, ok := r.answering(endpointID); ok && c.meta.OwnerUserID == userID {
 		return c.meta, true
 	}
 	return Endpoint{}, false
 }
 
-// link returns the live connection behind a client endpoint.
+// link returns the connection a client endpoint answers to.
 func (r *Registry) link(endpointID string) (*ClientLink, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	c, ok := r.clients[endpointID]
-	if !ok {
-		return nil, false
-	}
-	return c.link, true
+	c, ok := r.answering(endpointID)
+	return c.link, ok
 }
 
 // dialer returns the DialFunc behind an online device endpoint. A

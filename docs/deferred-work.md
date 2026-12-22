@@ -311,6 +311,14 @@ Every entry carries a gate tag saying what actually blocks it:
 
 ## Connect and casting
 
+- `[hardware]` **Stop on a DLNA renderer's own remote in the middle of a
+  queue starts the next item.** The driver polls, and a stop there reads
+  as the item's end, so it moves on. The place in the item that was
+  stopped is kept. Telling the two apart means comparing the last position
+  with the item's length, but some renderers report neither, some move
+  their clock only every few seconds, and a stream that broke reads the
+  same. Judged wrong once, an album stops after one track, so it needs
+  trying on several real renderers.
 
 ## Curation and metadata
 

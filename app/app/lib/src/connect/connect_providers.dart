@@ -55,6 +55,17 @@ final playbackSessionsProvider =
       (ref) => ref.watch(repositoryProvider).listPlaybackSessions(),
     );
 
+/// The queues this account stopped, on any device, newest first.
+///
+/// The server keeps a few per user and prunes the rest, so this is short
+/// and unpaged by design: a way back into what was playing, not a
+/// listening log. Auto-disposing, because it is only worth an answer while
+/// a surface is showing it.
+final sessionHistoryProvider =
+    FutureProvider.autoDispose<List<PlaybackSessionHistoryEntry>>(
+      (ref) => ref.watch(repositoryProvider).listPlaybackSessionHistory(),
+    );
+
 /// Wires the connect layer onto a live transport: called by the sync
 /// binder once per (re)connect wiring, passing hooks it can attach.
 class ConnectBinder {
@@ -97,10 +108,12 @@ class ConnectBinder {
     _pingTimer = Timer.periodic(const Duration(seconds: 60), (_) => bus.ping());
   }
 
-  /// Player-topic invalidation: the endpoint and session lists moved.
+  /// Player-topic invalidation: the endpoint and session lists moved, a
+  /// session's end included.
   void onPlayerInvalidate() {
     _ref.invalidate(playerEndpointsProvider);
     _ref.invalidate(playbackSessionsProvider);
+    _ref.invalidate(sessionHistoryProvider);
   }
 
   void dispose() {

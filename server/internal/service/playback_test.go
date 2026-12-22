@@ -9,31 +9,34 @@ import (
 	"github.com/colespringer/waxbin/model"
 )
 
-func TestCrossedPlayedThreshold(t *testing.T) {
+func TestCountsAsPlay(t *testing.T) {
 	t.Parallel()
-	const minute = int64(60_000)
+	const second, minute = int64(1000), int64(60_000)
 	cases := []struct {
-		name       string
-		mediaType  string
-		msPlayed   int64
-		durationMS int64
-		want       bool
+		name               string
+		msPlayed, duration int64
+		finished, imported bool
+		want               bool
 	}{
-		{"music half of short track", "music", 500, 1000, true},
-		{"music under half of short track", "music", 400, 1000, false},
-		{"music four minutes of a long track", "music", 4 * minute, 10 * minute, true},
-		{"music under both rules", "music", 3 * minute, 10 * minute, false},
-		{"music two-hour set, four minutes is not enough", "music", 4 * minute, 120 * minute, false},
-		{"music two-hour set, an hour counts", "music", 60 * minute, 120 * minute, true},
-		{"podcast ninety percent", "podcast", 54 * minute, 60 * minute, true},
-		{"podcast eighty percent", "podcast", 48 * minute, 60 * minute, false},
-		{"audiobook complete", "audiobook", 594 * minute, 600 * minute, true},
-		{"audiobook near complete", "audiobook", 580 * minute, 600 * minute, false},
-		{"zero played", "music", 0, 1000, false},
-		{"unknown duration", "music", 5 * minute, 0, false},
+		{name: "half a short track", msPlayed: 90 * second, duration: 3 * minute, want: true},
+		{name: "just short of half", msPlayed: 89 * second, duration: 3 * minute},
+		{name: "four minutes of ten", msPlayed: 4 * minute, duration: 10 * minute, want: true},
+		{name: "three minutes of ten", msPlayed: 3 * minute, duration: 10 * minute},
+		{name: "four minutes of thirty", msPlayed: 4 * minute, duration: 30 * minute, want: true},
+		{name: "four minutes past thirty", msPlayed: 4 * minute, duration: 30*minute + 1},
+		{name: "half a two-hour set", msPlayed: 60 * minute, duration: 120 * minute, want: true},
+		{name: "nothing heard", duration: 3 * minute},
+		{name: "the end reached with two seconds heard", msPlayed: 2 * second, duration: 3 * minute, finished: true},
+		{name: "the end reached with half heard", msPlayed: 90 * second, duration: 3 * minute, finished: true, want: true},
+		{name: "no known length, not finished", msPlayed: 5 * minute},
+		{name: "no known length, finished", msPlayed: 2 * second, finished: true, want: true},
+		{name: "an import its source called finished", msPlayed: 2 * second, duration: 3 * minute, finished: true, imported: true, want: true},
+		{name: "an import with nothing heard, finished", duration: 3 * minute, finished: true, imported: true, want: true},
+		{name: "a measured import, short", msPlayed: 2 * second, duration: 3 * minute, imported: true},
+		{name: "a measured import past half", msPlayed: 2 * minute, duration: 3 * minute, imported: true, want: true},
 	}
 	for _, c := range cases {
-		if got := crossedPlayedThreshold(c.mediaType, c.msPlayed, c.durationMS); got != c.want {
+		if got := countsAsPlay(c.msPlayed, c.duration, c.finished, c.imported); got != c.want {
 			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
 		}
 	}

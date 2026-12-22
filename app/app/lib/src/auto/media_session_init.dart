@@ -1,14 +1,19 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:waxdeck_api/waxdeck_api.dart';
+import 'package:waxdeck_data/waxdeck_data.dart';
 import 'package:waxdeck_player/waxdeck_player.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
+import '../auth/auth_controller.dart';
 import '../connect/queue_gateway.dart';
+import '../home/stopped_queues.dart';
 import '../l10n/l10n.dart';
 import '../l10n/off_tree.dart';
 import '../player/now_playing_controller.dart';
 import '../providers.dart';
 import '../queue/queue_persistence.dart';
+import '../queue/queue_state.dart';
 import '../sync/sync_providers.dart';
 import 'auto_browse.dart';
 
@@ -36,18 +41,14 @@ Future<void> initMediaSession(ProviderContainer container) async {
   }
   final db = container.read(mirrorDatabaseProvider);
   final queue = container.read(queueGatewayProvider);
+  // Only where there is a mirror to serve it from, which is what makes the
+  // tree work offline. The web build has neither a mirror nor a drawer to
+  // appear in.
+  final browse = db == null ? null : browseSource(container, db);
   try {
     final handler = await initWaxDeckAudioService(
       engine: container.read(audioEngineProvider),
-      // Only where there is a mirror to serve it from, which is what
-      // makes the tree work offline. The web build has neither a mirror
-      // nor a drawer to appear in.
-      browse: db == null
-          ? null
-          : MirrorBrowseSource(
-              db,
-              l10n: () => container.read(offTreeL10nProvider),
-            ),
+      browse: browse,
       onPlay: queue.play,
       // Through playback, so a load of its own under way lands paused
       // rather than starting what the press stopped; a station pauses in
@@ -74,7 +75,7 @@ Future<void> initMediaSession(ProviderContainer container) async {
       position: () =>
           queue.session?.displayPosition ??
           container.read(audioEngineProvider).position,
-      onPlayFromMediaId: queue.playItem,
+      onPlayFromMediaId: (id) => playBrowseLeaf(container, browse, id),
       // The device's language rather than the app's: the channel is
       // listed in the system's own settings.
       channelName: l10nFor(container.read(systemLocalesProvider))
@@ -103,6 +104,51 @@ Future<void> initMediaSession(ProviderContainer container) async {
     // started from has no notification area.
     debugPrint('OS media session unavailable: $failure');
     container.read(mediaSessionProvider).unavailable();
+  }
+}
+
+/// The browse tree over [db], reading the app's copy and its session at
+/// each browse.
+MirrorBrowseSource browseSource(
+  ProviderContainer container,
+  MirrorDatabase db,
+) => MirrorBrowseSource(
+  db,
+  l10n: () => container.read(offTreeL10nProvider),
+  history: () => _stoppedSessions(container),
+);
+
+/// The queues the account stopped, asked once the launch knows who that is:
+/// a head unit can open the tree while the app is still starting.
+Future<List<PlaybackSessionHistoryEntry>> _stoppedSessions(
+  ProviderContainer container,
+) async {
+  final session = await container.read(authControllerProvider.future);
+  if (!session.authenticated) return const <PlaybackSessionHistoryEntry>[];
+  return container.read(repositoryProvider).listPlaybackSessionHistory();
+}
+
+/// Plays the leaf [id] of [tree]: a queue put back where it stopped, a long
+/// track at its place, or an item by itself.
+Future<void> playBrowseLeaf(
+  ProviderContainer container,
+  MirrorBrowseSource? tree,
+  String id,
+) async {
+  final playback = container.read(nowPlayingProvider.notifier);
+  if (tree?.resumedPid(id) case final pid?) {
+    await playback.playPids(
+      [pid],
+      source: QueueSource(kind: QueueSourceKind.single, label: '', pid: pid),
+      useSavedPosition: true,
+    );
+  } else if (tree != null && tree.isQueue(id)) {
+    final session = await tree.queueOf(id);
+    if (session == null) return;
+    resumeStoppedQueue(playback, session);
+    await playback.settled;
+  } else {
+    await container.read(queueGatewayProvider).playItem(id);
   }
 }
 

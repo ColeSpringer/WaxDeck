@@ -8,6 +8,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import '../artwork/art_source_label.dart';
 import '../artwork/artwork_providers.dart';
 import '../auth/auth_controller.dart';
+import '../connect/remote_session.dart';
 import '../downloads/download_state.dart';
 import '../home/pin_action.dart';
 import '../l10n/l10n.dart';
@@ -21,6 +22,8 @@ import '../player/item_star_rating_row.dart';
 import '../player/now_playing_controller.dart';
 import '../player/play_progress.dart';
 import '../player/play_state_controller.dart';
+import '../player/playback_session.dart';
+import '../player/session_registry.dart';
 import '../presenters/media_tiles.dart';
 import '../podcasts/episode_screen.dart' show formatCueTimestamp;
 import '../podcasts/show_notes.dart';
@@ -664,10 +667,11 @@ class _BookOverflow extends ConsumerWidget {
             ref,
             book.durationMs,
             l10n.bookMarkedFinished,
+            finishes: true,
           ),
         );
       case _BookAction.startOver:
-        unawaited(_writePosition(context, ref, 0, l10n.bookBackToBeginning));
+        unawaited(_startOver(context, ref));
       case _BookAction.share:
         unawaited(showShareLinkDialog(context, pid: book.pid));
       case _BookAction.editMetadata:
@@ -718,8 +722,101 @@ class _BookOverflow extends ConsumerWidget {
     );
   }
 
+  /// Moves the session playing this book, here or on a speaker, whose next
+  /// place would take a written 0 back; a book not playing gets the write.
+  /// The Undo moves it back to where it stood.
+  Future<void> _startOver(BuildContext context, WidgetRef ref) async {
+    final l10n = context.l10n;
+    final container = ProviderScope.containerOf(context, listen: false);
+    final stood = _standing(container);
+    if (stood == null) {
+      return _writePosition(context, ref, 0, l10n.bookBackToBeginning);
+    }
+    final asked = AskedFrom.of(context);
+    if (!await _moveTo(container, asked, l10n, Duration.zero)) return;
+    asked.messenger.answer(
+      l10n.bookBackToBeginning,
+      actionLabel: l10n.bookUndo,
+      onAction: () => unawaited(_undoStartOver(container, asked, l10n, stood)),
+      channel: ShellChannel.bookPosition,
+      persist: true,
+    );
+  }
+
+  Future<void> _undoStartOver(
+    ProviderContainer container,
+    AskedFrom asked,
+    AppLocalizations l10n,
+    Duration stood,
+  ) async {
+    final from = asked.again();
+    if (_standing(container) != null) {
+      await _moveTo(container, from, l10n, stood);
+      return;
+    }
+    try {
+      await container
+          .read(repositoryProvider)
+          .putPlayState(book.pid, stood.inMilliseconds);
+      _refresh(container);
+    } on WaxDeckApiException catch (e) {
+      _refused(from, l10n, e);
+    }
+  }
+
+  void _refused(AskedFrom from, AppLocalizations l10n, WaxDeckApiException e) =>
+      from.say(
+        explainError(l10n, e),
+        about: NotificationKind.library,
+        location: WaxRoute.book(book.pid),
+        channel: ShellChannel.bookPosition,
+      );
+
+  /// The session here playing this book, or holding it paused.
+  PlaybackSession? _playing(ProviderContainer container) {
+    final session = container.read(currentSessionRegistryProvider).current;
+    return session?.item.pid == book.pid ? session : null;
+  }
+
+  /// Where the session on this book stands, here or on the device this app
+  /// controls; null where there is none. Somebody else's on a shared speaker
+  /// writes their place, not this listener's.
+  Duration? _standing(ProviderContainer container) {
+    if (_playing(container) case final here?) return here.displayPosition;
+    final remote = container.read(remoteSessionProvider);
+    return remote != null &&
+            remote.session.mine &&
+            remote.currentEntry?.pid == book.pid
+        ? container.read(remoteSessionProvider.notifier).position.value
+        : null;
+  }
+
+  /// Answers whether the session [_standing] found got to [position], which
+  /// is written as it lands. One here says for itself why it could not.
+  Future<bool> _moveTo(
+    ProviderContainer container,
+    AskedFrom from,
+    AppLocalizations l10n,
+    Duration position,
+  ) async {
+    if (_playing(container) case final here?) {
+      if (!await here.seek(position)) return false;
+      await here.placeWritten;
+    } else {
+      try {
+        await container.read(remoteSessionProvider.notifier).seek(position);
+      } on WaxDeckApiException catch (e) {
+        _refused(from, l10n, e);
+        return false;
+      }
+    }
+    _refresh(container);
+    return true;
+  }
+
   /// Both position verbs are one write, with the previous position in
-  /// hand so the toast can undo it.
+  /// hand so the toast can undo it. One that [finishes] the book holds the
+  /// places of the session playing it, which would take the mark back.
   ///
   /// Read before the write rather than from a held state: the resume
   /// point is the cross-device one, and the undo has to put back where
@@ -728,8 +825,9 @@ class _BookOverflow extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
     int positionMs,
-    String message,
-  ) async {
+    String message, {
+    bool finishes = false,
+  }) async {
     final l10n = context.l10n;
     // The container rather than `ref`, and captured here rather than read
     // inside the toast: the undo outlives the row that offered it. A
@@ -741,7 +839,12 @@ class _BookOverflow extends ConsumerWidget {
     final repository = container.read(repositoryProvider);
     try {
       final before = await repository.getPlayState(book.pid);
-      await repository.putPlayState(book.pid, positionMs);
+      Future<void> write() => repository.putPlayState(book.pid, positionMs);
+      await (finishes
+          ? container
+                .read(currentSessionRegistryProvider)
+                .marking(book.pid, write)
+          : write());
       _refresh(container);
       asked.messenger.answer(
         message,
@@ -821,8 +924,14 @@ class _BookOverflow extends ConsumerWidget {
     } on WaxDeckApiException {
       // The pair below says what it could not put back either.
     }
+    // The book playing writes its places again once the mark is off.
+    void putBack() {
+      container.read(currentSessionRegistryProvider).takeBackMark(book.pid);
+      _refresh(container);
+    }
+
     if (after != null && after.positionMs == before.positionMs) {
-      if (moved) _refresh(container);
+      putBack();
       return;
     }
     WaxDeckApiException? refused;
@@ -846,7 +955,7 @@ class _BookOverflow extends ConsumerWidget {
       // Same: the position above may well have landed.
       refused = e;
     }
-    if (moved) _refresh(container);
+    if (moved) putBack();
     if (refused case final refused?) {
       from.say(
         explainError(l10n, refused),

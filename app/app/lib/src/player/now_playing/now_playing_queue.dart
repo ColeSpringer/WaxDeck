@@ -14,8 +14,9 @@ mixin _NowPlayingQueue
   /// [items] is the list the gesture came from, in its own order, and
   /// [startIndex] the row that was chosen. [positionMs] overrides the
   /// saved resume position of that first entry (a book resume, a chapter
-  /// start). [shuffle] is the "Shuffle" entry point, which draws from
-  /// anywhere in [items].
+  /// start). [useSavedPosition] asks for that place of a track too, which
+  /// starts at its head otherwise. [shuffle] is the "Shuffle" entry point,
+  /// which draws from anywhere in [items].
   ///
   /// A listing source ([QueueSourceKind.isListing]) queues one kind: the
   /// chosen row's, or for a shuffle the source's (music when unscoped).
@@ -29,6 +30,7 @@ mixin _NowPlayingQueue
     int startIndex = 0,
     bool shuffle = false,
     int? positionMs,
+    bool useSavedPosition = false,
   }) {
     var queued = items;
     var from = startIndex;
@@ -61,6 +63,7 @@ mixin _NowPlayingQueue
         startIndex: from,
         shuffle: shuffle,
         positionMs: positionMs,
+        useSavedPosition: useSavedPosition,
       ),
     );
     return true;
@@ -140,6 +143,7 @@ mixin _NowPlayingQueue
     int startIndex = 0,
     bool shuffle = false,
     int? positionMs,
+    bool useSavedPosition = false,
     bool autoplay = true,
   }) {
     if (pids.isEmpty) return Future<void>.value();
@@ -150,18 +154,24 @@ mixin _NowPlayingQueue
     _skipRun = 0;
     _pendingPositionMs = positionMs;
     _pendingPaused = !autoplay;
-    ref
-        .read(queueControllerProvider.notifier)
-        .playNow(
-          pids,
-          source: source,
-          startIndex: startIndex,
-          shuffle: shuffle,
-          // Where the displaced queue stood, which the queue layer has
-          // no way to know and this one does: it is what an Undo of the
-          // replacement resumes at.
-          replacedPositionMs: _session?.displayPosition.inMilliseconds ?? 0,
-        );
+    // Across the one call that can consume it, as [restore] arms it.
+    _pendingUseSaved = useSavedPosition;
+    try {
+      ref
+          .read(queueControllerProvider.notifier)
+          .playNow(
+            pids,
+            source: source,
+            startIndex: startIndex,
+            shuffle: shuffle,
+            // Where the displaced queue stood, which the queue layer has
+            // no way to know and this one does: it is what an Undo of the
+            // replacement resumes at.
+            replacedPositionMs: _session?.displayPosition.inMilliseconds ?? 0,
+          );
+    } finally {
+      _pendingUseSaved = false;
+    }
     // The queue notifies its listeners as it is assigned, so the start
     // this landed on is already the one in flight.
     return settled;

@@ -68,25 +68,37 @@ abstract interface class PlayerApi {
     double? rate,
     String? repeat,
     bool? shuffle,
+    PlaybackQueueSource? source,
     String? handoffFrom,
   });
 
-  /// `GET /player/sessions/history`: List the caller's ended playback sessions.
+  /// `GET /player/sessions/history`: List the caller's stopped queues.
   ///
-  /// What was playing, where, and how far in - for the sessions that have
-  /// stopped. This is the queue-restore surface: an entry carries the whole
-  /// queue with its index and position, so "pick up where I left off" needs no
-  /// second call. Distinct from `/player/sessions`, which lists what is playing
-  /// now and never includes these rows. Only the caller's own sessions appear,
-  /// whatever they played on: a shared speaker's sessions are visible to
-  /// housemates while they are live, and become private history when they end.
-  /// The server retains a small number of recent sessions per user (five at
-  /// present) and prunes the rest, so this list is short and unpaged by design;
-  /// it is a resume affordance, not a listening log. Ended sessions are also
-  /// what a restart leaves behind, since playback never resumes by itself: the
-  /// session interrupted by a server restart is a history entry too, and
-  /// resuming it is the caller's choice. A session ended through
-  /// `DELETE /player/sessions/{sessionId}` appears here as soon as that call
+  /// What was playing, where, and how far in, for queues that have stopped.
+  /// This is the queue-restore surface: an entry carries the whole queue with
+  /// its index and position, so "pick up where I left off" needs no second
+  /// call. Distinct from `/player/sessions`, which lists live sessions and
+  /// never includes ended ones. A queue one of the caller's own live sessions
+  /// is paused on is here as it stands, unless that session is on the endpoint
+  /// of the device that asks. Carrying it on starts a new session and leaves
+  /// that one paused. A queue any of the caller's sessions is playing is left
+  /// out, and so is one the asking device holds. Each queue appears once, at
+  /// the latest place it was left. A queue of several items replaced by one
+  /// from another source on the same device is here too, once 30 seconds of it
+  /// were heard, unless its source is one tapped item (`single` or `search`).
+  /// One that played to its end, or on into what a client added after it,
+  /// leaves no earlier place behind on any device. Only the caller's own
+  /// sessions appear, whatever they played on: a shared speaker's sessions are
+  /// visible to housemates while they are live, and become private history when
+  /// they end. The server retains a small number of recent queues per user and
+  /// prunes the rest: at present the five newest that stopped on a track and
+  /// the five newest that stopped on an episode or a book, so that neither
+  /// pushes the other out. The list is short and unpaged by design; it is a
+  /// resume affordance, not a listening log. Ended sessions are also what a
+  /// restart leaves behind, since playback never resumes by itself: the session
+  /// interrupted by a server restart is a history entry too, and resuming it is
+  /// the caller's choice. A session ended through
+  /// `DELETE /player/sessions/{sessionId}` is listed as soon as that call
   /// answers. One that ends any other way - a playing client disconnecting, a
   /// device leaving the network, a server restart - appears shortly after, and
   /// its position is the last one checkpointed rather than the last one played.

@@ -110,7 +110,8 @@ test.describe('a real Subsonic client', () => {
           sessionId: `feishin-rows-${i}-${run}`,
           pid: item.pid,
           startedAt: new Date(now - (1 - i) * 60_000).toISOString(),
-          msPlayed: 2000,
+          // The whole track: two seconds of a longer one is no play.
+          msPlayed: item.durationMs,
           finished: true,
           source: 'live' as const,
         })),

@@ -19,13 +19,15 @@ import 'queue_state.dart';
 /// has ended, and what follows is invented rather than drawn, so it is
 /// asked for once there is nothing left rather than ten entries before.
 ///
-/// Its state is the queue ids it appended, which is what the queue
-/// surface draws its divider above. Session-only by decision: nothing on
+/// Its state is the entries it appended, which is what the queue surface
+/// draws its divider above. The entries themselves and not their ids: a
+/// queue put back mints its ids from zero, so an id can name a track of
+/// another queue. Session-only by decision: nothing on
 /// `QueueEntry`, `QueueState` or the stored queue records where an entry
 /// came from, and a persisted marker would be a client-side schema
 /// change for a rule of thumb. After a relaunch the divider is gone and
 /// the tracks stay, which is the right way round.
-class QueueContinuation extends Notifier<Set<String>> {
+class QueueContinuation extends Notifier<Set<QueueEntry>> {
   /// An extension in flight. Appending notifies this listener again, so
   /// without it one continuation would set the next one going.
   bool _extending = false;
@@ -44,10 +46,10 @@ class QueueContinuation extends Notifier<Set<String>> {
   /// The published set, kept here as well because the guards below run
   /// from inside `build` - where the notifier's own state is a provider
   /// that has not finished building and cannot be read.
-  Set<String> _appended = const <String>{};
+  Set<QueueEntry> _appended = const <QueueEntry>{};
 
   @override
-  Set<String> build() {
+  Set<QueueEntry> build() {
     // Immediately as well as on change, for the reason the refiller
     // gives: a one-entry queue is already as short as it will get, and
     // waiting for its next edit would mean waiting forever.
@@ -79,12 +81,14 @@ class QueueContinuation extends Notifier<Set<String>> {
 
   void _onChanged(QueueState queue) {
     if (_extending) return;
-    // The divider is drawn from these, so ids the standing queue no
-    // longer holds have to go: a replaced queue re-mints ids from zero
-    // and a stale one would mark a track nothing here appended.
+    // Entries gone from the queue are forgotten, but for those of a queue
+    // that can still be taken back.
     if (_appended.isNotEmpty) {
-      final live = <String>{for (final e in queue.entries) e.queueId};
-      if (_appended.any((id) => !live.contains(id))) {
+      final live = <QueueEntry>{
+        ...queue.entries,
+        ...?queue.undo?.queue.entries,
+      };
+      if (!live.containsAll(_appended)) {
         state = _appended = _appended.intersection(live);
       }
     }
@@ -167,16 +171,16 @@ class QueueContinuation extends Notifier<Set<String>> {
     final now = standing.currentEntry;
     if (now == null || _blockKey(now) != _blockKey(seed)) return;
     _blockedAt = null;
-    final before = <String>{for (final e in standing.entries) e.queueId};
+    final before = standing.entries.toSet();
     // `enqueue`, not `appendWindow`: the latter sets `rolling` on the
     // source, which would turn an album queue into a window over a scope
     // that does not exist. This wraps `addToEnd`, which caps the queue
     // and seeds the summaries, so the new rows have titles at once.
     ref.read(nowPlayingProvider.notifier).enqueue(music);
-    state = _appended = <String>{
+    state = _appended = <QueueEntry>{
       ..._appended,
       for (final e in ref.read(queueControllerProvider).entries)
-        if (!before.contains(e.queueId)) e.queueId,
+        if (!before.contains(e)) e,
     };
   }
 }
@@ -184,6 +188,6 @@ class QueueContinuation extends Notifier<Set<String>> {
 /// Bound for the length of a session, beside the queue's persistence and
 /// its refill.
 final queueContinuationProvider =
-    NotifierProvider.autoDispose<QueueContinuation, Set<String>>(
+    NotifierProvider.autoDispose<QueueContinuation, Set<QueueEntry>>(
       QueueContinuation.new,
     );

@@ -3672,6 +3672,7 @@ mixin _PlayerCalls on _WaxDeckTransport implements PlayerApi {
     double? rate,
     String? repeat,
     bool? shuffle,
+    PlaybackQueueSource? source,
     String? handoffFrom,
   }) => _guard(() async {
     final response = await _createPlaybackSession(
@@ -3684,6 +3685,7 @@ mixin _PlayerCalls on _WaxDeckTransport implements PlayerApi {
         rate: rate,
         repeat: repeat,
         shuffle: shuffle,
+        source: source,
         handoffFrom: handoffFrom,
       ),
     );

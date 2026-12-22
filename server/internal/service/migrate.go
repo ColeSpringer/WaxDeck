@@ -119,6 +119,7 @@ type migrationParams struct {
 // migrationSummary is the finished task's report, stored as the task's
 // summary document. A dry run counts what would be written; a re-import
 // counts only what was new (duplicates are the idempotency working).
+// Listens are the plays that count, as Stats has them.
 type migrationSummary struct {
 	Source string `json:"source"`
 	// Target is the account it imports into, by name, as queued.

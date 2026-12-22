@@ -29,6 +29,7 @@ Future<void> _pump(
   bool reducedMotion = false,
   TextDirection textDirection = TextDirection.ltr,
   bool Function(MediaTileData item)? itemHasActions,
+  bool Function(MediaTileData item)? itemHasMenu,
   String Function(int index)? moreSemanticsIdAt,
   String Function(int index)? playSemanticsIdAt,
   String? Function(int index)? playLabelAt,
@@ -60,6 +61,7 @@ Future<void> _pump(
                   onPlayItem: (tile) => _plays.add(tile.title),
                   onMoreItem: (tile) => _menus.add(tile.title),
                   itemHasActions: itemHasActions,
+                  itemHasMenu: itemHasMenu,
                   moreSemanticsIdAt: moreSemanticsIdAt,
                   playSemanticsIdAt: playSemanticsIdAt,
                   playLabelAt: playLabelAt,
@@ -287,6 +289,25 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(_menus, <String>['Card 1']);
+  });
+
+  testWidgets('a card without a menu still plays', (tester) async {
+    await _pump(tester, itemHasMenu: (tile) => tile.title != 'Card 0');
+    final card = find.widgetWithText(MediaCard, 'Card 0');
+    await tester.tapAt(
+      tester.getCenter(card),
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    expect(_menus, isEmpty);
+    expect(tester.widget<MediaCard>(card).onMore, isNull);
+    tester.widget<MediaCard>(card).onPlay!();
+    expect(_plays, <String>['Card 0']);
+    expect(
+      tester.widget<MediaCard>(find.widgetWithText(MediaCard, 'Card 1')).onMore,
+      isNotNull,
+    );
   });
 
   testWidgets('the overflow chip carries the handle the shelf names', (

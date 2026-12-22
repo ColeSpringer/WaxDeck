@@ -355,6 +355,42 @@ func TestReportsNameTheirLoad(t *testing.T) {
 	}
 }
 
+// TestARanOutQueueHoldsNoPlayback: past its last item the driver has
+// nothing to play, and what it says from there on, a volume change
+// included, is no position.
+func TestARanOutQueueHoldsNoPlayback(t *testing.T) {
+	wav, _ := numberedWAV(t, 0)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write(wav) }))
+	t.Cleanup(srv.Close)
+	d := newSilentDriver(t)
+	ctx := context.Background()
+	if err := d.Load(ctx, []connect.MediaItem{{PID: "tr-X", URL: srv.URL, DurationMS: 60_000}}, 0, 0, true); err != nil {
+		t.Fatal(err)
+	}
+	next := func(ok func(connect.DriverEvent) bool) connect.DriverEvent {
+		t.Helper()
+		for {
+			select {
+			case ev := <-d.Events():
+				if ok(ev) {
+					return ev
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the report never came")
+			}
+		}
+	}
+	if ev := next(func(ev connect.DriverEvent) bool { return ev.Finished }); !ev.Idle || ev.PositionMS != 60_000 {
+		t.Errorf("the end reads %+v, want idle at the item's end", ev)
+	}
+	if err := d.SetVolume(ctx, 0.5); err != nil {
+		t.Fatal(err)
+	}
+	if ev := next(func(ev connect.DriverEvent) bool { return ev.Volume != nil }); !ev.Idle || ev.Playing {
+		t.Errorf("a volume change after the end reads %+v, want an idle device", ev)
+	}
+}
+
 // oddReads hands out what it holds in reads of the sizes it cycles
 // through, as a network body does whatever its framing.
 type oddReads struct {

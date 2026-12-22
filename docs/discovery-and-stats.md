@@ -80,7 +80,21 @@ on a listener's end knows it is playing something the stats can name:
 the server's own stream proxy measures a tune-in while it relays it,
 checkpointing as it goes so a long listen survives a restart. One row
 per connection, so reconnecting counts as a second session while the
-time stays right. The stats surface aggregates all of it:
+time stays right.
+
+Not everything you play is a listen. A music track counts once you have
+heard half of it, or four minutes of one up to 30 minutes long, so a
+track you skip to the end of does not. A podcast or an audiobook counts
+from 30 seconds in one sitting, and a station from 30 seconds tuned in.
+History moved in from another service counts what that service called a
+finished play, and what it measured without saying so counts by the same
+rule. What does not count keeps its time: totals, the time-saved
+counter, the days on the heatmap and both streaks take everything you
+heard, while the number of listens, the top lists and the session log
+hold only what counted. A day of nothing but skipped tracks is therefore
+a day with time and no listens.
+
+The stats surface aggregates all of it:
 
 - `GET /api/v1/stats/listening` - listening time over a range (7d to
   all time), bucketed by day, week, or month for charts, split by
@@ -111,7 +125,7 @@ time stays right. The stats surface aggregates all of it:
   or station that has since left keeps its time under its pid with no
   name; in the grouped kinds, a listen whose item left or names nothing
   of the kind counts toward no entry.
-- `GET /api/v1/stats/sessions` - the raw session log, newest first,
+- `GET /api/v1/stats/sessions` - the listens that counted, newest first,
   with the reporting client, so "what played on which device when" is
   answerable. Filter by client label.
 

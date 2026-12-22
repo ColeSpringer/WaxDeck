@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:waxdeck/src/connect/queue_gateway.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/player/now_playing_controller.dart';
 import 'package:waxdeck/src/queue/queue_continuation.dart';
@@ -71,6 +72,28 @@ void main() {
     );
   });
 
+  test('the mirror hears a mix once playback is on what was added', () async {
+    final h = _harness();
+    h.repo.instantMixResult = mix;
+    h.container.playback.play([testItem(_a)], source: _album);
+    await pumpEventQueue();
+    QueueSource told() =>
+        h.container.read(queueGatewayProvider).snapshot()!.source;
+
+    expect(told().kind, QueueSourceKind.album, reason: 'still on the album');
+    await h.container.playback.next();
+    await pumpEventQueue();
+    expect(h.container.queueState.currentPid, _mixed);
+    expect(told().wire?.kind, 'mix');
+    expect(told().wire?.label, isNull);
+    expect(told().wire?.pid, isNull);
+    expect(h.container.queueState.source.sameAs(_album), isTrue);
+
+    await h.container.playback.previous();
+    await pumpEventQueue();
+    expect(told().kind, QueueSourceKind.album);
+  });
+
   test('a music queue that runs out keeps going', () async {
     final h = _harness();
     h.repo.instantMixResult = mix;
@@ -83,8 +106,8 @@ void main() {
     expect(h.container.queueState.pids, <String>[_a, _mixed]);
     // And the appended entry is marked, which is what the queue surface
     // draws its divider above.
-    expect(h.container.read(queueContinuationProvider), <String>{
-      h.container.queueState.entries.last.queueId,
+    expect(h.container.read(queueContinuationProvider), {
+      h.container.queueState.entries.last,
     });
   });
 

@@ -144,6 +144,21 @@ class ListenReport {
 /// client-generated idempotency ID; replaying a session with the same ID never
 /// double-counts. Deduplication is per user across all of the user's clients,
 /// so IDs must be globally random (ULID or UUID), never a per-device counter.
+///
+/// A session counts, and is a listen, by how much of it was heard (`msPlayed`):
+/// - Music: half the track, or four minutes of a track up to 30 minutes long.
+/// Reaching the end is not enough by itself, except where the length is not
+/// known.
+///
+/// - A podcast or an audiobook: a sitting of 30 seconds. - Radio: a tune-in of
+/// 30 seconds, which is when its row appears. - An `import` session its source
+/// called finished, whatever was heard: the source applied its own rule.
+///
+/// A session that does not count keeps its time in every total of minutes. It
+/// is no listen in any `sessions` or `plays` figure, ranks nothing in a top
+/// list (its time included), and is not in the session log. The heatmap's days
+/// and both streaks go by time heard: a day with only uncounted time is still a
+/// day with listening, with `sessions` 0.
 class ListenSession {
   const ListenSession({
     required this.sessionId,
@@ -177,7 +192,9 @@ class ListenSession {
   /// when neither applies.
   final int? skippedMs;
 
-  /// Whether playback reached the end of the item.
+  /// Whether playback reached the end of the item. It does not by itself make a
+  /// music session a listen (see above). It finishes an episode, whose play is
+  /// still counted once, and no track or book.
   final bool finished;
 
   /// Client identifier (app name and platform).
@@ -185,10 +202,10 @@ class ListenSession {
 
   /// Where the session originates. `live` is a WaxDeck client reporting its own
   /// playback; `import` is a backdated session from another service's history.
-  /// An `import` session counts towards play state exactly as a live one does
-  /// and is never forwarded to connected scrobblers - a history moving in has
-  /// usually been scrobbled once already, and re-sending it would be a second
-  /// copy on somebody else's service.
+  /// An `import` session counts towards play state as a live one does, except
+  /// that its `finished` makes it a listen, and is never forwarded to connected
+  /// scrobblers - a history moving in has usually been scrobbled once already,
+  /// and re-sending it would be a second copy on somebody else's service.
   final String source;
 }
 
@@ -323,15 +340,20 @@ class PlayState {
   /// a book-timeline position spanning all parts.
   final int positionMs;
 
-  /// Whether the item has crossed its played threshold. The server derives this
-  /// from the position reached against the item's full duration (per-medium
-  /// thresholds), never from a listened-milliseconds ratio, so silence trimming
-  /// and speed changes cannot distort it.
+  /// Whether the item counts as played at least once. Music goes by time heard:
+  /// a listen that counted (see `ListenSession`). For podcasts and audiobooks
+  /// the server derives it from the position reached against the item's full
+  /// duration (per-medium thresholds), never from a listened-milliseconds
+  /// ratio, so silence trimming and speed changes cannot distort it.
   final bool played;
 
-  /// Whether the item was completed. For multi-file audiobooks the server
-  /// derives completion from the book-timeline position; a client-reported
-  /// finished flag alone does not finish a book.
+  /// Whether the item was completed. A book or an episode is finished from the
+  /// last hundredth on. For multi-file audiobooks that is the book-timeline
+  /// position. A listen session reported `finished` finishes an episode
+  /// wherever its position stands, since a streamed file can be shorter than
+  /// its feed says, and does not finish a book. Listening does not finish a
+  /// track: reaching its end clears its place. Playing a finished item again
+  /// clears this (see `PUT /items/{pid}/play-state`).
   final bool finished;
 
   /// How many times the item has been played.

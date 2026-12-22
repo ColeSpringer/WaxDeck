@@ -332,6 +332,8 @@ class _ActionBar extends ConsumerWidget {
         .watch(pendingActionsProvider)
         .contains(PendingAction.markPlayed(episode.pid));
     final l10n = context.l10n;
+    // Being heard again, it keeps its played mark and can be marked done.
+    final heard = progress.played && !resuming;
 
     return WaxActionBar(
       actions: <WaxAction>[
@@ -364,16 +366,16 @@ class _ActionBar extends ConsumerWidget {
           onRemove: () => unawaited(actions.removeDownload(context, episode)),
         ),
         WaxAction(
-          label: progress.played ? l10n.podcastPlayed : l10n.podcastMarkPlayed,
+          label: heard ? l10n.podcastPlayed : l10n.podcastMarkPlayed,
           glyph: WaxIcons.check,
           semanticsId: SemanticsIds.episodeMarkPlayed,
           // Played is a state to read, never the disabled tint.
-          state: progress.played
+          state: heard
               ? const WaxActionState.done()
               : marking
               ? const WaxActionState.busy()
               : const WaxActionState.ready(),
-          onPressed: progress.played
+          onPressed: heard
               ? null
               : () => unawaited(
                   actions.markPlayed(context, episode, progressKey),

@@ -620,6 +620,34 @@ void main() {
       await tester.pump();
     });
 
+    testWidgets('a listens marker asks for the newest listen again', (
+      tester,
+    ) async {
+      final b = await _bindWeb();
+      b.container.listen(newestListenProvider, (_, _) {});
+      expect(await b.container.read(newestListenProvider.future), isNull);
+      b.repo.listenLog = [
+        ListenLogEntry(
+          sessionId: 's-1',
+          pid: 'rs-1',
+          mediaType: StatsMediaType.radio,
+          startedAt: DateTime.utc(2026, 7, 20),
+          msPlayed: 60000,
+          finished: false,
+          client: '',
+          source: 'radio',
+        ),
+      ];
+
+      b.bus.add(const ServerSyncEvent(kind: 'listens'));
+      await tester.pump(const Duration(seconds: 6));
+
+      expect(b.container.read(newestListenProvider).value?.pid, 'rs-1');
+      expect(b.repo.listenLogCalls.last.limit, 1);
+      b.container.dispose();
+      await tester.pump();
+    });
+
     testWidgets('a listens marker reads a scrolled listen log through what '
         'it has loaded', (tester) async {
       final b = await _bindWeb();

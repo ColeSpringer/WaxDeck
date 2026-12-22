@@ -87,18 +87,40 @@ void main() {
     );
   });
 
-  test('a start with a given position reads no play state', () async {
-    // The overlap must not have turned a read the old path skipped
-    // into one that always goes out.
-    final repo = FakeRepository()
-      ..addSubscription(testShow(_showPid))
-      ..episodesByShow[_showPid] = [testEpisode(_episodePid)];
+  test(
+    'a start with a given position never waits on the stored place',
+    () async {
+      // An episode's earlier place is read beside the start, for one left
+      // again at once.
+      final repo = FakeRepository()
+        ..addSubscription(testShow(_showPid))
+        ..episodesByShow[_showPid] = [testEpisode(_episodePid)]
+        ..playStateReadGate = Completer<void>();
+      final engine = FakeEngine();
+      final session = PlaybackSession(
+        repository: repo,
+        engine: engine,
+        item: testEpisode(_episodePid),
+        clientId: 'test',
+        initialPositionMs: 5000,
+      );
+      addTearDown(session.dispose);
+
+      await session.start();
+      expect(engine.playing, isTrue);
+      expect(engine.position, const Duration(seconds: 5));
+      expect(repo.playStateReads, [_episodePid]);
+    },
+  );
+
+  test('a track started at its head reads no play state', () async {
+    final repo = FakeRepository();
     final session = PlaybackSession(
       repository: repo,
       engine: FakeEngine(),
-      item: testEpisode(_episodePid),
+      item: testItem('tr-A'),
       clientId: 'test',
-      initialPositionMs: 5000,
+      initialPositionMs: 0,
     );
     addTearDown(session.dispose);
 

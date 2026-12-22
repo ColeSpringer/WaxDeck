@@ -97,7 +97,7 @@ func (l *Playback) QueueEntriesVisible(userID string, pids []string) map[string]
 // playing remote session, and resolving fresh keeps organize moves
 // and permission changes honest mid-session. A cache here would buy
 // microseconds and cost an invalidation contract.
-func (l *Playback) PlayerProgress(userID, pid string, positionMS int64) {
+func (l *Playback) PlayerProgress(userID, pid string, positionMS int64, takenUp time.Time) {
 	// Progress is a buffered facade tick keyed by catalog user; resolve
 	// lazily and drop on failure (the periodic checkpoint is durable).
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -110,7 +110,7 @@ func (l *Playback) PlayerProgress(userID, pid string, positionMS int64) {
 	if err != nil {
 		return
 	}
-	// Under the item's stripe even though it decides nothing: the tick
+	// Under the item's stripe, and not only for what it reads: the tick
 	// lands in the catalog's pending buffer and is persisted by
 	// whatever flush comes next, from anywhere, so a tick buffered
 	// while an undo held the stripe would be written after the undo's
@@ -120,17 +120,22 @@ func (l *Playback) PlayerProgress(userID, pid string, positionMS int64) {
 	// seconds per playing remote session.
 	unlock := l.lockPlayed(uc.ID, it.PID)
 	defer unlock()
-	l.lib.Playback().Progress(model.PID(uc.CatalogPID), it.PID, positionMS)
+	st, err := l.lib.Playback().State(ctx, model.PID(uc.CatalogPID), it.PID)
+	if err != nil || (placeWrite{takenUp: takenUp}).overtaken(it, st) {
+		return
+	}
+	l.lib.Playback().Progress(model.PID(uc.CatalogPID), it.PID, placeAt(it, positionMS))
 }
 
 // PlayerCheckpoint persists a remote session's position now (pause,
-// stop, track change) and emits the play-state event.
-func (l *Playback) PlayerCheckpoint(ctx context.Context, userID, pid string, positionMS int64) {
+// stop, the session's end) and emits the play-state event. Nothing is
+// written over an item finished somewhere else since takenUp.
+func (l *Playback) PlayerCheckpoint(ctx context.Context, userID, pid string, positionMS int64, takenUp time.Time) {
 	uc, err := l.Grants.UserCtxByID(ctx, userID)
 	if err != nil {
 		return
 	}
-	if _, err := l.Checkpoint(ctx, uc, pid, positionMS, nil); err != nil {
+	if _, err := l.checkpoint(ctx, uc, pid, positionMS, placeWrite{reopens: true, takenUp: takenUp}); err != nil {
 		l.log.Warn("player checkpoint", "pid", pid, "err", err)
 	}
 }
@@ -182,4 +187,65 @@ func (l *Playback) PlayerListen(ctx context.Context, userID, pid string, msPlaye
 
 func newConnectListenID() string {
 	return ulid.MustNew(ulid.Timestamp(time.Now()), rand.Reader).String()
+}
+
+// leftHeardFloor is how much of an episode or a long track must be heard
+// before leaving it moves the listener's place on it.
+const leftHeardFloor = 30 * time.Second
+
+// PlayerLeft keeps the place of an item a remote session moved off. A
+// track under musicLongTrack has none; a book stands where it stood; an
+// episode or a longer track does once leftHeardFloor of it was heard, else
+// where it was before, so looking through a queue costs no place. One
+// that reached its end is ended, not left: an episode or a book is
+// written at its end, which finishes it, and a track has no place there.
+// Where the session had written its place already, all it can do is give
+// an earlier one back, and not over one written elsewhere since.
+func (l *Playback) PlayerLeft(ctx context.Context, userID string, e connect.LeftEntry) {
+	uc, err := l.Grants.UserCtxByID(ctx, userID)
+	if err != nil {
+		return
+	}
+	it, err := l.Grants.getVisibleItem(ctx, uc, e.PID)
+	if err != nil {
+		return
+	}
+	place := e.StoodMS
+	switch {
+	case it.Kind == model.KindTrack && (e.Ended || !recencyPrimary(it)):
+		place = 0
+	case e.Ended:
+		place = max(place, it.DurationMS)
+	case it.Kind != model.KindBook && e.HeardMS < leftHeardFloor.Milliseconds():
+		place = e.HadMS
+	}
+	w := placeWrite{reopens: true, takenUp: e.TakenUp}
+	if e.Kept {
+		if place == e.StoodMS {
+			return
+		}
+		w.from = &e.StoodMS
+	}
+	if _, err := l.checkpoint(ctx, uc, e.PID, place, w); err != nil {
+		l.log.Warn("player leaving an item", "pid", e.PID, "err", err)
+	}
+}
+
+// PlayerPlace is where a remote session starts an item it skips onto: the
+// listener's place on it, none for a finished item, one at its end, or a
+// track under musicLongTrack.
+func (l *Playback) PlayerPlace(ctx context.Context, userID, pid string) int64 {
+	uc, err := l.Grants.UserCtxByID(ctx, userID)
+	if err != nil {
+		return 0
+	}
+	it, err := l.Grants.getVisibleItem(ctx, uc, pid)
+	if err != nil || (it.Kind == model.KindTrack && !recencyPrimary(it)) {
+		return 0
+	}
+	st, err := l.lib.Playback().State(ctx, model.PID(uc.CatalogPID), it.PID)
+	if err != nil || st == nil || st.Finished || atSpokenEnd(it, st.PositionMS) {
+		return 0
+	}
+	return placeAt(it, st.PositionMS)
 }

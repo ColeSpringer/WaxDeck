@@ -111,6 +111,7 @@ type queueState struct {
 	Repeat       string
 	Shuffle      bool
 	QueueVersion int64
+	Source       *QueueSource
 }
 
 // session is the manager's in-memory record of one playback session.
@@ -131,6 +132,25 @@ type session struct {
 	timeline     *TimelineMedia
 	slots        []mediaSlot
 	mediaIndex   int
+	// entry is the current entry's place; nil until that is read, when
+	// nothing may be written for it, and for a mirror, whose client keeps
+	// its own places.
+	entry *entryPlace
+	// moving counts the loads under way that move the session. The device
+	// reports in terms of the old load or the new one meanwhile, and the
+	// session's index is not settled, so nothing it says is read.
+	moving int
+	// idle says the device holds no playback (DriverEvent.Idle): it has
+	// nothing to resume or to seek in, so playing on is a load.
+	idle bool
+
+	// heard is how long the queue has played by the client's reports
+	// since it became this session's.
+	heard time.Duration
+	// still is where a paused session stands and since when (settle).
+	still stillness
+	// heardOutAt is when another device last heard this queue out.
+	heardOutAt time.Time
 
 	createdAt time.Time
 	updatedAt time.Time
@@ -160,10 +180,10 @@ type Session struct {
 	UpdatedAt    time.Time
 }
 
-// EndedSession is one session's final state, read back from the
-// history rows: the live map holds nothing once a session ends. It
-// has no live half by construction - no `playing`, nothing to
-// extrapolate, no queue version - because restoring one means
+// EndedSession is one stopped queue: an ended session's final state,
+// read back from the history rows, or that of a session paused on
+// another device. It has no live half by construction - no `playing`,
+// nothing to extrapolate, no queue version - because restoring one means
 // starting a new session from this queue, not reviving this one.
 type EndedSession struct {
 	ID           string
@@ -177,6 +197,16 @@ type EndedSession struct {
 	Repeat       string
 	Shuffle      bool
 	Entries      []QueueEntry
+	// Source is what the queue was built from, nil for one put together
+	// by hand.
+	Source *QueueSource
+}
+
+// on reports whether the session is live and still on the entry a command
+// found it on: entry index of the queue at version. The caller holds the
+// service's lock.
+func (sess *session) on(index int, version int64) bool {
+	return !sess.ended && sess.q.Index == index && sess.q.QueueVersion == version
 }
 
 // extrapolate returns the position the observation implies at now.
@@ -199,6 +229,14 @@ func (q *queueState) extrapolate(now time.Time) int64 {
 	return pos
 }
 
+// currentPID is the pid of the entry the queue is on, or "".
+func (q *queueState) currentPID() string {
+	if q.Index >= 0 && q.Index < len(q.Entries) {
+		return q.Entries[q.Index].PID
+	}
+	return ""
+}
+
 func (q *queueState) currentDurationMS() int64 {
 	if q.Index >= 0 && q.Index < len(q.Entries) {
 		return q.Entries[q.Index].DurationMS
@@ -216,6 +254,7 @@ type persistedState struct {
 	Repeat       string           `json:"repeat,omitempty"`
 	Shuffle      bool             `json:"shuffle,omitempty"`
 	QueueVersion int64            `json:"queueVersion"`
+	Source       *QueueSource     `json:"source,omitempty"`
 }
 
 type persistedEntry struct {
@@ -234,6 +273,7 @@ func (s *session) persisted() string {
 		Repeat:       s.q.Repeat,
 		Shuffle:      s.q.Shuffle,
 		QueueVersion: s.q.QueueVersion,
+		Source:       s.q.Source,
 	}
 	for _, e := range s.q.Entries {
 		ps.Entries = append(ps.Entries, persistedEntry(e))
@@ -295,6 +335,8 @@ type wireEndpointCommand struct {
 	Rate       *float64 `json:"rate,omitempty"`
 	Repeat     string   `json:"repeat,omitempty"`
 	Shuffle    *bool    `json:"shuffle,omitempty"`
+	// Source rides a load, so a queue handed over keeps its name.
+	Source *QueueSource `json:"source,omitempty"`
 }
 
 // WireSessionPayload converts a snapshot into the wire session object
