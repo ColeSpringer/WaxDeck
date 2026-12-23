@@ -74,6 +74,68 @@ export class Seed {
     return pid;
   }
 
+  /// An artist of the caller's own: a short tone of noise tagged with `name`,
+  /// uploaded and filed as it stands, so no other spec's account meets the
+  /// artist. Answers the artist's pid. `name` should be new each run, and the
+  /// account needs the upload right.
+  async artistOfOwn(name: string): Promise<string> {
+    const bytes = taggedNoise({
+      INAM: `${name} take`,
+      IART: name,
+      IPRD: `${name} tape`,
+    });
+    const upload = await this.api.post('/uploads', {
+      data: {
+        fileName: `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.wav`,
+        sizeBytes: bytes.length,
+        mediaType: 'music',
+      },
+    });
+    const put = await this.api.raw.put('/uploads/{uploadId}/data', {
+      path: { uploadId: upload.id },
+      query: { offset: 0 },
+      headers: { 'content-type': 'application/octet-stream' },
+      // Only JSON bodies are typed; Playwright sends a Buffer as it is.
+      data: bytes as never,
+    });
+    expect(put.ok(), 'the upload should land').toBeTruthy();
+    const done = await this.api.post('/uploads/{uploadId}/complete', {
+      path: { uploadId: upload.id },
+    });
+    const entryId = done.reviewEntryId!;
+    await expect
+      .poll(
+        async () => {
+          const entry = await this.api.tryGet('/review/queue/{entryId}', { path: { entryId } });
+          return entry === undefined || entry.identifying ? 'identifying' : entry.status;
+        },
+        { timeout: T.fetch, message: 'the upload should wait for review' },
+      )
+      .toBe('pending');
+    await retryCatalogBusy(() =>
+      this.api.post('/review/queue/{entryId}/decide', {
+        path: { entryId },
+        data: { action: 'as-is' },
+      }),
+    );
+    let artistPid = '';
+    await expect
+      .poll(
+        async () => {
+          const entry = await this.api.tryGet('/review/queue/{entryId}', { path: { entryId } });
+          const pid = entry?.tracks?.[0]?.pid;
+          if (pid === undefined) return '';
+          const item = await this.api.tryGet('/items/{pid}', { path: { pid } });
+          artistPid = item?.artistPid ?? '';
+          return item?.artist ?? '';
+        },
+        { timeout: T.fetch, message: `the track should be filed under ${name}` },
+      )
+      .toBe(name);
+    expect(artistPid).toMatch(/^ar-/);
+    return artistPid;
+  }
+
   /// Fetch an episode to the server and wait for the worker to land it.
   async fetchEpisode(showPid: string, episodePid: string): Promise<void> {
     await this.api.post('/episodes/{pid}/fetch', { path: { pid: episodePid } });
@@ -568,4 +630,35 @@ export class Seed {
       );
     }
   }
+}
+
+/// A second of mono 8 kHz noise as a WAV carrying `tags` in its INFO list.
+/// Noise, so no two calls make the same audio for the duplicate check.
+function taggedNoise(tags: Record<string, string>): Buffer {
+  const chunk = (id: string, body: Buffer) => {
+    const head = Buffer.alloc(8);
+    head.write(id, 0, 'ascii');
+    head.writeUInt32LE(body.length, 4);
+    return Buffer.concat([head, body, Buffer.alloc(body.length % 2)]);
+  };
+  const rate = 8000;
+  const format = Buffer.alloc(16);
+  format.writeUInt16LE(1, 0); // PCM
+  format.writeUInt16LE(1, 2); // one channel
+  format.writeUInt32LE(rate, 4);
+  format.writeUInt32LE(rate * 2, 8);
+  format.writeUInt16LE(2, 12);
+  format.writeUInt16LE(16, 14);
+  const samples = Buffer.alloc(rate * 2);
+  for (let i = 0; i < rate; i++) samples.writeInt16LE(Math.floor(Math.random() * 800) - 400, i * 2);
+  const info = Object.entries(tags).map(([id, value]) => chunk(id, Buffer.from(`${value}\0`, 'utf8')));
+  return chunk(
+    'RIFF',
+    Buffer.concat([
+      Buffer.from('WAVE', 'ascii'),
+      chunk('fmt ', format),
+      chunk('data', samples),
+      chunk('LIST', Buffer.concat([Buffer.from('INFO', 'ascii'), ...info])),
+    ]),
+  );
 }

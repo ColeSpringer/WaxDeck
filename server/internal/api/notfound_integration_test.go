@@ -107,6 +107,8 @@ func TestNotFoundAnswers(t *testing.T) {
 		{"ClearEntityArtwork", "DELETE", "/entities/album/" + al + "/artwork", nil, "no album with pid " + al},
 		{"GetEntityArtworkLock", "GET", "/entities/album/" + al + "/artwork/lock", nil, "no album with pid " + al},
 		{"SetEntityArtworkLock", "PUT", "/entities/album/" + al + "/artwork/lock", map[string]any{"locked": true}, "no album with pid " + al},
+		{"RefreshEntityArtwork", "POST", "/entities/artist/" + ar + "/artwork/refresh", nil, "no artist with pid " + ar},
+		{"RefreshEntityArtwork of a show", "POST", "/entities/podcast/" + pc + "/artwork/refresh", nil, "no podcast with pid " + pc},
 		{"SetItemTag", "PUT", "/items/" + tr + "/tags/mood", map[string]any{"values": []string{"calm"}}, "no item with pid " + tr},
 		{"ClearItemTag", "DELETE", "/items/" + tr + "/tags/mood", nil, "no item with pid " + tr},
 		{"SetItemAcquisition", "PUT", "/items/" + tr + "/acquisition", map[string]any{"sourceType": "manual"}, "no item with pid " + tr},

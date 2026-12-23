@@ -209,6 +209,7 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
       albumPid: entities?.albumPid,
       releaseGroupPid: entities?.releaseGroupPid,
       mayCurate: mayCurateItems,
+      sourceType: itemSourceTypes[pid] ?? 'local',
       acquisition: itemAcquisition[pid],
     );
   }
@@ -561,6 +562,9 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
   /// caption. Absent is the ordinary state of a plainly ripped item.
   final Map<String, ItemAcquisition> itemAcquisition = {};
 
+  /// How each item arrived, `local` when absent.
+  final Map<String, String> itemSourceTypes = {};
+
   /// Every origin correction, so a test can assert what the sheet sent
   /// rather than only what it drew afterwards.
   final List<
@@ -659,11 +663,18 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
     String entityType,
     String entityPid, {
     String role = 'front',
+    bool lock = false,
   }) async {
     await entityArtworkGate?.future;
     final error = metadataError;
     if (error != null) throw error;
     clearEntityArtworkCalls.add((entityType: entityType, entityPid: entityPid));
+    if (lock) entityArtworkLocks['$entityType/$entityPid/$role'] = true;
+    artRoles.removeWhere((r) => r.role == role);
+    // A pin with nothing behind it keeps a row, as the server answers it.
+    if (entityArtworkLocks['$entityType/$entityPid/$role'] ?? false) {
+      artRoles.add(ArtRoleInfo(role: role, locked: true));
+    }
   }
 
   @override
@@ -684,6 +695,58 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
     if (error != null) throw error;
     entityArtworkLocks['$entityType/$entityPid/$role'] = locked;
     return locked;
+  }
+
+  /// Every ask for an entity's automatic picture.
+  final List<({String entityType, String entityPid, bool replace})>
+  refreshEntityArtworkCalls = [];
+
+  /// What [refreshEntityArtwork] answers, and what fills the front slot
+  /// when that is `found`. A picture already there stays without `replace`,
+  /// as the server leaves it.
+  String artworkRefreshOutcome = 'found';
+  ArtRoleInfo artworkRefreshPicture = const ArtRoleInfo(
+    role: 'front',
+    format: 'jpeg',
+    width: 600,
+    height: 600,
+    source: 'enrichment',
+    provider: 'deezer',
+  );
+
+  /// Refuses [refreshEntityArtwork], leaving everything as it was.
+  WaxDeckApiException? artworkRefreshError;
+
+  /// Holds [refreshEntityArtwork] until completed.
+  Completer<void>? artworkRefreshGate;
+
+  @override
+  Future<ArtworkRefresh> refreshEntityArtwork(
+    String entityType,
+    String entityPid, {
+    bool replace = false,
+  }) async {
+    refreshEntityArtworkCalls.add((
+      entityType: entityType,
+      entityPid: entityPid,
+      replace: replace,
+    ));
+    await artworkRefreshGate?.future;
+    final error = artworkRefreshError;
+    if (error != null) throw error;
+    final held = artRoles.any((r) => r.role == 'front' && r.format != null);
+    if (held && !replace) return const ArtworkRefresh(outcome: 'found');
+    final pin = '$entityType/$entityPid/front';
+    if (artworkRefreshOutcome == 'found') {
+      artRoles
+        ..removeWhere((r) => r.role == 'front')
+        ..add(artworkRefreshPicture);
+      entityArtworkLocks[pin] = false;
+    } else if (!held && replace && artworkRefreshOutcome == 'none') {
+      artRoles.removeWhere((r) => r.role == 'front');
+      entityArtworkLocks[pin] = false;
+    }
+    return ArtworkRefresh(outcome: artworkRefreshOutcome);
   }
 
   /// Holds [setItemAcquisition] until completed.

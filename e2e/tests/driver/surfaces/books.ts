@@ -260,6 +260,20 @@ export class Books extends Surface {
     return `${DEST.books.path}/authors/${encodeURIComponent(key)}`;
   }
 
+  /// The menu on an author's or a narrator's page, an administrator's.
+  personOverflow(): Locator {
+    return this.ctx.page.locator(sem(SemanticsIds.entityOverflow));
+  }
+
+  /// Open the editor on the person whose page is up, through that menu.
+  async editPerson(settled: Locator): Promise<void> {
+    await chooseFromMenu(
+      this.personOverflow(),
+      this.ctx.page.locator(sem(SemanticsIds.entityEditMetadata)),
+      { settled },
+    );
+  }
+
   /// Open an author from the Authors index, settling on their page. The
   /// index is built lazily and lists every worker's authors, so the row
   /// is wheeled into reach first; two rows of one name fail here, by

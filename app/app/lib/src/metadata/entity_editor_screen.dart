@@ -36,8 +36,8 @@ enum EditableEntity {
   /// The entity type the edit endpoints take.
   final String wire;
 
-  /// The browse dimension whose bucket read names this entity: an
-  /// entity has no detail read, so the name comes off its own items.
+  /// The browse dimension its items are read through: whether it still
+  /// has any, and a release group's name, which nothing else reads.
   final MusicDimension dimension;
 
   List<String> get fields => switch (this) {
@@ -83,12 +83,11 @@ final entityCurationProvider = FutureProvider.autoDispose
       };
     }, retry: retryUnlessRefused);
 
-/// The entity's display name off one member item. An entity has no
-/// detail read, and the bucket listing pages at the queue cap - five
-/// hundred items is a lot to hold for a title bar - so this asks for
-/// exactly one.
-final _entityNameProvider = FutureProvider.autoDispose
-    .family<String?, ({EditableEntity entity, String pid})>((ref, key) async {
+/// Whether any member lists under the entity, which tells one that is gone
+/// from one whose card is only still being read. The listing pages at the
+/// queue cap, so this asks for exactly one.
+final _hasMemberProvider = FutureProvider.autoDispose
+    .family<bool, ({EditableEntity entity, String pid})>((ref, key) async {
       final page = await ref
           .watch(repositoryProvider)
           .listItems(
@@ -96,48 +95,30 @@ final _entityNameProvider = FutureProvider.autoDispose
             facetKey: musicFacetKey(key.entity.dimension, key.pid),
             limit: 1,
           );
-      final first = page.items.firstOrNull;
-      return switch (key.entity) {
-        EditableEntity.artist => first?.artist,
-        EditableEntity.releaseGroup => first?.album,
-      };
+      return page.items.isNotEmpty;
     }, retry: retryUnlessRefused);
 
-/// The keying values the rename inputs start from, read off one member
-/// the way the album pane's rewrite section reads them. An entity has
-/// no detail read, and the values agree across members by construction
-/// - they are the key the entity groups on - so one member answers.
+/// The keying values a release group's rename inputs start from, read off
+/// one member the way the album pane's rewrite section reads them: they are
+/// item fields, and they agree across members by construction, being the
+/// key the group is made on. An artist's is its card's own name instead,
+/// never a member's `artist`, which is a credit and may name several people.
 final _renameSeedProvider = FutureProvider.autoDispose
-    .family<Map<String, String>, ({EditableEntity entity, String pid})>((
-      ref,
-      key,
-    ) async {
+    .family<Map<String, String>, String>((ref, pid) async {
+      const entity = EditableEntity.releaseGroup;
       final repo = ref.watch(repositoryProvider);
       final page = await repo.listItems(
-        facet: key.entity.dimension.wireName,
-        facetKey: musicFacetKey(key.entity.dimension, key.pid),
+        facet: entity.dimension.wireName,
+        facetKey: musicFacetKey(entity.dimension, pid),
         limit: 1,
       );
       final first = page.items.firstOrNull;
       if (first == null) return const {};
-      // A release group's two keying fields are item fields, so they
-      // come off the metadata read and seed the inputs directly.
-      if (key.entity == EditableEntity.releaseGroup) {
-        final metadata = await repo.getItemMetadata(first.pid);
-        return {
-          for (final field in key.entity.renameFields)
-            field: metadata.fields[field] ?? '',
-        };
-      }
-      // An artist's is not. A member's `artist` is its display credit -
-      // the raw ARTIST string - which on a collaboration names several
-      // people, and this entity is only one of them. Seeding the box
-      // with it would offer a curator the wrong baseline to edit, and
-      // the rename applies with force, so a typo fix would move the
-      // whole artist onto a name that was never its own. Left empty:
-      // the rename states the new name outright, and every keystroke
-      // is a deliberate change rather than a diff against a guess.
-      return const {'name': ''};
+      final metadata = await repo.getItemMetadata(first.pid);
+      return {
+        for (final field in entity.renameFields)
+          field: metadata.fields[field] ?? '',
+      };
     }, retry: retryUnlessRefused);
 
 /// The artist and release-group editors, deep-linkable at
@@ -342,20 +323,33 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
     }
   }
 
+  /// The artist's name off their card. A card read again and failing keeps
+  /// the name it had, or the form goes from under whoever types in it.
+  static AsyncValue<Map<String, String>> _nameOf(
+    AsyncValue<EntityCard?> card,
+  ) => card.hasValue
+      ? AsyncData({'name': card.value?.title ?? ''})
+      : card.whenData((_) => const {});
+
   /// The rename section: the values that key the entity, which the
   /// edit endpoint above cannot take because they live on the members.
   Widget _renameSection() {
     final l10n = context.l10n;
-    final seedKey = (entity: widget.entity, pid: widget.pid);
     final artist = widget.entity == EditableEntity.artist;
-    // Through the container: a rename may land once this screen has gone.
-    final container = ProviderScope.containerOf(context, listen: false);
+    final seed = artist
+        ? _nameOf(ref.watch(entityCardProvider(widget.pid)))
+        : ref.watch(_renameSeedProvider(widget.pid));
     return EntityRenameSection(
       entityType: widget.entity.wire,
       pid: widget.pid,
       fields: widget.entity.renameFields,
-      seed: ref.watch(_renameSeedProvider(seedKey)),
-      onRetrySeed: () => ref.invalidate(_renameSeedProvider(seedKey)),
+      seed: seed,
+      sendsUnchanged: artist,
+      onRetrySeed: () => ref.invalidate(
+        artist
+            ? entityCardProvider(widget.pid)
+            : _renameSeedProvider(widget.pid),
+      ),
       copy: RenameSectionCopy(
         title: l10n.musicEntityRenameTitle,
         help: artist
@@ -365,7 +359,10 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
         confirmTitle: l10n.musicEntityRenameConfirmTitle,
         confirmBody: l10n.musicEntityRenameConfirmBody,
         merged: (l10n) => l10n.musicEntityRenameMerged,
-        renamed: l10n.musicEntityRenameDone,
+        // The members leave out the credits, which is all a narrator has.
+        renamed: artist
+            ? (_) => l10n.musicEntityRenameArtistDone
+            : l10n.musicEntityRenameDone,
       ),
       ids: RenameSectionIds(
         field: SemanticsIds.entityRenameField,
@@ -376,8 +373,6 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
       busy: _busy,
       onBusyChanged: (busy) => setState(() => _busy = busy),
       follow: () => EditFollow.of(context, pid: widget.pid),
-      // The title's own read, which no other screen holds.
-      onRenamed: () => container.invalidate(_entityNameProvider(seedKey)),
     );
   }
 
@@ -427,18 +422,18 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
     ref.listen(entityCurationProvider(_curationKey), (previous, next) {
       if (next.value case final rows?) setState(() => _adoptStored(rows));
     });
-    // One member item names the entity; a read still loading names
-    // the screen after the editor instead of blanking the title.
-    final named = ref.watch(
-      _entityNameProvider((entity: widget.entity, pid: widget.pid)),
+    // The entity's own card names it, as on its page. A card still being
+    // read, or one that could not be, names the screen after the editor.
+    final named = ref.watch(entityCardProvider(widget.pid));
+    final listed = ref.watch(
+      _hasMemberProvider((entity: widget.entity, pid: widget.pid)),
     );
-    final name = named.value;
     // With no member listed under it, whether the entity is there is its
     // card's to say, as on its page: one that answered nothing is gone
     // (deleted or merged away elsewhere), and one still being read is
     // waited for. A card read that failed says neither, and the form stays.
-    final card = named.hasValue && !named.hasError && name == null
-        ? ref.watch(entityCardProvider(widget.pid))
+    final card = listed.hasValue && !listed.hasError && !listed.value!
+        ? named
         : null;
     final unproven = card == null || card.hasError
         ? null
@@ -449,7 +444,7 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
             onRetry: () => ref.invalidate(entityCardProvider(widget.pid)),
           );
     return WaxScaffold(
-      title: name ?? l10n.metadataTitle,
+      title: named.value?.title ?? l10n.metadataTitle,
       largeTitle: false,
       semanticsId: SemanticsIds.entityEditor,
       onBack: () => context.back(fallback: WaxRoute.music),
@@ -491,9 +486,8 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
     return ReadingColumn(
       child: SectionColumn(
         children: <Widget>[
-          // The cover, for the one entity whose picture is its own: a
-          // release group draws its releases' art and manages nothing
-          // here.
+          // The picture, for the one entity that has its own: a release
+          // group draws its releases' art and manages nothing here.
           if (artist) ...<Widget>[
             ArtworkManager(
               pid: widget.pid,
@@ -504,13 +498,14 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
                       ?.artSource !=
                   null,
               entityType: widget.entity.wire,
+              form: ArtworkForm.picture,
             ),
             const SizedBox(height: WaxSpace.s24),
           ],
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              SectionHeader(title: l10n.musicAlbumEditorNamesTitle),
+              SectionHeader(title: l10n.musicEntityEditorDetailsTitle),
               for (final field in widget.entity.fields) ...<Widget>[
                 if (field == 'type')
                   WaxChoice<String>(

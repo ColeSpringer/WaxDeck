@@ -135,6 +135,9 @@ func itemMetadataJSON(d service.ItemMetadataDTO) ItemMetadata {
 	setOpt(&out.ArtistPid, d.ArtistPID)
 	setOpt(&out.AlbumPid, d.AlbumPID)
 	setOpt(&out.ReleaseGroupPid, d.ReleaseGroupPID)
+	if d.SourceType != "" {
+		out.SourceType = &d.SourceType
+	}
 	if a := d.Acquisition; a != nil {
 		acq := ItemAcquisition{SourceType: a.SourceType}
 		if !a.AcquiredAt.IsZero() {
@@ -592,7 +595,7 @@ func (s *Server) ClearEntityArtwork(ctx context.Context, req ClearEntityArtworkR
 	if req.Params.Role != nil && !req.Params.Role.Valid() {
 		return nil, refuse(http.StatusBadRequest, "invalid-request", "unknown art role")
 	}
-	if err := s.svc.Editor.ClearEntityArtwork(ctx, uc, string(req.EntityType), req.EntityPid, enumStr(req.Params.Role)); err != nil {
+	if err := s.svc.Editor.ClearEntityArtwork(ctx, uc, string(req.EntityType), req.EntityPid, enumStr(req.Params.Role), derefBool(req.Params.Lock)); err != nil {
 		return nil, err
 	}
 	return ClearEntityArtwork204Response{}, nil
@@ -634,6 +637,19 @@ func (s *Server) SetEntityArtworkLock(ctx context.Context, req SetEntityArtworkL
 		Locked:     locked.Locked,
 		RoleLocked: new(locked.RoleLocked),
 	}), nil
+}
+
+func (s *Server) RefreshEntityArtwork(ctx context.Context, req RefreshEntityArtworkRequestObject) (RefreshEntityArtworkResponseObject, error) {
+	uc := userCtx(ctx)
+	if !entityArtworkPermitted(uc, string(req.EntityType)) {
+		return nil, refuse(http.StatusForbidden, "forbidden", entityArtworkRefusal(string(req.EntityType)))
+	}
+	outcome, err := s.svc.Editor.RefreshEntityArtwork(ctx, uc, string(req.EntityType), req.EntityPid,
+		req.Body != nil && derefBool(req.Body.Replace))
+	if err != nil {
+		return nil, err
+	}
+	return RefreshEntityArtwork200JSONResponse(ArtworkRefresh{Outcome: outcome}), nil
 }
 
 // --- custom tags ------------------------------------------------------------------

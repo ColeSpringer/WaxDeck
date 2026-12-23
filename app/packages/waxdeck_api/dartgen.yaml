@@ -530,6 +530,7 @@ operations:
   clearEntityArtwork:
     params:
       role: {default: front}
+      lock: {omitFalse: true}
   clearFinishedJobs: {unwrap: cleared}
   clearFinishedToolTasks:
     hand: true
@@ -782,6 +783,8 @@ operations:
   reconcileLibrary:
     params:
       pid: {as: libraryPid}
+  # The sources are asked one after another before it answers.
+  refreshEntityArtwork: {long: true}
   refreshToken: {hand: true}
   rematchItem: {unwrap: reviewEntryId}
   removeLibrary:

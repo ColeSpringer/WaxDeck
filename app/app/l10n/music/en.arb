@@ -244,11 +244,19 @@
   "@musicEmptyTitle": {
     "description": "Empty state of the music library, on the hub and on the tracks listing."
   },
+  "musicEntityEditorDetailsTitle": "Details",
+  "@musicEntityEditorDetailsTitle": {
+    "description": "Heading over an artist's or a release group's sort name, identifier and type."
+  },
   "musicEntityRenameApply": "Rename",
   "@musicEntityRenameApply": {
     "description": "Button applying the staged rename to every member."
   },
-  "musicEntityRenameArtistHelp": "Rewritten on every track. A name another artist has merges the two.",
+  "musicEntityRenameArtistDone": "Name saved",
+  "@musicEntityRenameArtistDone": {
+    "description": "Said once an artist, author or narrator has been renamed, or their name written into the files as it stood."
+  },
+  "musicEntityRenameArtistHelp": "Rewritten in every credit. A name in use merges both.",
   "@musicEntityRenameArtistHelp": {
     "description": "Blurb under the rename heading on an artist: the rename keeps the entity unless the new name is taken."
   },
@@ -315,11 +323,11 @@
   "@musicFieldArtistMbid": {
     "description": "The artist's identifier at MusicBrainz, on the artist editor."
   },
-  "musicFieldArtistName": "Artist name",
+  "musicFieldArtistName": "Name",
   "@musicFieldArtistName": {
     "description": "Label of the artist editor's rename input."
   },
-  "musicFieldArtistWriteBackHelp": "Also rewrites the matching sort tag in every file crediting this artist",
+  "musicFieldArtistWriteBackHelp": "Also rewrites the matching sort tag in every file crediting this name",
   "@musicFieldArtistWriteBackHelp": {
     "description": "Info tip on the artist editor's write-back switch: the sort tag is rewritten in every file that credits the artist."
   },

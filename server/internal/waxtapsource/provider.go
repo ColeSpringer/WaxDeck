@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"math/rand/v2"
 	"net/url"
@@ -19,6 +20,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/colespringer/waxbin/model"
@@ -71,8 +73,9 @@ type Config struct {
 	Logger *slog.Logger
 }
 
-// PendingLive stores the entries Enumerate passed over while they were
-// live or upcoming, keyed by the listing's playlist id. *db.DB
+// PendingLive stores the entries Enumerate leaves to its second look, those
+// passed over while live or upcoming and those a playlist has that its
+// listing did not reach, keyed by the listing's playlist id. *db.DB
 // implements it, and owns the horizon: an entry a listing last showed
 // live longer ago than that is no longer listed, and a sweep outside
 // the provider deletes it.
@@ -80,9 +83,9 @@ type PendingLive interface {
 	// YouTubePending lists one playlist's held ids at nowNS, least
 	// recently probed first, leaving out those past the horizon.
 	YouTubePending(ctx context.Context, sourceID string, nowNS int64) ([]string, error)
-	// RememberYouTubePending holds ids a listing showed live at nowNS.
-	// One already held takes the sighting, which restarts its horizon,
-	// and keeps its probe stamp.
+	// RememberYouTubePending holds ids a listing showed at nowNS. One
+	// already held takes the sighting, which restarts its horizon, and
+	// keeps its probe stamp.
 	RememberYouTubePending(ctx context.Context, sourceID string, ids []string, nowNS int64) error
 	// MarkYouTubePendingProbed stamps a look that left an id held.
 	MarkYouTubePendingProbed(ctx context.Context, sourceID, videoID string, nowNS int64) error
@@ -111,11 +114,19 @@ type Provider struct {
 	tap        tap
 	cfg        Config
 	log        *slog.Logger
-	categories []waxtap.Category // SponsorBlock cut categories; empty = no cut
+	categories []waxtap.Category       // SponsorBlock cut categories; empty = no cut
+	held       syncsource.HeldEpisodes // nil until AskCatalog
+	asked      sync.Map                // the listedVideo keys holdMissing has held
 	now        func() time.Time
 }
 
-var _ source.Provider = (*Provider)(nil)
+// listedVideo is one video of one playlist.
+type listedVideo struct{ playlist, video string }
+
+var (
+	_ source.Provider         = (*Provider)(nil)
+	_ syncsource.CatalogAsker = (*Provider)(nil)
+)
 
 // tapTimeouts are the CLI's.
 var tapTimeouts = waxtap.Timeouts{
@@ -230,11 +241,20 @@ func (p *Provider) Resolve(ctx context.Context, req source.Request) (*source.Res
 	}, nil
 }
 
+// AskCatalog implements syncsource.CatalogAsker for subscriptions'
+// listings.
+func (p *Provider) AskCatalog(held syncsource.HeldEpisodes) { p.held = held }
+
 // Enumerate lists a channel or playlist for a subscription's poll, enriching
 // at most enrichLimit new entries. The ETag is the cursor plus the token of
 // any second-look hand-over, which the catalog returns only once stored.
+//
+// The catalog takes a listed entry as an update, so one listed bare is left
+// out when the catalog holds it, or it would blank what an earlier lookup
+// said. So is a bare one below an entry it holds: an earlier listing passed
+// it over, or it is new to a playlist and the second look's to take up.
 func (p *Provider) Enumerate(ctx context.Context, req source.Request) (*source.Enumeration, error) {
-	return p.enumerate(ctx, req, p.cfg.Pending, syncsource.EnumerateOptions{})
+	return p.enumerate(ctx, req, p.cfg.Pending, p.held, syncsource.EnumerateOptions{})
 }
 
 // EnumerateOnce is Enumerate for a one-shot read such as an acquisition.
@@ -244,10 +264,10 @@ func (p *Provider) Enumerate(ctx context.Context, req source.Request) (*source.E
 // opts.Progress, to opts.OnCut that it stopped at the cap, and to
 // opts.OnLeftOut each entry it leaves out.
 func (p *Provider) EnumerateOnce(ctx context.Context, req source.Request, opts syncsource.EnumerateOptions) (*source.Enumeration, error) {
-	return p.enumerate(ctx, req, nil, opts)
+	return p.enumerate(ctx, req, nil, nil, opts)
 }
 
-func (p *Provider) enumerate(ctx context.Context, req source.Request, pending PendingLive, eo syncsource.EnumerateOptions) (*source.Enumeration, error) {
+func (p *Provider) enumerate(ctx context.Context, req source.Request, pending PendingLive, held syncsource.HeldEpisodes, eo syncsource.EnumerateOptions) (*source.Enumeration, error) {
 	lastSeen, receipt := splitETag(req.ETag)
 	opts := enrichedOptions(pastCap(p.cfg.MaxItems), enrichLimit)
 	opts.OnProgress, opts.OnEnrichProgress = eo.Progress.OnPage, eo.Progress.OnLookup
@@ -283,10 +303,23 @@ func (p *Provider) enumerate(ctx context.Context, req source.Request, pending Pe
 		}
 	}
 	failures, wholesale := p.enrichFailures(pl)
-	deferred := false
+	// A channel's uploads are newest first. A playlist is in whatever order
+	// its owner keeps, so a poll looks for new videos in all of it.
+	anywhere := lastSeen != "" && pending != nil && !strings.HasPrefix(pl.ID, uploadsPrefix)
+	bare := func(e waxtap.PlaylistEntry) bool { return e.Video == nil }
+	var known map[string]time.Time
+	if held != nil && (anywhere || slices.ContainsFunc(pl.Entries, bare)) {
+		if known, err = held(ctx, identityKey(pl.ID)); err != nil {
+			return nil, err
+		}
+	}
+	deferred, old := false, false
 	listed := make(listings, len(pl.Entries))
 	for i := range pl.Entries {
 		entry := pl.Entries[i]
+		if _, ok := known[entry.VideoID]; ok {
+			old = true
+		}
 		if liveEntry(entry) {
 			// It cannot download until the broadcast ends; see the cursor below.
 			p.log.Debug("skipping live youtube entry", "video", entry.VideoID, "live", entry.LiveStatus.String())
@@ -333,6 +366,9 @@ func (p *Provider) enumerate(ctx context.Context, req source.Request, pending Pe
 				return nil, sourceErr(ctx, "waxtapsource.Enumerate", ferr)
 			}
 		}
+		if _, twice := listed[entry.VideoID]; held != nil && bare(entry) && (old || twice) {
+			continue
+		}
 		feed.Episodes = append(feed.Episodes, episodeOf(entry.VideoID, entry.Title, entry.Duration, entry.Video))
 		lend(entry.Video)
 		if entry.Video != nil {
@@ -354,6 +390,11 @@ func (p *Provider) enumerate(ctx context.Context, req source.Request, pending Pe
 		}
 	}
 	var handover int64
+	if anywhere && known != nil {
+		if err := p.holdMissing(ctx, pending, req.URL, pl.ID, known); err != nil {
+			p.log.Warn("looking for new entries in a youtube playlist", "playlist", pl.ID, "err", err)
+		}
+	}
 	if pending != nil {
 		// A subscribe or a re-add is no poll, and a throttled listing says a
 		// lookup would only be refused too: both leave the lookups to a poll
@@ -364,10 +405,15 @@ func (p *Provider) enumerate(ctx context.Context, req source.Request, pending Pe
 			return nil, sourceErr(ctx, "waxtapsource.Enumerate", err)
 		}
 		handover = token
-		// After the listing's own entries, so those lend the image first.
-		for _, a := range aired {
+		// After the listing's own entries, so those lend the image first, and
+		// then the newest of these, unless the catalog holds a newer one.
+		slices.SortStableFunc(aired, func(a, b airedEntry) int { return b.video.PublishDate.Compare(a.video.PublishDate) })
+		newest := slices.MaxFunc(append(slices.Collect(maps.Values(known)), time.Time{}), time.Time.Compare)
+		for i, a := range aired {
 			feed.Episodes = append(feed.Episodes, episodeOf(a.id, "", 0, a.video))
-			lend(a.video)
+			if i == 0 && !a.video.PublishDate.Before(newest) {
+				lend(a.video)
+			}
 		}
 	}
 	if lastSeen != "" && etag == lastSeen && len(feed.Episodes) == 0 {
@@ -440,6 +486,39 @@ func splitETag(etag string) (cursor string, receipt int64) {
 		receipt, _ = strconv.ParseInt(token, 10, 64)
 	}
 	return cursor, receipt
+}
+
+// uploadsPrefix starts the id of a channel's uploads list.
+const uploadsPrefix = "UU"
+
+// holdMissing holds for the second look what a playlist has that the
+// catalog lacks. Most grow at their end, which a poll that stops at its
+// cursor never reaches, and what this poll lists past its lookups gets its
+// own there. Each is held once, and settling it is the second look's. A
+// playlist is looked through as far as a listing goes.
+func (p *Provider) holdMissing(ctx context.Context, pending PendingLive, url, sourceID string, known map[string]time.Time) error {
+	pl, err := p.tap.Enumerate(ctx, url, waxtap.EnumerateOptions{MaxItems: pastCap(p.cfg.MaxItems)})
+	if err != nil {
+		return err
+	}
+	cut := keepCap(pl, p.cfg.MaxItems)
+	var missing []string
+	for _, e := range pl.Entries {
+		_, have := known[e.VideoID]
+		_, asked := p.asked.Load(listedVideo{sourceID, e.VideoID})
+		if !have && !asked {
+			missing = append(missing, e.VideoID)
+		}
+	}
+	if len(missing) > 0 {
+		if err := pending.RememberYouTubePending(ctx, sourceID, missing, p.now().UnixNano()); err != nil {
+			return err
+		}
+		for _, id := range missing {
+			p.asked.Store(listedVideo{sourceID, id}, true)
+		}
+	}
+	return pageFailed(pl, cut)
 }
 
 // probeLimit caps the held entries one poll looks up.

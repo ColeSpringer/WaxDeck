@@ -639,6 +639,7 @@ func TestShowArtworkHoldsThePodcastGrant(t *testing.T) {
 		{http.MethodGet, "/api/v1/items/" + g.show + "/art", nil},
 		{http.MethodGet, "/api/v1/entities/podcast/" + g.show + "/artwork/lock", nil},
 		{http.MethodPut, "/api/v1/entities/podcast/" + g.show + "/artwork/lock", map[string]any{"locked": false}},
+		{http.MethodPost, "/api/v1/entities/podcast/" + g.show + "/artwork/refresh", map[string]any{"replace": true}},
 		{http.MethodDelete, "/api/v1/entities/podcast/" + g.show + "/artwork", nil},
 	}
 	open := func(door struct {
@@ -995,6 +996,7 @@ func TestAnExplicitShowsArtworkFollowsItsDetail(t *testing.T) {
 		{http.MethodGet, "/api/v1/items/" + show + "/art", nil},
 		{http.MethodGet, "/api/v1/entities/podcast/" + show + "/artwork/lock", nil},
 		{http.MethodPut, "/api/v1/entities/podcast/" + show + "/artwork/lock", map[string]any{"locked": false}},
+		{http.MethodPost, "/api/v1/entities/podcast/" + show + "/artwork/refresh", map[string]any{"replace": true}},
 		{http.MethodDelete, "/api/v1/entities/podcast/" + show + "/artwork", nil},
 	}
 	open := func(method, path string, body any, token string) int {

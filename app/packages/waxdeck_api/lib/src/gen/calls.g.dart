@@ -2298,10 +2298,11 @@ mixin _MetadataCalls on _WaxDeckTransport implements MetadataApi {
     String entityType,
     String entityPid, {
     String? role = 'front',
+    bool? lock = false,
   }) => _send(
     'DELETE',
     '/entities/${Uri.encodeComponent(entityType)}/${Uri.encodeComponent(entityPid)}/artwork',
-    query: {'role': ?role},
+    query: {'role': ?role, 'lock': ?lock},
   );
 
   @override
@@ -2309,8 +2310,14 @@ mixin _MetadataCalls on _WaxDeckTransport implements MetadataApi {
     String entityType,
     String entityPid, {
     String role = 'front',
+    bool lock = false,
   }) => _guard(() async {
-    await _clearEntityArtwork(entityType, entityPid, role: role);
+    await _clearEntityArtwork(
+      entityType,
+      entityPid,
+      role: role,
+      lock: lock ? true : null,
+    );
   });
 
   Future<Response<Object?>> _getEntityArtworkLock(
@@ -2371,6 +2378,36 @@ mixin _MetadataCalls on _WaxDeckTransport implements MetadataApi {
       response,
       'setEntityArtworkLock',
       (v, at) => decodeArtworkLock(wireObject(v, at), _wire).locked,
+    );
+  });
+
+  Future<Response<Object?>> _refreshEntityArtwork(
+    String entityType,
+    String entityPid, {
+    ArtworkRefreshRequest? body,
+  }) => _send(
+    'POST',
+    '/entities/${Uri.encodeComponent(entityType)}/${Uri.encodeComponent(entityPid)}/artwork/refresh',
+    body: body == null ? null : encodeArtworkRefreshRequest(body),
+    contentType: 'application/json',
+    extra: const {_longOperation: true},
+  );
+
+  @override
+  Future<ArtworkRefresh> refreshEntityArtwork(
+    String entityType,
+    String entityPid, {
+    bool replace = false,
+  }) => _guard(() async {
+    final response = await _refreshEntityArtwork(
+      entityType,
+      entityPid,
+      body: ArtworkRefreshRequest(replace: replace),
+    );
+    return _decode(
+      response,
+      'refreshEntityArtwork',
+      (v, at) => decodeArtworkRefresh(wireObject(v, at), _wire),
     );
   });
 

@@ -1,6 +1,10 @@
 {
   "@@locale": "en",
   "@@x-template": "en.arb",
+  "bookAuthorEdit": "Edit author",
+  "@bookAuthorEdit": {
+    "description": "Menu entry on an author's page that opens their editor, for administrators."
+  },
   "bookAuthorUnknown": "Unknown author",
   "@bookAuthorUnknown": {
     "description": "Title of the author page holding the books with no author tagged, and the name of its row in the Authors index."
@@ -187,6 +191,10 @@
   "bookMore": "More",
   "@bookMore": {
     "description": "Accessible name of a book's overflow menu."
+  },
+  "bookNarratorEdit": "Edit narrator",
+  "@bookNarratorEdit": {
+    "description": "Menu entry on a narrator's page that opens their editor, for administrators."
   },
   "bookNarratorUnknown": "No narrator",
   "@bookNarratorUnknown": {

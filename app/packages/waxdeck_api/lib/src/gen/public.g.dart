@@ -130,6 +130,7 @@ export 'models/library.g.dart'
         SyncedLine;
 export 'models/metadata.g.dart'
     show
+        ArtworkRefresh,
         BulkEditResult,
         CommitCredits,
         CommitLyrics,

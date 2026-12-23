@@ -21,6 +21,7 @@ type coverFeedServer struct {
 	ts       *httptest.Server
 	fetches  atomic.Int64
 	imageRef atomic.Value // string: the image path the feed currently declares
+	noImage  atomic.Bool  // the image is not found, the feed standing
 	writes   int
 }
 
@@ -35,6 +36,10 @@ func newCoverFeedServer(t *testing.T) *coverFeedServer {
 	})
 	mux.HandleFunc("/cover/", func(w http.ResponseWriter, _ *http.Request) {
 		fs.fetches.Add(1)
+		if fs.noImage.Load() {
+			http.Error(w, "gone", http.StatusNotFound)
+			return
+		}
 		w.Header().Set("Content-Type", "image/png")
 		w.Write(png)
 	})

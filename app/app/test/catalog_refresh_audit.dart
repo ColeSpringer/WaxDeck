@@ -657,10 +657,11 @@ const Map<String, String> _unswept = {
       'what the album rewrite opens on, read off the first row of the '
       'album\'s listing: it watches that listing, which is registered, so '
       'a sweep reaches it through it',
-  'lib/src/metadata/entity_editor_screen.dart: _entityNameProvider: '
+  'lib/src/metadata/entity_editor_screen.dart: _hasMemberProvider: '
           'listItems':
-      'the entity editor\'s own title, read off one member: its rename '
-      'reads it again, and it lives no longer than the editor',
+      'whether anything lists under the entity, which only tells a gone one '
+      'from one still loading: it lives no longer than the editor, whose '
+      'title is the card\'s, which sweeps reach',
   'lib/src/metadata/artwork_manager.dart: entityArtLockProvider: '
           'getEntityArtworkLock':
       'the cover editor\'s own pin, alive only under that editor, whose '

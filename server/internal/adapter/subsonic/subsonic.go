@@ -716,26 +716,19 @@ func (h *Handler) getCoverArt(w http.ResponseWriter, r *http.Request, uc *servic
 		return
 	}
 	id, version := splitCoverID(id)
-	pid := id
-	// A catalog album's id goes to the album level, which falls back to a
-	// member's cover itself, so a cover set on the album wins over its
-	// tracks' own. Artist ids, and album ids with no catalog album, resolve
-	// through a member item, whose art chain falls back to album and
-	// artist artwork: the artist level has no derived fallback to a
-	// member's embedded cover the way the album level does, so going
-	// through a member is what keeps artist covers working for a library
-	// whose artists carry no art of their own.
-	// Playlist ids need none of that: a playlist is a terminal art level
-	// holding its own cover, and it goes straight to the art path, which
-	// applies the same owner-or-shared gate as every other playlist read.
+	// An album's or artist's id is served through the pids coverPIDs names,
+	// as the listing's version is read. Playlist ids need none of that: a
+	// playlist is a terminal art level holding its own cover, and it goes
+	// straight to the art path, which applies the same owner-or-shared gate
+	// as every other playlist read.
+	pids := []string{id}
 	if entityGroupID(id) {
 		idx, err := h.index(r.Context(), uc)
 		if err != nil {
 			h.fail(w, r, 0, "reading the library failed")
 			return
 		}
-		var ok bool
-		if pid, ok = coverPID(idx, id); !ok {
+		if pids = coverPIDs(idx, id); len(pids) == 0 {
 			h.failStatus(w, r, http.StatusNotFound, 70, "no such cover")
 			return
 		}
@@ -747,7 +740,13 @@ func (h *Handler) getCoverArt(w http.ResponseWriter, r *http.Request, uc *servic
 	// the top rung.
 	size := min(formInt(r, "size", 0), maxCoverArtSize)
 	// Subsonic has no artwork-slot concept; it always serves the front cover.
-	blob, err := h.svc.Reads.Art(r.Context(), uc, pid, "", size)
+	var blob service.ArtBlob
+	var err error
+	for _, pid := range pids {
+		if blob, err = h.svc.Reads.Art(r.Context(), uc, pid, "", size); service.KindOf(err) != service.KindNotFound {
+			break
+		}
+	}
 	if err != nil {
 		// A cover that is not there is a 404 an image element can see;
 		// a read that failed for another reason says so as the protocol

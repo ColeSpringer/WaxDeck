@@ -11,6 +11,7 @@ export 'models.g.dart'
         AppPasswordCreate,
         AppPasswordList,
         ArtworkLock,
+        ArtworkRefreshRequest,
         BackupList,
         BookMergeRequest,
         BookSplitRequest,
@@ -532,6 +533,33 @@ Map<String, Object?> encodeArtworkLock(ArtworkLock value) => {
   'locked': value.locked,
   'roleLocked': ?value.roleLocked,
 };
+
+ArtworkRefresh decodeArtworkRefresh(
+  Map<String, Object?> json,
+  WireContext ctx,
+) {
+  const type = 'ArtworkRefresh';
+  return ArtworkRefresh(
+    outcome: readRequired(json, 'outcome', type, wireString),
+  );
+}
+
+Map<String, Object?> encodeArtworkRefresh(ArtworkRefresh value) => {
+  'outcome': value.outcome,
+};
+
+ArtworkRefreshRequest decodeArtworkRefreshRequest(
+  Map<String, Object?> json,
+  WireContext ctx,
+) {
+  const type = 'ArtworkRefreshRequest';
+  return ArtworkRefreshRequest(
+    replace: readOptional(json, 'replace', type, wireBool) ?? false,
+  );
+}
+
+Map<String, Object?> encodeArtworkRefreshRequest(ArtworkRefreshRequest value) =>
+    {'replace': value.replace};
 
 AuditEvent decodeAuditEvent(Map<String, Object?> json, WireContext ctx) {
   const type = 'AuditEvent';
@@ -4201,6 +4229,7 @@ ItemMetadata decodeItemMetadata(Map<String, Object?> json, WireContext ctx) {
       ),
     ),
     mayCurate: readOptional(json, 'mayCurate', type, wireBool),
+    sourceType: readOptional(json, 'sourceType', type, wireString),
     acquisition: readOptional(
       json,
       'acquisition',
@@ -4231,6 +4260,7 @@ Map<String, Object?> encodeItemMetadata(ItemMetadata value) => {
     for (final e in value.writeBackIssues) encodeWriteBackIssue(e),
   ],
   'mayCurate': ?value.mayCurate,
+  'sourceType': ?value.sourceType,
   if (value.acquisition case final v?) 'acquisition': encodeItemAcquisition(v),
 };
 

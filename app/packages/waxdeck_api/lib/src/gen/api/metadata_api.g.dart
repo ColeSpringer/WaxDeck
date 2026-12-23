@@ -291,10 +291,10 @@ abstract interface class MetadataApi {
   /// an embedded cover are untouched; this clears the catalog's copy. Clearing
   /// a playlist's uploaded cover hands the slot back to the mosaic the server
   /// builds from the members, so the playlist keeps a cover rather than going
-  /// bare. Clearing a podcast show's cover hands the slot back to the feed,
-  /// whose image refills on the next sync - provided no pin stands: setting a
-  /// cover by hand pinned it, so resetting a hand-set show cover to the feed's
-  /// image is two steps, unpin through the lock endpoint and then clear.
+  /// bare. For the other types the pin stays as it stood unless `lock` sets it:
+  /// pinned, the slot stays empty; unpinned, the next enrichment run fills an
+  /// artist's, and a podcast show's fills from its feed at the next sync that
+  /// finds the feed changed. `refreshEntityArtwork` fetches either at once.
   /// Catalog entities are administrators-only; a playlist cover is cleared by
   /// its owner, and a podcast show cover by `managePodcasts` holders as well,
   /// provided the show's detail answers them (the podcast library in their
@@ -304,6 +304,7 @@ abstract interface class MetadataApi {
     String entityType,
     String entityPid, {
     String role = 'front',
+    bool lock = false,
   });
 
   /// `GET /entities/{entityType}/{entityPid}/artwork/lock`: Read an entity's
@@ -359,6 +360,30 @@ abstract interface class MetadataApi {
     String entityPid, {
     required bool locked,
     String role = 'front',
+  });
+
+  /// `POST /entities/{entityType}/{entityPid}/artwork/refresh`: Fetch an
+  /// entity's automatic picture now.
+  ///
+  /// Asks for an entity's `front` picture now, and answers once it has: an
+  /// `artist`'s from the enrichment sources that serve artist pictures, in
+  /// their order, a `podcast`'s from the address the show's feed names for it.
+  /// Any other type answers `invalid-request`.
+  ///
+  /// Without `replace` it fills an empty slot. One that holds a picture is left
+  /// as it is and answers `found`; one pinned empty answers `field-locked`.
+  ///
+  /// With `replace` the picture found takes the place of the one there, one set
+  /// by hand included, and the pin comes off. When none is found, a picture
+  /// that was there stays, its pin as it stood, and an empty slot is left
+  /// unpinned. `unanswered` and a refusal change nothing.
+  ///
+  /// Administrators for an artist, and `managePodcasts` for a show whose detail
+  /// answers the caller, as on `setEntityArtwork`.
+  Future<ArtworkRefresh> refreshEntityArtwork(
+    String entityType,
+    String entityPid, {
+    bool replace = false,
   });
 
   /// `PUT /items/{pid}/acquisition`: Correct an item's recorded origin.

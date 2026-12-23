@@ -5,8 +5,11 @@ import 'package:go_router/go_router.dart';
 import 'package:waxdeck/src/books/book_bucket_screen.dart';
 import 'package:waxdeck/src/books/book_dimension.dart';
 import 'package:waxdeck/src/books/book_screen.dart';
+import 'package:waxdeck/src/metadata/entity_editor_screen.dart';
 import 'package:waxdeck/src/music/index_screen.dart';
 import 'package:waxdeck/src/music/music_controllers.dart';
+import 'package:waxdeck/src/shell/navigation_history.dart';
+import 'package:waxdeck/src/shell/router.dart';
 import 'package:waxdeck/src/shell/routes.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
@@ -69,6 +72,88 @@ List<String> _covers(WidgetTester tester) => <String>[
   for (final card in tester.widgetList<MediaCard>(find.byType(MediaCard)))
     card.data.title,
 ];
+
+const _person = 'ar-01JZXG5N8QW3F4V9T2B7KDPERS1';
+const _survivor = 'ar-01JZXG5N8QW3F4V9T2B7KDPERS2';
+const _oldName = 'Frank Herbert';
+const _newName = 'Franklin Herbert';
+
+SessionState _session({required bool admin}) => SessionState(
+  authenticated: true,
+  user: WaxDeckUser(
+    id: 'us-1',
+    username: admin ? 'admin' : 'listener',
+    roles: <String>[admin ? 'admin' : 'member'],
+  ),
+);
+
+EntityCard _card(String pid, String title) =>
+    EntityCard(pid: pid, kind: EntityCardKind.artist, title: title);
+
+/// A library with one person, [_person], behind one book of [dimension].
+FakeRepository _people(BookDimension dimension, {bool admin = true}) =>
+    FakeRepository(sessionState: _session(admin: admin))
+      ..facetItems['${dimension.wireName} ${_person.substring(3)}'] =
+          <ItemSummary>[_book(_dune, 'Dune')]
+      ..entityCards[_person] = _card(_person, _oldName);
+
+final _overflow = find.bySemanticsIdentifier(SemanticsIds.entityOverflow);
+final _edit = find.bySemanticsIdentifier(SemanticsIds.entityEditMetadata);
+
+/// The whole app on [_person]'s page of [dimension], their editor opened
+/// from its overflow.
+Future<GoRouter> _openEditor(
+  WidgetTester tester,
+  FakeRepository repo,
+  BookDimension dimension,
+) async {
+  tester.view.physicalSize = const Size(1600, 2400);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  final container = appContainer(repo: repo);
+  await pumpWholeApp(tester, container: container);
+  final router = container.read(routerProvider)
+    ..go(WaxRoute.bookBucket(dimension, _person));
+  await tester.pumpAndSettle();
+  await tester.tap(_overflow);
+  await tester.pumpAndSettle();
+  await tester.tap(_edit);
+  await tester.pumpAndSettle();
+  return router;
+}
+
+/// Renames them to [_newName] in the editor on top.
+Future<void> _rename(
+  WidgetTester tester,
+  FakeRepository repo, {
+  required void Function() after,
+}) async {
+  final gate = repo.renameEntityGate = Completer<void>();
+  final field = find.bySemanticsIdentifier(
+    SemanticsIds.entityRenameField('name'),
+  );
+  await tester.ensureVisible(field);
+  await tester.pumpAndSettle();
+  await tester.enterText(field, _newName);
+  await tester.pumpAndSettle();
+  final apply = find.bySemanticsIdentifier(SemanticsIds.entityRenameApply);
+  await tester.ensureVisible(apply);
+  await tester.pumpAndSettle();
+  await tester.tap(apply);
+  await tester.pumpAndSettle();
+  await tester.tap(
+    find.bySemanticsIdentifier(SemanticsIds.entityRenameConfirm),
+  );
+  await tester.pumpAndSettle();
+  after();
+  gate.complete();
+  await tester.pumpAndSettle();
+}
+
+Future<void> _back(WidgetTester tester) async {
+  await tester.tap(find.bySemanticsIdentifier(SemanticsIds.navBack).last);
+  await tester.pumpAndSettle();
+}
 
 void main() {
   group('an author page', () {
@@ -369,6 +454,125 @@ void main() {
       expect(find.text('Unknown author'), findsWidgets);
       // The sentinel is no pid, so there is no card to ask for.
       expect(repository.resolvedEntityPids, isEmpty);
+    });
+  });
+
+  group('editing from a person\'s page', () {
+    for (final (dimension, label) in [
+      (BookDimension.authors, 'Edit author'),
+      (BookDimension.narrators, 'Edit narrator'),
+    ]) {
+      testWidgets('an administrator opens the editor of one of the '
+          '${dimension.wireName}s', (tester) async {
+        final repo = _people(dimension);
+        await _openEditor(tester, repo, dimension);
+
+        expect(find.byType(EntityEditorScreen), findsOneWidget);
+        expect(
+          tester
+              .widget<EntityEditorScreen>(find.byType(EntityEditorScreen))
+              .pid,
+          _person,
+        );
+        // Pushed, so back is the page it was opened from.
+        await _back(tester);
+        expect(find.byType(EntityEditorScreen), findsNothing);
+        expect(find.byType(BookBucketScreen), findsOneWidget);
+
+        await tester.tap(_overflow);
+        await tester.pumpAndSettle();
+        expect(find.text(label), findsOneWidget);
+      });
+
+      testWidgets('one of the ${dimension.wireName}s has no menu for anybody '
+          'else', (tester) async {
+        await _pump(
+          tester,
+          _people(dimension, admin: false),
+          BookBucketScreen(dimension: dimension, segment: _person),
+        );
+
+        expect(_covers(tester), <String>['Dune']);
+        expect(_overflow, findsNothing);
+      });
+
+      testWidgets('one of the ${dimension.wireName}s renamed from there is '
+          'under the new name on the way back', (tester) async {
+        final repo = _people(dimension);
+        await _openEditor(tester, repo, dimension);
+
+        await _rename(
+          tester,
+          repo,
+          after: () => repo.entityCards[_person] = _card(_person, _newName),
+        );
+        await _back(tester);
+
+        expect(find.byType(BookBucketScreen), findsOneWidget);
+        expect(find.text(_newName), findsWidgets);
+        expect(find.text(_oldName), findsNothing);
+      });
+
+      testWidgets('one of the ${dimension.wireName}s a rename merged away '
+          'leaves no page of them behind', (tester) async {
+        final repo = _people(dimension)
+          ..renameEntityResult = const EntityRenameResult(
+            entityPid: _person,
+            outcome: EntityRenameOutcome.merged,
+            members: 1,
+            credits: 1,
+            mergedInto: _survivor,
+          );
+        final router = await _openEditor(tester, repo, dimension);
+
+        await _rename(
+          tester,
+          repo,
+          after: () {
+            repo.facetItems
+              ..remove('${dimension.wireName} ${_person.substring(3)}')
+              ..['${dimension.wireName} ${_survivor.substring(3)}'] = [
+                _book(_dune, 'Dune'),
+              ];
+            repo.entityCards
+              ..remove(_person)
+              ..[_survivor] = _card(_survivor, _newName);
+            repo.departedEntityPids.add(_person);
+          },
+        );
+        expect(tester.takeException(), isNull);
+        expect(pageOnTop(router)!.location, WaxRoute.metadata(_survivor));
+
+        await _back(tester);
+        expect(
+          pageOnTop(router)!.location,
+          WaxRoute.bookBucket(dimension, _survivor),
+        );
+        expect(find.text(_newName), findsWidgets);
+        expect(find.text(_oldName), findsNothing);
+        expect(find.text(_notHere), findsNothing);
+      });
+    }
+
+    testWidgets('neither a genre nor the unknown bucket has a menu', (
+      tester,
+    ) async {
+      for (final (dimension, segment) in [
+        (BookDimension.genres, '01JZXG'),
+        (BookDimension.authors, musicUnknownSegment),
+      ]) {
+        final repo = FakeRepository(sessionState: _session(admin: true))
+          ..facetItems['genre 01JZXG'] = <ItemSummary>[_book(_dune, 'Dune')]
+          ..facetItems['author '] = <ItemSummary>[_book(_dune, 'Dune')];
+        await _pump(
+          tester,
+          repo,
+          BookBucketScreen(dimension: dimension, segment: segment),
+        );
+
+        expect(_covers(tester), <String>['Dune'], reason: segment);
+        expect(_overflow, findsNothing, reason: segment);
+      }
     });
   });
 

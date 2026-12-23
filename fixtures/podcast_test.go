@@ -52,11 +52,12 @@ type parsedPoint struct {
 	Type string `xml:"type,attr"`
 }
 
-// The preset feeds are three: the default one at the served root, one
-// whose episodes sort before every other fixture title, and one whose feed
-// declares less than its audio runs, each of the last two in a directory
-// of its own because a feed document is always feed.xml. Every episode's
-// audio is its own, so no catalog folds two of them into one item.
+// The preset feeds are four: the default one at the served root, one
+// whose episodes sort before every other fixture title, one whose feed
+// declares less than its audio runs and one that names a channel image,
+// each of the last three in a directory of its own because a feed document
+// is always feed.xml. Every episode's audio is its own, so no catalog folds
+// two of them into one item.
 func TestPresetFeedsIncludeOneThatSortsFirst(t *testing.T) {
 	dir := t.TempDir()
 	const baseURL = "http://x"
@@ -68,6 +69,7 @@ func TestPresetFeedsIncludeOneThatSortsFirst(t *testing.T) {
 		filepath.Join(dir, "feed.xml"),
 		filepath.Join(dir, fixtures.EarlyFeedDir, "feed.xml"),
 		filepath.Join(dir, fixtures.RelayFeedDir, "feed.xml"),
+		filepath.Join(dir, fixtures.PicturedFeedDir, "feed.xml"),
 	}
 	if !slices.Equal(paths, want) {
 		t.Fatalf("feeds = %v, want %v", paths, want)
@@ -92,7 +94,23 @@ func TestPresetFeedsIncludeOneThatSortsFirst(t *testing.T) {
 		}
 		others = append(others, title)
 	}
-	for _, ep := range slices.Concat(fixtures.DefaultPodcastFeed(baseURL).Episodes, fixtures.RelayPodcastFeed(baseURL).Episodes) {
+	pictured, err := fixtures.PicturedPodcastFeed(baseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err = os.ReadFile(paths[3])
+	if err != nil {
+		t.Fatal(err)
+	}
+	image := `<itunes:image href="` + baseURL + "/" + fixtures.PicturedFeedDir + `/cover.png">`
+	if !strings.Contains(string(raw), image) {
+		t.Errorf("the pictured feed names no image: want %s", image)
+	}
+	if _, err := os.Stat(filepath.Join(dir, fixtures.PicturedFeedDir, "cover.png")); err != nil {
+		t.Errorf("the pictured feed's image is missing: %v", err)
+	}
+	for _, ep := range slices.Concat(fixtures.DefaultPodcastFeed(baseURL).Episodes,
+		fixtures.RelayPodcastFeed(baseURL).Episodes, pictured.Episodes) {
 		others = append(others, ep.Title)
 	}
 	for _, item := range early.Channel.Items {
@@ -116,7 +134,8 @@ func TestPresetFeedsIncludeOneThatSortsFirst(t *testing.T) {
 	audio, _ := filepath.Glob(filepath.Join(dir, "*.mp3"))
 	earlyAudio, _ := filepath.Glob(filepath.Join(dir, fixtures.EarlyFeedDir, "*.mp3"))
 	relayAudio, _ := filepath.Glob(filepath.Join(dir, fixtures.RelayFeedDir, "*.mp3"))
-	for _, path := range slices.Concat(audio, earlyAudio, relayAudio) {
+	picturedAudio, _ := filepath.Glob(filepath.Join(dir, fixtures.PicturedFeedDir, "*.mp3"))
+	for _, path := range slices.Concat(audio, earlyAudio, relayAudio, picturedAudio) {
 		doc, err := waxlabel.ParseFile(context.Background(), path)
 		if err != nil {
 			t.Fatal(err)
@@ -131,7 +150,7 @@ func TestPresetFeedsIncludeOneThatSortsFirst(t *testing.T) {
 		seen[digest.String()] = path
 	}
 	if want := len(fixtures.DefaultPodcastFeed(baseURL).Episodes) + len(early.Channel.Items) +
-		len(fixtures.RelayPodcastFeed(baseURL).Episodes); len(seen) != want {
+		len(fixtures.RelayPodcastFeed(baseURL).Episodes) + len(pictured.Episodes); len(seen) != want {
 		t.Errorf("%d distinct episode audios, want %d", len(seen), want)
 	}
 }

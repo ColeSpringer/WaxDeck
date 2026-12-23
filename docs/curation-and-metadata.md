@@ -641,7 +641,8 @@ chapters, and the release status go in one press, with the bar
 counting what is unsaved. Write-back failures are reported beside
 that bar, where the next save is decided. Artwork is the exception: a
 cover applies when it is chosen, and with Write tags to files on it is
-embedded in the track's file too.
+embedded in the track's file too. An episode's picture is the feed's:
+the editor shows it and offers nothing to change it.
 
 On a single-file audiobook the chapter list is part of that draft: a
 row per chapter with its start stamp and title, each chapter running
@@ -729,10 +730,13 @@ cover in the slot you just emptied, which is the difference between
 "this has no cover of its own" and "refill this from wherever you can".
 
 That state - pinned with nothing behind it - is visible rather than
-silent: the artwork manager draws it as a pinned empty slot instead of
-an ordinary empty one, and carries a **Pin this cover** switch
-wherever it is mounted, which is how the pin comes off. On a release,
-an artist, or a podcast show the switch rides
+silent. On a release, a track, or a book the artwork grid draws it as a
+pinned empty slot instead of an ordinary empty one, and its **Pin this
+cover** switch is how the pin comes off. An artist and a podcast show
+have one picture each, and the switch under it says what it keeps:
+**Keep this picture** or **Keep this cover** where there is one, **Keep
+it empty** where there is none. On a release, an artist, or a podcast
+show the switch rides
 `PUT /entities/{entityType}/{entityPid}/artwork/lock`; on an item it
 rides the item's own `art` field lock, the same surface the scalar
 locks use. Playlists are refused the entity switch: a playlist's
@@ -740,12 +744,23 @@ cover authority is its own uploaded-versus-generated marker, and
 clearing an uploaded playlist cover hands the slot back to the mosaic
 built from the members.
 
+For that one picture, **Choose picture** or **Choose cover** (or an
+image dropped on it) sets it and pins it, and **Remove picture** or
+**Remove cover** asks first, then takes it away and keeps the slot
+empty, so nothing automatic brings it back. Where the picture was set
+by hand or is kept, **Use the automatic picture** (**Use the feed's
+image** on a show) fetches one now, puts it in place of what is there
+and lifts the pin; when none comes, a picture that was there stays, and
+when a source does not answer nothing changes at all.
+Where the slot is empty and not kept, **Look again now** fetches at
+once instead of waiting for the next enrichment run or feed change.
+
 A podcast show's cover is the one entity not administrators-only:
-accounts with the manage-podcasts permission set, clear, and pin it
+accounts with the manage-podcasts permission choose, remove, and keep it
 too, through **Set cover** in the show's own menu. A hand-set show
 cover is pinned, which is what keeps the next feed sync from fetching
-the feed's image over it; clearing it and lifting the pin hands the
-slot back to the feed, which refills on the next sync.
+the feed's image over it; **Use the feed's image** is the way back to
+the feed's.
 
 That mosaic marks itself. It is stored with the source `generated`, so
 the source mark under it reads as the server's own composition rather
@@ -820,10 +835,12 @@ writes, and one batch takes at most 1,000 items - the form says both.
 ### Artists and release groups
 
 The other two catalog entities edit at the same location, by their
-own pids. An artist's editor holds the artwork grid with the pin
-(the picture is the artist's own), the sort name - the one artist
+own pids. An artist's editor is headed by the artist's own name and
+holds their picture (see Pinned covers), the sort name - the one artist
 field that fans out to the crediting files' tags, behind the same
-write-back switch - and the MusicBrainz artist ID. A release group's
+write-back switch - the MusicBrainz artist ID, and the rename, which
+starts from that name and, with its own write-back on, can write it into
+the files as it stands. A release group's
 holds its sort name, its MusicBrainz ID, and its type (album, EP,
 single, compilation, audiobook). Behind its own write-back switch the
 ID reaches every file of its releases, only when every file can take
@@ -834,8 +851,10 @@ album form does. Its picture is its releases' and is not managed here.
 Both are administrators-only, like every entity edit, and both seed
 from the curation rows: a field nobody has set opens honestly empty
 rather than echoing a derived value it would then offer to write back.
-The doors are the artist screen's overflow and, for the release group,
-the workbench's album pane; only the fields that changed are sent.
+The doors are the artist screen's overflow, the overflow on an author's
+or a narrator's page (**Edit author**, **Edit narrator**) and, for the
+release group, the workbench's album pane; only the fields that changed
+are sent.
 
 ## The genre vocabulary
 

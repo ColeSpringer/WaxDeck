@@ -50,7 +50,7 @@ func TestAShowsCoverWakesClients(t *testing.T) {
 	}
 
 	quietChanges(t, f.svc)
-	if err := f.svc.Editor.ClearEntityArtwork(f.ctx, f.uc, "podcast", show, "front"); err != nil {
+	if err := f.svc.Editor.ClearEntityArtwork(f.ctx, f.uc, "podcast", show, "front", false); err != nil {
 		t.Fatal(err)
 	}
 	if !catalogWoken(t, f.ctx, f.svc) {

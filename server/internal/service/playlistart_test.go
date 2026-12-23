@@ -218,7 +218,7 @@ func TestPlaylistCustomCoverWinsAndClearsBack(t *testing.T) {
 	}
 
 	// Clearing hands the slot back to the generated cover.
-	if err := svc.Editor.ClearEntityArtwork(ctx, uc, "playlist", plPID, ""); err != nil {
+	if err := svc.Editor.ClearEntityArtwork(ctx, uc, "playlist", plPID, "", false); err != nil {
 		t.Fatalf("clearing the playlist cover: %v", err)
 	}
 	back := playlistArt(t, ctx, svc, uc, plPID)
@@ -272,7 +272,7 @@ func TestPlaylistArtHonorsVisibility(t *testing.T) {
 	if _, err := svc.Reads.Art(ctx, other, plPID, "", 0); err != nil {
 		t.Errorf("a shared playlist's cover should read for everyone: %v", err)
 	}
-	if err := svc.Editor.ClearEntityArtwork(ctx, other, "playlist", plPID, ""); KindOf(err) != KindForbidden {
+	if err := svc.Editor.ClearEntityArtwork(ctx, other, "playlist", plPID, "", false); KindOf(err) != KindForbidden {
 		t.Errorf("a non-owner clearing a shared playlist's cover = %v, want forbidden", err)
 	}
 }

@@ -3,15 +3,26 @@
 // provider that can list a playlist in true order - no newest-first stop
 // cursor, unavailable entries flagged rather than dropped - implements
 // Snapshotter for the playlist-sync reconciler, one that can honour an
-// acquisition's options implements FetchWith (FetchOptions), and every
+// acquisition's options implements FetchWith (FetchOptions), every
 // acquisition source decides what a link names from the link (LinkShape) and
-// checks it before it is queued (Probe, AcquireTarget).
+// checks it before it is queued (Probe, AcquireTarget), and one that lists a
+// show by what the catalog holds of it implements CatalogAsker.
 package syncsource
 
 import (
 	"context"
 	"time"
 )
+
+// HeldEpisodes answers the episodes the catalog holds of the show with an
+// identity, by GUID, each with when it was published (zero for undated).
+type HeldEpisodes func(ctx context.Context, identityKey string) (map[string]time.Time, error)
+
+// CatalogAsker is a source that asks held before it lists a show the
+// catalog may have. AskCatalog is called once, before any listing.
+type CatalogAsker interface {
+	AskCatalog(held HeldEpisodes)
+}
 
 // FetchOptions are what an acquisition asks of one fetch beyond WaxBin's
 // source.FetchRequest. Format is the preferred output format ("" or

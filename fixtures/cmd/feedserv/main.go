@@ -5,8 +5,9 @@
 // does against a real host. With -generate it first synthesizes the
 // preset fixture feeds into the directory (the default one at its root,
 // fixtures.EarlyPodcastFeed under early/, fixtures.RelayPodcastFeed under
-// relayed/), enclosure URLs pointing back at itself. It holds no state and
-// must never face a real network.
+// relayed/, fixtures.PicturedPodcastFeed under pictured/), enclosure URLs
+// pointing back at itself. It holds no state and must never face a real
+// network.
 //
 //	feedserv -dir /tmp/feed -generate
 package main

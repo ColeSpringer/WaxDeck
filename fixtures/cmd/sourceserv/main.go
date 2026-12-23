@@ -10,7 +10,8 @@
 // the playlist-sync scenarios run against a stubbed source instead of a
 // real platform. Under /lyrics it is also a custom enrichment provider
 // (docs/custom-provider-api) answering lyrics for one fixture title, so
-// a health fix has a source to run against.
+// a health fix has a source to run against, and under /faces a second one
+// answering artist pictures (faces.go).
 //
 // For the matching stack it is MusicBrainz and the Cover Art Archive as
 // well, answering a fixed table of releases (matching.go). Under /ws/2: a
@@ -272,6 +273,8 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		serveMusicBrainz(w, r)
 	case strings.HasPrefix(r.URL.Path, "/coverart/"):
 		s.archive.ServeHTTP(w, r)
+	case strings.HasPrefix(r.URL.Path, "/faces/"):
+		serveFaces(w, r)
 	case r.URL.Path == "/playlist":
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		http.ServeFile(w, r, filepath.Join(s.dir, "playlist.json"))

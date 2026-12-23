@@ -2,8 +2,11 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
 import { test, expect } from './fixtures';
+import type { App } from './driver';
 import { Api } from './driver/api';
+import { J, T } from './driver/budgets';
 import { clickThrough } from './driver/gestures';
+import { SemanticsIds } from './semantics-ids';
 
 // Setting a cover by hand, in the one format that separates the two
 // recognizers.
@@ -273,55 +276,149 @@ function solidPng([r, g, b]: [number, number, number], size = 64): Buffer {
   ]);
 }
 
-// The shared podcast feed, the same one podcasts.spec subscribes to. A
-// show and its cover are catalog-wide; no other spec asserts the show's
-// artwork, and the teardown hands the slot back to the feed.
-const FEED_URL = 'http://127.0.0.1:4421/feed.xml';
+// An artist and a show have one picture each: a source's, a file's, or none.
+const OTHER_SLOTS = ['back', 'disc', 'booklet', 'background'];
 
-test('a show cover is set through the show menu, pinned, and handed back', async ({
+/// What the entity holds as its front, as the catalog has it; nothing for an
+/// empty slot with no pin.
+const frontOf = async (app: App, pid: string) => {
+  const roles = await app.api.get('/items/{pid}/art-roles', { path: { pid } });
+  return roles.roles.find((r) => r.role === 'front');
+};
+
+/// One picture in the manager, and none of a release's other slots.
+const expectOnePicture = async (app: App) => {
+  await expect(app.artwork.slot('front')).toBeVisible({ timeout: T.fetch });
+  for (const role of OTHER_SLOTS) await expect(app.artwork.slot(role)).toHaveCount(0);
+};
+
+/// An artist of this run's own, with their editor open. The stack's stub
+/// source (fixtures/cmd/sourceserv) answers artists named "Portrait ..."
+/// alone, with a picture unless the name says otherwise.
+const openPortrait = async (app: App, kind: string) => {
+  const pid = await app.seed.artistOfOwn(`Portrait ${kind} ${Date.now().toString(36)}`);
+  await app.metadata.openEntityEditor(pid);
+  await expectOnePicture(app);
+  return pid;
+};
+
+test('an artist has one picture, fetched, chosen by hand and handed back', async ({ app }) => {
+  test.setTimeout(J.long);
+  const pid = await openPortrait(app, 'Sitter');
+  await expect(app.artwork.shows(/No picture/)).toBeVisible();
+  await expect(app.artwork.keep()).toHaveAccessibleName(/Keep it empty/);
+  await expect(app.artwork.keep()).toHaveAttribute('aria-checked', 'false');
+
+  expect(await app.artwork.askAutomatic(app.artwork.lookAgain(), pid)).toBe('found');
+  const fetched = { source: 'enrichment', provider: 'stubfaces', width: 500, height: 500 };
+  await expect.poll(() => frontOf(app, pid)).toMatchObject(fetched);
+  expect((await frontOf(app, pid))?.locked).toBeFalsy();
+  await expect(app.artwork.shows(/png, 500 x 500/)).toBeVisible();
+  await expect(app.artwork.shows(/From stubfaces/)).toBeVisible();
+
+  // The artist's page draws it, under the version the server names.
+  const roles = await app.api.get('/items/{pid}/art-roles', { path: { pid } });
+  const version = new URL(roles.artUrl!, 'http://x').searchParams.get('v')!;
+  const covers = app.artwork.coversAsked(pid);
+  await app.nav.open(app.music.artistLocation(pid), app.music.entityShuffle());
+  await covers.under(version);
+
+  await app.metadata.openEntityEditor(pid);
+  await app.artwork.setCoverFromFile('front', coverSrc);
+  await expect
+    .poll(() => frontOf(app, pid))
+    .toMatchObject({ source: 'user', format: 'tiff', locked: true });
+  await expect(app.artwork.shows(/tiff, 240 x 180/)).toBeVisible();
+  await expect(app.artwork.shows(/Set by hand/)).toBeVisible();
+  await expect(app.artwork.keep()).toHaveAccessibleName(/Keep this picture/);
+  await expect(app.artwork.keep()).toHaveAttribute('aria-checked', 'true');
+
+  expect(await app.artwork.askAutomatic(app.artwork.automatic(), pid)).toBe('found');
+  await expect.poll(() => frontOf(app, pid)).toMatchObject(fetched);
+  expect((await frontOf(app, pid))?.locked).toBeFalsy();
+  await expect(app.artwork.shows(/png, 500 x 500/)).toBeVisible();
+  await expect(app.artwork.keep()).toHaveAttribute('aria-checked', 'false');
+});
+
+test('a chosen picture stays when no source has one, and removing it keeps the artist without', async ({
   app,
 }) => {
+  test.setTimeout(J.long);
+  const pid = await openPortrait(app, 'Nobody');
+  await app.artwork.setCoverFromFile('front', coverSrc);
+  await expect.poll(() => frontOf(app, pid)).toMatchObject({ source: 'user', locked: true });
+
+  expect(await app.artwork.askAutomatic(app.artwork.automatic(), pid)).toBe('none');
+  await expect(app.artwork.shows(/No other picture found\. This one stays\./)).toBeVisible();
+  expect(await frontOf(app, pid)).toMatchObject({ source: 'user', format: 'tiff', locked: true });
+
+  await app.artwork.remove('front', 'remove');
+  await expect.poll(async () => (await frontOf(app, pid))?.format ?? '').toBe('');
+  expect((await frontOf(app, pid))?.locked).toBe(true);
+  await expect(app.artwork.shows(/No picture/)).toBeVisible();
+  await expect(app.artwork.keep()).toHaveAccessibleName(/Keep it empty/);
+  await expect(app.artwork.keep()).toHaveAttribute('aria-checked', 'true');
+});
+
+test('a picture source that does not answer is said, and the artist stays without', async ({
+  app,
+}) => {
+  test.setTimeout(J.long);
+  const pid = await openPortrait(app, 'Outage');
+  expect(await app.artwork.askAutomatic(app.artwork.lookAgain(), pid)).toBe('unanswered');
+  await expect(app.artwork.shows(/A picture source did not answer/)).toBeVisible();
+  expect(await frontOf(app, pid)).toBeUndefined();
+});
+
+// An author is an artist too, and their page is the way to their editor.
+test('an administrator edits an author from the author page', async ({ app }) => {
+  const book = await app.seed.book('The Fixture Book');
+  const detail = await app.api.get('/books/{pid}', { path: { pid: book.pid } });
+  const author = detail.authorPid!;
+  await app.nav.open(app.books.authorLocation(author), app.books.authorPage(author));
+
+  // Nothing is saved: the author is every account's.
+  const asked = app.page.waitForRequest(
+    (r) => r.url().endsWith(`/entities/artist/${author}/curation`),
+    { timeout: T.fetch },
+  );
+  asked.catch(() => {});
+  await app.books.editPerson(app.metadata.entityEditor());
+  await asked;
+  await expect(app.metadata.control(SemanticsIds.entityRenameField('name'))).toBeVisible();
+});
+
+// The one preset feed that names a channel image, which no other spec
+// subscribes to: a show and its cover are catalog-wide, and the case ends
+// on the feed's own.
+const FEED_URL = 'http://127.0.0.1:4421/pictured/feed.xml';
+
+test('a show has one cover, set from a file and handed back to the feed', async ({ app }) => {
   // Subscribing (idempotently for this account) is how the show's pid
   // is learned; the artwork account is an admin, who holds the
   // manage-podcasts right implicitly, which is what the menu gates on.
   const showPid = await app.seed.subscribePodcast(FEED_URL);
-  try {
-    await app.nav.open(app.podcasts.showLocation(showPid), app.podcasts.overflow());
+  await app.nav.open(app.podcasts.showLocation(showPid), app.podcasts.overflow());
 
-    // The door: Set cover in the show's own menu, opening the artwork
-    // manager on the show's entity slots.
-    await app.podcasts.openCoverManager(app.artwork.slot('front'));
-    await app.artwork.setCoverFromFile('front', coverSrc);
-    await expect(app.artwork.slotNamed(/Front cover: tiff/)).toBeVisible();
+  // The door: Set cover in the show's own menu, opening the cover on a
+  // sheet.
+  await app.podcasts.openCoverManager(app.artwork.slot('front'));
+  await expectOnePicture(app);
+  await app.artwork.setCoverFromFile('front', coverSrc);
+  await expect(app.artwork.shows(/tiff, 240 x 180/)).toBeVisible();
 
-    // The read the header's caption rides: a hand-set cover reports
-    // itself as a person's choice, and the write pinned it - the pin is
-    // what keeps the next feed sync from fetching the feed's image over
-    // it.
-    const roles = await app.api.get('/items/{pid}/art-roles', {
-      path: { pid: showPid },
-    });
-    expect(roles.artSource?.source).toBe('user');
-    expect(roles.roles.find((r) => r.role === 'front')?.locked).toBe(true);
-  } finally {
-    // Unpin, then clear: the two steps that hand the slot back to the
-    // feed, whose image refills on the show's next sync. Guarded on a
-    // user cover actually standing: the show is shared catalog state,
-    // and a run that failed before the set must not strip the feed's
-    // own cover - the static e2e feed answers Not-Modified afterwards,
-    // which would leave the show coverless for the rest of the run.
-    const roles = await app.api.tryGet('/items/{pid}/art-roles', {
-      path: { pid: showPid },
-    });
-    if (roles?.artSource?.source === 'user') {
-      await app.api.put('/entities/{entityType}/{entityPid}/artwork/lock', {
-        path: { entityType: 'podcast', entityPid: showPid },
-        data: { locked: false },
-      });
-      await app.api.delete('/entities/{entityType}/{entityPid}/artwork', {
-        path: { entityType: 'podcast', entityPid: showPid },
-        query: { role: 'front' },
-      });
-    }
-  }
+  // The read the header's caption rides: a hand-set cover reports
+  // itself as a person's choice, and the write pinned it - the pin is
+  // what keeps the next feed sync from fetching the feed's image over
+  // it.
+  const roles = await app.api.get('/items/{pid}/art-roles', { path: { pid: showPid } });
+  expect(roles.artSource?.source).toBe('user');
+  expect(roles.roles.find((r) => r.role === 'front')?.locked).toBe(true);
+
+  // The feed's image comes back, though the feed itself answers
+  // Not-Modified by now.
+  expect(await app.artwork.askAutomatic(app.artwork.automatic(), showPid)).toBe('found');
+  await expect.poll(async () => (await frontOf(app, showPid))?.source).toBe('feed');
+  expect((await frontOf(app, showPid))?.locked).toBeFalsy();
+  await expect(app.artwork.shows(/From the feed/)).toBeVisible();
 });

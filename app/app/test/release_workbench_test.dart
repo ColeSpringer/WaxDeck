@@ -849,6 +849,28 @@ void main() {
     expect(find.text('Long Exposure'), findsNothing);
   });
 
+  testWidgets('the release\'s names as they stand can go into the files', (
+    tester,
+  ) async {
+    final repo = _repo();
+    await _pump(tester, repo);
+    for (final control in [
+      SemanticsIds.albumRewriteWriteBack,
+      SemanticsIds.albumRewriteApply,
+      SemanticsIds.albumRewriteConfirm,
+    ]) {
+      await tester.ensureVisible(_byId(control));
+      await tester.pumpAndSettle();
+      await tester.tap(_byId(control));
+      await tester.pumpAndSettle();
+    }
+
+    final call = repo.renameEntityCalls.single;
+    expect(call.fields['album'], 'Long Exposure');
+    expect(call.fields.values, isNot(contains('')));
+    expect(call.writeBack, isTrue);
+  });
+
   // An album's year follows its tracks rather than keying the release,
   // and the server refuses one in a rename, so the section offers the
   // two fields that key it and nothing it would only refuse.

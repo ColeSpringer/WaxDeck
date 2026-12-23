@@ -169,7 +169,12 @@ class ArtworkImage extends StatelessWidget {
     }
 
     return semanticLabel != null
-        ? Semantics(image: true, label: semanticLabel, child: art)
+        ? Semantics(
+            image: true,
+            label: semanticLabel,
+            // Named here, so the picture inside is no second, nameless image.
+            child: ExcludeSemantics(child: art),
+          )
         // Artwork beside a title says nothing a screen reader needs twice.
         : ExcludeSemantics(child: art);
   }

@@ -292,6 +292,10 @@ func TestHTTPBridgeNamesTheArtistHalf(t *testing.T) {
 		if wants, _ := got.Load().(map[string]any)["wants"].([]any); len(wants) != 1 || wants[0] != name {
 			t.Errorf("want %v reached the remote as %v, want [%s]", want, wants, name)
 		}
+		// The contract names an artist in title, as it does every target.
+		if title := got.Load().(map[string]any)["title"]; title != "Daft Punk" {
+			t.Errorf("want %v named the artist %v in title, want Daft Punk", want, title)
+		}
 	}
 }
 

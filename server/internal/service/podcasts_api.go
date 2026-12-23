@@ -6,6 +6,7 @@ import (
 	"hash/fnv"
 	"log/slog"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -183,6 +184,31 @@ func (l *Podcasts) subscribe(ctx context.Context, uc *UserCtx, req SubscribeRequ
 		}
 	}
 	return sub, created, err
+}
+
+// heldEpisodes is the catalog's syncsource.HeldEpisodes.
+func (l *Podcasts) heldEpisodes(ctx context.Context, identityKey string) (map[string]time.Time, error) {
+	shows, err := l.lib.Podcasts().List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(shows, func(p *model.Podcast) bool { return p.IdentityKey == identityKey })
+	if i < 0 {
+		return nil, nil
+	}
+	eps, err := l.lib.Podcasts().Episodes(ctx, shows[i].PID, 0)
+	if err != nil {
+		return nil, err
+	}
+	held := make(map[string]time.Time, len(eps))
+	for _, ep := range eps {
+		var published time.Time
+		if ep.PubDateNS != 0 {
+			published = time.Unix(0, ep.PubDateNS)
+		}
+		held[ep.GUID] = published
+	}
+	return held, nil
 }
 
 // attachSubscription subscribes the caller to a cataloged show and

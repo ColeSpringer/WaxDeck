@@ -1561,6 +1561,14 @@ void main() {
     final manager = tester.widget<ArtworkManager>(find.byType(ArtworkManager));
     expect(manager.pid, showPid);
     expect(manager.entityType, 'podcast');
+    // One cover, in a cover's words, and none of a release's other slots.
+    expect(manager.form, ArtworkForm.cover);
+    expect(find.text('Cover'), findsOneWidget);
+    expect(find.text('Choose cover'), findsOneWidget);
+    expect(
+      find.bySemanticsIdentifier(SemanticsIds.artSlot('back')),
+      findsNothing,
+    );
   });
 
   testWidgets('a cover cleared as its sheet is closed reads the show again, '
@@ -1579,11 +1587,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(
       find.bySemanticsIdentifier(SemanticsIds.confirmField),
-      'clear',
+      'remove',
     );
     await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsIdentifier(SemanticsIds.confirmAccept));
-    // Frames rather than settling: the slot draws busy while it writes.
+    // Frames rather than settling: the button draws busy while it writes.
     await tester.pump(const Duration(milliseconds: 500));
 
     Navigator.of(tester.element(find.byType(ShowCoverSheet))).pop();
@@ -1710,11 +1718,11 @@ void main() {
       repo.entityArtworkGate!.complete();
       await tester.pumpAndSettle();
 
-      expectSaidIn(tester, sheet(), en.artworkReplaced('Front cover'));
+      expectSaidIn(tester, sheet(), en.artworkCoverReplaced);
       expect(raised, isEmpty);
     });
 
-    testWidgets('a refused clear', (tester) async {
+    testWidgets('a refused removal', (tester) async {
       final repo = _curatorRepo(managePodcasts: true)
         ..artRoles.add(const ArtRoleInfo(role: 'front', format: 'jpeg'));
       final container = await open(tester, repo);
@@ -1723,7 +1731,7 @@ void main() {
 
       await tester.tap(byId(SemanticsIds.artSlotClear('front')));
       await tester.pumpAndSettle();
-      await tester.enterText(byId(SemanticsIds.confirmField), 'clear');
+      await tester.enterText(byId(SemanticsIds.confirmField), 'remove');
       await tester.pumpAndSettle();
       await tester.tap(byId(SemanticsIds.confirmAccept));
       await tester.pumpAndSettle();
@@ -1747,9 +1755,132 @@ void main() {
       repo.metadataError = null;
       await tester.tap(byId(SemanticsIds.artLock));
       await tester.pumpAndSettle();
-      expectSaidIn(tester, sheet(), en.artworkLockPinned);
+      // The switch shows the pin, so nothing is said of it.
+      expect(find.text(explainError(en, refusal)), findsNothing);
+      expect(
+        tester
+            .widget<WaxSwitch>(
+              find.ancestor(
+                of: byId(SemanticsIds.artLock),
+                matching: find.byType(WaxSwitch),
+              ),
+            )
+            .value,
+        isTrue,
+      );
       expect(raised, isEmpty);
     });
+
+    const held = ArtRoleInfo(
+      role: 'front',
+      format: 'jpeg',
+      width: 600,
+      height: 600,
+      source: 'user',
+    );
+
+    testWidgets('a cover removed says so, and stays removed', (tester) async {
+      final repo = _curatorRepo(managePodcasts: true)..artRoles.add(held);
+      await open(tester, repo);
+
+      await tester.tap(byId(SemanticsIds.artSlotClear('front')));
+      await tester.pumpAndSettle();
+      expect(find.text(en.artworkCoverRemoveTitle), findsOneWidget);
+      expect(find.text(en.artworkCoverRemoveBody), findsOneWidget);
+      await tester.enterText(byId(SemanticsIds.confirmField), 'remove');
+      await tester.pumpAndSettle();
+      await tester.tap(byId(SemanticsIds.confirmAccept));
+      await tester.pumpAndSettle();
+
+      expect(repo.entityArtworkLocks['podcast/$showPid/front'], isTrue);
+      expectSaidIn(tester, sheet(), en.artworkCoverRemoved);
+      expect(find.text(en.artworkCoverNone), findsOneWidget);
+      expect(find.text(en.artworkKeepEmpty), findsOneWidget);
+    });
+
+    for (final (what, outcome, said) in <(String, String, String)>[
+      ('in place', 'found', en.artworkCoverFound),
+      ('not named', 'none', en.artworkCoverNotFound),
+      ('not loading', 'unanswered', en.artworkCoverUnanswered),
+      ('answered in a word not known', 'later', en.artworkCoverNotFound),
+    ]) {
+      testWidgets('the feed\'s image $what', (tester) async {
+        final repo = _curatorRepo(managePodcasts: true)
+          ..artRoles.add(held)
+          ..artworkRefreshOutcome = outcome;
+        final container = await open(tester, repo);
+        final raised = _heard(container);
+        expect(find.text(en.artworkCoverFromFeed), findsOneWidget);
+
+        await tester.ensureVisible(byId(SemanticsIds.artAutomatic));
+        await tester.pumpAndSettle();
+        await tester.tap(byId(SemanticsIds.artAutomatic));
+        await tester.pumpAndSettle();
+
+        expect(repo.refreshEntityArtworkCalls.single, (
+          entityType: 'podcast',
+          entityPid: showPid,
+          replace: true,
+        ));
+        expectSaidIn(tester, sheet(), said);
+        expect(raised, isEmpty);
+      });
+    }
+
+    testWidgets('a look for an empty cover, and a feed that did not answer', (
+      tester,
+    ) async {
+      const unreachable = WaxDeckApiException(
+        code: 'feed-unreachable',
+        message: 'boom',
+        statusCode: 502,
+      );
+      final repo = _curatorRepo(managePodcasts: true)
+        ..artworkRefreshError = unreachable;
+      final container = await open(tester, repo);
+      final raised = _heard(container);
+
+      await tester.tap(byId(SemanticsIds.artLookAgain));
+      await tester.pumpAndSettle();
+
+      expect(repo.refreshEntityArtworkCalls.single.replace, isFalse);
+      expectSaidIn(tester, sheet(), explainError(en, unreachable));
+      expect(raised, isEmpty);
+    });
+
+    for (final scale in [1.0, 2.0]) {
+      testWidgets('fits a phone at ${scale}x text, buttons under the cover', (
+        tester,
+      ) async {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final repo = _curatorRepo(managePodcasts: true)..artRoles.add(held);
+        await open(tester, repo);
+        tester.view.physicalSize = const Size(390, 900);
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        final art = tester.getRect(
+          find.descendant(of: sheet(), matching: find.byType(ArtworkImage)),
+        );
+        expect(art.width, 128);
+        for (final id in [
+          SemanticsIds.artSlotSet('front'),
+          SemanticsIds.artSlotClear('front'),
+          SemanticsIds.artAutomatic,
+        ]) {
+          await tester.ensureVisible(byId(id));
+          await tester.pumpAndSettle();
+          final button = tester.getRect(byId(id));
+          final picture = tester.getRect(
+            find.descendant(of: sheet(), matching: find.byType(ArtworkImage)),
+          );
+          expect(button.top, greaterThan(picture.bottom));
+          expect(button.right, lessThanOrEqualTo(390));
+        }
+        expect(tester.takeException(), isNull);
+      });
+    }
 
     testWidgets('a refusal that lands once it was dismissed is on the bell', (
       tester,

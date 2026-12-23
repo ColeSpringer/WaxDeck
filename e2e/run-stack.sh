@@ -86,7 +86,8 @@ echo "$SIDECAR" >"$RUN_DIR/sidecar.pid"
 "$RUN_DIR/feedserv" -addr 127.0.0.1:4421 -dir "$RUN_DIR_NATIVE/feed" -generate &
 FEEDSERV=$!
 
-# The stubbed acquisition source the playlist-sync scenarios bind to.
+# The stubbed acquisition source the playlist-sync scenarios bind to, and
+# both custom enrichment providers the server is wired to below.
 "$RUN_DIR/sourceserv" -addr 127.0.0.1:4422 -dir "$RUN_DIR_NATIVE/source" -generate &
 SOURCESERV=$!
 
@@ -107,7 +108,7 @@ WAXDECK_MATCHING=false \
 WAXDECK_ARTIST_ART=false \
 WAXDECK_YOUTUBE=false \
 WAXDECK_SOURCE_STUB_URL=http://127.0.0.1:4422 \
-WAXDECK_ENRICH_PROVIDER_URLS=stubtapes=http://127.0.0.1:4422/lyrics \
+WAXDECK_ENRICH_PROVIDER_URLS=stubtapes=http://127.0.0.1:4422/lyrics,stubfaces=http://127.0.0.1:4422/faces \
 WAXDECK_PODCAST_DIR="$RUN_DIR_NATIVE/podcasts" \
 WAXDECK_ALLOW_PRIVATE_FEED_HOSTS=true \
 WAXDECK_ALLOW_PRIVATE_RADIO_HOSTS=true \

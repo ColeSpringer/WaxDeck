@@ -37,6 +37,24 @@ class ArtworkLock {
   final bool? roleLocked;
 }
 
+class ArtworkRefresh {
+  const ArtworkRefresh({required this.outcome});
+
+  /// `found`: the slot holds the automatic picture, or, without `replace`, the
+  /// picture it already held. `none`: there is no automatic picture to have,
+  /// the case too of an artist whose MusicBrainz id was cleared and locked,
+  /// whom no source is asked about by name. `unanswered`: no picture came, and
+  /// a source or the picture's address failed to answer.
+  final String outcome;
+}
+
+class ArtworkRefreshRequest {
+  const ArtworkRefreshRequest({this.replace = false});
+
+  /// Put the picture found in place of the one there, and lift the pin.
+  final bool replace;
+}
+
 /// The same scalar edits applied to many items.
 class BulkEdit {
   const BulkEdit({
@@ -741,6 +759,7 @@ class ItemMetadata {
     this.artistPid,
     this.releaseGroupPid,
     this.mayCurate,
+    this.sourceType,
     this.acquisition,
   });
 
@@ -814,6 +833,10 @@ class ItemMetadata {
   /// treats it as false only withholds a door the server would have refused
   /// anyway.
   final bool? mayCurate;
+
+  /// How the item arrived, in `ItemAcquisition.sourceType`'s terms: the
+  /// recorded origin's, else the show's for an episode, else `local`.
+  final String? sourceType;
 
   final ItemAcquisition? acquisition;
 }

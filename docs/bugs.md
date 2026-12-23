@@ -4,8 +4,6 @@ List of current bugs or correctness issues. Also an area for me to keep my rambl
 
 [11-26-26] The whole invite, request account system needs a revamp.
 
-[11-26-26] When you try to edit an artist, you are given the ability to change artwork for an album? There are even options to pin the cover? Seems like mostly a copy and paste from the album editing page. Needs work (rework?). We should be able to edit the artist picture if desired.
-
 [12-18-26] Currently we are gapless playback only. The standard is to have a small break between tracks. We should have a toggle that allows the user to toggle to gapless or crossfade transitions. Audiobooks (need to consider how this works for multifile books) and podcasts should also be standard by default with the option to toggle to gapless but not having the option for crossfade. Obviously, none of this applies to radio.
 
 [12-20-26] Should implement download speed limits for clients and server and an upload speed limit for the server (admin only. by user and total?). Default to unlimited.

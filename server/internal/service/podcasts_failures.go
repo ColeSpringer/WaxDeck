@@ -84,7 +84,7 @@ func feedCause(err error) string {
 	switch {
 	case errors.Is(err, errPrivateAddress), reason == source.ReasonBlockedAddress:
 		return "non-public address"
-	case errors.Is(err, errTranscriptTooLarge), reason == source.ReasonTooLarge:
+	case errors.Is(err, errDocumentTooLarge), reason == source.ReasonTooLarge:
 		return "size limit"
 	case errors.Is(err, errTooManyRedirects), reason == source.ReasonRedirect:
 		return "redirects"
@@ -212,7 +212,7 @@ func feedReason(err error) string {
 	switch {
 	case errors.Is(err, errPrivateAddress):
 		return reasonBlockedAddress
-	case errors.Is(err, errTranscriptTooLarge):
+	case errors.Is(err, errDocumentTooLarge):
 		return reasonTooLarge
 	case errors.Is(err, errTooManyRedirects):
 		return reasonHostError

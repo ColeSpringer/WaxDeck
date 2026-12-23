@@ -9,7 +9,7 @@ import {
   semPrefix,
 } from '../../semantics-ids';
 import { Surface } from '../context';
-import { loaded } from '../nav';
+import { DEST, loaded } from '../nav';
 import { T } from '../budgets';
 import { chooseFromMenu, chooseOnce, clickThrough, wheelIntoReach } from '../gestures';
 
@@ -39,6 +39,11 @@ export class Music extends Surface {
     const rows = `${semPrefix(SemanticsIdPrefixes.indexBucket)}:not(${semPrefix(SemanticsIdPrefixes.indexBucketMore)})`;
     const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     return this.ctx.page.locator(rows).filter({ hasText: new RegExp(`^${escaped}`) });
+  }
+
+  /// Where an artist's page lives.
+  artistLocation(pid: string): string {
+    return `${DEST.artists.path}/${encodeURIComponent(pid)}`;
   }
 
   /// Open an artist from the Artists index by name, settling on the

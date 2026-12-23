@@ -529,6 +529,7 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
       pid: widget.pid,
       fields: albumRewriteFields,
       seed: ref.watch(_rewriteSeedProvider(widget.pid)),
+      sendsUnchanged: true,
       onRetrySeed: () => ref.invalidate(_rewriteSeedProvider(widget.pid)),
       copy: RenameSectionCopy(
         title: l10n.musicAlbumRewriteTitle,

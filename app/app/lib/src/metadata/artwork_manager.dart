@@ -41,6 +41,19 @@ const kArtworkExtensions = {
 /// refused with a sentence rather than with a 400 after the upload.
 const kArtworkMaxBytes = 16 * 1024 * 1024;
 
+/// What an [ArtworkManager] manages: every slot a release or a book has,
+/// or the front alone, under the name the thing's picture goes by.
+enum ArtworkForm {
+  /// The grid of five slots.
+  slots,
+
+  /// An artist's picture, drawn round.
+  picture,
+
+  /// A podcast show's or an episode's cover.
+  cover,
+}
+
 /// Every artwork role, what is in it, and the verbs that fill or empty
 /// it. Own-versus-inherited is what the grid exists to answer: a front
 /// cover drawn here may belong to the album.
@@ -51,9 +64,13 @@ class ArtworkManager extends ConsumerStatefulWidget {
     required this.hasArtwork,
     this.entityType,
     this.writeBack = false,
-    this.pinnable = true,
+    this.form = ArtworkForm.slots,
+    this.editable = true,
     this.domain = WaxDomain.music,
-  });
+  }) : assert(
+         form == ArtworkForm.slots || !editable || entityType != null,
+         'a picture or a cover is written through its entity',
+       );
 
   final String pid;
 
@@ -81,12 +98,12 @@ class ArtworkManager extends ConsumerStatefulWidget {
   /// other entities). The other slots are the catalog's alone.
   final bool writeBack;
 
-  /// Whether the item branch offers the front-cover pin. The `art`
-  /// lock only applies to tracks and books - an episode's picture is
-  /// the feed's, so the store refuses the lock row - and a switch the
-  /// server always refuses is worse than no switch. Ignored for
-  /// entities, whose pin rides its own endpoint.
-  final bool pinnable;
+  final ArtworkForm form;
+
+  /// Whether a picture or a cover can be changed here. An episode's is the
+  /// feed's and the catalog refuses every art write on it, so it is shown
+  /// with nothing to press. The grid ignores this.
+  final bool editable;
 
   @override
   ConsumerState<ArtworkManager> createState() => _ArtworkManagerState();
@@ -109,7 +126,7 @@ final entityArtLockProvider = FutureProvider.autoDispose
 
 /// What a slot's request in flight is doing, so the control that
 /// started it draws busy.
-enum _ArtAction { set, clear, pin }
+enum _ArtAction { set, clear, pin, automatic, look }
 
 /// One request at a time, keyed by its slot and what it does: that
 /// control draws busy, its slot dims, and every other control waits.
@@ -145,6 +162,9 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
       ? (NotificationKind.podcasts, WaxRoute.show(widget.pid))
       : (NotificationKind.library, WaxRoute.metadata(widget.pid));
 
+  /// Whether this is an artist's picture, as against a cover.
+  bool get _round => widget.form == ArtworkForm.picture;
+
   Widget? _noteAt(ArtSlot? at) => switch (_note) {
     final note? when note.at == at => SheetNote(
       note.line.text,
@@ -173,10 +193,9 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
     String? lead;
     if (files.length > 1) {
       final asked = AskedFrom.of(context);
-      final one = l10n.artworkOneImageOnly(
-        slot.labelOf(l10n),
-        files.first.name,
-      );
+      final one = widget.form == ArtworkForm.slots
+          ? l10n.artworkOneImageOnly(slot.labelOf(l10n), files.first.name)
+          : l10n.artworkOneImageFront(files.first.name);
       if (asked.overPage) {
         lead = one;
       } else {
@@ -225,6 +244,7 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
     final writes = ref.read(catalogWritesProvider);
     final redraw = _redrawer();
     final (about, location) = _leadsTo;
+    final form = widget.form;
     void say(String text) {
       if (!here(text)) asked.say(text, about: about, location: location);
     }
@@ -256,7 +276,11 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
         writes.landed();
         redraw();
         if (result.writeBackFailures.isEmpty) {
-          final text = l10n.artworkReplaced(slot.labelOf(l10n));
+          final text = switch (form) {
+            ArtworkForm.slots => l10n.artworkReplaced(slot.labelOf(l10n)),
+            ArtworkForm.picture => l10n.artworkPictureReplaced,
+            ArtworkForm.cover => l10n.artworkCoverReplaced,
+          };
           if (!here(text, failed: false)) messenger.answer(text);
         } else {
           say(l10n.artworkReplacedTagsFailed(slot.labelOf(l10n)));
@@ -267,14 +291,27 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
     });
   }
 
+  /// Empties [slot]. A picture or a cover alone is removed in its own
+  /// words and pinned with it, so nothing automatic brings it back.
   Future<void> _clear(ArtSlot slot) async {
     final l10n = context.l10n;
+    final form = widget.form;
+    final alone = form != ArtworkForm.slots;
     final confirmed = await showTypedConfirm(
       context,
-      title: l10n.artworkClearTitle(slot.inlineOf(l10n)),
-      message: slot == ArtSlot.front ? l10n.artworkClearFrontBody : null,
-      confirmWord: l10n.artworkClearWord,
-      confirmLabel: l10n.artworkClearAction,
+      title: switch (form) {
+        ArtworkForm.slots => l10n.artworkClearTitle(slot.inlineOf(l10n)),
+        ArtworkForm.picture => l10n.artworkPictureRemoveTitle,
+        ArtworkForm.cover => l10n.artworkCoverRemoveTitle,
+      },
+      message: switch (form) {
+        ArtworkForm.slots =>
+          slot == ArtSlot.front ? l10n.artworkClearFrontBody : null,
+        ArtworkForm.picture => l10n.artworkPictureRemoveBody,
+        ArtworkForm.cover => l10n.artworkCoverRemoveBody,
+      },
+      confirmWord: alone ? l10n.artworkRemoveWord : l10n.artworkClearWord,
+      confirmLabel: alone ? l10n.artworkRemoveAction : l10n.artworkClearAction,
       fieldSemanticsId: SemanticsIds.confirmField,
       confirmSemanticsId: SemanticsIds.confirmAccept,
       cancelSemanticsId: SemanticsIds.confirmCancel,
@@ -285,22 +322,28 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
     final repository = ref.read(repositoryProvider);
     final writes = ref.read(catalogWritesProvider);
     final redraw = _redrawer();
+    final pid = widget.pid;
+    final entity = widget.entityType;
     setState(() => _note = null);
     await runAs((role: slot.role, action: _ArtAction.clear), () async {
       try {
-        final entity = widget.entityType;
         if (entity == null) {
-          await repository.clearItemArtwork(widget.pid, role: slot.role);
+          await repository.clearItemArtwork(pid, role: slot.role);
         } else {
           await repository.clearEntityArtwork(
             entity,
-            widget.pid,
+            pid,
             role: slot.role,
+            lock: alone,
           );
         }
         writes.landed();
         redraw();
-        final text = l10n.artworkCleared(slot.labelOf(l10n));
+        final text = switch (form) {
+          ArtworkForm.slots => l10n.artworkCleared(slot.labelOf(l10n)),
+          ArtworkForm.picture => l10n.artworkPictureRemoved,
+          ArtworkForm.cover => l10n.artworkCoverRemoved,
+        };
         if (!_saidHere(asked, slot, text, failed: false)) {
           asked.messenger.answer(text);
         }
@@ -309,6 +352,65 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
         if (!_saidHere(asked, slot, text)) {
           asked.say(text, about: about, location: location);
         }
+      }
+    });
+  }
+
+  /// Asks for the automatic picture: in place of the one there with
+  /// [replace], else into an empty slot. [held] is whether one is there.
+  Future<void> _refresh({required bool replace, required bool held}) async {
+    final entity = widget.entityType!;
+    final pid = widget.pid;
+    final picture = _round;
+    final l10n = context.l10n;
+    final asked = AskedFrom.of(context);
+    final (about, location) = _leadsTo;
+    final repository = ref.read(repositoryProvider);
+    final writes = ref.read(catalogWritesProvider);
+    final redraw = _redrawer();
+    void failed(String text) {
+      if (!_saidHere(asked, ArtSlot.front, text)) {
+        asked.say(text, about: about, location: location);
+      }
+    }
+
+    setState(() => _note = null);
+    final action = replace ? _ArtAction.automatic : _ArtAction.look;
+    await runAs((role: ArtSlot.front.role, action: action), () async {
+      try {
+        final result = await repository.refreshEntityArtwork(
+          entity,
+          pid,
+          replace: replace,
+        );
+        writes.landed();
+        redraw();
+        if (result.outcome == 'unanswered') {
+          failed(
+            picture
+                ? l10n.artworkPictureUnanswered
+                : l10n.artworkCoverUnanswered,
+          );
+          return;
+        }
+        // Any word but these two reads as none.
+        final text = switch (result.outcome) {
+          'found' =>
+            picture ? l10n.artworkPictureFound : l10n.artworkCoverFound,
+          _ when !picture => l10n.artworkCoverNotFound,
+          _ when replace && held => l10n.artworkPictureNotFoundKept,
+          _ => l10n.artworkPictureNotFound,
+        };
+        if (!_saidHere(asked, ArtSlot.front, text, failed: false)) {
+          asked.messenger.answer(text);
+        }
+      } on WaxDeckApiException catch (e) {
+        // Somebody may have pinned it since the pin was read.
+        redraw();
+        failed(switch (e.code) {
+          'source-unavailable' when picture => l10n.artworkPictureNoSource,
+          _ => explainError(l10n, e),
+        });
       }
     });
   }
@@ -362,6 +464,7 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
     final writes = ref.read(catalogWritesProvider);
     final container = ProviderScope.containerOf(context, listen: false);
     final pid = widget.pid;
+    final alone = widget.form != ArtworkForm.slots;
     // The front cover's pin is the switch under the grid.
     final at = front ? null : slot;
     setState(() => _note = null);
@@ -389,6 +492,8 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
         if (entity != null) {
           container.invalidate(entityArtLockProvider((type: entity, pid: pid)));
         }
+        // The switch under a picture or a cover shows its state.
+        if (alone) return;
         final text = switch ((front, locked)) {
           (true, true) => l10n.artworkLockPinned,
           (true, false) => l10n.artworkLockUnpinned,
@@ -408,7 +513,10 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      widget.form == ArtworkForm.slots ? _grid(context) : _alone(context);
+
+  Widget _grid(BuildContext context) {
     final roles = ref.watch(itemArtRolesProvider(widget.pid));
     final own = <String, ArtRoleInfo>{
       for (final role in roles.value?.roles ?? const <ArtRoleInfo>[])
@@ -416,10 +524,6 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
     };
     final picker = ref.watch(filePickerProvider);
     final l10n = context.l10n;
-    // The same gate the whole-artwork switch below uses. An entity
-    // always takes pins; an item takes them only where the catalog
-    // curates art at all, which is tracks and books but not episodes.
-    final offersPins = widget.entityType != null || widget.pinnable;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -464,16 +568,13 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
                 note: _noteAt(slot),
                 // Null on the front, whose pin is the whole-artwork one
                 // and gets its own switch under the grid; drawing it
-                // twice would offer the same write in two places. Null
-                // also wherever no pin is offered at all - a podcast
-                // episode, where the catalog refuses an art lock
-                // outright, is what `pinnable` is false for.
+                // twice would offer the same write in two places.
                 //
                 // The role's own pin, not the effective lock: the
                 // toggle writes this slot's own lock, so drawing the
                 // effective one would show a slot the cover pin holds
                 // as pinned and then not move when it was released.
-                locked: slot == ArtSlot.front || !offersPins
+                locked: slot == ArtSlot.front
                     ? null
                     : own[slot.role]?.ownPin ?? false,
                 // The same fallback the server's own lock read applies:
@@ -494,51 +595,306 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
               ),
           ],
         ),
-        if (offersPins) ...<Widget>[
-          const SizedBox(height: WaxSpace.s12),
-          Builder(
-            builder: (context) {
-              // The pin state's read differs by branch: an entity's pin
-              // survives its cover being cleared, so it has an endpoint
-              // of its own, while an item's rides the front row of the
-              // slot listing this grid already holds (the catalog
-              // synthesizes that row for a pinned empty slot, so the
-              // state this switch exists for is never rowless).
-              final bool value;
-              final bool known;
-              if (widget.entityType case final entity?) {
-                final lock = ref.watch(
-                  entityArtLockProvider((type: entity, pid: widget.pid)),
-                );
-                value = lock.value ?? false;
-                known = lock.hasValue;
-              } else {
-                value = own[ArtSlot.front.role]?.locked ?? false;
-                known = roles.hasValue;
-              }
-              return WaxSettingRow(
-                title: l10n.artworkLockTitle,
-                info: l10n.artworkLockHelp,
-                control: WaxSwitch(
-                  label: l10n.artworkLockTitle,
-                  value: value,
-                  semanticsId: SemanticsIds.artLock,
-                  // Dead until the pin is known. Off is what an unread
-                  // lock draws as, so a pinned cover reads as unpinned
-                  // while the read is in flight or after it failed -
-                  // and a tap in that window would write the state the
-                  // switch is only guessing at.
-                  onChanged: busy || !known ? null : _setLock,
-                ),
+        const SizedBox(height: WaxSpace.s12),
+        Builder(
+          builder: (context) {
+            // The pin state's read differs by branch: an entity's pin
+            // survives its cover being cleared, so it has an endpoint
+            // of its own, while an item's rides the front row of the
+            // slot listing this grid already holds (the catalog
+            // synthesizes that row for a pinned empty slot, so the
+            // state this switch exists for is never rowless).
+            final bool value;
+            final bool known;
+            if (widget.entityType case final entity?) {
+              final lock = ref.watch(
+                entityArtLockProvider((type: entity, pid: widget.pid)),
               );
-            },
+              value = lock.value ?? false;
+              known = lock.hasValue;
+            } else {
+              value = own[ArtSlot.front.role]?.locked ?? false;
+              known = roles.hasValue;
+            }
+            return WaxSettingRow(
+              title: l10n.artworkLockTitle,
+              info: l10n.artworkLockHelp,
+              control: WaxSwitch(
+                label: l10n.artworkLockTitle,
+                value: value,
+                semanticsId: SemanticsIds.artLock,
+                // Dead until the pin is known. Off is what an unread
+                // lock draws as, so a pinned cover reads as unpinned
+                // while the read is in flight or after it failed -
+                // and a tap in that window would write the state the
+                // switch is only guessing at.
+                onChanged: busy || !known ? null : _setLock,
+              ),
+            );
+          },
+        ),
+        // Under the switch, which stays where it was pressed.
+        ?_noteAt(null),
+      ],
+    );
+  }
+
+  /// A picture or a cover alone: the image, what it is beside it, what can
+  /// be done with it, and whether anything automatic may change it.
+  Widget _alone(BuildContext context) {
+    final roles = ref.watch(itemArtRolesProvider(widget.pid));
+    final info = roles.value?.roles
+        .where((r) => r.role == ArtSlot.front.role)
+        .firstOrNull;
+    final read = roles.hasValue;
+    final held = info != null && !info.pinnedEmpty;
+    final inherited = !held && widget.hasArtwork;
+    final entity = widget.entityType;
+    final lock = widget.editable && entity != null
+        ? ref.watch(entityArtLockProvider((type: entity, pid: widget.pid)))
+        : null;
+    // Null until it is read.
+    final kept = lock?.value;
+    final picker = ref.watch(filePickerProvider);
+    final store = ref.watch(artworkStoreProvider);
+    final l10n = context.l10n;
+    final colors = WaxColors.of(context);
+    final round = _round;
+    final title = round ? l10n.artworkPictureTitle : l10n.artworkCoverTitle;
+    final state = !read
+        ? null
+        : held
+        ? _heldState(l10n, info)
+        : inherited
+        ? l10n.artworkStateInherited
+        : round
+        ? l10n.artworkPictureNone
+        : l10n.artworkCoverNone;
+    final source = read
+        ? _sourceLine(l10n, info, inherited, roles.value?.artSource)
+        : null;
+    final working = _workOn(ArtSlot.front);
+    bool live(_ArtAction action) => !busy || working == action;
+    // Which of the automatic two applies turns on what is held and on the
+    // pin, so neither is offered until both are read.
+    final automatic = switch (kept) {
+      final kept? when read => kept || (held && info.source == 'user'),
+      _ => false,
+    };
+    final look = read && !held && kept == false;
+    final keepLabel = !(read ? held : widget.hasArtwork)
+        ? l10n.artworkKeepEmpty
+        : round
+        ? l10n.artworkPictureKeep
+        : l10n.artworkCoverKeep;
+    final buttons = <Widget>[
+      WaxButton(
+        label: round ? l10n.artworkPictureChoose : l10n.artworkCoverChoose,
+        icon: WaxIcons.edit,
+        kind: WaxButtonKind.tonal,
+        semanticsId: SemanticsIds.artSlotSet(ArtSlot.front.role),
+        busy: working == _ArtAction.set,
+        onPressed: live(_ArtAction.set) && picker != null
+            ? () => _pick(ArtSlot.front)
+            : null,
+      ),
+      if (held)
+        WaxButton(
+          label: round ? l10n.artworkPictureRemove : l10n.artworkCoverRemove,
+          icon: WaxIcons.delete,
+          kind: WaxButtonKind.text,
+          semanticsId: SemanticsIds.artSlotClear(ArtSlot.front.role),
+          busy: working == _ArtAction.clear,
+          onPressed: live(_ArtAction.clear)
+              ? () => _clear(ArtSlot.front)
+              : null,
+        ),
+      if (automatic)
+        WaxButton(
+          label: round
+              ? l10n.artworkPictureAutomatic
+              : l10n.artworkCoverFromFeed,
+          icon: WaxIcons.refresh,
+          kind: WaxButtonKind.text,
+          semanticsId: SemanticsIds.artAutomatic,
+          busy: working == _ArtAction.automatic,
+          onPressed: live(_ArtAction.automatic)
+              ? () => _refresh(replace: true, held: held)
+              : null,
+        ),
+      if (look)
+        WaxButton(
+          label: l10n.artworkLookAgain,
+          icon: WaxIcons.refresh,
+          kind: WaxButtonKind.text,
+          semanticsId: SemanticsIds.artLookAgain,
+          busy: working == _ArtAction.look,
+          onPressed: live(_ArtAction.look)
+              ? () => _refresh(replace: false, held: false)
+              : null,
+        ),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        SectionHeader(title: title),
+        if (roles.hasError)
+          WaxBanner(
+            message: round
+                ? l10n.artworkPictureUnreadable
+                : l10n.artworkCoverUnreadable,
+            tone: WaxBannerTone.caution,
           ),
-          // Under the switch, which stays where it was pressed.
+        Semantics(
+          identifier: SemanticsIds.artSlot(ArtSlot.front.role),
+          container: true,
+          child: AudioDropArea(
+            enabled: widget.editable && !busy,
+            formats: () async =>
+                const UploadFormatSets.only(kArtworkExtensions),
+            hint: l10n.artworkDropHere,
+            semanticsId: SemanticsIds.artSlotDrop(ArtSlot.front.role),
+            onDropped: (files) => _uploadDropped(ArtSlot.front, files),
+            child: LayoutBuilder(
+              builder: (context, pane) {
+                final size = pane.maxWidth < 400 ? 128.0 : 160.0;
+                // Beside the lines only where there is room for them both:
+                // not on a phone, nor in a sheet.
+                final beside = pane.maxWidth >= 640;
+                final shape = round ? ArtworkShape.circle : ArtworkShape.square;
+                final image = Stack(
+                  children: <Widget>[
+                    ArtworkImage(
+                      size: size,
+                      shape: shape,
+                      artwork: held || inherited
+                          ? store.source(roles.value?.artUrl)
+                          : null,
+                      domain: widget.domain,
+                      semanticLabel: state == null
+                          ? title
+                          : l10n.artworkSlotSpoken(
+                              title,
+                              source == null ? state : '$state, $source',
+                            ),
+                    ),
+                    if (working != null)
+                      Positioned.fill(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: colors.scrim.withValues(alpha: 0.6),
+                            borderRadius: BorderRadius.circular(
+                              ArtworkImage.cornerRadius(shape, size),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                );
+                // The image's own label says both.
+                final lines = ExcludeSemantics(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      if (state != null)
+                        ArtworkCaption(state, emphasis: held, maxLines: 3),
+                      if (source != null) ArtworkCaption(source, maxLines: 3),
+                    ],
+                  ),
+                );
+                final controls = <Widget>[
+                  if (widget.editable)
+                    Wrap(
+                      spacing: WaxSpace.s8,
+                      runSpacing: WaxSpace.s8,
+                      children: buttons,
+                    ),
+                  ?_noteAt(ArtSlot.front),
+                ];
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        image,
+                        const SizedBox(width: WaxSpace.s16),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              lines,
+                              if (beside) ...<Widget>[
+                                const SizedBox(height: WaxSpace.s12),
+                                ...controls,
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (!beside) ...<Widget>[
+                      const SizedBox(height: WaxSpace.s12),
+                      ...controls,
+                    ],
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+        if (widget.editable) ...<Widget>[
+          const SizedBox(height: WaxSpace.s12),
+          WaxSettingRow(
+            title: keepLabel,
+            info: round
+                ? l10n.artworkPictureKeepHelp
+                : l10n.artworkCoverKeepHelp,
+            control: WaxSwitch(
+              label: keepLabel,
+              value: kept ?? false,
+              semanticsId: SemanticsIds.artLock,
+              // Dead until both are read: the pin it would write, and
+              // what its own name says it keeps.
+              onChanged: busy || kept == null || !read ? null : _setLock,
+            ),
+          ),
           ?_noteAt(null),
         ],
       ],
     );
   }
+}
+
+/// What a held picture is: its format and size.
+String _heldState(AppLocalizations l10n, ArtRoleInfo held) {
+  // Zero is the catalog saying it never measured this picture, not
+  // that it is nothing wide. Saying so is the point: a bare "tiff"
+  // reads as though nobody asked, and the two are different states -
+  // one is a cover the server cannot decode, the other is one it
+  // decoded and whose numbers this row simply left out.
+  final size = (held.width ?? 0) > 0 && (held.height ?? 0) > 0
+      ? l10n.artworkStateSize(held.width!, held.height!)
+      : l10n.artworkStateSizeUnknown;
+  return <String>[held.format ?? l10n.artworkStateImage, size].join(', ');
+}
+
+/// Where a picture drawn for a slot came from. A slot held carries its own
+/// attribution; a front showing an inherited cover reports the rung that
+/// answered instead.
+String? _sourceLine(
+  AppLocalizations l10n,
+  ArtRoleInfo? held,
+  bool inherited,
+  ArtSource? resolved,
+) {
+  if (held != null && !held.pinnedEmpty) {
+    return artRoleSourceLabel(l10n, held);
+  }
+  // The borrow note rides along here and nowhere else: a slot the item
+  // owns cannot be borrowed, and the inherited case is the one where the
+  // picture may be twice removed from this item.
+  return inherited ? artSourceLabelWithBorrow(l10n, resolved) : null;
 }
 
 class _SlotTile extends ConsumerWidget {
@@ -625,32 +981,8 @@ class _SlotTile extends ConsumerWidget {
     // every later write and shows nothing, and saying "Empty" here is
     // exactly the confusion the upstream lock report exists to end.
     if (held != null && held.pinnedEmpty) return l10n.artworkStatePinned;
-    if (held != null) {
-      // Zero is the catalog saying it never measured this picture, not
-      // that it is nothing wide. Saying so is the point: a bare "tiff"
-      // reads as though nobody asked, and the two are different states -
-      // one is a cover the server cannot decode, the other is one it
-      // decoded and whose numbers this row simply left out.
-      final size = (held.width ?? 0) > 0 && (held.height ?? 0) > 0
-          ? l10n.artworkStateSize(held.width!, held.height!)
-          : l10n.artworkStateSizeUnknown;
-      return <String>[held.format ?? l10n.artworkStateImage, size].join(', ');
-    }
+    if (held != null) return _heldState(l10n, held);
     return inherited ? l10n.artworkStateInherited : l10n.artworkStateEmpty;
-  }
-
-  /// Where this tile's picture came from. A slot the entity holds
-  /// carries its own attribution; the front slot showing an inherited
-  /// cover reports the rung that answered instead.
-  String? _sourceOf(AppLocalizations l10n) {
-    final held = info;
-    if (held != null && !held.pinnedEmpty) {
-      return artRoleSourceLabel(l10n, held);
-    }
-    // The borrow note rides along here and nowhere else on this grid: a
-    // slot the item owns cannot be borrowed, and the inherited case is
-    // the one where the picture may be twice removed from this item.
-    return inherited ? artSourceLabelWithBorrow(l10n, resolved) : null;
   }
 
   /// Whether [action]'s control is live: nothing in flight, or this is
@@ -663,7 +995,7 @@ class _SlotTile extends ConsumerWidget {
     final colors = WaxColors.of(context);
     final l10n = context.l10n;
     final state = _stateOf(l10n);
-    final source = _sourceOf(l10n);
+    final source = _sourceLine(l10n, info, inherited, resolved);
     final store = ref.watch(artworkStoreProvider);
     // Whether this slot holds a picture of its own, which is the one
     // question the three controls below each used to answer for
@@ -708,13 +1040,22 @@ class _SlotTile extends ConsumerWidget {
                 ],
               ),
               const SizedBox(height: WaxSpace.s8),
-              Text(
-                slot.labelOf(l10n),
-                style: WaxType.label.copyWith(color: colors.textPrimary),
+              // The image's own label says all three.
+              ExcludeSemantics(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      slot.labelOf(l10n),
+                      style: WaxType.label.copyWith(color: colors.textPrimary),
+                    ),
+                    ArtworkCaption(state, emphasis: info != null),
+                    if (source != null) ArtworkCaption(source),
+                  ],
+                ),
               ),
-              ArtworkCaption(state, emphasis: info != null),
-              if (source != null) ArtworkCaption(source),
-              if (heldByCoverPin) ArtworkCaption(l10n.artworkHeldByCoverPin),
+              if (heldByCoverPin)
+                ArtworkCaption(l10n.artworkHeldByCoverPin, maxLines: 2),
               const SizedBox(height: WaxSpace.s4),
               Row(
                 children: <Widget>[

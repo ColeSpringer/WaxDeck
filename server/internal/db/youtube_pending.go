@@ -36,9 +36,9 @@ func (d *DB) YouTubePending(ctx context.Context, sourceID string, nowNS int64) (
 	return ids, nil
 }
 
-// RememberYouTubePending holds ids a listing showed live. An id already
-// held takes the new sighting, which restarts its horizon, and keeps
-// its probe stamp.
+// RememberYouTubePending holds ids a listing showed. An id already held
+// takes the new sighting, which restarts its horizon, and keeps its probe
+// stamp.
 func (d *DB) RememberYouTubePending(ctx context.Context, sourceID string, ids []string, nowNS int64) error {
 	tx, err := d.w.BeginTx(ctx, nil)
 	if err != nil {

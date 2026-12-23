@@ -8,6 +8,7 @@ import '../l10n/l10n.dart';
 import '../music/music_controllers.dart';
 import '../player/play_progress.dart';
 import '../search/search_chrome.dart';
+import '../settings/settings_registry.dart';
 import '../shell/async_sliver_face.dart';
 import '../shell/paged_scroll.dart';
 import '../shell/routes.dart';
@@ -83,6 +84,26 @@ class _BookBucketScreenState extends ConsumerState<BookBucketScreen>
     final given = widget.label;
     if (given != null && given.isNotEmpty) return given;
     return l10n.bookBucketFallbackTitle(widget.dimension.name);
+  }
+
+  /// The door to the person's editor, for who its every save answers, as
+  /// on an artist's page.
+  Widget _editMenu(BuildContext context, String pid) {
+    final l10n = context.l10n;
+    return WaxMenuButton<String>(
+      semanticsId: SemanticsIds.entityOverflow,
+      items: <WaxMenuItem<String>>[
+        WaxMenuItem<String>(
+          value: 'edit',
+          label: widget.dimension == BookDimension.narrators
+              ? l10n.bookNarratorEdit
+              : l10n.bookAuthorEdit,
+          glyph: WaxIcons.edit,
+          semanticsId: SemanticsIds.entityEditMetadata,
+        ),
+      ],
+      onSelected: (_) => context.push(WaxRoute.metadata(pid)),
+    );
   }
 
   @override
@@ -164,6 +185,9 @@ class _BookBucketScreenState extends ConsumerState<BookBucketScreen>
                           ? books.firstOrNull?.artUrl
                           : ref.watch(itemArtRolesProvider(pid)).value?.artUrl,
                     ),
+                    overflow: pid != null && ref.watch(isAdminProvider)
+                        ? _editMenu(context, pid)
+                        : null,
                   ),
                 ),
                 BookGrid(

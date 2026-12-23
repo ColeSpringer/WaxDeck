@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -245,9 +246,14 @@ type bridgeCandidate struct {
 // Enrich answers one lookup over the wire. A 204 (or 404) is the clean
 // no-match; a 200 carries the candidate.
 func (b *HTTPBridge) Enrich(ctx context.Context, req enrich.Request) (*enrich.Candidate, error) {
+	title := req.Title
+	if req.Type == enrich.TargetArtist {
+		// The catalog names an artist in Artist alone, the contract in title.
+		title = cmp.Or(title, req.Artist)
+	}
 	payload, err := json.Marshal(bridgeRequest{
 		Type: string(req.Type), Force: req.Force, Wants: CapabilityNames(req.Want),
-		Title: req.Title, Artist: req.Artist, Album: req.Album,
+		Title: title, Artist: req.Artist, Album: req.Album,
 		MBID: req.MBID, ASIN: req.ASIN, ISBN: req.ISBN,
 		ISRC: req.ISRC, Barcode: req.Barcode, CatalogNumber: req.CatalogNumber,
 		ReleaseGroupMBID: req.ReleaseGroupMBID, GroupFrontHash: req.GroupFrontHash,

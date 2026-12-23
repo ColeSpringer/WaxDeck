@@ -465,15 +465,18 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
         ),
     ];
     final right = <Widget>[
+      // An episode's picture is the feed's, and the catalog takes no art
+      // write on one, so it is shown and not edited.
       ArtworkManager(
         pid: widget.pid,
         hasArtwork: state.metadata.hasArtwork,
         // The cover applies when chosen, so it rides the switch as it
         // stands rather than the save.
         writeBack: _canWriteBack(state) && _writeBack,
-        // An episode's picture is the feed's: the item art lock only
-        // applies to tracks and books, and the store refuses it.
-        pinnable: state.metadata.mediaType != MediaType.podcast,
+        form: state.metadata.mediaType == MediaType.podcast
+            ? ArtworkForm.cover
+            : ArtworkForm.slots,
+        editable: state.metadata.mediaType != MediaType.podcast,
         domain: waxDomainOf(state.metadata.mediaType),
       ),
       const SizedBox(height: WaxSpace.s32),
@@ -873,7 +876,11 @@ class _Header extends ConsumerWidget {
           // curator: stating one is the same write as correcting one,
           // and there is nowhere else to say where a file came from.
           _OriginBlock(
-            line: origin ?? l10n.metadataOriginLine(l10n.metadataOriginLocal),
+            line:
+                origin ??
+                l10n.metadataOriginLine(
+                  _originSourceName(l10n, metadata.sourceType ?? 'local'),
+                ),
             onEdit: mayEditOrigin ? () => _editOrigin(context, ref) : null,
           ),
         ],

@@ -217,6 +217,20 @@ note.
   included. Shipped workaround: none. WaxDeck's backups hold its two
   databases only, and taking audio without this means walking every root
   and reading each file's size, over the network for a library on a NAS.
+- **A show with no cover is not given its feed's image while the feed
+  stands still.** `Sync` sends the stored validators whatever the show
+  holds (`podcast/podcast.go`), and a feed that answers Not Modified ends
+  it there, so `upsert`, which would find the slot empty and fetch the
+  image, never runs. Real use: the image host times out while a person
+  subscribes, on a feed whose host honours validators, as most do. The
+  show stays bare through every refresh until its next episode, which for
+  a finished show is never. A cover cleared to go back to the feed's ends
+  the same way. Wanted: `Sync` sending no validators while a show holds no
+  cover, no pin stands on it and its feed names an image, and a call that
+  fetches the image the show's row records on request, leaving the cover
+  there until it has it. Shipped workaround: an ask for a show's picture
+  fetches that image itself (`askShowFront` in `service/artrefresh.go`).
+  Nobody asking, the show waits for its feed to change.
 
 ## WaxTap
 

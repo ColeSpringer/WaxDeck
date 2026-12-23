@@ -31,6 +31,7 @@ import (
 	"github.com/colespringer/waxdeck/server/internal/diskspace"
 	"github.com/colespringer/waxdeck/server/internal/match"
 	"github.com/colespringer/waxdeck/server/internal/supervise"
+	"github.com/colespringer/waxdeck/server/internal/syncsource"
 )
 
 // Root is one library root: the path WaxBin scans and the WaxFlow root
@@ -535,6 +536,11 @@ func Open(ctx context.Context, cfg Config, store *wdb.DB, group *supervise.Group
 	}
 	l.Enrichment.musicbrainzConfigured = cfg.EnrichmentContact != ""
 	l.Ingest.sourceProviders = cfg.SourceProviders
+	for _, p := range cfg.SourceProviders {
+		if asker, ok := p.(syncsource.CatalogAsker); ok {
+			asker.AskCatalog(l.Podcasts.heldEpisodes)
+		}
+	}
 	l.Ingest.sidecar.probe = cfg.SidecarProbe
 	l.Ingest.reviewCoverDir = filepath.Join(cfg.DataDir, reviewCoverDirName)
 	l.Ingest.sweepReviewCovers(ctx)

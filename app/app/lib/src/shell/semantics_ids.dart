@@ -481,8 +481,10 @@ abstract final class SemanticsIds {
   static const String albumRewriteConfirm = 'album-rewrite-confirm';
   static String albumRewriteField(Object name) => 'album-rewrite-field-$name';
   static const String albumRewriteWriteBack = 'album-rewrite-writeback';
+  static const String artAutomatic = 'art-automatic';
   static const String artLock = 'art-lock';
   static String artLockRole(Object role) => 'art-lock-$role';
+  static const String artLookAgain = 'art-look-again';
   static String artSlot(Object role) => 'art-slot-$role';
   static String artSlotClear(Object role) => 'art-slot-clear-$role';
   static String artSlotDrop(Object role) => 'art-slot-drop-$role';

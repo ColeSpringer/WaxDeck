@@ -282,6 +282,7 @@ func (l *Editor) ItemMetadataFor(ctx context.Context, uc *UserCtx, apiPID string
 		LockedFields:    []string{},
 		Provenance:      []FieldProvenanceDTO{},
 		Credits:         []CreditDTO{},
+		SourceType:      string(it.Source),
 		CustomTags:      []CustomTagDTO{},
 		VirtualTrack:    it.Virtual,
 		ArtistPID:       entityAPIPID(PrefixArtist, it.ArtistPID),

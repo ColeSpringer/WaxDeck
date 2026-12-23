@@ -78,7 +78,9 @@ export async function retryCatalogBusy<T2>(
 /// that never freed, with the real error nowhere in the run.
 function isCode(error: unknown, code: string): boolean {
   const text = String(error);
-  const body = text.slice(text.indexOf('{'));
+  // From the body's own brace: the path before it can hold one too, as
+  // `/review/queue/{entryId}/decide` does.
+  const body = text.slice(text.indexOf('{"'));
   try {
     return (JSON.parse(body) as { code?: string }).code === code;
   } catch {

@@ -217,6 +217,8 @@ func lockableArtSlot(entityType, apiEntityPID, role string) (model.ArtEntity, mo
 	return ent, pid, artRole, nil
 }
 
+var errPlaylistPin = errInvalid("a playlist cover has no pin; clearing one hands the slot back to the generated mosaic")
+
 // lockableArtEntity resolves an entity type and pid for the pin surface,
 // refusing playlists.
 //
@@ -234,7 +236,7 @@ func lockableArtEntity(entityType, apiEntityPID string) (model.ArtEntity, model.
 		return "", "", errInvalid("unknown entity type " + entityType)
 	}
 	if ent == model.ArtPlaylist {
-		return "", "", errInvalid("a playlist cover has no pin; clearing one hands the slot back to the generated mosaic")
+		return "", "", errPlaylistPin
 	}
 	pid, err := editorEntityPID(entityType, apiEntityPID)
 	if err != nil {
@@ -391,8 +393,9 @@ func (l *Editor) SetEntityArtwork(ctx context.Context, uc *UserCtx, entityType, 
 // ClearEntityArtwork removes one artwork slot from an entity. Files
 // already carrying an embedded cover keep it; this clears the catalog's
 // copy. Clearing a playlist's uploaded cover hands the slot back to the
-// generated mosaic rather than leaving the playlist bare.
-func (l *Editor) ClearEntityArtwork(ctx context.Context, uc *UserCtx, entityType, apiEntityPID, role string) error {
+// generated mosaic rather than leaving the playlist bare. lock pins the
+// slot in the same write, so nothing automatic fills it again.
+func (l *Editor) ClearEntityArtwork(ctx context.Context, uc *UserCtx, entityType, apiEntityPID, role string, lock bool) error {
 	art, ok := model.ParseArtRole(role)
 	if !ok {
 		return errInvalid("unknown art role " + role)
@@ -402,6 +405,9 @@ func (l *Editor) ClearEntityArtwork(ctx context.Context, uc *UserCtx, entityType
 		return errInvalid("unknown entity type " + entityType)
 	}
 	if ent == model.ArtPlaylist {
+		if lock {
+			return errPlaylistPin
+		}
 		return entityMiss(l.clearPlaylistArtwork(ctx, uc, apiEntityPID, art), entityType, apiEntityPID)
 	}
 	pid, err := editorEntityPID(entityType, apiEntityPID)
@@ -415,14 +421,18 @@ func (l *Editor) ClearEntityArtwork(ctx context.Context, uc *UserCtx, entityType
 	// file's, and stripping it is the organizer's business, not this
 	// endpoint's.
 	//
-	// The pin is left exactly as it stands rather than dropped. Clearing a
+	// The pin is set on request and else left exactly as it stands. Clearing a
 	// catalog entity's cover says "there is no cover", not "give me the
 	// default back", so a cleared-and-pinned cover is a real intent - do not
 	// refill this - and it is a state ArtRoles reports and the lock endpoint
 	// below can undo. Force skips the lock check and nothing else, so the
 	// clear goes through a pinned slot without rewriting the pin.
+	pin := model.LockUnchanged
+	if lock {
+		pin = model.LockOn
+	}
 	if err := l.lib.SetEntityArt(ctx, ent, pid, art, nil, waxbin.ArtEditOptions{
-		Lock: model.LockUnchanged, Force: true,
+		Lock: pin, Force: true,
 	}); err != nil {
 		return entityMiss(classify(err), entityType, apiEntityPID)
 	}

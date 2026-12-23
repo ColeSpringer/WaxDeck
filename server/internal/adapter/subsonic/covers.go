@@ -33,25 +33,33 @@ func splitCoverID(id string) (bare, version string) {
 	return bare, version
 }
 
-// coverPID is the pid an album or artist id's cover is served
-// through: a catalog album's own, so a cover set on the album wins over
-// its tracks' as on WaxDeck's album page; else the album's first track,
-// or the artist's first album's (see getCoverArt for why an artist goes
-// through a member).
-func coverPID(idx *index, id string) (string, bool) {
+// coverPIDs are the pids an album or artist id's cover is served through,
+// the first that holds one: a catalog album's own alone, whose level falls
+// back to a member's cover itself, so a cover set on the album wins over
+// its tracks' as on WaxDeck's album page. An artist's level has no such
+// fallback, so a catalog artist's own pid is followed by its first album's
+// first track, whose chain reaches the album's cover. A group the catalog
+// holds no entity for goes through its first track.
+func coverPIDs(idx *index, id string) []string {
+	var pids []string
 	var tracks []track
 	if al := idx.findAlbum(id); al != nil {
 		if al.pid != "" {
-			return al.pid, true
+			return []string{al.pid}
 		}
 		tracks = al.tracks
-	} else if a := idx.findArtist(id); a != nil && len(a.albums) > 0 {
-		tracks = a.albums[0].tracks
+	} else if a := idx.findArtist(id); a != nil {
+		if a.pid != "" {
+			pids = append(pids, a.pid)
+		}
+		if len(a.albums) > 0 {
+			tracks = a.albums[0].tracks
+		}
 	}
-	if len(tracks) == 0 {
-		return "", false
+	if len(tracks) > 0 {
+		pids = append(pids, tracks[0].PID)
 	}
-	return tracks[0].PID, true
+	return pids
 }
 
 // versionCovers turns every bare coverArt id the shapes carry into the
@@ -75,7 +83,8 @@ func (h *Handler) versionCovers(ctx context.Context, uc *service.UserCtx, s *sha
 	for _, a := range s.artists {
 		ids = append(ids, &a.CoverArt)
 	}
-	served := map[string]string{}
+	served := map[string][]string{}
+	var pids []string
 	var idx *index
 	for _, id := range ids {
 		if *id == "" {
@@ -84,8 +93,8 @@ func (h *Handler) versionCovers(ctx context.Context, uc *service.UserCtx, s *sha
 		if _, ok := served[*id]; ok {
 			continue
 		}
-		pid := *id
-		if entityGroupID(pid) {
+		through := []string{*id}
+		if entityGroupID(*id) {
 			if idx == nil {
 				var err error
 				if idx, err = h.index(ctx, uc); err != nil {
@@ -93,18 +102,13 @@ func (h *Handler) versionCovers(ctx context.Context, uc *service.UserCtx, s *sha
 					return
 				}
 			}
-			pid, _ = coverPID(idx, pid)
+			through = coverPIDs(idx, *id)
 		}
-		served[*id] = pid
+		served[*id] = through
+		pids = append(pids, through...)
 	}
 	if len(served) == 0 {
 		return
-	}
-	pids := make([]string, 0, len(served))
-	for _, pid := range served {
-		if pid != "" {
-			pids = append(pids, pid)
-		}
 	}
 	versions, err := h.svc.Reads.ArtVersions(ctx, pids)
 	if err != nil {
@@ -112,8 +116,15 @@ func (h *Handler) versionCovers(ctx context.Context, uc *service.UserCtx, s *sha
 		return
 	}
 	for _, id := range ids {
-		if *id != "" {
-			*id = coverID(*id, versions[served[*id]])
+		if *id == "" {
+			continue
 		}
+		hash := ""
+		for _, pid := range served[*id] {
+			if hash = versions[pid]; hash != "" {
+				break
+			}
+		}
+		*id = coverID(*id, hash)
 	}
 }

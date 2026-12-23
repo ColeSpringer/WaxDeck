@@ -51,8 +51,9 @@ The show itself - unlike the settings above - is shared, and so is its
 cover: it comes from the feed, and accounts that may manage podcasts
 (administrators implicitly) can replace it through **Set cover** in the
 show's menu. A hand-set cover is pinned so a feed sync never fetches
-the feed's image over it; clearing it and lifting the pin hands the
-slot back to the feed.
+the feed's image over it. **Remove cover** leaves the show without one,
+and **Use the feed's image** puts the feed's back at once: the image the
+feed last named, which for a YouTube channel is its newest video's.
 
 ## Episodes live on the server
 
@@ -343,6 +344,11 @@ and acquisition date. The WaxSeal sidecar, on by default under compose,
 unlocks the full-quality path. SponsorBlock cutting drops sponsor reads
 and non-music sections by default; `WAXDECK_YOUTUBE_SPONSORBLOCK` changes
 the categories, and empty turns it off.
+
+A channel is checked from its newest video down to the last one seen. A
+playlist is in whatever order its owner keeps, so its first 200 videos
+are all checked: new ones at its top arrive at once, and those anywhere
+else up to five per check.
 
 A YouTube episode plays once the server has fetched it. What the
 channel lists is a video page rather than audio, so unlike a feed's

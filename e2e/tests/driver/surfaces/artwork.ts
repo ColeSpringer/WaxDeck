@@ -1,13 +1,13 @@
-// The artwork manager: the slot grid on the metadata editor, and setting
-// a cover from a file the way a person does. And the other end of a
-// cover write: what a page that was only looking asks for when the cover
-// changes somewhere else.
+// The artwork manager: the slot grid on the metadata editor, the one
+// picture or cover an artist or a show has, and setting one from a file the
+// way a person does. And the other end of a cover write: what a page that
+// was only looking asks for when the cover changes somewhere else.
 
-import { Locator, Response, expect } from '@playwright/test';
+import { Locator, Request, Response, expect } from '@playwright/test';
 import { SemanticsIds, sem } from '../../semantics-ids';
 import { Surface } from '../context';
 import { T } from '../budgets';
-import { wheelIntoReach } from '../gestures';
+import { clickThrough, clickUntilRequested, typeOnce, wheelIntoReach } from '../gestures';
 
 /// The client's catalog window (`kCatalogRefreshWindow`): the least gap
 /// between two of its refresh passes.
@@ -76,6 +76,63 @@ export class Artwork extends Surface {
       control.click({ force: true }),
     ]);
     await chooser.setFiles([file]);
+  }
+
+  /// The switch that keeps what an artist or a show has as it is, the
+  /// picture or its absence.
+  keep(): Locator {
+    return this.ctx.page.locator(sem(SemanticsIds.artLock));
+  }
+
+  /// Puts the automatic picture in place of the one there.
+  automatic(): Locator {
+    return this.ctx.page.locator(sem(SemanticsIds.artAutomatic));
+  }
+
+  /// Asks now for a picture to fill an empty slot.
+  lookAgain(): Locator {
+    return this.ctx.page.locator(sem(SemanticsIds.artLookAgain));
+  }
+
+  /// What the screen says in words matching `words`, whether drawn as text
+  /// or spoken as a control's or a picture's name.
+  shows(words: RegExp): Locator {
+    const page = this.ctx.page;
+    return page
+      .getByText(words)
+      .or(page.getByLabel(words))
+      .or(page.getByRole('img', { name: words }))
+      .first();
+  }
+
+  /// Press one of the two automatic buttons on `pid`'s picture and answer
+  /// what the sources came to.
+  async askAutomatic(control: Locator, pid: string): Promise<string> {
+    const page = this.ctx.page;
+    const asks = (req: Request) =>
+      req.method() === 'POST' &&
+      new URL(req.url()).pathname.endsWith(`/${pid}/artwork/refresh`);
+    const answered = page.waitForResponse((res) => asks(res.request()), { timeout: 0 });
+    // Watched, so a press that never lands fails on the press alone.
+    answered.catch(() => {});
+    await clickUntilRequested(page, control, asks);
+    const res = await answered;
+    expect(res.status(), await res.text()).toBe(200);
+    return ((await res.json()) as { outcome: string }).outcome;
+  }
+
+  /// Remove what `role` holds, through the typed confirm; `word` is what
+  /// the dialog asks for.
+  async remove(role: string, word: string): Promise<void> {
+    const page = this.ctx.page;
+    const field = page.locator(sem(SemanticsIds.confirmField));
+    await clickThrough(page.locator(sem(SemanticsIds.artSlotClear(role))), field);
+    await typeOnce(page, field, word);
+    await clickUntilRequested(
+      page,
+      page.locator(sem(SemanticsIds.confirmAccept)),
+      (req) => req.method() === 'DELETE' && req.url().includes('/artwork'),
+    );
   }
 
   /// Bring a row into the window, so the cover it draws is one the page

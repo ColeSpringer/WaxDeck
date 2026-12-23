@@ -5611,11 +5611,12 @@ paths:
         already carrying an embedded cover are untouched; this clears the
         catalog's copy. Clearing a playlist's uploaded cover hands the slot
         back to the mosaic the server builds from the members, so the
-        playlist keeps a cover rather than going bare. Clearing a podcast
-        show's cover hands the slot back to the feed, whose image refills
-        on the next sync - provided no pin stands: setting a cover by hand
-        pinned it, so resetting a hand-set show cover to the feed's image
-        is two steps, unpin through the lock endpoint and then clear.
+        playlist keeps a cover rather than going bare. For the other types
+        the pin stays as it stood unless `lock` sets it: pinned, the slot
+        stays empty; unpinned, the next enrichment run fills an artist's,
+        and a podcast show's fills from its feed at the next sync that
+        finds the feed changed. `refreshEntityArtwork` fetches either at
+        once.
         Catalog entities are administrators-only; a playlist cover is
         cleared by its owner, and a podcast show cover by `managePodcasts`
         holders as well, provided the show's detail answers them (the
@@ -5628,6 +5629,14 @@ paths:
           description: Which artwork slot to clear. Defaults to `front`.
           schema:
             $ref: "#/components/schemas/ArtRole"
+        - name: lock
+          in: query
+          description: >
+            Pin the emptied slot too, so nothing automatic fills it again.
+            Refused for a `playlist`, whose cover has no pin.
+          schema:
+            type: boolean
+            default: false
       responses:
         "204":
           description: Cleared.
@@ -5749,6 +5758,75 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/CatalogMaintenance"
+
+  /entities/{entityType}/{entityPid}/artwork/refresh:
+    parameters:
+      - $ref: "#/components/parameters/EntityType"
+      - $ref: "#/components/parameters/EntityPid"
+    post:
+      operationId: refreshEntityArtwork
+      summary: Fetch an entity's automatic picture now
+      description: >
+        Asks for an entity's `front` picture now, and answers once it has:
+        an `artist`'s from the enrichment sources that serve artist
+        pictures, in their order, a `podcast`'s from the address the show's
+        feed names for it. Any other type answers `invalid-request`.
+
+
+        Without `replace` it fills an empty slot. One that holds a picture
+        is left as it is and answers `found`; one pinned empty answers
+        `field-locked`.
+
+
+        With `replace` the picture found takes the place of the one there,
+        one set by hand included, and the pin comes off. When none is
+        found, a picture that was there stays, its pin as it stood, and an
+        empty slot is left unpinned. `unanswered` and a refusal change
+        nothing.
+
+
+        Administrators for an artist, and `managePodcasts` for a show whose
+        detail answers the caller, as on `setEntityArtwork`.
+      tags: [metadata]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ArtworkRefreshRequest"
+      responses:
+        "200":
+          description: What the sources answered.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArtworkRefresh"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: >
+            The slot is pinned empty and `replace` is not set (code
+            `field-locked`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "501":
+          description: >
+            No enabled source serves artist pictures (code
+            `source-unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "503":
           $ref: "#/components/responses/CatalogMaintenance"
 
@@ -20675,6 +20753,12 @@ components:
             absent reads as unknown, and a client that treats it as
             false only withholds a door the server would have refused
             anyway.
+        sourceType:
+          type: string
+          description: >
+            How the item arrived, in `ItemAcquisition.sourceType`'s terms:
+            the recorded origin's, else the show's for an episode, else
+            `local`.
         acquisition:
           $ref: "#/components/schemas/ItemAcquisition"
 
@@ -20911,6 +20995,30 @@ components:
           type: string
           format: date-time
           description: When the value last changed.
+
+    ArtworkRefreshRequest:
+      type: object
+      properties:
+        replace:
+          type: boolean
+          default: false
+          description: >
+            Put the picture found in place of the one there, and lift the
+            pin.
+
+    ArtworkRefresh:
+      type: object
+      required: [outcome]
+      properties:
+        outcome:
+          type: string
+          description: >
+            `found`: the slot holds the automatic picture, or, without
+            `replace`, the picture it already held. `none`: there is no
+            automatic picture to have, the case too of an artist whose
+            MusicBrainz id was cleared and locked, whom no source is asked
+            about by name. `unanswered`: no picture came, and a source or
+            the picture's address failed to answer.
 
     ArtworkLock:
       type: object

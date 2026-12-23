@@ -3282,6 +3282,70 @@
       }
     }
   },
+  "artworkCoverChoose": "Choose cover",
+  "@artworkCoverChoose": {
+    "description": "Button that picks an image file to be a show's cover."
+  },
+  "artworkCoverFound": "The feed's image is in place",
+  "@artworkCoverFound": {
+    "description": "Message after asking a show's feed for its cover and getting it."
+  },
+  "artworkCoverFromFeed": "Use the feed's image",
+  "@artworkCoverFromFeed": {
+    "description": "Button that puts the image the show's feed names in place of its cover."
+  },
+  "artworkCoverKeep": "Keep this cover",
+  "@artworkCoverKeep": {
+    "description": "Switch under a show's cover: the feed does not change it."
+  },
+  "artworkCoverKeepHelp": "The feed leaves it as it is",
+  "@artworkCoverKeepHelp": {
+    "description": "Info tip beside the switch under a show's cover, no full stop."
+  },
+  "artworkCoverNone": "No cover",
+  "@artworkCoverNone": {
+    "description": "Stands beside an empty show or episode cover."
+  },
+  "artworkCoverNotFound": "The feed names no image",
+  "@artworkCoverNotFound": {
+    "description": "Message after the feed was read and names no cover."
+  },
+  "artworkCoverRemove": "Remove cover",
+  "@artworkCoverRemove": {
+    "description": "Button that removes a show's cover."
+  },
+  "artworkCoverRemoveBody": "It stays without one until you choose another or use the feed's image.",
+  "@artworkCoverRemoveBody": {
+    "description": "Body of the remove dialog for a show's cover: the feed does not bring it back."
+  },
+  "artworkCoverRemoveTitle": "Remove this cover?",
+  "@artworkCoverRemoveTitle": {
+    "description": "Title of the dialog confirming that a show's cover is removed."
+  },
+  "artworkCoverRemoved": "Cover removed",
+  "@artworkCoverRemoved": {
+    "description": "Message after a show's cover was removed."
+  },
+  "artworkCoverReplaced": "Cover replaced",
+  "@artworkCoverReplaced": {
+    "description": "Message after a show's cover was chosen."
+  },
+  "artworkCoverTitle": "Cover",
+  "@artworkCoverTitle": {
+    "description": "Heading over a podcast show's or an episode's cover, and the cover's name where it is read out."
+  },
+  "artworkCoverUnanswered": "The feed's image did not load. Try again in a while.",
+  "@artworkCoverUnanswered": {
+    "description": "Message after the feed's cover could not be fetched."
+  },
+  "artworkCoverUnreadable": "Could not read the cover.",
+  "@artworkCoverUnreadable": {
+    "description": "Caution over a show's or an episode's cover when the read of what it holds failed."
+  },
+  "artworkDropHere": "Drop an image here",
+  "@artworkDropHere": {
+    "description": "Hint drawn over a picture or a cover when a file is dragged onto it."
+  },
   "artworkDropHint": "Drop an image into {slot}",
   "@artworkDropHint": {
     "description": "Hint drawn over one artwork slot when a file is dragged onto it. {slot} is the slot's inline form.",
@@ -3295,6 +3359,10 @@
   "artworkHeldByCoverPin": "Held by the cover pin",
   "@artworkHeldByCoverPin": {
     "description": "Caption on an artwork slot that the entity's whole-artwork (cover) pin holds while the slot carries no pin of its own, so unpinning the slot would change nothing."
+  },
+  "artworkKeepEmpty": "Keep it empty",
+  "@artworkKeepEmpty": {
+    "description": "The same switch where there is no picture or cover: nothing automatic fills it."
   },
   "artworkLockHelp": "Holds every slot as it is, empty ones included, through scans and enrichment runs",
   "@artworkLockHelp": {
@@ -3311,6 +3379,20 @@
   "artworkLockUnpinned": "Cover unpinned",
   "@artworkLockUnpinned": {
     "description": "Confirmation after unpinning a cover."
+  },
+  "artworkLookAgain": "Look again now",
+  "@artworkLookAgain": {
+    "description": "Button that asks for a picture or a cover for an empty slot now."
+  },
+  "artworkOneImageFront": "Only one image can be used. Using \"{file}\".",
+  "@artworkOneImageFront": {
+    "description": "Message after several images were dropped on a picture or a cover. {file} is the one that was taken.",
+    "placeholders": {
+      "file": {
+        "type": "String",
+        "example": "cover.jpg"
+      }
+    }
   },
   "artworkOneImageOnly": "{slot} takes one image. Using \"{file}\".",
   "@artworkOneImageOnly": {
@@ -3330,6 +3412,74 @@
   "@artworkPickLabel": {
     "description": "What the file picker calls the image it is asking for."
   },
+  "artworkPictureAutomatic": "Use the automatic picture",
+  "@artworkPictureAutomatic": {
+    "description": "Button that puts the picture the enrichment sources serve in place of an artist's."
+  },
+  "artworkPictureChoose": "Choose picture",
+  "@artworkPictureChoose": {
+    "description": "Button that picks an image file to be an artist's picture."
+  },
+  "artworkPictureFound": "Picture found",
+  "@artworkPictureFound": {
+    "description": "Message after asking for an artist picture and getting one."
+  },
+  "artworkPictureKeep": "Keep this picture",
+  "@artworkPictureKeep": {
+    "description": "Switch under an artist's picture: enrichment does not change it."
+  },
+  "artworkPictureKeepHelp": "Enrichment leaves it as it is",
+  "@artworkPictureKeepHelp": {
+    "description": "Info tip beside the switch under an artist's picture, no full stop."
+  },
+  "artworkPictureNoSource": "No source for artist pictures is on.",
+  "@artworkPictureNoSource": {
+    "description": "Refusal to fetch an artist picture where no enabled source serves them."
+  },
+  "artworkPictureNone": "No picture",
+  "@artworkPictureNone": {
+    "description": "Stands beside an empty artist picture."
+  },
+  "artworkPictureNotFound": "No picture found",
+  "@artworkPictureNotFound": {
+    "description": "Message after every source answered and none has a picture of the artist."
+  },
+  "artworkPictureNotFoundKept": "No other picture found. This one stays.",
+  "@artworkPictureNotFoundKept": {
+    "description": "The same after asking to replace a picture, which stays as it was."
+  },
+  "artworkPictureRemove": "Remove picture",
+  "@artworkPictureRemove": {
+    "description": "Button that removes an artist's picture."
+  },
+  "artworkPictureRemoveBody": "It stays without one until you choose another or use the automatic picture.",
+  "@artworkPictureRemoveBody": {
+    "description": "Body of the remove dialog for an artist's picture: nothing automatic brings one back."
+  },
+  "artworkPictureRemoveTitle": "Remove this picture?",
+  "@artworkPictureRemoveTitle": {
+    "description": "Title of the dialog confirming that an artist's picture is removed."
+  },
+  "artworkPictureRemoved": "Picture removed",
+  "@artworkPictureRemoved": {
+    "description": "Message after an artist's picture was removed."
+  },
+  "artworkPictureReplaced": "Picture replaced",
+  "@artworkPictureReplaced": {
+    "description": "Message after an artist's picture was chosen."
+  },
+  "artworkPictureTitle": "Picture",
+  "@artworkPictureTitle": {
+    "description": "Heading over an artist's picture, and the picture's name where it is read out."
+  },
+  "artworkPictureUnanswered": "A picture source did not answer. Try again in a while.",
+  "@artworkPictureUnanswered": {
+    "description": "Message after no picture came and at least one source failed to answer."
+  },
+  "artworkPictureUnreadable": "Could not read the picture.",
+  "@artworkPictureUnreadable": {
+    "description": "Caution over an artist's picture when the read of what it holds failed."
+  },
   "artworkPinSlot": "Pin {slot}",
   "@artworkPinSlot": {
     "description": "Toggle over one auxiliary artwork slot: hold the picture through scans and enrichment runs. {slot} is the slot's inline form.",
@@ -3339,6 +3489,14 @@
         "example": "the disc art"
       }
     }
+  },
+  "artworkRemoveAction": "Remove",
+  "@artworkRemoveAction": {
+    "description": "Confirming button of the dialog that removes a picture or a cover."
+  },
+  "artworkRemoveWord": "remove",
+  "@artworkRemoveWord": {
+    "description": "The word typed to confirm removing a picture or a cover. Lower case, and compared against what was typed, so translating it changes what has to be typed."
   },
   "artworkReplaceSlot": "Replace the {slot}",
   "@artworkReplaceSlot": {
@@ -3882,6 +4040,10 @@
   "@bellUnreadOverline": {
     "description": "Overline on a notification row nobody has dealt with yet. Words rather than colour alone, so the state reads out."
   },
+  "bookAuthorEdit": "Edit author",
+  "@bookAuthorEdit": {
+    "description": "Menu entry on an author's page that opens their editor, for administrators."
+  },
   "bookAuthorUnknown": "Unknown author",
   "@bookAuthorUnknown": {
     "description": "Title of the author page holding the books with no author tagged, and the name of its row in the Authors index."
@@ -4068,6 +4230,10 @@
   "bookMore": "More",
   "@bookMore": {
     "description": "Accessible name of a book's overflow menu."
+  },
+  "bookNarratorEdit": "Edit narrator",
+  "@bookNarratorEdit": {
+    "description": "Menu entry on a narrator's page that opens their editor, for administrators."
   },
   "bookNarratorUnknown": "No narrator",
   "@bookNarratorUnknown": {
@@ -8413,11 +8579,19 @@
   "@musicEmptyTitle": {
     "description": "Empty state of the music library, on the hub and on the tracks listing."
   },
+  "musicEntityEditorDetailsTitle": "Details",
+  "@musicEntityEditorDetailsTitle": {
+    "description": "Heading over an artist's or a release group's sort name, identifier and type."
+  },
   "musicEntityRenameApply": "Rename",
   "@musicEntityRenameApply": {
     "description": "Button applying the staged rename to every member."
   },
-  "musicEntityRenameArtistHelp": "Rewritten on every track. A name another artist has merges the two.",
+  "musicEntityRenameArtistDone": "Name saved",
+  "@musicEntityRenameArtistDone": {
+    "description": "Said once an artist, author or narrator has been renamed, or their name written into the files as it stood."
+  },
+  "musicEntityRenameArtistHelp": "Rewritten in every credit. A name in use merges both.",
   "@musicEntityRenameArtistHelp": {
     "description": "Blurb under the rename heading on an artist: the rename keeps the entity unless the new name is taken."
   },
@@ -8484,11 +8658,11 @@
   "@musicFieldArtistMbid": {
     "description": "The artist's identifier at MusicBrainz, on the artist editor."
   },
-  "musicFieldArtistName": "Artist name",
+  "musicFieldArtistName": "Name",
   "@musicFieldArtistName": {
     "description": "Label of the artist editor's rename input."
   },
-  "musicFieldArtistWriteBackHelp": "Also rewrites the matching sort tag in every file crediting this artist",
+  "musicFieldArtistWriteBackHelp": "Also rewrites the matching sort tag in every file crediting this name",
   "@musicFieldArtistWriteBackHelp": {
     "description": "Info tip on the artist editor's write-back switch: the sort tag is rewritten in every file that credits the artist."
   },

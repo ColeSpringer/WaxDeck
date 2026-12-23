@@ -308,6 +308,7 @@ class ShowCoverSheet extends ConsumerWidget {
           pid: pid,
           hasArtwork: hasArtwork,
           entityType: 'podcast',
+          form: ArtworkForm.cover,
           domain: WaxDomain.podcasts,
         ),
       ),

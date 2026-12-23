@@ -178,8 +178,8 @@ class EditFollow {
 /// Stated by the caller rather than derived from the entity type: what
 /// the section is renaming is the same operation every time, but the
 /// sentence that explains it is not - a release's members are its
-/// tracks, an artist's are every track crediting them, and a release
-/// group's are whole albums.
+/// tracks, an artist's are every credit of the name, a book's included,
+/// and a release group's are whole albums.
 class RenameSectionCopy {
   const RenameSectionCopy({
     required this.title,
@@ -245,8 +245,8 @@ class RenameSectionIds {
 /// on the other.
 ///
 /// It owns the inputs and the write; the caller owns the seed (the two
-/// read different things to find the current values), where a merge
-/// takes the surface, and what to refetch when the row survives.
+/// read different things to find the current values) and where a merge
+/// takes the surface.
 class EntityRenameSection extends ConsumerStatefulWidget {
   const EntityRenameSection({
     super.key,
@@ -260,7 +260,7 @@ class EntityRenameSection extends ConsumerStatefulWidget {
     required this.busy,
     required this.onBusyChanged,
     required this.follow,
-    this.onRenamed,
+    this.sendsUnchanged = false,
     this.canApply = true,
     this.onDirtyChanged,
   });
@@ -274,7 +274,7 @@ class EntityRenameSection extends ConsumerStatefulWidget {
 
   /// The values the inputs start from, keyed by field. The caller reads
   /// them: an album pane has a member's metadata in hand, and the
-  /// entity editor deliberately seeds an artist empty.
+  /// entity editor names an artist from its card.
   final AsyncValue<Map<String, String>> seed;
   final VoidCallback onRetrySeed;
 
@@ -293,10 +293,10 @@ class EntityRenameSection extends ConsumerStatefulWidget {
   /// route to replace.
   final EditFollow? Function() follow;
 
-  /// Called when the row survived, for a read of the caller's own that
-  /// the catalog's registry does not hold, whether or not this section
-  /// is still up.
-  final VoidCallback? onRenamed;
+  /// Whether the values as they stand can be sent to go into the files.
+  /// Not a release group's: its releases may each have a title of their
+  /// own, which one sent for all would replace.
+  final bool sendsUnchanged;
 
   /// Extra precondition on the apply button, for a caller that knows
   /// one: the album pane refuses a release it counts no members on.
@@ -356,6 +356,20 @@ class _EntityRenameSectionState extends ConsumerState<EntityRenameSection> {
     return staged;
   }
 
+  /// What Apply sends: what differs, or with write-back on the values as
+  /// they stand, an empty one left out.
+  Map<String, String> _toSend() {
+    final staged = _staged();
+    if (staged.isNotEmpty || !_writeBack || !widget.sendsUnchanged) {
+      return staged;
+    }
+    return {
+      for (final field in widget.fields)
+        if (_seeded[field] case final value? when value.isNotEmpty)
+          field: value,
+    };
+  }
+
   void _reportDirty() {
     final onDirty = widget.onDirtyChanged;
     if (onDirty == null) return;
@@ -377,7 +391,7 @@ class _EntityRenameSectionState extends ConsumerState<EntityRenameSection> {
   Widget build(BuildContext context) {
     final colors = WaxColors.of(context);
     final l10n = context.l10n;
-    final staged = _staged();
+    final sent = _toSend();
     final body = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -422,9 +436,9 @@ class _EntityRenameSectionState extends ConsumerState<EntityRenameSection> {
               icon: WaxIcons.edit,
               kind: WaxButtonKind.tonal,
               semanticsId: widget.ids.apply,
-              onPressed: staged.isEmpty || widget.busy || !widget.canApply
+              onPressed: sent.isEmpty || widget.busy || !widget.canApply
                   ? null
-                  : () => _apply(staged),
+                  : () => _apply(sent),
             ),
           ],
           AsyncValue(hasError: true) => <Widget>[
@@ -448,7 +462,7 @@ class _EntityRenameSectionState extends ConsumerState<EntityRenameSection> {
     );
   }
 
-  Future<void> _apply(Map<String, String> staged) async {
+  Future<void> _apply(Map<String, String> fields) async {
     final l10n = context.l10n;
     final confirmed = await showDialog<bool>(
       context: context,
@@ -488,7 +502,6 @@ class _EntityRenameSectionState extends ConsumerState<EntityRenameSection> {
     }
 
     final copy = widget.copy;
-    final onRenamed = widget.onRenamed;
     final follow = widget.follow();
     final writes = ref.read(catalogWritesProvider);
     try {
@@ -504,7 +517,7 @@ class _EntityRenameSectionState extends ConsumerState<EntityRenameSection> {
           .renameEntity(
             widget.entityType,
             widget.pid,
-            fields: staged,
+            fields: fields,
             writeBack: _writeBack,
             force: true,
           );
@@ -523,7 +536,7 @@ class _EntityRenameSectionState extends ConsumerState<EntityRenameSection> {
       // disposed ref throws past the catch, which only knows the
       // server's refusals.
       if (mounted) {
-        for (final entry in staged.entries) {
+        for (final entry in fields.entries) {
           _seeded[entry.key] = entry.value;
         }
         _reportDirty();
@@ -552,7 +565,6 @@ class _EntityRenameSectionState extends ConsumerState<EntityRenameSection> {
         said(merged ? copy.merged(l10n) : copy.renamed(result.members)),
         failed: result.writeBackFailures.isNotEmpty,
       );
-      onRenamed?.call();
     } on WaxDeckApiException catch (e) {
       say(explainRefusal(l10n, e), failed: true);
     } finally {

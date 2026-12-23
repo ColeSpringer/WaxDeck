@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/colespringer/waxdeck/fixtures"
+	"github.com/colespringer/waxlabel/tag"
 )
 
 // The explicit rename is the entity-rung answer to the bulk edit these
@@ -80,6 +81,39 @@ func TestRenameEntityKeepsThePid(t *testing.T) {
 	fresh = decode[AlbumDetail](t, get(t, h.ts, "/api/v1/albums/"+album, h.token))
 	if fresh.Title != "RENAMED IN PLACE" {
 		t.Fatalf("album title after a case-only rename = %q", fresh.Title)
+	}
+}
+
+// A name changed in the catalog alone can go into the files afterwards,
+// sent as it stands.
+func TestRenameEntityToItsOwnNameWritesTheFiles(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	artist := demoArtistPID(t, h)
+	rename := func(writeBack bool) EntityRenameResult {
+		t.Helper()
+		return decodeStatus[EntityRenameResult](t, h.postJSON(t, "/api/v1/entities/artist/"+artist+"/rename", map[string]any{
+			"fields": map[string]string{"name": "Its Own Name"}, "force": true, "writeBack": writeBack,
+		}), 200, "rename")
+	}
+	tagged := func() int {
+		t.Helper()
+		n := 0
+		for _, it := range h.items(t, "").Items {
+			if fileTagsOf(t, h, it.Pid)[tag.Artist] == "Its Own Name" {
+				n++
+			}
+		}
+		return n
+	}
+	if rename(false); tagged() != 0 {
+		t.Fatal("a rename in the catalog alone wrote the files")
+	}
+	if out := rename(true); out.Outcome != EntityRenameResultOutcomeRefreshed || out.Failures != nil {
+		t.Errorf("sent as it stands = %q with failures %v, want refreshed with none", out.Outcome, out.Failures)
+	}
+	if n := tagged(); n == 0 {
+		t.Error("the name is in none of the files")
 	}
 }
 

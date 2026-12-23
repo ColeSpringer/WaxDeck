@@ -22,6 +22,7 @@ import 'package:waxdeck/src/music/music_controllers.dart';
 import 'package:waxdeck/src/shell/routes.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck/src/shell/shell_messages.dart';
+import 'package:waxdeck/src/uploads/audio_drop_area.dart';
 import 'package:waxdeck/src/uploads/file_picker_port.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
@@ -759,6 +760,23 @@ void main() {
 
     expect(find.text('Origin: a local file'), findsOneWidget);
   });
+
+  for (final (type, said) in [
+    ('rss', 'a podcast feed'),
+    ('youtube', 'YouTube'),
+  ]) {
+    testWidgets('an episode with no recorded origin came as its show does '
+        '($type)', (tester) async {
+      final repo = FakeRepository(
+        items: [testItem('ep-1', mediaType: MediaType.podcast)],
+      );
+      repo.itemFieldsByPid['ep-1'] = {'title': 'An Episode'};
+      repo.itemSourceTypes['ep-1'] = type;
+      await _pump(tester, _container(repo), pid: 'ep-1');
+
+      expect(find.text('Origin: $said'), findsOneWidget);
+    });
+  }
 
   testWidgets('no origin and no curate permission draws no origin line', (
     tester,
@@ -2932,30 +2950,113 @@ void main() {
     expect(repo.editItemMetadataCalls.single.fields, {
       'episode_type': 'trailer',
     });
-    // Episodes never write back, so the switch is not even offered -
-    // and the cover pin is not either: the art lock applies to tracks
-    // and books only, and the store refuses it for an episode.
+    // Episodes never write back, so the switch is not even offered.
     expect(
       find.bySemanticsIdentifier(SemanticsIds.metadataWriteback),
       findsNothing,
     );
-    expect(find.bySemanticsIdentifier(SemanticsIds.artLock), findsNothing);
-    // The per-role pins go with it. The catalog curates art on tracks
-    // and books, so `art.<role>` on an episode is refused outright -
-    // offering four toggles that each answer 400 is worse than
-    // offering none. The grid is drawn either way, which is what keeps
-    // the assertions below from passing on an absent manager.
-    expect(
-      find.bySemanticsIdentifier(SemanticsIds.artSlot('back')),
-      findsOneWidget,
-    );
-    for (final role in <String>['back', 'disc', 'booklet', 'background']) {
+  });
+
+  testWidgets('a picture says what it is once, in the grid and alone', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    for (final (pid, mediaType, name) in <(String, MediaType, String)>[
+      ('tr-1', MediaType.music, 'Front cover'),
+      ('ep-1', MediaType.podcast, 'Cover'),
+    ]) {
+      final repo = FakeRepository(items: [testItem(pid, mediaType: mediaType)])
+        ..artRoles.add(
+          const ArtRoleInfo(
+            role: 'front',
+            format: 'jpeg',
+            width: 600,
+            height: 600,
+            source: 'user',
+          ),
+        );
+      repo.itemFieldsByPid[pid] = {'title': 'A Title'};
+      await _pump(tester, _container(repo), pid: pid);
+
       expect(
-        find.bySemanticsIdentifier(SemanticsIds.artLockRole(role)),
-        findsNothing,
-        reason: 'an episode offered the $role pin',
+        find.bySemanticsLabel('$name: jpeg, 600 x 600, Set by hand'),
+        findsOneWidget,
+        reason: name,
+      );
+      expect(
+        find.bySemanticsLabel(RegExp('600 x 600')),
+        findsOneWidget,
+        reason: name,
       );
     }
+    handle.dispose();
+  });
+
+  testWidgets('an episode\'s picture is shown with nothing to change it', (
+    tester,
+  ) async {
+    // The catalog refuses every art write on an episode, whose picture is
+    // the feed's, so a control here would only ever fail.
+    final en = AppLocalizationsEn();
+    final repo =
+        FakeRepository(items: [testItem('ep-1', mediaType: MediaType.podcast)])
+          ..artSource = const ArtSource(source: 'feed')
+          ..artRoles.add(
+            const ArtRoleInfo(
+              role: 'front',
+              format: 'jpeg',
+              width: 600,
+              height: 600,
+              source: 'feed',
+            ),
+          );
+    repo.itemFieldsByPid['ep-1'] = {'title': 'An Episode'};
+    await _pump(
+      tester,
+      _container(repo, picker: _ImagePicker(_png())),
+      pid: 'ep-1',
+    );
+
+    final picture = find.bySemanticsIdentifier(SemanticsIds.artSlot('front'));
+    expect(picture, findsOneWidget);
+    for (final role in <String>['back', 'disc', 'booklet', 'background']) {
+      expect(
+        find.bySemanticsIdentifier(SemanticsIds.artSlot(role)),
+        findsNothing,
+        reason: role,
+      );
+    }
+    expect(find.text(en.artworkCoverTitle), findsOneWidget);
+    expect(find.text('jpeg, 600 x 600'), findsOneWidget);
+    expect(find.text(en.artSourceFeed), findsOneWidget);
+    expect(
+      tester
+          .widget<ArtworkImage>(
+            find.descendant(of: picture, matching: find.byType(ArtworkImage)),
+          )
+          .shape,
+      ArtworkShape.square,
+    );
+    for (final id in <String>[
+      SemanticsIds.artSlotSet('front'),
+      SemanticsIds.artSlotClear('front'),
+      SemanticsIds.artAutomatic,
+      SemanticsIds.artLookAgain,
+      SemanticsIds.artLock,
+    ]) {
+      expect(find.bySemanticsIdentifier(id), findsNothing, reason: id);
+    }
+    expect(
+      tester
+          .widget<AudioDropArea>(
+            find.ancestor(
+              of: find.byType(ArtworkImage),
+              matching: find.byType(AudioDropArea),
+            ),
+          )
+          .enabled,
+      isFalse,
+    );
   });
 
   testWidgets('an auxiliary pin stays offered on a slot the cover pin holds', (

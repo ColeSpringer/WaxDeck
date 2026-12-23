@@ -194,47 +194,57 @@ func (l *Podcasts) CaptureEpisodeTranscript(ctx context.Context, uc *UserCtx, ap
 	}))
 }
 
-// fetchTranscript pulls and parses one transcript document through the
-// guarded client, the show's login on each request at its feed's origin.
+// fetchTranscript pulls and parses one transcript document.
 func (l *Podcasts) fetchTranscript(ctx context.Context, rawURL, declaredType string, login feedLogin) (Transcript, error) {
+	body, contentType, err := l.fetchFeedDocument(ctx, rawURL, login, transcriptMaxBytes)
+	if err != nil {
+		return Transcript{}, err
+	}
+	return parseTranscript(body, declaredType, contentType, rawURL)
+}
+
+// fetchFeedDocument reads a document at an address a feed named, up to
+// maxBytes, through the guarded client, the show's login on each request
+// at its feed's origin.
+func (l *Podcasts) fetchFeedDocument(ctx context.Context, rawURL string, login feedLogin, maxBytes int64) (body []byte, contentType string, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return Transcript{}, fmt.Errorf("bad transcript url: %w", err)
+		return nil, "", fmt.Errorf("bad document url: %w", err)
 	}
 	req.Header.Set("User-Agent", l.UserAgent())
 	fetchCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	resp, err := sendWithLogin(l.transcriptClient(), req.WithContext(fetchCtx), login)
 	if err != nil {
-		return Transcript{}, err
+		return nil, "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return Transcript{}, &hostStatusError{status: resp.StatusCode}
+		return nil, "", &hostStatusError{status: resp.StatusCode}
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, transcriptMaxBytes+1))
+	body, err = io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
-		return Transcript{}, err
+		return nil, "", err
 	}
-	if len(body) > transcriptMaxBytes {
-		return Transcript{}, errTranscriptTooLarge
+	if int64(len(body)) > maxBytes {
+		return nil, "", errDocumentTooLarge
 	}
-	return parseTranscript(body, declaredType, resp.Header.Get("Content-Type"), rawURL)
+	return body, resp.Header.Get("Content-Type"), nil
 }
 
-// The transcript fetch's own failures, typed so feedReason can tell them
+// The document fetch's own failures, typed so feedReason can tell them
 // apart without reading their words.
 var (
-	errTranscriptTooLarge = errors.New("transcript document exceeds the size cap")
-	errPrivateAddress     = errors.New("host resolves to a private address")
-	errTooManyRedirects   = errors.New("too many redirects")
+	errDocumentTooLarge = errors.New("the document exceeds the size cap")
+	errPrivateAddress   = errors.New("host resolves to a private address")
+	errTooManyRedirects = errors.New("too many redirects")
 )
 
-// hostStatusError is a transcript host answering other than 200.
+// hostStatusError is a document's host answering other than 200.
 type hostStatusError struct{ status int }
 
 func (e *hostStatusError) Error() string {
-	return fmt.Sprintf("transcript host answered status %d", e.status)
+	return fmt.Sprintf("the host answered status %d", e.status)
 }
 
 // transcriptUnreachable is a transcript fetch's failure in the words its
@@ -416,7 +426,7 @@ func parseJSONTranscript(body []byte) ([]TranscriptCue, error) {
 			continue
 		}
 		if len(cues) == transcriptMaxCues {
-			return nil, errTranscriptTooLarge
+			return nil, errDocumentTooLarge
 		}
 		cues = append(cues, TranscriptCue{
 			StartMS: int64(s.StartTime * 1000),
@@ -483,7 +493,7 @@ func parseCueBlocks(body string, vtt bool) ([]TranscriptCue, error) {
 			continue
 		}
 		if len(cues) == transcriptMaxCues {
-			return nil, errTranscriptTooLarge
+			return nil, errDocumentTooLarge
 		}
 		cues = append(cues, TranscriptCue{StartMS: start, EndMS: end, Text: text, Speaker: speaker})
 	}
@@ -574,7 +584,7 @@ func encodeTranscriptCues(cues []TranscriptCue) (string, error) {
 		return "", err
 	}
 	if len(b) > transcriptRowMaxBytes {
-		return "", errTranscriptTooLarge
+		return "", errDocumentTooLarge
 	}
 	return string(b), nil
 }
@@ -586,7 +596,7 @@ func decodeTranscriptCues(encoded string) ([]TranscriptCue, error) {
 		return nil, nil
 	}
 	if len(encoded) > transcriptRowMaxBytes {
-		return nil, errTranscriptTooLarge
+		return nil, errDocumentTooLarge
 	}
 	var cues []TranscriptCue
 	err := json.Unmarshal([]byte(encoded), &cues)

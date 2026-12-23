@@ -40,7 +40,8 @@ type PersonSpec struct {
 // Link is the channel's home URL; empty falls back to the base URL the
 // feed is generated against. Persons are the show's credits.
 // LegacyNamespace declares the Podcasting 2.0 namespace at the address it
-// lived at before podcastindex.org, which some feeds still do.
+// lived at before podcastindex.org, which some feeds still do. A Cover is
+// written beside the feed and named as the channel's image.
 type FeedSpec struct {
 	Title           string
 	Author          string
@@ -48,6 +49,7 @@ type FeedSpec struct {
 	Link            string
 	Persons         []PersonSpec
 	LegacyNamespace bool
+	Cover           []byte
 	Episodes        []EpisodeSpec
 }
 
@@ -85,7 +87,12 @@ type rssDoc struct {
 	Author       string      `xml:"channel>itunes:author"`
 	PodcastGUID  string      `xml:"channel>podcast:guid"`
 	Persons      []rssPerson `xml:"channel>podcast:person"`
+	Image        *rssImage   `xml:"channel>itunes:image,omitempty"`
 	Items        []rssItem   `xml:"channel>item"`
+}
+
+type rssImage struct {
+	Href string `xml:"href,attr"`
 }
 
 type rssPerson struct {
@@ -158,6 +165,15 @@ func GeneratePodcastFeed(dir string, feed FeedSpec, baseURL string) (string, err
 	}
 	for _, p := range feed.Persons {
 		doc.Persons = append(doc.Persons, rssPerson(p))
+	}
+	if feed.Cover != nil {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return "", fmt.Errorf("fixtures: feed directory: %w", err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, feedCover), feed.Cover, 0o644); err != nil {
+			return "", fmt.Errorf("fixtures: feed cover: %w", err)
+		}
+		doc.Image = &rssImage{Href: base + "/" + feedCover}
 	}
 
 	for _, ep := range feed.Episodes {
@@ -276,10 +292,39 @@ func RelayPodcastFeed(baseURL string) FeedSpec {
 	return show.feed(baseURL, "One episode that runs longer than its feed says.", ep)
 }
 
-// GeneratePresetFeeds writes the three preset feeds under dir: the default
-// one at its root, EarlyPodcastFeed in EarlyFeedDir and RelayPodcastFeed in
-// RelayFeedDir, each with enclosure URLs under its own directory at
-// baseURL. It returns their feed.xml paths in that order.
+// feedCover is the file a feed's cover is written to, beside its document.
+const feedCover = "cover.png"
+
+// PicturedFeedDir is the directory PicturedPodcastFeed is written to and
+// served from.
+const PicturedFeedDir = "pictured"
+
+// PicturedPodcastFeed is a fourth preset feed, of one episode, whose channel
+// names an image. The show it makes is the one whose cover a test may set
+// and hand back.
+func PicturedPodcastFeed(baseURL string) (FeedSpec, error) {
+	show := presetShow{
+		title:  "The Pictured Feed",
+		host:   "Pictured Host",
+		newest: time.Date(2026, 1, 5, 9, 30, 0, 0, time.UTC),
+		lead:   800 * time.Millisecond,
+		trail:  700 * time.Millisecond,
+	}
+	feed := show.feed(baseURL, "One episode, and a picture for the show.",
+		show.episode(0, "Sitting For It", "wd-pictured-ep-001", "The one with the cover.", 2500*time.Millisecond))
+	cover, err := RasterCover(5)
+	if err != nil {
+		return FeedSpec{}, err
+	}
+	feed.Cover = cover
+	return feed, nil
+}
+
+// GeneratePresetFeeds writes the four preset feeds under dir: the default
+// one at its root, EarlyPodcastFeed in EarlyFeedDir, RelayPodcastFeed in
+// RelayFeedDir and PicturedPodcastFeed in PicturedFeedDir, each with
+// enclosure URLs under its own directory at baseURL. It returns their
+// feed.xml paths in that order.
 func GeneratePresetFeeds(dir, baseURL string) ([]string, error) {
 	base := strings.TrimRight(baseURL, "/")
 	feedPath, err := GeneratePodcastFeed(dir, DefaultPodcastFeed(base), base)
@@ -296,7 +341,16 @@ func GeneratePresetFeeds(dir, baseURL string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []string{feedPath, earlyPath, relayPath}, nil
+	picturedBase := base + "/" + PicturedFeedDir
+	pictured, err := PicturedPodcastFeed(picturedBase)
+	if err != nil {
+		return nil, err
+	}
+	picturedPath, err := GeneratePodcastFeed(filepath.Join(dir, PicturedFeedDir), pictured, picturedBase)
+	if err != nil {
+		return nil, err
+	}
+	return []string{feedPath, earlyPath, relayPath, picturedPath}, nil
 }
 
 // presetShow is what every episode of one preset feed shares: each is an

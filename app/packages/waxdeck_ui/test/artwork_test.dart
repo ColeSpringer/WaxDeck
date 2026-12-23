@@ -287,6 +287,29 @@ void main() {
   });
 
   group('artwork', () {
+    testWidgets('is one image to a screen reader, under its name', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      final image = _TestCover('a')..land(await _picture(tester, 8));
+      await tester.pumpWidget(
+        _host(
+          ArtworkImage(
+            size: 96,
+            semanticLabel: 'Cover: png',
+            artwork: WaxArtwork((_) => image, cover: 'a'),
+          ),
+        ),
+      );
+      await _settle(tester);
+
+      final images = find.semantics.byPredicate(
+        (node) => node.getSemanticsData().flagsCollection.isImage,
+      );
+      expect(images.evaluate().map((node) => node.label), ['Cover: png']);
+      handle.dispose();
+    });
+
     testWidgets('is a picture: a pointer over it offers nothing to press', (
       tester,
     ) async {

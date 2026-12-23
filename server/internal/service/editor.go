@@ -161,8 +161,11 @@ type EntityCuratedFieldDTO struct {
 
 // ItemMetadataDTO is everything the editor shows for one item.
 type ItemMetadataDTO struct {
-	PID             string
-	MediaType       string
+	PID       string
+	MediaType string
+	// SourceType is how the item arrived: its recorded origin's type, else
+	// its show's for an episode, else local.
+	SourceType      string
 	Fields          map[string]string
 	LockedFields    []string
 	Provenance      []FieldProvenanceDTO

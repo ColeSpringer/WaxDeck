@@ -751,6 +751,60 @@ func TestSubsonicClientSymfonium(t *testing.T) {
 	checkCoverMoved(t, h, secret, c, album, album2)
 	checkCoverMoved(t, h, secret, c, song, song2)
 
+	// A picture of the artist's own goes over the first album's cover on
+	// the artist's rows alone, and cleared, that cover is back. Whichever
+	// it is, the id listed names the picture served.
+	serves := func(what string, coverArt any) string {
+		t.Helper()
+		checkCoverForms(t, h, secret, c, artistID, coverArt)
+		for view, rows := range map[string]func() []any{
+			"getArtists": func() []any {
+				var out []any
+				for _, sec := range jlist(jmap(mustOK(t, h, secret, c, "getArtists", "")["artists"])["index"]) {
+					out = append(out, jlist(jmap(sec)["artist"])...)
+				}
+				return out
+			},
+			"search3": func() []any {
+				return jlist(jmap(mustOK(t, h, secret, c, "search3", "&query=&artistCount=50")["searchResult3"])["artist"])
+			},
+		} {
+			artists := rows()
+			i := slices.IndexFunc(artists, func(a any) bool { return jmap(a)["id"] == artistID })
+			if i < 0 {
+				t.Fatalf("%s lists no artist %s", view, artistID)
+			}
+			if got := jmap(artists[i])["coverArt"]; got != coverArt {
+				t.Errorf("%s with %s lists the artist's coverArt as %v, getArtist as %v", view, what, got, coverArt)
+			}
+		}
+		_, _, etag := coverFetch(t, h, secret, c, fmt.Sprint(coverArt), "")
+		return etag
+	}
+	memberTag := serves("the album's cover", artist2)
+	portrait := "/api/v1/entities/artist/" + artistID + "/artwork"
+	resp = putArtwork(t, h, portrait, coverBytes(t, 120))
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("set the artist's picture: status %d", resp.StatusCode)
+	}
+	artist3, album3, _ := listed()
+	checkCoverMoved(t, h, secret, c, artist2, artist3)
+	if tag := serves("a picture of its own", artist3); tag == memberTag {
+		t.Errorf("the artist's coverArt still serves its album's cover (ETag %s)", tag)
+	}
+	if album3 != album2 {
+		t.Errorf("the album's coverArt moved to %v with the artist's picture, want %v", album3, album2)
+	}
+	wantStatus(t, reqAs(t, h, "DELETE", portrait, h.token, nil), 204, "clear the artist's picture")
+	artist4, _, _ := listed()
+	if artist4 != artist2 {
+		t.Errorf("cleared, the artist's coverArt = %v, want the album's cover back as %v", artist4, artist2)
+	}
+	if tag := serves("its picture cleared", artist4); tag != memberTag {
+		t.Errorf("cleared, the artist's coverArt serves ETag %s, want the album's cover %s", tag, memberTag)
+	}
+
 	streamAndAssertBytes(t, h, "/rest/stream?apiKey="+secret+"&id="+songID)
 	mustOK(t, h, secret, c, "scrobble",
 		fmt.Sprintf("&id=%s&time=%d&submission=true", songID, time.Now().Add(-time.Minute).UnixMilli()))
