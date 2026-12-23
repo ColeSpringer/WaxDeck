@@ -7,7 +7,13 @@ import { Locator, Request, Response, expect } from '@playwright/test';
 import { SemanticsIds, sem } from '../../semantics-ids';
 import { Surface } from '../context';
 import { T } from '../budgets';
-import { clickThrough, clickUntilRequested, typeOnce, wheelIntoReach } from '../gestures';
+import {
+  clickThrough,
+  clickUntil,
+  clickUntilRequested,
+  typeOnce,
+  wheelIntoReach,
+} from '../gestures';
 
 /// The client's catalog window (`kCatalogRefreshWindow`): the least gap
 /// between two of its refresh passes.
@@ -67,15 +73,26 @@ export class Artwork extends Surface {
   /// The chooser event is armed before the click that opens it, for the
   /// reason the uploads surface gives: a native dialog is not a page
   /// element and there is no second chance once it has opened.
+  ///
+  /// Pressed at rest, and again while no chooser is up: a tile draws its
+  /// buttons before it has read what it holds, and a line that lands
+  /// above them then moves them, so a press aimed by the earlier rect can
+  /// open nothing.
   async setCoverFromFile(role: string, file: string): Promise<void> {
     const page = this.ctx.page;
     const control = this.setSlot(role);
     await control.waitFor({ timeout: T.nav });
-    const [chooser] = await Promise.all([
-      page.waitForEvent('filechooser'),
-      control.click({ force: true }),
-    ]);
-    await chooser.setFiles([file]);
+    let opened = false;
+    const chooser = page.waitForEvent('filechooser', { timeout: 0 });
+    // Watched, so a press that never lands fails on the press alone.
+    chooser.then(
+      () => {
+        opened = true;
+      },
+      () => {},
+    );
+    await clickUntil(control, () => opened);
+    await (await chooser).setFiles([file]);
   }
 
   /// The switch that keeps what an artist or a show has as it is, the

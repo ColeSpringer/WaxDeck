@@ -762,6 +762,25 @@ void main() {
       expect(_switchOf(tester).$3, isTrue);
     });
 
+    testWidgets('offers nothing to press until the picture is read, so Choose '
+        'is drawn where it stays', (tester) async {
+      final held = Completer<void>();
+      final repo = _pictured(front: _picture())..artRolesGates[_artist] = held;
+      await open(tester, repo);
+
+      expect(_choose, findsNothing);
+      expect(_remove, findsNothing);
+      await tester.tap(find.text(en.artworkPictureChoose), warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(repo.entityArtworkCalls, isEmpty);
+
+      held.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('jpeg, 600 x 600'), findsOneWidget);
+      expect(_choose, findsOneWidget);
+      expect(_remove, findsOneWidget);
+    });
+
     testWidgets('a chosen picture goes to the artist and is said by name', (
       tester,
     ) async {

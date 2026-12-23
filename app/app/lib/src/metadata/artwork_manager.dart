@@ -250,13 +250,21 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
     }
 
     await runAs((role: slot.role, action: _ArtAction.set), () async {
+      final Uint8List bytes;
       try {
         // Whole in memory, unlike an upload: the endpoint takes one body.
         final builder = BytesBuilder(copy: false);
         await for (final chunk in openRead()) {
           builder.add(chunk);
         }
-        final bytes = builder.takeBytes();
+        bytes = builder.takeBytes();
+      } on Exception {
+        // A file the account may not read, or one gone since it was
+        // picked: the platform throws that, not the API.
+        say(l10n.artworkUnreadable(file.name));
+        return;
+      }
+      try {
         final entity = widget.entityType;
         final writeBack = widget.writeBack && slot == ArtSlot.front;
         final result = entity == null
@@ -540,6 +548,7 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
             for (final slot in ArtSlot.values)
               _SlotTile(
                 slot: slot,
+                read: roles.hasValue,
                 info: own[slot.role],
                 // A front cover with nothing of its own still draws:
                 // what appears is the album's or the artist's, and the
@@ -804,10 +813,19 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
                 );
                 final controls = <Widget>[
                   if (widget.editable)
-                    Wrap(
-                      spacing: WaxSpace.s8,
-                      runSpacing: WaxSpace.s8,
-                      children: buttons,
+                    // Held, in their place, until the read answers: the
+                    // lines it brings land above them on a wide pane,
+                    // and would move them out from under a press.
+                    Visibility(
+                      visible: read || roles.hasError,
+                      maintainSize: true,
+                      maintainAnimation: true,
+                      maintainState: true,
+                      child: Wrap(
+                        spacing: WaxSpace.s8,
+                        runSpacing: WaxSpace.s8,
+                        children: buttons,
+                      ),
                     ),
                   ?_noteAt(ArtSlot.front),
                 ];
@@ -900,6 +918,7 @@ String? _sourceLine(
 class _SlotTile extends ConsumerWidget {
   const _SlotTile({
     required this.slot,
+    required this.read,
     required this.info,
     required this.inherited,
     required this.resolved,
@@ -920,6 +939,11 @@ class _SlotTile extends ConsumerWidget {
   static const _size = 132.0;
 
   final ArtSlot slot;
+
+  /// Whether the slot listing has answered. Until it has, [info] is null
+  /// for a slot that holds a picture too, so the tile says nothing of
+  /// what it holds.
+  final bool read;
 
   /// What the entity holds in this slot itself; null when it holds
   /// nothing.
@@ -975,7 +999,8 @@ class _SlotTile extends ConsumerWidget {
   final VoidCallback onClear;
   final Future<void> Function(List<PickedAudioFile> files) onDropped;
 
-  String _stateOf(AppLocalizations l10n) {
+  String? _stateOf(AppLocalizations l10n) {
+    if (!read) return null;
     final held = info;
     // A pin with nothing behind it is not an empty slot: it refuses
     // every later write and shows nothing, and saying "Empty" here is
@@ -995,7 +1020,9 @@ class _SlotTile extends ConsumerWidget {
     final colors = WaxColors.of(context);
     final l10n = context.l10n;
     final state = _stateOf(l10n);
-    final source = _sourceLine(l10n, info, inherited, resolved);
+    final source = state == null
+        ? null
+        : _sourceLine(l10n, info, inherited, resolved);
     final store = ref.watch(artworkStoreProvider);
     // Whether this slot holds a picture of its own, which is the one
     // question the three controls below each used to answer for
@@ -1026,10 +1053,12 @@ class _SlotTile extends ConsumerWidget {
                     // No title, so an empty slot draws the domain glyph:
                     // a title's initials there read as a picture.
                     domain: domain,
-                    semanticLabel: l10n.artworkSlotSpoken(
-                      slot.labelOf(l10n),
-                      source == null ? state : '$state, $source',
-                    ),
+                    semanticLabel: state == null
+                        ? slot.labelOf(l10n)
+                        : l10n.artworkSlotSpoken(
+                            slot.labelOf(l10n),
+                            source == null ? state : '$state, $source',
+                          ),
                   ),
                   if (working != null)
                     Positioned.fill(
@@ -1049,7 +1078,10 @@ class _SlotTile extends ConsumerWidget {
                       slot.labelOf(l10n),
                       style: WaxType.label.copyWith(color: colors.textPrimary),
                     ),
-                    ArtworkCaption(state, emphasis: info != null),
+                    // Unread, the line keeps its place, so what is under
+                    // it does not move when the state lands. A space, as
+                    // an empty line is not as tall as a worded one.
+                    ArtworkCaption(state ?? '\u00A0', emphasis: info != null),
                     if (source != null) ArtworkCaption(source),
                   ],
                 ),

@@ -1113,6 +1113,104 @@ void main() {
     );
   });
 
+  testWidgets('a picked image that cannot be read says so, and the slot '
+      'takes a press again', (tester) async {
+    final repo = _repo();
+    final container = _container(
+      repo,
+      picker: _ImagePicker(
+        PickedAudioFile(
+          name: 'cover.png',
+          size: 64,
+          // As the platform refuses a file the account may not read, or
+          // one on a share that went away.
+          openRead: ([int? start, int? end]) =>
+              Stream<List<int>>.error(Exception('denied')),
+        ),
+      ),
+    );
+    // Routed, as the app pumps it: an unrouted screen reads as a sheet.
+    await _pump(tester, container, routed: true);
+
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.artSlotSet('front')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(repo.setItemArtworkCalls, isEmpty);
+    expect(
+      shellMessageText(container.read(shellMessagesProvider)),
+      'cover.png could not be read',
+    );
+    expect(
+      tester
+          .widget<WaxIconButton>(
+            waxControl<WaxIconButton>(SemanticsIds.artSlotSet('front')),
+          )
+          .onPressed,
+      isNotNull,
+    );
+  });
+
+  testWidgets('a slot says nothing of what it holds until that is read, and '
+      'its buttons stay where they were', (tester) async {
+    final held = Completer<void>();
+    final repo = _repo()
+      ..artRoles.add(
+        const ArtRoleInfo(
+          role: 'back',
+          format: 'jpeg',
+          width: 600,
+          height: 600,
+        ),
+      )
+      ..artRolesGates['tr-1'] = held;
+    await _pump(tester, _container(repo));
+    final set = find.bySemanticsIdentifier(SemanticsIds.artSlotSet('disc'));
+    final art = find.descendant(
+      of: find.bySemanticsIdentifier(SemanticsIds.artSlot('back')),
+      matching: find.byType(ArtworkImage),
+    );
+
+    expect(find.text('Empty'), findsNothing);
+    expect(tester.widget<ArtworkImage>(art).semanticLabel, 'Back cover');
+    final before = tester.getRect(set);
+
+    held.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('jpeg, 600 x 600'), findsOneWidget);
+    expect(find.text('Empty'), findsNWidgets(4));
+    expect(
+      tester.widget<ArtworkImage>(art).semanticLabel,
+      'Back cover: jpeg, 600 x 600',
+    );
+    expect(tester.getRect(set), before);
+  });
+
+  testWidgets('slots that could not be read say nothing of what they hold', (
+    tester,
+  ) async {
+    final repo = _repo()
+      ..artRoles.add(
+        const ArtRoleInfo(
+          role: 'back',
+          format: 'jpeg',
+          width: 600,
+          height: 600,
+        ),
+      )
+      ..artRolesErrors['tr-1'] = const WaxDeckApiException(
+        code: 'forbidden',
+        message: 'no',
+        statusCode: 403,
+      );
+    await _pump(tester, _container(repo));
+
+    expect(find.text(AppLocalizationsEn().artworkSlotsUnreadable), findsOne);
+    expect(find.text('Empty'), findsNothing);
+  });
+
   testWidgets('clearing a slot confirms first', (tester) async {
     final repo = _repo()
       ..artRoles.add(const ArtRoleInfo(role: 'disc', format: 'png'));
