@@ -531,14 +531,14 @@ conservative default is that WaxDeck moves nothing it did not place.
 
 Users with upload rights can also pull audio in by URL from the
 library's **+** button (Add from URL): a single YouTube video, a
-playlist, or a channel (bounded to two hundred entries per
-acquisition; subscribing the channel as a show is the archive-scale
-path). The downloader is on by default; it needs a managed library
+playlist, or a channel (bounded to a thousand entries per
+acquisition; a channel you want to keep up with is better followed as a
+show). The downloader is on by default; it needs a managed library
 root for the files to land in (`WAXDECK_MANAGED_ROOTS`), and
 `WAXDECK_YOUTUBE=false` turns it off. See the getting-started guide.
 Once a playlist or channel is queued, the confirmation says about how
 many videos YouTube lists for it, and past the cap that only the first
-two hundred download.
+thousand download.
 
 A music playlist or channel downloads only what you do not have: a video
 an earlier download already put in the library, or that still waits in
@@ -567,6 +567,12 @@ track that names no album opens its entry as soon as it is staged, the
 tracks naming one album open theirs together once an item that does
 not name that album (another album, or none) is staged, or the
 download ends, and an audiobook's parts wait for the download to end.
+
+Downloads and playlist syncs run one at a time, in the order they were
+asked for, but a new one need not wait out a long one. Once a run has
+gone on for ten minutes it stops after a song or an album, the new one
+gets ten minutes of its own, and the line then goes on as it was. An
+audiobook's download is never stopped for another.
 
 This is where the honest-metadata story matters most: an album's
 playlist with clean titles will often match its release and arrive
@@ -816,12 +822,16 @@ pins, curation and play history with it. A name another release
 already owns merges the two instead, and the workbench follows the pid
 the response reports either way. The rewrite locks what it writes, so
 the old name folds into the release (see Folded names under Duplicates
-and upgrades) and files still tagged that way stay with it.
-Editing only some of a release's
-members is the other case - those fork onto a new entry and the rest
-stay behind - which is what the bulk form over a checked subset does.
-The year lives on the tracks too but keys nothing: an album's year
-follows its tracks', so editing it on them moves no release.
+and upgrades) and files still tagged that way stay with it. With its own
+write-back switch on it writes the files too. Names an edit left in the
+catalog alone can follow later: with the switch on and nothing typed, the
+button counts the tracks whose file lacks them and writes those files,
+leaving every other as it is.
+Editing only some of a release's members is the other case - those fork
+onto a new entry and the rest stay behind - which is what the bulk form
+over a checked subset does. The year lives on the tracks too but keys
+nothing: an album's year follows its tracks', so editing it on them moves
+no release.
 
 The bulk form works over any checked set of tracks. A field the
 selection agrees on opens on that value; one it disagrees on opens
@@ -839,12 +849,13 @@ own pids. An artist's editor is headed by the artist's own name and
 holds their picture (see Pinned covers), the sort name - the one artist
 field that fans out to the crediting files' tags, behind the same
 write-back switch - the MusicBrainz artist ID, and the rename, which
-starts from that name and, with its own write-back on, can write it into
-the files as it stands. A release group's
-holds its sort name, its MusicBrainz ID, and its type (album, EP,
-single, compilation, audiobook). Behind its own write-back switch the
-ID reaches every file of its releases, only when every file can take
-it; the sort name and type are database-only overrides. Clearing the
+starts from that name and has a write-back switch of its own. A credit
+the artist shares comes out of a rename with a semicolon between the
+names: with Alpha renamed Gamma, "Alpha feat. Beta" reads "Gamma; Beta".
+A release group's holds its sort name, its MusicBrainz ID, and its type
+(album, EP, single, compilation, audiobook). Behind its own write-back
+switch the ID reaches every file of its releases, only when every file can
+take it; the sort name and type are database-only overrides. Clearing the
 ID with write-back off leaves it in those files, and the editor counts
 the files that still name it and offers to write the clear, as the
 album form does. Its picture is its releases' and is not managed here.

@@ -800,9 +800,6 @@ func (s *Server) RenameEntity(ctx context.Context, req RenameEntityRequestObject
 	if req.Body == nil {
 		return nil, errNoBody()
 	}
-	if len(req.Body.Fields) == 0 {
-		return nil, refuse(http.StatusBadRequest, "invalid-request", "a fields body is required")
-	}
 	out, err := s.svc.Editor.RenameEntity(ctx, string(req.EntityType), req.EntityPid, req.Body.Fields,
 		editParams(req.Body.WriteBack, req.Body.Lock, req.Body.Force))
 	if err != nil {
@@ -830,12 +827,15 @@ func (s *Server) RenameEntity(ctx context.Context, req RenameEntityRequestObject
 
 func (s *Server) GetEntityCuration(ctx context.Context, req GetEntityCurationRequestObject) (GetEntityCurationResponseObject, error) {
 	uc := userCtx(ctx)
-	rows, err := s.svc.Editor.EntityCurationFor(ctx, uc, string(req.EntityType), req.EntityPid)
+	cur, err := s.svc.Editor.EntityCurationFor(ctx, uc, string(req.EntityType), req.EntityPid)
 	if err != nil {
 		return nil, err
 	}
-	out := EntityCuration{Curated: make([]EntityCuratedField, 0, len(rows))}
-	for _, r := range rows {
+	out := EntityCuration{Curated: make([]EntityCuratedField, 0, len(cur.Curated))}
+	if cur.NamesOwed > 0 {
+		out.NamesOwed = new(cur.NamesOwed)
+	}
+	for _, r := range cur.Curated {
 		cf := EntityCuratedField{Field: r.Field, Source: r.Source, Locked: r.Locked}
 		if r.Value != "" {
 			cf.Value = new(r.Value)

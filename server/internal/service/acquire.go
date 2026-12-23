@@ -112,10 +112,6 @@ func (l *Ingest) probeBudget() time.Duration {
 // leaves a long file over a slow link the time it needs.
 const acquireItemTimeout = time.Hour
 
-// acquireMaxItems bounds one acquisition; a channel's full archive is
-// a subscription's job, not one task's.
-const acquireMaxItems = 200
-
 // acquireItem is one pending download within an acquisition. GUID is
 // the source's own entry id (a video id) when the item came from an
 // enumeration; it keys the playlist-sync map row, so a synced playlist
@@ -242,6 +238,7 @@ func (l *Ingest) checkAcquisition(ctx context.Context, uc *UserCtx, rawURL strin
 		Shape:            target.Shape,
 		Playlist:         playlist,
 		SourceTitle:      target.Title,
+		Asked:            true,
 	}}, nil
 }
 
@@ -333,8 +330,9 @@ func normalizeAcquireFormat(format string) (string, bool) {
 // so a later run fetches only what is left. A source's verdict fails the
 // task, but one on a video of a music list, which is skipped and named, as
 // is a sign-in wall one of its videos alone meets; its other failures wait,
-// at most toolSourceWaits times. A music list also leaves out what the
-// caller holds already (planMusicList).
+// at most toolSourceWaits times. A run that lets others go first waits for
+// them. A music list also leaves out what the caller holds already
+// (planMusicList).
 func (l *Ingest) runAcquire(ctx context.Context, t *wdb.ToolTask, p toolTaskParams) ([]string, error) {
 	// However the run ends, its summary names what it opened.
 	defer func() { t.Summary = l.acquireSummary(ctx, t) }()
@@ -357,7 +355,7 @@ func (l *Ingest) runAcquire(ctx context.Context, t *wdb.ToolTask, p toolTaskPara
 	if len(items) == 0 {
 		return nil, finalFailure(KindRefused, "the source lists no downloadable audio", map[string]string{"reason": reasonPlaylistEmpty})
 	}
-	limit := cmp.Or(l.acquireItemCap, acquireMaxItems)
+	limit := l.itemCap()
 	truncated := cut || len(items) > limit
 	if truncated {
 		l.log.Info("acquisition truncated", "task", t.ID, "listed", len(items), "cap", limit, "source cut", cut)
@@ -558,10 +556,13 @@ func (l *Ingest) openedEntries(ctx context.Context, t *wdb.ToolTask) (titles []s
 	return titles, imported
 }
 
+// itemCap is how many items one acquisition takes at most.
+func (l *Ingest) itemCap() int { return cmp.Or(l.acquireItemCap, syncsource.MaxListed) }
+
 // acquireSummary is an acquisition's summary with what its runs did: the
 // titles of the review entries they opened, in order, how many of them are
-// in the library by now, whether the listing was cut at the cap, how many
-// videos were held already and the titles of those skipped.
+// in the library by now, whether the listing was cut and at how many items,
+// how many videos were held already and the titles of those skipped.
 func (l *Ingest) acquireSummary(ctx context.Context, t *wdb.ToolTask) string {
 	ctx = context.WithoutCancel(ctx)
 	sum := map[string]any{}
@@ -571,6 +572,9 @@ func (l *Ingest) acquireSummary(ctx context.Context, t *wdb.ToolTask) string {
 	p := taskParamsOf(t)
 	titles, imported := l.openedEntries(ctx, t)
 	sum["entries"], sum["truncated"] = titles, p.Truncated
+	if p.Truncated {
+		sum["limit"] = l.itemCap()
+	}
 	if imported > 0 {
 		sum["imported"] = imported
 	}
@@ -587,14 +591,20 @@ func (l *Ingest) acquireSummary(ctx context.Context, t *wdb.ToolTask) string {
 	return marshalJSON(sum)
 }
 
-// acquireFailure is how a run takes a failure: the source's go through
-// sourceWait, one retrying cannot fix fails the task, and the rest are
-// the drain's to wait out. A run the server stopped is left as it is.
+// acquireFailure is how a run takes what stopped it: the source's failures
+// go through sourceWait, letting others go first waits for them, one
+// retrying cannot fix fails the task, and the rest are the drain's to wait
+// out. A run the server stopped is left as it is.
 func (l *Ingest) acquireFailure(ctx context.Context, t *wdb.ToolTask, err error) error {
 	var fault *sourceFault
 	switch {
 	case ctx.Err() != nil:
 		return err
+	case errors.Is(err, errOthersFirst):
+		if err := l.Tools.editTaskParams(ctx, t, func(p *toolTaskParams) { p.Asked = false }); err != nil {
+			l.log.Warn("recording a download's turn", "task", t.ID, "err", err)
+		}
+		return &toolRetry{err: err, reason: waitOtherDownloads}
 	case errors.As(err, &fault):
 		return l.Tools.sourceWait(ctx, t, err)
 	case errors.Is(err, errToolPermanent):
@@ -632,12 +642,13 @@ const (
 // and each entry opened is recorded in the task's params as it happens,
 // and a later run skips what staged. An entry that fails to open
 // stops the batch, as do the systemic checks (context, quota, staging
-// room), whatever skips goes on past. An acquisition records each item it
-// skips, and skips none over the server's own trouble. Returns the opened
-// entry ids, how many files staged, how many items were skipped over their
-// own errors, the batch-stopping fetch error, and the entry-opening error -
-// separately, because the two mean different things to the caller's retry
-// policy.
+// room), whatever skips goes on past. So does letting others go first
+// (errOthersFirst), between two albums and never in a book. An acquisition
+// records each item it skips, and skips none over the server's own trouble.
+// Returns the opened entry ids, how many files staged, how many items were
+// skipped over their own errors, the batch-stopping fetch error, and the
+// entry-opening error - separately, because the two mean different things to
+// the caller's retry policy.
 func (l *Ingest) fetchAcquireBatch(ctx context.Context, t *wdb.ToolTask, p toolTaskParams, provider source.Provider, items []acquireItem, listTitle string, uc *UserCtx, progressCap float64, skips batchSkips) (entryIDs []string, staged, skipped int, fetchErr, entriesErr error) {
 	var (
 		docs      []reviewTrackDoc
@@ -648,6 +659,8 @@ func (l *Ingest) fetchAcquireBatch(ctx context.Context, t *wdb.ToolTask, p toolT
 		// parts a try stages.
 		listedBook = isBookMedia(p.MediaType) && len(items) > 1
 		listTotal  int
+		began      = time.Now()
+		tried      bool
 		// The item tried before this one failed in passing.
 		lastPassing bool
 		// The item tried before this one, where it met a sign-in wall, and
@@ -698,6 +711,10 @@ func (l *Ingest) fetchAcquireBatch(ctx context.Context, t *wdb.ToolTask, p toolT
 			fetchErr = ctx.Err()
 			break
 		}
+		if tried && len(docs) == 0 && !listedBook && l.Tools.othersFirst(ctx, t, began) {
+			fetchErr = errOthersFirst
+			break
+		}
 		if uc.UploadQuotaBytes > 0 {
 			used, err := l.db.UploadBytesInUse(ctx, t.UserID)
 			if err == nil && used >= uc.UploadQuotaBytes {
@@ -720,6 +737,7 @@ func (l *Ingest) fetchAcquireBatch(ctx context.Context, t *wdb.ToolTask, p toolT
 		l.Tools.noteActivity(ctx, t.ID, func(a *ToolTaskActivity) {
 			*a = ToolTaskActivity{Phase: activityDownloading, ItemsDone: i, ItemsTotal: len(items), ItemTitle: title, pctShare: progressCap}
 		})
+		tried = true
 		itemCtx, cancel := context.WithTimeout(ctx, bound)
 		doc, uploadID, err := l.fetchAcquireItem(itemCtx, provider, t, p, item, i, listTotal, func(ev syncsource.FetchEvent) {
 			l.Tools.noteSourceActivity(ctx, t.ID, func(a *ToolTaskActivity) { a.fetchEvent(ev) })
@@ -795,6 +813,13 @@ func (l *Ingest) fetchAcquireBatch(ctx context.Context, t *wdb.ToolTask, p toolT
 			if entriesErr = openNow(run); entriesErr != nil {
 				break
 			}
+			if doc.Tags["ALBUM"] != "" && l.Tools.othersFirst(ctx, t, began) {
+				// It begins the next album, which the next run fetches whole.
+				l.giveBack(ctx, t, uc, uploadID)
+				delete(rowByPath, doc.Path)
+				fetchErr = errOthersFirst
+				break
+			}
 		}
 		if doc.Tags["ALBUM"] != "" {
 			docs = append(docs, doc)
@@ -845,6 +870,21 @@ func (l *Ingest) fetchAcquireBatch(ctx context.Context, t *wdb.ToolTask, p toolT
 	return entryIDs, staged, skipped, fetchErr, entriesErr
 }
 
+// giveBack forgets what a batch staged last, for the next run to fetch
+// again. One the task cannot forget stays, and that run opens its entry.
+func (l *Ingest) giveBack(ctx context.Context, t *wdb.ToolTask, uc *UserCtx, uploadID string) {
+	err := l.Tools.editTaskParams(ctx, t, func(p *toolTaskParams) {
+		p.Fetched = slices.DeleteFunc(p.Fetched, func(f fetchedItem) bool { return f.Upload == uploadID })
+	})
+	if err == nil {
+		// Whatever stops the run: left staged, it would read as held.
+		err = l.DeleteUpload(context.WithoutCancel(ctx), uc, uploadID)
+	}
+	if err != nil {
+		l.log.Warn("giving back the first track of an album", "task", t.ID, "upload", uploadID, "err", err)
+	}
+}
+
 // stillStaged counts the items a task staged that the person has not
 // removed since.
 func stillStaged(fetched []fetchedItem) int {
@@ -871,14 +911,16 @@ func (l *Ingest) recordAcquireEntries(ctx context.Context, t *wdb.ToolTask, entr
 // the task staged and recorded but never gave an entry (a run that ended
 // with the process, or a panic), so nothing a run skips as fetched is left
 // without one; takes as the task's an entry a run opened and died before
-// recording; and forgets an item whose upload is gone, which a later run
-// fetches again.
+// recording; marks an item whose upload the person removed since, so no run
+// fetches it again; and forgets one whose staged file is gone, for a later run
+// to fetch.
 func (l *Ingest) openStrandedEntries(ctx context.Context, t *wdb.ToolTask) error {
 	p := taskParamsOf(t)
 	var (
 		docs      []reviewTrackDoc
 		rowByPath = map[string]string{}
 		gone      = map[string]bool{}
+		removed   = map[string]bool{}
 		entry     toolTaskParams
 		known     = map[string]bool{}
 		adopted   []string
@@ -894,7 +936,7 @@ func (l *Ingest) openStrandedEntries(ctx context.Context, t *wdb.ToolTask) error
 		}
 		row, err := l.db.UploadByID(ctx, f.Upload)
 		if errors.Is(err, wdb.ErrNotFound) {
-			gone[f.Key] = true
+			removed[f.Key] = true
 			continue
 		}
 		if err != nil {
@@ -933,12 +975,17 @@ func (l *Ingest) openStrandedEntries(ctx context.Context, t *wdb.ToolTask) error
 	for _, id := range declined {
 		l.importDeclinedEntry(context.WithoutCancel(ctx), id)
 	}
-	if len(gone) > 0 || len(adopted) > 0 {
+	if len(gone) > 0 || len(removed) > 0 || len(adopted) > 0 {
 		if len(adopted) > 0 {
 			l.log.Info("taking an earlier run's unrecorded entries", "task", t.ID, "entries", len(adopted))
 		}
 		if err := l.Tools.editTaskParams(ctx, t, func(p *toolTaskParams) {
 			p.Fetched = slices.DeleteFunc(p.Fetched, func(f fetchedItem) bool { return gone[f.Key] })
+			for i := range p.Fetched {
+				if removed[p.Fetched[i].Key] {
+					p.Fetched[i].Dropped = true
+				}
+			}
 			p.Entries = append(p.Entries, adopted...)
 		}); err != nil {
 			return err

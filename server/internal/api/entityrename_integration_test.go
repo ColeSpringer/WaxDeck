@@ -1,7 +1,9 @@
 package api
 
 import (
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -84,36 +86,170 @@ func TestRenameEntityKeepsThePid(t *testing.T) {
 	}
 }
 
-// A name changed in the catalog alone can go into the files afterwards,
-// sent as it stands.
-func TestRenameEntityToItsOwnNameWritesTheFiles(t *testing.T) {
+// Names an edit changed in the catalog alone go into the files later, by a
+// rename that names no field: each track's own, spelled as it holds it, and
+// into the files that lack them alone.
+func TestARenameWithoutFieldsWritesTheNamesOwed(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	artist := demoArtistPID(t, h)
-	rename := func(writeBack bool) EntityRenameResult {
+	tracks := h.items(t, "").Items
+	album := *tracks[0].AlbumPid
+	title := decode[AlbumDetail](t, get(t, h.ts, "/api/v1/albums/"+album, h.token)).Title
+	edit := func(fields map[string]string, writeBack bool) {
 		t.Helper()
-		return decodeStatus[EntityRenameResult](t, h.postJSON(t, "/api/v1/entities/artist/"+artist+"/rename", map[string]any{
-			"fields": map[string]string{"name": "Its Own Name"}, "force": true, "writeBack": writeBack,
-		}), 200, "rename")
+		decodeStatus[MetadataEditResult](t, h.patchJSON(t, "/api/v1/items/"+tracks[2].Pid+"/metadata", map[string]any{
+			"fields": fields, "writeBack": writeBack, "force": true,
+		}), 200, "editing a track")
 	}
-	tagged := func() int {
+	owed := func(want int) {
 		t.Helper()
-		n := 0
-		for _, it := range h.items(t, "").Items {
-			if fileTagsOf(t, h, it.Pid)[tag.Artist] == "Its Own Name" {
-				n++
+		got := decode[EntityCuration](t, get(t, h.ts, "/api/v1/entities/album/"+album+"/curation", h.token)).NamesOwed
+		switch {
+		case got == nil && want > 0:
+			t.Errorf("no names read as owed, want %d tracks'", want)
+		case got != nil && (*got != want || want == 0):
+			t.Errorf("%d tracks' names read as owed, want %d", *got, want)
+		}
+	}
+	files := func() map[string]string {
+		t.Helper()
+		out := map[string]string{}
+		for _, it := range tracks {
+			raw, err := os.ReadFile(h.filePath(t, it.Pid))
+			if err != nil {
+				t.Fatal(err)
+			}
+			out[it.Pid] = string(raw)
+		}
+		return out
+	}
+	// write asks for the names and says which tracks' files it changed.
+	write := func(wantMembers int) (changed []string) {
+		t.Helper()
+		before := files()
+		out := decodeStatus[EntityRenameResult](t, h.postJSON(t, "/api/v1/entities/album/"+album+"/rename", map[string]any{
+			"fields": map[string]string{}, "writeBack": true,
+		}), 200, "writing the names")
+		if out.Outcome != EntityRenameResultOutcomeRefreshed || out.EntityPid != album || out.Members != wantMembers || out.Failures != nil {
+			t.Errorf("writing the names = %+v, want %d refreshed on the same album with no failure", out, wantMembers)
+		}
+		for pid, raw := range files() {
+			if raw != before[pid] {
+				changed = append(changed, pid)
+			}
+			if on := h.itemMeta(t, pid).AlbumPid; on == nil || *on != album {
+				t.Errorf("writing the names left %s on %q, want the album it was on", pid, deref(on))
 			}
 		}
-		return n
+		return changed
 	}
-	if rename(false); tagged() != 0 {
-		t.Fatal("a rename in the catalog alone wrote the files")
+
+	// A track an edit brought back to the album has a file that says
+	// otherwise, and the others' have the name.
+	edit(map[string]string{"album": "Elsewhere"}, true)
+	edit(map[string]string{"album": title}, false)
+	if got := h.itemMeta(t, tracks[2].Pid).AlbumPid; got == nil || *got != album {
+		t.Fatalf("the edited track is on %v, want the album back (%s)", deref(got), album)
 	}
-	if out := rename(true); out.Outcome != EntityRenameResultOutcomeRefreshed || out.Failures != nil {
-		t.Errorf("sent as it stands = %q with failures %v, want refreshed with none", out.Outcome, out.Failures)
+	owed(1)
+	decodeStatus[User](t, h.postJSON(t, "/api/v1/users", map[string]any{
+		"username": "reader", "password": testPassword,
+	}), 201, "creating a member")
+	member := loginAs(t, h.ts, "reader", testPassword).Token
+	if got := decode[EntityCuration](t, get(t, h.ts, "/api/v1/entities/album/"+album+"/curation", member)); got.NamesOwed != nil {
+		t.Errorf("a member reads %d names owed, want none said", *got.NamesOwed)
 	}
-	if n := tagged(); n == 0 {
-		t.Error("the name is in none of the files")
+	if changed := write(1); !slices.Equal(changed, []string{tracks[2].Pid}) {
+		t.Errorf("writing one track's name changed the files of %v, want its own alone", changed)
+	}
+	if got := fileTagsOf(t, h, tracks[2].Pid)[tag.Album]; got != title {
+		t.Errorf("the file's album is %q, want %q", got, title)
+	}
+	owed(0)
+
+	// The whole of it renamed, to a credit two artists share.
+	const renamed, credit = "Its Own Name", "Alpha feat. Beta"
+	decodeStatus[EntityRenameResult](t, h.postJSON(t, "/api/v1/entities/album/"+album+"/rename", map[string]any{
+		"fields": map[string]string{"album": renamed, "album_artist": credit}, "force": true,
+	}), 200, "renaming in the catalog alone")
+	owed(4)
+	if changed := write(4); len(changed) != 4 {
+		t.Errorf("writing the names changed the files of %v, want all four", changed)
+	}
+	for _, it := range tracks {
+		if tags := fileTagsOf(t, h, it.Pid); tags[tag.Album] != renamed || tags[tag.AlbumArtist] != credit {
+			t.Errorf("%s's file says %q by %q, want %q by %q", it.Title, tags[tag.Album], tags[tag.AlbumArtist], renamed, credit)
+		}
+	}
+	owed(0)
+	if changed := write(0); changed != nil {
+		t.Errorf("with nothing owed the files of %v changed", changed)
+	}
+}
+
+// The tracks of a release one MusicBrainz id holds together can each spell its
+// title their own way, and each file gets its own.
+func TestARenameWithoutFieldsWritesEachTrackItsOwnName(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	specs := mbidTwinSpecs()
+	specs[1].Tags["MUSICBRAINZ_ALBUMID"] = specs[0].Tags["MUSICBRAINZ_ALBUMID"]
+	if _, err := fixtures.Generate(filepath.Join(h.library, "twin"), specs...); err != nil {
+		t.Fatal(err)
+	}
+	h.rescanAndWait(t)
+	pids := map[string]string{}
+	for _, it := range h.items(t, "?limit=50").Items {
+		pids[it.Title] = it.Pid
+	}
+	light, dark := pids["Pier Light"], pids["Pier Dark"]
+	album := *h.itemMeta(t, light).AlbumPid
+	const own = "Twin Harbour (Dark Side)"
+	decodeStatus[MetadataEditResult](t, h.patchJSON(t, "/api/v1/items/"+dark+"/metadata", map[string]any{
+		"fields": map[string]string{"album": own},
+	}), 200, "editing a track in the catalog alone")
+
+	out := decodeStatus[EntityRenameResult](t, h.postJSON(t, "/api/v1/entities/album/"+album+"/rename", map[string]any{
+		"fields": map[string]string{}, "writeBack": true,
+	}), 200, "writing the names")
+	if out.Members != 1 || out.Failures != nil {
+		t.Errorf("writing the names = %+v, want the one edited", out)
+	}
+	for pid, want := range map[string]string{light: "Twin Harbour", dark: own} {
+		if got := fileTagsOf(t, h, pid)[tag.Album]; got != want {
+			t.Errorf("a file's album is %q, want its own %q", got, want)
+		}
+		if on := h.itemMeta(t, pid).AlbumPid; on == nil || *on != album {
+			t.Errorf("%s is on %q, want the release still", pid, deref(on))
+		}
+	}
+}
+
+// A file that takes no write leaves its names owed, and says so.
+func TestARenameWithoutFieldsReportsTheFilesItCannotWrite(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	album := *h.items(t, "").Items[0].AlbumPid
+	rename := func(fields map[string]string, writeBack bool) EntityRenameResult {
+		t.Helper()
+		return decodeStatus[EntityRenameResult](t, h.postJSON(t, "/api/v1/entities/album/"+album+"/rename", map[string]any{
+			"fields": fields, "writeBack": writeBack,
+		}), 200, "rename")
+	}
+	rename(map[string]string{"album": "Not Written Yet"}, false)
+	dir := filepath.Dir(h.filePath(t, h.items(t, "").Items[0].Pid))
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	if out := rename(map[string]string{}, true); out.Members != 0 || out.Failures == nil || len(*out.Failures) != 4 {
+		t.Errorf("writing to a folder that refuses = %+v, want no track written and four failures", out)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out := rename(map[string]string{}, true); out.Members != 4 || out.Failures != nil {
+		t.Errorf("writing once it takes them = %+v, want all four", out)
 	}
 }
 
@@ -197,6 +333,16 @@ func TestRenameEntityRefusesWhatCannotBeRenamed(t *testing.T) {
 		"fields": map[string]string{},
 	})
 	wantStatus(t, resp, 400, "an empty rename")
+
+	// Without a field only an album's names can go into the files: a
+	// group's releases and an artist's credits each have their own.
+	group := decode[AlbumDetail](t, get(t, h.ts, "/api/v1/albums/"+album, h.token)).ReleaseGroupPid
+	for _, entity := range []string{"release-group/" + *group, "artist/" + *page.Items[0].ArtistPid} {
+		resp = h.postJSON(t, "/api/v1/entities/"+entity+"/rename", map[string]any{
+			"fields": map[string]string{}, "writeBack": true,
+		})
+		wantStatus(t, resp, 400, "an empty rename of "+entity)
+	}
 
 	// The vocabulary is upstream's, and a field outside the rung's
 	// keying set is a refusal with a sentence rather than a silent

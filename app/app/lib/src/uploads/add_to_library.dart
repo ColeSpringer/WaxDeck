@@ -293,7 +293,7 @@ Future<void> acquireFromUrl(
 }
 
 /// How many items one acquisition downloads at most, the server's cap.
-const _acquireCap = 200;
+const _acquireCap = 1000;
 
 /// Whether a download was refused for keeping a list too long in sync.
 bool _tooLongToSync(WaxDeckApiException error) =>
@@ -316,8 +316,7 @@ String? madePlaylist(ToolTask task) => switch (task.summary?['playlistPid']) {
 /// What was queued, by name when the answer carries one, with the count of
 /// videos the source states for a list and, past the cap, that only the
 /// first of them download. With a playlist made as [copy] asks, it says
-/// that fills, under its own name while the download has no title. One kept
-/// in sync names no cap: its syncs go on past it.
+/// that fills, under its own name while the download has no title.
 String _queuedMessage(
   AppLocalizations l10n,
   ToolTask task,
@@ -331,9 +330,8 @@ String _queuedMessage(
       : title.isEmpty
       ? l10n.uploadsAcquireQueued
       : l10n.uploadsAcquireQueuedTitled(source is String ? source : '', title);
-  final capped = !(made && (copy?.sync ?? false));
   return switch (task.summary?['videoCount']) {
-    final int count when count > _acquireCap && capped =>
+    final int count when count > _acquireCap =>
       l10n.uploadsAcquireQueuedPastCap(queued, count, _acquireCap),
     final int count when count > 0 => l10n.uploadsAcquireQueuedCount(
       queued,

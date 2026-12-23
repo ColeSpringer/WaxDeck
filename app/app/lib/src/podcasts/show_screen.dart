@@ -368,7 +368,10 @@ class _ShowScreenState extends ConsumerState<ShowScreen> {
           return EpisodeRow(
             key: episodeRowKey(episode),
             showPid: widget.pid,
-            leadingText: context.l10n.formatMonthDay(episode.publishedAt),
+            leadingText: switch (episode.publishedAt) {
+              final at? => context.l10n.formatMonthDay(at),
+              null => '',
+            },
             viaGo: true,
             episode: episode,
             progress: progress[episode.pid],

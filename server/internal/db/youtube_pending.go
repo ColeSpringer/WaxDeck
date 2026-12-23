@@ -7,7 +7,7 @@ import (
 )
 
 // youtubePendingHorizon is how long an entry is held after a listing
-// last showed it live. Premieres are scheduled weeks out.
+// last passed it over. Premieres are scheduled weeks out.
 const youtubePendingHorizon = 90 * 24 * time.Hour
 
 // YouTubePending lists the entries held for one playlist at nowNS,

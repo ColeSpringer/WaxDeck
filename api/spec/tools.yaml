@@ -595,14 +595,14 @@ components:
         waitReason:
           type: string
           description: >
-            Set while a `running` task waits to try again on its own, at
-            `retryAt`. Any task can wait with `other`: a failure the
-            server could not classify, `error` saying what it was; it
-            still ends `failed` once its attempts run out, keeping that
-            error. A book merge or split, or CUE split, waits with
-            `catalog-busy` (another job holds the catalog),
-            `catalog-maintenance`, `read-only` (a library it works in is
-            flagged read-only), `storage-unwritable` (a folder refuses
+            Set while a `running` task waits to go on by itself, at
+            `retryAt` where that is there. Any task can wait with
+            `other`: a failure the server could not classify, `error`
+            saying what it was; it still ends `failed` once its attempts
+            run out, keeping that error. A book merge or split, or CUE
+            split, waits with `catalog-busy` (another job holds the
+            catalog), `catalog-maintenance`, `read-only` (a library it works
+            in is flagged read-only), `storage-unwritable` (a folder refuses
             the server), `engine-unavailable`, `library-unavailable` (the
             streaming engine cannot open a library folder it reads, such
             as an unmounted drive or share), `put-back-blocked` (a file
@@ -619,11 +619,16 @@ components:
             source failed in a way worth retrying) or `rate-limited` (the
             source asked to slow down; `retryAt` follows its retry-after,
             thirty minutes away at most), at most three waits in all,
-            after which it fails. A string, not a closed enum.
+            after which it fails. An acquisition that has downloaded for
+            a while also waits with `other-downloads` while one asked
+            for since, or one from before it, goes first, and goes on
+            where it was after that. A string, not a closed enum.
         retryAt:
           type: string
           format: date-time
-          description: When a waiting task tries again.
+          description: >
+            When a waiting task tries again, absent for one waiting with
+            `other-downloads`.
         bookInTrash:
           type: boolean
           default: false
@@ -666,20 +671,23 @@ components:
             `playlistPid` (the playlist made with it) when there is one.
             Once it has run, `canceled` included, it carries `entries`
             (the titles of the review entries it opened, in order) and
-            `truncated` (true when the listing stopped at the
-            two-hundred-item cap), and, each absent when there is none,
-            `imported` (how many of those entries were in the library
-            as it ended, with no review left to wait for), `known` (how
-            many listed videos it left out as held already)
+            `truncated` (true when the listing stopped at the item cap,
+            which `limit` then says), and, each absent when there is
+            none, `imported` (how many of those entries were in the
+            library as it ended, with no review left to wait for),
+            `known` (how many listed videos it left out as held already)
             and `skipped` (the titles of those left out, in order: a
             video the source would not deliver, one it asked a sign-in
             for while others downloaded, one that ran out its own time,
             and on the last try whatever still failed). A finished
             `playlist-sync` task carries its run's counts, `added`,
             `removed`, `trashed`, `queued`, `unavailable` and `missing`,
-            and `imported` as an `acquire` task does. One the owner
-            edited the playlist under carries `conflicted` alone: it
-            changed no membership, and another run follows shortly. A
+            and `imported` as an `acquire` task does. One that has
+            downloaded for a while ends there to let another download or
+            sync go first, and another run follows for the rest.
+            One the owner edited the playlist under carries `conflicted`
+            alone: it changed no membership, and another run follows
+            shortly. A
             `genre-normalize`
             task carries `dryRun` from the moment it is queued, and an
             `import-` task `target` (the account it imports into, by
@@ -731,10 +739,10 @@ components:
             changed, or a genre normalize going through the catalog) or
             `importing` (writing what it fetched or read into the
             library, an account's listening history or the review
-            queue). A wait between attempts shows `waitReason` and
-            `retryAt` instead, with no `activity`. A string, not a closed
-            enum: a client words a phase it does not know as plain
-            activity.
+            queue). A waiting task shows `waitReason` instead, with
+            `retryAt` when it has a time to name, and no `activity`. A
+            string, not a closed enum: a client words a phase it does not
+            know as plain activity.
         itemsDone:
           type: integer
           description: Items of the task finished so far.

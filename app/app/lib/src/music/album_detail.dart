@@ -15,19 +15,27 @@ final albumDetailProvider = FutureProvider.autoDispose
       retry: retryUnlessRefused,
     );
 
-/// The curated overrides on one album entity, keyed by field name.
+/// The curated overrides on one album entity, keyed by field name, and how
+/// many of its tracks have a file without the names they hold.
+typedef AlbumCuration = ({
+  Map<String, EntityCuratedField> fields,
+  int namesOwed,
+});
+
+/// One album's [AlbumCuration].
 ///
 /// Read beside the album itself rather than folded into it: curation is
 /// the editor's business (which fields a user set, which are locked) and
 /// the header has no use for it.
 final albumCurationProvider = FutureProvider.autoDispose
-    .family<Map<String, EntityCuratedField>, String>((ref, pid) async {
-      final rows = await ref
+    .family<AlbumCuration, String>((ref, pid) async {
+      final curation = await ref
           .watch(repositoryProvider)
           .getEntityCuration('album', pid);
-      return <String, EntityCuratedField>{
-        for (final row in rows) row.field: row,
-      };
+      return (
+        fields: {for (final row in curation.curated) row.field: row},
+        namesOwed: curation.namesOwed ?? 0,
+      );
     }, retry: retryUnlessRefused);
 
 /// The five edition columns, in the order the editor and the header both

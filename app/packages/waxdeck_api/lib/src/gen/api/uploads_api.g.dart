@@ -172,7 +172,7 @@ abstract interface class UploadsApi {
   ///
   /// Downloads audio from a source URL through the acquisition bridge as a
   /// background task: a single video, or the entries of a playlist or channel
-  /// (bounded to the first two hundred entries; the task reports progress per
+  /// (bounded to the first thousand entries; the task reports progress per
   /// item, and what it is doing right now in its `activity`). A link naming
   /// both a video and a playlist downloads the video unless `playlist` asks for
   /// the list.

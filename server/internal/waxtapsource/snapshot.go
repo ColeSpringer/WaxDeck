@@ -54,6 +54,9 @@ func (p *Provider) PlaylistSnapshot(ctx context.Context, url string, opts syncso
 		VideoCount:  pl.VideoCount,
 	}
 	failures, wholesale := p.enrichFailures(pl)
+	if wholesale {
+		p.log.Warn("every youtube playlist entry the budget reached was refused; leaving their availability unknown", "refused", len(failures))
+	}
 	for i := range pl.Entries {
 		entry := pl.Entries[i]
 		e := syncsource.PlaylistSnapshotEntry{

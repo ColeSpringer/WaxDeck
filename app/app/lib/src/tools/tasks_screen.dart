@@ -394,6 +394,7 @@ class _TaskRow extends ConsumerWidget {
         'stopped' => l10n.toolsWaitStopped,
         'source-retry' => l10n.toolsWaitSourceRetry,
         'rate-limited' => l10n.toolsWaitRateLimited,
+        'other-downloads' => l10n.toolsWaitOtherDownloads,
         _ => l10n.toolsWaitOther,
       };
 
@@ -468,6 +469,7 @@ class _TaskRow extends ConsumerWidget {
     'source',
     'entries',
     'truncated',
+    'limit',
     'target',
     'dryRun',
     'scoped',
@@ -935,8 +937,11 @@ class _TaskRow extends ConsumerWidget {
     final shownTitles = min(entryTitles.length, _entryTitlesShown);
     // What the task opened, less what is drawn; nothing under no titles.
     final unseenEntries = shownTitles == 0 ? 0 : results.length - shownTitles;
-    final truncated =
-        task.type == 'acquire' && task.summary?['truncated'] == true;
+    // How many of its list a download took where it was cut, zero where the
+    // server did not say.
+    final cutAt = task.type == 'acquire' && summary?['truncated'] == true
+        ? summaryCount(summary?['limit']) ?? 0
+        : null;
     final known = task.type == 'acquire'
         ? summaryCount(summary?['known']) ?? 0
         : 0;
@@ -1130,9 +1135,9 @@ class _TaskRow extends ConsumerWidget {
                           color: colors.textSecondary,
                         ),
                       ),
-                    if (truncated)
+                    if (cutAt != null)
                       Text(
-                        l10n.toolsAcquireTruncated,
+                        l10n.toolsAcquireTruncated(cutAt),
                         style: WaxType.caption.copyWith(
                           color: colors.textSecondary,
                         ),

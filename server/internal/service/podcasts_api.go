@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"hash/fnv"
@@ -18,6 +19,7 @@ import (
 	"github.com/colespringer/waxbin/read"
 
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
+	"github.com/colespringer/waxdeck/server/internal/syncsource"
 )
 
 // lockMembership serializes one account's changes to who follows which
@@ -187,7 +189,7 @@ func (l *Podcasts) subscribe(ctx context.Context, uc *UserCtx, req SubscribeRequ
 }
 
 // heldEpisodes is the catalog's syncsource.HeldEpisodes.
-func (l *Podcasts) heldEpisodes(ctx context.Context, identityKey string) (map[string]time.Time, error) {
+func (l *Podcasts) heldEpisodes(ctx context.Context, identityKey string) (*syncsource.HeldShow, error) {
 	shows, err := l.lib.Podcasts().List(ctx)
 	if err != nil {
 		return nil, err
@@ -200,15 +202,20 @@ func (l *Podcasts) heldEpisodes(ctx context.Context, identityKey string) (map[st
 	if err != nil {
 		return nil, err
 	}
-	held := make(map[string]time.Time, len(eps))
+	held := make(map[string]syncsource.HeldEpisode, len(eps))
 	for _, ep := range eps {
-		var published time.Time
-		if ep.PubDateNS != 0 {
-			published = time.Unix(0, ep.PubDateNS)
+		h := syncsource.HeldEpisode{
+			Title:       ep.Title,
+			Description: ep.Description,
+			ImageURL:    ep.ImageURL,
+			Duration:    time.Duration(ep.DurationMS) * time.Millisecond,
 		}
-		held[ep.GUID] = published
+		if ep.PubDateNS != 0 {
+			h.Published = time.Unix(0, ep.PubDateNS)
+		}
+		held[ep.GUID] = h
 	}
-	return held, nil
+	return &syncsource.HeldShow{Episodes: held, LastModified: shows[i].LastModified}, nil
 }
 
 // attachSubscription subscribes the caller to a cataloged show and
@@ -809,8 +816,8 @@ func (l *Podcasts) PutSubscriptionSettings(ctx context.Context, uc *UserCtx, api
 }
 
 // Episodes lists one show's episodes newest first, keyset-paged on
-// (publishedAt, pid). Publication falls back to first-seen time so the
-// order is total.
+// (ordering time, pid): publication, first-seen where the feed declares
+// none, and undatedAt for a YouTube show's undated videos.
 func (l *Podcasts) Episodes(ctx context.Context, uc *UserCtx, apiShowPID, cursor string, limit int) ([]EpisodeSummary, string, error) {
 	pod, err := l.getShow(ctx, apiShowPID)
 	if err != nil {
@@ -833,13 +840,12 @@ func (l *Podcasts) Episodes(ctx context.Context, uc *UserCtx, apiShowPID, cursor
 		}
 		kept = append(kept, ep)
 	}
+	undated := undatedAt(kept)
+	at := func(ep *model.Episode) int64 { return cmp.Or(episodePublishedNS(ep, pod.SourceType), undated) }
 	// Ordered and cut before a row is built: a row costs reads beyond the
 	// catalog's episode, and only the page's rows go back.
 	sort.Slice(kept, func(i, j int) bool {
-		if pi, pj := episodePublishedNS(kept[i]), episodePublishedNS(kept[j]); pi != pj {
-			return pi > pj
-		}
-		return kept[i].PID > kept[j].PID
+		return listedBefore(at(kept[i]), string(kept[i].PID), at(kept[j]), string(kept[j].PID))
 	})
 
 	start := 0
@@ -849,22 +855,21 @@ func (l *Podcasts) Episodes(ctx context.Context, uc *UserCtx, apiShowPID, cursor
 			return nil, "", errInvalid("malformed cursor")
 		}
 		start = sort.Search(len(kept), func(i int) bool {
-			if pub := episodePublishedNS(kept[i]); pub != pubNS {
-				return pub < pubNS
-			}
-			return apiPID(PrefixEpisode, kept[i].PID) < pid
+			return listedBefore(pubNS, pid, at(kept[i]), apiPID(PrefixEpisode, kept[i].PID))
 		})
 	}
 	end := min(start+limit, len(kept))
 	facts := l.readEpisodeFacts(ctx, kept[start:end], nil)
+	bounds := undatedBounds(pod, eps)
 	page := make([]EpisodeSummary, 0, end-start)
 	for _, ep := range kept[start:end] {
-		page = append(page, l.episodeSummary(ctx, ep, facts))
+		row := l.episodeSummary(ctx, ep, facts)
+		row.PublishedBeforeNS = bounds[ep.PID]
+		page = append(page, row)
 	}
 	next := ""
 	if end < len(kept) && len(page) > 0 {
-		last := page[len(page)-1]
-		next = encodePubCursor(last.PublishedNS, last.PID)
+		next = encodePubCursor(at(kept[end-1]), page[len(page)-1].PID)
 	}
 	return page, next, nil
 }

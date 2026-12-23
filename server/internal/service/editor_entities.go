@@ -2,10 +2,13 @@ package service
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/colespringer/waxbin"
 	"github.com/colespringer/waxbin/model"
+	"github.com/colespringer/waxbin/query"
+	"github.com/colespringer/waxbin/read"
 )
 
 // EditEntity applies curation edits to a shared artist, release group,
@@ -93,6 +96,10 @@ type EntityRenameOutcomeDTO struct {
 //
 // The rename is the entity-rung answer to a bulk item edit, which moves
 // only the members it covers and leaves the rest behind on the old key.
+//
+// With no fields it writes an album's names into the files (writeNames),
+// which a rename to the names it has would put in every file: one that came
+// with two album artists would lose the one the catalog leaves out.
 func (l *Editor) RenameEntity(ctx context.Context, entityType, apiEntityPID string, fields map[string]string, p MetadataEditParams) (EntityRenameOutcomeDTO, error) {
 	et, ok := mergeEntityForType(entityType)
 	if !ok {
@@ -105,7 +112,8 @@ func (l *Editor) RenameEntity(ctx context.Context, entityType, apiEntityPID stri
 	if err != nil {
 		return EntityRenameOutcomeDTO{}, err
 	}
-	if len(fields) == 0 {
+	names := len(fields) == 0
+	if names && (et != model.MergeAlbum || !p.WriteBack) {
 		return EntityRenameOutcomeDTO{}, errInvalid("at least one field is required")
 	}
 	// The catalog refuses it too, in words naming its own vocabulary;
@@ -117,6 +125,9 @@ func (l *Editor) RenameEntity(ctx context.Context, entityType, apiEntityPID stri
 		if err := l.Settings.CheckWritable(ctx, ""); err != nil {
 			return EntityRenameOutcomeDTO{}, err
 		}
+	}
+	if names {
+		return l.writeNames(ctx, pid, apiEntityPID)
 	}
 	rep, err := l.lib.RenameEntity(ctx, et, pid, fields, waxbin.RenameOptions{
 		WriteBack: p.WriteBack, Lock: model.LockOf(p.Lock), Force: p.Force,
@@ -147,27 +158,108 @@ func (l *Editor) RenameEntity(ctx context.Context, entityType, apiEntityPID stri
 	return res, nil
 }
 
+// writeNames puts an album's title and album artist into the files that lack
+// them, each track's own under the attribution it carries, and leaves every
+// other file as it is.
+func (l *Editor) writeNames(ctx context.Context, album model.PID, apiAlbumPID string) (EntityRenameOutcomeDTO, error) {
+	owed, tracks, err := l.namesOwed(ctx, album)
+	if err != nil {
+		return EntityRenameOutcomeDTO{}, err
+	}
+	if tracks == 0 {
+		return EntityRenameOutcomeDTO{}, errNotFound("no album with pid " + apiAlbumPID)
+	}
+	res := EntityRenameOutcomeDTO{EntityPID: apiAlbumPID, Outcome: string(model.EntityRenameRefreshed)}
+	for _, t := range owed {
+		err := l.Ingest.payWriteDrift(ctx, t.it, writeDrift{owed: t.names})
+		refused, only := writeBackRefusals(err)
+		switch {
+		case err == nil:
+			res.Members++
+		case !only:
+			return EntityRenameOutcomeDTO{}, classify(err)
+		}
+		for _, r := range refused {
+			res.Failures = append(res.Failures, writeBackFailures(r)...)
+		}
+	}
+	// The write rule lists them until the next sweep.
+	if res.Members > 0 {
+		if err := l.Health.requestHealthSweep(ctx, "entity-rename"); err != nil {
+			l.log.Warn("editor: asking for a sweep after writing names", "entity", apiAlbumPID, "err", err)
+		}
+	}
+	return res, nil
+}
+
+// trackNames is a track and which of its album's names its file lacks.
+type trackNames struct {
+	it    *model.ItemView
+	names []string
+}
+
+// namesOwed lists an album's tracks with a file that lacks the album title or
+// album artist they hold, an edit having changed it in the catalog alone or
+// failed to write it, and counts all its tracks.
+func (l *Editor) namesOwed(ctx context.Context, album model.PID) (owed []trackNames, tracks int, err error) {
+	q := visibleTracks().Where("album_pid", query.OpIs, string(album)).Build()
+	for cursor := read.Cursor(""); ; {
+		page, err := l.lib.QueryPage(ctx, q, cursor, 200, false, "")
+		if err != nil {
+			return nil, 0, classify(err)
+		}
+		for _, it := range page.Items {
+			drift, err := l.Ingest.itemWriteDrift(ctx, it)
+			if err != nil {
+				return nil, 0, err
+			}
+			tracks++
+			names := slices.DeleteFunc(drift.owed, func(key string) bool { return key != "album" && key != "album_artist" })
+			if len(names) > 0 {
+				owed = append(owed, trackNames{it: it, names: names})
+			}
+		}
+		if !page.HasMore {
+			return owed, tracks, nil
+		}
+		cursor = page.Next
+	}
+}
+
+// EntityCurationDTO is an entity's curated fields, and for an administrator
+// how many of an album's tracks owe a file its names (namesOwed).
+type EntityCurationDTO struct {
+	Curated   []EntityCuratedFieldDTO
+	NamesOwed int
+}
+
 // EntityCurationFor reads an entity's curated fields with provenance,
 // behind the gate the entity's detail keeps (entityReached).
-func (l *Editor) EntityCurationFor(ctx context.Context, uc *UserCtx, entityType, apiEntityPID string) ([]EntityCuratedFieldDTO, error) {
+func (l *Editor) EntityCurationFor(ctx context.Context, uc *UserCtx, entityType, apiEntityPID string) (EntityCurationDTO, error) {
 	et, ok := mergeEntityForType(entityType)
 	if !ok {
-		return nil, errInvalid("unknown entity type " + entityType)
+		return EntityCurationDTO{}, errInvalid("unknown entity type " + entityType)
 	}
 	pid, err := editorEntityPID(entityType, apiEntityPID)
 	if err != nil {
-		return nil, err
+		return EntityCurationDTO{}, err
 	}
 	if reached, err := l.Reads.entityReached(ctx, uc, et, pid); err != nil {
-		return nil, err
+		return EntityCurationDTO{}, err
 	} else if !reached {
-		return nil, errNotFound("no " + entityType + " with pid " + apiEntityPID)
+		return EntityCurationDTO{}, errNotFound("no " + entityType + " with pid " + apiEntityPID)
 	}
 	rows, err := l.lib.EntityCuration(ctx, et, pid)
 	if err != nil {
-		return nil, entityMiss(classify(err), entityType, apiEntityPID)
+		return EntityCurationDTO{}, entityMiss(classify(err), entityType, apiEntityPID)
 	}
-	out := make([]EntityCuratedFieldDTO, 0, len(rows))
+	var owed []trackNames
+	if et == model.MergeAlbum && uc.Admin {
+		if owed, _, err = l.namesOwed(ctx, pid); err != nil {
+			return EntityCurationDTO{}, err
+		}
+	}
+	out := EntityCurationDTO{Curated: make([]EntityCuratedFieldDTO, 0, len(rows)), NamesOwed: len(owed)}
 	for _, r := range rows {
 		dto := EntityCuratedFieldDTO{
 			Field: r.Field, Value: r.Value, Source: string(r.Source), Locked: r.Locked,
@@ -175,7 +267,7 @@ func (l *Editor) EntityCurationFor(ctx context.Context, uc *UserCtx, entityType,
 		if r.UpdatedAt > 0 {
 			dto.UpdatedAt = time.Unix(0, r.UpdatedAt).UTC()
 		}
-		out = append(out, dto)
+		out.Curated = append(out.Curated, dto)
 	}
 	return out, nil
 }

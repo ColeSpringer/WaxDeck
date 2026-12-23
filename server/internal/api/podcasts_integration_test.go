@@ -2193,7 +2193,7 @@ func TestSubscribedEpisodesAndUnplayedCount(t *testing.T) {
 		}
 	}
 	for i := 1; i < len(latest); i++ {
-		if latest[i-1].PublishedAt.Before(latest[i].PublishedAt) {
+		if latest[i-1].PublishedAt.Before(*latest[i].PublishedAt) {
 			t.Fatalf("latest is not newest first: %v then %v",
 				latest[i-1].PublishedAt, latest[i].PublishedAt)
 		}
@@ -2281,6 +2281,17 @@ func TestSubscribedEpisodesAndUnplayedCount(t *testing.T) {
 	}
 }
 
+// A video without a date goes out without one, and with what its channel says
+// it is no newer than.
+func TestAnUndatedVideosDatesOnTheWire(t *testing.T) {
+	t.Parallel()
+	before := time.Date(2026, 1, 19, 0, 0, 0, 0, time.UTC)
+	got := episodeSummaryJSON(service.EpisodeSummary{PublishedBeforeNS: before.UnixNano()})
+	if got.PublishedAt != nil || got.PublishedBefore == nil || !got.PublishedBefore.Equal(before) {
+		t.Errorf("published at %v, before %v; want no date and %v", got.PublishedAt, got.PublishedBefore, before)
+	}
+}
+
 // The cross-show listing is a keyset browse of the catalog, so what it
 // must prove is what a Go sort over every followed show used to make
 // trivially true: rows from different shows interleave by publication
@@ -2310,7 +2321,7 @@ func TestSubscribedEpisodesInterleaveAcrossShows(t *testing.T) {
 		if all[i-1].ShowPid == all[i].ShowPid {
 			t.Fatalf("rows %d and %d are from the same show; the two feeds should alternate", i-1, i)
 		}
-		if all[i-1].PublishedAt.Before(all[i].PublishedAt) {
+		if all[i-1].PublishedAt.Before(*all[i].PublishedAt) {
 			t.Fatalf("latest is not newest first at row %d", i)
 		}
 	}

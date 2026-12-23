@@ -15,6 +15,7 @@ import (
 
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
 	"github.com/colespringer/waxdeck/server/internal/supervise"
+	"github.com/colespringer/waxdeck/server/internal/syncsource"
 )
 
 // failingSource serves each show a feed on subscribe, then answers its
@@ -120,6 +121,7 @@ func TestFeedAtFaultIsTheProvidersFailure(t *testing.T) {
 		{"the catalog's store", waxerr.Wrap(waxerr.CodeIO, "store.writeTx", errors.New("database or disk is full")), false},
 		{"a raw database error", errors.New("database or disk is full"), false},
 		{"the catalog's own IO outside its store", waxerr.Wrap(waxerr.CodeIO, "podcast.ingestImage", errors.New("no space left on device")), false},
+		{"a provider's read of the catalog", pe(&syncsource.LocalError{Err: errors.New("database is locked")}), false},
 		{"a provider refusing the source", pe(waxerr.New(waxerr.CodeUnsupported, "waxtapsource.Enumerate", "not a channel url")), true},
 		{"a joined store error", errors.Join(waxerr.Wrap(waxerr.CodeIO, "store.UpsertFeed", errors.New("disk I/O error")), errors.New("rollback failed")), false},
 		{"a switched-off source", waxerr.New(waxerr.CodeUnsupported, "podcast", "no acquisition provider registered for source type youtube"), false},
@@ -193,6 +195,7 @@ func TestFeedErrorsAnswerByWhoseFaultTheyAre(t *testing.T) {
 		{"a document that is not a feed", feedErr(waxerr.New(waxerr.CodeInvalid, "podcast.ParseFeed", "not a recognizable RSS podcast feed")), KindInvalid},
 		{"the catalog's store", waxerr.Wrap(waxerr.CodeIO, "store.UpsertFeed", errors.New("disk I/O error")), KindInternal},
 		{"a raw database error", errors.New("database or disk is full"), KindInternal},
+		{"a provider's read of the catalog", feedErr(&syncsource.LocalError{Err: waxerr.Wrap(waxerr.CodeIO, "store.Episodes", errors.New("disk I/O error"))}), KindInternal},
 		{"a switched-off source", waxerr.New(waxerr.CodeUnsupported, "podcast", "no provider for youtube"), KindUnsupported},
 	} {
 		if got := KindOf(l.Podcasts.classifyFeedErr(context.Background(), c.err)); got != c.want {

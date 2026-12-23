@@ -47,15 +47,8 @@ const (
 	// many consecutive failed runs, feedDisableAfter's parity.
 	playlistSyncDisableAfter = 10
 
-	// playlistSyncMaxEntries caps one reconcile's enumeration, well
-	// above the provider's own feed default: a mirror diffs against the
-	// whole listing, so the cap is a safety rail, not a page size, and
-	// hitting it refuses destructive work rather than acting on a
-	// window (see the truncation guard in reconcilePlaylistSource).
-	playlistSyncMaxEntries = 1000
-
 	// reasonListTooLong is a mirror refused for a list past
-	// playlistSyncMaxEntries, an invalid-request the client words.
+	// syncsource.MaxListed, an invalid-request the client words.
 	reasonListTooLong = "list-too-long"
 
 	// playlistCoverMaxBytes caps a fetched source thumbnail.
@@ -139,6 +132,9 @@ type playlistSyncOutcome struct {
 	preview    PlaylistSyncPreviewDTO
 	entryIDs   []string
 	conflicted bool
+	// more says the downloads stopped to let others go first, which leaves
+	// the rest to a run queued behind them.
+	more bool
 }
 
 // hasPlaylistSnapshotter reports whether any source provider can list
@@ -757,15 +753,17 @@ func (l *Playlists) runPlaylistSync(ctx context.Context, t *wdb.ToolTask, p tool
 	if out.conflicted {
 		// The owner edited the playlist while the run computed; the
 		// replace backed off whole and nothing is wrong with the
-		// source. Due again, so the next tick retries against the
-		// fresh membership.
-		l.markDue(ctx, string(pl.PID), "")
+		// source. The next run retries against the fresh membership.
+		l.goOn(ctx, uc, pl, p)
 		t.Summary = marshalJSON(map[string]any{"conflicted": true})
 		l.log.Info("playlist sync backed off a concurrent edit", "playlist", pl.PID)
 		return taskParamsOf(t).Entries, nil
 	}
 	if err := l.db.RecordPlaylistSyncSuccess(ctx, string(pl.PID), time.Now().UnixNano(), out.counts); err != nil {
 		l.log.Warn("recording playlist sync success", "playlist", pl.PID, "err", err)
+	}
+	if out.more {
+		l.goOn(ctx, uc, pl, p)
 	}
 	sum := map[string]any{
 		"added": out.counts.Added, "removed": out.counts.Removed,
@@ -780,6 +778,22 @@ func (l *Playlists) runPlaylistSync(ctx context.Context, t *wdb.ToolTask, p tool
 		l.notifyPlaylistSynced(ctx, uc.ID, pl, out.counts)
 	}
 	return taskParamsOf(t).Entries, nil
+}
+
+// goOn has a sync that ended before it was through go on in another run: the
+// sweeper's at its next tick, or, where the person asked for this one, one
+// queued now, whose failure tells them as this one's would have.
+func (l *Playlists) goOn(ctx context.Context, uc *UserCtx, pl *model.Playlist, p toolTaskParams) {
+	if p.Asked || p.AskedBefore {
+		rest := playlistSyncTask(uc, p.PlaylistPID, pl, false)
+		rest.Params = marshalJSON(toolTaskParams{PlaylistPID: p.PlaylistPID, AskedBefore: true})
+		_, err := l.Tools.queueToolTask(context.WithoutCancel(ctx), rest)
+		if err == nil {
+			return
+		}
+		l.log.Warn("queuing the rest of a playlist sync", "playlist", pl.PID, "err", err)
+	}
+	l.markDue(ctx, string(pl.PID), "")
 }
 
 func (l *Playlists) endDownloadHold(ctx context.Context, playlistPID string) {
@@ -1158,7 +1172,7 @@ func (l *Playlists) reconcilePlaylistSource(ctx context.Context, t *wdb.ToolTask
 	case b.Live:
 		var snap *syncsource.PlaylistSnapshot
 		listCtx, cancel := context.WithTimeout(ctx, toolRunTimeout)
-		opts := syncsource.SnapshotOptions{MaxEntries: playlistSyncMaxEntries}
+		opts := syncsource.SnapshotOptions{MaxEntries: syncsource.MaxListed}
 		if t != nil {
 			opts.Progress = l.Tools.listingActivity(listCtx, t.ID)
 		}
@@ -1179,7 +1193,7 @@ func (l *Playlists) reconcilePlaylistSource(ctx context.Context, t *wdb.ToolTask
 		// another track every run. Refuse instead.
 		if snap.Truncated && b.Mode != playlistSyncModeAppend {
 			return out, &Error{Kind: KindInvalid, Params: map[string]string{"reason": reasonListTooLong},
-				Msg: fmt.Sprintf("the source lists more than %d entries, too many to mirror; use append mode or a shorter list", playlistSyncMaxEntries)}
+				Msg: fmt.Sprintf("the source lists more than %d entries, too many to mirror; use append mode or a shorter list", syncsource.MaxListed)}
 		}
 		// The degenerate cousin: an enumeration that answered cleanly
 		// with nothing, on a binding that has synced before (a playlist
@@ -1609,10 +1623,6 @@ func (l *Playlists) reconcilePlaylistSource(ctx context.Context, t *wdb.ToolTask
 		if !has {
 			return out, finalFailure(KindInvalid, "no managed music library to receive the downloads", nil)
 		}
-		if len(downloads) > acquireMaxItems {
-			l.log.Info("playlist sync download batch truncated", "playlist", pl.PID, "want", len(downloads), "cap", acquireMaxItems)
-			downloads = downloads[:acquireMaxItems]
-		}
 		// The fetching record is the ownership claim behind the
 		// attach-vs-linked split above: written before the fetch, so
 		// even a batch cut short remembers which entries this sync was
@@ -1639,6 +1649,10 @@ func (l *Playlists) reconcilePlaylistSource(ctx context.Context, t *wdb.ToolTask
 		out.counts.Unavailable += skipped
 		if entriesErr != nil {
 			return out, entriesFailure(entriesErr)
+		}
+		if errors.Is(fetchErr, errOthersFirst) {
+			out.more = true
+			return out, nil
 		}
 		if fetchErr != nil {
 			return out, cutShort(taskParamsOf(t).Fetched, downloads, fetchErr)

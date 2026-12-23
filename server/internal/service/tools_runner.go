@@ -35,7 +35,7 @@ var (
 var (
 	toolDrain   = wdb.TaskTypes{Except: slices.Concat(longToolTasks, sourceToolTasks)}
 	longDrain   = wdb.TaskTypes{Only: longToolTasks}
-	sourceDrain = wdb.TaskTypes{Only: sourceToolTasks}
+	sourceDrain = wdb.TaskTypes{Only: sourceToolTasks, AskedFirst: true}
 )
 
 // DrainToolTasks retires exhausted tasks and works one leased task other
@@ -143,6 +143,27 @@ type toolRetry struct {
 	reason string
 }
 
+// errOthersFirst is what stops a download batch that lets others go first.
+var errOthersFirst = errors.New("other downloads go first")
+
+// waitOtherDownloads is the wait of an acquisition that lets others go
+// first, over nothing that went wrong and with no time to name.
+const waitOtherDownloads = "other-downloads"
+
+// othersFirst reports whether t, downloading since began, has had its turn
+// while another waits: one asked for that has not had its own, or one from
+// before t.
+func (l *Tools) othersFirst(ctx context.Context, t *wdb.ToolTask, began time.Time) bool {
+	if time.Since(began) < cmp.Or(l.sourceTurnBound, sourceTurn) {
+		return false
+	}
+	before, err := l.db.ToolTaskGoesBefore(ctx, *t, time.Now().UnixNano(), toolTaskMaxAttempts, sourceDrain)
+	if err != nil {
+		l.log.Warn("looking for a download to let go first", "err", err)
+	}
+	return before
+}
+
 // errToolParked is a run that parked its task rather than run again.
 var errToolParked = errors.New("the task is parked")
 
@@ -191,12 +212,12 @@ func toolBackoff(n int) time.Duration {
 func (l *Tools) deferToolTask(ctx context.Context, t *wdb.ToolTask, wait *toolRetry, spend bool) {
 	ctx = context.WithoutCancel(ctx)
 	l.log.Info("tool task waits", "task", t.ID, "type", t.Type, "for", wait.after, "err", wait.err)
-	code, params := taskFailureCode(wait.err)
-	if err := l.db.DeferToolTask(ctx, t.ID, wdb.ToolTaskWait{
-		UntilNS: time.Now().Add(wait.after).UnixNano(),
-		Error:   toolFailure(wait.err).Msg, ErrorCode: code, ErrorParams: params,
-		Reason: cmp.Or(wait.reason, "other"), SpendAttempt: spend,
-	}); err != nil {
+	w := wdb.ToolTaskWait{UntilNS: time.Now().Add(wait.after).UnixNano(), Reason: cmp.Or(wait.reason, "other"), SpendAttempt: spend}
+	if wait.reason != waitOtherDownloads {
+		w.Error = toolFailure(wait.err).Msg
+		w.ErrorCode, w.ErrorParams = taskFailureCode(wait.err)
+	}
+	if err := l.db.DeferToolTask(ctx, t.ID, w); err != nil {
 		l.log.Warn("deferring tool task", "task", t.ID, "err", err)
 	}
 	l.notifyToolTaskProgress(ctx, t.ID)

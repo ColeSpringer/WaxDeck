@@ -260,7 +260,7 @@ class EntityRenameSection extends ConsumerStatefulWidget {
     required this.busy,
     required this.onBusyChanged,
     required this.follow,
-    this.sendsUnchanged = false,
+    this.owedLabel,
     this.canApply = true,
     this.onDirtyChanged,
   });
@@ -293,10 +293,10 @@ class EntityRenameSection extends ConsumerStatefulWidget {
   /// route to replace.
   final EditFollow? Function() follow;
 
-  /// Whether the values as they stand can be sent to go into the files.
-  /// Not a release group's: its releases may each have a title of their
-  /// own, which one sent for all would replace.
-  final bool sendsUnchanged;
+  /// The button's words while nothing is typed and write-back is on, where
+  /// some of the record's files lack the names it has: it then writes them
+  /// there. Null where none does.
+  final String? owedLabel;
 
   /// Extra precondition on the apply button, for a caller that knows
   /// one: the album pane refuses a release it counts no members on.
@@ -323,6 +323,25 @@ class _EntityRenameSectionState extends ConsumerState<EntityRenameSection> {
 
   /// What the last rename came to, said here while this is in a sheet.
   SheetLine? _note;
+
+  /// Takes a seed that changed into the fields nobody has typed in: the
+  /// record can be renamed elsewhere while this is open. One that is only
+  /// drawn again is older than a rename sent from here.
+  @override
+  void didUpdateWidget(EntityRenameSection old) {
+    super.didUpdateWidget(old);
+    final seeds = widget.seed.value;
+    if (seeds == null) return;
+    for (final MapEntry(key: field, value: controller)
+        in _controllers.entries) {
+      final now = seeds[field] ?? '';
+      if (now == old.seed.value?[field]) continue;
+      final was = _seeded[field];
+      _seeded[field] = now;
+      if (controller.text == was) controller.text = now;
+    }
+    _reportDirty();
+  }
 
   @override
   void dispose() {
@@ -356,20 +375,6 @@ class _EntityRenameSectionState extends ConsumerState<EntityRenameSection> {
     return staged;
   }
 
-  /// What Apply sends: what differs, or with write-back on the values as
-  /// they stand, an empty one left out.
-  Map<String, String> _toSend() {
-    final staged = _staged();
-    if (staged.isNotEmpty || !_writeBack || !widget.sendsUnchanged) {
-      return staged;
-    }
-    return {
-      for (final field in widget.fields)
-        if (_seeded[field] case final value? when value.isNotEmpty)
-          field: value,
-    };
-  }
-
   void _reportDirty() {
     final onDirty = widget.onDirtyChanged;
     if (onDirty == null) return;
@@ -391,7 +396,8 @@ class _EntityRenameSectionState extends ConsumerState<EntityRenameSection> {
   Widget build(BuildContext context) {
     final colors = WaxColors.of(context);
     final l10n = context.l10n;
-    final sent = _toSend();
+    final staged = _staged();
+    final owed = staged.isEmpty && _writeBack ? widget.owedLabel : null;
     final body = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -432,13 +438,16 @@ class _EntityRenameSectionState extends ConsumerState<EntityRenameSection> {
               const SizedBox(height: WaxSpace.s8),
             ],
             WaxButton(
-              label: widget.copy.applyLabel,
+              label: owed ?? widget.copy.applyLabel,
               icon: WaxIcons.edit,
               kind: WaxButtonKind.tonal,
               semanticsId: widget.ids.apply,
-              onPressed: sent.isEmpty || widget.busy || !widget.canApply
+              onPressed:
+                  staged.isEmpty && owed == null ||
+                      widget.busy ||
+                      !widget.canApply
                   ? null
-                  : () => _apply(sent),
+                  : () => _apply(staged),
             ),
           ],
           AsyncValue(hasError: true) => <Widget>[
@@ -462,7 +471,7 @@ class _EntityRenameSectionState extends ConsumerState<EntityRenameSection> {
     );
   }
 
-  Future<void> _apply(Map<String, String> fields) async {
+  Future<bool> _confirmed() async {
     final l10n = context.l10n;
     final confirmed = await showDialog<bool>(
       context: context,
@@ -483,7 +492,15 @@ class _EntityRenameSectionState extends ConsumerState<EntityRenameSection> {
         ],
       ),
     );
-    if (!(confirmed ?? false) || !mounted || widget.busy) return;
+    return confirmed ?? false;
+  }
+
+  /// Renames the record to [fields], or with none writes the names it has
+  /// into the files that lack them, which changes nothing worth asking about.
+  Future<void> _apply(Map<String, String> fields) async {
+    final l10n = context.l10n;
+    if (fields.isNotEmpty && !await _confirmed()) return;
+    if (!mounted || widget.busy) return;
     widget.onBusyChanged(true);
     setState(() => _note = null);
     final asked = AskedFrom.of(context);

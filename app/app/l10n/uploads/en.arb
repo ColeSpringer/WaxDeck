@@ -81,12 +81,12 @@
       "count": {
         "type": "int",
         "format": "decimalPattern",
-        "example": "500"
+        "example": "1500"
       },
       "cap": {
         "type": "int",
         "format": "decimalPattern",
-        "example": "200"
+        "example": "1000"
       }
     }
   },

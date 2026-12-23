@@ -1518,36 +1518,31 @@ void main() {
     expect(raised.map(shellMessageText), ['Name saved']);
   });
 
-  testWidgets('an artist\'s name as it stands can go into the files', (
-    tester,
-  ) async {
-    final repo = _repo()..entityCards[_artist] = _artistCard(_artist, _oldName);
-    await openRename(tester, repo, EditableEntity.artist, _artist);
-    WaxButton button() => tester.widget<WaxButton>(_buttonAt(_renameApply));
-    expect(button().onPressed, isNull);
+  // Sent as they stand they would respell the credits an artist shares, and
+  // replace the titles a release group's releases have of their own.
+  for (final (entity, pid, field) in const [
+    (EditableEntity.artist, _artist, 'name'),
+    (EditableEntity.releaseGroup, _group, 'album'),
+  ]) {
+    testWidgets('the ${entity.wire}\'s names are sent only once changed', (
+      tester,
+    ) async {
+      final repo = _repo()
+        ..entityCards[_artist] = _artistCard(_artist, _oldName);
+      await openRename(tester, repo, entity, pid);
+      WaxButton button() => tester.widget<WaxButton>(_buttonAt(_renameApply));
 
-    await tapInView(tester, _renameWriteBack);
-    expect(button().onPressed, isNotNull);
-    await tapInView(tester, _renameApply);
-    await tapInView(tester, _renameConfirm);
+      await tapInView(tester, _renameWriteBack);
+      expect(button().onPressed, isNull);
 
-    final call = repo.renameEntityCalls.single;
-    expect(call.fields, {'name': _oldName});
-    expect(call.writeBack, isTrue);
-  });
-
-  // Its releases may each have a title of their own, which one written for
-  // all would replace.
-  testWidgets('a release group\'s names are sent only once changed', (
-    tester,
-  ) async {
-    final repo = _repo();
-    await openRename(tester, repo, EditableEntity.releaseGroup, _group);
-
-    await tapInView(tester, _renameWriteBack);
-
-    expect(tester.widget<WaxButton>(_buttonAt(_renameApply)).onPressed, isNull);
-  });
+      await tester.enterText(
+        find.bySemanticsIdentifier(SemanticsIds.entityRenameField(field)),
+        _newName,
+      );
+      await tester.pumpAndSettle();
+      expect(button().onPressed, isNotNull);
+    });
+  }
 
   testWidgets('a name being typed stays when the card fails to be read again', (
     tester,

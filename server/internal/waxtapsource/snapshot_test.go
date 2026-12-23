@@ -1,9 +1,11 @@
 package waxtapsource
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -117,9 +119,15 @@ func TestPlaylistSnapshotLeavesAWhollyRefusedPassUnknown(t *testing.T) {
 		errs[id] = provenUnplayableErr()
 	}
 	f := &fakeTap{playlist: waxtap.Playlist{ID: "PL1", Entries: entries}, infoErrs: errs}
-	snap, err := snapshotProvider(f, 0).PlaylistSnapshot(context.Background(), "u", syncsource.SnapshotOptions{})
+	p := snapshotProvider(f, 0)
+	var logs bytes.Buffer
+	p.log = slog.New(slog.NewTextHandler(&logs, nil))
+	snap, err := p.PlaylistSnapshot(context.Background(), "u", syncsource.SnapshotOptions{})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !strings.Contains(logs.String(), "level=WARN") {
+		t.Errorf("the refused pass was not logged:\n%s", logs.String())
 	}
 	for _, e := range snap.Entries {
 		if e.AvailabilityKnown || e.Unavailable {

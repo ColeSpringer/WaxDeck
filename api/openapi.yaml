@@ -6195,6 +6195,14 @@ paths:
         values into every member file's tags, which is what makes the
         rename survive the next scan; a file that cannot be written is
         reported in `failures` while the rename stands.
+
+
+        An album takes `writeBack` with an empty `fields` too, which
+        renames nothing: the title and album artist its tracks hold go
+        into the files an edit left without them, each track's own, and
+        no other file is written. `outcome` is then `refreshed` and
+        `members` the tracks written. The curation read's `namesOwed`
+        says how many there are.
       tags: [metadata]
       requestBody:
         required: true
@@ -10282,8 +10290,10 @@ paths:
       summary: List a show's episodes
       description: >
         Keyset-paginated episodes of one show, newest first (publication
-        date, then pid). Available to any caller who can see the show,
-        subscribed or not.
+        date, then pid). A YouTube show's episodes with no `publishedAt`
+        are where its list has them: after the dated ones of a list
+        newest first, before them in one oldest first. Available to any
+        caller who can see the show, subscribed or not.
       tags: [podcasts]
       parameters:
         - $ref: "#/components/parameters/Pid"
@@ -13955,7 +13965,7 @@ paths:
       description: >
         Downloads audio from a source URL through the acquisition
         bridge as a background task: a single video, or the entries
-        of a playlist or channel (bounded to the first two hundred
+        of a playlist or channel (bounded to the first thousand
         entries; the task reports progress per item, and what it is
         doing right now in its `activity`). A link naming both a video
         and a playlist downloads the video unless `playlist` asks for
@@ -21861,7 +21871,6 @@ components:
       properties:
         fields:
           type: object
-          minProperties: 1
           additionalProperties:
             type: string
           description: >
@@ -21869,6 +21878,7 @@ components:
             `album_artist` for an album or release group, `name` for an
             artist. Any other field or an empty name is refused, `year`
             included: an album's year follows its tracks, so edit theirs.
+            No field at all is refused but for an album with `writeBack`.
         writeBack:
           type: boolean
           default: false
@@ -21982,6 +21992,14 @@ components:
             scan's own.
           items:
             $ref: "#/components/schemas/EntityCuratedField"
+        namesOwed:
+          type: integer
+          description: >
+            How many of an album's tracks have a file without the album
+            title or album artist they hold, as an edit changed it in the
+            catalog alone or its write failed. A rename with `writeBack`
+            and no `fields` writes them. Absent when there are none, for
+            other entities, and to anyone but an administrator.
 
     EntityCuratedField:
       type: object
@@ -25906,7 +25924,7 @@ components:
         - $ref: "#/components/schemas/ItemSummary"
         - type: object
           description: Episode fields beyond the generic summary row.
-          required: [showPid, downloaded, publishedAt]
+          required: [showPid, downloaded]
           properties:
             showPid:
               type: string
@@ -25929,7 +25947,19 @@ components:
               description: >
                 Publication time. When the feed declares none, the
                 server substitutes the time it first saw the episode,
-                so ordering and paging stay total.
+                so ordering and paging stay total. Absent for a YouTube
+                video that was listed without its date when the show was
+                followed, which the show's listing places where the
+                video's own list has it.
+            publishedBefore:
+              type: string
+              format: date-time
+              description: >
+                In the listing of a show that is a YouTube channel, the
+                latest a video with no `publishedAt` can have been
+                published: when the last dated one the channel lists over
+                it was. Absent where none is over it, and for a playlist,
+                whose order says nothing of a video's age.
             downloaded:
               type: boolean
               description: >
@@ -28669,14 +28699,14 @@ components:
         waitReason:
           type: string
           description: >
-            Set while a `running` task waits to try again on its own, at
-            `retryAt`. Any task can wait with `other`: a failure the
-            server could not classify, `error` saying what it was; it
-            still ends `failed` once its attempts run out, keeping that
-            error. A book merge or split, or CUE split, waits with
-            `catalog-busy` (another job holds the catalog),
-            `catalog-maintenance`, `read-only` (a library it works in is
-            flagged read-only), `storage-unwritable` (a folder refuses
+            Set while a `running` task waits to go on by itself, at
+            `retryAt` where that is there. Any task can wait with
+            `other`: a failure the server could not classify, `error`
+            saying what it was; it still ends `failed` once its attempts
+            run out, keeping that error. A book merge or split, or CUE
+            split, waits with `catalog-busy` (another job holds the
+            catalog), `catalog-maintenance`, `read-only` (a library it works
+            in is flagged read-only), `storage-unwritable` (a folder refuses
             the server), `engine-unavailable`, `library-unavailable` (the
             streaming engine cannot open a library folder it reads, such
             as an unmounted drive or share), `put-back-blocked` (a file
@@ -28693,11 +28723,16 @@ components:
             source failed in a way worth retrying) or `rate-limited` (the
             source asked to slow down; `retryAt` follows its retry-after,
             thirty minutes away at most), at most three waits in all,
-            after which it fails. A string, not a closed enum.
+            after which it fails. An acquisition that has downloaded for
+            a while also waits with `other-downloads` while one asked
+            for since, or one from before it, goes first, and goes on
+            where it was after that. A string, not a closed enum.
         retryAt:
           type: string
           format: date-time
-          description: When a waiting task tries again.
+          description: >
+            When a waiting task tries again, absent for one waiting with
+            `other-downloads`.
         bookInTrash:
           type: boolean
           default: false
@@ -28740,20 +28775,23 @@ components:
             `playlistPid` (the playlist made with it) when there is one.
             Once it has run, `canceled` included, it carries `entries`
             (the titles of the review entries it opened, in order) and
-            `truncated` (true when the listing stopped at the
-            two-hundred-item cap), and, each absent when there is none,
-            `imported` (how many of those entries were in the library
-            as it ended, with no review left to wait for), `known` (how
-            many listed videos it left out as held already)
+            `truncated` (true when the listing stopped at the item cap,
+            which `limit` then says), and, each absent when there is
+            none, `imported` (how many of those entries were in the
+            library as it ended, with no review left to wait for),
+            `known` (how many listed videos it left out as held already)
             and `skipped` (the titles of those left out, in order: a
             video the source would not deliver, one it asked a sign-in
             for while others downloaded, one that ran out its own time,
             and on the last try whatever still failed). A finished
             `playlist-sync` task carries its run's counts, `added`,
             `removed`, `trashed`, `queued`, `unavailable` and `missing`,
-            and `imported` as an `acquire` task does. One the owner
-            edited the playlist under carries `conflicted` alone: it
-            changed no membership, and another run follows shortly. A
+            and `imported` as an `acquire` task does. One that has
+            downloaded for a while ends there to let another download or
+            sync go first, and another run follows for the rest.
+            One the owner edited the playlist under carries `conflicted`
+            alone: it changed no membership, and another run follows
+            shortly. A
             `genre-normalize`
             task carries `dryRun` from the moment it is queued, and an
             `import-` task `target` (the account it imports into, by
@@ -28805,10 +28843,10 @@ components:
             changed, or a genre normalize going through the catalog) or
             `importing` (writing what it fetched or read into the
             library, an account's listening history or the review
-            queue). A wait between attempts shows `waitReason` and
-            `retryAt` instead, with no `activity`. A string, not a closed
-            enum: a client words a phase it does not know as plain
-            activity.
+            queue). A waiting task shows `waitReason` instead, with
+            `retryAt` when it has a time to name, and no `activity`. A
+            string, not a closed enum: a client words a phase it does not
+            know as plain activity.
         itemsDone:
           type: integer
           description: Items of the task finished so far.

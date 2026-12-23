@@ -113,21 +113,28 @@ func (l *Ingest) fixWriteDrift(ctx context.Context, it *model.ItemView, sum *hea
 // writeBackRefusedOnly reports whether err is made of write-back refusals
 // alone: a hard failure joined beside them makes the pass a failure.
 func writeBackRefusedOnly(err error) bool {
+	_, only := writeBackRefusals(err)
+	return only
+}
+
+// writeBackRefusals lists the write-back refusals err is made of, and
+// whether it is made of nothing else.
+func writeBackRefusals(err error) (refused []*waxbin.WriteBackError, only bool) {
 	switch e := err.(type) {
 	case *waxbin.WriteBackError:
-		return true
+		return []*waxbin.WriteBackError{e}, true
 	case interface{ Unwrap() []error }:
 		parts := e.Unwrap()
+		only = len(parts) > 0
 		for _, p := range parts {
-			if !writeBackRefusedOnly(p) {
-				return false
-			}
+			r, alone := writeBackRefusals(p)
+			refused, only = append(refused, r...), only && alone
 		}
-		return len(parts) > 0
+		return refused, only
 	case interface{ Unwrap() error }:
-		return writeBackRefusedOnly(e.Unwrap())
+		return writeBackRefusals(e.Unwrap())
 	}
-	return false
+	return nil, false
 }
 
 // creditTwin is the plain field a role's credit shares its column with on

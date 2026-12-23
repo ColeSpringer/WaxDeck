@@ -170,7 +170,7 @@ func (l *Podcasts) takeLoginBehindChallenge(ctx context.Context, pod *model.Podc
 	started := time.Now().UnixNano()
 	res, err := l.lib.Podcasts().Sync(ctx, pod.PID)
 	if err == nil {
-		l.recordSyncSuccess(ctx, pod, started, res.EpisodesAdded)
+		l.recordSyncSuccess(ctx, pod, started, res.EpisodesAdded, nil)
 		return pod, false
 	}
 	if !feedAtFault(ctx, err) || feedStatus(err) != http.StatusUnauthorized {
@@ -290,7 +290,7 @@ func (l *Podcasts) settleMove(ctx context.Context, pod *model.Podcast, started i
 	}
 	l.InvalidatePodpingFeeds()
 	if added > 0 {
-		l.handleArrivals(ctx, pod, started, added)
+		l.handleArrivals(ctx, pod, started, added, nil)
 		if err := l.db.EnqueueRetention(ctx, string(pod.PID), now); err != nil {
 			l.log.Warn("queuing retention", "show", string(pod.PID), "err", err)
 		}

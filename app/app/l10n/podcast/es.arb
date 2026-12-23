@@ -55,6 +55,7 @@
   "podcastMarkOlderPlayed": "Marcar los episodios antiguos como reproducidos",
   "podcastMarkOlderProgress": "{done} de {total}",
   "podcastMarkOlderStopped": "{count, plural, =1{Se ha parado tras 1. {reason}} other{Se ha parado tras {count}. {reason}}}",
+  "podcastMarkOlderUndated": "{count, plural, =1{1 no tiene fecha y se ha dejado como estaba} other{{count} no tienen fecha y se han dejado como estaban}}",
   "podcastMarkOlderWeek": "De hace más de una semana",
   "podcastMarkPlayed": "Marcar como reproducido",
   "podcastMarkedAsPlayed": "Marcado como reproducido",

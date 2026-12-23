@@ -13,7 +13,6 @@ import (
 	"net"
 	"net/url"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -1354,16 +1353,15 @@ func uploadsWithoutEntry(t *testing.T, ctx context.Context, svc *Library) int {
 // A run that dies after some items of an album staged and before their
 // entries open (the process killed, a panic the worker recovers) loses
 // nothing: the next run opens their entries without fetching them again,
-// and fetches again what is gone since.
+// and leaves out one the person removed since.
 func TestARunThatDiesAfterStagingOpensTheirEntriesNextTime(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name string
-		gone bool
-		want map[string]int
+		name    string
+		removed bool
 	}{
-		{"staged", false, map[string]int{"https://tube.example/watch?v=one": 1, "https://tube.example/watch?v=two": 1, "https://tube.example/watch?v=three": 2}},
-		{"gone", true, map[string]int{"https://tube.example/watch?v=one": 2, "https://tube.example/watch?v=two": 1, "https://tube.example/watch?v=three": 2}},
+		{"staged", false},
+		{"removed", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1385,15 +1383,11 @@ func TestARunThatDiesAfterStagingOpensTheirEntriesNextTime(t *testing.T) {
 			if n := uploadsWithoutEntry(t, ctx, svc); n != 2 {
 				t.Fatalf("%d staged downloads without an entry after the run died, want the two it staged", n)
 			}
-			if tc.gone {
-				var path string
-				if err := svc.db.Reader().QueryRowContext(ctx, `SELECT staging_path FROM uploads WHERE file_name = 'one.mp3'`).Scan(&path); err != nil {
+			if tc.removed {
+				upload, _ := uploadOf(t, ctx, svc, "one")
+				if err := svc.Ingest.DeleteUpload(ctx, uc, upload); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := svc.db.Writer().ExecContext(ctx, `DELETE FROM uploads WHERE file_name = 'one.mp3'`); err != nil {
-					t.Fatal(err)
-				}
-				_ = os.RemoveAll(filepath.Dir(path))
 			}
 			src.answerThree(nil)
 			drainTaskAt(t, ctx, svc, time.Now().Add(time.Hour))
@@ -1404,8 +1398,9 @@ func TestARunThatDiesAfterStagingOpensTheirEntriesNextTime(t *testing.T) {
 			if n := uploadsWithoutEntry(t, ctx, svc); n != 0 {
 				t.Errorf("%d staged downloads have no review entry, want none", n)
 			}
-			if got := src.fetchCounts(); !maps.Equal(got, tc.want) {
-				t.Errorf("fetches = %v, want %v", got, tc.want)
+			want := map[string]int{"https://tube.example/watch?v=one": 1, "https://tube.example/watch?v=two": 1, "https://tube.example/watch?v=three": 2}
+			if got := src.fetchCounts(); !maps.Equal(got, want) {
+				t.Errorf("fetches = %v, want %v", got, want)
 			}
 			var entries []string
 			if err := json.Unmarshal([]byte(row.ResultPIDs), &entries); err != nil {

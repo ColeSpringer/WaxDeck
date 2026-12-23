@@ -508,8 +508,8 @@ void main() {
         );
         for (final (count, said) in [
           (40, l10n.uploadsAcquireQueuedCount(queued, 40)),
-          (200, l10n.uploadsAcquireQueuedCount(queued, 200)),
-          (500, l10n.uploadsAcquireQueuedPastCap(queued, 500, 200)),
+          (1000, l10n.uploadsAcquireQueuedCount(queued, 1000)),
+          (1500, l10n.uploadsAcquireQueuedPastCap(queued, 1500, 1000)),
         ]) {
           final repo = _repo()
             ..acquireItemTitle = 'Night Drive'
@@ -1240,31 +1240,28 @@ void main() {
         }
       });
 
-      testWidgets('names the cap for a one-time copy, and none for a synced '
-          'playlist, which goes on past it', (tester) async {
-        for (final synced in [false, true]) {
-          final container = appContainer(
-            repo: _repo()
-              ..acquireProbe = _names('Night Drive')
-              ..acquireItemTitle = 'Night Drive'
-              ..acquireSource = 'playlist'
-              ..acquireVideoCount = 500
-              ..acquirePlaylistPid = 'pl-1',
-          );
-          await _open(tester, container, locale);
-          await _type(tester, _list);
-          await _rest(tester);
-          await _tapShown(tester, _copySwitch());
-          if (synced) await _tapShown(tester, _syncSwitch());
-          await _send(tester);
-          final made = l10n.uploadsAcquireQueuedCopy('Night Drive');
-          expect(
-            message(container),
-            synced
-                ? l10n.uploadsAcquireQueuedCount(made, 500)
-                : l10n.uploadsAcquireQueuedPastCap(made, 500, 200),
-          );
-        }
+      testWidgets('names the cap for a copy of a longer list', (tester) async {
+        final container = appContainer(
+          repo: _repo()
+            ..acquireProbe = _names('Night Drive')
+            ..acquireItemTitle = 'Night Drive'
+            ..acquireSource = 'playlist'
+            ..acquireVideoCount = 1500
+            ..acquirePlaylistPid = 'pl-1',
+        );
+        await _open(tester, container, locale);
+        await _type(tester, _list);
+        await _rest(tester);
+        await _tapShown(tester, _copySwitch());
+        await _send(tester);
+        expect(
+          message(container),
+          l10n.uploadsAcquireQueuedPastCap(
+            l10n.uploadsAcquireQueuedCopy('Night Drive'),
+            1500,
+            1000,
+          ),
+        );
       });
 
       testWidgets('names the playlist when the download has no title yet', (

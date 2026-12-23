@@ -60,6 +60,7 @@ ToolTask _acquire(
   List<String>? entries,
   int? results,
   bool truncated = false,
+  int? limit,
   String state = 'done',
   DateTime? createdAt,
   DateTime? finishedAt,
@@ -78,6 +79,7 @@ ToolTask _acquire(
     'source': 'video',
     'entries': ?entries,
     if (truncated) 'truncated': true,
+    'limit': ?limit,
   },
 );
 
@@ -275,7 +277,10 @@ void main() {
           title: 'Mix',
           entries: ['One', 'Two', 'Three', 'Four', 'Five'],
           truncated: true,
+          limit: 1000,
         ),
+        // One the server kept from before it said where it was cut.
+        _acquire('tt-b', title: 'Older', entries: ['Six'], truncated: true),
       ]);
       expect(_inRow('tt-a', '5 ready for review'), findsOneWidget);
       for (final t in ['One', 'Two', 'Three']) {
@@ -283,7 +288,11 @@ void main() {
       }
       expect(_inRow('tt-a', 'Four'), findsNothing);
       expect(_inRow('tt-a', 'and 2 more'), findsOneWidget);
-      expect(_inRow('tt-a', 'Only the first 200 were taken'), findsOneWidget);
+      expect(_inRow('tt-a', 'Only the first 1,000 were taken'), findsOneWidget);
+      expect(
+        _inRow('tt-b', 'Only the start of the list was taken'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('"and N more" counts what the task opened, not the titles', (
@@ -416,7 +425,7 @@ void main() {
       await _show(tester, [
         _acquire('tt-a', title: 'Mix', entries: ['One']),
       ]);
-      expect(find.textContaining('first 200'), findsNothing);
+      expect(find.textContaining('Only the first'), findsNothing);
     });
 
     testWidgets('the other kinds say what they were queued with', (

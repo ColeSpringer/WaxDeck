@@ -77,6 +77,26 @@ class _MetadataRefused extends FakeRepository {
   }
 }
 
+/// Every member's metadata read waiting on [held], once there is one.
+class _HeldMetadata extends FakeRepository {
+  _HeldMetadata()
+    : super(
+        sessionState: _admin,
+        items: [
+          testItem('tr-A', title: 'Salt Harbour'),
+          testItem('tr-B', title: 'Nightjar'),
+        ],
+      );
+
+  Completer<void>? held;
+
+  @override
+  Future<ItemMetadata> getItemMetadata(String pid) async {
+    await held?.future;
+    return super.getItemMetadata(pid);
+  }
+}
+
 FakeRepository _repo() => _seeded(
   FakeRepository(
     sessionState: _admin,
@@ -849,26 +869,121 @@ void main() {
     expect(find.text('Long Exposure'), findsNothing);
   });
 
-  testWidgets('the release\'s names as they stand can go into the files', (
+  Future<void> press(WidgetTester tester, String control) async {
+    await tester.ensureVisible(_byId(control));
+    await tester.pumpAndSettle();
+    await tester.tap(_byId(control));
+    await tester.pumpAndSettle();
+  }
+
+  // Which files those are is the server's to know, so the pane sends no name,
+  // and nothing of the release changes, so it asks nothing first.
+  testWidgets('names the files lack go into them as they stand', (
+    tester,
+  ) async {
+    final repo = _repo()..namesOwedByPid[_album] = 1;
+    repo.renameEntityResult = const EntityRenameResult(
+      entityPid: _album,
+      outcome: EntityRenameOutcome.refreshed,
+      members: 1,
+      credits: 0,
+    );
+    await _pump(tester, repo);
+    expect(find.text('Rewrite 2 tracks'), findsOneWidget);
+    await press(tester, SemanticsIds.albumRewriteWriteBack);
+    expect(find.text('Rewrite 1 track'), findsOneWidget);
+    await press(tester, SemanticsIds.albumRewriteApply);
+
+    expect(_byId(SemanticsIds.albumRewriteConfirm), findsNothing);
+    final call = repo.renameEntityCalls.single;
+    expect(call.fields, isEmpty);
+    expect(call.writeBack, isTrue);
+    expect(shellMessageText(raisedMessage(tester)), 'Rewrote 1 track');
+  });
+
+  testWidgets('a name typed is sent whatever the files lack', (tester) async {
+    final repo = _repo()..namesOwedByPid[_album] = 1;
+    await _pump(tester, repo);
+    await press(tester, SemanticsIds.albumRewriteWriteBack);
+    await tester.enterText(
+      _byId(SemanticsIds.albumRewriteField('album')),
+      'Longer Exposure',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Rewrite 2 tracks'), findsOneWidget);
+    await press(tester, SemanticsIds.albumRewriteApply);
+    await press(tester, SemanticsIds.albumRewriteConfirm);
+    expect(repo.renameEntityCalls.single.fields, {'album': 'Longer Exposure'});
+  });
+
+  testWidgets('a release whose files have its names has nothing to send them', (
     tester,
   ) async {
     final repo = _repo();
     await _pump(tester, repo);
-    for (final control in [
-      SemanticsIds.albumRewriteWriteBack,
-      SemanticsIds.albumRewriteApply,
-      SemanticsIds.albumRewriteConfirm,
-    ]) {
-      await tester.ensureVisible(_byId(control));
-      await tester.pumpAndSettle();
-      await tester.tap(_byId(control));
+    await press(tester, SemanticsIds.albumRewriteWriteBack);
+    await press(tester, SemanticsIds.albumRewriteApply);
+    expect(_byId(SemanticsIds.albumRewriteConfirm), findsNothing);
+    expect(repo.renameEntityCalls, isEmpty);
+  });
+
+  group('the rewrite section\'s fields', () {
+    String shown(WidgetTester tester, String field) => tester
+        .widget<EditableText>(
+          find.descendant(
+            of: _byId(SemanticsIds.albumRewriteField(field)),
+            matching: find.byType(EditableText),
+          ),
+        )
+        .controller
+        .text;
+
+    Future<void> type(WidgetTester tester, String field, String text) async {
+      final box = _byId(SemanticsIds.albumRewriteField(field));
+      await tester.ensureVisible(box);
+      await tester.enterText(box, text);
       await tester.pumpAndSettle();
     }
 
-    final call = repo.renameEntityCalls.single;
-    expect(call.fields['album'], 'Long Exposure');
-    expect(call.fields.values, isNot(contains('')));
-    expect(call.writeBack, isTrue);
+    // The pane can stay open for as long as it likes while another device
+    // renames the release.
+    testWidgets('take a rename made elsewhere, but for one typed in', (
+      tester,
+    ) async {
+      final repo = _repo();
+      repo.itemFieldsByPid['tr-A']!['album_artist'] = 'The Casket Girls';
+      await _pump(tester, repo);
+      await type(tester, 'album_artist', 'Typed Here');
+
+      repo.itemFieldsByPid['tr-A']!
+        ..['album'] = 'Named Elsewhere'
+        ..['album_artist'] = 'Credited Elsewhere';
+      ProviderScope.containerOf(tester.element(find.byType(AlbumPane)))
+          .invalidate(musicItemsProvider);
+      await tester.pumpAndSettle();
+
+      expect(shown(tester, 'album'), 'Named Elsewhere');
+      expect(shown(tester, 'album_artist'), 'Typed Here');
+      await press(tester, SemanticsIds.albumRewriteApply);
+      await press(tester, SemanticsIds.albumRewriteConfirm);
+      expect(repo.renameEntityCalls.single.fields, {
+        'album_artist': 'Typed Here',
+      });
+    });
+
+    testWidgets('keep a name just sent until it is read back', (tester) async {
+      final repo = _HeldMetadata();
+      await _pump(tester, _seeded(repo));
+      await type(tester, 'album', 'Sent From Here');
+      final read = repo.held = Completer<void>();
+      await press(tester, SemanticsIds.albumRewriteApply);
+      await press(tester, SemanticsIds.albumRewriteConfirm);
+      expect(repo.renameEntityCalls, hasLength(1));
+      expect(shown(tester, 'album'), 'Sent From Here');
+      read.complete();
+      await tester.pumpAndSettle();
+      expect(shown(tester, 'album'), 'Sent From Here');
+    });
   });
 
   // An album's year follows its tracks rather than keying the release,

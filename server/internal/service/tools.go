@@ -35,6 +35,8 @@ type Tools struct {
 	// toolHoldHandover stands in for engineHoldHandover in a test; zero
 	// keeps it.
 	toolHoldHandover time.Duration
+	// sourceTurnBound stands in for sourceTurn in a test; zero keeps it.
+	sourceTurnBound time.Duration
 	// toolRuns are the runs this process holds on each task, which the
 	// retire pass leaves whatever their leases say, and what each is doing.
 	toolRunsMu sync.Mutex
@@ -110,6 +112,9 @@ const (
 	// toolSourceWaits is how often an acquisition or a sync waits on its
 	// source before it fails.
 	toolSourceWaits = 3
+	// sourceTurn is how long an acquisition or a sync downloads before it
+	// lets another go first.
+	sourceTurn = 10 * time.Minute
 )
 
 // toolRunTimeoutFor is one attempt's bound for a task type; zero for an
@@ -306,9 +311,13 @@ type toolTaskParams struct {
 	// copy rather than kept in sync.
 	PlaylistPID string `json:"playlistPid,omitempty"`
 	CopiesList  bool   `json:"copiesList,omitempty"`
-	// Asked marks a sync the person started (Sync now), not the sweep: only
-	// its failure tells them.
-	Asked bool `json:"asked,omitempty"`
+	// Asked marks an acquisition, or a sync the person started (Sync now),
+	// not the sweep. It goes before the others, an acquisition until it has
+	// had a turn and lets them go first. AskedBefore marks the run that goes
+	// on with such a sync, which waits its turn. Of the syncs, only these tell
+	// the person when they fail.
+	Asked       bool `json:"asked,omitempty"`
+	AskedBefore bool `json:"askedBefore,omitempty"`
 	// Health-fix fields: the rule, and the bare item pids to fix (none
 	// is every item failing it when the task runs). PathFix is how far a
 	// path fix has gone.

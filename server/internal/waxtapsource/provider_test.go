@@ -30,9 +30,10 @@ import (
 	"github.com/colespringer/waxtap/v3/waxerr"
 )
 
-// fakeTap is a canned, network-free tap. Its Enumerate honors MaxItems and Stop
-// the way the real client documents them (Stop halts before appending the
-// matched entry; MaxItems counts appended entries).
+// fakeTap is a canned, network-free tap. Its Enumerate honors MaxItems, Stop
+// and Skip the way the real client documents them (Stop halts before appending
+// the matched entry; MaxItems counts appended entries, which skipped ones are
+// not).
 type fakeTap struct {
 	playlist  waxtap.Playlist
 	infos     map[string]*waxtap.Video
@@ -58,8 +59,10 @@ type fakeTap struct {
 	lastReq waxtap.Request
 	// lastEnum is the options the provider asked enumeration with.
 	lastEnum waxtap.EnumerateOptions
-	// enumErr, when set, fails every listing.
+	// enumErr, when set, fails every listing, and listErr those that look
+	// nothing up.
 	enumErr error
+	listErr error
 	// pageErr, when set, fails the page after the first pageAt entries, as
 	// the real client reports it: the entries so far, the failure in
 	// Errors and a resume point at the page.
@@ -77,10 +80,16 @@ func (f *fakeTap) Enumerate(ctx context.Context, url string, opts waxtap.Enumera
 	if f.enumErr != nil {
 		return nil, f.enumErr
 	}
+	if f.listErr != nil && !opts.Enrich {
+		return nil, f.listErr
+	}
 	out := &waxtap.Playlist{ID: f.playlist.ID, Title: f.playlist.Title, Author: f.playlist.Author, VideoCount: f.playlist.VideoCount}
 	for _, e := range f.playlist.Entries {
 		if opts.Stop != nil && opts.Stop(e.VideoID) {
 			break
+		}
+		if opts.Skip != nil && opts.Skip(e.VideoID) {
+			continue
 		}
 		if f.pageErr != nil && len(out.Entries) == f.pageAt {
 			out.Errors = append(out.Errors, f.pageErr)
@@ -2558,7 +2567,7 @@ func TestAListingOfExactlyTheCapIsNotACut(t *testing.T) {
 	for _, tc := range []struct {
 		n   int
 		cut bool
-	}{{n: defaultMaxItems, cut: false}, {n: defaultMaxItems + 1, cut: true}} {
+	}{{n: syncsource.MaxListed, cut: false}, {n: syncsource.MaxListed + 1, cut: true}} {
 		p := testProviderWith(t, channelFake(tc.n), nil, nil)
 		cut := false
 		en, err := p.EnumerateOnce(context.Background(), source.Request{URL: "u"},
@@ -2566,15 +2575,15 @@ func TestAListingOfExactlyTheCapIsNotACut(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if cut != tc.cut || len(en.Feed.Episodes) != defaultMaxItems {
-			t.Errorf("listing of %d: %d listed, cut %v; want %d, cut %v", tc.n, len(en.Feed.Episodes), cut, defaultMaxItems, tc.cut)
+		if cut != tc.cut || len(en.Feed.Episodes) != syncsource.MaxListed {
+			t.Errorf("listing of %d: %d listed, cut %v; want %d, cut %v", tc.n, len(en.Feed.Episodes), cut, syncsource.MaxListed, tc.cut)
 		}
 		snap, err := snapshotProvider(channelFake(tc.n), 0).PlaylistSnapshot(context.Background(), "u", syncsource.SnapshotOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if snap.Truncated != tc.cut || len(snap.Entries) != defaultMaxItems {
-			t.Errorf("snapshot of %d: %d entries, truncated %v; want %d, truncated %v", tc.n, len(snap.Entries), snap.Truncated, defaultMaxItems, tc.cut)
+		if snap.Truncated != tc.cut || len(snap.Entries) != syncsource.MaxListed {
+			t.Errorf("snapshot of %d: %d entries, truncated %v; want %d, truncated %v", tc.n, len(snap.Entries), snap.Truncated, syncsource.MaxListed, tc.cut)
 		}
 	}
 }

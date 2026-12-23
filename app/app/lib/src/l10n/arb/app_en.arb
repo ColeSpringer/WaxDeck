@@ -12648,6 +12648,15 @@
       }
     }
   },
+  "podcastMarkOlderUndated": "{count, plural, =1{1 has no date and was left} other{{count} have no date and were left}}",
+  "@podcastMarkOlderUndated": {
+    "description": "Second line of the snackbar after a mark-older run: the episodes it could not tell the age of.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "podcastMarkOlderWeek": "Older than a week",
   "@podcastMarkOlderWeek": {
     "description": "How far back the mark-older dialog reaches: a week."
@@ -17322,9 +17331,16 @@
       }
     }
   },
-  "toolsAcquireTruncated": "Only the first 200 were taken",
+  "toolsAcquireTruncated": "{cap, plural, =0{Only the start of the list was taken} other{Only the first {cap} were taken}}",
   "@toolsAcquireTruncated": {
-    "description": "Note under a finished playlist download: the listing stopped at its 200-item cap, so the rest was not taken."
+    "description": "Note under a finished playlist download: the listing stopped at its cap, so the rest was not taken. {cap} is 0 where the server did not say what it was.",
+    "placeholders": {
+      "cap": {
+        "type": "int",
+        "format": "decimalPattern",
+        "example": "1000"
+      }
+    }
   },
   "toolsActivityBytes": "{activity} ({done} of {total})",
   "@toolsActivityBytes": {
@@ -18376,6 +18392,10 @@
   "@toolsWaitOther": {
     "description": "Why a waiting task waits, when the cause has no sentence of its own; the server's words follow."
   },
+  "toolsWaitOtherDownloads": "Letting other downloads go first.",
+  "@toolsWaitOtherDownloads": {
+    "description": "Why a long download waits: it lets the ones asked for since it started go first, and goes on after them."
+  },
   "toolsWaitPutBackBlocked": "A file cannot leave the trash: free its place or fix its folder.",
   "@toolsWaitPutBackBlocked": {
     "description": "Why a book merge or split waits: undoing, it cannot put a file back from the trash."
@@ -18534,12 +18554,12 @@
       "count": {
         "type": "int",
         "format": "decimalPattern",
-        "example": "500"
+        "example": "1500"
       },
       "cap": {
         "type": "int",
         "format": "decimalPattern",
-        "example": "200"
+        "example": "1000"
       }
     }
   },

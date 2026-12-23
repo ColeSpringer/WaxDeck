@@ -149,11 +149,11 @@ func (l *Playlists) copyBinding(_ context.Context, order acquisitionOrder) (wdb.
 // follow the order's choices.
 func (l *Playlists) syncBinding(ctx context.Context, order acquisitionOrder) (wdb.PlaylistSourceRow, error) {
 	tooLong := func(count int) error {
-		if count <= playlistSyncMaxEntries {
+		if count <= syncsource.MaxListed {
 			return nil
 		}
 		return &Error{Kind: KindInvalid, Params: map[string]string{"reason": reasonListTooLong},
-			Msg: fmt.Sprintf("the source states more than %d videos, too many to keep in sync; make a one-time copy", playlistSyncMaxEntries)}
+			Msg: fmt.Sprintf("the source states more than %d videos, too many to keep in sync; make a one-time copy", syncsource.MaxListed)}
 	}
 	if err := tooLong(order.target.Count); err != nil {
 		return wdb.PlaylistSourceRow{}, err

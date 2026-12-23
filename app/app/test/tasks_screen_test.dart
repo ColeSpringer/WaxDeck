@@ -417,6 +417,7 @@ void main() {
       'stopped': 'Cut short by a server stop or a time limit.',
       'source-retry': 'The source had a problem. It will try again.',
       'rate-limited': 'The source asked it to slow down.',
+      'other-downloads': 'Letting other downloads go first.',
       // A wait an older server stored reads as the general one.
       'stalled': 'Something passing got in the way.',
       'other': 'Something passing got in the way.',
@@ -464,6 +465,7 @@ void main() {
     final reasons = {
       'source-retry': es.toolsWaitSourceRetry,
       'rate-limited': es.toolsWaitRateLimited,
+      'other-downloads': es.toolsWaitOtherDownloads,
       'other': es.toolsWaitOther,
     };
     final repo = FakeRepository();

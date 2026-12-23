@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/player/player_screen.dart';
 import 'package:waxdeck/src/podcasts/episode_screen.dart';
 import 'package:waxdeck/src/podcasts/podcasts_screen.dart';
@@ -92,6 +93,15 @@ void main() {
       expect(repo.getEpisodeCalls.length, greaterThan(1));
       await tester.pumpWidget(const SizedBox());
     });
+  });
+
+  test('an undated episode says no date', () {
+    final en = AppLocalizationsEn();
+    expect(
+      formatEpisodeMeta(en, testEpisode('tr-1')),
+      'Jul 10, 2026 \u00b7 3m',
+    );
+    expect(formatEpisodeMeta(en, testEpisode('tr-1', dated: false)), '3m');
   });
 
   testWidgets('a transcript on its way draws ghost rows, not a spinner', (

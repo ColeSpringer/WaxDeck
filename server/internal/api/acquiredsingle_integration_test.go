@@ -51,18 +51,24 @@ func wantSingleAlbum(t *testing.T, h *harness, title, artist string) string {
 	return *it.AlbumPid
 }
 
-// fileTagsOf reads an item's file tags back off disk, the first value of
-// each.
-func fileTagsOf(t *testing.T, h *harness, pid string) map[tag.Key]string {
+// filePath is where an item's file is.
+func (h *harness) filePath(t *testing.T, pid string) string {
 	t.Helper()
 	files := h.itemFiles(t, h.token, pid)
 	if len(files) == 0 || files[0].Path == nil {
 		t.Fatalf("item %s lists no file path: %+v", pid, files)
 	}
-	path := *files[0].Path
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(h.library, path)
+	if path := *files[0].Path; filepath.IsAbs(path) {
+		return path
 	}
+	return filepath.Join(h.library, *files[0].Path)
+}
+
+// fileTagsOf reads an item's file tags back off disk, the first value of
+// each.
+func fileTagsOf(t *testing.T, h *harness, pid string) map[tag.Key]string {
+	t.Helper()
+	path := h.filePath(t, pid)
 	doc, err := waxlabel.ParseFile(context.Background(), path)
 	if err != nil {
 		t.Fatalf("reading %s: %v", filepath.Base(path), err)

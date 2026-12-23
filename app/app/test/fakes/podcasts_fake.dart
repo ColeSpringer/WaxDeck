@@ -150,10 +150,8 @@ mixin FakePodcasts on FakeRepositoryState implements PodcastsApi {
   PodcastShow _countedShow(PodcastShow show) {
     final eps = episodesByShow[show.pid] ?? const <EpisodeSummary>[];
     if (eps.isEmpty) return show;
-    var latest = eps.first.publishedAt;
-    for (final ep in eps) {
-      if (ep.publishedAt.isAfter(latest)) latest = ep.publishedAt;
-    }
+    final dates = [for (final ep in eps) ?ep.publishedAt]..sort();
+    final latest = dates.lastOrNull;
     return PodcastShow(
       pid: show.pid,
       title: show.title,
@@ -429,17 +427,26 @@ mixin FakePodcasts on FakeRepositoryState implements PodcastsApi {
       for (final entry in episodesByShow.entries)
         if (subscriptions.containsKey(entry.key)) ...entry.value,
     ];
-    final kept = <EpisodeSummary>[
-      for (final episode in all)
-        if (switch (filter) {
-          SubscribedEpisodes.latest => true,
-          SubscribedEpisodes.unplayed => !finishedPids.contains(episode.pid),
-          SubscribedEpisodes.inProgress =>
-            (playPositions[episode.pid] ?? 0) > 0 &&
-                !finishedPids.contains(episode.pid),
-        })
-          episode,
-    ]..sort((a, b) => b.publishedAt.compareTo(a.publishedAt));
+    final kept =
+        <EpisodeSummary>[
+          for (final episode in all)
+            if (switch (filter) {
+              // Ordered by date, these leave out what has none.
+              SubscribedEpisodes.latest => episode.publishedAt != null,
+              SubscribedEpisodes.unplayed =>
+                episode.publishedAt != null &&
+                    !finishedPids.contains(episode.pid),
+              SubscribedEpisodes.inProgress =>
+                (playPositions[episode.pid] ?? 0) > 0 &&
+                    !finishedPids.contains(episode.pid),
+            })
+              episode,
+        ]..sort(
+          (a, b) => switch ((a.publishedAt, b.publishedAt)) {
+            (final at?, final bt?) => bt.compareTo(at),
+            _ => 0,
+          },
+        );
     final end = (limit ?? 100).clamp(0, kept.length);
     return EpisodePage(items: kept.sublist(0, end));
   }

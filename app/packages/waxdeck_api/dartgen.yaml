@@ -527,6 +527,7 @@ operations:
     hand: true
     positional: [list]
     named: [mediaType, facet, facetKey, cursor, limit, seed]
+  bulkEditMetadata: {long: true}
   clearEntityArtwork:
     params:
       role: {default: front}
@@ -617,6 +618,10 @@ operations:
     params:
       exportId: {as: pid}
   downloadBackup: {skip: true}
+  # With write-back the server writes every file the entity or the batch has
+  # before it answers, here and in renameEntity, bulkEditMetadata and
+  # setEntityArtwork.
+  editEntity: {long: true}
   exchangeOidcCode: {as: oidcExchange, hand: true}
   # The document is another server's grammar, carried verbatim. It stays a
   # map: nothing here reads it, and a model of it would be a second place
@@ -644,7 +649,6 @@ operations:
     unwrap: locked
     params:
       role: {default: front}
-  getEntityCuration: {unwrap: curated}
   getHealth: {as: health}
   getItemArt: {skip: true}
   getItemFiles: {unwrap: files}
@@ -785,11 +789,15 @@ operations:
       pid: {as: libraryPid}
   # The sources are asked one after another before it answers.
   refreshEntityArtwork: {long: true}
+  # A long YouTube list is read a page at a time, here and as it is followed,
+  # and a call given up on starts over.
+  refreshPodcast: {long: true}
   refreshToken: {hand: true}
   rematchItem: {unwrap: reviewEntryId}
   removeLibrary:
     params:
       pid: {as: libraryPid}
+  renameEntity: {long: true}
   renameSession: {positional: [sessionId, deviceName]}
   replacePlaylistItems: {positional: [pid, itemPids]}
   reportEmbeddings: {skip: true}
@@ -842,6 +850,7 @@ operations:
       are independent of item stars: starring an album does not star its
       tracks. [recordedAt] marks an offline-queue replay.
   setEntityArtwork:
+    long: true
     body: bytes
     params:
       role: {default: front}
@@ -897,6 +906,7 @@ operations:
   startLastfmConnect: {unwrap: authUrl}
   startOidc: {skip: true}
   streamToolTaskEvents: {skip: true}
+  subscribePodcast: {long: true}
   syncCatalogRemoved: {positional: [pids], unwrap: pids}
   testMyNotificationTarget:
     params:

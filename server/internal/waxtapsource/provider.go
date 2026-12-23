@@ -1,13 +1,14 @@
 // Package waxtapsource implements WaxBin's source.Provider over WaxTap, so a
 // YouTube channel or playlist can be subscribed and synced like a podcast feed.
 // Enumerate maps a channel/playlist listing to a model.Feed, and looks again
-// at live entries an earlier listing passed over; Fetch downloads one
+// at entries that were live or refused for now when listed; Fetch downloads one
 // video's audio through WaxTap, and Resolve is the cheap identity probe. The
 // provider is injected into WaxBin via waxbin.Options.SourceProviders; nothing in
 // this package touches WaxBin's store directly.
 package waxtapsource
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -36,9 +37,6 @@ import (
 // enriched; older entries keep the basic listing fields.
 const enrichLimit = 25
 
-// defaultMaxItems caps one enumeration when Config.MaxItems is zero.
-const defaultMaxItems = 200
-
 // Config configures a Provider.
 type Config struct {
 	// WorkDir is the scratch directory for in-flight downloads before they are
@@ -61,36 +59,37 @@ type Config struct {
 	EmbedThumbnail bool
 	EmbedMetadata  bool
 
-	// MaxItems caps the entries returned by one enumeration (0 = 200).
+	// MaxItems caps the entries returned by one enumeration (0 =
+	// syncsource.MaxListed).
 	MaxItems int
 
-	// Pending holds the live and upcoming entries a subscription's
-	// listing passed over, for later polls to look at again. Nil
-	// disables the second look.
+	// Pending holds the entries a subscription's listing passed over while
+	// they were live, upcoming or refused for now, or could not place, for
+	// later polls to look at again. Nil disables the second look.
 	Pending PendingLive
 
 	// Logger receives structured logs; nil discards them.
 	Logger *slog.Logger
 }
 
-// PendingLive stores the entries Enumerate leaves to its second look, those
-// passed over while live or upcoming and those a playlist has that its
-// listing did not reach, keyed by the listing's playlist id. *db.DB
-// implements it, and owns the horizon: an entry a listing last showed
-// live longer ago than that is no longer listed, and a sweep outside
+// PendingLive stores the entries Enumerate passed over while they were live,
+// upcoming, refused for now or without their place in the list, keyed by the
+// listing's playlist id.
+// *db.DB implements it, and owns the horizon: an entry a listing last
+// showed so longer ago than that is no longer listed, and a sweep outside
 // the provider deletes it.
 type PendingLive interface {
 	// YouTubePending lists one playlist's held ids at nowNS, least
 	// recently probed first, leaving out those past the horizon.
 	YouTubePending(ctx context.Context, sourceID string, nowNS int64) ([]string, error)
-	// RememberYouTubePending holds ids a listing showed at nowNS. One
-	// already held takes the sighting, which restarts its horizon, and
-	// keeps its probe stamp.
+	// RememberYouTubePending holds ids a listing passed over at nowNS.
+	// One already held takes the sighting, which restarts its horizon,
+	// and keeps its probe stamp.
 	RememberYouTubePending(ctx context.Context, sourceID string, ids []string, nowNS int64) error
 	// MarkYouTubePendingProbed stamps a look that left an id held.
 	MarkYouTubePendingProbed(ctx context.Context, sourceID, videoID string, nowNS int64) error
 	// HandOverYouTubePending marks ids handed to the catalog under
-	// token; they stay held until confirmed.
+	// token, 0 for not; they stay held until confirmed.
 	HandOverYouTubePending(ctx context.Context, sourceID string, ids []string, token int64) error
 	// ConfirmYouTubePending drops the ids handed over under token.
 	ConfirmYouTubePending(ctx context.Context, sourceID string, token int64) error
@@ -116,7 +115,7 @@ type Provider struct {
 	log        *slog.Logger
 	categories []waxtap.Category       // SponsorBlock cut categories; empty = no cut
 	held       syncsource.HeldEpisodes // nil until AskCatalog
-	asked      sync.Map                // the listedVideo keys holdMissing has held
+	asked      sync.Map                // the listedVideo keys a lookup refused, which beyond passes over
 	now        func() time.Time
 }
 
@@ -185,7 +184,7 @@ func New(cfg Config) (*Provider, error) {
 // the seam tests use to inject a fake client.
 func newProvider(t tap, cfg Config, log *slog.Logger, categories []waxtap.Category) *Provider {
 	if cfg.MaxItems <= 0 {
-		cfg.MaxItems = defaultMaxItems
+		cfg.MaxItems = syncsource.MaxListed
 	}
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
@@ -251,8 +250,13 @@ func (p *Provider) AskCatalog(held syncsource.HeldEpisodes) { p.held = held }
 //
 // The catalog takes a listed entry as an update, so one listed bare is left
 // out when the catalog holds it, or it would blank what an earlier lookup
-// said. So is a bare one below an entry it holds: an earlier listing passed
-// it over, or it is new to a playlist and the second look's to take up.
+// said. So is a bare one below an entry it holds, which an earlier listing
+// passed over, and any that has come to a playlist, which beyond looks up.
+//
+// What it lists without a date is dated as dating says.
+//
+// The LastModified is what the show's last listing had of its list (mark), for
+// beyond to tell what is new from what was there and out of reach.
 func (p *Provider) Enumerate(ctx context.Context, req source.Request) (*source.Enumeration, error) {
 	return p.enumerate(ctx, req, p.cfg.Pending, p.held, syncsource.EnumerateOptions{})
 }
@@ -303,27 +307,43 @@ func (p *Provider) enumerate(ctx context.Context, req source.Request, pending Pe
 		}
 	}
 	failures, wholesale := p.enrichFailures(pl)
-	// A channel's uploads are newest first. A playlist is in whatever order
-	// its owner keeps, so a poll looks for new videos in all of it.
-	anywhere := lastSeen != "" && pending != nil && !strings.HasPrefix(pl.ID, uploadsPrefix)
+	if wholesale {
+		p.log.Warn("every youtube entry the budget reached was refused; keeping the pass unenriched", "refused", len(failures))
+	}
+	// A playlist is in whatever order its owner keeps, so a poll looks for new
+	// videos in all of it.
+	poll, playlist := lastSeen != "", !syncsource.IsChannel(identityKey(pl.ID))
+	whole := poll && (playlist || req.LastModified != p.markFor(pl, cut).String())
 	bare := func(e waxtap.PlaylistEntry) bool { return e.Video == nil }
-	var known map[string]time.Time
-	if held != nil && (anywhere || slices.ContainsFunc(pl.Entries, bare)) {
-		if known, err = held(ctx, identityKey(pl.ID)); err != nil {
+	var known map[string]syncsource.HeldEpisode
+	read := req.LastModified
+	ask := func() error {
+		show, err := held(ctx, identityKey(pl.ID))
+		if err != nil {
+			return &syncsource.LocalError{Err: err}
+		}
+		if show != nil {
+			known, read = show.Episodes, show.LastModified
+		}
+		return nil
+	}
+	if held != nil && (whole || len(pl.Entries) > 0) {
+		if err := ask(); err != nil {
 			return nil, err
 		}
 	}
+	follow := !poll && len(known) == 0
 	deferred, old := false, false
+	now := p.now()
 	listed := make(listings, len(pl.Entries))
 	for i := range pl.Entries {
 		entry := pl.Entries[i]
-		if _, ok := known[entry.VideoID]; ok {
-			old = true
-		}
+		_, have := known[entry.VideoID]
+		old = old || have
 		if liveEntry(entry) {
 			// It cannot download until the broadcast ends; see the cursor below.
 			p.log.Debug("skipping live youtube entry", "video", entry.VideoID, "live", entry.LiveStatus.String())
-			listed.note(entry.VideoID, listedLive)
+			listed.note(entry.VideoID, listedNotYet)
 			leftOut(entry, liveReason(entry))
 			continue
 		}
@@ -336,7 +356,7 @@ func (p *Provider) enumerate(ctx context.Context, req source.Request, pending Pe
 				// than never, so it goes to the second look as a live one
 				// does.
 				p.log.Debug("holding youtube entry its lookup found live", "video", entry.VideoID, "err", ferr)
-				listed.note(entry.VideoID, listedLive)
+				listed.note(entry.VideoID, listedNotYet)
 				leftOut(entry, ferr)
 				continue
 			case wholesale || errors.Is(ferr, waxtap.ErrTemporarilyUnavailable):
@@ -353,12 +373,16 @@ func (p *Provider) enumerate(ctx context.Context, req source.Request, pending Pe
 			case isSkipClass(ferr):
 				// The video exists but cannot be delivered (members-only,
 				// geo-blocked, removed, ...). Cataloging it would create an
-				// episode that can never download, so drop it and move on.
+				// episode that can never download, so leave it out and move
+				// on, for good only on a settled verdict.
 				p.log.Warn("skipping unavailable youtube entry", "video", entry.VideoID, "err", ferr)
 				if settledVerdict(ferr) {
 					listed.note(entry.VideoID, listedSettled)
 				} else {
-					listed.note(entry.VideoID, listedDropped)
+					listed.note(entry.VideoID, listedNotYet)
+				}
+				if playlist && held != nil {
+					p.asked.Store(listedVideo{pl.ID, entry.VideoID}, true)
 				}
 				leftOut(entry, ferr)
 				continue
@@ -366,7 +390,7 @@ func (p *Provider) enumerate(ctx context.Context, req source.Request, pending Pe
 				return nil, sourceErr(ctx, "waxtapsource.Enumerate", ferr)
 			}
 		}
-		if _, twice := listed[entry.VideoID]; held != nil && bare(entry) && (old || twice) {
+		if _, twice := listed[entry.VideoID]; held != nil && bare(entry) && (old || twice || playlist && !follow) {
 			continue
 		}
 		feed.Episodes = append(feed.Episodes, episodeOf(entry.VideoID, entry.Title, entry.Duration, entry.Video))
@@ -390,9 +414,34 @@ func (p *Provider) enumerate(ctx context.Context, req source.Request, pending Pe
 		}
 	}
 	var handover int64
-	if anywhere && known != nil {
-		if err := p.holdMissing(ctx, pending, req.URL, pl.ID, known); err != nil {
-			p.log.Warn("looking for new entries in a youtube playlist", "playlist", pl.ID, "err", err)
+	// What is stored stands until a poll has read as much of the list as one
+	// reads.
+	lastModified := read
+	var found []airedEntry
+	var older []waxtap.PlaylistEntry
+	quiet := map[string]bool{} // what the poll brings that is no news
+	tell := func(id string) {
+		quiet[id] = true
+		syncsource.TellBacklog(ctx, id)
+	}
+	switch {
+	case held == nil:
+	case follow:
+		lastModified = p.markFor(pl, cut).String()
+	case whole && known != nil:
+		more, err := p.beyond(ctx, req.URL, known, listed, read, !deferred)
+		if err != nil {
+			p.log.Warn("reading the rest of a youtube list", "playlist", pl.ID, "err", err)
+			// The poll's own listing tells of another order too where it did
+			// not end at the last video the show saw.
+			_, turned := markOf(read).since(pl.Entries)
+			more = rest{reached: read, turned: turned && len(pl.Entries) >= p.cfg.MaxItems}
+		}
+		found, older, lastModified = more.found, more.older, more.reached
+		if more.turned {
+			for _, ep := range feed.Episodes {
+				tell(ep.GUID)
+			}
 		}
 	}
 	if pending != nil {
@@ -405,18 +454,65 @@ func (p *Provider) enumerate(ctx context.Context, req source.Request, pending Pe
 			return nil, sourceErr(ctx, "waxtapsource.Enumerate", err)
 		}
 		handover = token
-		// After the listing's own entries, so those lend the image first, and
-		// then the newest of these, unless the catalog holds a newer one.
-		slices.SortStableFunc(aired, func(a, b airedEntry) int { return b.video.PublishDate.Compare(a.video.PublishDate) })
-		newest := slices.MaxFunc(append(slices.Collect(maps.Values(known)), time.Time{}), time.Time.Compare)
-		for i, a := range aired {
-			feed.Episodes = append(feed.Episodes, episodeOf(a.id, "", 0, a.video))
-			if i == 0 && !a.video.PublishDate.Before(newest) {
-				lend(a.video)
-			}
+		found = append(found, aired...)
+	}
+	if held != nil && known == nil && len(found) > 0 {
+		if err := ask(); err != nil {
+			return nil, err
 		}
 	}
-	if lastSeen != "" && etag == lastSeen && len(feed.Episodes) == 0 {
+	var newest time.Time // of what the catalog holds
+	for _, h := range known {
+		if h.Published.After(newest) {
+			newest = h.Published
+		}
+	}
+	// After the listing's own entries, so those lend the image first, and
+	// then the newest of these, unless the catalog holds a newer one.
+	dateOf := func(a airedEntry) time.Time {
+		if a.video.PublishDate.IsZero() && !a.older {
+			return now
+		}
+		return a.video.PublishDate
+	}
+	slices.SortStableFunc(found, func(a, b airedEntry) int { return dateOf(b).Compare(dateOf(a)) })
+	for i, a := range found {
+		feed.Episodes = append(feed.Episodes, episodeOf(a.id, "", 0, a.video))
+		if a.older {
+			tell(a.id)
+		}
+		if i == 0 && !dateOf(a).Before(newest) {
+			lend(a.video)
+		}
+	}
+	if held != nil {
+		d := newDating(feed, known, now, follow)
+		if !playlist {
+			entries, unplaced, err := p.around(ctx, req.URL, pl.Entries, d)
+			if err != nil {
+				p.log.Warn("reading where new youtube entries belong", "playlist", pl.ID, "err", err)
+			}
+			if len(unplaced) > 0 && pending != nil {
+				// In the show they could be out of order for good. Held, they
+				// come with a poll that can place them.
+				if err := holdBack(ctx, pending, pl.ID, unplaced, listed, now); err != nil {
+					return nil, &syncsource.LocalError{Err: err}
+				}
+				feed.Episodes = slices.DeleteFunc(feed.Episodes, func(ep model.FeedEpisode) bool { return unplaced[ep.GUID] })
+				d = newDating(feed, known, now, follow)
+			}
+			d.byPlace(entries)
+		}
+		d.byPoll(quiet)
+	}
+	for _, e := range older {
+		if slices.ContainsFunc(found, func(a airedEntry) bool { return a.id == e.VideoID }) {
+			continue
+		}
+		feed.Episodes = append(feed.Episodes, episodeOf(e.VideoID, e.Title, e.Duration, nil))
+		tell(e.VideoID)
+	}
+	if lastSeen != "" && etag == lastSeen && lastModified == req.LastModified && len(feed.Episodes) == 0 {
 		// Nothing new, or nothing but live entries: the feed has not changed.
 		return &source.Enumeration{
 			NotModified: true,
@@ -441,10 +537,11 @@ func (p *Provider) enumerate(ctx context.Context, req source.Request, pending Pe
 		etag += receiptSep + strconv.FormatInt(handover, 10)
 	}
 	return &source.Enumeration{
-		Feed:        feed,
-		ETag:        etag,
-		IdentityKey: identityKey(pl.ID),
-		SourceID:    pl.ID,
+		Feed:         feed,
+		ETag:         etag,
+		LastModified: lastModified,
+		IdentityKey:  identityKey(pl.ID),
+		SourceID:     pl.ID,
 	}, nil
 }
 
@@ -473,6 +570,210 @@ func episodeOf(id, title string, duration time.Duration, v *waxtap.Video) model.
 	return ep
 }
 
+// dating gives a date to what a subscription's feed has none for: past its
+// lookups, put off, or looked up in vain. What a show is followed with past
+// the lookups stays undated.
+type dating struct {
+	feed   *model.Feed
+	at     map[string]int                    // a video's episode in feed
+	known  map[string]syncsource.HeldEpisode // what the catalog holds
+	now    time.Time
+	follow bool // of a show the catalog does not have
+}
+
+// newDating is the dating of feed, all the poll has for the show.
+func newDating(feed *model.Feed, known map[string]syncsource.HeldEpisode, now time.Time, follow bool) *dating {
+	d := &dating{feed: feed, at: make(map[string]int, len(feed.Episodes)), known: known, follow: follow}
+	var newest time.Time
+	for _, h := range known {
+		if h.Published.After(newest) {
+			newest = h.Published
+		}
+	}
+	for i, ep := range feed.Episodes {
+		d.at[ep.GUID] = i
+		if t := time.Unix(0, ep.PubDateNS); ep.PubDateNS != 0 && t.After(newest) {
+			newest = t
+		}
+	}
+	// Even by a clock that is behind, a new one on top came after the rest. A
+	// second on leaves room for all the steps down from it.
+	if d.now = newest.Add(time.Second); d.now.Before(now) {
+		d.now = now
+	}
+	return d
+}
+
+// step is how far from another date, or from the poll, dating puts one it
+// gives. YouTube dates to the second, so guessed tells the two apart.
+const step = time.Millisecond
+
+func guessed(at time.Time) bool { return at.Nanosecond() != 0 }
+
+// own is the date YouTube gave a video, zero where none is known.
+func (d *dating) own(id string) time.Time {
+	if i, ok := d.at[id]; ok && d.feed.Episodes[i].PubDateNS != 0 {
+		return time.Unix(0, d.feed.Episodes[i].PubDateNS)
+	}
+	if t := d.known[id].Published; !guessed(t) {
+		return t
+	}
+	return time.Time{}
+}
+
+// byPlace dates by its place in entries, a channel's list, newest first: just
+// before the last above it with a date, which over a new one on top is the
+// poll, or just after the first below it with one of its own, a step for each
+// place between, so those still to come find room. A new one with neither goes
+// by the poll. A date given so stands while it is in its place. Once the ones
+// around it have dates that put it out of it, the feed has the episode again,
+// as the catalog holds it, dated anew.
+func (d *dating) byPlace(entries []waxtap.PlaylistEntry) {
+	if len(entries) == 0 {
+		return
+	}
+	below := make([]time.Time, len(entries)) // what each comes after
+	var under time.Time
+	for i, e := range slices.Backward(entries) {
+		below[i] = under
+		if t := d.own(e.VideoID); !t.IsZero() {
+			under = t
+		} else if !under.IsZero() {
+			under = under.Add(step)
+		}
+	}
+	above, over := time.Time{}, -1 // the last date, and its place
+	if _, have := d.known[entries[0].VideoID]; !have && !d.follow {
+		above = d.now
+	}
+	var again []model.FeedEpisode
+	for i, e := range entries {
+		if t := d.own(e.VideoID); !t.IsZero() {
+			above, over = t, i
+			continue
+		}
+		n, fed := d.at[e.VideoID]
+		held, have := d.known[e.VideoID]
+		if !fed && held.Published.IsZero() || fed && d.follow && e.Video == nil {
+			continue
+		}
+		t, down := held.Published, time.Duration(i-over)*step
+		switch {
+		case !t.IsZero() && t.After(below[i]) && (above.IsZero() || t.Before(above)):
+		case !above.IsZero():
+			t = above.Add(-down)
+		case !below[i].IsZero():
+			t = below[i].Add(step)
+		case have || d.follow:
+			continue
+		default:
+			t = d.now.Add(-down)
+		}
+		if !guessed(t) {
+			t = t.Add(step / 2)
+		}
+		above, over = t, i
+		switch {
+		case fed:
+			d.feed.Episodes[n].PubDateNS = t.UnixNano()
+		case !t.Equal(held.Published):
+			ep := episodeOf(e.VideoID, held.Title, cmp.Or(e.Duration, held.Duration), nil)
+			ep.Description, ep.ImageURL, ep.PubDateNS = held.Description, held.ImageURL, t.UnixNano()
+			again = append(again, ep)
+		}
+	}
+	d.feed.Episodes = append(d.feed.Episodes, again...)
+}
+
+// byPoll dates what is new to the show and has no place to go by as of the
+// poll that found it, but for what is quiet, no news and dated by nothing.
+func (d *dating) byPoll(quiet map[string]bool) {
+	for i := range d.feed.Episodes {
+		ep := &d.feed.Episodes[i]
+		held, have := d.known[ep.GUID]
+		switch {
+		case ep.PubDateNS != 0:
+		case !held.Published.IsZero():
+			ep.PubDateNS = held.Published.UnixNano()
+		case !have && !d.follow && !quiet[ep.GUID]:
+			ep.PubDateNS = d.now.Add(-step).UnixNano()
+		}
+	}
+}
+
+// around is the list byPlace goes by: entries, what a channel's poll listed,
+// or more of it where that does not do. What is listed is newer than all past
+// entries, so it is out of order only with a later one there that was dated by
+// its place. A video past them goes by the list wherever the show has any dated
+// so, and without a date of its own always. With an error it is entries, and
+// unplaced are those that need more, without one those that have neither a
+// date nor a place in the list.
+func (p *Provider) around(ctx context.Context, url string, entries []waxtap.PlaylistEntry, d *dating) (list []waxtap.PlaylistEntry, unplaced map[string]bool, err error) {
+	listed := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		listed[e.VideoID] = true
+	}
+	var some bool        // whether any is dated by its place
+	var latest time.Time // of those past entries
+	for id, h := range d.known {
+		if !guessed(h.Published) {
+			continue
+		}
+		some = true
+		if !listed[id] && h.Published.After(latest) {
+			latest = h.Published
+		}
+	}
+	unplaced = map[string]bool{}
+	for id := range d.at {
+		t := d.own(id)
+		if !listed[id] && (some || t.IsZero()) || listed[id] && !t.IsZero() && t.Before(latest) {
+			unplaced[id] = true
+		}
+	}
+	if len(unplaced) == 0 {
+		return entries, nil, nil
+	}
+	left := maps.Clone(unplaced)
+	pl, err := p.tap.Enumerate(ctx, url, waxtap.EnumerateOptions{
+		MaxItems: pastCap(p.cfg.MaxItems),
+		Stop: func(id string) bool {
+			// Past entries, under a date of its own the rest is in its place.
+			if t := d.known[id].Published; len(left) == 0 && !listed[id] && !t.IsZero() && !guessed(t) {
+				return true
+			}
+			delete(left, id)
+			return false
+		},
+	})
+	if err == nil {
+		err = pageFailed(pl, keepCap(pl, p.cfg.MaxItems))
+	}
+	if err != nil {
+		return entries, unplaced, err
+	}
+	maps.DeleteFunc(left, func(id string, _ bool) bool { return !d.own(id).IsZero() })
+	return pl.Entries, left, nil
+}
+
+// holdBack holds videos of a poll for the second look, not handing them over.
+// Those it brought are held already and wait their turn again, no longer for
+// it.
+func holdBack(ctx context.Context, pending PendingLive, sourceID string, videos map[string]bool, listed listings, now time.Time) error {
+	var fresh []string
+	for id := range videos {
+		if _, ok := listed[id]; ok {
+			fresh = append(fresh, id)
+		} else if err := pending.MarkYouTubePendingProbed(ctx, sourceID, id, now.UnixNano()); err != nil {
+			return err
+		}
+	}
+	if err := pending.RememberYouTubePending(ctx, sourceID, fresh, now.UnixNano()); err != nil {
+		return err
+	}
+	return pending.HandOverYouTubePending(ctx, sourceID, slices.Collect(maps.Keys(videos)), 0)
+}
+
 // receiptSep joins the listing cursor and a hand-over token in the ETag.
 // A video id never holds it.
 const receiptSep = "@"
@@ -488,37 +789,247 @@ func splitETag(etag string) (cursor string, receipt int64) {
 	return cursor, receipt
 }
 
-// uploadsPrefix starts the id of a channel's uploads list.
-const uploadsPrefix = "UU"
+// firstReach is how far listings went before their LastModified said so.
+const firstReach = 200
 
-// holdMissing holds for the second look what a playlist has that the
-// catalog lacks. Most grow at their end, which a poll that stops at its
-// cursor never reaches, and what this poll lists past its lookups gets its
-// own there. Each is held once, and settling it is the second look's. A
-// playlist is looked through as far as a listing goes.
-func (p *Provider) holdMissing(ctx context.Context, pending PendingLive, url, sourceID string, known map[string]time.Time) error {
+// mark is what a show's LastModified says of its list: how far its last listing
+// went, and of a playlist that goes on past that the videos it had, in order. A
+// channel's never has those: its polls read only what is new once the
+// LastModified is the cap.
+type mark struct {
+	reach  int
+	videos []string
+}
+
+// markSep parts the two. A video id never holds it, nor a comma.
+const markSep = "+"
+
+// markFor is the mark of a listing.
+func (p *Provider) markFor(pl *waxtap.Playlist, cut bool) mark {
+	m := mark{reach: p.cfg.MaxItems}
+	if cut && !syncsource.IsChannel(identityKey(pl.ID)) {
+		for _, e := range firsts(pl.Entries) {
+			m.videos = append(m.videos, e.VideoID)
+		}
+	}
+	return m
+}
+
+func (m mark) String() string {
+	if len(m.videos) == 0 {
+		return strconv.Itoa(m.reach)
+	}
+	return strconv.Itoa(m.reach) + markSep + strings.Join(m.videos, ",")
+}
+
+// markOf reads a LastModified. One from before they said anything is of a
+// listing that went firstReach far.
+func markOf(lastModified string) mark {
+	far, videos, cut := strings.Cut(lastModified, markSep)
+	reach, err := strconv.Atoi(far)
+	if err != nil {
+		return mark{reach: firstReach}
+	}
+	m := mark{reach: reach}
+	if cut {
+		m.videos = strings.Split(videos, ",")
+	}
+	return m
+}
+
+// since compares a listing with the one the mark is of. end is where in its
+// firsts the last video of that one is, -1 with none to go by: the last still
+// in order that comes straight after another of them, as one alone under
+// videos that listing did not have may be the second place of a video whose
+// first was taken out. turned is whether the list is in another order: more of the
+// videos left are out of theirs than a poll looks up, as one sorted another
+// way has, or most of them, or a listing that goes as far has less than half
+// of them in order, too few to go by.
+func (m mark) since(entries []waxtap.PlaylistEntry) (end int, turned bool) {
+	was := make(map[string]int, len(m.videos))
+	for i, id := range m.videos {
+		was[id] = i
+	}
+	left := 0
+	end = -1
+	var run []int   // the longest still in order; run[n] is the least that n+1 end on
+	follows := true // whether the video before is one of them
+	for i, e := range firsts(entries) {
+		place, ok := was[e.VideoID]
+		if ok {
+			left++
+			n, _ := slices.BinarySearch(run, place)
+			if n == len(run) {
+				run = append(run, place)
+			}
+			run[n] = place
+			if n == len(run)-1 && follows {
+				end = i
+			}
+		}
+		follows = ok
+	}
+	full := len(m.videos) > 0 && len(entries) >= m.reach
+	return end, left-len(run) > min(enrichLimit, left/2) || full && len(run)*2 < len(m.videos)
+}
+
+// firsts is a listing without the further places of the videos it has twice, as
+// long playlists do.
+func firsts(entries []waxtap.PlaylistEntry) []waxtap.PlaylistEntry {
+	seen := make(map[string]bool, len(entries))
+	var out []waxtap.PlaylistEntry
+	for _, e := range entries {
+		if !seen[e.VideoID] {
+			seen[e.VideoID] = true
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// rest is what beyond has of a show's list.
+type rest struct {
+	// found is what was looked up.
+	found []airedEntry
+	// older is what was there before and is not looked up, as it is listed.
+	older []waxtap.PlaylistEntry
+	// turned says the list is in another order than it was, so that nothing
+	// the poll brings from it is news.
+	turned bool
+	// reached is the show's LastModified after it.
+	reached string
+}
+
+// beyond is what a show's list has past what a poll's own listing reached.
+// What is new to a playlist, wherever its owner put it, is looked up when
+// lookups are on, as many a poll as a listing is. One refused is not asked
+// about here again: it is noted in listed as the listing's own are, for the
+// second look to go on with where the refusal may pass.
+//
+// Not all the show lacks is new. Where its last listing (read, its stored
+// LastModified) did not have the whole list, what is under the end of that and
+// was not in it was there before, and so was the rest once the list is in
+// another order. Of what a poll does not get to look up, the old comes as it
+// is listed, and the new is left to the next poll, new to it still as reached
+// has it.
+func (p *Provider) beyond(ctx context.Context, url string, known map[string]syncsource.HeldEpisode, listed listings, read string, lookups bool) (rest, error) {
 	pl, err := p.tap.Enumerate(ctx, url, waxtap.EnumerateOptions{MaxItems: pastCap(p.cfg.MaxItems)})
 	if err != nil {
-		return err
+		return rest{}, err
 	}
 	cut := keepCap(pl, p.cfg.MaxItems)
-	var missing []string
-	for _, e := range pl.Entries {
+	if err := pageFailed(pl, cut); err != nil {
+		return rest{}, err
+	}
+	was := markOf(read)
+	entries := firsts(pl.Entries)
+	seen := make(map[string]bool, len(was.videos))
+	for _, id := range was.videos {
+		seen[id] = true
+	}
+	// Where the last listing ended, or that not known, the last entry the
+	// catalog holds.
+	last, turned := was.since(pl.Entries)
+	if last < 0 {
+		for i, e := range entries {
+			if _, have := known[e.VideoID]; have {
+				last = i
+			}
+		}
+	}
+	var among, past []waxtap.PlaylistEntry
+	for i, e := range entries {
 		_, have := known[e.VideoID]
-		_, asked := p.asked.Load(listedVideo{sourceID, e.VideoID})
-		if !have && !asked {
-			missing = append(missing, e.VideoID)
+		_, done := listed[e.VideoID]
+		_, asked := p.asked.Load(listedVideo{pl.ID, e.VideoID})
+		switch {
+		case have || done || asked:
+		case liveEntry(e):
+			listed.note(e.VideoID, listedNotYet)
+		case i > last && !seen[e.VideoID]:
+			past = append(past, e)
+		default:
+			among = append(among, e)
 		}
 	}
-	if len(missing) > 0 {
-		if err := pending.RememberYouTubePending(ctx, sourceID, missing, p.now().UnixNano()); err != nil {
-			return err
+	further := len(pl.Entries) > was.reach
+	var more rest
+	old := map[string]bool{} // of among, what was there before
+	switch {
+	case syncsource.IsChannel(identityKey(pl.ID)):
+		// An earlier listing passed over any other.
+		among = nil
+		if further {
+			more.older = past
 		}
-		for _, id := range missing {
-			p.asked.Store(listedVideo{sourceID, id}, true)
+	case turned, further && len(among) > enrichLimit:
+		// The second is more than a listing refuses, so there too the list
+		// is in another order than it was followed in.
+		more.older, more.turned, among = append(among, past...), true, nil
+	case further:
+		more.older = past
+	default:
+		among = append(among, past...)
+		for _, e := range past {
+			old[e.VideoID] = len(was.videos) > 0
 		}
 	}
-	return pageFailed(pl, cut)
+	more.reached = p.markFor(pl, cut).String()
+	putOff := func(e waxtap.PlaylistEntry) {
+		if old[e.VideoID] {
+			more.older = append(more.older, e)
+		}
+	}
+	var ask []waxtap.PlaylistEntry
+	if lookups {
+		ask = among[:min(len(among), enrichLimit)]
+	}
+	if len(ask) > 0 {
+		want := make(map[string]bool, len(ask))
+		for _, e := range ask {
+			want[e.VideoID] = true
+		}
+		places := 0 // one listed twice has two
+		for _, e := range pl.Entries {
+			if want[e.VideoID] {
+				places++
+			}
+		}
+		opts := enrichedOptions(places, enrichLimit)
+		opts.Skip = func(id string) bool { return !want[id] }
+		if pl, err = p.tap.Enumerate(ctx, url, opts); err != nil {
+			return rest{}, err
+		}
+		failures, _ := p.enrichFailures(pl)
+		for _, e := range pl.Entries {
+			ferr := failures[e.Index]
+			switch {
+			case e.Video != nil:
+				more.found = append(more.found, airedEntry{id: e.VideoID, video: e.Video, older: old[e.VideoID]})
+				listed.note(e.VideoID, listedCataloged)
+				continue
+			case errors.Is(ferr, waxtap.ErrTemporarilyUnavailable):
+				putOff(e) // the pass was, which says nothing of the video
+				continue
+			case settledVerdict(ferr):
+				listed.note(e.VideoID, listedSettled)
+			case liveEntry(e) || isSkipClass(ferr):
+				// The second look would bring an old one as news.
+				if !old[e.VideoID] {
+					listed.note(e.VideoID, listedNotYet)
+				}
+			default:
+				putOff(e)
+				continue
+			}
+			p.log.Info("leaving out a youtube playlist entry", "video", e.VideoID, "err", ferr)
+			p.asked.Store(listedVideo{pl.ID, e.VideoID}, true)
+		}
+	}
+	for _, e := range among[len(ask):] {
+		putOff(e)
+	}
+	return more, nil
 }
 
 // probeLimit caps the held entries one poll looks up.
@@ -529,11 +1040,10 @@ const probeLimit = 5
 type listing int
 
 const (
-	listedLive      listing = iota + 1 // live by its badge or its lookup: not yet
+	listedNotYet    listing = iota + 1 // live, or refused for now: held
 	listedCataloged                    // in the feed with its video
 	listedBare                         // in the feed without one
-	listedSettled                      // dropped on a verdict that will not change
-	listedDropped                      // dropped on one that may
+	listedSettled                      // left out on a verdict that will not change
 )
 
 // listings maps video ids to what the listing did with them.
@@ -547,23 +1057,25 @@ func (l listings) note(id string, o listing) {
 	}
 }
 
-// airedEntry is a held entry whose lookup answered with the video.
+// airedEntry is an entry whose lookup past the listing answered with the
+// video.
 type airedEntry struct {
 	id    string
 	video *waxtap.Video
+	older bool // in the list before, out of reach of the show's listings
 }
 
-// secondLook is how a live or upcoming entry reaches the feed once the
-// cursor has passed it. Every entry the listing found live is held. A
-// held entry the listing cataloged with its video is handed over, one it
-// dropped on a settled verdict is let go, and the rest stay held: one
-// cataloged bare is left for its own lookup. With lookups on, it then
-// looks up at most probeLimit held entries the listing did not name, the
-// ones looked at longest ago, and returns those that answered with the
-// video. A lookup keeps its entry on anything but a settled verdict,
-// since the metadata throttle refuses in a removed video's words and a
-// recording still processing answers much the same. The store is best
-// effort, its failures logged; only a canceled sync fails the look.
+// secondLook is how an entry that was live, upcoming or refused for now
+// reaches the feed once the cursor has passed it. Every entry the listing
+// noted as not yet is held. A held entry the listing cataloged with its
+// video is handed over, one it dropped on a settled verdict is let go, and
+// the rest stay held: one cataloged bare is left for its own lookup. With
+// lookups on, it then looks up at most probeLimit held entries the listing
+// did not name, the ones looked at longest ago, and returns those that
+// answered with the video. A lookup keeps its entry on anything but a
+// settled verdict, since the metadata throttle refuses in a removed video's
+// words and a recording still processing answers much the same. The store is
+// best effort, its failures logged; only a canceled sync fails the look.
 //
 // A handed-over entry stays held under the returned token until a poll's
 // cursor carries it back as receipt: a failed sync, or one another commit
@@ -582,15 +1094,15 @@ func (p *Provider) secondLook(ctx context.Context, pending PendingLive, sourceID
 	if err != nil {
 		p.log.Warn("reading held youtube entries", "playlist", sourceID, "err", err)
 	}
-	var live []string
+	var notYet []string
 	for id, o := range listed {
-		if o == listedLive {
-			live = append(live, id)
+		if o == listedNotYet {
+			notYet = append(notYet, id)
 		}
 	}
-	if len(live) > 0 {
-		if err := pending.RememberYouTubePending(ctx, sourceID, live, now.UnixNano()); err != nil {
-			p.log.Warn("holding live youtube entries", "playlist", sourceID, "err", err)
+	if len(notYet) > 0 {
+		if err := pending.RememberYouTubePending(ctx, sourceID, notYet, now.UnixNano()); err != nil {
+			p.log.Warn("holding youtube entries", "playlist", sourceID, "err", err)
 		}
 	}
 
@@ -766,12 +1278,7 @@ func (p *Provider) enrichFailures(pl *waxtap.Playlist) (failures map[int]error, 
 			refusals++
 		}
 	}
-	if attempted >= wholesaleFloor && refusals == attempted {
-		p.log.Warn("every youtube entry the budget reached was refused; keeping the pass unenriched",
-			"refused", refusals)
-		return failures, true
-	}
-	return failures, false
+	return failures, attempted >= wholesaleFloor && refusals == attempted
 }
 
 // wholesaleFloor is the smallest pass whose unanimous refusal reads as

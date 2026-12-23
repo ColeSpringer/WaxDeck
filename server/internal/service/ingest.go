@@ -125,7 +125,7 @@ type Ingest struct {
 	// identifyJobTimeout. A test shortens it.
 	identifyJobBound time.Duration
 	// acquireItemCap is how many items one acquisition takes at most; zero
-	// is acquireMaxItems. A test lowers it.
+	// is syncsource.MaxListed. A test lowers it.
 	acquireItemCap int
 	// releaseCovers fetches an approved release's cover; nil when matching
 	// is off. reviewCoverDir keeps the front an approval replaced, per

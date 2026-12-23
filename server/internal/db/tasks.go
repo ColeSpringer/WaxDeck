@@ -325,9 +325,17 @@ func (d *DB) CountActiveToolTasks(ctx context.Context, userID string) (int, erro
 
 // TaskTypes narrows a lease to the task types in Only, when it names any,
 // and away from those in Except, so a worker can keep to its own share of
-// the queue. The zero value leases any type.
+// the queue. AskedFirst has it take the tasks whose params say asked before
+// the older ones. The zero value leases any type, the oldest first.
 type TaskTypes struct {
 	Only, Except []string
+	AskedFirst   bool
+}
+
+// askedTask is the condition on the tool_tasks row alias names that its
+// params say asked.
+func askedTask(alias string) string {
+	return `json_extract(` + alias + `.params, '$.asked') = 1`
 }
 
 // where is the narrowing as a condition on tool_tasks.type, and its
@@ -360,7 +368,7 @@ func leasableTask(alias string) string {
 		alias + `.resumable = 1 OR ` + alias + `.cancel_requested = 1)`
 }
 
-// LeaseToolTask claims the oldest queued task of types; ErrNotFound when
+// LeaseToolTask claims the first task of types to run; ErrNotFound when
 // idle. A crashed worker's lease expires and the task re-runs, so task
 // execution must tolerate a duplicate attempt. A resumable task is
 // claimed whatever its attempts. A wait ends; what it said stays for the
@@ -369,13 +377,17 @@ func leasableTask(alias string) string {
 // caller to settle rather than run.
 func (d *DB) LeaseToolTask(ctx context.Context, nowNS, leaseNS int64, maxAttempts int, types TaskTypes) (ToolTask, error) {
 	cond, typeArgs := types.where()
+	first := ""
+	if types.AskedFirst {
+		first = `IIF(` + askedTask("t") + `, 0, 1), `
+	}
 	row := d.w.QueryRowContext(ctx, `
 		UPDATE tool_tasks SET lease_until_ns = ? + ?, attempts = attempts + 1 - cancel_requested, state = 'running',
 			wait_reason = ''
 		WHERE id = (
 			SELECT t.id FROM tool_tasks t
 			WHERE `+leasableTask("t")+` AND t.lease_until_ns < ?`+cond+`
-			ORDER BY t.created_at_ns, t.id LIMIT 1
+			ORDER BY `+first+`t.created_at_ns, t.id LIMIT 1
 		)
 		RETURNING `+taskCols,
 		append([]any{nowNS, leaseNS, maxAttempts, nowNS}, typeArgs...)...)
@@ -387,6 +399,26 @@ func (d *DB) LeaseToolTask(ctx context.Context, nowNS, leaseNS int64, maxAttempt
 		return ToolTask{}, fmt.Errorf("db: leasing tool task: %w", err)
 	}
 	return t, nil
+}
+
+// ToolTaskGoesBefore reports whether another task of types, which a lease at
+// nowNS could take, goes before t, whose turn is over: one asked for, where
+// types says so, or an older one.
+func (d *DB) ToolTaskGoesBefore(ctx context.Context, t ToolTask, nowNS int64, maxAttempts int, types TaskTypes) (bool, error) {
+	cond, typeArgs := types.where()
+	ahead := `(t.created_at_ns, t.id) < (?, ?)`
+	if types.AskedFirst {
+		ahead = askedTask("t") + ` OR ` + ahead
+	}
+	var before bool
+	if err := d.r.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM tool_tasks t
+			WHERE t.id <> ? AND `+leasableTask("t")+` AND t.lease_until_ns < ? AND t.cancel_requested = 0
+				AND (`+ahead+`)`+cond+`)`,
+		append([]any{t.ID, maxAttempts, nowNS, t.CreatedAtNS, t.ID}, typeArgs...)...).Scan(&before); err != nil {
+		return false, fmt.Errorf("db: looking for a tool task to go first: %w", err)
+	}
+	return before, nil
 }
 
 // ActiveToolTaskRules lists the `rule` param of every queued or running

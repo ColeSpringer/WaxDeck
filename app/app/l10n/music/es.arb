@@ -48,7 +48,7 @@
   "musicEntityEditorDetailsTitle": "Detalles",
   "musicEntityRenameApply": "Renombrar",
   "musicEntityRenameArtistDone": "Nombre guardado",
-  "musicEntityRenameArtistHelp": "Se reescribe en todos los créditos. Un nombre ya en uso fusiona ambas.",
+  "musicEntityRenameArtistHelp": "Se reescribe en todos los créditos. Un nombre ya en uso fusiona los dos.",
   "musicEntityRenameConfirmBody": "Se reescriben todos los miembros y se anulan los bloqueos de estos campos. Si el nombre nuevo ya está ocupado, ambas se fusionan para siempre.",
   "musicEntityRenameConfirmTitle": "¿Renombrar esta entrada?",
   "musicEntityRenameDone": "{count, plural, =1{Se renombró en 1 pista} other{Se renombró en {count} pistas}}",

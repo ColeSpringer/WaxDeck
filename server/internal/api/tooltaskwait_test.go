@@ -12,7 +12,8 @@ import (
 )
 
 // A waiting task's reason, retry time and book-in-trash flag reach the
-// client; a task that does not wait carries none of them.
+// client; a wait with no time to name has none, and a task that does not
+// wait carries none of them.
 func TestAWaitingTasksWaitReachesTheClient(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 10, 22, 12, 0, 0, 0, time.UTC)
@@ -21,6 +22,10 @@ func TestAWaitingTasksWaitReachesTheClient(t *testing.T) {
 	if got.WaitReason == nil || *got.WaitReason != "read-only" || got.RetryAt == nil || !got.RetryAt.Equal(at) ||
 		got.BookInTrash == nil || !*got.BookInTrash {
 		t.Fatalf("task = %+v, want the wait and the trash said", got)
+	}
+	behind := toolTaskJSON(service.ToolTaskDTO{ID: "tk-3", Type: "acquire", State: "running", WaitReason: "other-downloads"})
+	if behind.WaitReason == nil || behind.RetryAt != nil {
+		t.Fatalf("task = %+v, want the wait said with no time", behind)
 	}
 	plain := toolTaskJSON(service.ToolTaskDTO{ID: "tk-2", Type: "book-merge", State: "running"})
 	if plain.WaitReason != nil || plain.RetryAt != nil || plain.BookInTrash != nil {

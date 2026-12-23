@@ -1333,30 +1333,34 @@ class ToolTask {
   /// strings, best-effort, and a client ignores keys it does not know.
   final Map<String, String>? errorParams;
 
-  /// Set while a `running` task waits to try again on its own, at `retryAt`.
-  /// Any task can wait with `other`: a failure the server could not classify,
-  /// `error` saying what it was; it still ends `failed` once its attempts run
-  /// out, keeping that error. A book merge or split, or CUE split, waits with
-  /// `catalog-busy` (another job holds the catalog), `catalog-maintenance`,
-  /// `read-only` (a library it works in is flagged read-only),
-  /// `storage-unwritable` (a folder refuses the server), `engine-unavailable`,
-  /// `library-unavailable` (the streaming engine cannot open a library folder
-  /// it reads, such as an unmounted drive or share), `put-back-blocked` (a file
-  /// going back from the trash cannot) or `stopped` (the server stopped or the
-  /// run ran out of time). A book merge or split, or CUE split, shows
-  /// `library-unavailable` or `engine-unavailable` while the engine holds its
-  /// work back, `retryAt` saying when the engine tries again. A
-  /// `catalog-repair` that a catalog hand-off cut short waits too, with
+  /// Set while a `running` task waits to go on by itself, at `retryAt` where
+  /// that is there. Any task can wait with `other`: a failure the server could
+  /// not classify, `error` saying what it was; it still ends `failed` once its
+  /// attempts run out, keeping that error. A book merge or split, or CUE split,
+  /// waits with `catalog-busy` (another job holds the catalog),
+  /// `catalog-maintenance`, `read-only` (a library it works in is flagged
+  /// read-only), `storage-unwritable` (a folder refuses the server),
+  /// `engine-unavailable`, `library-unavailable` (the streaming engine cannot
+  /// open a library folder it reads, such as an unmounted drive or share),
+  /// `put-back-blocked` (a file going back from the trash cannot) or `stopped`
+  /// (the server stopped or the run ran out of time). A book merge or split, or
+  /// CUE split, shows `library-unavailable` or `engine-unavailable` while the
+  /// engine holds its work back, `retryAt` saying when the engine tries again.
+  /// A `catalog-repair` that a catalog hand-off cut short waits too, with
   /// `catalog-maintenance`, and starts over once the catalog is back. A book
   /// merge or split, or CUE split, waits at most six hours in a row, then ends
   /// safely for how far it went. An acquisition or playlist sync waits with
   /// `source-retry` (the source failed in a way worth retrying) or
   /// `rate-limited` (the source asked to slow down; `retryAt` follows its
   /// retry-after, thirty minutes away at most), at most three waits in all,
-  /// after which it fails. A string, not a closed enum.
+  /// after which it fails. An acquisition that has downloaded for a while also
+  /// waits with `other-downloads` while one asked for since, or one from before
+  /// it, goes first, and goes on where it was after that. A string, not a
+  /// closed enum.
   final String? waitReason;
 
-  /// When a waiting task tries again.
+  /// When a waiting task tries again, absent for one waiting with
+  /// `other-downloads`.
   final DateTime? retryAt;
 
   /// True while a book merge's or split's sources are in the trash and its new
@@ -1386,42 +1390,43 @@ class ToolTask {
   /// downloads), and `playlistPid` (the playlist made with it) when there is
   /// one. Once it has run, `canceled` included, it carries `entries` (the
   /// titles of the review entries it opened, in order) and `truncated` (true
-  /// when the listing stopped at the two-hundred-item cap), and, each absent
-  /// when there is none, `imported` (how many of those entries were in the
-  /// library as it ended, with no review left to wait for), `known` (how many
-  /// listed videos it left out as held already) and `skipped` (the titles of
-  /// those left out, in order: a video the source would not deliver, one it
+  /// when the listing stopped at the item cap, which `limit` then says), and,
+  /// each absent when there is none, `imported` (how many of those entries were
+  /// in the library as it ended, with no review left to wait for), `known` (how
+  /// many listed videos it left out as held already) and `skipped` (the titles
+  /// of those left out, in order: a video the source would not deliver, one it
   /// asked a sign-in for while others downloaded, one that ran out its own
   /// time, and on the last try whatever still failed). A finished
   /// `playlist-sync` task carries its run's counts, `added`, `removed`,
   /// `trashed`, `queued`, `unavailable` and `missing`, and `imported` as an
-  /// `acquire` task does. One the owner edited the playlist under carries
-  /// `conflicted` alone: it changed no membership, and another run follows
-  /// shortly. A `genre-normalize` task carries `dryRun` from the moment it is
-  /// queued, and an `import-` task `target` (the account it imports into, by
-  /// display name, else username) and `dryRun`. A `health-fix` task carries
-  /// `rule` from the moment it is queued, and once it has run `attempted`,
-  /// `filled`, `failed` (item counts) and `skipped`, an object counting the
-  /// items left alone by reason (`gone`, `locked`, `no match`, ...); a
-  /// `path-mismatch` fix also carries `moved` (the items it moved), `held` (by
-  /// hold code) and `jobPids` (the organize jobs that moved them). A
-  /// `health-fix` task queued for chosen items also carries `scoped`, how many,
-  /// from the moment it is queued. A `catalog-repair` task carries each step's
-  /// count once that step has run, added up over its attempts and absent for a
-  /// step none has reached: `sortKeysRewritten`, `orphansDeleted` (entities
-  /// with no items deleted), `orphansPending` (those its last orphans step
-  /// noted for the next repair), `artSourcesReclaimed`, `thumbnailsReclaimed`,
-  /// `tagProvenanceReclaimed`, `strandedTagRowsReclaimed`,
-  /// `strandedAssignmentsReclaimed` and `searchRowsRebuilt` (entries written or
-  /// dropped); `runs`, what each run of the task did: the steps it finished, in
-  /// order, with `error` saying why a run stopped short and `handedOff` marking
-  /// one a catalog hand-off cut short; and once it has run, `after`, the
-  /// `CatalogConsistency` its closing check read. A canceled task's counts say
-  /// what it did before it stopped. A finished `book-merge`, `book-split` or
-  /// `cue-split` task carries `damagedSeconds` when its sources had damaged or
-  /// missing audio: damaged stretches the new files hold as silence, plus what
-  /// a cut-short source lacked at its end, which they leave out; in whole
-  /// seconds rounded up.
+  /// `acquire` task does. One that has downloaded for a while ends there to let
+  /// another download or sync go first, and another run follows for the rest.
+  /// One the owner edited the playlist under carries `conflicted` alone: it
+  /// changed no membership, and another run follows shortly. A
+  /// `genre-normalize` task carries `dryRun` from the moment it is queued, and
+  /// an `import-` task `target` (the account it imports into, by display name,
+  /// else username) and `dryRun`. A `health-fix` task carries `rule` from the
+  /// moment it is queued, and once it has run `attempted`, `filled`, `failed`
+  /// (item counts) and `skipped`, an object counting the items left alone by
+  /// reason (`gone`, `locked`, `no match`, ...); a `path-mismatch` fix also
+  /// carries `moved` (the items it moved), `held` (by hold code) and `jobPids`
+  /// (the organize jobs that moved them). A `health-fix` task queued for chosen
+  /// items also carries `scoped`, how many, from the moment it is queued. A
+  /// `catalog-repair` task carries each step's count once that step has run,
+  /// added up over its attempts and absent for a step none has reached:
+  /// `sortKeysRewritten`, `orphansDeleted` (entities with no items deleted),
+  /// `orphansPending` (those its last orphans step noted for the next repair),
+  /// `artSourcesReclaimed`, `thumbnailsReclaimed`, `tagProvenanceReclaimed`,
+  /// `strandedTagRowsReclaimed`, `strandedAssignmentsReclaimed` and
+  /// `searchRowsRebuilt` (entries written or dropped); `runs`, what each run of
+  /// the task did: the steps it finished, in order, with `error` saying why a
+  /// run stopped short and `handedOff` marking one a catalog hand-off cut
+  /// short; and once it has run, `after`, the `CatalogConsistency` its closing
+  /// check read. A canceled task's counts say what it did before it stopped. A
+  /// finished `book-merge`, `book-split` or `cue-split` task carries
+  /// `damagedSeconds` when its sources had damaged or missing audio: damaged
+  /// stretches the new files hold as silence, plus what a cut-short source
+  /// lacked at its end, which they leave out; in whole seconds rounded up.
   final Map<String, Object?>? summary;
 }
 
@@ -1443,10 +1448,10 @@ class ToolTaskActivity {
   /// it fetched, fetching a streaming-engine result, a playlist sync working
   /// out what changed, or a genre normalize going through the catalog) or
   /// `importing` (writing what it fetched or read into the library, an
-  /// account's listening history or the review queue). A wait between attempts
-  /// shows `waitReason` and `retryAt` instead, with no `activity`. A string,
-  /// not a closed enum: a client words a phase it does not know as plain
-  /// activity.
+  /// account's listening history or the review queue). A waiting task shows
+  /// `waitReason` instead, with `retryAt` when it has a time to name, and no
+  /// `activity`. A string, not a closed enum: a client words a phase it does
+  /// not know as plain activity.
   final String phase;
 
   /// Items of the task finished so far.

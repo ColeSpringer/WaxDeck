@@ -49,6 +49,8 @@ func toolTaskJSON(d service.ToolTaskDTO) ToolTask {
 	}
 	if d.WaitReason != "" {
 		out.WaitReason = new(d.WaitReason)
+	}
+	if d.RetryAtNS != 0 {
 		out.RetryAt = new(time.Unix(0, d.RetryAtNS).UTC())
 	}
 	if d.BookInTrash {

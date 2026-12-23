@@ -326,6 +326,15 @@
       }
     }
   },
+  "podcastMarkOlderUndated": "{count, plural, =1{1 has no date and was left} other{{count} have no date and were left}}",
+  "@podcastMarkOlderUndated": {
+    "description": "Second line of the snackbar after a mark-older run: the episodes it could not tell the age of.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "podcastMarkOlderWeek": "Older than a week",
   "@podcastMarkOlderWeek": {
     "description": "How far back the mark-older dialog reaches: a week."

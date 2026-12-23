@@ -68,7 +68,8 @@ PodcastShow testShow(
 /// [hasEnclosure] defaults true because that is the ordinary feed: an
 /// episode whose feed named audio, which this server can relay whether or
 /// not it has fetched it. The false case is the one episode that cannot
-/// play at all, and a test about it says so.
+/// play at all, and a test about it says so. [dated] false is a YouTube
+/// video listed without its date.
 EpisodeSummary testEpisode(
   String pid, {
   String showPid = 'pc-01JZX5N8QW3F4V9T2B7KDSHOW01',
@@ -76,6 +77,8 @@ EpisodeSummary testEpisode(
   String? artist = 'Barliman Butterbur',
   int durationMs = 214000,
   DateTime? publishedAt,
+  bool dated = true,
+  DateTime? publishedBefore,
   bool downloaded = true,
   String? fetchState,
   String? fetchError,
@@ -95,7 +98,8 @@ EpisodeSummary testEpisode(
   showPid: showPid,
   season: season,
   episodeNumber: episodeNumber,
-  publishedAt: publishedAt ?? DateTime.utc(2026, 7, 10, 6),
+  publishedAt: dated ? publishedAt ?? DateTime.utc(2026, 7, 10, 6) : null,
+  publishedBefore: publishedBefore,
   downloaded: downloaded,
   fetchState: fetchState,
   fetchError: fetchError,

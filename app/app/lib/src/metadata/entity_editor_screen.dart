@@ -75,11 +75,11 @@ final entityCurationProvider = FutureProvider.autoDispose
       ref,
       key,
     ) async {
-      final rows = await ref
+      final curation = await ref
           .watch(repositoryProvider)
           .getEntityCuration(key.type, key.pid);
       return <String, EntityCuratedField>{
-        for (final row in rows) row.field: row,
+        for (final row in curation.curated) row.field: row,
       };
     }, retry: retryUnlessRefused);
 
@@ -344,7 +344,6 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
       pid: widget.pid,
       fields: widget.entity.renameFields,
       seed: seed,
-      sendsUnchanged: artist,
       onRetrySeed: () => ref.invalidate(
         artist
             ? entityCardProvider(widget.pid)

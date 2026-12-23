@@ -2111,6 +2111,7 @@ mixin _MetadataCalls on _WaxDeckTransport implements MetadataApi {
         '/items/bulk-edit',
         body: encodeBulkEdit(body),
         contentType: 'application/json',
+        extra: const {_longOperation: true},
       );
 
   @override
@@ -2269,6 +2270,7 @@ mixin _MetadataCalls on _WaxDeckTransport implements MetadataApi {
     body: body,
     contentType: 'application/octet-stream',
     headers: {Headers.contentLengthHeader: '$length'},
+    extra: const {_longOperation: true},
   );
 
   @override
@@ -2568,6 +2570,7 @@ mixin _MetadataCalls on _WaxDeckTransport implements MetadataApi {
     '/entities/${Uri.encodeComponent(entityType)}/${Uri.encodeComponent(entityPid)}',
     body: encodeEntityEdit(body),
     contentType: 'application/json',
+    extra: const {_longOperation: true},
   );
 
   @override
@@ -2605,6 +2608,7 @@ mixin _MetadataCalls on _WaxDeckTransport implements MetadataApi {
     '/entities/${Uri.encodeComponent(entityType)}/${Uri.encodeComponent(entityPid)}/rename',
     body: encodeEntityRename(body),
     contentType: 'application/json',
+    extra: const {_longOperation: true},
   );
 
   @override
@@ -2642,7 +2646,7 @@ mixin _MetadataCalls on _WaxDeckTransport implements MetadataApi {
   );
 
   @override
-  Future<List<EntityCuratedField>> getEntityCuration(
+  Future<EntityCuration> getEntityCuration(
     String entityType,
     String entityPid,
   ) => _guard(() async {
@@ -2650,7 +2654,7 @@ mixin _MetadataCalls on _WaxDeckTransport implements MetadataApi {
     return _decode(
       response,
       'getEntityCuration',
-      (v, at) => decodeEntityCuration(wireObject(v, at), _wire).curated,
+      (v, at) => decodeEntityCuration(wireObject(v, at), _wire),
     );
   });
 
@@ -4406,6 +4410,7 @@ mixin _PodcastsCalls on _WaxDeckTransport implements PodcastsApi {
     '/podcasts',
     body: encodeSubscribeRequest(body),
     contentType: 'application/json',
+    extra: const {_longOperation: true},
   );
 
   @override
@@ -4562,8 +4567,11 @@ mixin _PodcastsCalls on _WaxDeckTransport implements PodcastsApi {
         );
       });
 
-  Future<Response<Object?>> _refreshPodcast(String pid) =>
-      _send('POST', '/podcasts/${Uri.encodeComponent(pid)}/refresh');
+  Future<Response<Object?>> _refreshPodcast(String pid) => _send(
+    'POST',
+    '/podcasts/${Uri.encodeComponent(pid)}/refresh',
+    extra: const {_longOperation: true},
+  );
 
   @override
   Future<RefreshResult> refreshPodcast(String pid) => _guard(() async {

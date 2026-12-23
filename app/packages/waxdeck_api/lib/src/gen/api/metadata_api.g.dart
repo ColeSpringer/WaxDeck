@@ -544,6 +544,12 @@ abstract interface class MetadataApi {
   /// writes the new values into every member file's tags, which is what makes
   /// the rename survive the next scan; a file that cannot be written is
   /// reported in `failures` while the rename stands.
+  ///
+  /// An album takes `writeBack` with an empty `fields` too, which renames
+  /// nothing: the title and album artist its tracks hold go into the files an
+  /// edit left without them, each track's own, and no other file is written.
+  /// `outcome` is then `refreshed` and `members` the tracks written. The
+  /// curation read's `namesOwed` says how many there are.
   Future<EntityRenameResult> renameEntity(
     String entityType,
     String entityPid, {
@@ -559,10 +565,7 @@ abstract interface class MetadataApi {
   /// The entity's curated fields with source and time. An entity none of whose
   /// items the caller may see, inside their library grants and content rules,
   /// answers `not-found`, as its own reads do.
-  Future<List<EntityCuratedField>> getEntityCuration(
-    String entityType,
-    String entityPid,
-  );
+  Future<EntityCuration> getEntityCuration(String entityType, String entityPid);
 
   /// `POST /items/{pid}/detach`: Detach a track from its release.
   ///

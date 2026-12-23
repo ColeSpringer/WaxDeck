@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/url"
@@ -14,6 +15,7 @@ import (
 	"github.com/colespringer/waxbin/waxerr"
 
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
+	"github.com/colespringer/waxdeck/server/internal/syncsource"
 )
 
 // The reads behind the API: the caller's subscribed shows and their
@@ -615,16 +617,79 @@ func (l *Podcasts) readEpisodeFacts(ctx context.Context, eps []*model.Episode, v
 	return facts
 }
 
-// episodePublishedNS is the ordering time for one episode: its
-// publication date, or first-seen when the feed declared none, which is
-// what keeps paging total. Shared with episodeSummary, which reports the
-// same number, so the order a page is cut in and the date a row shows
-// can never disagree.
-func episodePublishedNS(ep *model.Episode) int64 {
-	if ep.PubDateNS != 0 {
+// episodePublishedNS is when an episode of a show from source was
+// published: its publication date, or first-seen when the feed declared
+// none. A YouTube video listed without a date answers 0, since most were
+// years old when the show was followed; undatedAt says where it goes.
+func episodePublishedNS(ep *model.Episode, source model.SourceType) int64 {
+	if ep.PubDateNS != 0 || source == model.SourceYouTube {
 		return ep.PubDateNS
 	}
 	return ep.CreatedAt
+}
+
+// undatedAt is the ordering time of a YouTube show's undated videos: 0,
+// after all its dated ones, for a list newest first, and the last date of
+// its first listing for one oldest first, whose undated videos came after
+// the dated. The catalog mints pids in listing order.
+func undatedAt(eps []*model.Episode) int64 {
+	var followed int64
+	for _, ep := range eps {
+		if followed == 0 || ep.CreatedAt < followed {
+			followed = ep.CreatedAt
+		}
+	}
+	var first, last *model.Episode
+	for _, ep := range eps {
+		if ep.CreatedAt != followed || ep.PubDateNS == 0 {
+			continue
+		}
+		if first == nil || ep.PID < first.PID {
+			first = ep
+		}
+		if last == nil || ep.PID > last.PID {
+			last = ep
+		}
+	}
+	if first == nil || first.PubDateNS >= last.PubDateNS {
+		return 0
+	}
+	return last.PubDateNS
+}
+
+// undatedBounds is the latest each undated video of a channel's show can be
+// from, by pid: when the oldest of the dated ones its list has over it was.
+// The catalog mints pids in listing order, and what a later listing brought
+// undated is from further down. A playlist's place says nothing of a date.
+func undatedBounds(pod *model.Podcast, eps []*model.Episode) map[model.PID]int64 {
+	if !syncsource.IsChannel(pod.IdentityKey) {
+		return nil
+	}
+	listed := slices.SortedFunc(slices.Values(eps), func(a, b *model.Episode) int { return cmp.Compare(a.PID, b.PID) })
+	bounds := map[model.PID]int64{}
+	var oldest int64
+	for _, ep := range listed {
+		switch {
+		case ep.PubDateNS == 0 && oldest != 0:
+			bounds[ep.PID] = oldest
+		case ep.PubDateNS != 0 && (oldest == 0 || ep.PubDateNS < oldest):
+			oldest = ep.PubDateNS
+		}
+	}
+	return bounds
+}
+
+// listedBefore is the order of a show's page: newest first, and among
+// undated videos put last the order of their list.
+func listedBefore(aNS int64, aPID string, bNS int64, bPID string) bool {
+	switch {
+	case aNS != bNS:
+		return aNS > bNS
+	case aNS == 0:
+		return aPID < bPID
+	default:
+		return aPID > bPID
+	}
 }
 
 // encodeFilteredCursor stamps a cross-show listing cursor with the
@@ -660,9 +725,7 @@ func decodeFilteredCursor(s string) (filter SubscribedEpisodeFilter, payload str
 // episodeSummary builds the episode list row from the catalog episode
 // and the facts its page read beside it.
 func (l *Podcasts) episodeSummary(ctx context.Context, ep *model.Episode, facts episodeFacts) EpisodeSummary {
-	// Feeds without pubDate still need a total order; first-seen time
-	// is stable and monotone enough for paging.
-	pub := episodePublishedNS(ep)
+	source, known := l.showSourceType(ctx, ep.PodcastPID)
 	out := EpisodeSummary{
 		ItemSummary: ItemSummary{
 			PID:        apiPID(PrefixEpisode, ep.PID),
@@ -678,7 +741,7 @@ func (l *Podcasts) episodeSummary(ctx context.Context, ep *model.Episode, facts 
 		Season:      ep.Season,
 		EpisodeNo:   ep.EpisodeNo,
 		EpisodeType: string(ep.EpisodeType),
-		PublishedNS: pub,
+		PublishedNS: episodePublishedNS(ep, source),
 		Downloaded:  ep.Downloaded,
 		Explicit:    ep.Explicit,
 		HasTx:       ep.TranscriptURL != "",
@@ -686,7 +749,6 @@ func (l *Podcasts) episodeSummary(ctx context.Context, ep *model.Episode, facts 
 	}
 	// A show whose source cannot be read relays nothing, here as at the
 	// relay, so no row promises audio the relay would then refuse.
-	source, known := l.showSourceType(ctx, ep.PodcastPID)
 	out.HasEnclosure = known && relayableEnclosure(source, ep.EnclosureURL, ep.EnclosureType)
 	if row, ok := facts.fetches[string(ep.PID)]; ok && !ep.Downloaded {
 		if row.Attempts >= fetchMaxAttempts {

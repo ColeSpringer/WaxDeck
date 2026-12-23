@@ -397,8 +397,10 @@ paths:
       summary: List a show's episodes
       description: >
         Keyset-paginated episodes of one show, newest first (publication
-        date, then pid). Available to any caller who can see the show,
-        subscribed or not.
+        date, then pid). A YouTube show's episodes with no `publishedAt`
+        are where its list has them: after the dated ones of a list
+        newest first, before them in one oldest first. Available to any
+        caller who can see the show, subscribed or not.
       tags: [podcasts]
       parameters:
         - $ref: "#/components/parameters/Pid"
@@ -1125,7 +1127,7 @@ components:
         - $ref: "#/components/schemas/ItemSummary"
         - type: object
           description: Episode fields beyond the generic summary row.
-          required: [showPid, downloaded, publishedAt]
+          required: [showPid, downloaded]
           properties:
             showPid:
               type: string
@@ -1148,7 +1150,19 @@ components:
               description: >
                 Publication time. When the feed declares none, the
                 server substitutes the time it first saw the episode,
-                so ordering and paging stay total.
+                so ordering and paging stay total. Absent for a YouTube
+                video that was listed without its date when the show was
+                followed, which the show's listing places where the
+                video's own list has it.
+            publishedBefore:
+              type: string
+              format: date-time
+              description: >
+                In the listing of a show that is a YouTube channel, the
+                latest a video with no `publishedAt` can have been
+                published: when the last dated one the channel lists over
+                it was. Absent where none is over it, and for a playlist,
+                whose order says nothing of a video's age.
             downloaded:
               type: boolean
               description: >

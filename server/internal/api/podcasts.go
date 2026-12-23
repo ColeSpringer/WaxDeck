@@ -878,13 +878,19 @@ func subscriptionJSON(sub service.Subscription) Subscription {
 
 func episodeSummaryJSON(ep service.EpisodeSummary) EpisodeSummary {
 	out := EpisodeSummary{
-		Pid:         ep.PID,
-		MediaType:   MediaType(ep.MediaType),
-		Title:       ep.Title,
-		DurationMs:  ep.DurationMS,
-		ShowPid:     ep.ShowPID,
-		Downloaded:  ep.Downloaded,
-		PublishedAt: time.Unix(0, ep.PublishedNS).UTC(),
+		Pid:        ep.PID,
+		MediaType:  MediaType(ep.MediaType),
+		Title:      ep.Title,
+		DurationMs: ep.DurationMS,
+		ShowPid:    ep.ShowPID,
+		Downloaded: ep.Downloaded,
+	}
+	if ep.PublishedNS != 0 {
+		at := time.Unix(0, ep.PublishedNS).UTC()
+		out.PublishedAt = &at
+	}
+	if ep.PublishedBeforeNS != 0 {
+		out.PublishedBefore = new(time.Unix(0, ep.PublishedBeforeNS).UTC())
 	}
 	setOpt(&out.Artist, ep.Artist)
 	setOpt(&out.Album, ep.Album)

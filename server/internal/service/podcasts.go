@@ -321,6 +321,9 @@ type EpisodeSummary struct {
 	// known.
 	Container string
 	MimeType  string
+	// PublishedBeforeNS is the latest an undated video can be from, in its
+	// show's listing (undatedBounds); 0 where nothing says.
+	PublishedBeforeNS int64
 
 	// notes is the feed's own description, unsanitized, read only through
 	// DescriptionText: reduced when asked, since most surfaces never ask.

@@ -285,7 +285,7 @@ func TestRestrictedShowCountsHideExplicitEpisodes(t *testing.T) {
 	var newestClean time.Time
 	for _, ep := range listed {
 		if ep.PublishedAt.After(newestClean) {
-			newestClean = ep.PublishedAt
+			newestClean = *ep.PublishedAt
 		}
 	}
 	if !detail.Show.LastPublishedAt.Equal(newestClean) {

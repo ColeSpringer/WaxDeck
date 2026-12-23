@@ -172,8 +172,10 @@ abstract interface class PodcastsApi {
   /// `GET /podcasts/{pid}/episodes`: List a show's episodes.
   ///
   /// Keyset-paginated episodes of one show, newest first (publication date,
-  /// then pid). Available to any caller who can see the show, subscribed or
-  /// not.
+  /// then pid). A YouTube show's episodes with no `publishedAt` are where its
+  /// list has them: after the dated ones of a list newest first, before them in
+  /// one oldest first. Available to any caller who can see the show, subscribed
+  /// or not.
   Future<EpisodePage> listEpisodes(String pid, {String? cursor, int? limit});
 
   /// `POST /podcasts/{pid}/refresh`: Refresh a show's feed now.

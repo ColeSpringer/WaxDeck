@@ -81,6 +81,99 @@ void main() {
     expect(repo.playPositions[playing.pid], 214000);
   });
 
+  // A YouTube show's videos past its first lookups have no date. A channel's
+  // listing says what they are no newer than, a playlist's nothing, and one
+  // that is not known to be old enough is left.
+  for (final (name, listed, marked, left) in const [
+    (
+      'a channel whose dated videos are all of this month',
+      [('tr-new', 2, null), ('tr-newer', 9, null), ('tr-under', null, 9)],
+      <String>[],
+      1,
+    ),
+    (
+      'a channel whose dated videos go back past a month',
+      [
+        ('tr-new', 2, null),
+        ('tr-old', 40, null),
+        ('tr-under', null, 40),
+        ('tr-last', null, 40),
+      ],
+      ['tr-last', 'tr-under', 'tr-old'],
+      0,
+    ),
+    (
+      'a playlist, whose last dated video is old',
+      [
+        ('tr-new', 2, null),
+        ('tr-old', 40, null),
+        ('tr-under', null, null),
+        ('tr-last', null, null),
+      ],
+      ['tr-old'],
+      2,
+    ),
+  ]) {
+    testWidgets('an undated video is marked once known to be older: $name', (
+      tester,
+    ) async {
+      final now = DateTime.now();
+      DateTime? ago(int? days) =>
+          days == null ? null : now.subtract(Duration(days: days));
+      final repo = FakeRepository()..addSubscription(testShow(showPid));
+      repo.episodesByShow[showPid] = <EpisodeSummary>[
+        for (final (pid, age, atLeast) in listed)
+          testEpisode(
+            pid,
+            showPid: showPid,
+            publishedAt: ago(age),
+            dated: age != null,
+            publishedBefore: ago(atLeast),
+          ),
+      ];
+      await _open(tester, repo);
+
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.markOlderConfirm),
+      );
+      await tester.pumpAndSettle();
+
+      expect(repo.putPlayStateCalls.map((c) => c.pid), marked);
+      expect(
+        shellMessageText(raisedMessage(tester)),
+        [
+          marked.length == 1
+              ? '1 episode marked as played'
+              : '${marked.length} episodes marked as played',
+          if (left == 1) '1 has no date and was left',
+          if (left > 1) '$left have no date and were left',
+        ].join('\n'),
+      );
+    });
+  }
+
+  testWidgets('every episode takes the undated ones too', (tester) async {
+    final repo = FakeRepository()..addSubscription(testShow(showPid));
+    repo.episodesByShow[showPid] = <EpisodeSummary>[
+      testEpisode('tr-new', showPid: showPid, publishedAt: DateTime.now()),
+      testEpisode('tr-under', showPid: showPid, dated: false),
+    ];
+    await _open(tester, repo);
+
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.markOlderPreset('all')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.markOlderConfirm));
+    await tester.pumpAndSettle();
+
+    expect(repo.putPlayStateCalls.map((c) => c.pid), ['tr-under', 'tr-new']);
+    expect(
+      shellMessageText(raisedMessage(tester)),
+      '2 episodes marked as played',
+    );
+  });
+
   testWidgets('marking a backlog played walks it oldest first', (tester) async {
     final repo = _repo(episodes: 4);
     await _open(tester, repo);

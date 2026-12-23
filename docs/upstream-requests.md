@@ -231,6 +231,35 @@ note.
   there until it has it. Shipped workaround: an ask for a show's picture
   fetches that image itself (`askShowFront` in `service/artrefresh.go`).
   Nobody asking, the show waits for its feed to change.
+- **Writing an unchanged name can move a track to another album.** Any
+  edit of a track's `artist`, `album_artist` or `album` files it anew,
+  the value it has already included (`editTrackFieldsTx` in
+  `store/sqlite/editfield.go`). With no album artist it is then filed by
+  its first credited artist (`loadTrackForEditTx`), where a scan files
+  it by its ARTIST text, and merging that artist into another changes
+  the one and not the other. So one such track leaves for an album of
+  its own, of the same name, and where all of them are written the old
+  entry goes with the last: its cover and star are carried over, its id
+  and a label set by hand are not. Real use: files with no ALBUMARTIST,
+  their album renamed in the catalog alone, "The X" merged into "X"
+  under Health's duplicates, and then the names written into the files,
+  by Health's fix for tags out of sync or from the album editor. Wanted:
+  an edit that leaves all three as they are leaves the track on its
+  album.
+- **Renaming an artist respells every credit they share.** `RenameEntity`
+  writes each credit list that names the artist back joined with "; "
+  (`substituteCredit` in `store/sqlite/entityrename.go`), so with Alpha
+  renamed Gamma a track by "Alpha feat. Beta" reads "Gamma; Beta", in the
+  catalog and, with write-back, in the file's ARTIST tag. Sent the name
+  the artist has already, it changes nothing but those credits. Real use:
+  guest credits, which most pop and hip-hop albums have. Wanted: only the
+  artist's name replaced where it stands in the credit, its joining words
+  kept where the splitter reads the same names back from the result, and
+  a credit that reads the new name already left as it is. Shipped
+  workaround: the artist editor sends a name only once it is changed
+  (`metadata/rename_section.dart` in the app). One changed in the catalog
+  alone goes into the files through Health's fix for tags out of sync,
+  which writes each file its own credit.
 
 ## WaxTap
 
@@ -261,10 +290,24 @@ note.
   gate does not, so WaxDeck tries an age-restricted song's link three
   more times before it refuses it, and then says the video is private or
   needs a sign-in, where `age-restricted` is a refusal it gives at once
-  (`acquireReason` in `service/acquire_failures.go`). Wanted:
+  (`acquireReason` in `service/acquire_failures.go`). One in a followed
+  channel or playlist is looked up again on later checks for 90 days
+  (`secondLook` in `waxtapsource/provider.go`). Wanted:
   `ErrAgeRestricted` where the reason asks for an age, as the one that
   says "private" already gives `ErrVideoRestricted`. Shipped workaround:
   a list skips a video the wall held back while others download.
+- **A listing says how old each video is, and its entry does not.** The
+  pages `Enumerate` reads give every video's age in words ("8 months
+  ago", beside the view count in each `lockupViewModel`), and
+  `PlaylistEntry` has no field for it. Real use: following a channel
+  lists up to 1,000 videos and looks up 25 of them, since a lookup is two
+  fetches, so the other 975 have no date. They are left out of Latest and
+  Unplayed, and a show's page says no date for them. Wanted: the age on
+  the entry as a time and its precision (a day, a month, a year).
+  Shipped workaround: `undatedAt` and `listedBefore` in
+  `service/podcasts_reads.go` place them where the list has them, and
+  `dating` in `waxtapsource/provider.go` dates the new ones a poll finds
+  past its 25 by the ones around them.
 
 ## WaxFlow
 

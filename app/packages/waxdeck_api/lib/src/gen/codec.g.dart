@@ -38,7 +38,6 @@ export 'models.g.dart'
         EnrichmentRunResult,
         EnrichmentSourcesUpdate,
         EntityCardQuery,
-        EntityCuration,
         EntityEdit,
         EntityRename,
         GenreNormalizeRequest,
@@ -2842,11 +2841,13 @@ EntityCuration decodeEntityCuration(
         (e, at) => decodeEntityCuratedField(wireObject(e, at), ctx),
       ),
     ),
+    namesOwed: readOptional(json, 'namesOwed', type, wireInt),
   );
 }
 
 Map<String, Object?> encodeEntityCuration(EntityCuration value) => {
   'curated': [for (final e in value.curated) encodeEntityCuratedField(e)],
+  'namesOwed': ?value.namesOwed,
 };
 
 EntityEdit decodeEntityEdit(Map<String, Object?> json, WireContext ctx) {
@@ -3117,7 +3118,8 @@ EpisodeDetail decodeEpisodeDetail(Map<String, Object?> json, WireContext ctx) {
     season: readOptional(json, 'season', type, wireInt),
     episodeNumber: readOptional(json, 'episodeNumber', type, wireInt),
     episodeType: readOptional(json, 'episodeType', type, wireString),
-    publishedAt: readRequired(json, 'publishedAt', type, wireDateTime),
+    publishedAt: readOptional(json, 'publishedAt', type, wireDateTime),
+    publishedBefore: readOptional(json, 'publishedBefore', type, wireDateTime),
     downloaded: readRequired(json, 'downloaded', type, wireBool),
     fetchState: readOptional(json, 'fetchState', type, wireString),
     fetchError: readOptional(json, 'fetchError', type, wireString),
@@ -3184,7 +3186,10 @@ Map<String, Object?> encodeEpisodeDetail(EpisodeDetail value) => {
   'season': ?value.season,
   'episodeNumber': ?value.episodeNumber,
   'episodeType': ?value.episodeType,
-  'publishedAt': value.publishedAt.toUtc().toIso8601String(),
+  if (value.publishedAt case final v?)
+    'publishedAt': v.toUtc().toIso8601String(),
+  if (value.publishedBefore case final v?)
+    'publishedBefore': v.toUtc().toIso8601String(),
   'downloaded': value.downloaded,
   'fetchState': ?value.fetchState,
   'fetchError': ?value.fetchError,
@@ -3281,7 +3286,8 @@ EpisodeSummary decodeEpisodeSummary(
     season: readOptional(json, 'season', type, wireInt),
     episodeNumber: readOptional(json, 'episodeNumber', type, wireInt),
     episodeType: readOptional(json, 'episodeType', type, wireString),
-    publishedAt: readRequired(json, 'publishedAt', type, wireDateTime),
+    publishedAt: readOptional(json, 'publishedAt', type, wireDateTime),
+    publishedBefore: readOptional(json, 'publishedBefore', type, wireDateTime),
     downloaded: readRequired(json, 'downloaded', type, wireBool),
     fetchState: readOptional(json, 'fetchState', type, wireString),
     fetchError: readOptional(json, 'fetchError', type, wireString),
@@ -3310,7 +3316,10 @@ Map<String, Object?> encodeEpisodeSummary(EpisodeSummary value) => {
   'season': ?value.season,
   'episodeNumber': ?value.episodeNumber,
   'episodeType': ?value.episodeType,
-  'publishedAt': value.publishedAt.toUtc().toIso8601String(),
+  if (value.publishedAt case final v?)
+    'publishedAt': v.toUtc().toIso8601String(),
+  if (value.publishedBefore case final v?)
+    'publishedBefore': v.toUtc().toIso8601String(),
   'downloaded': value.downloaded,
   'fetchState': ?value.fetchState,
   'fetchError': ?value.fetchError,

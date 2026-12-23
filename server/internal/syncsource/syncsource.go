@@ -11,12 +11,65 @@ package syncsource
 
 import (
 	"context"
+	"strings"
 	"time"
 )
 
-// HeldEpisodes answers the episodes the catalog holds of the show with an
-// identity, by GUID, each with when it was published (zero for undated).
-type HeldEpisodes func(ctx context.Context, identityKey string) (map[string]time.Time, error)
+// MaxListed is how many entries of a channel or playlist WaxDeck reads,
+// whether it follows, downloads or keeps in sync with the list.
+const MaxListed = 1000
+
+// IsChannel reports whether a show's identity is a YouTube channel's, that
+// of its uploads list, whose id starts with UU. That list is newest first,
+// where a playlist is in whatever order its owner keeps.
+func IsChannel(identityKey string) bool { return strings.HasPrefix(identityKey, "youtube:UU") }
+
+// WithBacklog has a listing made under ctx tell older the GUID of each
+// entry it adds that is no news: it was in the list before, out of reach of
+// the show's listings. One that goes further than those brings such entries,
+// and so does a long list that has changed.
+func WithBacklog(ctx context.Context, older func(guid string)) context.Context {
+	return context.WithValue(ctx, backlogKey{}, older)
+}
+
+// TellBacklog tells WithBacklog's function of an older entry.
+func TellBacklog(ctx context.Context, guid string) {
+	if older, ok := ctx.Value(backlogKey{}).(func(guid string)); ok {
+		older(guid)
+	}
+}
+
+type backlogKey struct{}
+
+// HeldShow is what the catalog holds of a show: its episodes by GUID, and
+// the LastModified the source last answered for it.
+type HeldShow struct {
+	Episodes     map[string]HeldEpisode
+	LastModified string
+}
+
+// HeldEpisode is what the catalog holds of an episode its source listed.
+// Published is zero for an undated one, and Duration that of the file of a
+// downloaded one.
+type HeldEpisode struct {
+	Title       string
+	Description string
+	ImageURL    string
+	Duration    time.Duration
+	Published   time.Time
+}
+
+// HeldEpisodes answers what the catalog holds of the show with an identity,
+// nil for a show it does not have.
+type HeldEpisodes func(ctx context.Context, identityKey string) (*HeldShow, error)
+
+// LocalError is a listing's failure on this server's side, as of its catalog
+// or its own store. WaxBin marks whatever a provider returns as the source's.
+type LocalError struct{ Err error }
+
+func (e *LocalError) Error() string { return e.Err.Error() }
+
+func (e *LocalError) Unwrap() error { return e.Err }
 
 // CatalogAsker is a source that asks held before it lists a show the
 // catalog may have. AskCatalog is called once, before any listing.

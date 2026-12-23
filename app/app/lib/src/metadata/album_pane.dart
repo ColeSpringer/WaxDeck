@@ -231,7 +231,8 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
 
   Widget _body(AlbumDetail album) {
     final l10n = context.l10n;
-    final curation = ref.watch(albumCurationProvider(widget.pid)).value ?? {};
+    final curation =
+        ref.watch(albumCurationProvider(widget.pid)).value?.fields ?? const {};
     final changed = _changed(album);
     return Semantics(
       container: true,
@@ -524,12 +525,14 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
     // scrolled that far.
     final members =
         ref.watch(albumDetailProvider(widget.pid)).value?.itemCount ?? 0;
+    final owed =
+        ref.watch(albumCurationProvider(widget.pid)).value?.namesOwed ?? 0;
     return EntityRenameSection(
       entityType: 'album',
       pid: widget.pid,
       fields: albumRewriteFields,
       seed: ref.watch(_rewriteSeedProvider(widget.pid)),
-      sendsUnchanged: true,
+      owedLabel: owed > 0 ? l10n.musicAlbumRewriteApply(owed) : null,
       onRetrySeed: () => ref.invalidate(_rewriteSeedProvider(widget.pid)),
       copy: RenameSectionCopy(
         title: l10n.musicAlbumRewriteTitle,

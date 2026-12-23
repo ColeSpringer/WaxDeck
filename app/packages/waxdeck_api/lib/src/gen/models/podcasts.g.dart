@@ -20,11 +20,12 @@ class EpisodeDetail extends EpisodeSummary {
     super.artistSortKey,
     super.artUrl,
     required super.showPid,
-    required super.publishedAt,
     required super.downloaded,
     super.season,
     super.episodeNumber,
     super.episodeType,
+    super.publishedAt,
+    super.publishedBefore,
     super.fetchState,
     super.fetchError,
     super.explicit,
@@ -122,11 +123,12 @@ class EpisodeSummary extends ItemSummary {
     super.artistSortKey,
     super.artUrl,
     required this.showPid,
-    required this.publishedAt,
     required this.downloaded,
     this.season,
     this.episodeNumber,
     this.episodeType,
+    this.publishedAt,
+    this.publishedBefore,
     this.fetchState,
     this.fetchError,
     this.explicit = false,
@@ -148,8 +150,17 @@ class EpisodeSummary extends ItemSummary {
   final String? episodeType;
 
   /// Publication time. When the feed declares none, the server substitutes the
-  /// time it first saw the episode, so ordering and paging stay total.
-  final DateTime publishedAt;
+  /// time it first saw the episode, so ordering and paging stay total. Absent
+  /// for a YouTube video that was listed without its date when the show was
+  /// followed, which the show's listing places where the video's own list has
+  /// it.
+  final DateTime? publishedAt;
+
+  /// In the listing of a show that is a YouTube channel, the latest a video
+  /// with no `publishedAt` can have been published: when the last dated one the
+  /// channel lists over it was. Absent where none is over it, and for a
+  /// playlist, whose order says nothing of a video's age.
+  final DateTime? publishedBefore;
 
   /// Whether the audio is on the server. This is not what decides whether the
   /// episode plays: an episode that is not downloaded still streams when

@@ -19,3 +19,9 @@ POST /organize/undo added the new `linked-folder` enum value to the `holds/items
 POST /library/folds/unfold removed the success response with the status `204`
 # A detach that only strips what a file still names leaves no album.
 POST /items/{pid}/detach the response property `oldAlbumPid` became optional for the status `200`
+# A YouTube video listed without its date shows none rather than the day
+# the server first saw it.
+GET /episodes/{pid} the response property `publishedAt` became optional for the status `200`
+GET /podcasts/episodes the response property `items/items/publishedAt` became optional for the status `200`
+GET /podcasts/{pid}/episodes the response property `items/items/publishedAt` became optional for the status `200`
+GET /sync/catalog the response property `entries/items/episode/publishedAt` became optional for the status `200`

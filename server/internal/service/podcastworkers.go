@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/colespringer/waxbin/waxerr"
 
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
+	"github.com/colespringer/waxdeck/server/internal/syncsource"
 )
 
 // Background podcast work: the feed refresh scheduler, the retries of
@@ -245,7 +247,8 @@ func (l *Podcasts) syncShow(ctx context.Context, showPID model.PID, origin syncO
 			return n, nil
 		}
 	}
-	res, err := l.lib.Podcasts().Sync(ctx, showPID)
+	older := map[string]bool{}
+	res, err := l.lib.Podcasts().Sync(syncsource.WithBacklog(ctx, func(guid string) { older[guid] = true }), showPID)
 	now := time.Now().UnixNano()
 	if err != nil {
 		// A ping is a stranger's news and a server-side failure is not the
@@ -309,19 +312,21 @@ func (l *Podcasts) syncShow(ctx context.Context, showPID model.PID, origin syncO
 	if after, gerr := l.lib.Podcasts().Get(ctx, showPID); gerr == nil && after.FeedURL != pod.FeedURL {
 		l.InvalidatePodpingFeeds()
 	}
-	l.recordSyncSuccess(ctx, pod, started, res.EpisodesAdded)
-	return res.EpisodesAdded, nil
+	added := res.EpisodesAdded - len(older)
+	l.recordSyncSuccess(ctx, pod, started, added, older)
+	return added, nil
 }
 
 // recordSyncSuccess records a sync of the show that worked and handles
-// what it added, those the catalog created at or after started.
-func (l *Podcasts) recordSyncSuccess(ctx context.Context, pod *model.Podcast, started int64, added int) {
+// what it added, those the catalog created at or after started. older, by
+// GUID and not in added, came with them as the show's backlog.
+func (l *Podcasts) recordSyncSuccess(ctx context.Context, pod *model.Podcast, started int64, added int, older map[string]bool) {
 	now := time.Now().UnixNano()
 	if err := l.db.RecordFeedSuccess(ctx, string(pod.PID), now); err != nil {
 		l.log.Warn("recording feed success", "show", string(pod.PID), "err", err)
 	}
 	if added > 0 {
-		l.handleArrivals(ctx, pod, started, added)
+		l.handleArrivals(ctx, pod, started, added, older)
 		if err := l.db.EnqueueRetention(ctx, string(pod.PID), now); err != nil {
 			l.log.Warn("queuing retention", "show", string(pod.PID), "err", err)
 		}
@@ -330,8 +335,9 @@ func (l *Podcasts) recordSyncSuccess(ctx context.Context, pod *model.Podcast, st
 
 // handleArrivals tells subscribers what a sync added, those the catalog
 // created at or after since, and queues what their auto-download policies
-// admit, from one read of the subscribers and of the listing.
-func (l *Podcasts) handleArrivals(ctx context.Context, pod *model.Podcast, since int64, added int) {
+// admit, from one read of the subscribers and of the listing. The backlog
+// that came with them, older by GUID, is no news.
+func (l *Podcasts) handleArrivals(ctx context.Context, pod *model.Podcast, since int64, added int, older map[string]bool) {
 	subs, err := l.db.SubscribersByShow(ctx, string(pod.PID))
 	if err != nil {
 		l.log.Warn("listing subscribers", "show", string(pod.PID), "err", err)
@@ -349,6 +355,7 @@ func (l *Podcasts) handleArrivals(ctx context.Context, pod *model.Podcast, since
 		l.log.Warn("listing new episodes", "show", string(pod.PID), "err", err)
 		return
 	}
+	eps = slices.DeleteFunc(eps, func(ep *model.Episode) bool { return older[ep.GUID] })
 	l.notifyArrivals(ctx, pod, subs, eps, since)
 	l.autoDownloadArrivals(ctx, subs, eps, since)
 }
@@ -400,13 +407,15 @@ func (l *Podcasts) syncWithoutVerdict(ctx context.Context, showPID model.PID, or
 }
 
 // feedAtFault reports whether a sync failed on the feed itself: the catalog
-// marks every failure of a feed's provider, and any other is its own.
+// marks every failure of a feed's provider, and any other is its own, as is
+// one the provider had on this server's side.
 func feedAtFault(ctx context.Context, err error) bool {
 	if ctx.Err() != nil || errors.Is(err, context.Canceled) || waxerr.CodeOf(err) == waxerr.CodeCanceled ||
 		kindFromWaxErr(err) == KindMaintenance {
 		return false
 	}
-	return source.IsProviderError(err)
+	_, local := errors.AsType[*syncsource.LocalError](err)
+	return !local && source.IsProviderError(err)
 }
 
 // autoDownloadArrivals queues enclosure fetches for the episodes a sync

@@ -1277,6 +1277,14 @@ paths:
         values into every member file's tags, which is what makes the
         rename survive the next scan; a file that cannot be written is
         reported in `failures` while the rename stands.
+
+
+        An album takes `writeBack` with an empty `fields` too, which
+        renames nothing: the title and album artist its tracks hold go
+        into the files an edit left without them, each track's own, and
+        no other file is written. `outcome` is then `refreshed` and
+        `members` the tracks written. The curation read's `namesOwed`
+        says how many there are.
       tags: [metadata]
       requestBody:
         required: true
@@ -2975,7 +2983,6 @@ components:
       properties:
         fields:
           type: object
-          minProperties: 1
           additionalProperties:
             type: string
           description: >
@@ -2983,6 +2990,7 @@ components:
             `album_artist` for an album or release group, `name` for an
             artist. Any other field or an empty name is refused, `year`
             included: an album's year follows its tracks, so edit theirs.
+            No field at all is refused but for an album with `writeBack`.
         writeBack:
           type: boolean
           default: false
@@ -3096,6 +3104,14 @@ components:
             scan's own.
           items:
             $ref: "#/components/schemas/EntityCuratedField"
+        namesOwed:
+          type: integer
+          description: >
+            How many of an album's tracks have a file without the album
+            title or album artist they hold, as an edit changed it in the
+            catalog alone or its write failed. A rename with `writeBack`
+            and no `fields` writes them. Absent when there are none, for
+            other entities, and to anyone but an administrator.
 
     EntityCuratedField:
       type: object

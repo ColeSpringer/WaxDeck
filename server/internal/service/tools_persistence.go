@@ -359,7 +359,7 @@ func (l *Tools) notifyToolTaskEnd(ctx context.Context, t *wdb.ToolTask) {
 		return
 	}
 	if t.Type == taskTypePlaylistSync {
-		if p := taskParamsOf(t); !p.Asked || l.Playlists.syncTargetRemoved(ctx, p.PlaylistPID) {
+		if p := taskParamsOf(t); !p.Asked && !p.AskedBefore || l.Playlists.syncTargetRemoved(ctx, p.PlaylistPID) {
 			return
 		}
 	}

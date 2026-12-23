@@ -245,6 +245,27 @@ void main() {
     );
   });
 
+  testWidgets('an episode listed without its date keeps the column empty', (
+    tester,
+  ) async {
+    final repo = _repo();
+    repo.episodesByShow[showPid]!.add(
+      testEpisode('tr-undated', title: 'Undated Episode', dated: false),
+    );
+    await _pump(tester, repo);
+
+    String? leadingOf(String title) => tester
+        .widget<MediaListRow>(
+          find.ancestor(
+            of: find.text(title),
+            matching: find.byType(MediaListRow),
+          ),
+        )
+        .leadingText;
+    expect(leadingOf('Fetched Episode'), 'Jul 10');
+    expect(leadingOf('Undated Episode'), '');
+  });
+
   testWidgets('the remove button reclaims a downloaded episode', (
     tester,
   ) async {

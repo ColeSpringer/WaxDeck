@@ -76,15 +76,19 @@ class _MarkOlderPlayedDialogState extends ConsumerState<MarkOlderPlayedDialog> {
     super.dispose();
   }
 
-  /// Every episode of the show, oldest first, so a run interrupted
-  /// halfway has cleared the oldest dots rather than a random scatter.
+  /// The show's episodes from before [cutoff], or all, oldest first, so a
+  /// run interrupted halfway has cleared the oldest dots rather than a
+  /// random scatter, and how many it leaves for want of a date.
   ///
   /// Read straight from the repository rather than from the screen's
   /// listing: the listing holds the pages that were scrolled, and the
   /// backlog this exists for is exactly the part nobody scrolled to.
-  Future<List<EpisodeSummary>> _backlog(DateTime? cutoff) async {
+  Future<({List<EpisodeSummary> episodes, int undated})> _backlog(
+    DateTime? cutoff,
+  ) async {
     final repository = ref.read(repositoryProvider);
     final episodes = <EpisodeSummary>[];
+    var undated = 0;
     String? cursor;
     do {
       final page = await repository.listEpisodes(
@@ -93,15 +97,19 @@ class _MarkOlderPlayedDialogState extends ConsumerState<MarkOlderPlayedDialog> {
         limit: 200,
       );
       for (final episode in page.items) {
-        if (cutoff != null && !episode.publishedAt.isBefore(cutoff)) continue;
         // A feed that declared no duration leaves no position that means
         // finished, so there is nothing to write for it.
         if (episode.durationMs <= 0) continue;
-        episodes.add(episode);
+        final latest = episode.publishedAt ?? episode.publishedBefore;
+        if (cutoff == null || (latest?.isBefore(cutoff) ?? false)) {
+          episodes.add(episode);
+        } else if (episode.publishedAt == null) {
+          undated++;
+        }
       }
       cursor = page.nextCursor;
     } while (cursor != null && !_cancelled);
-    return episodes.reversed.toList();
+    return (episodes: episodes.reversed.toList(), undated: undated);
   }
 
   /// How many checkpoints ride at once.
@@ -146,8 +154,9 @@ class _MarkOlderPlayedDialogState extends ConsumerState<MarkOlderPlayedDialog> {
     // point, so a failure here has nothing to invalidate and its own
     // way out.
     final List<EpisodeSummary> episodes;
+    final int undated;
     try {
-      episodes = await _backlog(_preset.cutoff(DateTime.now()));
+      (:episodes, :undated) = await _backlog(_preset.cutoff(DateTime.now()));
     } on WaxDeckApiException catch (e) {
       if (_cancelled || !mounted) return;
       setState(() {
@@ -216,7 +225,10 @@ class _MarkOlderPlayedDialogState extends ConsumerState<MarkOlderPlayedDialog> {
     }
     closeFinished(route);
     messenger.answer(
-      l10n.podcastMarkedPlayedTotal(done),
+      <String>[
+        l10n.podcastMarkedPlayedTotal(done),
+        if (undated > 0) l10n.podcastMarkOlderUndated(undated),
+      ].join('\n'),
       channel: ShellChannel.markOlder,
     );
   }

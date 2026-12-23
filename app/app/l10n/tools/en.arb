@@ -45,9 +45,16 @@
       }
     }
   },
-  "toolsAcquireTruncated": "Only the first 200 were taken",
+  "toolsAcquireTruncated": "{cap, plural, =0{Only the start of the list was taken} other{Only the first {cap} were taken}}",
   "@toolsAcquireTruncated": {
-    "description": "Note under a finished playlist download: the listing stopped at its 200-item cap, so the rest was not taken."
+    "description": "Note under a finished playlist download: the listing stopped at its cap, so the rest was not taken. {cap} is 0 where the server did not say what it was.",
+    "placeholders": {
+      "cap": {
+        "type": "int",
+        "format": "decimalPattern",
+        "example": "1000"
+      }
+    }
   },
   "toolsActivityBytes": "{activity} ({done} of {total})",
   "@toolsActivityBytes": {
@@ -1098,6 +1105,10 @@
   "toolsWaitOther": "Something passing got in the way.",
   "@toolsWaitOther": {
     "description": "Why a waiting task waits, when the cause has no sentence of its own; the server's words follow."
+  },
+  "toolsWaitOtherDownloads": "Letting other downloads go first.",
+  "@toolsWaitOtherDownloads": {
+    "description": "Why a long download waits: it lets the ones asked for since it started go first, and goes on after them."
   },
   "toolsWaitPutBackBlocked": "A file cannot leave the trash: free its place or fix its folder.",
   "@toolsWaitPutBackBlocked": {

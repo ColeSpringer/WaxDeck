@@ -144,6 +144,7 @@ export 'models/metadata.g.dart'
         EnrichPreview,
         EnrichProposal,
         EntityCuratedField,
+        EntityCuration,
         EntityRenameResult,
         EntityTypeFields,
         FieldProvenance,

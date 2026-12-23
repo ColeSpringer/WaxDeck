@@ -411,11 +411,17 @@ class EntityCuratedField {
 
 /// An entity's curated fields.
 class EntityCuration {
-  const EntityCuration({required this.curated});
+  const EntityCuration({required this.curated, this.namesOwed});
 
   /// Curated fields with provenance. A scalar field that holds a value and has
   /// no row has never been curated; its value is the scan's own.
   final List<EntityCuratedField> curated;
+
+  /// How many of an album's tracks have a file without the album title or album
+  /// artist they hold, as an edit changed it in the catalog alone or its write
+  /// failed. A rename with `writeBack` and no `fields` writes them. Absent when
+  /// there are none, for other entities, and to anyone but an administrator.
+  final int? namesOwed;
 }
 
 /// Entity field edits.
@@ -460,7 +466,8 @@ class EntityRename {
   /// The keying fields to move the entity onto: `album` and `album_artist` for
   /// an album or release group, `name` for an artist. Any other field or an
   /// empty name is refused, `year` included: an album's year follows its
-  /// tracks, so edit theirs.
+  /// tracks, so edit theirs. No field at all is refused but for an album with
+  /// `writeBack`.
   final Map<String, String> fields;
 
   /// Also write the new values into every member file's tags (`ALBUM`,

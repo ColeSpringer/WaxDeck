@@ -1035,24 +1035,30 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
   /// `type/pid`.
   final Map<String, int> entityCurationReads = {};
 
+  /// How many of an album's tracks have a file without its names, by pid.
+  final Map<String, int> namesOwedByPid = {};
+
   @override
-  Future<List<EntityCuratedField>> getEntityCuration(
+  Future<EntityCuration> getEntityCuration(
     String entityType,
     String entityPid,
   ) async {
     final key = '$entityType/$entityPid';
     entityCurationReads[key] = (entityCurationReads[key] ?? 0) + 1;
-    final canned = entityCurationByKey[key];
-    if (canned != null) return canned;
-    return [
-      for (final entry in (entityEditsByKey[key] ?? const {}).entries)
-        EntityCuratedField(
-          field: entry.key,
-          value: entry.value,
-          source: 'user',
-          locked: true,
-        ),
-    ];
+    return EntityCuration(
+      curated:
+          entityCurationByKey[key] ??
+          [
+            for (final entry in (entityEditsByKey[key] ?? const {}).entries)
+              EntityCuratedField(
+                field: entry.key,
+                value: entry.value,
+                source: 'user',
+                locked: true,
+              ),
+          ],
+      namesOwed: namesOwedByPid[entityPid],
+    );
   }
 
   @override

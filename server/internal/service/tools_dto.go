@@ -133,8 +133,10 @@ func toolTaskDTO(t wdb.ToolTask) ToolTaskDTO {
 	}
 	switch {
 	case t.State == taskStateRunning && t.WaitReason != "":
-		dto.WaitReason, dto.RetryAtNS = t.WaitReason, t.LeaseUntilNS
-		dto.CancelRequested = t.CancelRequested
+		dto.WaitReason, dto.CancelRequested = t.WaitReason, t.CancelRequested
+		if t.WaitReason != waitOtherDownloads {
+			dto.RetryAtNS = t.LeaseUntilNS
+		}
 	case t.State == taskStateRunning:
 		// What a wait said, kept for a run that never comes back, is no
 		// news while the task runs.

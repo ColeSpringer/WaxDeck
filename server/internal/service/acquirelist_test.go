@@ -173,6 +173,7 @@ type mixSummary struct {
 	Known       *int     `json:"known"`
 	Skipped     []string `json:"skipped"`
 	Truncated   bool     `json:"truncated"`
+	Limit       int      `json:"limit"`
 	PlaylistPID string   `json:"playlistPid"`
 }
 
@@ -644,8 +645,8 @@ func TestTheCapIsOnTheListingAheadOfWhatIsLeftOut(t *testing.T) {
 	svc.Ingest.acquireItemCap = 3
 	id := acquireMix(t, ctx, svc, uc, "music", "", nil)
 	wantLeftOut(t, ctx, svc, id, 0, "two")
-	if _, sum := summaryOf(t, ctx, svc, id); !sum.Truncated || !slices.Equal(sum.Entries, []string{"one", "three"}) {
-		t.Errorf("summary = %+v, want the first three entries read, cut", sum)
+	if _, sum := summaryOf(t, ctx, svc, id); !sum.Truncated || sum.Limit != 3 || !slices.Equal(sum.Entries, []string{"one", "three"}) {
+		t.Errorf("summary = %+v, want the first three entries read, cut at three", sum)
 	}
 	id = acquireMix(t, ctx, svc, uc, "music", "", nil)
 	wantLeftOut(t, ctx, svc, id, 2, "two")
