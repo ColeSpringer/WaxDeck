@@ -408,6 +408,28 @@ final downloadsOnWifiOnlyProvider = NotifierProvider<DownloadsOnWifiOnly, bool>(
   DownloadsOnWifiOnly.new,
 );
 
+/// The speed this device downloads at, in Mbit/s; 0, the default, for no
+/// limit. The server holds the download to it: playback is never slowed.
+class DownloadSpeed extends IntSetting {
+  static const options = <int>[0, 1, 2, 5, 10, 25];
+
+  @override
+  String get settingKey => ClientSettingKeys.downloadsMaxMbps;
+
+  @override
+  int get defaultValue => 0;
+
+  @override
+  int get minValue => options.first;
+
+  @override
+  int get maxValue => options.last;
+}
+
+final downloadSpeedProvider = NotifierProvider<DownloadSpeed, int>(
+  DownloadSpeed.new,
+);
+
 /// Off by default: deleting somebody's files unasked cannot be undone,
 /// and the downloads screen already offers the manual sweep.
 class AutoRemoveFinished extends BoolSetting {

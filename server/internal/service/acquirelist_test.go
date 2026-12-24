@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -20,6 +22,7 @@ import (
 	catalogerr "github.com/colespringer/waxbin/waxerr"
 	waxtap "github.com/colespringer/waxtap/v3"
 
+	"github.com/colespringer/waxdeck/server/internal/pace"
 	"github.com/colespringer/waxdeck/server/internal/syncsource"
 )
 
@@ -527,6 +530,40 @@ func TestAListSkipsAVideoThatRunsOutItsBound(t *testing.T) {
 	ctx, svc, uc := mixFixture(t, src)
 	svc.Ingest.acquireItemBound = 300 * time.Millisecond
 	wantLeftOut(t, ctx, svc, acquireMix(t, ctx, svc, uc, "music", "", nil), 0, "one")
+}
+
+// What a video waits for its turn under the download limit is no time of its
+// own: a long one under a low limit is not cut off at the bound.
+func TestAWaitForTheDownloadLimitIsNotTheVideosTime(t *testing.T) {
+	t.Parallel()
+	pacer := pace.New()
+	pacer.SetLimits(pace.Limits{Fetch: 8})
+	crawl := pacer.Transport(silence(4<<10), func(*http.Request) bool { return true })
+	src := newMix(t, "one", "two")
+	src.before = func(ctx context.Context, id string) {
+		if id != "one" {
+			return
+		}
+		// 4 KB a second apart, most of three seconds under a bound of half that.
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://audio.example/one", nil)
+		resp, err := crawl.RoundTrip(req)
+		if err == nil {
+			_, err = io.Copy(io.Discard, resp.Body)
+		}
+		if err != nil {
+			t.Errorf("the fetch ended with %v", err)
+		}
+	}
+	ctx, svc, uc := mixFixture(t, src)
+	svc.Ingest.acquireItemBound = 1500 * time.Millisecond
+	wantLeftOut(t, ctx, svc, acquireMix(t, ctx, svc, uc, "music", "", nil), 0)
+}
+
+// silence answers every request with this many bytes.
+type silence int
+
+func (n silence) RoundTrip(r *http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusOK, Request: r, Body: io.NopCloser(bytes.NewReader(make([]byte, n)))}, nil
 }
 
 // A video that went private is held all the same by whoever has it.

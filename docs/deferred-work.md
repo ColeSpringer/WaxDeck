@@ -213,6 +213,39 @@ Every entry carries a gate tag saying what actually blocks it:
   half of that gap, but no provider supplies prose and no catalog field
   holds it, so this stays sequenced behind that rather than behind a
   query.
+- `[in-repo]` **A download in the background goes on by Android's
+  leave.** One begun with the app in front keeps going for six hours of
+  background time, and one that waits for its server or for wifi wakes
+  the app (`Wake.kt`). Two cases still stand until the app is opened or
+  the phone charges. An app swiped away while nothing plays, or dropped
+  by a phone short of memory, has no Flutter engine left to wake. And
+  what begins in the background, every later file of a book among it,
+  runs as a plain job, as everything does where notices are refused.
+  Android gives those some ten minutes in every few hours on battery:
+  stopped there, or for a network lost, a file starts over, and stopped
+  twice it waits for a charger. Real use: a long download under a speed
+  limit, the phone in a pocket. The first wants the download manager and
+  the mirror started from the worker without a screen, with the app's
+  own engine kept from running a second manager beside it. The second
+  wants transfers scheduled as user-initiated jobs, which the plugin
+  offers from Android 14 on (priority 0) for what begins with the app in
+  front.
+- `[third-party]` **Android stopping a transfer costs the file what it
+  had.** background_downloader 9.6.3 deletes the partial file of a
+  worker that Android stops, as it does for one the listener cancels.
+  Android stops one for a lost network too, and does so before the
+  connection itself has broken, which would have kept the file, about as
+  often as not (six times of twelve on Android 16). WaxDeck keeps the
+  item and its finished files and starts that one file over. A Cancel in
+  the notice can read as such a stop too, where the app had gone before:
+  the download is back as the app opens, rather than lost to a stop
+  nobody asked for. Android's own list of works tells the two apart, as
+  it queues again what it stopped, but reading it wants androidx.work in
+  the app. Real use: a long file under a speed limit on a phone that
+  leaves the house. It wants the plugin to report a stop as a failure,
+  with where the file had got to. Without that, the engine could hold
+  the partial file open while its transfer runs, since what is open
+  outlives its deletion, and copy it back.
 - `[in-repo]` **The downloads manager reports what WaxDeck holds and not
   what the device has left.** The storage header adds up used bytes by
   medium, which is the half a listener can act on; the layout also asks

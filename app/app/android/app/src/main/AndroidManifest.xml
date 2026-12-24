@@ -6,8 +6,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <!-- Downloads run as a data-sync foreground service: a background
-         worker stops every nine minutes and re-requests its file, which
-         fails once the file's media URL has expired. -->
+         worker is stopped every nine minutes, for another to go on when
+         Android next lets it. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <!-- The media session's own notification is exempt on 13+; a download's
          progress notification is not, and it is the one the listener asked
@@ -76,6 +76,12 @@
                 <data android:mimeType="audio/*"/>
             </intent-filter>
         </activity>
+        <!-- Runs the app for a moment where a download has waited for its
+             server, for wifi or for a charger. -->
+        <service
+            android:name=".Wake"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <!-- Grants read access to one cache directory, for the share
              cards this app sends out through ACTION_SEND. A receiving
              app runs as another uid, so a plain file: URI is one it

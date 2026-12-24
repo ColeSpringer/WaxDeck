@@ -4,7 +4,14 @@
 enum TransferState {
   complete,
   failed,
+
+  /// By the listener, in its notice.
   canceled,
+
+  /// Stopped by the platform, as Android does after six hours in the
+  /// background. What it had fetched is gone. A cancel in the notice before
+  /// a byte had come reads the same.
+  evicted,
 
   /// Paused and resumable under the same id.
   paused,
@@ -23,6 +30,8 @@ class TransferEvent {
     this.pid,
     this.fileName,
     this.httpStatus,
+    this.passing = false,
+    this.kept = false,
   });
 
   final String taskId;
@@ -46,10 +55,12 @@ class TransferEvent {
   /// URL that has expired.
   final int? httpStatus;
 
-  bool get isTerminal =>
-      state == TransferState.complete ||
-      state == TransferState.failed ||
-      state == TransferState.canceled;
+  /// Whether a failure is one that passes, such as a server restarting or a
+  /// connection lost, and not the file's own or this device's.
+  final bool passing;
+
+  /// Whether a failed transfer can go on from where it stopped.
+  final bool kept;
 }
 
 /// One file to fetch.
@@ -60,13 +71,13 @@ class TransferRequest {
     required this.pid,
     required this.group,
     this.displayName = '',
-    this.staleAt,
+    this.maxKbps,
   });
 
   final String url;
 
-  /// When [url] stops working, on this device's clock.
-  final DateTime? staleAt;
+  /// The speed the server holds [url] to, in kbit/s; null for none.
+  final int? maxKbps;
 
   /// The item this file belongs to.
   final String pid;
@@ -126,17 +137,18 @@ class TrackedTransfer {
     required this.fileName,
     this.state,
     this.path,
-    this.staleAt,
+    this.maxKbps,
   });
 
   final String taskId;
   final String pid;
   final String fileName;
 
-  /// When its URL stops working, where the record says.
-  final DateTime? staleAt;
+  /// The speed its URL is held to, where the record says one.
+  final int? maxKbps;
 
-  /// Null while it runs or waits to; [TransferState.paused] or
+  /// Null while it runs or waits to; [TransferState.paused], as it is too
+  /// where it failed with something to go on from, or
   /// [TransferState.complete] otherwise.
   final TransferState? state;
 
@@ -198,6 +210,10 @@ abstract interface class TransferEnginePort {
   /// what it killed.
   Future<void> recover();
 
+  /// Says whether the app is in front, which on Android decides how long a
+  /// transfer begun now may run.
+  Future<void> inFront(bool front);
+
   /// Says how [group]'s transfers are announced, before any of them start.
   Future<void> describe(TransferGroup group);
 
@@ -205,13 +221,22 @@ abstract interface class TransferEnginePort {
   /// when the platform refuses it.
   Future<String> start(TransferRequest request);
 
-  /// Pauses [taskId], keeping the bytes already fetched. Answers false when
-  /// there was nothing running to pause.
-  Future<bool> pause(String taskId);
+  /// Tells [taskId] to pause, keeping the bytes already fetched. [stopped]
+  /// says when it has.
+  Future<void> pause(String taskId);
 
-  /// Picks a paused or failed transfer back up, from where it stopped if it
-  /// can: on [url] when given, the same file at a fresh address.
-  Future<void> resume(String taskId, {String? url, DateTime? staleAt});
+  /// Completes as a transfer told to pause has stopped, behind its report of
+  /// that, or once it has had its time to, counted from this call: on a phone
+  /// with no network nothing runs that could take the pause. At once for any
+  /// other transfer.
+  Future<void> stopped(String taskId);
+
+  /// Picks a paused or failed transfer back up on [url], the same file at a
+  /// fresh address, held to [maxKbps]: from where it stopped if it can. Only
+  /// when the server is known to answer, as one that cannot connect loses
+  /// what it had. One that has not [stopped] answers false: it may run on, so
+  /// the file needs another.
+  Future<bool> resume(String taskId, {required String url, int? maxKbps});
 
   /// Stops these transfers for good and forgets their records.
   Future<void> cancel(List<String> taskIds);

@@ -82,8 +82,36 @@ enum DownloadFailure {
   /// renewed.
   refused,
 
-  /// The connection or anything else cut it short; trying again may work.
+  /// This device could not keep it: no room left, or no leave to write.
+  device,
+
+  /// Anything else cut it short. A connection lost does not end it.
   interrupted,
+}
+
+/// What an item stands for until its server is asked again.
+enum DownloadWait {
+  /// For an answer: the server gave none, or not the file.
+  server,
+
+  /// For leave: the server says that the account may not download.
+  leave,
+}
+
+/// What an app is to be woken for that its platform puts to sleep in the
+/// background, timers and all, as soon as none of its transfers run.
+enum WakeFor {
+  /// A wait to be over before a server is asked again.
+  retry,
+
+  /// Wifi, or another connection nobody pays for by the byte.
+  wifi,
+
+  /// A charger.
+  charger,
+
+  /// A read to come to its end, which is all it is woken for.
+  reading,
 }
 
 /// Progress of one item's download, 0..1 across all its files.
@@ -95,6 +123,7 @@ class DownloadProgress {
     this.failure,
     this.stopped = false,
     this.paused = false,
+    this.waiting,
   });
 
   final String pid;
@@ -114,6 +143,10 @@ class DownloadProgress {
   /// Held by [DownloadManagerPort.pause], its bytes kept. The event a
   /// resume sends carries the same [fraction] with this false.
   final bool paused;
+
+  /// What it waits for before the server is asked again. Said once, with the
+  /// same [fraction], and again with this null as it goes on.
+  final DownloadWait? waiting;
 }
 
 /// What one downloaded or downloading item looks like to the manager
@@ -130,6 +163,7 @@ class DownloadedItem {
     required this.complete,
     this.paused = false,
     this.active = false,
+    this.waiting,
   });
 
   final String pid;
@@ -153,6 +187,9 @@ class DownloadedItem {
   /// with no transfer), which only a new [DownloadManagerPort.download]
   /// takes up again.
   final bool active;
+
+  /// What it waits for while [active], as [DownloadProgress.waiting] says.
+  final DownloadWait? waiting;
 }
 
 /// The WaxDeck-owned downloads interface (the community plugin stays

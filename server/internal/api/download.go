@@ -7,12 +7,26 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"github.com/colespringer/waxdeck/server/internal/auth"
 	"github.com/colespringer/waxdeck/server/internal/bridge/flow"
+	"github.com/colespringer/waxdeck/server/internal/pace"
 	"github.com/colespringer/waxdeck/server/internal/service"
 )
+
+// deviceRateKey names the speed a device asked its downloads be held to, in
+// kbit/s, on the URLs minted for it. The token does not bind it: a URL without
+// it gives up its own device's limit and no other.
+const deviceRateKey = "rl"
+
+// Playback is h with what it sends counted toward the server's upload limit,
+// which never holds it back: every route that plays audio is one, so that
+// downloads make room for listening.
+func (s *Server) Playback(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) { h(s.pacer.Playback(w), r) }
+}
 
 // ServeDownload serves an item's original bytes for offline use:
 // media-token authenticated (query string, like /media/stream, so
@@ -54,7 +68,8 @@ func (s *Server) ServeDownload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "missing, expired, or wrong media token")
 		return
 	}
-	if _, ok := s.authorizeMediaFor(w, r, claims); !ok {
+	uc, ok := s.authorizeMediaFor(w, r, claims)
+	if !ok {
 		return
 	}
 	var f service.DownloadFile
@@ -91,6 +106,12 @@ func (s *Server) ServeDownload(w http.ResponseWriter, r *http.Request) {
 	disposition := "attachment"
 	if claims.Purpose == auth.PurposeStream {
 		disposition = "inline"
+		w = s.pacer.Playback(w)
+	} else {
+		kbps, _ := strconv.Atoi(q.Get(deviceRateKey))
+		paced, done := s.pacer.Download(r.Context(), w, pace.Download{Account: uc.DownloadsAs(), Device: claims.Cred, DeviceKbps: kbps})
+		defer done()
+		w = paced
 	}
 	w.Header().Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": f.FileName}))
 	// The modtime drives Last-Modified and If-Range; it is the same
@@ -203,7 +224,9 @@ func (s *Server) ServeBackupArchive(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition",
 		mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(path)}))
+	paced, done := s.pacer.Download(r.Context(), w, pace.Download{})
+	defer done()
 	// An archive never changes after it is renamed into place, so the
 	// modtime is a sound validator for Last-Modified and If-Range.
-	http.ServeContent(w, r, "", st.ModTime(), file)
+	http.ServeContent(paced, r, "", st.ModTime(), file)
 }

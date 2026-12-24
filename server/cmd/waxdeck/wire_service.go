@@ -12,6 +12,7 @@ import (
 	"github.com/colespringer/waxdeck/server/internal/auth"
 	"github.com/colespringer/waxdeck/server/internal/db"
 	"github.com/colespringer/waxdeck/server/internal/events"
+	"github.com/colespringer/waxdeck/server/internal/pace"
 	waxproviders "github.com/colespringer/waxdeck/server/internal/providers"
 	"github.com/colespringer/waxdeck/server/internal/service"
 	"github.com/colespringer/waxdeck/server/internal/supervise"
@@ -49,7 +50,8 @@ func newServiceConfig(ctx context.Context, cfg *config, secret []byte, store *db
 	if err != nil {
 		return service.Config{}, err
 	}
-	providers := acquisitionProviders(cfg.acquisition, cfg.core.dataDir, podcastDir, store, log)
+	pacer := pace.New()
+	providers := acquisitionProviders(cfg.acquisition, cfg.core.dataDir, podcastDir, store, pacer, log)
 
 	// The matching engine's candidate source and the server's own
 	// enrichment providers. Key-free providers are always registered;
@@ -100,6 +102,7 @@ func newServiceConfig(ctx context.Context, cfg *config, secret []byte, store *db
 		EnrichmentContact:         cfg.matching.enrichContact,
 		EnrichmentMatchReleases:   cfg.matching.enrichMatch,
 		EnrichmentRetryMissesDays: cfg.matching.enrichRetryDays,
+		Pacer:                     pacer,
 		Logger:                    log,
 	}
 	// Radio's external artwork rung, Deezer first: it answers a title in a

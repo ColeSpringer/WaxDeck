@@ -42,6 +42,14 @@ WaxAction? downloadWaxAction(
     state: const WaxActionState.status(),
     detail: l10n.downloadsHeldForWifi,
   ),
+  // Not at work, so not busy: a press asks the server at once.
+  DownloadTransferring(waiting: true) => WaxAction(
+    label: l10n.downloadsActionWaiting,
+    semanticsId: semanticsId,
+    glyph: WaxIcons.downloads,
+    detail: l10n.downloadsTriesAgain,
+    onPressed: onStart,
+  ),
   // The pill speaks its share as its value, so the name stays put.
   DownloadTransferring(:final fraction) => WaxAction(
     label: l10n.downloadsActionDownloading(_percent(fraction)),
@@ -75,6 +83,7 @@ String _why(AppLocalizations l10n, DownloadFailed failed) =>
       null => switch (failed.reason) {
         DownloadFailure.gone => l10n.downloadsFailedGone,
         DownloadFailure.refused => l10n.downloadsFailedRefused,
+        DownloadFailure.device => l10n.downloadsFailedDevice,
         DownloadFailure.interrupted => l10n.downloadsFailedInterrupted,
       },
     };
@@ -134,6 +143,13 @@ class DownloadAction extends ConsumerWidget {
         semanticsId: semanticsId,
         status: true,
         onPressed: null,
+      ),
+      DownloadTransferring(waiting: true) => WaxIconButton(
+        glyph: WaxIcons.downloads,
+        label: l10n.downloadsActionWaiting,
+        detail: l10n.downloadsTriesAgain,
+        semanticsId: semanticsId,
+        onPressed: start,
       ),
       // Busy rather than a null callback: working, not unavailable.
       DownloadTransferring() => WaxIconButton(

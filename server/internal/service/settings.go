@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"strconv"
@@ -9,24 +10,31 @@ import (
 	"time"
 
 	"github.com/colespringer/waxbin/model"
+
+	"github.com/colespringer/waxdeck/server/internal/pace"
 )
 
 // Settings is the admin settings and the runtime toggles they drive.
 type Settings struct {
 	*core
 	// toggles is the hot-path settings cache (the server's read-only flag,
-	// transcode limits), swapped whole on every write.
+	// transcode and transfer limits), swapped whole on every write.
 	toggles atomic.Value
 	// adminSettingsMu keeps one write to the runtime settings at a time,
 	// so no two reloads of the toggles cache race.
 	adminSettingsMu sync.Mutex
 	// sonicAnalysisDefault mirrors Config.SonicAnalysisDefault.
 	sonicAnalysisDefault bool
+	// pacer keeps to the transfer limits, told of them on every load.
+	pacer *pace.Pacer
 }
 
 func newSettings(c *core, cfg Config) *Settings {
-	return &Settings{core: c, sonicAnalysisDefault: cfg.SonicAnalysisDefault}
+	return &Settings{core: c, sonicAnalysisDefault: cfg.SonicAnalysisDefault, pacer: cmp.Or(cfg.Pacer, pace.New())}
 }
+
+// Pacer is what the server's transfers keep to the limits through.
+func (l *Settings) Pacer() *pace.Pacer { return l.pacer }
 
 // AdminSettings are the runtime-editable server settings.
 type AdminSettings struct {
@@ -76,12 +84,26 @@ type TranscodingLimits struct {
 	DefaultMaxBitrateKbps int
 }
 
+// TransferLimits hold what the server sends and fetches, in kbit/s; zero
+// values mean unlimited.
+type TransferLimits struct {
+	// MaxServeKbps is what goes out altogether: playback counts and is
+	// never slowed.
+	MaxServeKbps int
+	// MaxServePerUserKbps is what one account's downloads get together,
+	// where it has no limit of its own.
+	MaxServePerUserKbps int
+	// MaxFetchKbps is what the server's own downloads get together.
+	MaxFetchKbps int
+}
+
 const (
 	settingReadOnly         = "server:read-only"
 	settingSonicAnalysis    = "similarity:analysis"
 	settingBackupKeep       = "backup:keep-count"
 	settingBackupKeepBytes  = "backup:keep-bytes"
 	settingTranscodeLimits  = "transcode:limits"
+	settingTransferLimits   = "transfer:limits"
 	settingTrashRetention   = "trash:retention-days"
 	settingEnrichWriteTags  = "enrichment:write-tags"
 	settingRadioExternalArt = "radio:external-art"
@@ -101,8 +123,9 @@ const (
 // request (read-only checks on every write surface, transcode limits on
 // every stream). Loaded at Open, swapped whole on every settings write.
 type runtimeToggles struct {
-	readOnly bool
-	limits   TranscodingLimits
+	readOnly  bool
+	limits    TranscodingLimits
+	transfers TransferLimits
 	// sonicAnalysis is nil until an administrator has saved the
 	// setting; the boot default (WAXDECK_SONIC_ANALYSIS) applies then.
 	sonicAnalysis *bool
@@ -147,7 +170,16 @@ func (l *Settings) loadRuntimeToggles(ctx context.Context) {
 			t.limits = lim
 		}
 	}
+	if raw, err := l.db.SettingGet(ctx, settingTransferLimits); err == nil {
+		var lim TransferLimits
+		if err := json.Unmarshal([]byte(raw), &lim); err == nil {
+			t.transfers = lim
+		}
+	}
 	l.toggles.Store(t)
+	l.pacer.SetLimits(pace.Limits{
+		Serve: t.transfers.MaxServeKbps, ServePerUser: t.transfers.MaxServePerUserKbps, Fetch: t.transfers.MaxFetchKbps,
+	})
 	l.Enrichment.loadEnrichSources(ctx)
 }
 
@@ -351,6 +383,34 @@ func (l *Settings) TranscodingLimitsPut(ctx context.Context, actor *UserCtx, lim
 		map[string]any{"maxConcurrent": lim.MaxConcurrent,
 			"maxConcurrentPerUser":  lim.MaxConcurrentPerUser,
 			"defaultMaxBitrateKbps": lim.DefaultMaxBitrateKbps})
+	return lim, nil
+}
+
+// TransferLimitsGet reads the transfer limits.
+func (l *Settings) TransferLimitsGet(ctx context.Context) TransferLimits {
+	return l.currentToggles().transfers
+}
+
+// TransferLimitsPut replaces the transfer limits, which hold at once.
+func (l *Settings) TransferLimitsPut(ctx context.Context, actor *UserCtx, lim TransferLimits) (TransferLimits, error) {
+	if lim.MaxServeKbps < 0 || lim.MaxServePerUserKbps < 0 || lim.MaxFetchKbps < 0 {
+		return TransferLimits{}, errInvalid("limits must not be negative")
+	}
+	raw, err := json.Marshal(lim)
+	if err != nil {
+		return TransferLimits{}, &Error{Kind: KindInternal, Err: err}
+	}
+	// The reload below rebuilds the cache a settings write reloads too.
+	l.adminSettingsMu.Lock()
+	defer l.adminSettingsMu.Unlock()
+	if err := l.db.SettingSet(ctx, settingTransferLimits, string(raw), time.Now().UnixNano()); err != nil {
+		return TransferLimits{}, &Error{Kind: KindInternal, Err: err}
+	}
+	l.loadRuntimeToggles(ctx)
+	l.Audit.Record(ctx, actor, "transfers.update", AuditTarget{Kind: "settings"},
+		map[string]any{"maxServeKbps": lim.MaxServeKbps,
+			"maxServePerUserKbps": lim.MaxServePerUserKbps,
+			"maxFetchKbps":        lim.MaxFetchKbps})
 	return lim, nil
 }
 

@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"errors"
-	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -42,11 +41,9 @@ var errStreamEnded = errors.New("the stream's link no longer serves")
 // response says the player can resume by range, and the long one when it
 // does not. With live set it also asks, at most once every `every` while
 // bytes flow, whether the response should still be going, and ends it
-// when not. It is a respwriter.Writer for the rest: Write and ReadFrom
-// here go below themselves, a stretch at a time, so each starts the
-// answer first.
+// when not.
 type stallBoundWriter struct {
-	respwriter.Writer
+	respwriter.Pieces
 	rc *http.ResponseController
 	// resumable and unresumable are the two stalls; stall is the one in
 	// force, chosen as the answer starts. rangeAsked says the request
@@ -74,6 +71,7 @@ func (s *Server) boundWrites(w http.ResponseWriter, live func() bool) *stallBoun
 		checked:     time.Now(),
 	}
 	bound.Writer = respwriter.Writer{ResponseWriter: w, Before: bound.pick}
+	bound.Turn = func(int64) (int64, error) { return stallBoundChunk, bound.ready() }
 	return bound
 }
 
@@ -131,70 +129,6 @@ func (w *stallBoundWriter) ready() error {
 	}
 	return nil
 }
-
-// Write sends b a stretch at a time, each under a deadline of its own, so
-// a writer above that hands over a large buffer at once holds a slow
-// listener to no more than a stretch either.
-func (w *stallBoundWriter) Write(b []byte) (int, error) {
-	if len(b) == 0 {
-		if err := w.ready(); err != nil {
-			return 0, err
-		}
-		return w.ResponseWriter.Write(b)
-	}
-	var written int
-	for len(b) > 0 {
-		if err := w.ready(); err != nil {
-			return written, err
-		}
-		n, err := w.ResponseWriter.Write(b[:min(len(b), stallBoundChunk)])
-		written += n
-		if err != nil {
-			return written, err
-		}
-		b = b[n:]
-	}
-	return written, nil
-}
-
-// ReadFrom keeps sendfile for a file, which http.ServeContent hands over
-// under one limit, and still renews the deadline: the file goes out a
-// stretch at a time, each under a limit of its own over the file itself,
-// since a limit over a limit is no longer a file to the socket.
-func (w *stallBoundWriter) ReadFrom(src io.Reader) (int64, error) {
-	rf, ok := w.ResponseWriter.(io.ReaderFrom)
-	if !ok {
-		return io.Copy(writeOnly{w}, src)
-	}
-	from, left := src, int64(-1)
-	if lr, ok := src.(*io.LimitedReader); ok {
-		from, left = lr.R, lr.N
-		defer func() { lr.N = max(left, 0) }()
-	}
-	var total int64
-	for left != 0 {
-		if err := w.ready(); err != nil {
-			return total, err
-		}
-		step := int64(stallBoundChunk)
-		if left > 0 {
-			step = min(step, left)
-		}
-		n, err := rf.ReadFrom(io.LimitReader(from, step))
-		total += n
-		if left > 0 {
-			left -= n
-		}
-		if err != nil || n < step {
-			return total, err
-		}
-	}
-	return total, nil
-}
-
-// writeOnly hides every method but Write, so io.Copy into it cannot find
-// a ReadFrom and recurse.
-type writeOnly struct{ io.Writer }
 
 // shareTransfers are the share streams and downloads running now, by
 // share, so a link that ends can end them without waiting for a write or

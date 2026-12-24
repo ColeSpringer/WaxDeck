@@ -39,6 +39,7 @@ UserAccount _account(
   List<String> roles = const ['user'],
   bool disabled = false,
   bool pending = false,
+  Permissions permissions = const Permissions(),
 }) => UserAccount(
   id: id,
   username: username,
@@ -47,6 +48,7 @@ UserAccount _account(
   libraryAccess: const LibraryAccess(mode: 'all'),
   disabled: disabled,
   pending: pending,
+  permissions: permissions,
 );
 
 void main() {
@@ -485,6 +487,132 @@ void main() {
       find.byKey(const Key('user-confirm')),
     );
     expect(confirm.kind, WaxButtonKind.destructive);
+  });
+
+  group('download speed limit', () {
+    Finder box() => find.bySemanticsIdentifier(SemanticsIds.permMaxServe);
+    Finder save() => find.bySemanticsIdentifier(SemanticsIds.userSave);
+
+    String text(WidgetTester tester) => tester
+        .widget<WaxTextField>(
+          waxControl<WaxTextField>(SemanticsIds.permMaxServe),
+        )
+        .controller!
+        .text;
+
+    Future<void> open(WidgetTester tester) async {
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.userRow('us-3')),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Future<FakeRepository> editor(
+      WidgetTester tester,
+      int? limit, {
+      List<TagRule> deny = const [],
+    }) async {
+      tester.view.physicalSize = const Size(1200, 4000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final repo = FakeRepository();
+      repo.usersById['us-3'] = _account(
+        'us-3',
+        username: 'merry',
+        permissions: Permissions(maxServeKbps: limit, tagDeny: deny),
+      );
+      await _mount(tester, repo);
+      await tester.pumpAndSettle();
+      await open(tester);
+      return repo;
+    }
+
+    Future<void> saveIt(WidgetTester tester) async {
+      // A focused field scrolls itself back into view.
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(save());
+      await tester.pumpAndSettle();
+      await tester.tap(save());
+      await tester.pumpAndSettle();
+    }
+
+    int? stored(FakeRepository repo) =>
+        repo.usersById['us-3']!.permissions.maxServeKbps;
+
+    testWidgets('is shown and saved in Mbit/s', (tester) async {
+      final repo = await editor(tester, null);
+      expect(text(tester), '');
+      expect(
+        find.descendant(
+          of: box(),
+          matching: find.text('Empty keeps the server default'),
+        ),
+        findsOneWidget,
+      );
+      // A 0 lifts the server's own limits, and not an account's.
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is WaxInfoTip &&
+              widget.message == 'For no limit, enter a high number, not 0.',
+        ),
+        findsOneWidget,
+      );
+
+      await tester.enterText(box(), '2,5');
+      await tester.pump();
+      await saveIt(tester);
+      expect(stored(repo), 2500);
+
+      await open(tester);
+      expect(text(tester), '2.5');
+    });
+
+    testWidgets('is kept by a save that does not touch it', (tester) async {
+      final repo = await editor(tester, 1536);
+      expect(text(tester), '1.536');
+
+      await saveIt(tester);
+
+      expect(stored(repo), 1536);
+    });
+
+    testWidgets('is lifted by an emptied field or a 0', (tester) async {
+      for (final typed in ['', '0']) {
+        final repo = await editor(tester, 1536);
+        await tester.enterText(box(), typed);
+        await saveIt(tester);
+        expect(stored(repo), isNull, reason: '"$typed"');
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    });
+
+    testWidgets('text that is no number saves nothing and is shown', (
+      tester,
+    ) async {
+      // Rules enough to put the button well below the field, in a window
+      // that cannot hold both.
+      final repo = await editor(
+        tester,
+        1536,
+        deny: [for (var i = 0; i < 60; i++) TagRule(key: 'ADVISORYTAG$i')],
+      );
+      tester.view.physicalSize = const Size(1200, 600);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(box());
+      await tester.pumpAndSettle();
+      await tester.enterText(box(), 'fast');
+      await saveIt(tester);
+
+      expect(stored(repo), 1536);
+      expect(save(), findsOneWidget, reason: 'the editor stays');
+      final error = find.text('Enter a number, such as 2.5');
+      expect(error, findsOneWidget);
+      // Brought back into view, not left above the fold.
+      expect(tester.getRect(error).top, greaterThanOrEqualTo(0));
+      expect(tester.getRect(error).bottom, lessThanOrEqualTo(600));
+    });
   });
 }
 

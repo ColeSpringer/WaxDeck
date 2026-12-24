@@ -218,6 +218,7 @@ class Permissions {
     this.sharedOutputs = true,
     this.managePodcasts = true,
     this.maxTranscodeKbps,
+    this.maxServeKbps,
     this.tagAllow = const [],
     this.tagDeny = const [],
   });
@@ -247,6 +248,10 @@ class Permissions {
   /// Per-account transcode bitrate ceiling in kbit/s, overriding the server
   /// default. Absent or 0 means the server default applies.
   final int? maxTranscodeKbps;
+
+  /// What the account's downloads get together, in kbit/s, overriding the
+  /// server's `maxServePerUserKbps`. Absent or 0 means the server's applies.
+  final int? maxServeKbps;
 
   /// When non-empty, only items matching every rule are visible to the account
   /// (kids-mode allow-listing). Applies to music and audiobook items; podcast

@@ -14,6 +14,7 @@ import (
 
 	"github.com/colespringer/waxdeck/server/internal/auth"
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
+	"github.com/colespringer/waxdeck/server/internal/pace"
 )
 
 // User is an account as the service answers it: an Account's, one named
@@ -385,6 +386,7 @@ func (l *Identity) UpdateAccount(ctx context.Context, id string, upd AccountUpda
 		}
 		return nil, &Error{Kind: KindInternal, Err: err}
 	}
+	l.Settings.pacer.SetAccount(pace.Account{ID: u.ID, Kbps: int(u.MaxServeKbps), Exempt: hasRole(u.Roles, "admin")})
 	if rightsChanged {
 		l.emitUserEvent(ctx, u.ID, eventAccount, "")
 	}
@@ -429,6 +431,7 @@ func AccountChanges(before, after *Account) map[string]map[string]any {
 	record("permissions.managePodcasts", pb.ManagePodcasts == pa.ManagePodcasts, pb.ManagePodcasts, pa.ManagePodcasts)
 	record("permissions.maxTranscodeKbps", pb.MaxTranscodeKbps == pa.MaxTranscodeKbps,
 		pb.MaxTranscodeKbps, pa.MaxTranscodeKbps)
+	record("permissions.maxServeKbps", pb.MaxServeKbps == pa.MaxServeKbps, pb.MaxServeKbps, pa.MaxServeKbps)
 	record("permissions.tagAllow", slices.Equal(pb.TagAllow, pa.TagAllow), rules(pb.TagAllow), rules(pa.TagAllow))
 	record("permissions.tagDeny", slices.Equal(pb.TagDeny, pa.TagDeny), rules(pb.TagDeny), rules(pa.TagDeny))
 	return changes
@@ -450,6 +453,7 @@ func AccountGrants(a *Account) map[string]any {
 		"permissions.sharedOutputs":    p.SharedOutputs,
 		"permissions.managePodcasts":   p.ManagePodcasts,
 		"permissions.maxTranscodeKbps": p.MaxTranscodeKbps,
+		"permissions.maxServeKbps":     p.MaxServeKbps,
 		"permissions.tagAllow":         append([]TagRule{}, p.TagAllow...),
 		"permissions.tagDeny":          append([]TagRule{}, p.TagDeny...),
 	}

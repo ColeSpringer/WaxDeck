@@ -156,6 +156,7 @@ void main() {
     ArtworkStore? store,
     FakeEngine? engine,
     List<Override> extra = const <Override>[],
+    Widget screen = const DownloadsScreen(),
   }) async {
     downloads.setStored(stored);
     final db = mirror ?? await _mirror();
@@ -173,7 +174,7 @@ void main() {
     final repo = ArtUnderBase(_base);
     await pumpApp(
       tester,
-      const DownloadsScreen(),
+      screen,
       container: appContainer(
         repo: repo,
         engine: engine,
@@ -296,7 +297,9 @@ void main() {
     await _tap(tester, SemanticsIds.downloadsClearAll);
     await tester.tap(find.text('Remove all'));
     await tester.pumpAndSettle();
-    expect(downloads.removed, containsAll(<String>[_track, _book]));
+    // The last one asked for first: the manager gives a place that comes free
+    // to the next in line.
+    expect(downloads.removed, <String>[_book, _track]);
     expect(artwork.unpinned, containsAll(<String>[_track, _book]));
   });
 
@@ -838,15 +841,105 @@ void main() {
 
       MediaTileData row() =>
           tester.widget<MediaListRow>(find.byType(MediaListRow).first).data;
-      expect(row().trailingDetail, 'Waiting for wifi');
+      expect(row().status, 'Waiting for wifi');
       expect(
-        row().trailingDetailSpoken,
+        row().statusSpoken,
         'Waiting for wifi. Download on wifi only is on',
       );
 
       net.move(ConnectionCost.unmetered);
       await tester.pumpAndSettle();
-      expect(row().trailingDetail, isNull);
+      expect(row().status, isNull);
+    });
+
+    testWidgets('a transfer that waits for its server says so until it goes '
+        'on, and for wifi first', (tester) async {
+      final net = _Net();
+      final gate = WifiOnlyGate(connectivity: net, wifiOnly: () => true);
+      addTearDown(gate.dispose);
+      DownloadedItem item(DownloadWait? waiting) => DownloadedItem(
+        pid: _book,
+        sizeBytes: 4194304,
+        files: 3,
+        complete: false,
+        active: true,
+        waiting: waiting,
+      );
+      await pump(
+        tester,
+        stored: <DownloadedItem>[item(DownloadWait.server)],
+        gate: gate,
+      );
+      MediaTileData row() =>
+          tester.widget<MediaListRow>(find.byType(MediaListRow).first).data;
+      expect(row().status, 'Waiting for wifi');
+
+      net.move(ConnectionCost.unmetered);
+      await tester.pumpAndSettle();
+      expect(row().status, 'Waiting for server');
+      expect(row().statusSpoken, 'Waiting for server. Tries again by itself');
+
+      for (final (waiting, words) in [
+        (null, null),
+        (DownloadWait.server, 'Waiting for server'),
+        (DownloadWait.leave, 'The server refused the download'),
+      ]) {
+        downloads.setStored(<DownloadedItem>[item(waiting)]);
+        downloads.emit(
+          DownloadProgress(
+            pid: _book,
+            fraction: 0.4,
+            complete: false,
+            waiting: waiting,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(row().status, words);
+        expect(row().progress, closeTo(0.4, 0.001));
+      }
+      await _tap(tester, SemanticsIds.downloadPause(_book));
+      expect(row().status, isNull);
+    });
+
+    testWidgets('what happened with the screen closed is there as it opens '
+        'again', (tester) async {
+      final open = ValueNotifier(true);
+      addTearDown(open.dispose);
+      DownloadedItem item(DownloadWait? waiting) => DownloadedItem(
+        pid: _book,
+        sizeBytes: 4194304,
+        files: 3,
+        complete: false,
+        active: true,
+        waiting: waiting,
+      );
+      await pump(
+        tester,
+        stored: <DownloadedItem>[item(null)],
+        screen: ValueListenableBuilder(
+          valueListenable: open,
+          builder: (_, open, _) =>
+              open ? const DownloadsScreen() : const SizedBox.shrink(),
+        ),
+      );
+      open.value = false;
+      await tester.pumpAndSettle();
+      downloads.setStored(<DownloadedItem>[item(DownloadWait.server)]);
+      downloads.emit(
+        const DownloadProgress(
+          pid: _book,
+          fraction: 0.4,
+          complete: false,
+          waiting: DownloadWait.server,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      open.value = true;
+      await tester.pumpAndSettle();
+
+      final row = tester.widget<MediaListRow>(find.byType(MediaListRow).first);
+      expect(row.data.status, 'Waiting for server');
     });
 
     testWidgets('every row reads the one gate, and no row asks the device', (
@@ -874,7 +967,7 @@ void main() {
 
       final rows = tester.widgetList<MediaListRow>(find.byType(MediaListRow));
       expect(
-        [for (final r in rows) r.data.trailingDetail],
+        [for (final r in rows) r.data.status],
         ['Waiting for wifi', 'Waiting for wifi'],
       );
       expect(net.asked, 1);
@@ -902,14 +995,14 @@ void main() {
       );
       MediaTileData row() =>
           tester.widget<MediaListRow>(find.byType(MediaListRow).first).data;
-      expect(row().trailingDetail, 'Waiting for wifi');
+      expect(row().status, 'Waiting for wifi');
 
       await _tap(tester, SemanticsIds.downloadPause(_book));
-      expect(row().trailingDetail, isNull);
-      expect(row().trailingDetailSpoken, isNull);
+      expect(row().status, isNull);
+      expect(row().statusSpoken, isNull);
 
       await _tap(tester, SemanticsIds.downloadResume(_book));
-      expect(row().trailingDetail, 'Waiting for wifi');
+      expect(row().status, 'Waiting for wifi');
     });
 
     testWidgets('a pause keeps the bar where it was and reloads the row', (
@@ -979,8 +1072,8 @@ void main() {
       );
 
       final row = tester.widget<MediaListRow>(find.byType(MediaListRow).first);
-      expect(row.data.trailingDetail, isNull);
-      expect(row.data.trailingDetailSpoken, isNull);
+      expect(row.data.status, isNull);
+      expect(row.data.statusSpoken, isNull);
     });
 
     testWidgets('a bar moves as the stream reports', (tester) async {
@@ -1025,13 +1118,13 @@ void main() {
       );
       MediaTileData row() =>
           tester.widget<MediaListRow>(find.byType(MediaListRow).first).data;
-      expect(row().trailingDetail, isNull);
+      expect(row().status, isNull);
 
       await _tap(tester, SemanticsIds.downloadResume(_book));
 
       expect(downloads.resumed, [_book]);
       expect(_byId(SemanticsIds.downloadPause(_book)), findsOneWidget);
-      expect(row().trailingDetail, 'Waiting for wifi');
+      expect(row().status, 'Waiting for wifi');
     });
 
     testWidgets('a pause from an earlier visit, resumed with the gate shut, '
@@ -1074,7 +1167,7 @@ void main() {
       MediaTileData row() =>
           tester.widget<MediaListRow>(find.byType(MediaListRow).first).data;
       await _tap(tester, SemanticsIds.downloadPause(_book));
-      expect(row().trailingDetail, isNull);
+      expect(row().status, isNull);
 
       // Leaving the screen takes the progress fold with it; the list of
       // what is held outlives it.
@@ -1086,7 +1179,7 @@ void main() {
 
       expect(downloads.resumed, [_book]);
       expect(_byId(SemanticsIds.downloadPause(_book)), findsOneWidget);
-      expect(row().trailingDetail, 'Waiting for wifi');
+      expect(row().status, 'Waiting for wifi');
     });
   });
 

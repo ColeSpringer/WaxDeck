@@ -404,6 +404,13 @@ List<SettingEntry> settingsEntries(AppLocalizations l10n) => <SettingEntry>[
     nativeOnly: true,
   ),
   SettingEntry(
+    id: 'downloads-speed',
+    title: l10n.settingsDownloadSpeedTitle,
+    section: SettingsSection.downloads,
+    keywords: _words(l10n.settingsDownloadSpeedKeywords),
+    nativeOnly: true,
+  ),
+  SettingEntry(
     id: 'auto-remove-finished',
     title: l10n.settingsAutoRemoveFinishedTitle,
     section: SettingsSection.downloads,

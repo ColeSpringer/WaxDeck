@@ -15,6 +15,7 @@ import (
 
 	"github.com/colespringer/waxdeck/server/internal/bridge/flow"
 	"github.com/colespringer/waxdeck/server/internal/httpcache"
+	"github.com/colespringer/waxdeck/server/internal/pace"
 	"github.com/colespringer/waxdeck/server/internal/pagetext"
 	"github.com/colespringer/waxdeck/server/internal/respwriter"
 	"github.com/colespringer/waxdeck/server/internal/service"
@@ -431,7 +432,11 @@ func (s *Server) ServeShareDownload(w http.ResponseWriter, r *http.Request) {
 	defer release()
 	bound, r, over := s.beginShareTransfer(w, r, id, pub.Share.ExpiresAt)
 	defer over()
-	s.serveShareFile(bound, r, it.PID, true)
+	// In front of the stall bound, so a wait for the transfer limits is no
+	// time the visitor takes.
+	paced, done := s.pacer.Download(r.Context(), bound, pace.Download{Account: pub.DownloadsAs})
+	defer done()
+	s.serveShareFile(paced, r, it.PID, true)
 }
 
 // ServeShareArt serves the share's representative artwork.

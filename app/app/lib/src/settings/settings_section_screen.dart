@@ -937,6 +937,24 @@ class _DownloadsBody extends ConsumerWidget {
                 ),
               ),
               SettingAnchor(
+                id: 'downloads-speed',
+                child: WaxSettingRow(
+                  title: l10n.settingsDownloadSpeedTitle,
+                  control: WaxChoice<int>(
+                    value: ref.watch(downloadSpeedProvider),
+                    options: DownloadSpeed.options,
+                    labelFor: (mbps) => mbps == 0
+                        ? l10n.settingsDownloadSpeedNone
+                        : l10n.formatMbps(mbps),
+                    label: l10n.settingsDownloadSpeedTitle,
+                    semanticsId: SemanticsIds.setting('downloads-speed'),
+                    optionSemanticsIdFor: (mbps) =>
+                        SemanticsIds.settingOption('downloads-speed', mbps),
+                    onChanged: ref.read(downloadSpeedProvider.notifier).set,
+                  ),
+                ),
+              ),
+              SettingAnchor(
                 id: 'auto-remove-finished',
                 child: WaxSettingRow(
                   title: l10n.settingsAutoRemoveFinishedTitle,

@@ -345,6 +345,23 @@ mixin FakeAdmin on FakeRepositoryState implements AdminApi {
     return limits;
   }
 
+  TransferLimits transferLimits = const TransferLimits(
+    maxServeKbps: 0,
+    maxServePerUserKbps: 0,
+    maxFetchKbps: 0,
+  );
+
+  @override
+  Future<TransferLimits> getTransferLimits() async => transferLimits;
+
+  @override
+  Future<TransferLimits> putTransferLimits(TransferLimits limits) async {
+    final error = adminError;
+    if (error != null) throw error;
+    transferLimits = limits;
+    return limits;
+  }
+
   /// Engine-backed sessions the server reports in flight, how many of
   /// them are gapless queues, and how many times it has been asked (the
   /// screen reads once and again on demand, never on a timer).

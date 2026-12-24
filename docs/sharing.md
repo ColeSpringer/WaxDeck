@@ -82,6 +82,9 @@ A public link must never become a free resource faucet, so:
   with a page, a document, a picture or a playlist instead is refused,
   and media responses tell the browser not to treat them as anything
   else.
+- Downloads count against the
+  [transfer limits](admin-and-ops.md#transfer-limits) of the account
+  that made the link.
 - Each link serves a small number of concurrent streams and
   downloads; more listeners get a try-again answer. A visitor who
   stops reading is let go, so a stalled one cannot hold a link's

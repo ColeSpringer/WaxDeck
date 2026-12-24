@@ -19,6 +19,8 @@ class BackgroundDownloadManager implements DownloadManagerPort {
     DateTime Function() clock = DateTime.now,
     int maxRunning = 3,
     Timer Function(Duration, void Function()) timer = Timer.new,
+    int? Function()? maxKbps,
+    void Function(WakeFor what, Duration wait)? wake,
   }) {
     throw UnsupportedError('downloads are not supported on the web build');
   }
@@ -68,4 +70,12 @@ class BackgroundDownloadManager implements DownloadManagerPort {
   Future<void> recover() => throw UnsupportedError('web');
 
   void serverChanged() => throw UnsupportedError('web');
+
+  void speedChanged() => throw UnsupportedError('web');
+
+  void askAgain() => throw UnsupportedError('web');
+
+  void inFront(bool front) => throw UnsupportedError('web');
+
+  Future<void> woken(WakeFor what) => throw UnsupportedError('web');
 }

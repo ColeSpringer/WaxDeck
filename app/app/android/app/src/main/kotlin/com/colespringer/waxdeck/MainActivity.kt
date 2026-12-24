@@ -33,6 +33,7 @@ import java.util.concurrent.RejectedExecutionException
 // the pace and nothing - here, in the messenger's encode, or Dart-side
 // - ever holds a whole tree. The channel stays a capability grant: the
 // extension filter, ordering, and the transfer are Dart-side.
+// waxdeck/wake has the app run again after a wait; see Wake.
 class MainActivity : AudioServiceActivity() {
     private val pendingShares = ArrayDeque<Map<String, Any?>>()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -70,6 +71,21 @@ class MainActivity : AudioServiceActivity() {
                     else -> result.notImplemented()
                 }
             }
+        val wake = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "waxdeck/wake")
+        Wake.app = wake
+        wake.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "after" -> {
+                    Wake.after(
+                        applicationContext,
+                        what = call.argument<String>("for")!!,
+                        seconds = call.argument<Number>("seconds")!!.toLong(),
+                    )
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "waxdeck/saf")
             .setMethodCallHandler { call, result ->
                 when (call.method) {

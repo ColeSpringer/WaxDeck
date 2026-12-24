@@ -70,6 +70,24 @@ final transcodingLimitsProvider =
       retry: retryUnlessRefused,
     );
 
+/// Transfer speed limits: what the server sends and what it fetches.
+class TransferLimitsController extends AsyncNotifier<TransferLimits> {
+  @override
+  Future<TransferLimits> build() =>
+      ref.watch(repositoryProvider).getTransferLimits();
+
+  Future<void> save(TransferLimits limits) async {
+    final stored = await ref.read(repositoryProvider).putTransferLimits(limits);
+    state = AsyncData(stored);
+  }
+}
+
+final transferLimitsProvider =
+    AsyncNotifierProvider<TransferLimitsController, TransferLimits>(
+      TransferLimitsController.new,
+      retry: retryUnlessRefused,
+    );
+
 /// What the transcoder is doing right now, read once when the settings
 /// screen opens and again when somebody asks.
 ///

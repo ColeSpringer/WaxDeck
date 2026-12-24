@@ -815,6 +815,7 @@ table users
   column display_name|TEXT|notnull=1|default=''|pk=0
   column id|TEXT|notnull=0|default=<none>|pk=1
   column library_access|TEXT|notnull=1|default='all'|pk=0
+  column max_serve_kbps|INTEGER|notnull=1|default=0|pk=0
   column max_transcode_kbps|INTEGER|notnull=1|default=0|pk=0
   column password_hash|TEXT|notnull=1|default=''|pk=0
   column pending|INTEGER|notnull=1|default=0|pk=0

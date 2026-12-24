@@ -203,6 +203,9 @@ func permissionsFromGen(p Permissions) service.Permissions {
 	if p.MaxTranscodeKbps != nil {
 		out.MaxTranscodeKbps = int64(*p.MaxTranscodeKbps)
 	}
+	if p.MaxServeKbps != nil {
+		out.MaxServeKbps = int64(*p.MaxServeKbps)
+	}
 	if p.TagAllow != nil {
 		for _, r := range *p.TagAllow {
 			out.TagAllow = append(out.TagAllow, service.TagRule{Key: r.Key, Value: deref(r.Value)})
@@ -227,6 +230,9 @@ func permissionsJSON(p service.Permissions) Permissions {
 	}
 	if p.MaxTranscodeKbps > 0 {
 		out.MaxTranscodeKbps = new(int(p.MaxTranscodeKbps))
+	}
+	if p.MaxServeKbps > 0 {
+		out.MaxServeKbps = new(int(p.MaxServeKbps))
 	}
 	if len(p.TagAllow) > 0 {
 		rules := tagRulesJSON(p.TagAllow)

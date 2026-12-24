@@ -12,6 +12,7 @@ import (
 	"github.com/oklog/ulid/v2"
 
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
+	"github.com/colespringer/waxdeck/server/internal/pace"
 )
 
 // Public share links. A share row names a target the owner could see
@@ -51,6 +52,7 @@ type SharePublic struct {
 	Items       []ItemSummary // members the owner reaches, play order
 	ArtItemPID  string        // API pid whose artwork represents the page
 	OwnerUserID string        // billing identity for transcode gating
+	DownloadsAs pace.Account  // whose transfer limit its downloads count against
 	// Audio says how each member plays, by member pid. A member it does
 	// not name plays no way at all.
 	Audio map[string]ShareAudio
@@ -357,7 +359,7 @@ func (l *Reads) ResolveShare(ctx context.Context, shareID string) (*SharePublic,
 		}
 		return nil, err
 	}
-	pub := &SharePublic{Share: shareInfo(*row), OwnerUserID: row.UserID}
+	pub := &SharePublic{Share: shareInfo(*row), OwnerUserID: row.UserID, DownloadsAs: owner.DownloadsAs()}
 	_, pid, ok := parseAPIPID(row.TargetPID)
 	if !ok {
 		return nil, errNotFound("no such share")

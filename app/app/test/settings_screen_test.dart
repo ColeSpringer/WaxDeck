@@ -14,6 +14,7 @@ import 'package:waxdeck/src/settings/settings_screen.dart';
 import 'package:waxdeck/src/settings/settings_section_screen.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
+import 'package:waxdeck_data/waxdeck_data.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import 'app_host.dart';
@@ -1646,6 +1647,41 @@ void main() {
       );
       expect(find.text('Reduce motion'), findsOneWidget);
       expect(find.text('Screen readers'), findsNothing);
+    });
+  });
+
+  group('the downloads section', () {
+    testWidgets('a download speed is chosen and stored on this device', (
+      tester,
+    ) async {
+      _tallWindow(tester);
+      final store = MemoryClientSettingsStore();
+      final repo = _signedInRepo();
+      await pumpApp(
+        tester,
+        const SettingsSectionScreen(section: SettingsSection.downloads),
+        container: appContainer(repo: repo, settings: store),
+      );
+      final row = find.bySemanticsIdentifier(
+        SemanticsIds.setting('downloads-speed'),
+      );
+      expect(find.text('No limit'), findsOneWidget);
+
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      for (final option in ['1 Mbit/s', '5 Mbit/s', '10 Mbit/s']) {
+        expect(find.text(option), findsOneWidget, reason: option);
+      }
+      await tester.tap(
+        find.bySemanticsIdentifier(
+          SemanticsIds.settingOption('downloads-speed', 2),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('2 Mbit/s'), findsOneWidget);
+      expect(await store.read(ClientSettingKeys.downloadsMaxMbps), '2');
+      expect(repo.putPrefsCalls, isEmpty);
     });
   });
 

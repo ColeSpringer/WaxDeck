@@ -21,8 +21,11 @@ class FakeTransferEngine implements TransferEnginePort {
   final paused = <String>[];
   final resumed = <String>[];
 
-  /// The URL each resume was handed, null where it kept its own.
-  final resumedWith = <String?>[];
+  /// The URL each resume was handed.
+  final resumedWith = <String>[];
+
+  /// The speed each resume's URL was said to be at.
+  final resumedAt = <int?>[];
   final described = <TransferGroup>[];
 
   /// Every call that touches a transfer or its notification, in order.
@@ -42,8 +45,14 @@ class FakeTransferEngine implements TransferEnginePort {
   /// Ids handed out, in order.
   final ids = <String>[];
 
-  /// What [pause] answers.
-  bool pausable = true;
+  /// Set, a paused transfer never says it stopped.
+  bool stuck = false;
+
+  /// Held open, a paused transfer has not said that it stopped yet.
+  Completer<void>? stopGate;
+
+  /// Those told to pause that nobody has waited for since.
+  final _unasked = <String>{};
 
   /// Set, a start is refused.
   bool refuse = false;
@@ -93,6 +102,12 @@ class FakeTransferEngine implements TransferEnginePort {
     recovered++;
   }
 
+  /// What it was last told of the app's place.
+  bool? front;
+
+  @override
+  Future<void> inFront(bool front) async => this.front = front;
+
   @override
   Future<void> describe(TransferGroup group) async {
     if (describeGate case final gate?) await gate.future;
@@ -111,15 +126,28 @@ class FakeTransferEngine implements TransferEnginePort {
   }
 
   @override
-  Future<bool> pause(String taskId) async {
+  Future<void> pause(String taskId) async {
     paused.add(taskId);
-    return pausable;
+    _unasked.add(taskId);
   }
 
   @override
-  Future<void> resume(String taskId, {String? url, DateTime? staleAt}) async {
+  Future<void> stopped(String taskId) async {
+    await stopGate?.future;
+    _unasked.remove(taskId);
+  }
+
+  @override
+  Future<bool> resume(
+    String taskId, {
+    required String url,
+    int? maxKbps,
+  }) async {
+    if (stuck || _unasked.contains(taskId)) return false;
     resumed.add(taskId);
     resumedWith.add(url);
+    resumedAt.add(maxKbps);
+    return true;
   }
 
   @override
@@ -147,6 +175,8 @@ class FakeTransferEngine implements TransferEnginePort {
     String? pid,
     String? fileName,
     int? httpStatus,
+    bool passing = false,
+    bool kept = false,
   }) async {
     _events.add(
       TransferEvent(
@@ -157,6 +187,8 @@ class FakeTransferEngine implements TransferEnginePort {
         pid: pid,
         fileName: fileName,
         httpStatus: httpStatus,
+        passing: passing,
+        kept: kept,
       ),
     );
     await pumpEventQueue();
@@ -183,8 +215,9 @@ class _DownloadRepository extends ScriptedRepository {
   Object? infoError;
 
   @override
-  Future<DownloadInfo> getDownloadInfo(String pid) async {
+  Future<DownloadInfo> getDownloadInfo(String pid, {int? maxKbps}) async {
     fetched.add(pid);
+    speeds.add(maxKbps);
     await (holdFor[pid] ?? infoGate)?.future;
     final error = infoError;
     if (error != null) throw error;
@@ -192,9 +225,30 @@ class _DownloadRepository extends ScriptedRepository {
     if (info == null) {
       throw const WaxDeckApiException(code: 'not-found', message: 'no item');
     }
-    return info;
+    return maxKbps == null ? info : _held(info, maxKbps);
   }
+
+  /// The speed each download-info read asked for.
+  final speeds = <int?>[];
 }
+
+/// [info] as the server answers it for a speed: URLs of its own.
+DownloadInfo _held(DownloadInfo info, int maxKbps) => DownloadInfo(
+  pid: info.pid,
+  files: <DownloadFileInfo>[
+    for (final f in info.files)
+      DownloadFileInfo(
+        url: '${f.url}?maxKbps=$maxKbps',
+        mimeType: f.mimeType,
+        sizeBytes: f.sizeBytes,
+        fileName: f.fileName,
+        essenceHash: f.essenceHash,
+        etag: f.etag,
+        durationMs: f.durationMs,
+      ),
+  ],
+  expiresAt: info.expiresAt,
+);
 
 DownloadInfo _info(
   String pid, {
@@ -315,6 +369,9 @@ class _Timers {
   }
 }
 
+/// A server out of reach.
+const _away = WaxDeckApiException(code: 'transport', message: 'offline');
+
 class _FakeTimer implements Timer {
   _FakeTimer(this.wait, this._fire);
 
@@ -350,6 +407,12 @@ void main() {
   /// Before the default download-info's URLs expire.
   var now = DateTime.utc(2026, 7, 29, 12);
 
+  /// The device's download speed, in kbit/s; null for no limit.
+  int? speed;
+
+  /// When the platform was told to run the app again, and on what.
+  late List<(WakeFor, Duration)> wakes;
+
   BackgroundDownloadManager build({
     int maxRunning = 3,
     bool Function(List<File> files)? foldsCase,
@@ -363,6 +426,8 @@ void main() {
       clock: () => now,
       maxRunning: maxRunning,
       timer: timers.call,
+      maxKbps: () => speed,
+      wake: (what, wait) => wakes.add((what, wait)),
       foldsCase: foldsCase,
     );
     engine.settle = () => built.settled;
@@ -377,6 +442,8 @@ void main() {
     repo = _DownloadRepository();
     timers = _Timers();
     now = DateTime.utc(2026, 7, 29, 12);
+    speed = null;
+    wakes = [];
     manager = build();
     tmp = Directory.systemTemp.createTempSync('waxdeck-downloads-test');
   });
@@ -421,6 +488,44 @@ void main() {
     path: (File('${tmp.path}/$fileName')..writeAsStringSync('a')).path,
   );
 
+  /// The running transfer [taskId], or the last one started, is cut off.
+  Future<void> lose({
+    String? taskId,
+    bool kept = true,
+    bool settled = true,
+  }) async {
+    if (!settled) engine.settle = null;
+    await engine.report(
+      taskId ?? engine.ids.last,
+      state: TransferState.failed,
+      passing: true,
+      kept: kept,
+    );
+    if (settled) await manager.settled;
+  }
+
+  /// Runs out every wait there is.
+  Future<void> waitOut() async {
+    final waits = [
+      for (final timer in timers.pending)
+        if (timer.isActive) timer.wait,
+    ]..sort();
+    if (waits.isNotEmpty) now = now.add(waits.last);
+    for (final timer in [...timers.pending]) {
+      timer.fire();
+    }
+    await manager.settled;
+    await pumpEventQueue();
+  }
+
+  /// What the manager says from here on.
+  List<DownloadProgress> listen() {
+    final said = <DownloadProgress>[];
+    final sub = manager.progress.listen(said.add);
+    addTearDown(sub.cancel);
+    return said;
+  }
+
   Future<List<String>> states() async => [
     for (final row in await db.select(db.downloadRecords).get()) row.state,
   ];
@@ -448,16 +553,11 @@ void main() {
       final landed = File('${tmp.path}/ess0.m4b');
       expect(engine.started.map((r) => r.fileName), ['ess0.m4b', 'ess1.m4b']);
 
-      // "Change server": the second part's URL expires there, and the
-      // fresh read goes to a server that never had the item.
+      // "Change server": the second part is cut off, and the read before it
+      // goes on reaches a server that never had the item.
       repo = _DownloadRepository()..baseUrl = 'http://second.test';
       manager.serverChanged();
-      await engine.report(
-        engine.ids.last,
-        state: TransferState.failed,
-        httpStatus: 401,
-      );
-      await manager.settled;
+      await lose();
 
       expect(repo.fetched, [_book], reason: 'the read went to the new server');
       expect(await states(), ['complete', 'pending']);
@@ -608,6 +708,78 @@ void main() {
       expect(engine.started.map((r) => r.pid), pids);
     });
 
+    group('a place that comes free is the next one\'s', () {
+      final pids = [for (var i = 0; i < 4; i++) 'tr-$i'];
+
+      setUp(() async {
+        for (final pid in pids) {
+          repo.infoByPid[pid] = _info(pid, parts: 1, hashPrefix: pid);
+          await manager.download(pid);
+        }
+        expect(engine.started, hasLength(3), reason: 'the last one waits');
+      });
+
+      Future<void> refused(int status) => engine.report(
+        'task-0',
+        state: TransferState.failed,
+        httpStatus: status,
+      );
+
+      for (final (way, free) in <(String, Future<void> Function())>[
+        ('canceled', () => manager.cancel(pids.first)),
+        ('removed', () => manager.remove(pids.first)),
+        ('paused', () => manager.pause(pids.first)),
+        (
+          'canceled in its notice',
+          () => engine.report('task-0', state: TransferState.canceled),
+        ),
+        (
+          'refused',
+          () async {
+            for (var i = 0; i < 4; i++) {
+              await refused(403);
+              await waitOut();
+            }
+          },
+        ),
+        (
+          'gone from the server',
+          () async {
+            repo.infoByPid.remove(pids.first);
+            await refused(404);
+          },
+        ),
+      ]) {
+        test('where one is $way', () async {
+          await free();
+          await manager.settled;
+          expect(engine.started.last.pid, pids.last);
+          expect(engine.started, hasLength(4));
+        });
+      }
+
+      test('where one is freed after a commit', () async {
+        await db.transaction(() => PendingFrees(db).condemn(pids.first));
+        await manager.freeOwed(pids.first);
+        expect(engine.started.last.pid, pids.last);
+      });
+
+      test('but not where this device has no room, until some is '
+          'made', () async {
+        final kept = await _complete(db, tmp, 'tr-kept', 0, 'kept');
+        for (var i = 0; i < 3; i++) {
+          await engine.report('task-$i', state: TransferState.failed);
+        }
+        expect(engine.started, hasLength(3), reason: 'it would fail too');
+        expect(await states(), ['pending', 'complete']);
+
+        await manager.remove('tr-kept');
+
+        expect(kept.existsSync(), isFalse);
+        expect(engine.started.last.pid, pids.last);
+      });
+    });
+
     test('asking again for an item on its way starts nothing new', () async {
       repo.infoByPid[_book] = _info(_book, parts: 2);
       await manager.download(_book);
@@ -724,6 +896,35 @@ void main() {
       });
     });
 
+    test('ends a wait for the server, and gives the place to the '
+        'next', () async {
+      const next = 'tr-next';
+      manager.dispose();
+      engine = FakeTransferEngine();
+      manager = build(maxRunning: 1);
+      repo
+        ..baseUrl = 'http://first.test'
+        ..infoByPid[_book] = _info(_book, parts: 1)
+        ..infoByPid[next] = _info(next, parts: 1, hashPrefix: 'next');
+      await manager.download(_book);
+      await manager.download(next);
+      repo.infoError = _away;
+      await lose();
+      expect((await manager.storedItem(_book))!.waiting, isNotNull);
+      final said = listen();
+
+      repo
+        ..infoError = null
+        ..infoByPid.remove(_book)
+        ..baseUrl = 'http://second.test';
+      await waitOut();
+
+      expect(said.first.waiting, isNull);
+      final item = (await manager.storedItem(_book))!;
+      expect((item.waiting, item.active), (null, false));
+      expect(engine.started.last.pid, next);
+    });
+
     test('parks an item whose rows name another address, never asking '
         'about it and never deleting it', () async {
       final landed = await partWay(server: 'http://elsewhere.test');
@@ -788,11 +989,7 @@ void main() {
       await manager.download(_book);
       await land(engine.ids[0], 'ess0.m4b');
 
-      await engine.report(
-        engine.ids[1],
-        state: TransferState.failed,
-        httpStatus: 500,
-      );
+      await engine.report(engine.ids[1], state: TransferState.failed);
 
       expect(await db.select(db.downloadRecords).get(), isEmpty);
       expect(File('${tmp.path}/ess0.m4b').existsSync(), isFalse);
@@ -947,47 +1144,57 @@ void main() {
       expect(engine.started, hasLength(1), reason: 'the item is paused');
     });
 
-    test('a part that will not pause goes back in the queue', () async {
-      repo.infoByPid[_book] = _info(_book, parts: 1);
-      await manager.download(_book);
-      engine.pausable = false;
-
-      expect(await manager.pause(_book), isTrue);
-      expect(engine.canceled, ['task-0']);
-
-      await manager.resume(_book);
-      await manager.settled;
-      expect(engine.started.map((r) => r.fileName), ['ess0.m4b', 'ess0.m4b']);
-    });
-
-    test('resume goes on where it stopped', () async {
+    test('resume goes on where it stopped, on a fresh URL', () async {
       repo.infoByPid[_book] = _info(_book, parts: 1);
       await manager.download(_book);
       await manager.pause(_book);
 
       await manager.resume(_book);
-
-      expect(engine.resumed, ['task-0']);
-      expect(engine.resumedWith, [null]);
-    });
-
-    test('resume after its URL expired goes on with a fresh one', () async {
-      repo.infoByPid[_book] = _info(_book, parts: 1);
-      await manager.download(_book);
-      await manager.pause(_book);
-      now = DateTime.utc(2026, 7, 31);
-      repo.infoByPid[_book] = _info(
-        _book,
-        parts: 1,
-        expiresAt: DateTime.utc(2026, 8, 1),
-      );
-
-      await manager.resume(_book);
       await manager.settled;
 
+      expect(repo.fetched, [_book, _book]);
       expect(engine.resumed, ['task-0']);
       expect(engine.resumedWith, ['https://example.test/$_book/0']);
       expect(engine.canceled, isEmpty, reason: 'its bytes are kept');
+    });
+
+    test('Download on a paused item waits for the pause as well', () async {
+      repo.infoByPid[_book] = _info(_book, parts: 1);
+      await manager.download(_book);
+      await manager.pause(_book);
+
+      // As the button on its page does.
+      await manager.download(_book);
+      await manager.resume(_book);
+      await manager.settled;
+
+      expect(engine.resumed, ['task-0']);
+      expect(engine.canceled, isEmpty, reason: 'its bytes are kept');
+    });
+
+    test('a transfer that stops though nobody told it to goes on', () async {
+      repo.infoByPid[_book] = _info(_book, parts: 1);
+      await manager.download(_book);
+
+      await engine.report('task-0', state: TransferState.paused);
+      await manager.settled;
+
+      expect(engine.resumed, ['task-0']);
+    });
+
+    test('resume waits for a server that is away', () async {
+      repo.infoByPid[_book] = _info(_book, parts: 1);
+      await manager.download(_book);
+      await manager.pause(_book);
+      repo.infoError = _away;
+
+      await manager.resume(_book);
+      await manager.settled;
+      expect(engine.resumed, isEmpty, reason: 'it would lose its bytes');
+
+      repo.infoError = null;
+      await waitOut();
+      expect(engine.resumed, ['task-0']);
     });
 
     test('a pause is remembered until it is lifted', () async {
@@ -999,11 +1206,25 @@ void main() {
       expect((await manager.stored()).single.paused, isTrue);
 
       await manager.resume(_book);
+      await manager.settled;
       expect(await states(), ['pending', 'pending']);
     });
   });
 
   group('wifi hold', () {
+    test('a transfer the lost connection left hanging is replaced once the '
+        'gate opens, and the item kept', () async {
+      repo.infoByPid[_book] = _info(_book, parts: 1);
+      await manager.download(_book);
+      await gate.move(open: false);
+      engine.stuck = true;
+      await gate.move(open: true);
+
+      expect(engine.canceled, ['task-0']);
+      expect(engine.started, hasLength(2));
+      expect(await states(), ['pending']);
+    });
+
     test('nothing starts while the gate is shut', () async {
       await gate.move(open: false);
       repo.infoByPid[_book] = _info(_book, parts: 2);
@@ -1034,20 +1255,21 @@ void main() {
 
         await gate.move(open: true);
         expect(engine.resumed, ['task-0']);
-        expect(engine.resumedWith, [null]);
+        expect(engine.resumedWith, ['https://example.test/$_book/0']);
       },
     );
 
-    test('a part that will not park goes back in the queue', () async {
+    test('one the platform stops as the gate shuts starts over once it '
+        'opens', () async {
       repo.infoByPid[_book] = _info(_book, parts: 1);
       await manager.download(_book);
-      engine.pausable = false;
 
       await gate.move(open: false);
-      expect(engine.canceled, ['task-0']);
-
+      await engine.report('task-0', state: TransferState.evicted);
       await gate.move(open: true);
-      expect(engine.started.map((r) => r.fileName), ['ess0.m4b', 'ess0.m4b']);
+
+      expect(engine.started, hasLength(2));
+      expect(repo.fetched, hasLength(lessThan(4)));
     });
 
     test("the gate leaves the listener's pause alone", () async {
@@ -1087,16 +1309,17 @@ void main() {
       expect(await db.select(db.downloadRecords).get(), isEmpty);
     });
 
-    test('a parked part its pause failed goes back in the queue', () async {
+    test('a parked part its pause failed starts over once it opens', () async {
       repo.infoByPid[_book] = _info(_book, parts: 1);
       await manager.download(_book);
       await gate.move(open: false);
 
       await engine.report('task-0', state: TransferState.failed);
       expect(await states(), ['pending'], reason: 'not given up');
+      expect(engine.resumed, isEmpty);
 
       await gate.move(open: true);
-      expect(engine.started.map((r) => r.fileName), ['ess0.m4b', 'ess0.m4b']);
+      expect(engine.resumed, ['task-0']);
     });
 
     test('a late report of running strands nothing', () async {
@@ -1128,95 +1351,44 @@ void main() {
     });
   });
 
-  group('expiry', () {
-    test('a 401 resumes the part on a fresh URL, bytes kept', () async {
-      repo.infoByPid[_book] = _info(_book, parts: 1);
-      await manager.download(_book);
+  group('the server first', () {
+    for (final status in [401, 404, 410]) {
+      test('a URL refused with $status is asked for anew', () async {
+        repo.infoByPid[_book] = _info(_book, parts: 2);
+        await manager.download(_book);
+        await land('task-0', 'ess0.m4b');
 
-      await engine.report(
-        'task-0',
-        state: TransferState.failed,
-        httpStatus: 401,
-      );
-      await manager.settled;
-
-      expect(repo.fetched, [_book, _book]);
-      expect(engine.resumed, ['task-0']);
-      expect(engine.resumedWith, ['https://example.test/$_book/0']);
-      expect(await states(), ['pending']);
-    });
-
-    test('a long download is not given up for expiring', () async {
-      repo.infoByPid[_book] = _info(_book, parts: 1);
-      await manager.download(_book);
-
-      for (var i = 0; i < 6; i++) {
-        await engine.report('task-0', fraction: i / 10);
         await engine.report(
-          'task-0',
+          'task-1',
           state: TransferState.failed,
-          httpStatus: 401,
+          httpStatus: status,
         );
         await manager.settled;
-      }
 
-      expect(engine.resumed, hasLength(6));
-      expect(await states(), ['pending']);
-    });
+        expect(repo.fetched, [_book, _book]);
+        expect(engine.resumed, ['task-1']);
+        expect(engine.resumedWith, ['https://example.test/$_book/1']);
+        expect(await states(), ['complete', 'pending']);
+      });
+    }
 
-    test('a URL that keeps failing fresh is taken at its word', () async {
-      repo.infoByPid[_book] = _info(_book, parts: 1);
-      await manager.download(_book);
+    test(
+      'a file started long after its item was read reads it again',
+      () async {
+        repo.infoByPid[_book] = _info(_book, parts: 3);
+        await manager.download(_book);
+        now = now.add(const Duration(minutes: 14));
+        await land('task-0', 'ess0.m4b');
+        expect(repo.fetched, [_book], reason: 'read a moment ago');
 
-      for (var i = 0; i < 4; i++) {
-        await engine.report(
-          'task-0',
-          state: TransferState.failed,
-          httpStatus: 401,
-        );
+        now = now.add(const Duration(minutes: 2));
+        await land('task-1', 'ess1.m4b');
         await manager.settled;
-      }
 
-      expect(await db.select(db.downloadRecords).get(), isEmpty);
-    });
-
-    test('a woken part whose URL expired goes on with a fresh one', () async {
-      repo.infoByPid[_book] = _info(_book, parts: 1);
-      await manager.download(_book);
-      await gate.move(open: false);
-      now = DateTime.utc(2026, 7, 31);
-      repo.infoByPid[_book] = _info(
-        _book,
-        parts: 1,
-        expiresAt: DateTime.utc(2026, 8, 1),
-      );
-
-      await gate.move(open: true);
-      await manager.settled;
-
-      expect(engine.resumedWith, ['https://example.test/$_book/0']);
-    });
-
-    test("an expiry is the part's own, not its item's", () async {
-      repo.infoByPid[_book] = _info(_book, parts: 2);
-      await manager.download(_book);
-      now = DateTime.utc(2026, 7, 30, 6);
-      repo.infoByPid[_book] = _info(
-        _book,
-        parts: 2,
-        expiresAt: DateTime.utc(2026, 8, 1),
-      );
-      await manager.download(_book);
-      await gate.move(open: false);
-
-      now = DateTime.utc(2026, 7, 31);
-      await gate.move(open: true);
-      await manager.settled;
-
-      expect(engine.resumedWith, [
-        'https://example.test/$_book/0',
-      ], reason: 'task-0 still holds the URL it started with');
-    });
+        expect(repo.fetched, [_book, _book]);
+        expect(engine.started, hasLength(3));
+      },
+    );
 
     test('a download-info that fails is asked again later', () async {
       await _pending(db, _book, 0);
@@ -1334,6 +1506,803 @@ void main() {
       repo.holdFor[other]!.complete();
       await manager.settled;
       expect(engine.started.map((r) => r.pid), [other]);
+    });
+  });
+
+  group('trouble that passes', () {
+    Future<void> evict() async {
+      await engine.report(engine.ids.last, state: TransferState.evicted);
+      await manager.settled;
+    }
+
+    test('the file goes on from where it stopped, once the server '
+        'answers', () async {
+      final said = listen();
+      repo.infoByPid[_book] = _info(_book, parts: 2);
+      await manager.download(_book);
+      await land('task-0', 'ess0.m4b');
+      await engine.report('task-1', fraction: 0.6);
+      repo.infoError = _away;
+
+      await lose();
+      await waitOut();
+
+      expect(engine.resumed, isEmpty, reason: 'nothing to go on from there');
+      expect(await states(), ['complete', 'pending']);
+      expect(File('${tmp.path}/ess0.m4b').existsSync(), isTrue);
+      expect(timers.pending, hasLength(2));
+      expect(timers.pending.last.wait, greaterThan(timers.pending.first.wait));
+
+      repo.infoError = null;
+      await waitOut();
+
+      expect(engine.resumed, ['task-1']);
+      expect(engine.resumedWith, ['https://example.test/$_book/1']);
+      expect(engine.started, hasLength(2));
+      expect(engine.canceled, isEmpty);
+      expect(said.where((p) => p.failed || p.stopped), isEmpty);
+      expect(said.last.fraction, 0.8);
+      await completeAll(_book);
+      expect(await manager.isComplete(_book), isTrue);
+    });
+
+    test('a file whose bytes are gone says so', () async {
+      final said = listen();
+      repo.infoByPid[_book] = _info(_book, parts: 2);
+      await manager.download(_book);
+      await land('task-0', 'ess0.m4b');
+      await engine.report('task-1', fraction: 0.6);
+
+      await lose(kept: false);
+
+      expect(said.last.fraction, 0.5, reason: 'the one file it has');
+      // Under its own id still, so that its notice goes on with it.
+      expect(engine.resumed, ['task-1']);
+      expect(engine.canceled, isEmpty);
+    });
+
+    test('a file that gets no further is tried less and less soon, for as '
+        'long as it is wanted', () async {
+      final said = listen();
+      repo.infoByPid[_book] = _info(_book, parts: 1);
+      await manager.download(_book);
+      await engine.report('task-0', fraction: 0.4);
+
+      for (var i = 0; i < 20; i++) {
+        await lose();
+        await waitOut();
+        // Where it is, said as it goes on: no further than before.
+        await engine.report('task-0', fraction: 0.4);
+      }
+
+      expect(engine.resumed, hasLength(20));
+      final waits = [for (final timer in timers.pending) timer.wait];
+      expect(waits, hasLength(19), reason: 'at once the first time');
+      expect(waits.first, const Duration(seconds: 2));
+      for (var i = 1; i < waits.length; i++) {
+        expect(waits[i], greaterThanOrEqualTo(waits[i - 1]));
+      }
+      expect(waits.last, const Duration(minutes: 10));
+      expect(await states(), ['pending']);
+      expect(said.where((p) => p.failed || p.stopped), isEmpty);
+    });
+
+    test('the same bytes again and again are no way further', () async {
+      repo.infoByPid[_book] = _info(_book, parts: 1);
+      await manager.download(_book);
+
+      for (var i = 0; i < 5; i++) {
+        await engine.report('task-0', fraction: 0.1);
+        await engine.report('task-0', fraction: 0.3);
+        await lose(kept: i.isEven);
+        await waitOut();
+      }
+
+      expect(engine.resumed, hasLength(5));
+      expect(timers.pending, hasLength(4));
+    });
+
+    test('a file thrown back to its start may come in as many pieces as any '
+        'other', () async {
+      repo.infoByPid[_book] = _info(_book, parts: 1);
+      await manager.download(_book);
+      await engine.report('task-0', fraction: 0.8);
+      await evict();
+
+      for (var i = 1; i <= 10; i++) {
+        await engine.report('task-1', fraction: i / 20);
+        await lose();
+      }
+
+      expect(engine.resumed, hasLength(10));
+      expect(timers.pending, isEmpty, reason: 'it gets further each time');
+    });
+
+    test('a file cut off again and again goes on while it gets '
+        'further', () async {
+      repo.infoByPid[_book] = _info(_book, parts: 1);
+      await manager.download(_book);
+
+      for (var i = 1; i <= 20; i++) {
+        await engine.report('task-0', fraction: i / 25);
+        await lose();
+      }
+
+      expect(engine.resumed, hasLength(20));
+      expect(timers.pending, isEmpty);
+      expect(await states(), ['pending']);
+    });
+
+    test('a connection come back ends the wait', () async {
+      repo.infoByPid[_book] = _info(_book, parts: 1);
+      await manager.download(_book);
+      repo.infoError = _away;
+      await lose();
+      repo.infoError = null;
+
+      manager.askAgain();
+      await manager.settled;
+
+      expect(engine.resumed, ['task-0']);
+    });
+
+    test('a file the platform stops part way starts over at once, and stopped '
+        'again it waits for a charger or for the app in front', () async {
+      final said = listen();
+      repo.infoByPid[_book] = _info(_book, parts: 2);
+      await manager.download(_book);
+      await land('task-0', 'ess0.m4b');
+      await engine.report('task-1', fraction: 0.3);
+      await evict();
+      expect(engine.started, hasLength(3));
+      // The platform would start it again by itself.
+      expect(engine.canceled, ['task-1']);
+
+      wakes.clear();
+      await engine.report('task-2', fraction: 0.4);
+      await evict();
+      expect(wakes, [(WakeFor.charger, Duration.zero)]);
+      expect(timers.pending, isEmpty);
+      manager.askAgain();
+      await manager.woken(WakeFor.retry);
+      expect(engine.started, hasLength(3), reason: 'neither is a charger');
+
+      await manager.woken(WakeFor.charger);
+      expect(engine.started, hasLength(4));
+
+      await engine.report('task-3', fraction: 0.5);
+      await evict();
+      expect(engine.started, hasLength(4));
+      manager.inFront(true);
+      await manager.settled;
+      expect(engine.started, hasLength(5));
+
+      expect(await states(), ['complete', 'pending']);
+      expect(said.where((p) => p.failed || p.stopped), isEmpty);
+    });
+
+    test('a file stopped with the app in front starts over each time: there '
+        'it was the network that went', () async {
+      manager.inFront(true);
+      repo.infoByPid[_book] = _info(_book, parts: 1);
+      await manager.download(_book);
+
+      for (var i = 0; i < 5; i++) {
+        await engine.report(engine.ids.last, fraction: 0.3);
+        await evict();
+        expect(engine.started, hasLength(i + 2));
+      }
+      manager.inFront(false);
+      await engine.report(engine.ids.last, fraction: 0.3);
+      await evict();
+      expect(engine.started, hasLength(7), reason: 'the first in its back');
+
+      await engine.report(engine.ids.last, fraction: 0.3);
+      await evict();
+      expect(engine.started, hasLength(7));
+      expect(wakes.last, (WakeFor.charger, Duration.zero));
+    });
+
+    test('one stopped before a byte came starts over a moment later, however '
+        'often', () async {
+      repo.infoByPid[_book] = _info(_book, parts: 1);
+      await manager.download(_book);
+
+      for (var i = 0; i < 10; i++) {
+        await evict();
+        expect(engine.started, hasLength(i + 1));
+        expect(timers.pending.last.wait, const Duration(seconds: 2));
+        await waitOut();
+      }
+
+      expect(engine.started, hasLength(11));
+      expect(await states(), ['pending']);
+    });
+
+    test('every wait wakes the app too, which may be put to sleep', () async {
+      const reading = (WakeFor.reading, Duration(minutes: 1));
+      repo.infoByPid[_book] = _info(_book, parts: 1);
+      await manager.download(_book);
+      expect(wakes, isEmpty);
+
+      repo.infoGate = Completer<void>();
+      await lose(settled: false);
+      expect(wakes, [reading], reason: 'asleep before the read has failed');
+
+      repo
+        ..infoError = _away
+        ..infoGate!.complete();
+      await manager.settled;
+      expect(wakes, [reading, (WakeFor.retry, const Duration(seconds: 2))]);
+
+      repo
+        ..infoError = null
+        ..infoGate = null;
+      await waitOut();
+      wakes.clear();
+      await lose();
+      expect(wakes, [
+        (WakeFor.retry, const Duration(seconds: 2)),
+      ], reason: 'cut again');
+    });
+
+    test('of several waits the app is woken for the one over first', () async {
+      const other = 'tr-other';
+      Future<void> runOut() async {
+        now = now.add(timers.pending.last.wait);
+        timers.pending.last.fire();
+        await manager.settled;
+      }
+
+      List<int> asked() => [
+        for (final (what, wait) in wakes)
+          if (what == WakeFor.retry) wait.inSeconds,
+      ];
+      repo
+        ..infoByPid[_book] = _info(_book, parts: 1)
+        ..infoByPid[other] = _info(other, parts: 1, hashPrefix: 'other');
+      await manager.download(_book);
+      await manager.download(other);
+      repo.infoError = _away;
+      await lose(taskId: 'task-0');
+      for (var i = 0; i < 4; i++) {
+        await runOut();
+      }
+      expect(asked(), [2, 4, 8, 16, 32]);
+
+      // One that is cut off later waits less, and is not put off again by
+      // the first.
+      wakes.clear();
+      await lose(taskId: 'task-1');
+      expect(asked(), [2]);
+      final first = timers.pending[4];
+      expect(first.wait, const Duration(seconds: 32));
+      first.fire();
+      await manager.settled;
+      expect(timers.pending.last.wait, const Duration(seconds: 64));
+      expect(asked(), [2]);
+
+      // It has come, so the next is asked for.
+      wakes.clear();
+      await manager.woken(WakeFor.retry);
+      expect(asked(), isNotEmpty);
+    });
+
+    test(
+      'an app that is woken tries at once, whatever its timers say',
+      () async {
+        repo.infoByPid[_book] = _info(_book, parts: 1);
+        await manager.download(_book);
+        repo.infoError = _away;
+        await lose();
+        repo.infoError = null;
+
+        await manager.woken(WakeFor.reading);
+        expect(engine.resumed, isEmpty, reason: 'that was for a read to end');
+
+        await manager.woken(WakeFor.retry);
+
+        expect(engine.resumed, ['task-0']);
+      },
+    );
+
+    test('and is kept running until a read still out has ended', () async {
+      repo.infoByPid[_book] = _info(_book, parts: 1);
+      await manager.download(_book);
+      repo.infoGate = Completer<void>();
+      await lose(settled: false);
+
+      for (final what in [WakeFor.reading, WakeFor.retry]) {
+        var through = false;
+        unawaited(manager.woken(what).then((_) => through = true));
+        await pumpEventQueue();
+        expect(through, isFalse, reason: '$what');
+      }
+      repo.infoGate!.complete();
+      await manager.woken(WakeFor.reading);
+
+      expect(engine.resumed, ['task-0']);
+    });
+
+    test('one woken away from wifi for something else is still woken for '
+        'wifi', () async {
+      repo.infoByPid[_book] = _info(_book, parts: 1);
+      await manager.download(_book);
+      repo.infoError = _away;
+      await lose();
+      await gate.move(open: false);
+      expect(wakes.last, (WakeFor.wifi, Duration.zero));
+
+      for (final what in [WakeFor.retry, WakeFor.charger]) {
+        await manager.woken(what);
+        expect(
+          wakes.lastWhere((wake) => wake.$1 == WakeFor.wifi).$2,
+          Duration.zero,
+          reason: '$what',
+        );
+      }
+    });
+
+    test('one woken behind a gate still shut asks again in an hour', () async {
+      repo.infoByPid[_book] = _info(_book, parts: 1);
+      await manager.download(_book);
+      await gate.move(open: false);
+      wakes.clear();
+
+      await manager.woken(WakeFor.wifi);
+      expect(wakes, [(WakeFor.wifi, const Duration(hours: 1))]);
+      expect(engine.resumed, isEmpty);
+
+      // Opened while it slept, and not heard yet.
+      gate.opened = true;
+      await manager.woken(WakeFor.wifi);
+      expect(engine.resumed, ['task-0']);
+    });
+
+    test('one its account may not download is kept, and says that it waits '
+        'for leave', () async {
+      repo.infoByPid[_book] = _info(_book, parts: 2);
+      await manager.download(_book);
+      await land('task-0', 'ess0.m4b');
+      await engine.report('task-1', fraction: 0.4);
+      final said = listen();
+      Future<DownloadWait?> waits() async =>
+          (await manager.storedItem(_book))!.waiting;
+
+      // The leave is taken away, or somebody without it has signed in.
+      repo.infoError = const WaxDeckApiException(
+        code: 'forbidden',
+        message: 'downloads are off for this account',
+      );
+      await engine.report(
+        'task-1',
+        state: TransferState.failed,
+        httpStatus: 403,
+        kept: true,
+      );
+      await manager.settled;
+      await pumpEventQueue();
+      expect(said.last.waiting, DownloadWait.leave);
+      expect(await waits(), DownloadWait.leave);
+      expect(await states(), ['complete', 'pending']);
+      expect(File('${tmp.path}/ess0.m4b').existsSync(), isTrue);
+
+      repo.infoError = _away;
+      await waitOut();
+      expect(said.last.waiting, DownloadWait.server);
+      expect(await waits(), DownloadWait.server);
+
+      repo.infoError = null;
+      await waitOut();
+      expect(said.last.waiting, isNull);
+      expect(engine.resumed, ['task-1']);
+    });
+
+    test('asking for one that waits tells it what the server says '
+        'now', () async {
+      repo.infoByPid[_book] = _info(_book, parts: 1);
+      await manager.download(_book);
+      repo.infoError = _away;
+      await lose();
+      expect((await manager.storedItem(_book))!.waiting, DownloadWait.server);
+
+      const no = WaxDeckApiException(code: 'forbidden', message: 'no');
+      repo.infoError = no;
+      await expectLater(manager.download(_book), throwsA(no));
+      await manager.settled;
+      expect((await manager.storedItem(_book))!.waiting, DownloadWait.leave);
+
+      repo
+        ..infoError = null
+        ..infoByPid.remove(_book);
+      final said = listen();
+      await expectLater(
+        manager.download(_book),
+        throwsA(isA<WaxDeckApiException>()),
+      );
+      await manager.settled;
+      await pumpEventQueue();
+      expect(said.last.failure, DownloadFailure.gone);
+      expect(await states(), isEmpty);
+    });
+
+    test('it is said to wait for the server until it goes on', () async {
+      repo.infoByPid[_book] = _info(_book, parts: 1);
+      await manager.download(_book);
+      await engine.report('task-0', fraction: 0.6);
+      final said = listen();
+      Future<DownloadWait?> waits() async {
+        final one = (await manager.storedItem(_book))!.waiting;
+        expect((await manager.stored()).single.waiting, one);
+        return one;
+      }
+
+      const server = DownloadWait.server;
+      expect(await waits(), isNull);
+      repo.infoError = _away;
+      await lose();
+      expect((said.single.waiting, said.single.fraction), (server, 0.6));
+      expect(await waits(), server);
+      await waitOut();
+      expect(said, hasLength(1), reason: 'once');
+
+      await manager.pause(_book);
+      expect(said.last.waiting, isNull, reason: 'for the listener now');
+      expect(await waits(), isNull);
+      await manager.resume(_book);
+      expect(said.last.waiting, isNull, reason: 'it asks at once');
+      await manager.settled;
+      expect(await waits(), server);
+
+      repo.infoError = null;
+      await waitOut();
+      expect((said.last.waiting, said.last.fraction), (null, 0.6));
+      expect(await waits(), isNull);
+    });
+
+    test('one that only waits for a place does not wait for the '
+        'server', () async {
+      final pids = [for (var i = 0; i < 5; i++) 'tr-$i'];
+      for (final pid in pids) {
+        repo.infoByPid[pid] = _info(pid, parts: 1, hashPrefix: pid);
+        await manager.download(pid);
+      }
+      // What was read of the last two is too old to start from.
+      now = now.add(const Duration(minutes: 20));
+      Future<List<String>> waiting() async => [
+        for (final item in await manager.stored())
+          if (item.waiting != null) item.pid,
+      ];
+      repo.infoError = _away;
+      for (final id in [...engine.ids]) {
+        await lose(taskId: id);
+      }
+      // One after another, as they do: the last two have their turn between.
+      for (final timer in [...timers.pending]) {
+        timer.fire();
+        await manager.settled;
+      }
+      expect(await waiting(), pids);
+
+      repo.infoError = null;
+      manager.askAgain();
+      await manager.settled;
+
+      expect(engine.resumed, hasLength(3));
+      expect(await waiting(), isEmpty);
+
+      // One held while the server was away, taken up with every place taken.
+      repo.infoError = _away;
+      await lose(taskId: 'task-0');
+      expect(await waiting(), contains(pids.first));
+      await manager.pause(pids.first);
+      repo.infoError = null;
+      await waitOut();
+      await manager.resume(pids.first);
+      expect(await waiting(), isEmpty);
+    });
+
+    test('an app that comes in front tries at once, and the engine hears '
+        'where it is', () async {
+      repo.infoByPid[_book] = _info(_book, parts: 1);
+      await manager.download(_book);
+      repo.infoError = _away;
+      await lose();
+      repo.infoError = null;
+
+      manager.inFront(false);
+      await manager.settled;
+      expect(engine.front, isFalse);
+      expect(engine.resumed, isEmpty);
+
+      manager.inFront(true);
+      await manager.settled;
+      expect(engine.front, isTrue);
+      expect(engine.resumed, ['task-0']);
+    });
+
+    test('a server away for long is asked every ten minutes by an app that '
+        'runs, and wakes one that does not about once an hour', () async {
+      repo.infoByPid[_book] = _info(_book, parts: 1);
+      await manager.download(_book);
+      repo.infoError = _away;
+      await lose();
+      for (var i = 0; i < 20; i++) {
+        await waitOut();
+      }
+
+      expect(timers.pending.last.wait, const Duration(minutes: 10));
+      final wake = wakes.lastWhere((wake) => wake.$1 == WakeFor.retry);
+      expect(wake.$2.inMinutes, 68);
+      expect(await states(), ['pending']);
+    });
+
+    test('a shut gate wakes the app when there is wifi, for what waits on '
+        'it', () async {
+      await gate.move(open: false);
+      expect(wakes, isEmpty, reason: 'nothing waits');
+
+      repo.infoByPid[_book] = _info(_book, parts: 1);
+      await gate.move(open: true);
+      await manager.download(_book);
+      await gate.move(open: false);
+      expect(wakes, [(WakeFor.wifi, Duration.zero)]);
+
+      await gate.move(open: true);
+      await manager.pause(_book);
+      wakes.clear();
+      await gate.move(open: false);
+      expect(wakes, isEmpty, reason: 'the listener holds it');
+    });
+
+    test('one asked for behind a shut gate waits for wifi too', () async {
+      await gate.move(open: false);
+      repo.infoByPid[_book] = _info(_book, parts: 1);
+
+      await manager.download(_book);
+
+      expect(wakes, [(WakeFor.wifi, Duration.zero)]);
+    });
+
+    test('one cut off as the gate shut waits for it, bytes kept', () async {
+      repo.infoByPid[_book] = _info(_book, parts: 1);
+      await manager.download(_book);
+      await gate.move(open: false);
+      await lose();
+      expect(engine.resumed, isEmpty);
+
+      await gate.move(open: true);
+      await manager.settled;
+
+      expect(engine.resumed, ['task-0']);
+      expect(engine.canceled, isEmpty);
+    });
+  });
+
+  group('download speed', () {
+    const other = 'tr-01JZX5N8QW3F4V9T2B7KDTRACKA';
+
+    String url(String pid, [int? kbps]) =>
+        'https://example.test/$pid/0${kbps == null ? '' : '?maxKbps=$kbps'}';
+
+    Future<void> change(int? kbps) async {
+      speed = kbps;
+      manager.speedChanged();
+      await manager.settled;
+    }
+
+    test('download-info is asked for it, and for none at no limit', () async {
+      repo
+        ..infoByPid[_book] = _info(_book, parts: 1)
+        ..infoByPid[other] = _info(other, parts: 1);
+
+      await manager.download(_book);
+      speed = 2000;
+      await manager.download(other);
+
+      expect(repo.speeds, [null, 2000]);
+      expect(engine.started.map((r) => r.maxKbps), [null, 2000]);
+      expect(engine.started.last.url, url(other, 2000));
+    });
+
+    test('a change gives what runs a new URL, bytes kept, and what waits '
+        'starts at the new speed', () async {
+      manager.dispose();
+      engine = FakeTransferEngine();
+      manager = build(maxRunning: 1);
+      repo
+        ..infoByPid[_book] = _info(_book, parts: 1)
+        ..infoByPid[other] = _info(other, parts: 1);
+      await manager.download(_book);
+      await manager.download(other);
+
+      await change(2000);
+
+      expect(engine.paused, ['task-0']);
+      expect(engine.resumed, ['task-0']);
+      expect(engine.resumedWith, [url(_book, 2000)]);
+      expect(engine.resumedAt, [2000]);
+      expect(engine.canceled, isEmpty);
+      expect(engine.started, hasLength(1), reason: 'a resume, not a start');
+
+      await land('task-0', 'ess0.m4b');
+      await manager.settled;
+
+      expect(engine.started.last.url, url(other, 2000));
+      expect(engine.started.last.maxKbps, 2000);
+    });
+
+    test('lifting the limit gives new URLs too', () async {
+      speed = 2000;
+      repo.infoByPid[_book] = _info(_book, parts: 1);
+      await manager.download(_book);
+
+      await change(null);
+
+      expect(engine.resumedWith, [url(_book)]);
+      expect(engine.resumedAt, [null]);
+    });
+
+    test('a pause that takes its time to take hold holds nothing else '
+        'up', () async {
+      repo.infoByPid[_book] = _info(_book, parts: 1);
+      await manager.download(_book);
+      final gate = engine.stopGate = Completer<void>();
+
+      speed = 2000;
+      manager.speedChanged();
+      await pumpEventQueue();
+      expect(engine.paused, ['task-0']);
+      expect(engine.resumed, isEmpty);
+      final stored = manager.stored().timeout(const Duration(seconds: 1));
+      expect((await stored).single.active, isTrue);
+
+      gate.complete();
+      await manager.settled;
+      expect(engine.resumed, ['task-0']);
+      expect(engine.resumedAt, [2000]);
+    });
+
+    test('a transfer that never stops where it was told to is replaced, and '
+        'the item kept', () async {
+      final said = <DownloadProgress>[];
+      final watch = manager.progress.listen(said.add);
+      addTearDown(watch.cancel);
+      repo.infoByPid[_book] = _info(_book, parts: 2);
+      await manager.download(_book);
+      engine.stuck = true;
+
+      await change(2000);
+
+      expect(engine.canceled, ['task-0'], reason: 'or both would write it');
+      expect(engine.started, hasLength(2));
+      expect(engine.started.last.url, url(_book, 2000));
+      expect(engine.started.last.fileName, engine.started.first.fileName);
+      expect(said, isEmpty, reason: 'nothing stopped or failed');
+      expect(await states(), ['pending', 'pending']);
+
+      // What it says as the new one runs is nobody's.
+      await engine.report('task-0', state: TransferState.canceled);
+      expect(await states(), ['pending', 'pending']);
+      engine.stuck = false;
+      await completeAll(_book);
+      expect(await manager.isComplete(_book), isTrue);
+    });
+
+    test('a part already at the speed asked is left running', () async {
+      speed = 2000;
+      repo.infoByPid[_book] = _info(_book, parts: 1);
+      await manager.download(_book);
+
+      await change(2000);
+
+      expect(engine.paused, isEmpty);
+      expect(repo.speeds, [2000]);
+    });
+
+    test('a change while download-info is being read is caught', () async {
+      repo
+        ..infoByPid[_book] = _info(_book, parts: 1)
+        ..infoGate = Completer<void>();
+      final asked = manager.download(_book);
+      await pumpEventQueue();
+
+      speed = 2000;
+      manager.speedChanged();
+      repo.infoGate!.complete();
+      await asked;
+      await manager.settled;
+
+      expect(repo.speeds, [null, 2000]);
+      expect(engine.started.single.url, url(_book, 2000));
+    });
+
+    test('a change during the read a part waits on is caught', () async {
+      repo.infoByPid[_book] = _info(_book, parts: 1);
+      await manager.download(_book);
+      repo.infoGate = Completer<void>();
+      speed = 2000;
+      manager.speedChanged();
+      await pumpEventQueue();
+
+      speed = 5000;
+      manager.speedChanged();
+      repo.infoGate!.complete();
+      await manager.settled;
+
+      expect(repo.speeds, [null, 2000, 5000]);
+      expect(engine.resumedWith, [url(_book, 5000)]);
+    });
+
+    test('a part the listener paused stays paused, and takes the new speed '
+        'when resumed', () async {
+      repo.infoByPid[_book] = _info(_book, parts: 1);
+      await manager.download(_book);
+      await manager.pause(_book);
+
+      await change(2000);
+
+      expect(engine.paused, ['task-0']);
+      expect(engine.resumed, isEmpty);
+      expect(repo.speeds, [null]);
+
+      await manager.resume(_book);
+      await manager.settled;
+
+      expect(engine.resumedWith, [url(_book, 2000)]);
+    });
+
+    test('a change while the gate is shut waits for it', () async {
+      repo.infoByPid[_book] = _info(_book, parts: 1);
+      await manager.download(_book);
+      await gate.move(open: false);
+
+      await change(2000);
+      expect(engine.resumed, isEmpty);
+      expect(repo.speeds, [null]);
+
+      await gate.move(open: true);
+      await manager.settled;
+
+      expect(engine.resumedWith, [url(_book, 2000)]);
+    });
+
+    test('what a previous run left at the stored speed is left running when '
+        'the setting loads late', () async {
+      await _pending(db, _book, 0);
+      engine.tracked = [
+        TrackedTransfer(
+          taskId: 'old-0',
+          pid: _book,
+          fileName: 'ess0.m4b',
+          maxKbps: 2000,
+        ),
+      ];
+      await manager.recover();
+
+      await change(2000);
+
+      expect(engine.paused, isEmpty);
+      expect(repo.fetched, isEmpty);
+    });
+
+    test('what a previous run left at another speed gets a new URL', () async {
+      await _pending(db, _book, 0);
+      repo.infoByPid[_book] = _info(_book, parts: 1);
+      engine.tracked = [
+        TrackedTransfer(
+          taskId: 'old-0',
+          pid: _book,
+          fileName: 'ess0.m4b',
+          state: TransferState.paused,
+          maxKbps: 2000,
+        ),
+      ];
+
+      await manager.recover();
+      await manager.settled;
+
+      expect(engine.resumedWith, [url(_book)]);
     });
   });
 
@@ -1468,44 +2437,23 @@ void main() {
 
     test('a parked transfer goes on at start where the gate is open', () async {
       await _pending(db, _book, 0);
-      engine.tracked = [
+      repo.infoByPid[_book] = _info(_book, parts: 1);
+      engine.tracked = const [
         TrackedTransfer(
           taskId: 'old-0',
           pid: _book,
           fileName: 'ess0.m4b',
           state: TransferState.paused,
-          staleAt: DateTime.utc(2026, 7, 30),
         ),
       ];
 
       await manager.recover();
+      await manager.settled;
 
       expect(engine.resumed, ['old-0']);
-      expect(engine.resumedWith, [null]);
+      expect(engine.resumedWith, ['https://example.test/$_book/0']);
+      expect(engine.canceled, isEmpty);
     });
-
-    test(
-      'a parked transfer whose URL expired goes on with a fresh one',
-      () async {
-        await _pending(db, _book, 0);
-        repo.infoByPid[_book] = _info(_book, parts: 1);
-        engine.tracked = [
-          TrackedTransfer(
-            taskId: 'old-0',
-            pid: _book,
-            fileName: 'ess0.m4b',
-            state: TransferState.paused,
-            staleAt: DateTime.utc(2026, 7, 29),
-          ),
-        ];
-
-        await manager.recover();
-        await manager.settled;
-
-        expect(engine.resumedWith, ['https://example.test/$_book/0']);
-        expect(engine.canceled, isEmpty);
-      },
-    );
 
     test('a transfer that runs behind a shut gate is parked', () async {
       await gate.move(open: false);
@@ -1521,13 +2469,13 @@ void main() {
 
     test('a pause from before the restart still holds', () async {
       await _pending(db, _book, 0, state: 'paused');
-      engine.tracked = [
+      repo.infoByPid[_book] = _info(_book, parts: 1);
+      engine.tracked = const [
         TrackedTransfer(
           taskId: 'old-0',
           pid: _book,
           fileName: 'ess0.m4b',
           state: TransferState.paused,
-          staleAt: DateTime.utc(2026, 7, 30),
         ),
       ];
 
@@ -1536,6 +2484,7 @@ void main() {
 
       expect(engine.resumed, isEmpty);
       await manager.resume(_book);
+      await manager.settled;
       expect(engine.resumed, ['old-0']);
     });
 
@@ -2472,46 +3421,82 @@ void main() {
       return seen;
     }
 
-    for (final (status, reason) in <(int?, DownloadFailure)>[
-      (404, DownloadFailure.gone),
-      (410, DownloadFailure.gone),
-      (403, DownloadFailure.refused),
-      (500, DownloadFailure.interrupted),
-      (null, DownloadFailure.interrupted),
-    ]) {
-      test('a file failing with $status says why: ${reason.name}', () async {
-        repo.infoByPid[_book] = _info(_book, parts: 1);
-        await manager.download(_book);
-        final seen = await watch();
-
-        await engine.report(
-          engine.ids.single,
-          state: TransferState.failed,
-          httpStatus: status,
-        );
-
-        expect(seen.single.failure, reason);
-        expect(seen.single.failed, isTrue);
-        expect(seen.single.stopped, isFalse);
-      });
-    }
-
-    test('a URL refused past its renewals is a refusal', () async {
+    test("a failure of this device's own is told as one", () async {
       repo.infoByPid[_book] = _info(_book, parts: 1);
       await manager.download(_book);
       final seen = await watch();
 
-      for (var i = 0; i < 4; i++) {
-        await engine.report(
-          'task-0',
-          state: TransferState.failed,
-          httpStatus: 401,
-        );
-        await manager.settled;
-      }
+      await engine.report(engine.ids.single, state: TransferState.failed);
 
-      expect(seen.single.failure, DownloadFailure.refused);
+      expect(seen.single.failure, DownloadFailure.device);
+      expect(seen.single.failed, isTrue);
+      expect(seen.single.stopped, isFalse);
     });
+
+    for (final (status, reason) in <(int, DownloadFailure)>[
+      (401, DownloadFailure.refused),
+      (403, DownloadFailure.refused),
+      (404, DownloadFailure.gone),
+      (410, DownloadFailure.gone),
+      (416, DownloadFailure.interrupted),
+    ]) {
+      test('a file answered $status on every fresh URL is taken at its word: '
+          '${reason.name}', () async {
+        repo.infoByPid[_book] = _info(_book, parts: 1);
+        await manager.download(_book);
+        final seen = await watch();
+
+        for (var i = 0; i < 4; i++) {
+          expect(await states(), ['pending']);
+          await engine.report(
+            'task-0',
+            state: TransferState.failed,
+            httpStatus: status,
+          );
+          await manager.settled;
+          await waitOut();
+        }
+
+        expect(engine.resumed, hasLength(3));
+        expect(await states(), isEmpty);
+        expect(seen.where((p) => p.failed).single.failure, reason);
+      });
+    }
+
+    for (final status in [401, 403, 404, 408, 410]) {
+      test('but not where the item has something to lose: a file answered '
+          '$status is asked for on and on', () async {
+        repo.infoByPid[_book] = _info(_book, parts: 2);
+        await manager.download(_book);
+        Future<void> refuse(String taskId, {bool kept = false}) async {
+          for (var i = 0; i < 10; i++) {
+            await engine.report(
+              taskId,
+              state: TransferState.failed,
+              httpStatus: status,
+              kept: kept,
+            );
+            await manager.settled;
+            await waitOut();
+          }
+        }
+
+        await engine.report('task-0', fraction: 0.4);
+        await refuse('task-0', kept: true);
+        expect(engine.resumed, hasLength(10));
+        await land('task-0', 'ess0.m4b');
+        await refuse('task-1');
+        expect(engine.resumed, hasLength(20));
+        expect(await states(), ['complete', 'pending']);
+
+        // The server's word that the item is gone ends it.
+        repo.infoByPid.remove(_book);
+        final seen = await watch();
+        await refuse('task-1');
+        expect(await states(), isEmpty);
+        expect(seen.last.failure, DownloadFailure.gone);
+      });
+    }
 
     test('an item the server no longer has is gone', () async {
       repo.infoByPid[_book] = _info(_book, parts: 1);

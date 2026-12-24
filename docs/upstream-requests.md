@@ -204,7 +204,8 @@ note.
   `EnrichmentProviderList` is, so a limit can change without reopening
   the catalog. Time spent in it should not count as the host's silence,
   as time spent writing the file does not (`quietWrite`). Shipped
-  workaround: none. WaxDeck has no download limit yet.
+  workaround: none. The limit on the server's downloads leaves RSS
+  episodes out, and its field and the admin guide say so.
 - **Nothing says how big a library is.** The catalog holds each file's
   size (`file.size`), and no read adds them up: `Stats` counts items and
   duration over the whole catalog, `Libraries` lists the roots, and an

@@ -38,6 +38,9 @@ type User struct {
 	// MaxTranscodeKbps caps the account's transcode bitrate (0 means the
 	// server default applies).
 	MaxTranscodeKbps int64
+	// MaxServeKbps caps what the account's downloads get together (0 means
+	// the server default applies).
+	MaxServeKbps int64
 	// TagRules is the account's tag allow/deny document as raw JSON
 	// (empty means no rules); its shape belongs to the service layer.
 	TagRules  string
@@ -61,7 +64,7 @@ var ErrNotFound = errors.New("db: not found")
 // insert).
 var ErrConflict = errors.New("db: conflict")
 
-const userCols = "id, username, display_name, password_hash, roles, disabled, library_access, waxbin_user_pid, upload_enabled, upload_quota_bytes, pending, perm_download, perm_delete, perm_explicit, perm_shared_outputs, perm_podcasts, max_transcode_kbps, tag_rules, created_at_ns, updated_at_ns"
+const userCols = "id, username, display_name, password_hash, roles, disabled, library_access, waxbin_user_pid, upload_enabled, upload_quota_bytes, pending, perm_download, perm_delete, perm_explicit, perm_shared_outputs, perm_podcasts, max_transcode_kbps, max_serve_kbps, tag_rules, created_at_ns, updated_at_ns"
 
 func scanUser(row interface{ Scan(...any) error }) (*User, error) {
 	var u User
@@ -71,7 +74,7 @@ func scanUser(row interface{ Scan(...any) error }) (*User, error) {
 		&u.Disabled, &u.LibraryAccess, &u.WaxbinUserPID, &u.UploadEnabled,
 		&u.UploadQuotaBytes, &u.Pending, &u.PermDownload, &u.PermDelete,
 		&u.PermExplicit, &u.PermSharedOutputs, &u.PermPodcasts,
-		&u.MaxTranscodeKbps, &u.TagRules, &created, &updated)
+		&u.MaxTranscodeKbps, &u.MaxServeKbps, &u.TagRules, &created, &updated)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
@@ -105,8 +108,8 @@ func (d *DB) CreateUser(ctx context.Context, u *User, onlyIfNoAdmin bool) error 
 	                            disabled, library_access, waxbin_user_pid, upload_enabled,
 	                            upload_quota_bytes, pending, perm_download, perm_delete,
 	                            perm_explicit, perm_shared_outputs, perm_podcasts,
-	                            max_transcode_kbps, tag_rules, created_at_ns, updated_at_ns)
-	         SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?`
+	                            max_transcode_kbps, max_serve_kbps, tag_rules, created_at_ns, updated_at_ns)
+	         SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?`
 	if onlyIfNoAdmin {
 		stmt += ` WHERE NOT EXISTS (SELECT 1 FROM users WHERE ` + enabledAdminPredicate + `)`
 	}
@@ -114,7 +117,7 @@ func (d *DB) CreateUser(ctx context.Context, u *User, onlyIfNoAdmin bool) error 
 		u.ID, u.Username, strings.ToLower(u.Username), u.DisplayName, u.PasswordHash,
 		joinRoles(u.Roles), u.Disabled, u.LibraryAccess, u.WaxbinUserPID, u.UploadEnabled,
 		u.UploadQuotaBytes, u.Pending, u.PermDownload, u.PermDelete, u.PermExplicit,
-		u.PermSharedOutputs, u.PermPodcasts, u.MaxTranscodeKbps, u.TagRules, now, now)
+		u.PermSharedOutputs, u.PermPodcasts, u.MaxTranscodeKbps, u.MaxServeKbps, u.TagRules, now, now)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return ErrConflict
@@ -212,12 +215,12 @@ func (d *DB) UpdateUser(ctx context.Context, u *User, requireOtherAdmin bool) er
 		`UPDATE users SET display_name = ?, password_hash = ?, roles = ?, disabled = ?,
 		        library_access = ?, upload_enabled = ?, upload_quota_bytes = ?, pending = ?,
 		        perm_download = ?, perm_delete = ?, perm_explicit = ?, perm_shared_outputs = ?,
-		        perm_podcasts = ?, max_transcode_kbps = ?, tag_rules = ?, updated_at_ns = ?
+		        perm_podcasts = ?, max_transcode_kbps = ?, max_serve_kbps = ?, tag_rules = ?, updated_at_ns = ?
 		 WHERE id = ?`+guard,
 		u.DisplayName, u.PasswordHash, joinRoles(u.Roles), u.Disabled,
 		u.LibraryAccess, u.UploadEnabled, u.UploadQuotaBytes, u.Pending,
 		u.PermDownload, u.PermDelete, u.PermExplicit, u.PermSharedOutputs,
-		u.PermPodcasts, u.MaxTranscodeKbps, u.TagRules, time.Now().UnixNano(), u.ID)
+		u.PermPodcasts, u.MaxTranscodeKbps, u.MaxServeKbps, u.TagRules, time.Now().UnixNano(), u.ID)
 	if err != nil {
 		return err
 	}

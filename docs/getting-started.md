@@ -340,9 +340,9 @@ contract):
 
 Administration - accounts and granular permissions, signup requests
 and invites, the audit log, scheduled scans and backups, staged
-restore, the trash, read-only mode, transcoding limits, Prometheus
-metrics (set `WAXDECK_METRICS_TOKEN`), and the migration assistant for
-moving in from Navidrome or Audiobookshelf - is covered in
+restore, the trash, read-only mode, transcoding and transfer limits,
+Prometheus metrics (set `WAXDECK_METRICS_TOKEN`), and the migration
+assistant for moving in from Navidrome or Audiobookshelf - is covered in
 [admin-and-ops.md](admin-and-ops.md).
 
 ## Maintenance and the waxbin CLI

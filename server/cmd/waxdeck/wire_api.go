@@ -114,7 +114,7 @@ func newMux(ctx context.Context, group *supervise.Group, cfg coreConfig, deps mu
 	// the feed's own host, media-token authenticated like the rest of
 	// /media/*. The target comes from the episode in the catalog, never
 	// from the query, which is what keeps it from being an open proxy.
-	mux.Handle("GET /media/enclosure", httpm.instrumentStream("media-stream", srv.ServeEnclosure))
+	mux.Handle("GET /media/enclosure", httpm.instrumentStream("media-stream", srv.Playback(srv.ServeEnclosure)))
 	// Artwork for endpoints that cannot present a session: a cast
 	// receiver or a DLNA renderer fetches the URL it was handed, and the
 	// only credential it can carry is the one in that URL.
@@ -125,11 +125,11 @@ func newMux(ctx context.Context, group *supervise.Group, cfg coreConfig, deps mu
 	mux.Handle("GET /media/probe.wav", httpm.instrument("media-probe", srv.ServeProbeAudio))
 	// Radio streams proxy through this origin under a media token,
 	// like /media/stream; the guarded client owns the URL policy.
-	mux.Handle("GET /media/radio/{pid}", httpm.instrumentStream("media-stream", srv.ServeRadio))
+	mux.Handle("GET /media/radio/{pid}", httpm.instrumentStream("media-stream", srv.Playback(srv.ServeRadio)))
 	// Public share pages: server-rendered plain HTML plus their media,
 	// authenticated by the capability token in the path.
 	mux.Handle("GET /s/{token}", httpm.instrument("share", srv.ServeSharePage))
-	mux.Handle("GET /s/{token}/stream", httpm.instrumentStream("media-stream", srv.ServeShareStream))
+	mux.Handle("GET /s/{token}/stream", httpm.instrumentStream("media-stream", srv.Playback(srv.ServeShareStream)))
 	mux.Handle("GET /s/{token}/art", httpm.instrument("share", srv.ServeShareArt))
 	mux.Handle("GET /s/{token}/download", httpm.instrumentStream("download", srv.ServeShareDownload))
 	// The similarity worker's audio pull; worker-token authenticated.
@@ -143,11 +143,11 @@ func newMux(ctx context.Context, group *supervise.Group, cfg coreConfig, deps mu
 	gp := gpodder.New(deps.svc, cfg.cookieSecure, deps.log)
 	mountGpodder(ctx, mux, group, httpm.instrument("gpodder", gp.ServeHTTP), deps.svc.Podcasts.RetryPendingGpodder, time.Minute)
 	if deps.bridge != nil {
-		mux.Handle("/media/stream", httpm.instrumentStream("media-stream", deps.bridge.ServeStream))
+		mux.Handle("/media/stream", httpm.instrumentStream("media-stream", srv.Playback(deps.bridge.ServeStream)))
 		// HLS fetches are many short requests (a playlist, an init
 		// segment, a few seconds of audio each), so total duration is a
 		// real latency number here and not a listening session's length.
-		mux.Handle(hlsPath, httpm.instrument("media-hls", forReceivers(http.HandlerFunc(deps.bridge.ServeHLS)).ServeHTTP))
+		mux.Handle(hlsPath, httpm.instrument("media-hls", forReceivers(srv.Playback(deps.bridge.ServeHLS)).ServeHTTP))
 	} else {
 		mux.Handle("/media/stream", httpm.instrument("media-stream", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")

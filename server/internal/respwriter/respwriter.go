@@ -28,6 +28,7 @@ package respwriter
 
 import (
 	"io"
+	"math"
 	"net/http"
 )
 
@@ -157,6 +158,64 @@ func (w *Writer) flushes() bool {
 }
 
 type unwrapper interface{ Unwrap() http.ResponseWriter }
+
+// Pieces is a Writer that sends what it is given a piece at a time. Turn
+// answers how long the next piece may be, with left still to go, once it may
+// go; an error ends the write.
+type Pieces struct {
+	Writer
+	Turn func(left int64) (int64, error)
+}
+
+func (w *Pieces) Write(b []byte) (int, error) {
+	if len(b) == 0 {
+		return w.Writer.Write(b)
+	}
+	var written int
+	for written < len(b) {
+		n, err := w.Turn(int64(len(b) - written))
+		if err != nil {
+			return written, err
+		}
+		sent, err := w.Writer.Write(b[written:][:min(n, int64(len(b)-written))])
+		written += sent
+		if err != nil {
+			return written, err
+		}
+	}
+	return written, nil
+}
+
+func (w *Pieces) ReadFrom(src io.Reader) (int64, error) {
+	return CopyPieces(&w.Writer, src, w.Turn)
+}
+
+// CopyPieces copies src to dst a piece at a time, as Pieces does. A file,
+// which http.ServeContent hands over under one limit, stays one to the
+// socket: each piece is a limit of its own over the file itself, since a
+// limit over a limit is not.
+func CopyPieces(dst io.ReaderFrom, src io.Reader, turn func(left int64) (int64, error)) (int64, error) {
+	from, left := src, int64(math.MaxInt64)
+	if lr, ok := src.(*io.LimitedReader); ok {
+		from, left = lr.R, max(lr.N, 0)
+		defer func() { lr.N = left }()
+	}
+	var total int64
+	for left > 0 {
+		n, err := turn(left)
+		if err != nil {
+			return total, err
+		}
+		n = min(n, left)
+		sent, err := dst.ReadFrom(io.LimitReader(from, n))
+		total += sent
+		left -= sent
+		if err != nil || sent < n {
+			return total, err
+		}
+	}
+	return total, nil
+}
 
 // Started reports whether the answer on w is under way, as the nearest
 // Writer in front of it has it: w itself, or one it wraps. With none it

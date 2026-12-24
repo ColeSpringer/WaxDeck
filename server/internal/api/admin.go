@@ -200,6 +200,42 @@ func transcodingLimitsJSON(lim service.TranscodingLimits) TranscodingLimits {
 	}
 }
 
+// --- transfer limits ---------------------------------------------------------------
+
+func (s *Server) GetTransferLimits(ctx context.Context, _ GetTransferLimitsRequestObject) (GetTransferLimitsResponseObject, error) {
+	if err := requireAdmin(ctx); err != nil {
+		return nil, err
+	}
+	return GetTransferLimits200JSONResponse(transferLimitsJSON(s.svc.Settings.TransferLimitsGet(ctx))), nil
+}
+
+func (s *Server) PutTransferLimits(ctx context.Context, req PutTransferLimitsRequestObject) (PutTransferLimitsResponseObject, error) {
+	uc := userCtx(ctx)
+	if err := requireAdmin(ctx); err != nil {
+		return nil, err
+	}
+	if req.Body == nil {
+		return nil, errNoBody()
+	}
+	lim, err := s.svc.Settings.TransferLimitsPut(ctx, uc, service.TransferLimits{
+		MaxServeKbps:        req.Body.MaxServeKbps,
+		MaxServePerUserKbps: req.Body.MaxServePerUserKbps,
+		MaxFetchKbps:        req.Body.MaxFetchKbps,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return PutTransferLimits200JSONResponse(transferLimitsJSON(lim)), nil
+}
+
+func transferLimitsJSON(lim service.TransferLimits) TransferLimits {
+	return TransferLimits{
+		MaxServeKbps:        lim.MaxServeKbps,
+		MaxServePerUserKbps: lim.MaxServePerUserKbps,
+		MaxFetchKbps:        lim.MaxFetchKbps,
+	}
+}
+
 // --- schedules ---------------------------------------------------------------------
 
 func (s *Server) ListSchedules(ctx context.Context, _ ListSchedulesRequestObject) (ListSchedulesResponseObject, error) {

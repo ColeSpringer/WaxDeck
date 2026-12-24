@@ -14,6 +14,7 @@ import '../shell/router.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import 'admin_providers.dart';
+import 'speed_box.dart';
 import 'users_screen.dart';
 
 /// Editor for one account's roles, access, and permissions. Serves two
@@ -69,6 +70,11 @@ class _UserEditScreenState extends ConsumerState<UserEditScreen> {
   late final TextEditingController _maxKbps = TextEditingController(
     text: widget.user.permissions.maxTranscodeKbps?.toString() ?? '',
   );
+
+  /// The account's own download speed limit; empty for none.
+  final SpeedBox _maxServe = SpeedBox();
+  final GlobalKey _maxServeField = GlobalKey();
+  var _shownServe = false;
   late final List<TagRule> _tagAllow = List.of(
     widget.user.permissions.tagAllow,
   );
@@ -76,19 +82,31 @@ class _UserEditScreenState extends ConsumerState<UserEditScreen> {
   var _busy = false;
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Here for the language it is written in, and once: what was typed
+    // since stands.
+    if (_shownServe) return;
+    _shownServe = true;
+    _maxServe.show(context.l10n, widget.user.permissions.maxServeKbps ?? 0);
+  }
+
+  @override
   void dispose() {
     _quotaMb.dispose();
     _maxKbps.dispose();
+    _maxServe.dispose();
     super.dispose();
   }
 
-  Permissions get _permissions => Permissions(
+  Permissions _permissions({required int maxServeKbps}) => Permissions(
     download: _download,
     delete: _delete,
     explicitContent: _explicitContent,
     sharedOutputs: _sharedOutputs,
     managePodcasts: _managePodcasts,
     maxTranscodeKbps: int.tryParse(_maxKbps.text.trim()),
+    maxServeKbps: maxServeKbps == 0 ? null : maxServeKbps,
     tagAllow: _tagAllow,
     tagDeny: _tagDeny,
   );
@@ -114,8 +132,17 @@ class _UserEditScreenState extends ConsumerState<UserEditScreen> {
 
   Future<void> _save() async {
     if (_busy) return;
-    setState(() => _busy = true);
     final l10n = context.l10n;
+    final maxServeKbps = _maxServe.read(l10n);
+    if (maxServeKbps == null) {
+      // The field says why, and is far above the button.
+      if (_maxServeField.currentContext case final field?) {
+        unawaited(Scrollable.ensureVisible(field, alignment: 0.5));
+      }
+      return;
+    }
+    final permissions = _permissions(maxServeKbps: maxServeKbps);
+    setState(() => _busy = true);
     final router = GoRouter.of(context);
     final asked = AskedFrom.of(context);
     final repo = ref.read(repositoryProvider);
@@ -131,7 +158,7 @@ class _UserEditScreenState extends ConsumerState<UserEditScreen> {
           widget.user.id,
           roles: roles,
           libraryAccess: _libraryAccess,
-          permissions: _permissions,
+          permissions: permissions,
           uploadEnabled: _uploadEnabled,
           uploadQuotaBytes: quotaBytesFor(approving: true),
         );
@@ -141,7 +168,7 @@ class _UserEditScreenState extends ConsumerState<UserEditScreen> {
           roles: roles,
           disabled: _disabled,
           libraryAccess: _libraryAccess,
-          permissions: _permissions,
+          permissions: permissions,
           uploadEnabled: _uploadEnabled,
           uploadQuotaBytes: quotaBytesFor(approving: false),
         );
@@ -498,6 +525,18 @@ class _UserEditScreenState extends ConsumerState<UserEditScreen> {
                 keyboardType: TextInputType.number,
                 controller: _maxKbps,
                 semanticsId: SemanticsIds.permMaxKbps,
+              ),
+            ),
+            const SizedBox(height: WaxSpace.s12),
+            ConstrainedBox(
+              key: _maxServeField,
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: SpeedField(
+                box: _maxServe,
+                label: l10n.adminUserMaxServeLabel,
+                hint: l10n.adminUserMaxServeHint,
+                info: l10n.adminUserMaxServeHelp,
+                semanticsId: SemanticsIds.permMaxServe,
               ),
             ),
 

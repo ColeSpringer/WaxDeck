@@ -623,7 +623,7 @@ final List<_Scenario> _scenarios = <_Scenario>[
             trailingText: '4:18',
             playCount: 12,
             playCountLabel: 'played 12 times',
-            trailingDetail: 'Held',
+            status: 'Held',
             progress: 0.3,
           ),
           leadingIndex: 5,

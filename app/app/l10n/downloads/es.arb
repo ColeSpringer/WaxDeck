@@ -5,6 +5,7 @@
   "downloadsActionDownloading": "Descargando {percent} %",
   "downloadsActionHeld": "Esperando wifi",
   "downloadsActionRetry": "Reintentar la descarga",
+  "downloadsActionWaiting": "Esperando al servidor",
   "downloadsCancel": "Cancelar {title}",
   "downloadsChecking": "Comprobando las descargas con el servidor",
   "downloadsChip": "{medium} {size}",
@@ -17,6 +18,7 @@
   "downloadsDownloading": "Descargando",
   "downloadsEmptyMessage": "Las descargas suenan aquí sin el servidor.",
   "downloadsEmptyTitle": "No hay nada descargado",
+  "downloadsFailedDevice": "Este dispositivo no ha podido guardarla. Comprueba el espacio libre.",
   "downloadsFailedGone": "Ya no está en el servidor",
   "downloadsFailedInterrupted": "La transferencia se ha interrumpido",
   "downloadsFailedRefused": "El servidor ha rechazado la descarga",
@@ -33,7 +35,7 @@
   "downloadsNoticeAskLater": "Ahora no",
   "downloadsNoticeAskTitle": "¿Mostrar el progreso de las descargas?",
   "downloadsNoticeDone": "Descargado",
-  "downloadsNoticeFailed": "Error en la descarga",
+  "downloadsNoticeFailed": "Descarga interrumpida",
   "downloadsNoticePart": "{title} ({number} de {total})",
   "downloadsNoticeRunning": "Descargando {progress}",
   "downloadsOverflow": "Más",
@@ -44,5 +46,6 @@
   "downloadsRemovedEpisodes": "{count, plural, =1{1 episodio quitado} other{{count} episodios quitados}}",
   "downloadsResume": "Reanudar {title}",
   "downloadsTitle": "Descargas",
-  "downloadsTransferring": "Transfiriendo"
+  "downloadsTransferring": "Transfiriendo",
+  "downloadsTriesAgain": "Se reintentará automáticamente"
 }

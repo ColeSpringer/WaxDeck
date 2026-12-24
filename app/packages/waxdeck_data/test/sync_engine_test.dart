@@ -147,7 +147,7 @@ class ScriptedRepository implements WaxDeckRepository {
       );
 
   @override
-  Future<DownloadInfo> getDownloadInfo(String pid) async {
+  Future<DownloadInfo> getDownloadInfo(String pid, {int? maxKbps}) async {
     downloadInfoAsked.add(pid);
     if (downloadInfoError case final error?) throw error;
     final info = downloadInfos[pid];

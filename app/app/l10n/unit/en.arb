@@ -50,5 +50,15 @@
         "example": "44.1"
       }
     }
+  },
+  "unitMbps": "{mbps} Mbit/s",
+  "@unitMbps": {
+    "description": "A transfer speed. Mbit/s is megabits per second. {mbps} arrives already written for this language, so a locale that separates decimals differently is already handled.",
+    "placeholders": {
+      "mbps": {
+        "type": "String",
+        "example": "2.5"
+      }
+    }
   }
 }

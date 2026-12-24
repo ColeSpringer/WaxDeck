@@ -21,6 +21,9 @@ class BackgroundTransferEngine implements TransferEnginePort {
   Future<void> recover() => throw UnsupportedError('web');
 
   @override
+  Future<void> inFront(bool front) => throw UnsupportedError('web');
+
+  @override
   Future<void> describe(TransferGroup group) => throw UnsupportedError('web');
 
   @override
@@ -36,10 +39,13 @@ class BackgroundTransferEngine implements TransferEnginePort {
       throw UnsupportedError('web');
 
   @override
-  Future<bool> pause(String taskId) => throw UnsupportedError('web');
+  Future<void> pause(String taskId) => throw UnsupportedError('web');
 
   @override
-  Future<void> resume(String taskId, {String? url, DateTime? staleAt}) =>
+  Future<void> stopped(String taskId) => throw UnsupportedError('web');
+
+  @override
+  Future<bool> resume(String taskId, {required String url, int? maxKbps}) =>
       throw UnsupportedError('web');
 
   @override

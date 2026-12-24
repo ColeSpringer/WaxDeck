@@ -1717,6 +1717,16 @@
   "@adminMigrateUsernameLabel": {
     "description": "Field for the account name on the server being imported from."
   },
+  "adminNumberInvalid": "Enter a number, such as {example}",
+  "@adminNumberInvalid": {
+    "description": "Error under a speed field holding text that is not a number. {example} is a decimal number written for this language.",
+    "placeholders": {
+      "example": {
+        "type": "String",
+        "example": "2.5"
+      }
+    }
+  },
   "adminOpenTasks": "Tasks",
   "@adminOpenTasks": {
     "description": "Button on a message that opens the task list, where the work it started reports."
@@ -1985,6 +1995,14 @@
   "@adminServerDefaultKbpsLabel": {
     "description": "Field for the highest bitrate a transcode uses unless something asks for less. kbps is the unit."
   },
+  "adminServerFetchHelp": "RSS episodes are exempt.",
+  "@adminServerFetchHelp": {
+    "description": "Info tip beside the field limiting what the server itself downloads."
+  },
+  "adminServerFetchLabel": "Server downloads (Mbit/s)",
+  "@adminServerFetchLabel": {
+    "description": "Field for how fast the server downloads for itself, such as URL downloads and playlist sync. Mbit/s is the unit."
+  },
   "adminServerLoadError": "Could not load the server settings",
   "@adminServerLoadError": {
     "description": "Title of the error state when the server settings could not be read."
@@ -2024,6 +2042,26 @@
   "adminServerSaveTranscoding": "Save transcoding limits",
   "@adminServerSaveTranscoding": {
     "description": "Button that writes the three transcoding fields."
+  },
+  "adminServerSaveTransfers": "Save transfer limits",
+  "@adminServerSaveTransfers": {
+    "description": "Button that writes the three transfer speed fields."
+  },
+  "adminServerServeHelp": "Playback counts but is never slowed.",
+  "@adminServerServeHelp": {
+    "description": "Info tip beside the field limiting everything the server sends."
+  },
+  "adminServerServeLabel": "Upload to all listeners (Mbit/s)",
+  "@adminServerServeLabel": {
+    "description": "Field for how fast the server sends to everybody together. Mbit/s is the unit."
+  },
+  "adminServerServePerUserHelp": "Administrators are exempt.",
+  "@adminServerServePerUserHelp": {
+    "description": "Info tip beside the field limiting what each account is sent."
+  },
+  "adminServerServePerUserLabel": "Upload to each listener (Mbit/s)",
+  "@adminServerServePerUserLabel": {
+    "description": "Field for how fast the server sends to one account. Mbit/s is the unit."
   },
   "adminServerSignupHelp": "Requests wait for approval",
   "@adminServerSignupHelp": {
@@ -2072,6 +2110,22 @@
   "adminServerTranscodingSaved": "Transcoding limits saved",
   "@adminServerTranscodingSaved": {
     "description": "Message after the transcoding limits were written."
+  },
+  "adminServerTransfersGroup": "Transfer limits",
+  "@adminServerTransfersGroup": {
+    "description": "Heading over the limits on how fast the server sends and downloads."
+  },
+  "adminServerTransfersHint": "Empty means no limit",
+  "@adminServerTransfersHint": {
+    "description": "Placeholder in an empty field of a transfer limit."
+  },
+  "adminServerTransfersLoadError": "Could not load the transfer limits",
+  "@adminServerTransfersLoadError": {
+    "description": "Title of the error state in place of the transfer limits group when its limits could not be read."
+  },
+  "adminServerTransfersSaved": "Transfer limits saved",
+  "@adminServerTransfersSaved": {
+    "description": "Message after the transfer limits were written."
   },
   "adminServerTrashDaysHelp": "0 keeps them until the trash is emptied by hand",
   "@adminServerTrashDaysHelp": {
@@ -2706,6 +2760,18 @@
   "adminUserMaxKbpsLabel": "Transcode ceiling (kbps)",
   "@adminUserMaxKbpsLabel": {
     "description": "Field for the highest bitrate this account may be transcoded to. kbps is the unit."
+  },
+  "adminUserMaxServeHelp": "For no limit, enter a high number, not 0.",
+  "@adminUserMaxServeHelp": {
+    "description": "Info tip beside the account editor's download speed limit. There 0 is the server's default, though on the server's own limits it is no limit."
+  },
+  "adminUserMaxServeHint": "Empty keeps the server default",
+  "@adminUserMaxServeHint": {
+    "description": "Placeholder in the account editor's empty download speed limit field."
+  },
+  "adminUserMaxServeLabel": "Download speed limit (Mbit/s)",
+  "@adminUserMaxServeLabel": {
+    "description": "Field for how fast this account may download. Mbit/s is the unit."
   },
   "adminUserMayUploadTitle": "May upload",
   "@adminUserMayUploadTitle": {

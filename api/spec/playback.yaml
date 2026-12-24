@@ -201,9 +201,9 @@ paths:
         Returns everything a client needs to download the item's original
         bytes for offline playback: one entry per backing file (a track
         has one; a multi-file audiobook lists every part in reading
-        order), each with a short-TTL, origin-relative,
-        media-token-authenticated URL serving the untranscoded file with
-        range support, so interrupted downloads resume. The download
+        order), each with an origin-relative, media-token-authenticated
+        URL, good for a day, serving the untranscoded file with range
+        support, so interrupted downloads resume. The download
         responses carry a `Content-Disposition` derived from each entry's
         `fileName` (an attachment) and an `ETag` equal to the entry's `etag`, a strong
         validator of the exact file bytes: resume ranges with
@@ -228,6 +228,15 @@ paths:
       tags: [playback]
       parameters:
         - $ref: "#/components/parameters/Pid"
+        - name: maxKbps
+          in: query
+          description: >
+            How fast this device wants its downloads, in kbit/s. The
+            server holds the URLs it answers to that, all the session's
+            running ones together. Absent or 0 is as fast as they come.
+          schema:
+            type: integer
+            minimum: 0
       responses:
         "200":
           description: Download resolution for the item.

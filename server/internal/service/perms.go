@@ -25,6 +25,9 @@ type Permissions struct {
 	// MaxTranscodeKbps caps the account's transcode bitrate; 0 means the
 	// server default applies.
 	MaxTranscodeKbps int64
+	// MaxServeKbps caps what the account's downloads get together; 0 means
+	// the server default applies.
+	MaxServeKbps int64
 	// TagAllow, when non-empty, restricts visibility to items matching
 	// every rule; TagDeny hides items matching any rule. An item without
 	// a deny rule's tag passes it (absence is not a match) - the exact
@@ -64,6 +67,7 @@ func permissionsOf(u *wdb.User) Permissions {
 		SharedOutputs:    u.PermSharedOutputs,
 		ManagePodcasts:   u.PermPodcasts,
 		MaxTranscodeKbps: u.MaxTranscodeKbps,
+		MaxServeKbps:     u.MaxServeKbps,
 	}
 	if u.TagRules != "" {
 		var doc tagRulesDoc
@@ -84,6 +88,7 @@ func applyPermissions(u *wdb.User, p Permissions) error {
 	u.PermSharedOutputs = p.SharedOutputs
 	u.PermPodcasts = p.ManagePodcasts
 	u.MaxTranscodeKbps = p.MaxTranscodeKbps
+	u.MaxServeKbps = p.MaxServeKbps
 	if len(p.TagAllow) == 0 && len(p.TagDeny) == 0 {
 		u.TagRules = ""
 		return nil
@@ -100,6 +105,9 @@ func applyPermissions(u *wdb.User, p Permissions) error {
 func validatePermissions(p Permissions) error {
 	if p.MaxTranscodeKbps < 0 {
 		return errInvalid("maxTranscodeKbps must not be negative")
+	}
+	if p.MaxServeKbps < 0 {
+		return errInvalid("maxServeKbps must not be negative")
 	}
 	for _, r := range append(append([]TagRule{}, p.TagAllow...), p.TagDeny...) {
 		key := strings.TrimSpace(r.Key)

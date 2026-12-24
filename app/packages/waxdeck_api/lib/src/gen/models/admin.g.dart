@@ -1516,6 +1516,28 @@ class TranscodingLimits {
   final int defaultMaxBitrateKbps;
 }
 
+/// How fast the server sends downloads and fetches its own, in kbit/s. 0 is
+/// unlimited.
+class TransferLimits {
+  const TransferLimits({
+    required this.maxServeKbps,
+    required this.maxServePerUserKbps,
+    required this.maxFetchKbps,
+  });
+
+  /// What downloads and playback send altogether. Playback counts and is never
+  /// held back. Pages and artwork do not count.
+  final int maxServeKbps;
+
+  /// What one account's downloads get together, without a `maxServeKbps` of its
+  /// own. Administrators are exempt.
+  final int maxServePerUserKbps;
+
+  /// What the server's own downloads get together: URL downloads, playlist sync
+  /// and YouTube shows. An RSS show's episodes are not held to it.
+  final int maxFetchKbps;
+}
+
 /// What an empty-trash pass did.
 class TrashEmptyResult {
   const TrashEmptyResult({

@@ -21,9 +21,27 @@ sealed class DownloadState {
   const factory DownloadState.idle() = DownloadIdle;
 
   /// Running, [DownloadTransferring.fraction] of the way, or held by the
-  /// wifi-only gate.
-  const factory DownloadState.transferring(double fraction, {bool held}) =
-      DownloadTransferring;
+  /// wifi-only gate, or waiting for its server.
+  const factory DownloadState.transferring(
+    double fraction, {
+    bool held,
+    bool waiting,
+  }) = DownloadTransferring;
+
+  /// What an item reads as that the manager moves or will, [fraction] of the
+  /// way. One the server will not give this account is one to try again, though
+  /// the manager does so by itself.
+  factory DownloadState.active(DownloadWait? waiting, {double fraction = 0}) =>
+      switch (waiting) {
+        DownloadWait.leave => const DownloadState.failed(
+          reason: DownloadFailure.refused,
+        ),
+        DownloadWait.server => DownloadState.transferring(
+          fraction,
+          waiting: true,
+        ),
+        null => DownloadState.transferring(fraction),
+      };
 
   /// Every file is on disk.
   const factory DownloadState.done() = DownloadDone;
@@ -45,13 +63,20 @@ final class DownloadIdle extends DownloadState {
 }
 
 final class DownloadTransferring extends DownloadState {
-  const DownloadTransferring(this.fraction, {this.held = false});
+  const DownloadTransferring(
+    this.fraction, {
+    this.held = false,
+    this.waiting = false,
+  });
 
   /// From 0 to 1 across all the item's files.
   final double fraction;
 
   /// The wifi-only gate is shut, so nothing moves until it opens.
   final bool held;
+
+  /// The server did not answer, and is asked again after a wait.
+  final bool waiting;
 }
 
 final class DownloadDone extends DownloadState {
@@ -113,7 +138,7 @@ class DownloadStateController extends Notifier<DownloadState> {
         DownloadProgress(stopped: true) => const DownloadState.idle(),
         // Paused reads as a fresh visit reads it: ready to go on.
         DownloadProgress(paused: true) => const DownloadState.idle(),
-        _ => DownloadState.transferring(p.fraction),
+        _ => DownloadState.active(p.waiting, fraction: p.fraction),
       });
     });
     ref.onDispose(() => unawaited(sub.cancel()));
@@ -141,11 +166,13 @@ class DownloadStateController extends Notifier<DownloadState> {
       known.remove(pid);
     }
     state = switch (next) {
-      DownloadTransferring(:final fraction) => DownloadState.transferring(
-        fraction,
-        // Drawn as transferring only for what the manager moves.
-        held: heldForWifi(gateShut: _gateShut, paused: false, active: true),
-      ),
+      DownloadTransferring(:final fraction, :final waiting) =>
+        DownloadState.transferring(
+          fraction,
+          // Drawn as transferring only for what the manager moves.
+          held: heldForWifi(gateShut: _gateShut, paused: false, active: true),
+          waiting: waiting,
+        ),
       _ => next,
     };
   }
@@ -153,9 +180,7 @@ class DownloadStateController extends Notifier<DownloadState> {
   void _gateSaid(bool? shut) {
     if (!ref.mounted) return;
     _gateShut = shut ?? false;
-    if (state case DownloadTransferring(:final fraction)) {
-      _set(DownloadState.transferring(fraction));
-    }
+    if (state case final DownloadTransferring moving) _set(moving);
   }
 
   /// What the device already holds: a transfer the manager is moving
@@ -173,7 +198,7 @@ class DownloadStateController extends Notifier<DownloadState> {
       } else {
         final item = await port.storedItem(pid);
         held = item != null && !item.complete && item.active
-            ? const DownloadState.transferring(0)
+            ? DownloadState.active(item.waiting)
             : const DownloadState.idle();
       }
     } on Object catch (e, s) {
@@ -249,13 +274,18 @@ class DownloadStateController extends Notifier<DownloadState> {
     // Asked again on every path: an item already on disk is downloaded
     // whatever the server said just now.
     var complete = false;
+    DownloadedItem? item;
     try {
       complete = await port.isComplete(pid);
+      // And one that is on its way stays so, though it could not be asked for
+      // anew.
+      if (cause != null && !complete) item = await port.storedItem(pid);
     } on Object catch (e, s) {
       if (cause == null) (cause, trace) = (e, s);
     }
     _report(switch ((complete, ended)) {
       (true, _) => const DownloadState.done(),
+      _ when item != null && item.active => DownloadState.active(item.waiting),
       _ when cause != null => DownloadState.failed(cause: cause),
       (_, DownloadProgress(stopped: true)) => const DownloadState.idle(),
       (_, DownloadProgress(:final failure?)) => DownloadState.failed(

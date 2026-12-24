@@ -77,12 +77,12 @@ abstract interface class PlaybackApi {
   ///
   /// Returns everything a client needs to download the item's original bytes
   /// for offline playback: one entry per backing file (a track has one; a
-  /// multi-file audiobook lists every part in reading order), each with a
-  /// short-TTL, origin-relative, media-token-authenticated URL serving the
-  /// untranscoded file with range support, so interrupted downloads resume. The
-  /// download responses carry a `Content-Disposition` derived from each entry's
-  /// `fileName` (an attachment) and an `ETag` equal to the entry's `etag`, a
-  /// strong validator of the exact file bytes: resume ranges with
+  /// multi-file audiobook lists every part in reading order), each with an
+  /// origin-relative, media-token-authenticated URL, good for a day, serving
+  /// the untranscoded file with range support, so interrupted downloads resume.
+  /// The download responses carry a `Content-Disposition` derived from each
+  /// entry's `fileName` (an attachment) and an `ETag` equal to the entry's
+  /// `etag`, a strong validator of the exact file bytes: resume ranges with
   /// `If-Range: <etag>`, and when it no longer matches (the file was retagged,
   /// replaced, or upgraded) restart that file's transfer. The separate
   /// `essenceHash` identifies the audio content independently of tags and
@@ -99,7 +99,7 @@ abstract interface class PlaybackApi {
   /// share's `allowDownload`), and an account without it is refused with
   /// `forbidden`; a natively playable file's direct play is its original bytes
   /// whatever it says.
-  Future<DownloadInfo> getDownloadInfo(String pid);
+  Future<DownloadInfo> getDownloadInfo(String pid, {int? maxKbps});
 
   /// `GET /items/{pid}/play-state`: Get the caller's playback state for an
   /// item.

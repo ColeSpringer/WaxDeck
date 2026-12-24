@@ -4,8 +4,8 @@ Running WaxDeck for a household means letting people in, keeping the
 server healthy, and being able to undo mistakes. This page covers the
 administration surface: accounts and permissions, signup requests and
 invites, the audit log, backups and restore, scheduled jobs, the
-trash, upload oversight, read-only mode, transcoding limits,
-Prometheus metrics, and moving in from another server.
+trash, upload oversight, read-only mode, transcoding and transfer
+limits, Prometheus metrics, and moving in from another server.
 
 Everything here lives in the **admin console** at `/admin`, reached from
 the Admin console row in the sidebar or from Settings > Server. The
@@ -99,6 +99,10 @@ permission toggles:
   way past it; a lowered ceiling holds a lossy stream from its next
   fetch (an HLS stream at its next segment), and a lossless one started
   before it plays out.
+- **Download speed limit** - what this account's downloads get
+  together, in place of the server's
+  [per-listener limit](#transfer-limits). It reaches a download that is
+  already running.
 
 Administrators hold every permission implicitly. A new account starts
 with everything granted except delete and upload, and no tag rules.
@@ -936,6 +940,45 @@ set, the queue is rendered in a lossy format at the ceiling's rate even
 when the player asks for lossless first, the same way a single track is
 capped. What a player asks for says what it can decode, not what it is
 allowed.
+
+## Transfer limits
+
+Server settings has three limits on how fast files move, in Mbit/s. An
+empty field is no limit, which is how each starts out. A change holds at
+once, for what is already running too.
+
+- **Upload to all listeners** is what goes out altogether. Downloads
+  wait their turn under it: the apps' offline downloads, the Subsonic
+  `download` verb, a share link's downloads and backup archives.
+  Playback counts toward it and is never slowed, so downloads make room
+  while anyone listens. Listening that takes the whole limit, or more,
+  leaves them a trickle until it stops. Pages and artwork do not count.
+- **Upload to each listener** is what one account's downloads get
+  together, on all its devices. **Download speed limit** on an account
+  replaces it for that account; to free one account from it, give it a
+  high number. Administrators are exempt from both, though not from the
+  limit on everyone together. A share link's downloads count against the
+  account that made the link.
+- **Server downloads** is what the server itself fetches: downloads from
+  a URL, playlist sync and YouTube shows. Only the audio is held to it,
+  not the pages it reads first, and a long video under a low limit takes
+  as long as it needs. Episodes of RSS podcasts are not held to it, but
+  the server fetches one episode at a time, so they wait while one of a
+  YouTube show comes in.
+
+The server does not tell the home network from the internet: both count
+toward these limits, and downloads on both are held to them.
+
+Each phone or desktop can also hold itself back: **Download speed** in
+its own Settings > Downloads and storage, from 1 to 25 Mbit/s for all its
+downloads together. The server keeps to the lowest limit over a
+download. However long one takes, it goes on by itself once a server or a
+connection that was away is back, though Android may have it start the
+file it was on again.
+
+A Subsonic app that fills its offline cache by streaming rather than with
+the `download` verb is playing, as far as the server can tell, and is not
+held to any of these.
 
 ## Prometheus metrics
 

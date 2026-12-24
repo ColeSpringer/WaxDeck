@@ -204,6 +204,7 @@ final catalogRule = CatalogRule(
       ..._each(_serverSetting, {
         'getAdminSettings',
         'getTranscodingLimits',
+        'getTransferLimits',
         'getScrobblingConfig',
         'listSchedules',
       }),
@@ -408,6 +409,7 @@ final catalogRule = CatalogRule(
       ..._each(_serverSetting, {
         'putAdminSettings',
         'putTranscodingLimits',
+        'putTransferLimits',
         'putScrobblingConfig',
         'putSchedule',
       }),

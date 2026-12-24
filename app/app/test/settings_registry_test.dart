@@ -151,6 +151,27 @@ void main() {
       );
     });
 
+    test('the download speed is found by what somebody would call it', () {
+      Iterable<String> found(String query, {bool native = true}) =>
+          searchSettings(
+            query,
+            l10n: en,
+            isAdmin: false,
+            isNative: native,
+            isDesktop: !native,
+          ).map((e) => e.id);
+
+      for (final query in ['bandwidth', 'limit', 'throttle', 'slow', 'mbit']) {
+        expect(found(query), contains('downloads-speed'), reason: query);
+        // The browser keeps no downloads, so it is offered no speed.
+        expect(
+          found(query, native: false),
+          isNot(contains('downloads-speed')),
+          reason: query,
+        );
+      }
+    });
+
     test('a phone is offered nothing only a desktop can do', () {
       expect(
         searchSettings(

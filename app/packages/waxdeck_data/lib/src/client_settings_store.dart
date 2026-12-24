@@ -163,6 +163,10 @@ abstract final class ClientSettingKeys {
   /// Whether downloads wait for an unmetered connection.
   static const downloadsOnWifiOnly = 'waxdeck.downloads.wifiOnly';
 
+  /// The speed downloads are held to, in Mbit/s; 0 for no limit. Per
+  /// device like the switch beside it: it is about this connection.
+  static const downloadsMaxMbps = 'waxdeck.downloads.maxMbps';
+
   /// Whether a finished episode's download is reclaimed on its own, and
   /// how long after. Per device because the files are.
   static const autoRemoveFinished = 'waxdeck.downloads.autoRemoveFinished';

@@ -194,11 +194,14 @@ class DownloadsController extends AsyncNotifier<DownloadsState> {
   /// other's row still present, each conclude the file is shared, and
   /// leave it on disk with nothing pointing at it. Clearing downloads is
   /// also not a latency-sensitive operation; correctness is the whole job.
+  /// The last one asked for goes first, or each still waiting would start as
+  /// the one before it leaves its place.
   Future<void> removeAll() async {
     final port = _port;
     if (port == null) return;
     final store = ref.read(artworkStoreProvider);
-    for (final entry in state.value?.entries ?? const <DownloadEntry>[]) {
+    final entries = state.value?.entries ?? const <DownloadEntry>[];
+    for (final entry in entries.reversed) {
       await port.remove(entry.pid);
       await store.unpin(entry.pid);
     }
@@ -311,25 +314,30 @@ final downloadProgressProvider =
     StreamProvider.autoDispose<Map<String, double>>((ref) {
       final port = ref.watch(downloadManagerProvider);
       if (port == null) return const Stream<Map<String, double>>.empty();
+      // The list may be from an earlier visit, and what has happened since
+      // was heard by nobody.
+      if (ref.read(downloadsProvider).hasValue) {
+        scheduleMicrotask(() {
+          if (ref.mounted) ref.invalidate(downloadsProvider);
+        });
+      }
       final fractions = <String, double>{};
-      final paused = <String>{};
+      final stood = <String, ({bool paused, DownloadWait? waiting})>{};
       return port.progress.map((update) {
-        if (update.complete) {
+        if (update.complete || update.failed || update.stopped) {
           fractions.remove(update.pid);
-          // A finished transfer changes what is held, so the list behind
-          // it is asked again.
-          ref.invalidate(downloadsProvider);
-        } else if (update.failed || update.stopped) {
-          fractions.remove(update.pid);
+          stood.remove(update.pid);
+          // An ending changes what is held, so the list behind it is asked
+          // again.
           ref.invalidate(downloadsProvider);
         } else {
           fractions[update.pid] = update.fraction;
-          // A pause or its resume changes the row's record, which keeps
-          // the pause; the bar stays where it was.
-          final changed = update.paused
-              ? paused.add(update.pid)
-              : paused.remove(update.pid);
-          if (changed) ref.invalidate(downloadsProvider);
+          // A pause and a wait for the server change the row's record, and so
+          // does the end of either; the bar stays where it was. The first word
+          // on an item counts as a change: the list may be older than it.
+          final stands = (paused: update.paused, waiting: update.waiting);
+          if (stood[update.pid] != stands) ref.invalidate(downloadsProvider);
+          stood[update.pid] = stands;
         }
         return Map<String, double>.unmodifiable(fractions);
       });

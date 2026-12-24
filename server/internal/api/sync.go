@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
+	"time"
 
 	"github.com/colespringer/waxdeck/server/internal/auth"
 	"github.com/colespringer/waxdeck/server/internal/service"
@@ -181,6 +183,12 @@ func (s *Server) ListPlayStates(ctx context.Context, req ListPlayStatesRequestOb
 
 // --- download info -----------------------------------------------------------
 
+// downloadURLLife is how long a download's URL opens. Under a limit one file
+// can take hours, and a connection lost on the way goes on from where it
+// stopped only while its URL still opens. Every fetch asks whether the session
+// and the permission behind it still hold, whatever this says.
+const downloadURLLife = 24 * time.Hour
+
 func (s *Server) GetDownloadInfo(ctx context.Context, req GetDownloadInfoRequestObject) (GetDownloadInfoResponseObject, error) {
 	uc := userCtx(ctx)
 	p, _ := principalFromContext(ctx)
@@ -196,14 +204,18 @@ func (s *Server) GetDownloadInfo(ctx context.Context, req GetDownloadInfoRequest
 	}
 	token, exp := s.media.MintFor(auth.MediaClaims{
 		User: uc.ID, Cred: sessionCred(p), Purpose: auth.PurposeDownload, PID: req.Pid,
-	}, 0)
+	}, downloadURLLife)
+	rate := ""
+	if kbps := req.Params.MaxKbps; kbps != nil && *kbps > 0 {
+		rate = "&" + deviceRateKey + "=" + strconv.Itoa(*kbps)
+	}
 	out := DownloadInfo{Pid: req.Pid, ExpiresAt: exp, Files: make([]DownloadFile, 0, len(res.Files))}
 	for _, f := range res.Files {
 		df := DownloadFile{
 			Url: "/media/download?pid=" + url.QueryEscape(req.Pid) +
 				"&mt=" + url.QueryEscape(token) +
 				"&f=" + url.QueryEscape(f.FilePID) +
-				"&id=" + url.QueryEscape(f.ETag),
+				"&id=" + url.QueryEscape(f.ETag) + rate,
 			MimeType:    f.MimeType,
 			SizeBytes:   f.Size,
 			FileName:    f.FileName,

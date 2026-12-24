@@ -16,6 +16,7 @@ import (
 	"github.com/colespringer/waxbin/query"
 
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
+	"github.com/colespringer/waxdeck/server/internal/pace"
 )
 
 // Grants is who may see what: library grants, permissions and the
@@ -61,10 +62,19 @@ type UserCtx struct {
 	// MaxTranscodeKbps caps the caller's transcode bitrate; 0 means the
 	// server default applies. Administrators are uncapped.
 	MaxTranscodeKbps int64
+	// MaxServeKbps caps what the caller's downloads get together; 0 means
+	// the server default applies. Administrators are uncapped.
+	MaxServeKbps int64
 	// TagAllow and TagDeny are the caller's content rules; empty for
 	// administrators and unrestricted accounts.
 	TagAllow []TagRule
 	TagDeny  []TagRule
+}
+
+// DownloadsAs is whose transfer limit the caller's downloads count
+// against.
+func (uc *UserCtx) DownloadsAs() pace.Account {
+	return pace.Account{ID: uc.ID, Kbps: int(uc.MaxServeKbps), Exempt: uc.Admin}
 }
 
 // ContentUnrestricted reports whether content filtering can be skipped
@@ -147,6 +157,7 @@ func (l *Grants) UserCtx(ctx context.Context, u *wdb.User) (*UserCtx, error) {
 	uc.SharedOutputs = perms.SharedOutputs
 	uc.ManagePodcasts = perms.ManagePodcasts
 	uc.MaxTranscodeKbps = perms.MaxTranscodeKbps
+	uc.MaxServeKbps = perms.MaxServeKbps
 	uc.TagAllow, uc.TagDeny = perms.TagAllow, perms.TagDeny
 	uc.AllLibraries = uc.Admin || u.LibraryAccess != "granted"
 	if !uc.AllLibraries {

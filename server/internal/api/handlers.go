@@ -21,6 +21,7 @@ import (
 	"github.com/colespringer/waxdeck/server/internal/connect"
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
 	"github.com/colespringer/waxdeck/server/internal/httpcache"
+	"github.com/colespringer/waxdeck/server/internal/pace"
 	"github.com/colespringer/waxdeck/server/internal/pagetext"
 	"github.com/colespringer/waxdeck/server/internal/respwriter"
 	"github.com/colespringer/waxdeck/server/internal/service"
@@ -123,6 +124,8 @@ type Server struct {
 	enclosureBounds relayLimits
 	// shareTransfers are the share streams and downloads running now.
 	shareTransfers shareTransfers
+	// pacer holds downloads to the transfer limits, the service's own.
+	pacer *pace.Pacer
 }
 
 // logger is the slice of slog the API layer uses (a seam tests can
@@ -181,8 +184,9 @@ func NewServer(version string, opts Options) *Server {
 		opts.ProcCtx = context.Background()
 	}
 	var sources downloadSources
+	var pacer *pace.Pacer
 	if opts.Service != nil {
-		sources = opts.Service.Playback
+		sources, pacer = opts.Service.Playback, opts.Service.Settings.Pacer()
 	}
 	return &Server{
 		Version:      version,
@@ -193,6 +197,7 @@ func NewServer(version string, opts Options) *Server {
 		limiter:      opts.Limiter,
 		media:        opts.Media,
 		sources:      sources,
+		pacer:        pacer,
 		connect:      opts.Connect,
 		group:        opts.Group,
 		bases:        opts.Bases,

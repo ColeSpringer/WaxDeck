@@ -59,7 +59,7 @@ class _Server extends FakeRepository {
   /// For an item of its own catalog, whose one file is its ULID's whatever
   /// kind the item has; any other is not found.
   @override
-  Future<DownloadInfo> getDownloadInfo(String pid) async {
+  Future<DownloadInfo> getDownloadInfo(String pid, {int? maxKbps}) async {
     if (!catalog.any((item) => item.pid == pid)) {
       throw const WaxDeckApiException(
         code: 'not-found',
@@ -126,13 +126,23 @@ class _Landing implements TransferEnginePort {
   Future<void> recover() async {}
 
   @override
+  Future<void> inFront(bool front) async {}
+
+  @override
   Future<void> describe(TransferGroup group) async {}
 
   @override
-  Future<bool> pause(String taskId) async => false;
+  Future<void> stopped(String taskId) async {}
 
   @override
-  Future<void> resume(String taskId, {String? url, DateTime? staleAt}) async {}
+  Future<void> pause(String taskId) async {}
+
+  @override
+  Future<bool> resume(
+    String taskId, {
+    required String url,
+    int? maxKbps,
+  }) async => true;
 
   @override
   Future<void> cancel(List<String> taskIds) async {}

@@ -22,6 +22,7 @@ import (
 
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
 	"github.com/colespringer/waxdeck/server/internal/match"
+	"github.com/colespringer/waxdeck/server/internal/pace"
 	"github.com/colespringer/waxdeck/server/internal/syncsource"
 )
 
@@ -107,9 +108,10 @@ func (l *Ingest) probeBudget() time.Duration {
 	return cmp.Or(l.acquireProbeBudget, acquireProbeTimeout)
 }
 
-// acquireItemTimeout bounds one item's fetch and transcode. Only a
-// backstop: the source bounds a transfer that goes silent itself, so this
-// leaves a long file over a slow link the time it needs.
+// acquireItemTimeout bounds one item's fetch and transcode, what it waits
+// for its turn under the download limit aside. Only a backstop: the source
+// bounds a transfer that goes silent itself, so this leaves a long file over
+// a slow link the time it needs.
 const acquireItemTimeout = time.Hour
 
 // acquireItem is one pending download within an acquisition. GUID is
@@ -738,8 +740,9 @@ func (l *Ingest) fetchAcquireBatch(ctx context.Context, t *wdb.ToolTask, p toolT
 			*a = ToolTaskActivity{Phase: activityDownloading, ItemsDone: i, ItemsTotal: len(items), ItemTitle: title, pctShare: progressCap}
 		})
 		tried = true
-		itemCtx, cancel := context.WithTimeout(ctx, bound)
-		doc, uploadID, err := l.fetchAcquireItem(itemCtx, provider, t, p, item, i, listTotal, func(ev syncsource.FetchEvent) {
+		itemCtx, cancel := withRunBound(ctx, bound)
+		fetchCtx := pace.OnWait(itemCtx, func(d time.Duration) { extendRunBound(itemCtx, d) })
+		doc, uploadID, err := l.fetchAcquireItem(fetchCtx, provider, t, p, item, i, listTotal, func(ev syncsource.FetchEvent) {
 			l.Tools.noteSourceActivity(ctx, t.ID, func(a *ToolTaskActivity) { a.fetchEvent(ev) })
 		})
 		// Out of its own bound, the item is the video's trouble, not the

@@ -49,6 +49,7 @@ export 'models/admin.g.dart'
         ToolTaskActivity,
         TranscodingActivity,
         TranscodingLimits,
+        TransferLimits,
         TrashEmptyResult,
         TrashEntry,
         TrashList;

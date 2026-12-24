@@ -6,5 +6,6 @@
   "unitBpm": "{bpm} BPM",
   "unitCountOver": "{count}+",
   "unitKbps": "{kbps} kbps",
-  "unitKilohertz": "{khz} kHz"
+  "unitKilohertz": "{khz} kHz",
+  "unitMbps": "{mbps} Mbit/s"
 }

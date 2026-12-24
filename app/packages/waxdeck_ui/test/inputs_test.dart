@@ -1243,6 +1243,58 @@ void main() {
     }
   });
 
+  testWidgets("a row's status stands under its title, in the subtitle's place, "
+      'and leaves a phone the title', (tester) async {
+    await tester.pumpWidget(
+      _host(
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            SizedBox(
+              width: 328,
+              child: MediaListRow(
+                data: const MediaTileData(
+                  title: 'The Big Book',
+                  subtitle: 'Big Writer',
+                  trailingText: '85.7 MB',
+                  status: 'Waiting for server',
+                  statusSpoken: 'Waiting for server. Tries again by itself',
+                  semanticsId: 'row',
+                ),
+                actions: <Widget>[
+                  for (final label in ['Pause', 'Cancel'])
+                    WaxIconButton(
+                      glyph: WaxIcons.pause,
+                      label: label,
+                      size: 18,
+                      onPressed: () {},
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        height: 120,
+      ),
+    );
+
+    final title = tester.getRect(find.text('The Big Book'));
+    final status = tester.getRect(find.text('Waiting for server'));
+    expect(title.width, greaterThan(80));
+    expect(status.top, greaterThanOrEqualTo(title.bottom));
+    expect(status.left, title.left);
+    expect(find.text('Big Writer'), findsNothing);
+    expect(
+      tester.getSemantics(find.bySemanticsIdentifier('row')).label,
+      'The Big Book, Waiting for server. Tries again by itself, 85.7 MB',
+    );
+    final context = tester.element(find.byType(MediaListRow));
+    expect(
+      tester.getSize(find.byType(MediaListRow)).height,
+      MediaListRow.heightFor(context),
+    );
+  });
+
   group('MediaListRow rank', () {
     const ranked = MediaTileData(
       title: 'Harbour Lights',

@@ -11,6 +11,7 @@ import (
 	"github.com/colespringer/waxbin/source"
 
 	"github.com/colespringer/waxdeck/server/internal/db"
+	"github.com/colespringer/waxdeck/server/internal/pace"
 	waxproviders "github.com/colespringer/waxdeck/server/internal/providers"
 	"github.com/colespringer/waxdeck/server/internal/service"
 	"github.com/colespringer/waxdeck/server/internal/stubsource"
@@ -18,7 +19,7 @@ import (
 )
 
 // acquisitionProviders are the bridges the catalog acquires media through.
-func acquisitionProviders(cfg acquisitionConfig, dataDir, podcastDir string, store *db.DB, log *slog.Logger) []source.Provider {
+func acquisitionProviders(cfg acquisitionConfig, dataDir, podcastDir string, store *db.DB, pacer *pace.Pacer, log *slog.Logger) []source.Provider {
 	var providers []source.Provider
 	if cfg.youtube {
 		yt, err := waxtapsource.New(waxtapsource.Config{
@@ -29,6 +30,7 @@ func acquisitionProviders(cfg acquisitionConfig, dataDir, podcastDir string, sto
 			EmbedThumbnail: cfg.ytThumbnail,
 			EmbedMetadata:  true,
 			Pending:        store,
+			Pacer:          pacer,
 			Logger:         log,
 		})
 		if err != nil {

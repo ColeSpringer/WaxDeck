@@ -308,6 +308,22 @@ abstract interface class AdminApi {
   /// toward and respect the global one).
   Future<TranscodingLimits> putTranscodingLimits(TranscodingLimits limits);
 
+  /// `GET /admin/transfer-limits`: Read the transfer limits.
+  ///
+  /// How fast the server sends downloads and fetches its own. Administrators
+  /// only.
+  Future<TransferLimits> getTransferLimits();
+
+  /// `PUT /admin/transfer-limits`: Replace the transfer limits.
+  ///
+  /// Replaces the limits and returns the stored result. They hold at once, for
+  /// transfers already running too. A limit makes downloads wait their turn:
+  /// offline downloads, the Subsonic `download` verb, a share's downloads and
+  /// backup archives. Playback is never slowed. What it sends counts toward
+  /// `maxServeKbps`, so downloads give way to it. A share's downloads count
+  /// against the account that made the link. Administrators only.
+  Future<TransferLimits> putTransferLimits(TransferLimits limits);
+
   /// `GET /admin/transcoding/activity`: Read what the transcoder is doing right
   /// now.
   ///

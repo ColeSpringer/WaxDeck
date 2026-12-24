@@ -41,12 +41,21 @@ class _Part {
   var stage = _Stage.queued;
   String? taskId;
 
-  /// When the URL its transfer holds stops working, on this device's clock.
-  DateTime? staleAt;
+  /// Whether it was told to stop, and nobody has waited for that since.
+  var stopping = false;
 
-  /// 401s since it last moved, so a URL that fails fresh is not renewed
-  /// forever.
-  var renewals = 0;
+  /// The speed its transfer's URL is held to, in kbit/s; null for none.
+  int? maxKbps;
+
+  /// The furthest it got since it last began as a transfer of its own, and how
+  /// often it has failed since.
+  var reached = 0.0;
+  var failures = 0;
+
+  /// Whether a byte has come since it last set out, and how often the
+  /// platform has stopped it in the background after one had.
+  var came = false;
+  var stops = 0;
 }
 
 /// An item with files still to fetch.
@@ -69,12 +78,24 @@ class _Item {
 
   DownloadInfo? info;
 
-  /// When [info]'s URLs stop working.
+  /// Until when [info] is started from. Null once a file of it has stopped
+  /// by itself: what takes that up again asks the server first.
   DateTime? staleAt;
+
+  /// The speed [info]'s URLs are held to.
+  int? maxKbps;
 
   var fetching = false;
   var failures = 0;
   Timer? retry;
+
+  /// What the server was last asked for in vain, for the item or for a file,
+  /// where it is to be asked again.
+  DownloadWait? waiting;
+
+  /// Whether the platform keeps stopping it, so that it waits for a charger
+  /// or for the app in front.
+  var benched = false;
 
   /// The server whose not-found left the item waiting. It is not asked
   /// again: another server, or the next start, reads the item.
@@ -120,6 +141,8 @@ class BackgroundDownloadManager implements DownloadManagerPort {
     this.clock = DateTime.now,
     this.maxRunning = 3,
     this.timer = Timer.new,
+    this.maxKbps = _noLimit,
+    this.wake = _awake,
     bool Function(List<File> files)? foldsCase,
   }) : engine = engine ?? BackgroundTransferEngine(),
        foldsCase = foldsCase ?? _foldsCase {
@@ -132,7 +155,21 @@ class BackgroundDownloadManager implements DownloadManagerPort {
     });
   }
 
+  static int? _noLimit() => null;
+
+  static void _awake(WakeFor what, Duration wait) {}
+
   final MirrorDatabase db;
+
+  /// The speed this device downloads at, in kbit/s; null for no limit.
+  /// The server holds the URLs it answers to it (the engine cannot slow a
+  /// transfer), so another speed takes new URLs ([speedChanged]).
+  final int? Function() maxKbps;
+
+  /// Has the platform run the app again for something, once a wait is over
+  /// and there is a connection, and say so ([woken]). The latest asked for
+  /// is the one that comes, of each kind.
+  final void Function(WakeFor what, Duration wait) wake;
 
   /// Holds transfers back while it is shut: nothing starts, what runs
   /// parks, and both go on when it opens.
@@ -178,7 +215,18 @@ class BackgroundDownloadManager implements DownloadManagerPort {
   /// Download-info reads under way, which [settled] waits for.
   final _reads = <Future<void>>{};
 
-  static const _maxRenewals = 3;
+  /// How long an answer is started from: its URLs work for longer, but the
+  /// files behind them may change.
+  static const _infoLife = Duration(minutes: 15);
+
+  /// How often a file the server refuses is asked for again.
+  static const _refusals = 3;
+
+  /// Whether the app is in front.
+  var _front = false;
+
+  /// When the wake asked for to try again is due, until it has come.
+  DateTime? _wakeDue;
 
   var _askedForNotifications = false;
   final _rationale = StreamController<void>.broadcast();
@@ -232,7 +280,16 @@ class BackgroundDownloadManager implements DownloadManagerPort {
   @override
   Future<void> download(String pid) async {
     final server = repository();
-    final info = await server.getDownloadInfo(pid);
+    final speed = maxKbps();
+    final DownloadInfo info;
+    try {
+      info = await server.getDownloadInfo(pid, maxKbps: speed);
+    } on WaxDeckApiException catch (e) {
+      // One held here that waits for an answer has to hear a no as well.
+      const no = ['forbidden', 'not-found'];
+      if (no.contains(e.code) && _items.containsKey(pid)) askAgain();
+      rethrow;
+    }
     final received = clock();
     if (info.files.isEmpty) {
       // Nothing to fetch ends what was held of an item not on disk whole,
@@ -246,18 +303,19 @@ class BackgroundDownloadManager implements DownloadManagerPort {
     }
     unawaited(_ensureNotifications());
     await _serialize(() async {
-      await _adopt(pid, info, received, from: server.baseUrl);
+      await _adopt(pid, info, received, speed, from: server.baseUrl);
       await _pump();
     });
   }
 
-  /// Takes an item's download-info, which the server at [from] answered:
-  /// files already on disk catch their records up, and the rest are
+  /// Takes an item's download-info, which the server at [from] answered for
+  /// [speed]: files already on disk catch their records up, and the rest are
   /// recorded and queued. Either way the records name that server.
   Future<void> _adopt(
     String pid,
     DownloadInfo info,
-    DateTime received, {
+    DateTime received,
+    int? speed, {
     required String from,
   }) async {
     final item = _items[pid] ?? _Item(pid);
@@ -337,6 +395,7 @@ class BackgroundDownloadManager implements DownloadManagerPort {
     item
       ..info = info
       ..staleAt = _staleAt(info, received)
+      ..maxKbps = speed
       ..files = info.files.length
       ..title =
           (await mirrorItemByPid(db, pid))?.title ?? info.files.first.fileName
@@ -347,9 +406,12 @@ class BackgroundDownloadManager implements DownloadManagerPort {
     await _describe(item);
   }
 
-  /// When [info]'s URLs stop working on this device's clock.
-  DateTime _staleAt(DownloadInfo info, DateTime received) =>
-      mediaUrlStaleAt(info.expiresAt, now: received);
+  /// Until when [info] is started from, on this device's clock.
+  DateTime _staleAt(DownloadInfo info, DateTime received) {
+    final expiry = mediaUrlStaleAt(info.expiresAt, now: received);
+    final old = received.add(_infoLife);
+    return old.isBefore(expiry) ? old : expiry;
+  }
 
   bool _fresh(DateTime? staleAt) =>
       staleAt != null && clock().isBefore(staleAt);
@@ -379,36 +441,50 @@ class BackgroundDownloadManager implements DownloadManagerPort {
   /// starts files, one per item and [maxRunning] items at a time. [first]
   /// goes ahead of the queue, keeping the place its read held.
   Future<void> _pump({_Item? first}) async {
-    if (!await _gateIsOpen()) return;
+    if (!await _gateIsOpen()) return _awaitGate();
     var moving = _items.values.where(_moving).length;
     for (final item in [?first, ..._items.values.where((i) => i != first)]) {
-      if (moving >= maxRunning) return;
-      if (item.paused || _moving(item) || _items[item.pid] != item) continue;
+      if (moving >= maxRunning) break;
+      if (item.paused || item.benched || _moving(item)) continue;
+      if (_items[item.pid] != item) continue;
       final part =
           item.parts.where((p) => p.stage == _Stage.parked).firstOrNull ??
           item.parts.where((p) => p.stage == _Stage.queued).firstOrNull;
       if (part != null && await _go(item, part)) moving++;
     }
+    // One that moves now, or only wants a place, has done with waiting.
+    for (final item in _items.values) {
+      if (!item.fetching && !(item.retry?.isActive ?? false)) {
+        _wait(item, null);
+      }
+    }
   }
 
-  /// Wakes [part] or starts it, on a fresh URL where its own has expired,
-  /// reading download-info first where it has to. Answers whether the item
-  /// now takes a place.
+  /// Wakes [part] or starts it, reading download-info first where the last
+  /// answer is old, came before the part stopped or was for another speed. A
+  /// server that is away costs that read, and not what the part had fetched.
+  /// Answers whether the item now takes a place.
   Future<bool> _go(_Item item, _Part part) async {
-    final taskId = part.taskId;
     final info = item.info;
-    final renew = !_fresh(part.staleAt);
-    if ((taskId == null || renew) && (info == null || !_fresh(item.staleAt))) {
+    if (info == null ||
+        part.stopping ||
+        !_fresh(item.staleAt) ||
+        item.maxKbps != maxKbps()) {
       return _read(item);
     }
+    final file = info.files[part.index];
     try {
-      if (taskId != null && !renew) {
-        await engine.resume(taskId);
-      } else if (taskId != null) {
-        final url = info!.files[part.index].url;
-        await engine.resume(taskId, url: url, staleAt: item.staleAt);
+      if (part.taskId case final taskId?) {
+        if (!await engine.resume(
+          taskId,
+          url: file.url,
+          maxKbps: item.maxKbps,
+        )) {
+          // Only this file starts over, as a transfer of its own.
+          await _requeue(item, part);
+          return await _go(item, part);
+        }
       } else {
-        final file = info!.files[part.index];
         final id = await engine.start(
           TransferRequest(
             url: file.url,
@@ -418,7 +494,7 @@ class BackgroundDownloadManager implements DownloadManagerPort {
             displayName: item.files > 1
                 ? copy().part(item.title, part.index + 1, item.files)
                 : file.fileName,
-            staleAt: item.staleAt,
+            maxKbps: item.maxKbps,
           ),
         );
         part.taskId = id;
@@ -428,8 +504,10 @@ class BackgroundDownloadManager implements DownloadManagerPort {
       await _giveUp(item.pid, DownloadFailure.interrupted);
       return false;
     }
-    part.stage = _Stage.running;
-    if (renew) part.staleAt = item.staleAt;
+    part
+      ..stage = _Stage.running
+      ..maxKbps = item.maxKbps
+      ..came = false;
     return true;
   }
 
@@ -444,6 +522,8 @@ class BackgroundDownloadManager implements DownloadManagerPort {
       item.parkedOn = null;
     }
     item.fetching = true;
+    // For an app put to sleep before the read has failed.
+    wake(WakeFor.reading, const Duration(minutes: 1));
     final done = _readInfo(item);
     _reads.add(done);
     unawaited(done.whenComplete(() => _reads.remove(done)));
@@ -461,37 +541,58 @@ class BackgroundDownloadManager implements DownloadManagerPort {
   /// item waits for another server or the next start ([_Item.parkedOn]).
   Future<void> _readInfo(_Item item) async {
     final server = repository();
+    final speed = maxKbps();
     DownloadInfo? info;
     Object? error;
     try {
-      info = await server.getDownloadInfo(item.pid);
+      info = await server.getDownloadInfo(item.pid, maxKbps: speed);
     } on Object catch (e) {
       error = e;
     }
-    final missing = error is WaxDeckApiException && error.code == 'not-found';
+    final received = clock();
+    // Nothing goes on that a pause has still to stop, so that is waited for off
+    // the chain too.
+    if (info != null) {
+      for (final part in [...item.parts]) {
+        if (part.taskId case final id? when part.stopping) {
+          await engine.stopped(id);
+          part.stopping = false;
+        }
+      }
+    }
+    final code = error is WaxDeckApiException ? error.code : null;
+    final missing = code == 'not-found';
     // Off the chain, like the read itself.
     final gone =
         missing &&
         (await _serversOf(item.pid)).every((s) => s == null) &&
         await _goneForGood(server, item.pid);
-    final received = clock();
     await _serialize(() async {
       item.fetching = false;
       if (_items[item.pid] != item) return;
       if (info != null) {
-        await _adopt(item.pid, info, received, from: server.baseUrl);
+        await _adopt(item.pid, info, received, speed, from: server.baseUrl);
         return _pump(first: item);
       }
       if (missing) {
         final from = await _serversOf(item.pid);
         if (from.contains(server.baseUrl) ||
             (gone && from.every((s) => s == null))) {
-          return _giveUp(item.pid, DownloadFailure.gone);
+          await _giveUp(item.pid, DownloadFailure.gone);
+          return _pump();
         }
+        _wait(item, null);
         item.parkedOn = server.baseUrl;
-        return;
+        return _pump();
       }
-      item.retry = timer(_backoff(++item.failures), () => _later(_pump));
+      // An account without leave to download may be another than the one that
+      // asked for the item, so what is there of it stays.
+      final leave = code == 'forbidden';
+      _tryLater(
+        item,
+        ++item.failures,
+        waits: leave ? DownloadWait.leave : DownloadWait.server,
+      );
     });
   }
 
@@ -519,7 +620,49 @@ class BackgroundDownloadManager implements DownloadManagerPort {
   /// waiting is read again, there.
   void serverChanged() => _later(_pump);
 
-  /// A gate opening is a new connection: reads waiting out a failure go
+  /// Says that what waits may ask at once: the device has a connection again
+  /// after it had none, or somebody has signed in.
+  void askAgain() => _later(_opened);
+
+  /// Says whether the app is in front, where a listener who comes to look
+  /// finds what waited being tried.
+  void inFront(bool front) => _later(() async {
+    _front = front;
+    await engine.inFront(front);
+    if (!front) return;
+    _unbench();
+    await _opened();
+  });
+
+  void _unbench() {
+    for (final item in _items.values) {
+      item.benched = false;
+    }
+  }
+
+  /// Says the platform runs the app again for [what], as [wake] had asked.
+  /// The waits are over by it, whatever the timers say: they stood still while
+  /// the device slept. Completes once that has led to a transfer or to the
+  /// next wait, and what was being read is in, so that the app is kept running
+  /// for as long.
+  Future<void> woken(WakeFor what) {
+    if (what == WakeFor.retry) _wakeDue = null;
+    // For a read to come to its end nothing more is wanted.
+    if (what != WakeFor.reading) {
+      _later(() async {
+        if (what == WakeFor.charger) _unbench();
+        _open = await gate.isOpen();
+        if (_open!) return _opened();
+        // An hour where it is unmetered to the platform and not to the gate,
+        // which may yet open.
+        const hour = Duration(hours: 1);
+        _awaitGate(what == WakeFor.wifi ? hour : Duration.zero);
+      });
+    }
+    return settled;
+  }
+
+  /// A gate opening is a new connection too: reads waiting out a failure go
   /// at once.
   Future<void> _opened() async {
     for (final item in _items.values) {
@@ -528,24 +671,65 @@ class BackgroundDownloadManager implements DownloadManagerPort {
     await _pump();
   }
 
-  /// Thirty seconds, doubling up to ten minutes.
-  static Duration _backoff(int failures) {
-    final wait = Duration(seconds: 30 << (failures - 1).clamp(0, 5));
+  /// Tries [item] again after a wait that [failures] in a row double, from
+  /// two seconds: up to ten minutes in an app that runs, and a little over an
+  /// hour before one that does not is woken for it. The first such wake tries
+  /// them all, so one that is due sooner is left to come.
+  void _tryLater(
+    _Item item,
+    int failures, {
+    DownloadWait waits = DownloadWait.server,
+  }) {
+    final wait = Duration(seconds: 2 << (failures - 1).clamp(0, 11));
     const most = Duration(minutes: 10);
-    return wait < most ? wait : most;
+    item.retry = timer(wait < most ? wait : most, () => _later(_pump));
+    final now = clock();
+    final due = now.add(wait);
+    final asked = _wakeDue;
+    if (asked == null || !asked.isAfter(now) || due.isBefore(asked)) {
+      _wakeDue = due;
+      wake(WakeFor.retry, wait);
+    }
+    _wait(item, waits);
   }
 
-  /// Parks what runs. A part the engine will not pause goes back in the
-  /// queue: a shut gate means nothing moves.
+  /// Notes what [item] waits for, and says so where that shows.
+  void _wait(_Item item, DownloadWait? waiting) {
+    final said = _waiting(item);
+    item.waiting = waiting;
+    if (_waiting(item) != said) _say(item);
+  }
+
+  /// Says the device's download speed changed: what runs on a URL held to
+  /// another goes on at a fresh one. A part at the speed asked is left
+  /// alone, as the stored speed, read a moment after launch, often finds
+  /// what the last run left.
+  void speedChanged() => _later(() async {
+    final speed = maxKbps();
+    await _park((part) => part.maxKbps != speed);
+    await _pump();
+  });
+
+  /// A shut gate means nothing moves.
   Future<void> _shut() async {
+    await _park((_) => true);
+    _awaitGate();
+  }
+
+  /// The gate is heard to open only while the app runs, so where something
+  /// waits for that the app is woken when it may have.
+  void _awaitGate([Duration wait = Duration.zero]) {
+    if (_items.values.any((item) => !item.paused)) {
+      wake(WakeFor.wifi, wait);
+    }
+  }
+
+  /// Parks what runs and [which] picks.
+  Future<void> _park(bool Function(_Part part) which) async {
     for (final item in _items.values.toList()) {
       for (final part in item.parts.toList()) {
-        if (part.stage != _Stage.running) continue;
-        if (await engine.pause(part.taskId!)) {
-          part.stage = _Stage.parked;
-        } else {
-          await _requeue(part);
-        }
+        if (part.stage != _Stage.running || !which(part)) continue;
+        await _halt(part, _Stage.parked);
       }
     }
   }
@@ -561,14 +745,26 @@ class BackgroundDownloadManager implements DownloadManagerPort {
       ids.add(id);
       part
         ..taskId = null
-        ..staleAt = null;
+        ..stopping = false
+        ..maxKbps = null;
     }
     if (ids.isNotEmpty) await engine.cancel(ids);
   }
 
-  Future<void> _requeue(_Part part) async {
+  /// Tells [part] to stop where it is, to go on from there.
+  Future<void> _halt(_Part part, _Stage stage) async {
+    await engine.pause(part.taskId!);
+    part
+      ..stage = stage
+      ..stopping = true;
+  }
+
+  /// Puts [part] back in the queue, to start over as another transfer.
+  Future<void> _requeue(_Item item, _Part part) async {
     await _drop([part]);
     part.stage = _Stage.queued;
+    _sayGone(item, part);
+    part.reached = 0;
   }
 
   void _forget(_Item item) {
@@ -661,7 +857,7 @@ class BackgroundDownloadManager implements DownloadManagerPort {
         }
         part
           ..taskId = t.taskId
-          ..staleAt = t.staleAt
+          ..maxKbps = t.maxKbps
           ..stage = t.state != TransferState.paused
               ? _Stage.running
               : item.paused
@@ -806,52 +1002,101 @@ class BackgroundDownloadManager implements DownloadManagerPort {
         await _land(item.pid, part.fileName, event.path);
         await _pump();
       case TransferState.failed:
-        await _failed(item, part, event.httpStatus);
+        await _failed(item, part, event);
       // Its own cancels are forgotten first, so this came from outside:
       // the notification's cancel.
       case TransferState.canceled:
         await _stop(item.pid);
+      // Nobody's failure, so nothing is given up for it.
+      case TransferState.evicted:
+        await _requeue(item, part);
+        if (!part.came) {
+          // The network went as it connected.
+          item.staleAt = null;
+          _tryLater(item, 1);
+        } else if (!_front && ++part.stops > 1) {
+          // Each stop costs what had come in, and Android gives an app in the
+          // background minutes in every few hours, until the phone charges.
+          item.benched = true;
+          wake(WakeFor.charger, Duration.zero);
+        }
+        await _pump(first: item);
+      // Nobody told this one to, so it goes on.
+      case TransferState.paused when part.stage == _Stage.running:
+        part.stage = _Stage.parked;
+        item.staleAt = null;
+        await _pump(first: item);
       case TransferState.paused:
       case TransferState.running:
         break;
       case null:
-        part.renewals = 0;
-        final done = item.files - item.parts.length;
-        item.fraction = (done + (event.fraction ?? 0)) / item.files;
-        _emit(
-          DownloadProgress(
-            pid: item.pid,
-            fraction: item.fraction,
-            complete: false,
-          ),
-        );
+        final fraction = event.fraction ?? 0;
+        part.came = part.came || fraction > 0;
+        if (fraction > part.reached) {
+          part
+            ..reached = fraction
+            ..failures = 0;
+        }
+        _sayAt(item, fraction);
     }
   }
 
-  /// A paused part that fails lost what it had fetched, so it goes back
-  /// in the queue. A 401 is an expired URL: the part goes on at a fresh
-  /// one. Anything else gives the item up.
-  Future<void> _failed(_Item item, _Part part, int? status) async {
-    if (part.stage == _Stage.parked || part.stage == _Stage.stopped) {
-      await _requeue(part);
-      await _pump();
-      return;
+  /// Says that what [part] had fetched is gone.
+  void _sayGone(_Item item, _Part part) {
+    if (part.reached > 0) _sayAt(item, 0);
+  }
+
+  /// Says how far [item] is, at [fraction] of the file it is on.
+  void _sayAt(_Item item, double fraction) {
+    final done = item.files - item.parts.length;
+    item.fraction = (done + fraction) / item.files;
+    _say(item);
+  }
+
+  /// Says how [item] stands.
+  void _say(_Item item) => _emit(
+    DownloadProgress(
+      pid: item.pid,
+      fraction: item.fraction,
+      complete: false,
+      paused: item.paused,
+      waiting: _waiting(item),
+    ),
+  );
+
+  /// A file that failed on the way is tried again for as long as it is wanted,
+  /// from where it stopped, or from the start where nothing is left of it: at
+  /// once the first time, then less and less soon until it gets further than
+  /// it had. So is one the server, or what stands before it, refused, where
+  /// the item has something to lose: whether that is gone, download-info says.
+  /// With nothing to lose it is asked for a few times. A failure of this
+  /// device's own gives the item up. A file already told to stop has only
+  /// stopped.
+  Future<void> _failed(_Item item, _Part part, TransferEvent event) async {
+    final status = event.httpStatus;
+    if (part.stage == _Stage.running) {
+      part.failures++;
+      final some = event.kept || item.parts.length < item.files;
+      final again =
+          event.passing ||
+          status != null && (some || part.failures <= _refusals);
+      if (!again) {
+        await _giveUp(item.pid, switch (status) {
+          null => DownloadFailure.device,
+          404 || 410 => DownloadFailure.gone,
+          401 || 403 => DownloadFailure.refused,
+          _ => DownloadFailure.interrupted,
+        });
+        // Where this device has no room, the next would only fail as well.
+        if (status != null) await _pump();
+        return;
+      }
+      if (part.failures > 1) _tryLater(item, part.failures - 1);
+      part.stage = _Stage.parked;
     }
-    if (status == 401 && part.renewals < _maxRenewals) {
-      part
-        ..renewals += 1
-        ..stage = _Stage.parked
-        ..staleAt = null;
-      // Every URL of the item came from the same token.
-      item.staleAt = null;
-      await _pump();
-      return;
-    }
-    await _giveUp(item.pid, switch (status) {
-      404 || 410 => DownloadFailure.gone,
-      401 || 403 => DownloadFailure.refused,
-      _ => DownloadFailure.interrupted,
-    });
+    if (!event.kept) _sayGone(item, part);
+    item.staleAt = null;
+    await _pump(first: item);
   }
 
   /// Whole or not at all: a left-behind `pending` row reads as a transfer
@@ -865,9 +1110,12 @@ class BackgroundDownloadManager implements DownloadManagerPort {
   }
 
   /// Drops [pid] by request, and says so when there was anything to drop:
-  /// a watcher waiting on it settles, and nothing reads it as a failure.
+  /// a watcher waiting on it settles, and nothing reads it as a failure. Its
+  /// place, or the room it took, is the next one's.
   Future<void> _stop(String pid) async {
-    if (await _discard(pid)) _stopped(pid);
+    if (!await _discard(pid)) return;
+    _stopped(pid);
+    await _pump();
   }
 
   void _stopped(String pid) => _emit(
@@ -961,6 +1209,7 @@ class BackgroundDownloadManager implements DownloadManagerPort {
           complete: files.every((r) => r.state == 'complete'),
           paused: files.any((r) => r.state == 'paused'),
           active: _active(pid),
+          waiting: _waiting(_items[pid]),
         ),
     ];
   });
@@ -979,8 +1228,16 @@ class BackgroundDownloadManager implements DownloadManagerPort {
       paused: rows.any((r) => r.state == 'paused'),
       // The rows' own pid: a kind change keys the item by the new one.
       active: _active(rows.first.pid),
+      waiting: _waiting(_items[rows.first.pid]),
     );
   });
+
+  /// What [item] waits for of its server, where it does not wait for the
+  /// listener or for another server.
+  static DownloadWait? _waiting(_Item? item) =>
+      item == null || item.paused || item.parkedOn != null
+      ? null
+      : item.waiting;
 
   /// Whether [pid] is an item this run moves or will on its own.
   bool _active(String pid) => switch (_items[pid]) {
@@ -1012,6 +1269,7 @@ class BackgroundDownloadManager implements DownloadManagerPort {
     if (await _discard(pid, only: owed.files) && !await isComplete(pid)) {
       _stopped(pid);
     }
+    await _pump();
     return owed.pins;
   });
 
@@ -1024,28 +1282,17 @@ class BackgroundDownloadManager implements DownloadManagerPort {
     item.paused = true;
     await _hold(item);
     await _mark(pid, 'paused');
-    _emit(
-      DownloadProgress(
-        pid: pid,
-        fraction: item.fraction,
-        complete: false,
-        paused: true,
-      ),
-    );
+    _say(item);
+    await _pump();
     return true;
   });
 
   /// Stops what of [item] moves, and takes what the gate parked from it.
-  /// A part the engine will not pause goes back in the queue.
   Future<void> _hold(_Item item) async {
     for (final part in item.parts.toList()) {
       switch (part.stage) {
         case _Stage.running:
-          if (await engine.pause(part.taskId!)) {
-            part.stage = _Stage.stopped;
-          } else {
-            await _requeue(part);
-          }
+          await _halt(part, _Stage.stopped);
         case _Stage.parked:
           part.stage = _Stage.stopped;
         case _Stage.queued:
@@ -1055,20 +1302,21 @@ class BackgroundDownloadManager implements DownloadManagerPort {
     }
   }
 
-  /// Lifts the listener's pause: its file goes on, on a fresh URL where
-  /// its own has expired, once the gate lets it.
+  /// Lifts the listener's pause: its file goes on once the gate lets it and
+  /// the server answers.
   @override
   Future<void> resume(String pid) => _serialize(() async {
     final item = _items[pid];
     if (item == null || !item.paused) return;
     item
       ..paused = false
+      ..waiting = null
       ..retry?.cancel();
     for (final part in item.parts) {
       if (part.stage == _Stage.stopped) part.stage = _Stage.parked;
     }
     await _mark(pid, 'pending');
-    _emit(DownloadProgress(pid: pid, fraction: item.fraction, complete: false));
+    _say(item);
     await _pump();
   });
 

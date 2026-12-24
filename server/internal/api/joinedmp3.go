@@ -48,7 +48,7 @@ func (s *Server) serveJoinedMP3(w http.ResponseWriter, r *http.Request, pid, mt 
 	}
 	// Every part at the book's one shape: a part of another is refused
 	// before a byte of it goes out.
-	out := mp3join.NewResponse(w, r, mp3join.Shape{Rate: parts[0].Rate, Channels: parts[0].Channels}, func(part string, err error) {
+	out := mp3join.NewResponse(s.pacer.Playback(w), r, mp3join.Shape{Rate: parts[0].Rate, Channels: parts[0].Channels}, func(part string, err error) {
 		s.log.Warn("joined book broken off at a part", "pid", pid, "part", part, "err", err)
 	})
 	if !out.Open() {

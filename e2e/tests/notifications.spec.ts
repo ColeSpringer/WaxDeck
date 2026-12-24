@@ -233,14 +233,14 @@ test('the inbox keeps what happened, and reading it is a state', async ({ app })
   // By the row's own id, which a folded occurrence keeps.
   await expect(app.shell.notificationRow('backup-completed', row.id)).toBeVisible();
 
-  // Reading is a state, not a disappearance: the row stays listed.
-  await app.settings.control(SemanticsIds.notificationsMarkAllRead).click();
-  await expect
-    .poll(async () => (await same())?.readAt !== undefined, {
-      timeout: T.assert,
-      message: 'mark all read should reach the server',
-    })
-    .toBe(true);
+  // Reading is a state, not a disappearance: the row stays listed. Pressed
+  // again where a sibling's backup folds into the row at that moment, which
+  // makes it news once more and brings the button back.
+  await expect(async () => {
+    if ((await same())?.readAt !== undefined) return;
+    await app.settings.control(SemanticsIds.notificationsMarkAllRead).click({ timeout: T.action });
+    expect((await same())?.readAt, 'mark all read should reach the server').toBeDefined();
+  }).toPass({ timeout: T.assert });
   await expect(app.shell.notificationRow('backup-completed', row.id)).toBeVisible();
 
   // Delete is what removes it, and it stays removed across a reload.

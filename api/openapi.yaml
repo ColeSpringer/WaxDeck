@@ -1515,6 +1515,58 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
 
+  /admin/transfer-limits:
+    get:
+      operationId: getTransferLimits
+      summary: Read the transfer limits
+      description: >
+        How fast the server sends downloads and fetches its own.
+        Administrators only.
+      tags: [admin]
+      responses:
+        "200":
+          description: Current limits.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransferLimits"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    put:
+      operationId: putTransferLimits
+      summary: Replace the transfer limits
+      description: >
+        Replaces the limits and returns the stored result. They hold
+        at once, for transfers already running too. A limit makes
+        downloads wait their turn: offline downloads, the Subsonic
+        `download` verb, a share's downloads and backup archives.
+        Playback is never slowed. What it sends counts toward
+        `maxServeKbps`, so downloads give way to it. A share's
+        downloads count against the account that made the link.
+        Administrators only.
+      tags: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TransferLimits"
+      responses:
+        "200":
+          description: The stored limits.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransferLimits"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
   /admin/transcoding/activity:
     get:
       operationId: getTranscodingActivity
@@ -7570,9 +7622,9 @@ paths:
         Returns everything a client needs to download the item's original
         bytes for offline playback: one entry per backing file (a track
         has one; a multi-file audiobook lists every part in reading
-        order), each with a short-TTL, origin-relative,
-        media-token-authenticated URL serving the untranscoded file with
-        range support, so interrupted downloads resume. The download
+        order), each with an origin-relative, media-token-authenticated
+        URL, good for a day, serving the untranscoded file with range
+        support, so interrupted downloads resume. The download
         responses carry a `Content-Disposition` derived from each entry's
         `fileName` (an attachment) and an `ETag` equal to the entry's `etag`, a strong
         validator of the exact file bytes: resume ranges with
@@ -7597,6 +7649,15 @@ paths:
       tags: [playback]
       parameters:
         - $ref: "#/components/parameters/Pid"
+        - name: maxKbps
+          in: query
+          description: >
+            How fast this device wants its downloads, in kbit/s. The
+            server holds the URLs it answers to that, all the session's
+            running ones together. Absent or 0 is as fast as they come.
+          schema:
+            type: integer
+            minimum: 0
       responses:
         "200":
           description: Download resolution for the item.
@@ -16117,6 +16178,34 @@ components:
           description: >
             Default transcode bitrate ceiling in kbit/s for accounts
             without their own `maxTranscodeKbps`; 0 is unlimited.
+
+    TransferLimits:
+      type: object
+      description: >
+        How fast the server sends downloads and fetches its own, in
+        kbit/s. 0 is unlimited.
+      required: [maxServeKbps, maxServePerUserKbps, maxFetchKbps]
+      properties:
+        maxServeKbps:
+          type: integer
+          minimum: 0
+          description: >
+            What downloads and playback send altogether. Playback
+            counts and is never held back. Pages and artwork do not
+            count.
+        maxServePerUserKbps:
+          type: integer
+          minimum: 0
+          description: >
+            What one account's downloads get together, without a
+            `maxServeKbps` of its own. Administrators are exempt.
+        maxFetchKbps:
+          type: integer
+          minimum: 0
+          description: >
+            What the server's own downloads get together: URL
+            downloads, playlist sync and YouTube shows. An RSS show's
+            episodes are not held to it.
 
     TranscodingActivity:
       type: object
@@ -30193,6 +30282,12 @@ components:
             Per-account transcode bitrate ceiling in kbit/s,
             overriding the server default. Absent or 0 means the
             server default applies.
+        maxServeKbps:
+          type: integer
+          description: >
+            What the account's downloads get together, in kbit/s,
+            overriding the server's `maxServePerUserKbps`. Absent or 0
+            means the server's applies.
         tagAllow:
           type: array
           default: []

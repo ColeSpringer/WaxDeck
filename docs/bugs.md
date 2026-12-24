@@ -4,8 +4,6 @@ List of current bugs or correctness issues. Also an area for me to keep my rambl
 
 [11-26-26] The whole invite, request account system needs a revamp.
 
-[12-20-26] Should implement download speed limits for clients and server and an upload speed limit for the server (admin only. by user and total?). Default to unlimited.
-
 [12-20-26] Should expand on the backup section. I believe it currently creates a backup for everything. Should by able to choose what you back up including the audio files. Should defaujlt to backing up everything except for audio files. Maybe even allow users to select compression format and compress level (if available for type) with reasonable defaults.
 
 [12-21-26] When editing an artist I noticed it says "a provider" for the music brainz artist ID when it should specify the provider. In general, we should be trying to specify the actual provider of the metadata wether that is from sources like musicbrainz, a user edit, the source file, etc.

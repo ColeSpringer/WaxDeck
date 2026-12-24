@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
+import 'package:waxdeck_data/waxdeck_data.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../artwork/artwork_providers.dart';
@@ -303,26 +304,36 @@ class _TransferRowState extends ConsumerState<_TransferRow> {
     final pid = entry.pid;
     final store = ref.watch(artworkStoreProvider);
     final l10n = context.l10n;
-    // Held by the wifi-only gate, read the way the book's pill and the
-    // player's icon read it, and said the same way.
+    // What it waits for, wifi or the server, read the way the book's pill and
+    // the player's icon read it, and said the same way.
     final held = heldForWifi(
       gateShut: widget.gateShut,
       paused: _paused,
       active: entry.record.active,
     );
+    final (label, why) = held
+        ? (l10n.downloadsActionHeld, l10n.downloadsHeldForWifi)
+        : switch (_paused ? null : entry.record.waiting) {
+            DownloadWait.server => (
+              l10n.downloadsActionWaiting,
+              l10n.downloadsTriesAgain,
+            ),
+            DownloadWait.leave => (
+              l10n.downloadsFailedRefused,
+              l10n.downloadsTriesAgain,
+            ),
+            null => (null, ''),
+          };
     return MediaListRow(
       data: downloadTransferTile(
         entry,
         l10n: l10n,
         store: store,
         progress: widget.fraction,
-        trailingDetail: held ? l10n.downloadsActionHeld : null,
-        trailingDetailSpoken: held
-            ? context.waxL10n.statesSpoken(
-                l10n.downloadsActionHeld,
-                l10n.downloadsHeldForWifi,
-              )
-            : null,
+        status: label,
+        statusSpoken: label == null
+            ? null
+            : context.waxL10n.statesSpoken(label, why),
         semanticsId: SemanticsIds.downloadRow(pid),
       ),
       actions: <Widget>[

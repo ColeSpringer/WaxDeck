@@ -3,6 +3,7 @@ package respwriter
 import (
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -260,5 +261,61 @@ func TestAnEmbedderWithItsOwnWriteStartsTheAnswer(t *testing.T) {
 	e.WriteHeader(http.StatusTeapot)
 	if !slices.Equal(starts, []int{http.StatusOK}) || !Started(unwrapOnly{e}) {
 		t.Errorf("Before heard %v (started %v), want the one 200", starts, e.Started())
+	}
+}
+
+// A piecewise writer asks before each piece, sends no more than it is told or
+// has left, and ends as the asking does.
+func TestPiecesGoAsTheyAreTold(t *testing.T) {
+	t.Parallel()
+	refused := errors.New("no more")
+	const audio = "0123456789"
+	for _, c := range []struct {
+		name  string
+		send  func(w *Pieces) (int64, error)
+		stop  int // refuses the turn after this many
+		want  string
+		err   error
+		lefts []int64
+	}{
+		{name: "a write", send: func(w *Pieces) (int64, error) { n, err := w.Write([]byte(audio)); return int64(n), err }, stop: 9, want: audio, lefts: []int64{10, 6, 2}},
+		{name: "a write refused", send: func(w *Pieces) (int64, error) { n, err := w.Write([]byte(audio)); return int64(n), err }, stop: 2, want: audio[:8], err: refused, lefts: []int64{10, 6, 2}},
+		{name: "a copy under a limit", send: func(w *Pieces) (int64, error) { return w.ReadFrom(io.LimitReader(strings.NewReader(audio), 7)) }, stop: 9, want: audio[:7], lefts: []int64{7, 3}},
+		{name: "a copy that comes up short", send: func(w *Pieces) (int64, error) { return w.ReadFrom(io.LimitReader(strings.NewReader(audio), 50)) }, stop: 9, want: audio, lefts: []int64{50, 46, 42}},
+		{name: "a copy refused", send: func(w *Pieces) (int64, error) { return w.ReadFrom(strings.NewReader(audio)) }, stop: 1, want: audio[:4], err: refused, lefts: []int64{math.MaxInt64, math.MaxInt64 - 4}},
+	} {
+		below := newPlain()
+		var lefts []int64
+		w := &Pieces{Writer: Writer{ResponseWriter: below}, Turn: func(left int64) (int64, error) {
+			lefts = append(lefts, left)
+			if len(lefts) > c.stop {
+				return 4, refused
+			}
+			return 4, nil
+		}}
+		n, err := c.send(w)
+		if below.body.String() != c.want || n != int64(len(c.want)) || err != c.err {
+			t.Errorf("%s: sent %q and answered %d, %v; want %q, %v", c.name, below.body.String(), n, err, c.want, c.err)
+		}
+		if !slices.Equal(lefts, c.lefts) {
+			t.Errorf("%s: it was told %v were left, want %v", c.name, lefts, c.lefts)
+		}
+	}
+}
+
+// What a copy leaves of a limit is what the limit says is left, since
+// http.ServeContent's own copy reads it.
+func TestPiecesKeepTheLimitTrue(t *testing.T) {
+	t.Parallel()
+	turns := 0
+	w := &Pieces{Writer: Writer{ResponseWriter: newPlain()}, Turn: func(int64) (int64, error) {
+		if turns++; turns > 2 {
+			return 0, errors.New("no more")
+		}
+		return 4, nil
+	}}
+	limit := &io.LimitedReader{R: strings.NewReader(strings.Repeat("x", 100)), N: 20}
+	if _, err := w.ReadFrom(limit); err == nil || limit.N != 12 {
+		t.Errorf("the limit says %d are left (%v), want 12", limit.N, err)
 	}
 }

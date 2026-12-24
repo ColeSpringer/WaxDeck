@@ -1243,9 +1243,9 @@ class MediaListRow extends StatelessWidget {
                 )
               else
                 title,
-              if (data.subtitle != null)
+              if (data.status ?? data.subtitle case final line?)
                 Text(
-                  data.subtitle!,
+                  line,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: WaxType.caption.copyWith(color: colors.textSecondary),
@@ -1291,7 +1291,7 @@ class MediaListRow extends StatelessWidget {
         if (playing) l10n.commonPlaying,
         if (data.unplayed) l10n.cardsUnplayed,
         data.title,
-        data.subtitle,
+        data.statusSpoken ?? data.status ?? data.subtitle,
         data.trailingSpoken ?? data.trailingText,
       ].nonNulls.join(', '),
       excludeSemantics: true,
@@ -1327,14 +1327,14 @@ class MediaListRow extends StatelessWidget {
             ),
           ),
         Expanded(child: content),
-        // The count and the detail sit outside the content: its label is
-        // built with `excludeSemantics`, so a node drawn in there would be
-        // invisible to a screen reader and to the suite alike. Their own
-        // nodes are also the better reading - "played 5 times" after the
-        // row rather than buried in its name. The duration comes out with
-        // them so the count can stand before it; its words are already in
-        // the row's label, but the labelled node's rect (a screen reader's
-        // outline) ends before the count and the duration.
+        // The count sits outside the content: its label is built with
+        // `excludeSemantics`, so a node drawn in there would be invisible
+        // to a screen reader and to the suite alike. Its own node is also
+        // the better reading - "played 5 times" after the row rather than
+        // buried in its name. The duration comes out with it so the count
+        // can stand before it; its words are already in the row's label,
+        // but the labelled node's rect (a screen reader's outline) ends
+        // before the count and the duration.
         if (playCount) _playCount(context, colors),
         if (data.trailingText != null)
           Padding(
@@ -1348,18 +1348,6 @@ class MediaListRow extends StatelessWidget {
             child: ExcludeSemantics(
               child: Text(
                 data.trailingText!,
-                style: WaxType.monoTime.copyWith(color: colors.textTertiary),
-              ),
-            ),
-          ),
-        if (data.trailingDetail != null)
-          Padding(
-            padding: const EdgeInsetsDirectional.only(start: WaxSpace.s8),
-            child: Semantics(
-              label: data.trailingDetailSpoken ?? data.trailingDetail,
-              excludeSemantics: true,
-              child: Text(
-                data.trailingDetail!,
                 style: WaxType.monoTime.copyWith(color: colors.textTertiary),
               ),
             ),

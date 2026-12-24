@@ -273,22 +273,22 @@ func newHarnessCore(t *testing.T, mutate func(*service.Config), engine harnessEn
 	mux.Handle("GET /api/v1/ws", srv.AuthMiddleware(srv.ServeWS(hub)))
 	mux.Handle(BackupArchiveRoute, srv.AuthMiddleware(http.HandlerFunc(srv.ServeBackupArchive)))
 	mux.HandleFunc("GET /media/download", srv.ServeDownload)
-	mux.HandleFunc("GET /media/enclosure", srv.ServeEnclosure)
+	mux.HandleFunc("GET /media/enclosure", srv.Playback(srv.ServeEnclosure))
 	mux.HandleFunc("GET /media/art", srv.ServeMediaArt)
 	mux.HandleFunc("GET /media/probe.wav", srv.ServeProbeAudio)
-	mux.HandleFunc("GET /media/radio/{pid}", srv.ServeRadio)
+	mux.HandleFunc("GET /media/radio/{pid}", srv.Playback(srv.ServeRadio))
 	// The public share surface, mounted as wire_api.go mounts it (minus
 	// the metrics wrapper, which is wire_api.go's own): the landing page
 	// reads its token out of the route pattern, so it needs the real
 	// pattern.
 	mux.HandleFunc("GET /s/{token}", srv.ServeSharePage)
-	mux.HandleFunc("GET /s/{token}/stream", srv.ServeShareStream)
+	mux.HandleFunc("GET /s/{token}/stream", srv.Playback(srv.ServeShareStream))
 	mux.HandleFunc("GET /s/{token}/art", srv.ServeShareArt)
 	mux.HandleFunc("GET /s/{token}/download", srv.ServeShareDownload)
 	mux.Handle("/rest/", subsonic.New(svc, bridge, media, "test", log).WithSessions(connectSvc))
 	if bridge != nil {
-		mux.HandleFunc("/media/stream", bridge.ServeStream)
-		mux.HandleFunc("/media/hls/", bridge.ServeHLS)
+		mux.HandleFunc("/media/stream", srv.Playback(bridge.ServeStream))
+		mux.HandleFunc("/media/hls/", srv.Playback(bridge.ServeHLS))
 	}
 	// The listener was opened before connect was configured, so the
 	// advertise base is this server's own address: a fake device

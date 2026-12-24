@@ -446,7 +446,7 @@ mixin FakePlayback on FakeRepositoryState implements PlaybackApi {
   }
 
   @override
-  Future<DownloadInfo> getDownloadInfo(String pid) async {
+  Future<DownloadInfo> getDownloadInfo(String pid, {int? maxKbps}) async {
     return DownloadInfo(
       pid: pid,
       files: [

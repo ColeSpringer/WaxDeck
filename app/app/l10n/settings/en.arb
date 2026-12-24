@@ -407,6 +407,18 @@
   "@settingsDisplayNameTitle": {
     "description": "Name of the \"Display name\" setting, drawn on its own row and in settings search."
   },
+  "settingsDownloadSpeedKeywords": "bandwidth, limit, throttle, slow, Mbit",
+  "@settingsDownloadSpeedKeywords": {
+    "description": "Comma-separated search keywords for the \"Download speed\" setting - the words somebody would search by that are not in its name. Translate each word and keep the commas."
+  },
+  "settingsDownloadSpeedNone": "No limit",
+  "@settingsDownloadSpeedNone": {
+    "description": "The choice in the download speed picker that sets no limit."
+  },
+  "settingsDownloadSpeedTitle": "Download speed",
+  "@settingsDownloadSpeedTitle": {
+    "description": "Name of the setting that limits how fast this device downloads, drawn on its own row and in settings search."
+  },
   "settingsDownloadsManagerKeywords": "offline, storage, space, remove",
   "@settingsDownloadsManagerKeywords": {
     "description": "Comma-separated search keywords for the \"Manage downloads\" setting - the words somebody would search by that are not in its name. Translate each word and keep the commas."

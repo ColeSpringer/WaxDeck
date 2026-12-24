@@ -108,6 +108,7 @@ const baselineSchema = `
 		perm_shared_outputs INTEGER NOT NULL DEFAULT 1,
 		perm_podcasts      INTEGER NOT NULL DEFAULT 1,
 		max_transcode_kbps INTEGER NOT NULL DEFAULT 0,
+		max_serve_kbps     INTEGER NOT NULL DEFAULT 0,
 		upload_enabled     INTEGER NOT NULL DEFAULT 0,
 		upload_quota_bytes INTEGER NOT NULL DEFAULT 0,
 		tag_rules          TEXT    NOT NULL DEFAULT '',

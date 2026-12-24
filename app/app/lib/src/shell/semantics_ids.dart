@@ -111,6 +111,7 @@ abstract final class SemanticsIds {
   static const String permExplicit = 'perm-explicit';
   static const String permManagePodcasts = 'perm-manage-podcasts';
   static const String permMaxKbps = 'perm-max-kbps';
+  static const String permMaxServe = 'perm-max-serve';
   static const String permSharedOutputs = 'perm-shared-outputs';
   static String requestApprove(Object id) => 'request-approve-$id';
   static String requestReject(Object id) => 'request-reject-$id';
@@ -141,6 +142,10 @@ abstract final class SemanticsIds {
   static const String transcodingMaxConcurrent = 'transcoding-max-concurrent';
   static const String transcodingMaxPerUser = 'transcoding-max-per-user';
   static const String transcodingSave = 'transcoding-save';
+  static const String transfersFetch = 'transfers-fetch';
+  static const String transfersSave = 'transfers-save';
+  static const String transfersServe = 'transfers-serve';
+  static const String transfersServePerUser = 'transfers-serve-per-user';
   static String trashDetail(Object id) => 'trash-detail-$id';
   static const String trashEmpty = 'trash-empty';
   static const String trashIncludeRestored = 'trash-include-restored';

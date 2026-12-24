@@ -165,6 +165,43 @@ extension WaxFormats on AppLocalizations {
   /// An audio bitrate: "320 kbps".
   String formatBitrate(int kbps) => unitKbps(kbps);
 
+  /// A transfer speed: "2.5 Mbit/s".
+  String formatMbps(num mbps) =>
+      unitMbps(_decimalFormat(localeName).format(mbps));
+
+  /// A decimal somebody typed: digits with at most one mark. Either mark is
+  /// the decimal one, except this language's thousands mark between one to
+  /// three digits and exactly three, which groups ("1,000" in English).
+  /// Null for anything else.
+  double? readDecimal(String text) {
+    final match = _typedDecimal.firstMatch(text.trim());
+    if (match == null) return null;
+    final whole = match[1]!;
+    final mark = match[2];
+    final rest = match[3] ?? '';
+    if (whole.isEmpty && rest.isEmpty) return null;
+    final grouped =
+        mark == _decimalFormat(localeName).symbols.GROUP_SEP &&
+        rest.length == 3 &&
+        _groupLead.hasMatch(whole);
+    return double.parse(grouped ? '$whole$rest' : '0$whole.${rest}0');
+  }
+
+  /// A speed held in kbit/s as a field takes it, in Mbit/s: ungrouped, so
+  /// that [readMbps] reads back what it shows.
+  String mbpsField(int kbps) => _fieldFormat(localeName).format(kbps / 1000);
+
+  /// A field of Mbit/s read as kbit/s: 0 for an empty one, null for one
+  /// that is no number. A speed above zero never reads as 0, which is no
+  /// limit.
+  int? readMbps(String text) {
+    if (text.trim().isEmpty) return 0;
+    final mbps = readDecimal(text);
+    if (mbps == null) return null;
+    final kbps = (mbps * 1000).round();
+    return kbps == 0 && mbps > 0 ? 1 : kbps;
+  }
+
   /// The bits per sample of a lossless file: "24-bit".
   String formatBitDepth(int bits) => unitBitDepth(bits);
 
@@ -246,6 +283,18 @@ NumberFormat _decimalFormat(String locale) => _decimalCache.putIfAbsent(
   locale,
   () => NumberFormat.decimalPattern(locale),
 );
+
+final Map<String, NumberFormat> _fieldCache = <String, NumberFormat>{};
+
+NumberFormat _fieldFormat(String locale) => _fieldCache.putIfAbsent(
+  locale,
+  () => NumberFormat.decimalPattern(locale)..turnOffGrouping(),
+);
+
+final RegExp _typedDecimal = RegExp(r'^(\d*)(?:([.,])(\d*))?$');
+
+/// What can stand before a thousands mark.
+final RegExp _groupLead = RegExp(r'^[1-9]\d{0,2}$');
 
 DateFormat _dateFormat(String locale) =>
     _dateCache.putIfAbsent(locale, () => DateFormat.yMMMd(locale));

@@ -6446,6 +6446,7 @@ Permissions decodePermissions(Map<String, Object?> json, WireContext ctx) {
     sharedOutputs: readRequired(json, 'sharedOutputs', type, wireBool),
     managePodcasts: readRequired(json, 'managePodcasts', type, wireBool),
     maxTranscodeKbps: readOptional(json, 'maxTranscodeKbps', type, wireInt),
+    maxServeKbps: readOptional(json, 'maxServeKbps', type, wireInt),
     tagAllow:
         readOptional(
           json,
@@ -6474,6 +6475,7 @@ Map<String, Object?> encodePermissions(Permissions value) => {
   'sharedOutputs': value.sharedOutputs,
   'managePodcasts': value.managePodcasts,
   'maxTranscodeKbps': ?value.maxTranscodeKbps,
+  'maxServeKbps': ?value.maxServeKbps,
   if (value.tagAllow.isNotEmpty)
     'tagAllow': [for (final e in value.tagAllow) encodeTagRule(e)],
   if (value.tagDeny.isNotEmpty)
@@ -10338,6 +10340,29 @@ Map<String, Object?> encodeTranscriptCue(TranscriptCue value) => {
   'endMs': ?value.endMs,
   'text': value.text,
   'speaker': ?value.speaker,
+};
+
+TransferLimits decodeTransferLimits(
+  Map<String, Object?> json,
+  WireContext ctx,
+) {
+  const type = 'TransferLimits';
+  return TransferLimits(
+    maxServeKbps: readRequired(json, 'maxServeKbps', type, wireInt),
+    maxServePerUserKbps: readRequired(
+      json,
+      'maxServePerUserKbps',
+      type,
+      wireInt,
+    ),
+    maxFetchKbps: readRequired(json, 'maxFetchKbps', type, wireInt),
+  );
+}
+
+Map<String, Object?> encodeTransferLimits(TransferLimits value) => {
+  'maxServeKbps': value.maxServeKbps,
+  'maxServePerUserKbps': value.maxServePerUserKbps,
+  'maxFetchKbps': value.maxFetchKbps,
 };
 
 TrashEmptyResult decodeTrashEmptyResult(

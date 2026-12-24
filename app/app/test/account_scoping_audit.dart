@@ -76,6 +76,7 @@ const Map<String, String> _sameForEveryAccount = <String, String>{
   'thumbnailCacheProvider': _serverWide,
   'transcodingActivityProvider': _serverWide,
   'transcodingLimitsProvider': _serverWide,
+  'transferLimitsProvider': _serverWide,
   'trashProvider': _serverWide,
   'upgradesProvider': _serverWide,
   // The server's own vocabulary and capabilities.

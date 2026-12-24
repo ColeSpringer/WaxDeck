@@ -1232,6 +1232,12 @@ components:
             Per-account transcode bitrate ceiling in kbit/s,
             overriding the server default. Absent or 0 means the
             server default applies.
+        maxServeKbps:
+          type: integer
+          description: >
+            What the account's downloads get together, in kbit/s,
+            overriding the server's `maxServePerUserKbps`. Absent or 0
+            means the server's applies.
         tagAllow:
           type: array
           default: []

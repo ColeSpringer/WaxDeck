@@ -782,6 +782,7 @@ operations:
       lastfmSecret: {as: secret}
   putSubscriptionSettings: {body: settings, positional: [pid, settings]}
   putTranscodingLimits: {body: limits, positional: [limits]}
+  putTransferLimits: {body: limits, positional: [limits]}
   putUploadData:
     hand: true
     body: bytes

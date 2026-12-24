@@ -224,4 +224,74 @@ void main() {
       expect(en.sentences(const <String>[]), '');
     });
   });
+
+  group('speeds', () {
+    test('a speed reads with the decimal mark of the language', () {
+      expect(en.formatMbps(2.5), '2.5 Mbit/s');
+      expect(es.formatMbps(2.5), '2,5 Mbit/s');
+      expect(en.formatMbps(10), '10 Mbit/s');
+    });
+
+    test('either mark reads as a decimal mark', () {
+      for (final l10n in [en, es]) {
+        expect(l10n.readDecimal('2.5'), 2.5);
+        expect(l10n.readDecimal('2,5'), 2.5);
+        expect(l10n.readDecimal(' 12 '), 12);
+        expect(l10n.readDecimal('.5'), 0.5);
+        expect(l10n.readDecimal(',25'), 0.25);
+      }
+    });
+
+    test("the language's own thousands mark before three digits groups", () {
+      expect(en.readDecimal('1,000'), 1000);
+      expect(en.readDecimal('1.000'), 1);
+      expect(es.readDecimal('1.000'), 1000);
+      expect(es.readDecimal('1,000'), 1);
+      expect(en.readDecimal('1,50'), 1.5);
+      expect(es.readDecimal('1.50'), 1.5);
+      // Nobody groups a leading zero.
+      expect(en.readDecimal('0,125'), 0.125);
+      expect(es.readDecimal('0.125'), 0.125);
+    });
+
+    test('anything else is no number', () {
+      for (final text in [
+        '',
+        '.',
+        'fast',
+        '2 Mbit/s',
+        '-1',
+        '1e3',
+        '1,000.5',
+        '1.2.3',
+      ]) {
+        expect(en.readDecimal(text), isNull, reason: text);
+      }
+    });
+
+    test('a field shows the stored speed in Mbit/s', () {
+      expect(en.mbpsField(1536), '1.536');
+      expect(es.mbpsField(1536), '1,536');
+      expect(en.mbpsField(10000000), '10000');
+      expect(en.mbpsField(1), '0.001');
+      expect(en.mbpsField(0), '0');
+      // What it shows reads back as the same speed.
+      for (final l10n in [en, es]) {
+        for (final kbps in [1, 500, 1536, 1000000]) {
+          expect(l10n.readMbps(l10n.mbpsField(kbps)), kbps);
+        }
+      }
+    });
+
+    test('a typed speed is read in kbit/s', () {
+      expect(en.readMbps('2.5'), 2500);
+      expect(es.readMbps('2,5'), 2500);
+      expect(en.readMbps(''), 0);
+      expect(en.readMbps('   '), 0);
+      expect(en.readMbps('0'), 0);
+      expect(en.readMbps('fast'), isNull);
+      // Above zero never becomes no limit.
+      expect(en.readMbps('0.0001'), 1);
+    });
+  });
 }

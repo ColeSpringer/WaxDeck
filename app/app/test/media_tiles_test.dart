@@ -129,8 +129,8 @@ void main() {
       expect(tile.playCount, 4);
       expect(tile.playCountLabel, 'played 4 times');
       expect(tile.playCountSemanticsId, 'plays-0');
-      // The count's own fields, never the downloads detail column.
-      expect(tile.trailingDetail, isNull);
+      // The count's own fields, never what a download waits for.
+      expect(tile.status, isNull);
       expect(artworkUrl(tile), isNull);
       expect(tile.domain, WaxDomain.music);
       // Zero is a counted row with nothing to draw yet, so the row keeps
@@ -1113,16 +1113,16 @@ void main() {
         l10n: _l10n,
         store: store,
         progress: 0.4,
-        trailingDetail: 'Held',
-        trailingDetailSpoken: 'Held for wifi',
+        status: 'Held',
+        statusSpoken: 'Held for wifi',
         semanticsId: 'download-tr-held',
       );
 
       expect(tile.title, 'Held Book');
       expect(tile.progress, 0.4);
       expect(tile.trailingText, _l10n.formatBytes(5000));
-      expect(tile.trailingDetail, 'Held');
-      expect(tile.trailingDetailSpoken, 'Held for wifi');
+      expect(tile.status, 'Held');
+      expect(tile.statusSpoken, 'Held for wifi');
       expect(tile.downloaded, isFalse);
       expect(tile.domain, WaxDomain.audiobooks);
     });

@@ -433,6 +433,10 @@ void main() {
   for (final (reason, detail) in <(DownloadFailure, String)>[
     (DownloadFailure.gone, 'No longer on the server'),
     (DownloadFailure.refused, 'The server refused the download'),
+    (
+      DownloadFailure.device,
+      'This device could not save it. Check the free space.',
+    ),
     (DownloadFailure.interrupted, 'The transfer was interrupted'),
   ]) {
     testWidgets('a download that gave up as ${reason.name} says why', (
@@ -716,6 +720,120 @@ void main() {
     expect(tester.widget<WaxButton>(_pill).label, 'Downloading 0%');
     expect(tester.widget<WaxButton>(_pill).detail, isNull);
     expect(tester.widget<WaxIconButton>(_icon).busy, isTrue);
+  });
+
+  testWidgets('a transfer that waits for its server says so until it goes '
+      'on', (tester) async {
+    final downloads = FakeDownloads(
+      items: <DownloadedItem>[
+        const DownloadedItem(
+          pid: _book,
+          sizeBytes: 1024,
+          files: 1,
+          complete: false,
+          active: true,
+          waiting: DownloadWait.server,
+        ),
+      ],
+    );
+    addTearDown(downloads.dispose);
+    await _pumpBoth(tester, downloads: downloads);
+    await tester.pump();
+
+    Future<void> say(DownloadWait? waiting) async {
+      downloads.emit(
+        DownloadProgress(
+          pid: _book,
+          fraction: 0.4,
+          complete: false,
+          waiting: waiting,
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+    }
+
+    void waits() {
+      final pill = tester.widget<WaxButton>(_pill);
+      expect(pill.label, 'Waiting for server');
+      expect(pill.detail, 'Tries again by itself');
+      final icon = tester.widget<WaxIconButton>(_icon);
+      expect(icon.label, 'Waiting for server');
+      expect(icon.detail, 'Tries again by itself');
+      expect(icon.busy, isFalse);
+    }
+
+    // As the screen opens on it, before anything is said.
+    waits();
+
+    await say(null);
+    expect(tester.widget<WaxButton>(_pill).label, 'Downloading 40%');
+    expect(tester.widget<WaxIconButton>(_icon).busy, isTrue);
+
+    await say(DownloadWait.server);
+    waits();
+    // Or at once, for one who knows that it is back. Where it is not, the
+    // download still waits, and has not failed.
+    downloads.downloadError = const WaxDeckApiException(
+      code: 'transport',
+      message: 'offline',
+    );
+    await tester.tap(_pill);
+    await tester.pumpAndSettle();
+    expect(downloads.downloaded, [_book]);
+    waits();
+  });
+
+  testWidgets('one the server will not give this account says so', (
+    tester,
+  ) async {
+    DownloadedItem item(DownloadWait? waiting) => DownloadedItem(
+      pid: _book,
+      sizeBytes: 1024,
+      files: 1,
+      complete: false,
+      active: true,
+      waiting: waiting,
+    );
+    final downloads = FakeDownloads(items: [item(DownloadWait.leave)])
+      ..downloadError = const WaxDeckApiException(
+        code: 'forbidden',
+        message: 'downloads are off for this account',
+      );
+    addTearDown(downloads.dispose);
+    await _pumpBoth(tester, downloads: downloads);
+    await tester.pump();
+
+    void refused() {
+      final pill = tester.widget<WaxButton>(_pill);
+      expect(pill.label, 'Retry download');
+      expect(pill.detail, 'The server refused the download');
+      final icon = tester.widget<WaxIconButton>(_icon);
+      expect(icon.detail, 'The server refused the download');
+    }
+
+    refused();
+    await tester.tap(_pill);
+    await tester.pumpAndSettle();
+    refused();
+
+    for (final waiting in [null, DownloadWait.leave]) {
+      downloads.emit(
+        DownloadProgress(
+          pid: _book,
+          fraction: 0.4,
+          complete: false,
+          waiting: waiting,
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      if (waiting != null) {
+        refused();
+      } else {
+        expect(tester.widget<WaxButton>(_pill).label, 'Downloading 40%');
+      }
+    }
   });
 
   test('every transfer reads the one gate, asked once', () async {

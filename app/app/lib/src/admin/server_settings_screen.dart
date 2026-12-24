@@ -9,9 +9,11 @@ import '../shell/async_box_face.dart';
 import '../shell/semantics_ids.dart';
 import 'admin_console.dart';
 import 'admin_providers.dart';
+import 'speed_box.dart';
 
 /// What this instance does: who may sign up, whether it accepts writes,
-/// what it analyzes, what it transcodes, and how long it keeps things.
+/// what it analyzes, what it transcodes, how fast it transfers, and how long
+/// it keeps things.
 ///
 /// The listener's settings screen keeps a Server section, but it is a
 /// door rather than a control panel now: these are decisions about the
@@ -53,6 +55,8 @@ class ServerSettingsScreen extends ConsumerWidget {
                 _Switches(settings: value),
                 SizedBox(height: WaxLayout.of(context).sectionGap),
                 const _TranscodingGroup(),
+                SizedBox(height: WaxLayout.of(context).sectionGap),
+                const _TransfersGroup(),
                 SizedBox(height: WaxLayout.of(context).sectionGap),
                 _RetentionGroup(settings: value),
               ],
@@ -339,6 +343,142 @@ class _TranscodingActivityLine extends ConsumerWidget {
           label: l10n.adminServerActivityRefresh,
           semanticsId: SemanticsIds.transcodingActivityRefresh,
           onPressed: () => ref.invalidate(transcodingActivityProvider),
+        ),
+      ],
+    );
+  }
+}
+
+/// How fast the server sends downloads and fetches its own, asked in Mbit/s.
+class _TransfersGroup extends ConsumerStatefulWidget {
+  const _TransfersGroup();
+
+  @override
+  ConsumerState<_TransfersGroup> createState() => _TransfersGroupState();
+}
+
+class _TransfersGroupState extends ConsumerState<_TransfersGroup> {
+  final SpeedBox _serve = SpeedBox();
+  final SpeedBox _perUser = SpeedBox();
+  final SpeedBox _fetch = SpeedBox();
+  bool _seeded = false;
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _serve.dispose();
+    _perUser.dispose();
+    _fetch.dispose();
+    super.dispose();
+  }
+
+  void _show(TransferLimits limits) {
+    final l10n = context.l10n;
+    _serve.show(l10n, limits.maxServeKbps);
+    _perUser.show(l10n, limits.maxServePerUserKbps);
+    _fetch.show(l10n, limits.maxFetchKbps);
+  }
+
+  Future<void> _save() async {
+    if (_busy) return;
+    final l10n = context.l10n;
+    // Each read before any is judged, so every bad field says so at once.
+    final serve = _serve.read(l10n);
+    final perUser = _perUser.read(l10n);
+    final fetch = _fetch.read(l10n);
+    if (serve == null || perUser == null || fetch == null) return;
+    setState(() => _busy = true);
+    final asked = AskedFrom.of(context);
+    try {
+      await ref
+          .read(transferLimitsProvider.notifier)
+          .save(
+            TransferLimits(
+              maxServeKbps: serve,
+              maxServePerUserKbps: perUser,
+              maxFetchKbps: fetch,
+            ),
+          );
+      // Reflect what was stored, so "2,50" reads back as it is kept.
+      final stored = mounted ? ref.read(transferLimitsProvider).value : null;
+      if (stored != null) _show(stored);
+      asked.messenger.answer(l10n.adminServerTransfersSaved);
+    } on WaxDeckApiException catch (error) {
+      asked.say(
+        explainRefusal(l10n, error),
+        about: NotificationKind.administration,
+        location: asked.location,
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final read = ref.watch(transferLimitsProvider);
+    final limits = read.value;
+    if (limits == null) {
+      if (!read.hasError) return const SizedBox.shrink();
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          SectionHeader(title: l10n.adminServerTransfersGroup),
+          AsyncFailureCard.from(
+            read,
+            title: l10n.adminServerTransfersLoadError,
+            onRetry: () => ref.invalidate(transferLimitsProvider),
+          ),
+        ],
+      );
+    }
+    if (!_seeded) {
+      _seeded = true;
+      _show(limits);
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        SectionHeader(title: l10n.adminServerTransfersGroup),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              SpeedField(
+                box: _serve,
+                label: l10n.adminServerServeLabel,
+                hint: l10n.adminServerTransfersHint,
+                info: l10n.adminServerServeHelp,
+                semanticsId: SemanticsIds.transfersServe,
+              ),
+              const SizedBox(height: WaxSpace.s12),
+              SpeedField(
+                box: _perUser,
+                label: l10n.adminServerServePerUserLabel,
+                hint: l10n.adminServerTransfersHint,
+                info: l10n.adminServerServePerUserHelp,
+                semanticsId: SemanticsIds.transfersServePerUser,
+              ),
+              const SizedBox(height: WaxSpace.s12),
+              SpeedField(
+                box: _fetch,
+                label: l10n.adminServerFetchLabel,
+                hint: l10n.adminServerTransfersHint,
+                info: l10n.adminServerFetchHelp,
+                semanticsId: SemanticsIds.transfersFetch,
+              ),
+              const SizedBox(height: WaxSpace.s16),
+              WaxButton(
+                label: l10n.adminServerSaveTransfers,
+                kind: WaxButtonKind.tonal,
+                semanticsId: SemanticsIds.transfersSave,
+                busy: _busy,
+                onPressed: _save,
+              ),
+            ],
+          ),
         ),
       ],
     );

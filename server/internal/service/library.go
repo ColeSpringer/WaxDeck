@@ -30,6 +30,7 @@ import (
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
 	"github.com/colespringer/waxdeck/server/internal/diskspace"
 	"github.com/colespringer/waxdeck/server/internal/match"
+	"github.com/colespringer/waxdeck/server/internal/pace"
 	"github.com/colespringer/waxdeck/server/internal/supervise"
 	"github.com/colespringer/waxdeck/server/internal/syncsource"
 )
@@ -245,7 +246,10 @@ type Config struct {
 	// set; with the runtime analysis toggle it gates the sweep and the
 	// similarity status.
 	WorkerAPIConfigured bool
-	Logger              *slog.Logger
+	// Pacer is the one the acquisition providers download through; nil
+	// makes one.
+	Pacer  *pace.Pacer
+	Logger *slog.Logger
 }
 
 // Library is the catalog service over an embedded WaxBin library. It

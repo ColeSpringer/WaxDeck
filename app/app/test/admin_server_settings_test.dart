@@ -14,7 +14,7 @@ import 'fakes.dart';
 import 'wax_finders.dart';
 
 Future<void> _pump(WidgetTester tester, ProviderContainer container) async {
-  tester.view.physicalSize = const Size(1200, 1600);
+  tester.view.physicalSize = const Size(1200, 2400);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   await pumpApp(
@@ -67,6 +67,25 @@ class _LimitsDown extends FakeRepository {
   }
 }
 
+/// Transfer limits refused while [limitsError] is set, and the body of
+/// every write of them.
+class _Transfers extends FakeRepository {
+  WaxDeckApiException? limitsError;
+  final saved = <TransferLimits>[];
+
+  @override
+  Future<TransferLimits> getTransferLimits() async {
+    if (limitsError case final error?) throw error;
+    return super.getTransferLimits();
+  }
+
+  @override
+  Future<TransferLimits> putTransferLimits(TransferLimits limits) {
+    saved.add(limits);
+    return super.putTransferLimits(limits);
+  }
+}
+
 bool _switchOn(WidgetTester tester, String id) => tester
     .widget<WaxSwitch>(
       find.byWidgetPredicate((w) => w is WaxSwitch && w.semanticsId == id),
@@ -75,6 +94,13 @@ bool _switchOn(WidgetTester tester, String id) => tester
 
 String _boxText(WidgetTester tester, String id) =>
     tester.widget<WaxTextField>(waxControl<WaxTextField>(id)).controller!.text;
+
+/// The tip beside the count of running sessions.
+final _activityTip = find.byWidgetPredicate(
+  (widget) =>
+      widget is WaxInfoTip &&
+      widget.semanticsId == SemanticsIds.transcodingActivityInfo,
+);
 
 void main() {
   testWidgets('a second toggle while the first is saving keeps both', (
@@ -251,11 +277,11 @@ void main() {
     expect(find.textContaining('holds one slot'), findsNothing);
     expect(find.textContaining('gapless queue.'), findsNothing);
     expect(
-      tester.widget<WaxInfoTip>(find.byType(WaxInfoTip)).message,
+      tester.widget<WaxInfoTip>(_activityTip).message,
       contains('holds one slot'),
     );
     // A tap on web reaches a tip only if no ancestor excludes or merges.
-    expect(hasOwnSemanticsNode(tester, find.byType(WaxInfoTip)), isTrue);
+    expect(hasOwnSemanticsNode(tester, _activityTip), isTrue);
     expect(
       find.bySemanticsIdentifier(SemanticsIds.transcodingActivityInfo),
       findsOneWidget,
@@ -281,7 +307,7 @@ void main() {
     expect(line, findsOneWidget);
     // The tip starts where the words end, as on every title it trails.
     expect(
-      tester.getRect(find.byType(WaxInfoTip)).left,
+      tester.getRect(_activityTip).left,
       moreOrLessEquals(tester.getRect(line).right, epsilon: 0.01),
     );
 
@@ -556,5 +582,150 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(repo.adminSettings.taskRetentionDays, 0);
+  });
+
+  group('transfer limits', () {
+    const stored = TransferLimits(
+      maxServeKbps: 1536,
+      maxServePerUserKbps: 2500,
+      maxFetchKbps: 0,
+    );
+
+    Finder box(String id) => find.bySemanticsIdentifier(id);
+
+    Future<void> save(WidgetTester tester) async {
+      await tester.ensureVisible(box(SemanticsIds.transfersSave));
+      await tester.tap(box(SemanticsIds.transfersSave));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> type(WidgetTester tester, String id, String text) async {
+      await tester.ensureVisible(box(id));
+      await tester.enterText(box(id), text);
+    }
+
+    testWidgets('each field shows its stored limit in Mbit/s', (tester) async {
+      final repo = _Transfers()..transferLimits = stored;
+      await _pump(tester, appContainer(repo: repo));
+
+      expect(_boxText(tester, SemanticsIds.transfersServe), '1.536');
+      expect(_boxText(tester, SemanticsIds.transfersServePerUser), '2.5');
+      expect(_boxText(tester, SemanticsIds.transfersFetch), '');
+      expect(find.text('Transfer limits'), findsOneWidget);
+      // What each leaves out sits behind its tip.
+      expect(find.text('Empty means no limit'), findsNWidgets(3));
+      expect(
+        [
+          for (final tip in tester.widgetList<WaxInfoTip>(
+            find.byType(WaxInfoTip),
+          ))
+            tip.message,
+        ],
+        containsAll([
+          'Playback counts but is never slowed.',
+          'Administrators are exempt.',
+          'RSS episodes are exempt.',
+        ]),
+      );
+    });
+
+    testWidgets('a 0 takes the limit off as an emptied field does', (
+      tester,
+    ) async {
+      final repo = _Transfers()..transferLimits = stored;
+      await _pump(tester, appContainer(repo: repo));
+
+      await type(tester, SemanticsIds.transfersServePerUser, '0');
+      await save(tester);
+
+      expect(repo.saved.single.maxServePerUserKbps, 0);
+      expect(_boxText(tester, SemanticsIds.transfersServePerUser), '');
+    });
+
+    testWidgets('a decimal typed with either mark is saved in kbit/s', (
+      tester,
+    ) async {
+      final repo = _Transfers();
+      final container = appContainer(repo: repo);
+      await _pump(tester, container);
+
+      await type(tester, SemanticsIds.transfersServe, '20');
+      await type(tester, SemanticsIds.transfersServePerUser, '2,5');
+      await type(tester, SemanticsIds.transfersFetch, '0.0001');
+      await save(tester);
+
+      expect(repo.transferLimits.maxServeKbps, 20000);
+      expect(repo.transferLimits.maxServePerUserKbps, 2500);
+      expect(repo.transferLimits.maxFetchKbps, 1);
+      expect(_boxText(tester, SemanticsIds.transfersServePerUser), '2.5');
+      expect(_boxText(tester, SemanticsIds.transfersFetch), '0.001');
+      expect(
+        shellMessageText(container.read(shellMessagesProvider)),
+        'Transfer limits saved',
+      );
+    });
+
+    testWidgets('text that is no number saves nothing, and says so under its '
+        'field', (tester) async {
+      final repo = _Transfers()..transferLimits = stored;
+      await _pump(tester, appContainer(repo: repo));
+
+      await type(tester, SemanticsIds.transfersServe, '5');
+      await type(tester, SemanticsIds.transfersFetch, 'fast');
+      await save(tester);
+
+      expect(repo.saved, isEmpty);
+      final error = find.text('Enter a number, such as 2.5');
+      expect(error, findsOneWidget);
+      expect(
+        tester.getTopLeft(error).dy,
+        greaterThan(tester.getTopLeft(box(SemanticsIds.transfersFetch)).dy),
+      );
+
+      // Typing over it takes the refusal away.
+      await type(tester, SemanticsIds.transfersFetch, '4');
+      await tester.pumpAndSettle();
+      expect(error, findsNothing);
+      await save(tester);
+      expect(repo.saved.single.maxServeKbps, 5000);
+      expect(repo.saved.single.maxFetchKbps, 4000);
+    });
+
+    testWidgets('an untouched field sends what is stored, an emptied one 0', (
+      tester,
+    ) async {
+      final repo = _Transfers()..transferLimits = stored;
+      await _pump(tester, appContainer(repo: repo));
+
+      await type(tester, SemanticsIds.transfersServePerUser, '');
+      await save(tester);
+
+      expect(repo.saved.single.maxServeKbps, 1536);
+      expect(repo.saved.single.maxServePerUserKbps, 0);
+      expect(repo.saved.single.maxFetchKbps, 0);
+      expect(_boxText(tester, SemanticsIds.transfersServePerUser), '');
+    });
+
+    testWidgets('limits that fail to load say so in place of the group', (
+      tester,
+    ) async {
+      final repo = _Transfers()
+        ..limitsError = const WaxDeckApiException(
+          code: 'forbidden',
+          message: 'not an administrator',
+          statusCode: 403,
+        );
+      await _pump(tester, appContainer(repo: repo));
+
+      expect(find.text('Could not load the transfer limits'), findsOneWidget);
+      expect(box(SemanticsIds.transfersServe), findsNothing);
+
+      repo.limitsError = null;
+      final retry = find.widgetWithText(WaxButton, 'Try again');
+      await tester.ensureVisible(retry);
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      expect(box(SemanticsIds.transfersServe), findsOneWidget);
+    });
   });
 }

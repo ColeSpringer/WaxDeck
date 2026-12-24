@@ -19,6 +19,10 @@
   "@downloadsActionRetry": {
     "description": "Label of a download control after its download failed, either to this device or on the server (a podcast episode the server fetches); pressing it tries the download again."
   },
+  "downloadsActionWaiting": "Waiting for server",
+  "@downloadsActionWaiting": {
+    "description": "Label of the download control while the transfer waits before it asks a server again that did not answer, or not with the file."
+  },
   "downloadsCancel": "Cancel {title}",
   "@downloadsCancel": {
     "description": "Accessible name of the control that stops one transfer. {title} is what is being downloaded.",
@@ -89,17 +93,21 @@
   "@downloadsEmptyTitle": {
     "description": "Empty state of the downloads screen."
   },
+  "downloadsFailedDevice": "This device could not save it. Check the free space.",
+  "@downloadsFailedDevice": {
+    "description": "Why a download gave up: the device had no room left for it, or would not let it be written. Shown on hover and focus of the retry control."
+  },
   "downloadsFailedGone": "No longer on the server",
   "@downloadsFailedGone": {
     "description": "Why a download gave up: the server no longer has the item. Shown on hover and focus of the retry control."
   },
   "downloadsFailedInterrupted": "The transfer was interrupted",
   "@downloadsFailedInterrupted": {
-    "description": "Why a download gave up: the connection dropped or something else cut it short. Shown on hover and focus of the retry control."
+    "description": "Why a download gave up: something cut it short that was neither the server's refusal nor the device's own doing. A dropped connection does not end one. Shown on hover and focus of the retry control."
   },
   "downloadsFailedRefused": "The server refused the download",
   "@downloadsFailedRefused": {
-    "description": "Why a download gave up: the server would not hand the file over. Shown on hover and focus of the retry control."
+    "description": "Why a download gave up, or stands still in the list: the server would not hand it over, as to an account that may not download. Shown on hover and focus of the retry control, and under the title in the list."
   },
   "downloadsGroupItems": "{count, plural, =1{1 item} other{{count} items}}",
   "@downloadsGroupItems": {
@@ -165,9 +173,9 @@
   "@downloadsNoticeDone": {
     "description": "Body of a download's system notification once the item is on this device."
   },
-  "downloadsNoticeFailed": "Download failed",
+  "downloadsNoticeFailed": "Download interrupted",
   "@downloadsNoticeFailed": {
-    "description": "Body of a download's system notification when it could not finish."
+    "description": "Body of a download's system notification when it was cut off: it may go on once the server answers, or have been given up."
   },
   "downloadsNoticePart": "{title} ({number} of {total})",
   "@downloadsNoticePart": {
@@ -256,5 +264,9 @@
   "downloadsTransferring": "Transferring",
   "@downloadsTransferring": {
     "description": "Heading over the downloads running right now."
+  },
+  "downloadsTriesAgain": "Tries again by itself",
+  "@downloadsTriesAgain": {
+    "description": "What a download does next that waits for its server or was refused by it. Shown on hover and focus of the waiting download control, and read after what it waits for."
   }
 }

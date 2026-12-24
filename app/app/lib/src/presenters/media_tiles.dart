@@ -740,8 +740,8 @@ MediaTileData _downloadTile(
   bool unplayed = false,
   double? progress,
   String? trailingText,
-  String? trailingDetail,
-  String? trailingDetailSpoken,
+  String? status,
+  String? statusSpoken,
 }) => MediaTileData(
   title: entry.title,
   subtitle: entry.subtitle,
@@ -751,8 +751,8 @@ MediaTileData _downloadTile(
   shape: waxShapeOf(entry.mediaType),
   progress: progress,
   trailingText: trailingText,
-  trailingDetail: trailingDetail,
-  trailingDetailSpoken: trailingDetailSpoken,
+  status: status,
+  statusSpoken: statusSpoken,
   downloaded: downloaded,
   unplayed: unplayed,
   semanticsId: semanticsId,
@@ -774,15 +774,15 @@ MediaTileData downloadShelfTile(
 );
 
 /// A transfer in flight. [progress] is the live fraction of the file, and
-/// the detail column is the caller's: it says why a transfer is held.
+/// [status] is the caller's: it says what a transfer that stands waits for.
 MediaTileData downloadTransferTile(
   DownloadEntry entry, {
   required AppLocalizations l10n,
   required ArtworkStore store,
   required double? progress,
   required String semanticsId,
-  String? trailingDetail,
-  String? trailingDetailSpoken,
+  String? status,
+  String? statusSpoken,
 }) => _downloadTile(
   entry,
   store: store,
@@ -790,8 +790,8 @@ MediaTileData downloadTransferTile(
   // already draws for a resume position.
   progress: progress,
   trailingText: l10n.formatBytes(entry.record.sizeBytes),
-  trailingDetail: trailingDetail,
-  trailingDetailSpoken: trailingDetailSpoken,
+  status: status,
+  statusSpoken: statusSpoken,
   semanticsId: semanticsId,
 );
 

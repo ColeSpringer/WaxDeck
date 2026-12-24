@@ -932,6 +932,58 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
 
+  /admin/transfer-limits:
+    get:
+      operationId: getTransferLimits
+      summary: Read the transfer limits
+      description: >
+        How fast the server sends downloads and fetches its own.
+        Administrators only.
+      tags: [admin]
+      responses:
+        "200":
+          description: Current limits.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransferLimits"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    put:
+      operationId: putTransferLimits
+      summary: Replace the transfer limits
+      description: >
+        Replaces the limits and returns the stored result. They hold
+        at once, for transfers already running too. A limit makes
+        downloads wait their turn: offline downloads, the Subsonic
+        `download` verb, a share's downloads and backup archives.
+        Playback is never slowed. What it sends counts toward
+        `maxServeKbps`, so downloads give way to it. A share's
+        downloads count against the account that made the link.
+        Administrators only.
+      tags: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TransferLimits"
+      responses:
+        "200":
+          description: The stored limits.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransferLimits"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
   /admin/transcoding/activity:
     get:
       operationId: getTranscodingActivity
@@ -2442,6 +2494,34 @@ components:
           description: >
             Default transcode bitrate ceiling in kbit/s for accounts
             without their own `maxTranscodeKbps`; 0 is unlimited.
+
+    TransferLimits:
+      type: object
+      description: >
+        How fast the server sends downloads and fetches its own, in
+        kbit/s. 0 is unlimited.
+      required: [maxServeKbps, maxServePerUserKbps, maxFetchKbps]
+      properties:
+        maxServeKbps:
+          type: integer
+          minimum: 0
+          description: >
+            What downloads and playback send altogether. Playback
+            counts and is never held back. Pages and artwork do not
+            count.
+        maxServePerUserKbps:
+          type: integer
+          minimum: 0
+          description: >
+            What one account's downloads get together, without a
+            `maxServeKbps` of its own. Administrators are exempt.
+        maxFetchKbps:
+          type: integer
+          minimum: 0
+          description: >
+            What the server's own downloads get together: URL
+            downloads, playlist sync and YouTube shows. An RSS show's
+            episodes are not held to it.
 
     TranscodingActivity:
       type: object

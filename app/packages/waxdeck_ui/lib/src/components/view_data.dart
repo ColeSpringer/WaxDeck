@@ -81,8 +81,8 @@ class MediaTileData {
     this.progress,
     this.trailingText,
     this.trailingSpoken,
-    this.trailingDetail,
-    this.trailingDetailSpoken,
+    this.status,
+    this.statusSpoken,
     this.playCount,
     this.playCountLabel,
     this.playCountSemanticsId,
@@ -120,25 +120,22 @@ class MediaTileData {
   /// `spellDuration` is what belongs here. Defaults to the drawn text.
   final String? trailingSpoken;
 
-  /// A second right-aligned readout after [trailingText]: why a transfer
-  /// on the downloads screen is held. It is announced as its own node
-  /// rather than folded into the row's name - the row's label excludes
-  /// everything under it, which is what keeps a control inside a row
-  /// reachable. A play count is [playCount], not this.
+  /// How the item stands, drawn under the title in place of [subtitle]: what
+  /// a transfer on the downloads screen waits for. Not a readout beside
+  /// [trailingText], where a phone's row would have no room left for the
+  /// title.
   ///
-  /// Rows only. A card has no trailing column to put it in, so
-  /// [MediaCard] ignores this and the same view data drawn as a grid
-  /// tile is the row without its detail, not a tile with one somewhere
-  /// else.
-  final String? trailingDetail;
+  /// Rows only: [MediaCard] ignores this, and the same view data drawn as a
+  /// grid tile keeps its subtitle.
+  final String? status;
 
-  /// What a screen reader hears in place of [trailingDetail]. Defaults
-  /// to the drawn text.
-  final String? trailingDetailSpoken;
+  /// What a screen reader hears in place of [status]. Defaults to the drawn
+  /// text.
+  final String? statusSpoken;
 
   /// How many times the listener has played this track through, drawn
   /// behind a play glyph just before [trailingText]. The row formats it,
-  /// compact from a thousand. Rows only, for [trailingDetail]'s reason.
+  /// compact from a thousand. Rows only.
   ///
   /// Zero is a row that counts plays and has none yet: it draws nothing
   /// and keeps no room, so an unplayed list is a clean column rather than

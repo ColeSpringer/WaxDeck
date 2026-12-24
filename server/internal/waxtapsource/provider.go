@@ -16,6 +16,8 @@ import (
 	"maps"
 	"math"
 	"math/rand/v2"
+	"net/http"
+	"net/http/cookiejar"
 	"net/url"
 	"os"
 	"slices"
@@ -29,6 +31,7 @@ import (
 	"github.com/colespringer/waxbin/waxerr"
 	waxtap "github.com/colespringer/waxtap/v3"
 
+	"github.com/colespringer/waxdeck/server/internal/pace"
 	"github.com/colespringer/waxdeck/server/internal/syncsource"
 )
 
@@ -62,6 +65,10 @@ type Config struct {
 	// MaxItems caps the entries returned by one enumeration (0 =
 	// syncsource.MaxListed).
 	MaxItems int
+
+	// Pacer holds the audio to the server's download limit; nil holds
+	// nothing back.
+	Pacer *pace.Pacer
 
 	// Pending holds the entries a subscription's listing passed over while
 	// they were live, upcoming or refused for now, or could not place, for
@@ -154,9 +161,10 @@ func New(cfg Config) (*Provider, error) {
 	}
 
 	opts := waxtap.Options{
-		Logger:   log,
-		TempDir:  cfg.WorkDir,
-		Timeouts: tapTimeouts,
+		HTTPClient: tapClient(cfg.Pacer, http.DefaultTransport),
+		Logger:     log,
+		TempDir:    cfg.WorkDir,
+		Timeouts:   tapTimeouts,
 	}
 	if cfg.SealBaseURL != "" {
 		pot, err := waxtap.NewSidecarPOTokenProvider(cfg.SealBaseURL, waxtap.WithSidecarAPIKey(cfg.SealAPIKey))
@@ -178,6 +186,20 @@ func New(cfg Config) (*Provider, error) {
 		return nil, fmt.Errorf("waxtapsource: waxtap client: %w", err)
 	}
 	return newProvider(client, cfg, log, categories), nil
+}
+
+// tapClient is WaxTap's default client, a cookie jar over base, with the audio
+// alone held to the download limit. Pages, the player script and lookups have
+// deadlines of their own that a low limit would run out.
+func tapClient(pacer *pace.Pacer, base http.RoundTripper) *http.Client {
+	jar, _ := cookiejar.New(nil) // answers no error
+	return &http.Client{Jar: jar, Transport: pacer.Transport(base, isAudio)}
+}
+
+// isAudio reports whether r asks for a video's audio, which YouTube serves
+// from hosts of its own.
+func isAudio(r *http.Request) bool {
+	return strings.HasSuffix(strings.ToLower(r.URL.Hostname()), ".googlevideo.com")
 }
 
 // newProvider assembles a Provider over any tap, applying config defaults. It is
@@ -1239,9 +1261,9 @@ func enrichedOptions(maxItems, budget int) waxtap.EnumerateOptions {
 // verdicts, and the caller keeps its entries and its cursor - the same
 // answer a deferral gets, because a false deferral costs one more listing
 // and a false verdict costs the episodes for good. The rotation itself
-// needs an identity WaxTap can retire, which holds here because New passes
-// no HTTPClient - the default client's jar rotates - and both sidecar
-// providers implement potoken.SessionInvalidator.
+// needs an identity WaxTap can retire, which holds here because New's client
+// has a jar, which rotates, and both sidecar providers implement
+// potoken.SessionInvalidator.
 //
 // The signature is unanimity at scale, so two things bound it. Only
 // refusals count - a hard error, a rate limit or a fetch that never

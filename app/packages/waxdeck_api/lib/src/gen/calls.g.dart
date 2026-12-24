@@ -440,6 +440,39 @@ mixin _AdminCalls on _WaxDeckTransport implements AdminApi {
         );
       });
 
+  Future<Response<Object?>> _getTransferLimits() =>
+      _send('GET', '/admin/transfer-limits');
+
+  @override
+  Future<TransferLimits> getTransferLimits() => _guard(() async {
+    final response = await _getTransferLimits();
+    return _decode(
+      response,
+      'getTransferLimits',
+      (v, at) => decodeTransferLimits(wireObject(v, at), _wire),
+    );
+  });
+
+  Future<Response<Object?>> _putTransferLimits({
+    required TransferLimits body,
+  }) => _send(
+    'PUT',
+    '/admin/transfer-limits',
+    body: encodeTransferLimits(body),
+    contentType: 'application/json',
+  );
+
+  @override
+  Future<TransferLimits> putTransferLimits(TransferLimits limits) =>
+      _guard(() async {
+        final response = await _putTransferLimits(body: limits);
+        return _decode(
+          response,
+          'putTransferLimits',
+          (v, at) => decodeTransferLimits(wireObject(v, at), _wire),
+        );
+      });
+
   Future<Response<Object?>> _getTranscodingActivity() =>
       _send('GET', '/admin/transcoding/activity');
 
@@ -3343,18 +3376,23 @@ mixin _PlaybackCalls on _WaxDeckTransport implements PlaybackApi {
     );
   });
 
-  Future<Response<Object?>> _getDownloadInfo(String pid) =>
-      _send('GET', '/items/${Uri.encodeComponent(pid)}/download-info');
+  Future<Response<Object?>> _getDownloadInfo(String pid, {int? maxKbps}) =>
+      _send(
+        'GET',
+        '/items/${Uri.encodeComponent(pid)}/download-info',
+        query: {'maxKbps': ?maxKbps},
+      );
 
   @override
-  Future<DownloadInfo> getDownloadInfo(String pid) => _guard(() async {
-    final response = await _getDownloadInfo(pid);
-    return _decode(
-      response,
-      'getDownloadInfo',
-      (v, at) => decodeDownloadInfo(wireObject(v, at), _wire),
-    );
-  });
+  Future<DownloadInfo> getDownloadInfo(String pid, {int? maxKbps}) =>
+      _guard(() async {
+        final response = await _getDownloadInfo(pid, maxKbps: maxKbps);
+        return _decode(
+          response,
+          'getDownloadInfo',
+          (v, at) => decodeDownloadInfo(wireObject(v, at), _wire),
+        );
+      });
 
   Future<Response<Object?>> _getPlayState(String pid) =>
       _send('GET', '/items/${Uri.encodeComponent(pid)}/play-state');
