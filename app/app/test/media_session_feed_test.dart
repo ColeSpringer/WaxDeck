@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck/src/auto/media_session_feed.dart';
+import 'package:waxdeck/src/auto/media_session_init.dart';
 import 'package:waxdeck/src/connect/remote_session.dart';
 import 'package:waxdeck/src/l10n/off_tree.dart';
 import 'package:waxdeck/src/player/now_playing_controller.dart';
@@ -14,6 +15,7 @@ import 'package:waxdeck/src/radio/radio_controller.dart';
 import 'package:waxdeck/src/settings/prefs_controller.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_player/waxdeck_player.dart';
+import 'package:waxdeck_player_testing/waxdeck_player_testing.dart';
 
 import 'app_host.dart';
 import 'fakes.dart';
@@ -43,6 +45,9 @@ class _RecordingSession implements MediaSessionPort {
 
   @override
   void showExtra(MediaSessionExtra? extra) {}
+
+  @override
+  void publishPosition() {}
 
   /// Every opening said, in order.
   final List<bool> openings = <bool>[];
@@ -455,6 +460,42 @@ void main() {
       await pumpEventQueue();
     },
   );
+
+  test('a book that ran on into its next part shows its place there', () async {
+    const pid = 'bk-01JZX5N8QW3F4V9T2B7KDBOOK01';
+    final engine = FakeEngine(mediaDuration: const Duration(minutes: 1))
+      ..timelinesReady = false;
+    final container = appContainer(
+      repo: FakeRepository()
+        ..books[pid] = testBook(pid, durationMs: 180000, partCount: 3),
+      engine: engine,
+    );
+    late final playback = container.read(nowPlayingProvider.notifier);
+    // Ahead of the controller, as at a launch: it hears the crossing first.
+    final handler = WaxDeckAudioHandler(
+      engine: engine,
+      onPlayFromMediaId: (_) async {},
+      position: () => playback.liveSession?.displayPosition ?? engine.position,
+      controlLabels: mediaControlLabels(l10nFor(const [Locale('en')])),
+    );
+    container.read(mediaSessionProvider).bind(handler);
+    final feeding = container.listen(mediaSessionFeedProvider, (_, _) {});
+    addTearDown(feeding.close);
+    playback.play([
+      testItem(pid, mediaType: MediaType.audiobook, durationMs: 180000),
+    ], source: const QueueSource(kind: QueueSourceKind.book, label: 'Book'));
+    await pumpEventQueue();
+
+    engine.advance(const Duration(seconds: 40));
+    await pumpEventQueue();
+    engine.advance(const Duration(seconds: 25));
+    await pumpEventQueue();
+    expect(engine.loadedUrls, hasLength(1), reason: 'nothing was loaded');
+    expect(
+      handler.playbackState.value.updatePosition,
+      const Duration(seconds: 65),
+    );
+  });
 
   test('a station stopped over a parked queue publishes nothing', () async {
     const pid = 'tr-01JZX5N8QW3F4V9T2B7KDTRACKA';

@@ -134,10 +134,11 @@ Future<({MediaFault fault, StreamRefusal? refusal})> probedMediaFailureOf(
   }
   final refusal = answer.refusal;
   if (refusal != null) return (fault: MediaFault.transport, refusal: refusal);
-  final local = Uri.tryParse(url)?.isScheme('file') ?? false;
   final strict =
       presentation ||
-      (midPlay ? !local : isWeb && (abandoned || _saidNetwork(failure)));
+      (midPlay
+          ? !_isLocal(url)
+          : isWeb && (abandoned || _saidNetwork(failure)));
   return (
     fault: answer.verdict.blames(strict: strict)
         ? MediaFault.source
@@ -145,6 +146,9 @@ Future<({MediaFault fault, StreamRefusal? refusal})> probedMediaFailureOf(
     refusal: null,
   );
 }
+
+/// Whether [url] is a file on this device.
+bool _isLocal(String url) => Uri.tryParse(url)?.isScheme('file') ?? false;
 
 /// How far past [probedMediaFailureOf]'s position the segment a
 /// presentation needed is looked for. Where playback stopped is where the
@@ -177,6 +181,11 @@ bool _saidNetwork(Object failure) =>
 /// Window edits and a replay's seek and reload are held to it too.
 const Duration _defaultLoadDeadline = Duration(seconds: 15);
 
+/// How much of what it is to play mpv reads while paused: its audio buffer.
+/// An item with no more than that left has ended as far as mpv goes
+/// (measured, 0.41).
+const Duration _readAhead = Duration(milliseconds: 200);
+
 /// How long a `stop()` gets, both the one before a load and the one
 /// that abandons a timed-out load, and the pause a replay starts with.
 /// A player that would not finish a load may not finish a stop either,
@@ -199,6 +208,17 @@ const Duration _defaultStopGrace = Duration(seconds: 2);
 /// engine walks out of it.
 class JustAudioEngine implements AudioEnginePort {
   JustAudioEngine() : this.withPlayer(AudioPlayer());
+
+  /// One of the two players of a `DeckedEngine`, which holds the platform's
+  /// audio session for both: a player that answered a phone call by itself
+  /// would bring back an item the listener has left.
+  JustAudioEngine.deck()
+    : this.withPlayer(
+        AudioPlayer(
+          handleInterruptions: false,
+          handleAudioSessionActivation: false,
+        ),
+      );
 
   /// The seams the load deadline is tested through: a player that can
   /// be made to hang, a probe that answers without a network, a deadline
@@ -247,6 +267,34 @@ class JustAudioEngine implements AudioEnginePort {
   /// an end, and where it resumes from; null otherwise. Cleared by
   /// whatever moves the item on.
   Duration? _endedShort;
+
+  /// Where the loaded item stands once it has ended, while the platform
+  /// still reads it as ended: the mpv bridge zeroes its position as it
+  /// completes and only says the true end about a second later. Cleared by
+  /// whatever moves the item on.
+  Duration? _endedAt;
+
+  /// Where a seek took the item back to from its end, until the platform
+  /// leaves the ended state: the mpv bridge never does by a seek alone, so
+  /// this is where the item stands and where the next play starts (see
+  /// [_seekFromEnd]). Through a replay, where that is taking it.
+  Duration? _tookBackTo;
+
+  /// Whether the item ended with no word of it from the platform, which
+  /// still reads it as ready: see [_endsUnsaid].
+  bool _endedUnsaid = false;
+
+  /// Whether the browser turned down a start of the clip loaded. The plugin's
+  /// player of a clip takes itself for playing from then on and answers no
+  /// other start, so the next one opens it again.
+  bool _clipRefused = false;
+
+  /// Fires as a clip in a browser is over: see [_timeClip].
+  Timer? _clipOver;
+
+  /// Bumped by every [seek], so one still pausing an ended item finds out
+  /// that a newer one speaks for it.
+  int _seeks = 0;
 
   /// A failure of the loaded media that is still being probed before it
   /// is announced; null when none is. Let go with the media, so a stop, a
@@ -427,6 +475,11 @@ class JustAudioEngine implements AudioEnginePort {
     _pending = null;
     _heldEnd = null;
     _endedShort = null;
+    _endedAt = null;
+    _tookBackTo = null;
+    _endedUnsaid = false;
+    _clipRefused = false;
+    _clipOver?.cancel();
     _emitState();
     return attempt;
   }
@@ -516,17 +569,18 @@ class JustAudioEngine implements AudioEnginePort {
   /// unreported. Same defect [load] stops first for, one call on. Every
   /// other engine here keeps its window and its gapless crossing.
   ///
-  /// The browser gets its gapless crossing another way, and not through
-  /// this window: `WebGaplessEngine` puts a whole queue on one
-  /// server-rendered stream and crosses members inside it, where a
-  /// boundary is a position passing a number rather than a media swap.
+  /// The browser passes from item to item another way: `DeckedEngine`
+  /// hands over to a second element with the next one loaded, and
+  /// `WebGaplessEngine` puts a whole queue on one server-rendered stream,
+  /// where a boundary is a position passing a number.
   ///
   /// Nor behind an HLS presentation on the desktops: mpv steps over a
   /// segment it cannot fetch into the entry behind, which reads as a
   /// crossing and never as the early end it is. ExoPlayer fails such a
   /// segment instead, so Android keeps its gapless crossing.
   @override
-  bool get canPreload =>
+  bool supportsSeam(SeamKind kind) =>
+      kind == SeamKind.gapless &&
       !_isWeb &&
       (defaultTargetPlatform == TargetPlatform.android || !_holdsPresentation);
 
@@ -541,8 +595,17 @@ class JustAudioEngine implements AudioEnginePort {
     String? mimeType,
     Duration? clipStart,
     Duration? clipEnd,
+    Seam seam = const Seam.gapless(),
+    Duration? initialPosition,
+    double? speed,
   }) {
-    if (!canPreload) return Future<void>.value();
+    // The window's item begins at its head and at the rate playing: one
+    // that has to begin otherwise is loaded on advance.
+    if (!supportsSeam(seam.kind) ||
+        (initialPosition ?? Duration.zero) > Duration.zero ||
+        speed != null && speed != this.speed) {
+      return Future<void>.value();
+    }
     return _edit((generation) async {
       // Nothing loaded means nothing to follow: appending here would
       // make the preloaded item the one that plays.
@@ -553,6 +616,17 @@ class JustAudioEngine implements AudioEnginePort {
       // wait out a deadline in turn, holding up every edit after it.
       // Best effort: the item runs off its end and loads on advance.
       if (_unanswered > 0) return;
+      // A file gone missing, a download deleted by hand, is left to the
+      // advance: mpv opens it well before its turn and reports that it
+      // could not against the item playing, which stops.
+      if (_isLocal(url)) {
+        final found = await _ask(url);
+        if (found.verdict != StreamProbe.answered ||
+            generation != _generation ||
+            epoch != _preloadEpoch) {
+          return;
+        }
+      }
       final source = _sourceFor(url, clipStart, clipEnd);
       final length = _windowLength(clipStart, clipEnd);
       final added = await _bounded(
@@ -857,17 +931,40 @@ class JustAudioEngine implements AudioEnginePort {
     // failure alone, with no probe: the item played to its end a moment
     // ago, so only a platform naming the file moves the verdict off
     // transport.
-    if (_player.processingState == ProcessingState.completed) {
+    if (_player.processingState == ProcessingState.completed ||
+        _endedUnsaid ||
+        _clipRefused) {
       // An item that ended short failed rather than ended: it resumes
-      // where it had got to.
-      final from = _endedShort ?? Duration.zero;
+      // where it had got to. One a seek took back from its end goes on
+      // from there, and one only refused a start from where it stands.
+      final reopen = _clipRefused;
+      final from =
+          _endedShort ?? _tookBackTo ?? (reopen ? position : Duration.zero);
+      final (endedAt, tookBackTo, unsaid) = (
+        _endedAt,
+        _tookBackTo,
+        _endedUnsaid,
+      );
       final attempt = _attempting();
+      _tookBackTo = from;
       _unsettled = true;
       final bool ours;
+      Duration? movedTo;
       try {
-        ours = await _replay(from);
-        if (ours && attempt == _attempt) _unsettled = false;
+        ours = await _replay(from, reopen: reopen);
+        if (attempt == _attempt) {
+          if (ours) _unsettled = false;
+          movedTo = _tookBackTo;
+          _tookBackTo = null;
+        }
       } on Object catch (failure) {
+        // It stays where it stood, for the next try.
+        if (attempt == _attempt) {
+          _endedAt = endedAt;
+          _tookBackTo = tookBackTo;
+          _endedUnsaid = unsaid;
+          _clipRefused = reopen;
+        }
         throw MediaLoadException(mediaFaultOf(failure, isWeb: _isWeb), failure);
       } finally {
         _settled(attempt);
@@ -875,6 +972,10 @@ class JustAudioEngine implements AudioEnginePort {
       // A load took the player over mid-replay: whether its item starts
       // is its caller's to say.
       if (!ours) return;
+      // A seek made meanwhile, which a reload would have lost.
+      if (movedTo != null && movedTo != from) {
+        unawaited(seek(movedTo).catchError((Object _) {}));
+      }
     }
     // just_audio's own `play()` resolves when playback *stops*, which is
     // its documented contract ("completes when the playback completes or
@@ -889,25 +990,27 @@ class JustAudioEngine implements AudioEnginePort {
 
   /// Takes a completed item back to [from], its top unless it ended
   /// short, reloading it where the platform will not leave the completed
-  /// state otherwise (see [play]).
+  /// state otherwise (see [play]), or where only that helps ([reopen]).
   ///
   /// False when a load took the player over meanwhile. Checked after every
   /// wait, since past one the seek would move the new item and the reload
   /// would interrupt its load.
-  Future<bool> _replay(Duration from) async {
+  Future<bool> _replay(Duration from, {bool reopen = false}) async {
     final generation = _generation;
-    await _within(_run(_player.pause), _stopGrace);
-    if (generation != _generation) return false;
-    // The load deadline, not the stop grace: Android answers a seek only
-    // once the player is ready again, so the seek carries the buffering.
-    await _within(_run(() => _player.seek(from)), _loadDeadline);
-    var cleared = true;
-    try {
-      await _player.processingStateStream
-          .firstWhere((s) => s != ProcessingState.completed)
-          .timeout(const Duration(milliseconds: 500));
-    } on TimeoutException {
-      cleared = false;
+    var cleared = !reopen;
+    if (!reopen) {
+      await _within(_run(_player.pause), _stopGrace);
+      if (generation != _generation) return false;
+      // The load deadline, not the stop grace: Android answers a seek only
+      // once the player is ready again, so the seek carries the buffering.
+      await _within(_run(() => _player.seek(from)), _loadDeadline);
+      try {
+        await _player.processingStateStream
+            .firstWhere((s) => s != ProcessingState.completed)
+            .timeout(const Duration(milliseconds: 500));
+      } on TimeoutException {
+        cleared = false;
+      }
     }
     if (generation != _generation) return false;
     final source = _loadedSource;
@@ -985,11 +1088,41 @@ class JustAudioEngine implements AudioEnginePort {
           previous.processingState != ProcessingState.completed) {
         _onEnded(previous, event);
       }
-    } else if (event.processingState != ProcessingState.idle) {
-      // Moving again, so an early end no longer stands for the position.
+    } else if (event.processingState != ProcessingState.idle &&
+        _settling == null &&
+        !_endedUnsaid) {
+      // Moving again, so the end no longer stands for the position.
       _endedShort = null;
+      _endedAt = null;
+      _tookBackTo = null;
     }
+    _timeClip();
     _emitState();
+  }
+
+  /// Ends a clip in a browser on time. The plugin looks at the element's own
+  /// clock for it, about four times a second, and by then up to a quarter of
+  /// one has been heard of what follows the clip in its file. A tab in the
+  /// background runs its timers later than that: there the plugin is first.
+  void _timeClip() {
+    _clipOver?.cancel();
+    _clipOver = null;
+    final source = _loadedSource;
+    if (!_isWeb || source is! ClippingAudioSource || source.end == null) return;
+    final length = duration;
+    if (length == null ||
+        !playing ||
+        _endedAt != null ||
+        processingState != EngineProcessingState.ready) {
+      return;
+    }
+    _clipOver = Timer((length - position) * (1 / speed), () {
+      _endedAt = length;
+      _endedUnsaid = true;
+      unawaited(_run(_player.pause).catchError((Object _) {}));
+      _emitState();
+      if (!_completions.isClosed) _completions.add(null);
+    });
   }
 
   /// Media that had loaded failing afterwards, as the platform reports it.
@@ -1060,13 +1193,12 @@ class JustAudioEngine implements AudioEnginePort {
   void _ended(PlaybackEvent previous, PlaybackEvent event) {
     final source = _loadedSource;
     final length = duration;
+    var reached = previous.updatePosition;
+    if (previous.processingState == ProcessingState.ready && _player.playing) {
+      reached +=
+          event.updateTime.difference(previous.updateTime) * _player.speed;
+    }
     if (source != null && length != null && _isPresentation(source)) {
-      var reached = previous.updatePosition;
-      if (previous.processingState == ProcessingState.ready &&
-          _player.playing) {
-        reached +=
-            event.updateTime.difference(previous.updateTime) * _player.speed;
-      }
       // What it had read, not only what was heard: mpv ends as its decoder
       // runs dry, while the output still drains, so its last position is
       // behind the end by the speed times the output's delay. Its buffered
@@ -1087,6 +1219,9 @@ class JustAudioEngine implements AudioEnginePort {
         return;
       }
     }
+    _endedAt = event.updatePosition > Duration.zero
+        ? event.updatePosition
+        : length ?? reached;
     if (!_completions.isClosed) _completions.add(null);
   }
 
@@ -1178,6 +1313,7 @@ class JustAudioEngine implements AudioEnginePort {
       // nothing left to report it to either.
       debugPrint('could not put the playing flag back: $failure');
     }
+    _clipRefused = _isWeb && _loadedSource is ClippingAudioSource;
     if (!_refusals.isClosed) _refusals.add(error);
   }
 
@@ -1189,10 +1325,71 @@ class JustAudioEngine implements AudioEnginePort {
 
   @override
   Future<void> seek(Duration position) {
+    final seek = ++_seeks;
     // An item that ended short stays failed rather than ended, and the
     // seek moves where it resumes.
-    if (_endedShort != null) _endedShort = position;
+    if (_endedShort != null) {
+      _endedShort = position;
+    } else if (_settling != null && _tookBackTo != null) {
+      _tookBackTo = position;
+    } else if (_endedAt != null) {
+      return _seekFromEnd(position, seek);
+    } else if (_endsUnsaid(position)) {
+      _endedAt = duration;
+      _endedUnsaid = true;
+      _emitState();
+      if (!_completions.isClosed) _completions.add(null);
+      return Future<void>.value();
+    }
     return _run(() => _player.seek(position));
+  }
+
+  /// Whether a seek to [position] ends the item with nothing to say so: one
+  /// to the end while paused, on the desktops ([_atTheEnd]). The mpv bridge
+  /// drops the end mpv then reports, and a play starts the item over or is
+  /// never over. Every other player ends the item itself, and so does mpv
+  /// where another waits behind it in its list, which a play goes on into.
+  bool _endsUnsaid(Duration position) =>
+      _onMpv &&
+      !_player.playing &&
+      _preloadedSource == null &&
+      _pending == null &&
+      !_unsettled &&
+      _settling == null &&
+      _atTheEnd(position);
+
+  bool get _onMpv => switch (defaultTargetPlatform) {
+    TargetPlatform.linux || TargetPlatform.windows => !_isWeb,
+    _ => false,
+  };
+
+  /// Whether [position] is the end of the item, or on the desktops so near it
+  /// that mpv reads the rest at once ([_readAhead]).
+  bool _atTheEnd(Duration position) {
+    final length = duration;
+    if (length == null) return false;
+    final near = _onMpv ? _readAhead * speed : Duration.zero;
+    return length > near && position >= length - near;
+  }
+
+  /// A seek back from the end of the item, which leaves it standing at
+  /// [position], stopped: just_audio's playing flag is still raised over an
+  /// ended item, and ExoPlayer would play on from the seek. One to the end
+  /// leaves it ended.
+  Future<void> _seekFromEnd(Duration position, int seek) async {
+    final toTheEnd = _atTheEnd(position);
+    _tookBackTo = toTheEnd ? null : position;
+    if (!toTheEnd) _endedUnsaid = false;
+    _emitState();
+    if (toTheEnd) return;
+    final attempt = _attempt;
+    try {
+      await _within(_run(_player.pause), _stopGrace);
+    } on TimeoutException {
+      // The seek still says where the item stands.
+    }
+    if (attempt != _attempt || seek != _seeks) return;
+    await _run(() => _player.seek(position));
   }
 
   @override
@@ -1201,6 +1398,11 @@ class JustAudioEngine implements AudioEnginePort {
     _pending = null;
     _heldEnd = null;
     _endedShort = null;
+    _endedAt = null;
+    _tookBackTo = null;
+    _endedUnsaid = false;
+    _clipRefused = false;
+    _clipOver?.cancel();
     _emitState();
     await _run(_player.stop);
     // Stopping releases the media, and the window with it: playing again
@@ -1220,6 +1422,7 @@ class JustAudioEngine implements AudioEnginePort {
     // the flag is what stops them running against it.
     _disposed = true;
     _pending = null;
+    _clipOver?.cancel();
     await _indexSub.cancel();
     await _durationSub.cancel();
     await _eventSub.cancel();
@@ -1232,11 +1435,22 @@ class JustAudioEngine implements AudioEnginePort {
   }
 
   @override
-  Duration get position => _endedShort ?? _player.position;
+  Duration get position => _standsAt ?? _player.position;
+
+  /// Where an ended item stands, whatever the platform says meanwhile; null
+  /// for one that has not ended.
+  Duration? get _standsAt => _endedShort ?? _tookBackTo ?? _endedAt;
 
   @override
   Stream<Duration> get positionStream =>
-      _player.positionStream.map((position) => _endedShort ?? position);
+      _positions.map((position) => _standsAt ?? position);
+
+  /// One for the life of the player, since just_audio never stops timing one:
+  /// its own `positionStream` leaves a timer behind for every listener that
+  /// went, and times a stream of no length sixty times a second.
+  late final Stream<Duration> _positions = _player.createPositionStream(
+    minPeriod: const Duration(milliseconds: 100),
+  );
 
   @override
   Duration? get duration => _player.duration ?? _heldDuration;
@@ -1310,10 +1524,11 @@ class JustAudioEngine implements AudioEnginePort {
           : _map(state);
     }
     if (_unsettled) return EngineProcessingState.idle;
-    if (state == ProcessingState.completed && _endedShort != null) {
-      return EngineProcessingState.idle;
+    if (state == ProcessingState.completed) {
+      if (_endedShort != null) return EngineProcessingState.idle;
+      if (_tookBackTo != null) return EngineProcessingState.ready;
     }
-    return _map(state);
+    return _endedUnsaid ? EngineProcessingState.completed : _map(state);
   }
 
   // just_audio reports completion for the source list, not for each item

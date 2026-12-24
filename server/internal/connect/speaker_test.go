@@ -3,7 +3,9 @@ package connect
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -275,7 +277,7 @@ func TestATransferLeavesWhatWasTheDevices(t *testing.T) {
 // timelineResolver renders every queue as one stream of its entries.
 type timelineResolver struct{ *fakeResolver }
 
-func (timelineResolver) Timeline(_ context.Context, _ string, entries []QueueEntry, base string) (*TimelineMedia, error) {
+func (timelineResolver) Timeline(_ context.Context, _ string, entries []QueueEntry, _ int, _ int64, base string) (*TimelineMedia, error) {
 	tm := &TimelineMedia{Item: MediaItem{URL: base + "/timeline"}, EnvelopeRate: 1000}
 	for _, e := range entries {
 		tm.Boundaries = append(tm.Boundaries, TimelineBoundary{PID: e.PID, OffsetSamples: tm.DurationMS, DurationSamples: e.DurationMS})
@@ -286,6 +288,69 @@ func (timelineResolver) Timeline(_ context.Context, _ string, entries []QueueEnt
 
 // asStream has every queue cast as one stream.
 func asStream(cfg *Config) { cfg.Resolver = timelineResolver{cfg.Resolver.(*fakeResolver)} }
+
+// fadingResolver is timelineResolver with six seconds of fade at every seam,
+// rendering from the entry a load begins in where the fade would sound there.
+type fadingResolver struct{ *fakeResolver }
+
+const testFade = 6_000
+
+func (fadingResolver) Timeline(_ context.Context, _ string, entries []QueueEntry, index int, positionMS int64, base string) (*TimelineMedia, error) {
+	tm := &TimelineMedia{EnvelopeRate: 1000, FadeMS: testFade}
+	if positionMS < testFade {
+		tm.First = index
+	}
+	tm.Item.URL = fmt.Sprintf("%s/timeline/%d", base, tm.First)
+	for _, e := range entries[tm.First:] {
+		tm.Boundaries = append(tm.Boundaries, TimelineBoundary{PID: e.PID, OffsetSamples: tm.DurationMS, DurationSamples: e.DurationMS})
+		tm.DurationMS += e.DurationMS - testFade
+	}
+	return tm, nil
+}
+
+// A skip is a cut. An entry's place in a crossfaded stream has the one
+// before it fading out there, so what a listener skips to is rendered as the
+// first of a stream of its own, and the device's place in that is read back
+// as the queue's. Past the fade the stream holding it will do.
+func TestASkipUnderACrossfadeIsRenderedFromItsEntry(t *testing.T) {
+	t.Parallel()
+	sp := newSpeakerWith(t, func(cfg *Config) { cfg.Resolver = fadingResolver{cfg.Resolver.(*fakeResolver)} }, nil, 0, "tr-one", "tr-set", "tr-two")
+	from := func(want string, positionMS int64) {
+		t.Helper()
+		load := sp.driver.lastLoad(t)
+		if !strings.HasSuffix(load.items[0].URL, want) || load.positionMS != positionMS {
+			t.Fatalf("loaded %s at %d, want %s at %d", load.items[0].URL, load.positionMS, want, positionMS)
+		}
+	}
+	from("/timeline/0", 0)
+
+	sp.does("next", CommandArgs{})
+	from("/timeline/1", 0)
+	sp.plays(0, 40_000)
+	if s := sp.session(); s.Index != 1 || s.PositionMS != 40_000 {
+		t.Fatalf("session on entry %d at %d, want the second at 40000", s.Index, s.PositionMS)
+	}
+	sp.does("seek", CommandArgs{PositionMS: new(int64(90_000))})
+	if sp.loads() != 2 || !slices.Equal(sp.seeks(), []int64{90_000}) {
+		t.Fatalf("a seek past the fade: %d loads, seeks %v", sp.loads(), sp.seeks())
+	}
+
+	// The stream runs on into the third by itself, and its head from there
+	// is a load again.
+	sp.plays(0, testSet-testFade+20_000)
+	if s := sp.session(); s.Index != 2 || s.PositionMS != 20_000 {
+		t.Fatalf("session on entry %d at %d, want the third at 20000", s.Index, s.PositionMS)
+	}
+	sp.does("seek", CommandArgs{PositionMS: new(int64(1_000))})
+	from("/timeline/2", 1_000)
+
+	// And back past where a stream begins.
+	sp.does("previous", CommandArgs{})
+	from("/timeline/1", 0)
+	if s := sp.session(); s.Index != 1 {
+		t.Fatalf("session on entry %d, want the second", s.Index)
+	}
+}
 
 // A queue cast as one stream answers zero when it is over too, which is
 // the start of its first entry. The session stays on the entry it was on,
@@ -315,6 +380,283 @@ func TestAStoppedStreamStaysOnItsEntry(t *testing.T) {
 			t.Errorf("left %+v, want the last track ended", got)
 		}
 	})
+}
+
+// What a device says of a stream as it takes it is not read by the one
+// before, on which that place is another entry's.
+func TestAReportWhileASeekLoadsIsNotRead(t *testing.T) {
+	t.Parallel()
+	sp := newSpeakerWith(t, func(cfg *Config) { cfg.Resolver = fadingResolver{cfg.Resolver.(*fakeResolver)} }, nil, 0, "tr-one", "tr-set", "tr-two")
+	sp.plays(0, 60_000-testFade+20_000)
+	sp.driver.mu.Lock()
+	sp.driver.onLoad = func() { sp.reports(DriverEvent{Playing: true, PositionMS: 2_000}) }
+	sp.driver.mu.Unlock()
+	sp.does("seek", CommandArgs{PositionMS: new(int64(2_000))})
+	if s := sp.session(); sp.loads() != 2 || s.Index != 1 || s.PositionMS != 2_000 {
+		t.Errorf("session on entry %d at %d after %d loads, want the second at 2000", s.Index, s.PositionMS, sp.loads())
+	}
+}
+
+// A speaker that is to repeat one entry is handed that entry alone, which it
+// cannot run on from, and the queue goes on after it once that is taken back.
+func TestRepeatingOneKeepsTheSpeakerOnIt(t *testing.T) {
+	t.Parallel()
+	for name, opt := range map[string]func(*Config){"item by item": func(*Config) {}, "as one stream": asStream} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			sp := newSpeakerWith(t, opt, nil, 0, "tr-one", "tr-two", "tr-set")
+			loaded := func(n, items int, positionMS int64) {
+				t.Helper()
+				waitFor(t, func() bool { return sp.loads() == n })
+				if load := sp.driver.lastLoad(t); len(load.items) != items || load.positionMS != positionMS || !load.play {
+					t.Fatalf("load %d is %d items at %d (playing %v), want %d at %d", n, len(load.items), load.positionMS, load.play, items, positionMS)
+				}
+			}
+			on := func(index int, positionMS int64) {
+				t.Helper()
+				if s := sp.session(); s.Index != index || s.PositionMS != positionMS || !s.Playing {
+					t.Fatalf("session on entry %d at %d (playing %v), want %d at %d", s.Index, s.PositionMS, s.Playing, index, positionMS)
+				}
+			}
+			sp.plays(0, 20_000).does("set-repeat", CommandArgs{Repeat: "one"})
+			loaded(2, 1, 20_000)
+			on(0, 20_000)
+			sp.plays(0, 20_000).after(40 * time.Second).reports(DriverEvent{Finished: true})
+			loaded(3, 1, 0)
+			sp.plays(0, 0)
+			on(0, 0)
+			if got := sp.left(1)[0]; got.PID != "tr-one" || !got.Ended {
+				t.Fatalf("left %+v, want the round of the first ended", got)
+			}
+
+			// A skip repeats what it lands on.
+			sp.does("next", CommandArgs{})
+			loaded(4, 1, 0)
+			sp.plays(0, 5_000)
+			on(1, 5_000)
+
+			// Taken back, nothing is heard of it until the entry ends.
+			sp.does("set-repeat", CommandArgs{Repeat: "off"})
+			if sp.loads() != 4 {
+				t.Fatalf("%d loads, want none for that", sp.loads())
+			}
+			sp.after(85 * time.Second).reports(DriverEvent{Finished: true})
+			waitFor(t, func() bool { return sp.loads() == 5 })
+			waitFor(t, func() bool { return sp.session().Index == 2 })
+
+			// The last entry has nothing to run on into.
+			sp.does("set-repeat", CommandArgs{Repeat: "one"})
+			if sp.loads() != 5 {
+				t.Fatalf("%d loads, want none for the last entry", sp.loads())
+			}
+		})
+	}
+}
+
+// Set on the last entry there is nothing to load for, and a skip back is
+// where the entries after it have to go.
+func TestASkipBackFromTheLastEntryRepeatsWhereItLands(t *testing.T) {
+	t.Parallel()
+	for name, opt := range map[string]func(*Config){"item by item": func(*Config) {}, "as one stream": asStream} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			sp := newSpeakerWith(t, opt, nil, 0, "tr-one", "tr-two")
+			sp.does("next", CommandArgs{})
+			if name == "as one stream" {
+				sp.plays(0, 60_000+10_000)
+			} else {
+				sp.plays(1, 10_000)
+			}
+			before := sp.loads()
+			sp.does("set-repeat", CommandArgs{Repeat: "one"})
+			if sp.loads() != before {
+				t.Fatalf("%d loads, want none for the last entry", sp.loads()-before)
+			}
+			sp.does("previous", CommandArgs{})
+			if load := sp.driver.lastLoad(t); sp.loads() != before+1 || len(load.items) != 1 || load.positionMS != 0 {
+				t.Fatalf("load %d is %d items at %d, want the one entry at its head", sp.loads(), len(load.items), load.positionMS)
+			}
+			sp.plays(0, 0).after(60 * time.Second).reports(DriverEvent{Finished: true})
+			waitFor(t, func() bool { return sp.loads() == before+2 })
+			if s := sp.session(); s.Index != 0 {
+				t.Errorf("session on entry %d, want the first over again", s.Index)
+			}
+		})
+	}
+}
+
+// A repeat the device would not take is not kept: the command failed, and
+// what the listener was told has to be how it stands.
+func TestARepeatTheDeviceRefusesIsNotKept(t *testing.T) {
+	t.Parallel()
+	sp := newSpeaker(t, nil, 0, "tr-one", "tr-two")
+	sp.does("set-repeat", CommandArgs{Repeat: "all"}).plays(0, 5_000)
+	sp.driver.mu.Lock()
+	sp.driver.failLoad = true
+	sp.driver.mu.Unlock()
+	if _, err := sp.svc.HandleCommand(context.Background(), sp.link, sp.id, "set-repeat", CommandArgs{Repeat: "one"}); err == nil {
+		t.Fatal("the device refused the load, and the command answered")
+	}
+	if s := sp.session(); s.Repeat != "all" {
+		t.Errorf("repeat = %q, want it as it was", s.Repeat)
+	}
+}
+
+// What the device cannot play is refused where a listener starts it, the
+// device playing on as it was, and passed over by a queue: as it plays, by a
+// skip either way, and as it starts over.
+func TestWhatTheDeviceCannotPlayIsRefusedOrPassedOver(t *testing.T) {
+	t.Parallel()
+	why := InvalidError{Msg: "not that one", Code: "feature-unavailable", Params: map[string]string{"feature": "cast-format"}}
+	refuses := map[string]error{"tr-one": why, "tr-three": why, "bk-long": why}
+	sp := newSpeakerWith(t, func(cfg *Config) {
+		cfg.Resolver.(*fakeResolver).refuses = refuses
+	}, nil, 0, "tr-two")
+	on := func(what string, index int) {
+		t.Helper()
+		if s := sp.session(); s.Index != index || !s.Playing {
+			t.Fatalf("%s: on entry %d, playing %v, want %d", what, s.Index, s.Playing, index)
+		}
+	}
+	ranOut := func(loaded int, lengthMS int64) {
+		t.Helper()
+		before := sp.loads()
+		sp.plays(loaded, lengthMS-1000).after(time.Second).reports(DriverEvent{Finished: true, Index: loaded})
+		waitFor(t, func() bool { return sp.loads() == before+1 })
+	}
+	refused := func(what string, err error) {
+		t.Helper()
+		var got InvalidError
+		if !errors.As(err, &got) || got.Params["feature"] != "cast-format" {
+			t.Fatalf("%s: answers %v, want why", what, err)
+		}
+	}
+	sp.plays(0, 4_000)
+	queue := []string{"tr-one", "tr-two", "tr-three", "tr-set", "bk-long"}
+	const first, last = 1, 3
+
+	_, err := sp.svc.HandleCommand(context.Background(), sp.link, sp.id, "set-queue", CommandArgs{ItemPids: queue})
+	refused("sent a queue to begin on it", err)
+	sp.plays(0, 6_000)
+	if s := sp.session(); s.PositionMS != 6_000 || !s.Playing {
+		t.Fatalf("session = %+v, want the one it was on, playing on", s)
+	}
+
+	index := first
+	sp.does("set-queue", CommandArgs{ItemPids: queue, Index: &index})
+	var sent []string
+	for _, item := range sp.driver.lastLoad(t).items {
+		sent = append(sent, item.PID)
+	}
+	if want := []string{"tr-two", "tr-set"}; !slices.Equal(sent, want) {
+		t.Fatalf("the device was sent %q, want %q", sent, want)
+	}
+	sp.plays(0, 5_000)
+	on("begun", first)
+	sp.does("next", CommandArgs{})
+	on("skipped", last)
+	sp.plays(1, 0)
+	sp.does("previous", CommandArgs{})
+	on("skipped back", first)
+	sp.plays(0, 5_000)
+	sp.does("previous", CommandArgs{})
+	on("skipped back with none before", first)
+	sp.plays(0, 0).after(25 * time.Second)
+	sp.plays(1, 2_000)
+	on("played on", last)
+	_, err = sp.svc.HandleCommand(context.Background(), sp.link, sp.id, "next", CommandArgs{})
+	refused("skipped with none after", err)
+	on("which leaves it", last)
+
+	sp.does("set-repeat", CommandArgs{Repeat: "all"})
+	ranOut(1, testSet)
+	on("round again", first)
+	sp.plays(0, 0).after(25 * time.Second)
+	sp.plays(1, 2_000)
+	sp.does("next", CommandArgs{})
+	on("skipped round", first)
+
+	// One repeating alone knows of the rest only as it is to go on.
+	sp.does("set-repeat", CommandArgs{Repeat: "one"})
+	sp.plays(0, 5_000)
+	sp.does("next", CommandArgs{})
+	on("skipped from the one repeating", last)
+	sp.plays(0, 0)
+	sp.does("previous", CommandArgs{})
+	sp.plays(0, 5_000)
+	sp.does("set-repeat", CommandArgs{Repeat: "off"})
+	ranOut(0, 30_000)
+	on("gone on from the one repeating", last)
+
+	// One it played until the engine went away.
+	sp.does("previous", CommandArgs{})
+	sp.does("set-repeat", CommandArgs{Repeat: "one"})
+	refuses["tr-two"] = why
+	sp.plays(0, 29_000).after(time.Second).reports(DriverEvent{Finished: true})
+	waitFor(t, func() bool { return !sp.session().Playing })
+	if s := sp.session(); s.Index != first {
+		t.Errorf("one it can play no more: on entry %d, want where it was", s.Index)
+	}
+}
+
+// A client that names an entry its queue does not have is on the nearest one
+// it has, and the queue moves to a speaker like any other.
+func TestAnIndexOutsideTheQueueIsBroughtIn(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for reported, want := range map[int]int{7: 1, -3: 0} {
+		svc, _, driver := newTestService(t)
+		phone := NewClientLink("us-alice", "Alice", "se-phone", "Phone", func(v any) bool {
+			if cmd, ok := v.(wireEndpointCommand); ok {
+				svc.HandleCommandResult(cmd.ID, true, "", "")
+			}
+			return true
+		})
+		svc.HandleRegister(phone, "Phone", true, true)
+		snap, _ := svc.HandleSessionReport(ctx, phone, SessionReport{Playing: true, Index: reported, Repeat: "one", ItemPids: []string{"tr-one", "tr-two"}})
+		if snap == nil || snap.Index != want {
+			t.Fatalf("reported on entry %d, the session = %+v, want %d", reported, snap, want)
+		}
+		moved, err := svc.Transfer(ctx, "us-alice", snap.ID, deviceEndpointID(t, svc, "us-alice"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if load := driver.lastLoad(t); moved.Index != want || len(load.items) != 1 {
+			t.Errorf("moved on entry %d with %d items, want entry %d alone", moved.Index, len(load.items), want)
+		}
+	}
+}
+
+// One that comes to a speaker repeating an entry comes with that alone too,
+// begun there or moved from another device.
+func TestARepeatedEntryComesToASpeakerAlone(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for _, moved := range []bool{false, true} {
+		svc, _, driver := newTestService(t)
+		req := SessionRequest{EndpointID: deviceEndpointID(t, svc, "us-alice"), PIDs: []string{"tr-one", "tr-two"}, Index: 1, Repeat: "one", Play: true}
+		if moved {
+			phone := NewClientLink("us-alice", "Alice", "se-phone", "Phone", func(v any) bool {
+				if cmd, ok := v.(wireEndpointCommand); ok {
+					svc.HandleCommandResult(cmd.ID, true, "", "")
+				}
+				return true
+			})
+			svc.HandleRegister(phone, "Phone", true, true)
+			snap, _ := svc.HandleSessionReport(ctx, phone, SessionReport{Playing: true, Index: 0, Repeat: "one", ItemPids: req.PIDs})
+			if snap == nil {
+				t.Fatal("the phone has no session")
+			}
+			if _, err := svc.Transfer(ctx, "us-alice", snap.ID, req.EndpointID); err != nil {
+				t.Fatal(err)
+			}
+		} else if _, err := svc.CreateSession(ctx, "us-alice", "Alice", req); err != nil {
+			t.Fatal(err)
+		}
+		if load := driver.lastLoad(t); len(load.items) != 1 || load.index != 0 {
+			t.Errorf("moved %v: loaded %d items at %d, want the one", moved, len(load.items), load.index)
+		}
+	}
 }
 
 // Next and Previous play what they land on. A device seeking in the one

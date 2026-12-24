@@ -147,7 +147,7 @@ func newMux(ctx context.Context, group *supervise.Group, cfg coreConfig, deps mu
 		// HLS fetches are many short requests (a playlist, an init
 		// segment, a few seconds of audio each), so total duration is a
 		// real latency number here and not a listening session's length.
-		mux.Handle("/media/hls/", httpm.instrument("media-hls", deps.bridge.ServeHLS))
+		mux.Handle(hlsPath, httpm.instrument("media-hls", forReceivers(http.HandlerFunc(deps.bridge.ServeHLS)).ServeHTTP))
 	} else {
 		mux.Handle("/media/stream", httpm.instrument("media-stream", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")

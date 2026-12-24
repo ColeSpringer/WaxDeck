@@ -25,6 +25,7 @@ import { Page, Request, Route } from '@playwright/test';
 
 const STREAM = /\/media\/stream\?/;
 const PLAY_INFO = /\/items\/([^/]+)\/play-info$/;
+const RENDERING = /\/media\/hls\/master\.m3u8\?/;
 
 /// A URL's query parameter; a minted stream URL may come relative.
 const param = (url: string, name: string) =>
@@ -100,20 +101,46 @@ export interface PlayedSpan {
   readonly to: number;
 }
 
+/// Something that happened to a media element of the page, on the page's own
+/// clock.
+export interface MediaMoment {
+  readonly type: 'loadstart' | 'loadedmetadata' | 'play' | 'playing' | 'pause' | 'ended' | 'volumechange';
+  /// Which element, by the order the page made them in.
+  readonly element: number;
+  /// Milliseconds since the page loaded.
+  readonly at: number;
+  readonly src: string;
+  readonly volume: number;
+  /// Where the element stood, in seconds on its source's own clock.
+  readonly position: number;
+}
+
+const MOMENTS = [
+  'loadstart',
+  'loadedmetadata',
+  'play',
+  'playing',
+  'pause',
+  'ended',
+  'volumechange',
+] as const;
+
 /// What the page remembers about its media elements; see MEDIA_HOOK.
 interface MediaRecord {
   played: Record<string, PlayedSpan>;
+  moments: MediaMoment[];
 }
 
 // Runs in the page before the app boots. Remembers every audio and video
 // element the page creates, and the span each source played while the
 // element was playing: a position read later may belong to an element the
 // player has already emptied for the next track, and where a source began
-// playing is what tells a resume from a start over.
-const MEDIA_HOOK = () => {
+// playing is what tells a resume from a start over. And what happens to each
+// element in turn, which is how one item passing into the next shows.
+const MEDIA_HOOK = (moments: readonly MediaMoment['type'][]) => {
   const w = window as unknown as { __waxMedia?: MediaRecord; __waxMediaElements?: HTMLMediaElement[] };
   if (w.__waxMedia !== undefined) return;
-  const record: MediaRecord = { played: {} };
+  const record: MediaRecord = { played: {}, moments: [] };
   const elements: HTMLMediaElement[] = [];
   w.__waxMedia = record;
   w.__waxMediaElements = elements;
@@ -126,7 +153,19 @@ const MEDIA_HOOK = () => {
     const element = create.call(this, tag, options);
     if (/^(audio|video)$/i.test(tag)) {
       const media = element as HTMLMediaElement;
-      elements.push(media);
+      const nth = elements.push(media) - 1;
+      for (const type of moments) {
+        media.addEventListener(type, () =>
+          record.moments.push({
+            type,
+            element: nth,
+            at: performance.now(),
+            src: media.currentSrc || media.src,
+            volume: media.volume,
+            position: media.currentTime,
+          }),
+        );
+      }
       // `playing` too: it fires where playback begins, which the first
       // `timeupdate` can trail by a quarter of a second.
       const note = () => {
@@ -165,13 +204,16 @@ export class MediaTraffic {
   private routed = false;
   private relay?: Promise<string>;
 
+  /// How many queue renderings the player has opened so far.
+  renderings = 0;
+
   private constructor(private readonly page: Page) {}
 
   /// Starts watching. Call it before the app boots: the element hook is
   /// an init script, and one added later meets only the next page load.
   static async watch(page: Page): Promise<MediaTraffic> {
     const traffic = new MediaTraffic(page);
-    await page.addInitScript(MEDIA_HOOK);
+    await page.addInitScript(MEDIA_HOOK, MOMENTS);
     const mints = new Map<Request, Mint>();
     page.on('request', (request) => {
       const url = request.url();
@@ -185,6 +227,8 @@ export class MediaTraffic {
         };
         mints.set(request, mint);
         traffic.mintList.push(mint);
+      } else if (RENDERING.test(url)) {
+        traffic.renderings++;
       } else if (STREAM.test(url)) {
         traffic.fetchList.push({
           seq: traffic.next(),
@@ -343,10 +387,7 @@ export class MediaTraffic {
   /// stream's own clock; of the stream at `url` alone when it is given
   /// (as minted, or as fetched). Undefined while none of them has played.
   async played(pid: string, url?: string): Promise<PlayedSpan | undefined> {
-    const record = await this.page.evaluate(
-      () => (window as unknown as { __waxMedia?: MediaRecord }).__waxMedia ?? { played: {} },
-    );
-    const spans = Object.entries(record.played)
+    const spans = Object.entries((await this.record()).played)
       .filter(([src]) => streamPid(src) === pid && (url === undefined || sameStream(src, url)))
       .map(([, span]) => span);
     if (spans.length === 0) return undefined;
@@ -354,6 +395,54 @@ export class MediaTraffic {
       from: Math.min(...spans.map((s) => s.from)),
       to: Math.max(...spans.map((s) => s.to)),
     };
+  }
+
+  /// What happened to the page's media elements so far, oldest first; to
+  /// those holding a stream of `pid` when it is given.
+  async moments(pid?: string): Promise<MediaMoment[]> {
+    return (await this.record()).moments.filter(
+      (m) => pid === undefined || (m.src !== '' && streamPid(m.src) === pid),
+    );
+  }
+
+  /// The span played of each source that renders a queue, oldest first. An
+  /// element plays such a stream from a source of its own making, and from
+  /// another where the browser gave up on the first (WebKit does, on a busy
+  /// machine): how many streams there were is [renderings].
+  async rendered(): Promise<PlayedSpan[]> {
+    return Object.entries((await this.record()).played)
+      .filter(([src]) => src.startsWith('blob:'))
+      .map(([, span]) => span);
+  }
+
+  /// Where the element that is sounding stands, in seconds on its source's
+  /// own clock; null while every one of them stands still.
+  sounding(): Promise<number | null> {
+    return this.stands((m) => !m.paused && !m.ended);
+  }
+
+  /// The same for the element that plays a rendered queue, sounding or not.
+  renderedAt(): Promise<number | null> {
+    return this.stands((m) => m.currentSrc.startsWith('blob:'));
+  }
+
+  private stands(which: (m: HTMLMediaElement) => boolean): Promise<number | null> {
+    return this.page.evaluate((test) => {
+      const elements =
+        (window as unknown as { __waxMediaElements?: HTMLMediaElement[] }).__waxMediaElements ?? [];
+      const picks = new Function(`return (${test})`)() as (m: HTMLMediaElement) => boolean;
+      return elements.find((m) => m.currentSrc !== '' && picks(m))?.currentTime ?? null;
+    }, which.toString());
+  }
+
+  private record(): Promise<MediaRecord> {
+    return this.page.evaluate(
+      () =>
+        (window as unknown as { __waxMedia?: MediaRecord }).__waxMedia ?? {
+          played: {},
+          moments: [],
+        },
+    );
   }
 
   /// Where the element holding a stream of `pid` stands now, in seconds;
@@ -474,5 +563,25 @@ async function cutShort(route: Route): Promise<void> {
       'content-length': String(cut),
     },
     body: body.subarray(0, cut),
+  });
+}
+
+/// Gives the page an iPhone's media elements: one takes the level a page
+/// writes, reads it back, and drops it a task later with no word of it, since
+/// only the device sets one (WebKit's HTMLMediaElement::setVolume).
+export async function phoneLevels(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const levels = new WeakMap<HTMLMediaElement, number>();
+    Object.defineProperty(HTMLMediaElement.prototype, 'volume', {
+      configurable: true,
+      get(this: HTMLMediaElement) {
+        return levels.get(this) ?? 1;
+      },
+      set(this: HTMLMediaElement, level: number) {
+        const before = levels.get(this) ?? 1;
+        levels.set(this, level);
+        setTimeout(() => levels.set(this, before));
+      },
+    });
   });
 }

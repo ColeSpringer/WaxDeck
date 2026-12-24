@@ -110,7 +110,6 @@ class SettingEntry {
     this.nativeOnly = false,
     this.desktopOnly = false,
     this.mobileOnly = false,
-    this.webOnly = false,
     this.webOrDesktop = false,
   });
 
@@ -125,7 +124,7 @@ class SettingEntry {
   final SettingsSection section;
 
   /// The words somebody would search by that are not in the title.
-  /// "Gapless" for the preload switch, "level" and "loudness" for
+  /// "Gapless" for the music transition, "level" and "loudness" for
   /// ReplayGain: the vocabulary other apps use for the same thing, so
   /// arriving from one of them still lands.
   final List<String> keywords;
@@ -161,12 +160,6 @@ class SettingEntry {
   /// tell a metered connection apart; everywhere else the per-network
   /// split collapses to one setting.
   final bool mobileOnly;
-
-  /// Present only in a browser. The mirror of [nativeOnly], for the one
-  /// thing every other platform already does: crossing a track boundary
-  /// without a gap. Offering it elsewhere would be a switch between two
-  /// identical outcomes.
-  final bool webOnly;
 
   /// Present in a browser and on a desktop, whose screens stay on the
   /// player; absent on a phone, which locks instead.
@@ -250,6 +243,18 @@ List<SettingEntry> settingsEntries(AppLocalizations l10n) => <SettingEntry>[
 
   // Playback
   SettingEntry(
+    id: 'music-transition',
+    title: l10n.settingsMusicTransitionTitle,
+    section: SettingsSection.playback,
+    keywords: _words(l10n.settingsMusicTransitionKeywords),
+  ),
+  SettingEntry(
+    id: 'spoken-transition',
+    title: l10n.settingsSpokenTransitionTitle,
+    section: SettingsSection.playback,
+    keywords: _words(l10n.settingsSpokenTransitionKeywords),
+  ),
+  SettingEntry(
     id: 'skip-back',
     title: l10n.settingsSkipBackTitle,
     section: SettingsSection.playback,
@@ -292,12 +297,6 @@ List<SettingEntry> settingsEntries(AppLocalizations l10n) => <SettingEntry>[
     keywords: _words(l10n.settingsBoostDefaultKeywords),
   ),
   SettingEntry(
-    id: 'crossfade',
-    title: l10n.settingsCrossfadeTitle,
-    section: SettingsSection.playback,
-    keywords: _words(l10n.settingsCrossfadeKeywords),
-  ),
-  SettingEntry(
     id: 'replay-gain',
     title: l10n.settingsReplayGainTitle,
     section: SettingsSection.playback,
@@ -309,13 +308,6 @@ List<SettingEntry> settingsEntries(AppLocalizations l10n) => <SettingEntry>[
     section: SettingsSection.playback,
     keywords: _words(l10n.settingsPreloadWifiKeywords),
     nativeOnly: true,
-  ),
-  SettingEntry(
-    id: 'web-gapless',
-    title: l10n.settingsWebGaplessTitle,
-    section: SettingsSection.playback,
-    keywords: _words(l10n.settingsWebGaplessKeywords),
-    webOnly: true,
   ),
   SettingEntry(
     id: 'stream-quality-wifi',
@@ -572,7 +564,6 @@ List<SettingEntry> searchSettings(
     if (entry.nativeOnly && !isNative) continue;
     if (entry.desktopOnly && !isDesktop) continue;
     if (entry.mobileOnly && !isMobile) continue;
-    if (entry.webOnly && isNative) continue;
     if (entry.webOrDesktop && isNative && !isDesktop) continue;
     final title = foldForSearch(entry.title);
     if (title.startsWith(needle)) {

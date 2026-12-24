@@ -162,7 +162,7 @@ func parseConfig(fs *flag.FlagSet, args []string, lookupEnv func(string) (string
 		webDir     = fs.String("web-dir", envOr("WAXDECK_WEB_DIR", ""), "serve the web UI from this directory instead of the embedded build (dev)")
 		dataDir    = fs.String("data-dir", envOr("WAXDECK_DATA_DIR", "./data"), "data directory (waxbin.db + waxdeck.db)")
 		rootsFlag  = fs.String("library-roots", envOr("WAXDECK_LIBRARY_ROOTS", ""), "library roots as name=path pairs, comma separated; names must match the WaxFlow roots serving the same directories")
-		flowURL    = fs.String("flow-url", envOr("WAXDECK_FLOW_URL", ""), "WaxFlow sidecar base URL; one that is not answering is retried in the background while originals play directly, and /health reports it (empty serves originals directly: no transcoding, gapless timelines or voice boost)")
+		flowURL    = fs.String("flow-url", envOr("WAXDECK_FLOW_URL", ""), "WaxFlow sidecar base URL; one that is not answering is retried in the background while originals play directly, and /health reports it (empty serves originals directly: no transcoding or voice boost, and no joined or faded tracks in browsers and on cast speakers)")
 		flowAPIKey = fs.String("flow-api-key", envOr("WAXDECK_FLOW_API_KEY", ""), "API key WaxDeck presents to the WaxFlow sidecar")
 		flowConfig = fs.String("flow-config", envOr("WAXDECK_FLOW_CONFIG", ""), "the WaxFlow sidecar's JSON config file, as WaxDeck sees it; set it (and point the sidecar at the same file) so a library created at runtime streams without a sidecar restart")
 		scanStart  = env.Bool("scan-on-start", "WAXDECK_SCAN_ON_START", true, "launch a library scan at startup")

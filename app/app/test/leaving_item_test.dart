@@ -155,7 +155,7 @@ void main() {
   group('a track left for another entry goes back to its head', () {
     test('by Next one second from its end', () async {
       final h = _Harness();
-      h.engine.canPreloadWindow = false;
+      h.engine.seams = {};
       await h.start(_tracks, lengthMs: _trackMs);
       await h.skipTo(_trackMs - 1000);
       await h.playback.next();
@@ -573,7 +573,7 @@ void main() {
   group('a track that ended', () {
     test('in a queue is back at its head, its listen finished once', () async {
       final h = _Harness();
-      h.engine.canPreloadWindow = false;
+      h.engine.seams = {};
       await h.start(_tracks, lengthMs: _trackMs);
       await h.skipTo(_trackMs - 4000);
       await h.listen(5);
@@ -583,7 +583,7 @@ void main() {
       expect(heard.single.finished, isTrue);
     });
 
-    test('by a gapless crossing is back at its head', () async {
+    test('by a crossing into the next is back at its head', () async {
       final h = _Harness();
       await h.start(_tracks, lengthMs: _trackMs);
       await h.skipTo(_trackMs - 20000);

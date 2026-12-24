@@ -17,6 +17,7 @@ import 'package:waxdeck/src/queue/queue_item.dart';
 import 'package:waxdeck/src/queue/queue_state.dart';
 import 'package:waxdeck/src/radio/radio_controller.dart';
 import 'package:waxdeck/src/settings/client_prefs.dart';
+import 'package:waxdeck/src/settings/transitions.dart';
 import 'package:waxdeck/src/shell/lifecycle_banners.dart';
 import 'package:waxdeck/src/shell/shell_messages.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
@@ -27,6 +28,7 @@ import 'package:waxdeck_player_testing/waxdeck_player_testing.dart';
 import 'app_host.dart';
 import 'debug_prints.dart';
 import 'fakes.dart';
+import 'transitions_host.dart';
 
 /// The messages playback raises carry what to say rather than the words
 /// themselves - a notifier has no `BuildContext` to read a locale from -
@@ -72,17 +74,21 @@ _harness({
   DateTime Function()? clock,
   FakeEngine? engine,
   DownloadManagerPort? downloads,
+  Transitions transitions = kGaplessMusic,
   List<Override> extra = const <Override>[],
 }) {
   final repo = FakeRepository(
     items: items ?? [testItem(_a), testItem(_b), testItem(_c)],
   );
   engine ??= FakeEngine(mediaDuration: const Duration(milliseconds: _trackMs));
+  // An app's engine, which passes from item to item itself.
+  engine.timelinesReady = false;
   final container = appContainer(
     repo: repo,
     engine: engine,
     downloads: downloads,
     extra: [
+      transitionsAs(transitions),
       if (clock != null) wallClockProvider.overrideWithValue(clock),
       ...extra,
     ],
@@ -153,6 +159,9 @@ class _CountedPreloads extends FakeEngine {
     String? mimeType,
     Duration? clipStart,
     Duration? clipEnd,
+    Seam seam = const Seam.gapless(),
+    Duration? initialPosition,
+    double? speed,
   }) {
     preloads.add(url);
     return super.preloadNext(
@@ -160,6 +169,9 @@ class _CountedPreloads extends FakeEngine {
       mimeType: mimeType,
       clipStart: clipStart,
       clipEnd: clipEnd,
+      seam: seam,
+      initialPosition: initialPosition,
+      speed: speed,
     );
   }
 }
@@ -380,10 +392,9 @@ void main() {
       expect(h.engine.loadedUrl, contains(_a));
       expect(h.engine.playing, isTrue);
 
-      // A restored session mints entry ids from zero, and so did the
-      // live queue's first playNow: the current ids collide, and the
-      // entry-change guard alone saw nothing to do - track A kept
-      // playing under B's face forever, with the snackbar naming B.
+      // A restored session numbers its entries from zero, and so did the live
+      // queue's first: taken as they come, the current ids are one, no entry
+      // changed, and track A plays on under B's face.
       h.container.playback.restore(
         QueueState.fromStored(
           StoredQueue(
@@ -508,7 +519,7 @@ void main() {
         // queue's last entry - a queue with more to play stopped dead on
         // the track it was on and never reported the listen.
         final h = _harness();
-        h.engine.canPreloadWindow = false;
+        h.engine.seams = {};
         h.container.playback.play([testItem(_a), testItem(_b)], source: _album);
         await pumpEventQueue();
         // Some of it actually listened to, so the session it reports is a
@@ -882,23 +893,29 @@ void main() {
       expect(h.engine.preloadedUrl, contains(_c));
     });
 
-    test('a cut stream is not prepared, it loads on advance', () async {
-      final h = _harness();
-      h.repo.transcodedPids.add(_b);
-      h.container.playback.play([testItem(_a), testItem(_b)], source: _album);
-      await pumpEventQueue();
-      await _skipTo(h.engine, 190000);
+    test(
+      'an encode made as it plays is not prepared, it loads on advance',
+      () async {
+        final h = _harness();
+        h.repo.transcodedPids.add(_b);
+        h.container.playback.play([testItem(_a), testItem(_b)], source: _album);
+        await pumpEventQueue();
+        await _skipTo(h.engine, 190000);
 
-      expect(h.engine.preloadedUrl, isNull);
+        expect(h.engine.preloadedUrl, isNull);
 
-      // And the refusal is remembered: the last thirty seconds are
-      // hundreds of position ticks, and asking again on each of them
-      // mints a stream token per tick for an item that will never be
-      // prepared.
-      final asked = h.repo.playInfoCalls.where((c) => c.pid == _b).length;
-      await _play(h.engine, 10000);
-      expect(h.repo.playInfoCalls.where((c) => c.pid == _b), hasLength(asked));
-    });
+        // And the refusal is remembered: the last thirty seconds are
+        // hundreds of position ticks, and asking again on each of them
+        // mints a stream token per tick for an item that will never be
+        // prepared.
+        final asked = h.repo.playInfoCalls.where((c) => c.pid == _b).length;
+        await _play(h.engine, 10000);
+        expect(
+          h.repo.playInfoCalls.where((c) => c.pid == _b),
+          hasLength(asked),
+        );
+      },
+    );
 
     test('a saved position no longer blocks the arm', () async {
       // It used to: the port prepares an item at the head of its window,
@@ -995,27 +1012,6 @@ void main() {
       expect(h.container.read(nowPlayingSlotProvider), isA<ParkedSlot>());
       expect(h.engine.playing, isFalse);
     });
-
-    test(
-      'spoken word is not prepared on either side of the crossing',
-      () async {
-        final h = _harness(items: [testItem(_a)]);
-        h.repo
-          ..addSubscription(testShow(_showPid))
-          ..episodesByShow[_showPid] = [testEpisode(_episode)];
-
-        // An episode followed by a track: the episode plays at its own
-        // remembered speed, which the crossing could not apply in time.
-        h.container.playback.play([
-          testEpisode(_episode),
-          testItem(_a),
-        ], source: _album);
-        await pumpEventQueue();
-        await _skipTo(h.engine, 190000);
-
-        expect(h.engine.preloadedUrl, isNull);
-      },
-    );
   });
 
   group('resolving an entry', () {
@@ -2392,12 +2388,13 @@ void main() {
       );
       await pumpEventQueue();
       await pumpEventQueue();
-      await _skipTo(h.engine, 590000);
+      // Short of where the next part is prepared, so it is loaded.
+      await _skipTo(h.engine, 560000);
       await pumpEventQueue();
 
       link.report(connected: false);
       h.repo.playInfoError = offline;
-      h.engine.advance(const Duration(seconds: 10));
+      h.engine.advance(const Duration(seconds: 40));
       await pumpEventQueue();
       await pumpEventQueue();
       expect(h.container.read(nowPlayingProvider).error, isNotNull);
@@ -2502,7 +2499,8 @@ void main() {
       );
       await pumpEventQueue();
       await pumpEventQueue();
-      await _skipTo(h.engine, 590000);
+      // Short of where the next part is prepared, so it is loaded.
+      await _skipTo(h.engine, 560000);
       await pumpEventQueue();
 
       // Part two's mint answers, and its media fails both loads the way a
@@ -2511,7 +2509,7 @@ void main() {
       h.engine
         ..failEveryLoad = true
         ..loadFault = MediaFault.transport;
-      h.engine.advance(const Duration(seconds: 10));
+      h.engine.advance(const Duration(seconds: 40));
       await pumpEventQueue();
       await pumpEventQueue();
       expect(h.container.read(nowPlayingProvider).error, isNotNull);

@@ -86,7 +86,7 @@ func startFlow(ctx context.Context, group *supervise.Group, cfg streamingConfig,
 			}
 		})
 	} else {
-		log.Warn("WAXDECK_FLOW_URL is not set; playing original files directly (no transcoding, gapless timelines, or voice boost)")
+		log.Warn("WAXDECK_FLOW_URL is not set; playing original files directly (no transcoding or voice boost, and no joined or faded tracks in browsers and on cast speakers)")
 		// No sidecar config to take a removed library's root out of, so
 		// nothing owed to a bridge waits for one.
 		svc.Roots.SetFlowRoots(nil)

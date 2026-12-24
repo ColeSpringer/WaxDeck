@@ -53,6 +53,19 @@ void fireHlsError({
   globalContext.callMethod<JSAny?>('__waxdeckHlsError'.toJS, data);
 }
 
+/// Fires any other hls.js event at the player last constructed.
+void fireHlsEvent(String event) =>
+    globalContext.callMethod<JSAny?>('__waxdeckHlsEvent'.toJS, event.toJS);
+
+/// Detaches and re-attaches the player last constructed, as hls.js does by
+/// itself when the browser closes its source.
+void reattachHls() => globalContext.callMethod<JSAny?>(
+  'eval'.toJS,
+  '(function (h) { var m = h.media; h.detachMedia(); h.attachMedia(m); })'
+          '(window.__waxdeckHls)'
+      .toJS,
+);
+
 /// Stands in for the user gesture a headless runner cannot give.
 ///
 /// Chrome refuses `play()` with no interaction behind it - muted or
@@ -193,6 +206,10 @@ const String _stub = r'''
   };
   Hls.prototype.destroy = function () { this.destroyed = true; };
   window.Hls = Hls;
+  window.__waxdeckHlsEvent = function (event) {
+    var hls = window.__waxdeckHls;
+    if (hls && hls.handlers[event]) hls.handlers[event](event, {});
+  };
   window.__waxdeckHlsError = function (data) {
     var hls = window.__waxdeckHls;
     if (hls && hls.handlers["hlsError"]) {

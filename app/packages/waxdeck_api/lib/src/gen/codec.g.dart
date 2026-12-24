@@ -7553,7 +7553,19 @@ Prefs decodePrefs(Map<String, Object?> json, WireContext ctx) {
       type,
       (v, at) => wireList(v, at, wireString),
     ),
+    musicTransition: readOptional(
+      json,
+      'musicTransition',
+      type,
+      (v, at) => wireEnum(v, at, MusicTransition.fromWire),
+    ),
     crossfadeSeconds: readOptional(json, 'crossfadeSeconds', type, wireDouble),
+    spokenTransition: readOptional(
+      json,
+      'spokenTransition',
+      type,
+      (v, at) => wireEnum(v, at, SpokenTransition.fromWire),
+    ),
     replayGain: readOptional(json, 'replayGain', type, wireBool),
     browseShowUnknown: readOptional(json, 'browseShowUnknown', type, wireBool),
     browseSorts: readOptional(
@@ -7582,7 +7594,9 @@ Map<String, Object?> encodePrefs(Prefs value) => {
   'radioFavorites': ?value.radioFavorites,
   'radioScrobbleMutedStations': ?value.radioScrobbleMutedStations,
   'pinned': ?value.pinned,
+  if (value.musicTransition case final v?) 'musicTransition': v.wireName,
   'crossfadeSeconds': ?value.crossfadeSeconds,
+  if (value.spokenTransition case final v?) 'spokenTransition': v.wireName,
   'replayGain': ?value.replayGain,
   'browseShowUnknown': ?value.browseShowUnknown,
   'browseSorts': ?value.browseSorts,
@@ -7667,6 +7681,7 @@ QueueTimeline decodeQueueTimeline(Map<String, Object?> json, WireContext ctx) {
     expiresAt: readRequired(json, 'expiresAt', type, wireDateTime),
     envelopeRate: readRequired(json, 'envelopeRate', type, wireInt),
     crossfadeSeconds: readOptional(json, 'crossfadeSeconds', type, wireDouble),
+    gainDb: readOptional(json, 'gainDb', type, wireDouble),
     format: readOptional(json, 'format', type, wireString),
     members: readRequired(
       json,
@@ -7689,6 +7704,7 @@ Map<String, Object?> encodeQueueTimeline(QueueTimeline value) => {
   'expiresAt': value.expiresAt.toUtc().toIso8601String(),
   'envelopeRate': value.envelopeRate,
   'crossfadeSeconds': ?value.crossfadeSeconds,
+  'gainDb': ?value.gainDb,
   'format': ?value.format,
   'boundaries': [for (final e in value.members) encodeQueueTimelineMember(e)],
 };
@@ -10055,6 +10071,7 @@ TimelineCreate decodeTimelineCreate(
       (v, at) => wireList(v, at, wireString),
     ),
     crossfadeSeconds: readOptional(json, 'crossfadeSeconds', type, wireDouble),
+    gainDb: readOptional(json, 'gainDb', type, wireDouble),
     formats: readOptional(
       json,
       'formats',
@@ -10067,6 +10084,7 @@ TimelineCreate decodeTimelineCreate(
 Map<String, Object?> encodeTimelineCreate(TimelineCreate value) => {
   'itemPids': value.itemPids,
   'crossfadeSeconds': ?value.crossfadeSeconds,
+  'gainDb': ?value.gainDb,
   'formats': ?value.formats,
 };
 

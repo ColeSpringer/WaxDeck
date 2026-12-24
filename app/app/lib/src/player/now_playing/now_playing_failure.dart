@@ -217,6 +217,7 @@ mixin _NowPlayingFailure on _NowPlayingCore, _NowPlayingTransport {
     // A retry, by hand or on reconnect, picks up where this stood, not
     // where the entry first started.
     _entryPositionMs = failure.atMs;
+    unawaited(_dropPreload());
     unawaited(_release(session, _Farewell.stop));
     _setSession(null);
     _startFailed(
@@ -230,11 +231,24 @@ mixin _NowPlayingFailure on _NowPlayingCore, _NowPlayingTransport {
   }
 
   /// The item ended with nothing behind it in the engine: step the
-  /// queue, which is what loads whatever comes next.
+  /// queue, which is what loads whatever comes next. Under a transition with
+  /// a pause that plays no sooner than the pause is over, counted from here,
+  /// and so does the same item again under repeat one.
   void _onCompleted(SessionEnd end) {
-    if (_radioOwnsEngine) return;
+    // A start on its way is what the queue moved to already.
+    if (_radioOwnsEngine || _startOut) return;
     final session = _session;
-    switch (ref.read(queueControllerProvider.notifier).advance()) {
+    final rest = end == SessionEnd.played && session != null
+        ? _restAfter(session.item)
+        : null;
+    final QueueAdvance step;
+    try {
+      step = ref.read(queueControllerProvider.notifier).advance();
+    } finally {
+      // Taken by the start the queue's move made, or by nobody.
+      _pendingRest = null;
+    }
+    switch (step) {
       // The queue moved; the entry change starts what it landed on.
       case QueueAdvance.advanced:
       case QueueAdvance.empty:
@@ -247,8 +261,27 @@ mixin _NowPlayingFailure on _NowPlayingCore, _NowPlayingTransport {
           unawaited(session.replay());
         }
       case QueueAdvance.repeatedCurrent:
-        if (session != null) unawaited(session.replay());
+        if (session != null) {
+          final item = session.item;
+          final pauses = pausesBetween(item, item, _transitions);
+          unawaited(session.replay(after: pauses ? rest : null));
+          if (pauses) return;
+        }
     }
+    if (step != QueueAdvance.advanced) rest?.end();
+  }
+
+  /// The silence owed after [item], begun now, where any transition has one:
+  /// whether what follows it does is known once that has resolved.
+  SeamBreak? _restAfter(ItemSummary item) {
+    final Transitions(:music, :spoken) = _transitions;
+    if (music != MusicTransition.standard &&
+        spoken != SpokenTransition.standard) {
+      return null;
+    }
+    final rest = _rest = SeamBreak(kStandardPause);
+    _pendingRest = (rest: rest, after: item);
+    return rest;
   }
 
   /// A seek the live session could not have, with playback going on as
@@ -264,10 +297,30 @@ mixin _NowPlayingFailure on _NowPlayingCore, _NowPlayingTransport {
   /// The engine crossed out of the playing item and into the one it had
   /// prepared: the queue moves to that entry and a session for it takes
   /// over media that never stopped, a stream or a downloaded file.
+  ///
+  /// The one place a crossing is heard: into the next part of a book it is
+  /// the session's, and the queue stays where it is.
   void _onBoundary() {
     if (_radioOwnsEngine) return;
+    final session = _session;
+    if (_startPlays != null && !(session?.isLoaded ?? false)) {
+      // The start under way loads over what the engine walked into.
+      return;
+    }
+    if (_startOut && session != null) {
+      // So does this one, and the item it replaces got to its end first.
+      if (session.hasNextPart) return session.enterNextPart();
+      unawaited(_release(session, _Farewell.boundary));
+      _setSession(null);
+      return;
+    }
     final crossed = _preload;
     _preload = null;
+    if (crossed != null && crossed.part) {
+      session?.enterNextPart();
+      unawaited(_syncPreload());
+      return;
+    }
     final notifier = ref.read(queueControllerProvider.notifier);
     if (crossed == null) {
       // The preload was dropped (the queue was edited) in the moment
@@ -295,7 +348,6 @@ mixin _NowPlayingFailure on _NowPlayingCore, _NowPlayingTransport {
     // position, which already belongs to the item now playing.
     unawaited(_release(_session, _Farewell.boundary));
     _setSession(null);
-    _adopting = crossed;
     final queue = ref.read(queueControllerProvider);
     // By identity, never by index: the queue may have been edited since
     // the preload was armed.
@@ -303,14 +355,14 @@ mixin _NowPlayingFailure on _NowPlayingCore, _NowPlayingTransport {
       (e) => e.queueId == crossed.entry.queueId,
     );
     if (index < 0) {
-      _adopting = null;
+      _letGoOf(crossed);
       _recoverFromStray();
     } else if (index == queue.currentIndex) {
       // Already current (the queue was edited under the crossing), so
       // no state change is coming to react to.
-      _adopting = null;
       _inFlight = _adopt(crossed.entry, crossed);
     } else {
+      _adopting = crossed;
       notifier.jumpTo(index);
     }
   }

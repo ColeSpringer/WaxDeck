@@ -83,8 +83,8 @@ void main() {
     expect(engine.processingState, EngineProcessingState.ready);
     expect(engine.duration, const Duration(seconds: 1));
     expect(element.currentTime, closeTo(1.0, 0.2));
-    // No window to fill: the next member is already in the stream.
-    expect(engine.canPreload, isFalse);
+    // Nothing to prepare: the next member is already in the stream.
+    expect(SeamKind.values.where(engine.supportsSeam), isEmpty);
   });
 
   test('a start no gesture led to is refused rather than failed', () async {
@@ -167,6 +167,105 @@ void main() {
     expect(engine.currentMember, 2);
     expect(element.currentTime, closeTo(2.2, 0.2));
     expect(crossings, 0, reason: 'nothing played its way over');
+  });
+
+  for (final (what, url) in [
+    ('another member', '/media/hls/master.m3u8?tl=a&rk=flac~off~0'),
+    ('another stream', '/media/hls/master.m3u8?tl=b&rk=flac~off~0'),
+  ]) {
+    test('a load of $what stops what plays until it is played', () async {
+      await engine.loadTimeline(media());
+      grantPlayback(element);
+      expect(engine.playing, isTrue);
+
+      // The element says nothing of a source taken from it, and says a
+      // pause only later: whoever loads and then plays reads this between.
+      await engine.loadTimeline(media(url: url), member: 1);
+      expect(engine.playing, isFalse);
+      expect(engine.currentMember, 1);
+    });
+  }
+
+  test('a move made while the stream loads is where it lands', () async {
+    setStubStalled(true);
+    forgetHlsPlayer();
+    addTearDown(() => setStubStalled(false));
+    final loading = engine.loadTimeline(media());
+    await waitFor(hlsPlayerExists, what: 'the player to be constructed');
+    final moved = engine.loadTimeline(
+      media(),
+      member: 1,
+      position: const Duration(milliseconds: 250),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    element.dispatchEvent(web.Event('canplay'));
+    await loading;
+    await moved;
+    expect(engine.currentMember, 1);
+    expect(element.currentTime, closeTo(1.25, 0.05));
+  });
+
+  test('a move made while the stream loads fails with it', () async {
+    setStubStalled(true);
+    forgetHlsPlayer();
+    addTearDown(() => setStubStalled(false));
+    final loading = engine.loadTimeline(media());
+    await waitFor(hlsPlayerExists, what: 'the player to be constructed');
+    final moved = engine.loadTimeline(media(), member: 1);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    fireHlsError(status: 429);
+    await Future.wait([
+      expectLater(loading, throwsA(isA<MediaLoadException>())),
+      expectLater(moved, throwsA(isA<MediaLoadException>())),
+    ]);
+  });
+
+  test('a load another took the place of leaves that one alone', () async {
+    setStubStalled(true);
+    forgetHlsPlayer();
+    addTearDown(() => setStubStalled(false));
+    final first = engine.loadTimeline(media(), member: 2);
+    await waitFor(hlsPlayerExists, what: 'the player to be constructed');
+    final second = engine.loadTimeline(
+      media(url: '/media/hls/master.m3u8?tl=b&rk=flac~off~0'),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    element.dispatchEvent(web.Event('canplay'));
+    await first;
+    await second;
+    expect(engine.currentMember, 0);
+    expect(engine.loadedTimeline?.url, contains('tl=b'));
+    expect(element.currentTime, closeTo(0, 0.05));
+  });
+
+  test('a swap whose start is refused does not read as playing', () async {
+    await engine.loadTimeline(media());
+    grantPlayback(element);
+    await engine.loadTimeline(
+      media(url: '/media/hls/master.m3u8?tl=b&rk=flac~off~0'),
+      member: 1,
+      play: true,
+    );
+    expect(engine.playing, isFalse);
+  });
+
+  test('moved back from the end, it plays on from there', () async {
+    await engine.loadTimeline(
+      media(),
+      member: 2,
+      position: const Duration(milliseconds: 600),
+    );
+    grantPlayback(element);
+    endElement(element);
+    expect(engine.processingState, EngineProcessingState.completed);
+
+    await engine.seek(const Duration(seconds: 1));
+    expect(engine.processingState, EngineProcessingState.completed);
+
+    await engine.seek(const Duration(milliseconds: 300));
+    expect(engine.processingState, EngineProcessingState.ready);
+    await engine.play();
+    expect(element.currentTime, closeTo(2.3, 0.2));
   });
 
   test('running off the end of the last member ends the queue', () async {
@@ -391,6 +490,78 @@ void main() {
     fireHlsError(type: 'mediaError', details: 'bufferStalledError');
     await waitFor(() => lost == 1, what: 'the loss to be announced');
     expect(hlsRecoveries(), 1);
+  });
+
+  test('a pause pressed while it recovers is kept', () async {
+    await engine.loadTimeline(media());
+    grantPlayback(element);
+    final playsBefore = hlsPlays();
+    var ready = false;
+    final onReady = ((web.Event _) => ready = true).toJS;
+    element.addEventListener('canplay', onReady);
+    addTearDown(() => element.removeEventListener('canplay', onReady));
+    fireHlsError(type: 'mediaError', details: 'bufferStalledError');
+    await engine.pause();
+    await waitFor(() => ready, what: 'the element to be ready again');
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(hlsRecoveries(), 1);
+    expect(hlsPlays(), playsBefore);
+    expect(engine.playing, isFalse);
+  });
+
+  test('a source hls.js replaced by itself plays on', () async {
+    // The browser closed it, and hls.js re-attached before it said so: the
+    // clock reads zero until the element is back where it was, which is no
+    // move to another member.
+    await engine.loadTimeline(
+      media(),
+      member: 1,
+      position: const Duration(milliseconds: 400),
+    );
+    grantPlayback(element);
+    await engine.setSpeed(1.5);
+    var crossings = 0;
+    var lost = 0;
+    final b = engine.itemBoundary.listen((_) => crossings++);
+    final l = engine.timelineLost.listen((_) => lost++);
+    addTearDown(b.cancel);
+    addTearDown(l.cancel);
+    final playsBefore = hlsPlays();
+
+    reattachHls();
+    fireHlsError(
+      type: 'mediaError',
+      details: 'mediaSourceRequiresReset',
+      fatal: false,
+    );
+    element.dispatchEvent(web.Event('timeupdate'));
+    expect(engine.currentMember, 1);
+    expect(engine.position.inMilliseconds, closeTo(400, 100));
+    // Paused by losing its source, and given up on a second time.
+    element.dispatchEvent(web.Event('pause'));
+    fireHlsError(
+      type: 'mediaError',
+      details: 'mediaSourceRequiresReset',
+      fatal: false,
+    );
+    await waitFor(() => hlsPlays() > playsBefore, what: 'the resume');
+    expect(element.currentTime, closeTo(1.4, 0.2), reason: 'where it was');
+    expect(element.playbackRate, 1.5);
+    expect(crossings, 0);
+    expect(lost, 0);
+    expect(hlsRecoveries(), 0, reason: 'nothing is asked for twice');
+  });
+
+  test('hls.js starts a stream by itself once only', () async {
+    await engine.loadTimeline(media());
+    final hls = globalContext['__waxdeckHls'] as JSObject;
+    bool? startsItself() => hls
+        .getProperty<JSObject>('config'.toJS)
+        .getProperty<JSBoolean?>('autoStartLoad'.toJS)
+        ?.toDart;
+    expect(startsItself(), isNot(false));
+    fireHlsEvent('hlsFragLoading');
+    expect(startsItself(), isFalse, reason: 'a recovery asks for its load');
   });
 
   test('a media error after a healthy stretch is a new hiccup', () async {

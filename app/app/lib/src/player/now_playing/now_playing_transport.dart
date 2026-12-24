@@ -257,9 +257,6 @@ mixin _NowPlayingTransport on _NowPlayingCore, _NowPlayingPark {
     // inside it; disarmed the moment it returns, so no unrelated start
     // can pick it up.
     _pendingUseSaved = true;
-    // Of the queue going: an entry of this one under its id is not skipped.
-    _unplayable = null;
-    final began = _startToken;
     try {
       ref
           .read(queueControllerProvider.notifier)
@@ -272,20 +269,8 @@ mixin _NowPlayingTransport on _NowPlayingCore, _NowPlayingPark {
     } finally {
       _pendingUseSaved = false;
     }
-    // The queue notified its listeners as it was assigned, so when the
-    // restored current entry's id differs from the playing one's, the
-    // entry change above already started it. When it does not - restored
-    // sessions mint entry ids from zero and so does a live queue's first
-    // playNow, so a collision is ordinary - nothing started: the engine
-    // would keep playing the old audio under the restored queue's UI
-    // forever, and the pending-paused flag would sit armed until some
-    // later advance consumed it and stood silent. The start is forced,
-    // not playback: it loads the restored source over the old one and
-    // honors the paused contract at the checkpoint.
-    if (_startToken != began) return;
-    final entry = ref.read(queueControllerProvider).currentEntry;
-    if (entry == null) return;
-    _inFlight = _start(entry, useSavedPosition: true);
+    // The queue told its listeners as it was assigned, and no entry of it has
+    // the id of the one playing, so that started it.
   }
 
   /// Takes back the replacement a tap made: the queue that was
@@ -296,11 +281,9 @@ mixin _NowPlayingTransport on _NowPlayingCore, _NowPlayingPark {
   /// because the queue notifies its listeners as it is assigned and the
   /// start this lands on is already reading these.
   ///
-  /// The displaced entry's queue id can be the playing one's and say
-  /// nothing of it, as [restore] finds too. Only the very entry the live
-  /// session plays, with no start under way to replace it, is seeked where
-  /// it is: any other session would take this position for its own item's.
-  /// Everything else is started.
+  /// Only the very entry the live session plays, with no start under way to
+  /// replace it, is seeked where it is: any other session would take this
+  /// position for its own item's. Everything else is started.
   ///
   /// Playing rather than paused, unlike a restore: an undo answers an
   /// accident that happened mid-listen, and silence would be the second

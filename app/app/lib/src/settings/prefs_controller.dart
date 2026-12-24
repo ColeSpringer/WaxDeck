@@ -12,6 +12,7 @@ import '../providers.dart';
 import '../shell/shell_messages.dart';
 import '../sync/sync_providers.dart';
 import 'client_prefs.dart';
+import 'transitions.dart' show kDefaultCrossfadeSeconds;
 
 /// The caller's synced preferences. Empty while signed out; refetched when
 /// the session changes.
@@ -428,7 +429,9 @@ class PrefsController extends AsyncNotifier<Prefs> {
     radioFavorites: current.radioFavorites,
     radioScrobbleMutedStations: current.radioScrobbleMutedStations,
     pinned: current.pinned,
+    musicTransition: current.musicTransition,
     crossfadeSeconds: current.crossfadeSeconds,
+    spokenTransition: current.spokenTransition,
     replayGain: current.replayGain,
     radioScrobbleOptOut: current.radioScrobbleOptOut,
     identifyOptOut: current.identifyOptOut,
@@ -438,13 +441,27 @@ class PrefsController extends AsyncNotifier<Prefs> {
     autoplay: current.autoplay,
   );
 
-  /// Stores the crossfade a server-rendered queue is joined with.
-  ///
-  /// Zero is off, and it has to survive: [Prefs.copyWith] keeps the
-  /// current value for null and zero is a value, so turning a crossfade
-  /// back off carries through where clearing it would not.
+  /// Stores how one track passes into the next. A crossfade chosen with no
+  /// length stored takes the one the picker starts at, so the document says
+  /// what is heard.
+  Future<void> setMusicTransition(MusicTransition transition) =>
+      _write((current) {
+        final fade = current.crossfadeSeconds ?? 0;
+        return current.copyWith(
+          musicTransition: transition,
+          crossfadeSeconds: transition == MusicTransition.crossfade && fade <= 0
+              ? kDefaultCrossfadeSeconds
+              : null,
+        );
+      });
+
+  /// Stores how long a crossfade lasts.
   Future<void> setCrossfadeSeconds(double seconds) =>
       _write((current) => current.copyWith(crossfadeSeconds: seconds));
+
+  /// Stores how one episode or book passes into the next item.
+  Future<void> setSpokenTransition(SpokenTransition transition) =>
+      _write((current) => current.copyWith(spokenTransition: transition));
 
   /// Stores whether a server-rendered queue is levelled.
   Future<void> setReplayGain(bool on) =>

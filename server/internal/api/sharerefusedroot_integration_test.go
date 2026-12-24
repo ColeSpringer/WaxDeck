@@ -154,9 +154,7 @@ func TestALibraryTheEngineRefusedIsRefusedWhatNeedsTheEngineForGood(t *testing.T
 		{"a track for the jukebox", track, connect.KindJukebox},
 		{"a window for a renderer", window, connect.KindDLNA},
 	} {
-		_, err := castResolver(h).StreamItems(context.Background(), user,
-			[]connect.QueueEntry{{PID: tc.pid, DurationMS: 30_000}},
-			connect.EndpointTarget{Kind: tc.kind}, "", time.Hour)
+		err := deviceRefusal(h, user, tc.pid, tc.kind)
 		var inv connect.InvalidError
 		if !errors.As(err, &inv) || inv.Code != "feature-unavailable" ||
 			inv.Params["feature"] == flow.FeatureStreamingEngine || inv.Params["pid"] != tc.pid ||
@@ -221,9 +219,7 @@ func TestALibraryUnmappedForAnotherCauseIsRefusedAsAWait(t *testing.T) {
 		{"a track for the jukebox", track, connect.KindJukebox},
 		{"a window for a renderer", window, connect.KindDLNA},
 	} {
-		_, err := castResolver(h).StreamItems(context.Background(), user,
-			[]connect.QueueEntry{{PID: tc.pid, DurationMS: 30_000}},
-			connect.EndpointTarget{Kind: tc.kind}, "", time.Hour)
+		err := deviceRefusal(h, user, tc.pid, tc.kind)
 		var inv connect.InvalidError
 		if !errors.As(err, &inv) || inv.Code != "feature-unavailable" ||
 			inv.Params["feature"] != flow.FeatureStreamingEngine || inv.Params["pid"] != tc.pid ||

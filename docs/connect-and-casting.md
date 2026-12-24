@@ -68,52 +68,66 @@ falls on one of them has the device's own gap at it, and jumping to a
 chapter in another file takes a moment to load; where you are is the
 place in the book throughout, and it is what a resume anywhere picks up.
 
-Albums and queues cast to a Chromecast play gapless when the
-streaming engine is configured: the whole queue renders as one
-continuous stream with sample-exact seams. A queue holding a
-multi-file audiobook is the exception - the parts have a reading order
-that one continuous stream cannot express - so such a queue plays file
-by file until the book leaves it.
+## Transitions on speakers and in browsers
 
-Two settings shape that stream, both under Settings, Playback, and both
-on your account rather than on one device - the server re-renders a cast
-queue whenever you edit it, and it does that from what it holds. On a
-server without the streaming engine there is no such stream, so neither
-is offered: they show disabled, and one line under their group's heading
-says why. While the engine is unreachable they stay live, and apply once
-it answers.
+What the three music transitions and the two for podcasts and books do
+is in [Getting started](getting-started.md#between-one-item-and-the-next).
+Speakers and browsers get Gapless and Crossfade from a queue the server
+renders as one continuous stream with sample-exact seams, which needs
+the streaming engine.
 
-- **Crossfade** fades each seam instead of butting the tracks
-  together. Zero is the gapless default.
-- **Level the volume** plays the whole queue at one loudness. It
-  reads the measurements the analyze pass stores per file, so a library
-  that has never been analyzed plays unlevelled whatever this says; run
-  the analyze pass first if you want it. One level applies to the whole
-  queue, because there is no seam in a rendered stream at which it could
-  change.
+A Chromecast plays such a rendering under Gapless or Crossfade, when
+the queue is all music. Under Standard it plays item by item, with the
+speaker's own break between items, and so does any queue holding a
+podcast or a book. DLNA renderers and the jukebox always play item by
+item. Every seam of a rendering fades alike, tracks of one album
+included, and for no longer than half the queue's shortest track: a
+short interlude shortens the fade for the whole queue, or leaves it
+joined without one. The server renders a cast queue again whenever you
+edit it, from the choice stored on the session owner's account, so a
+choice made while a speaker plays is heard once the queue is edited or
+sent again. Under Crossfade a skip, to a track or back to its start,
+takes a moment to load: the speaker is sent a stream that begins there,
+so nothing of the track before it is heard. So does turning on repeat
+one, which leaves the speaker holding that track alone.
 
-## Gapless in the browser
+Item by item, a Chromecast is sent the file itself where it can decode
+it, and a converted stream where it cannot, which takes a transcode
+slot: ALAC, AIFF, WMA, WavPack and Monkey's Audio files, anything above
+96 kHz, tracks carved out of a larger file, and speech with voice boost
+on. With no streaming engine to convert them, those files and carved
+tracks are refused where you start one, saying why, and a queue passes
+over them.
 
-Every WaxDeck app crosses from one track to the next without a gap
-except one: a browser, where an audio element takes a single source and
-changing it is a load however it is arranged. Settings, Playback,
-**Gapless playback** closes that, and it is a browser-only switch
-because nothing else needs it.
+A browser renders the run of music ahead in the queue the same way. A
+podcast or a book ends that run and plays on its own, and so does a
+track too short for the fade. Editing the queue rarely interrupts what
+is playing: a replacement is rendered behind it and swapped in at the
+next seam. Choosing another music transition does interrupt it, for a
+moment: the track goes on where it stood, in a stream that ends the new
+way, or the next one does where this one is about to end. A track on
+repeat one, and under Crossfade one with nothing left to fade into,
+moves to a stream of its own three seconds before the next would be
+heard, which is a short break, and plays to its end. Without the
+streaming engine, or when the browser cannot play what it renders, a
+browser leaves the shortest gap it can and fades nothing, and Settings
+says so under the choice. The parts of a book join in a browser too,
+except where the stream is converted as it plays (voice boost, or a
+quality cap), which cannot be fetched ahead.
 
-What it does is play a music queue through the same rendering a cast
-speaker gets: one stream for the whole queue, seams the server cut,
-crossfade and levelling from the two settings above. So the switch
-needs the streaming engine; on a server without one it shows disabled,
-with the line under its group's heading saying why. Off by default,
-because it asks the server for work an ordinary listen does not.
+A rendering counts against the server's transcode limits, as one slot
+per listener. When the server is full the browser says so rather than
+quietly playing with gaps.
 
-Only music, and only what follows it: a podcast or an audiobook in the
-queue plays the ordinary way and ends the rendered run there. Editing
-the queue never interrupts what is playing - a replacement is rendered
-behind it and swapped in at the next seam. And a rendering counts
-against the server's transcode limits, as one slot per listener; when
-the server is full the browser says so rather than quietly playing with
-gaps.
+**Level the volume**, under Settings, Playback, Casting, plays a
+rendered queue at one loudness. It is on your account too. It reads the
+measurements the analyze pass stores per file, so a library that has
+never been analyzed plays unlevelled whatever this says; run the
+analyze pass first if you want it. One level applies to the whole queue,
+because there is no seam in a rendered stream at which it could change.
+On a server without the streaming engine it shows disabled, with a line
+saying why; while the engine is unreachable it stays live, and applies
+once it answers.
 
 ## Casting setup
 

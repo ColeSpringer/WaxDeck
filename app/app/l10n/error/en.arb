@@ -81,6 +81,10 @@
   "@errorBookToolSingleFile": {
     "description": "Error sentence for a book merge refused with `conflict` and the params' reason single-file: the book is one file already."
   },
+  "errorCastFormat": "This file is in a format the other device can't play. Play it on this one instead.",
+  "@errorCastFormat": {
+    "description": "Error sentence for `feature-unavailable` when the params name the feature as cast-format: a file a Chromecast does not decode, on a server with no streaming engine to convert it."
+  },
   "errorCatalogBusy": "Another job is holding the library's files. Try again shortly.",
   "@errorCatalogBusy": {
     "description": "Error sentence for the spec code `catalog-busy`: a file-moving request cannot start yet, and this one clears on its own."
@@ -349,7 +353,7 @@
   "@errorStreamStale": {
     "description": "Error sentence for the spec code `stream-stale`: a minted media URL no longer matches the file it points at."
   },
-  "errorStreamingEngine": "The streaming engine is not reachable right now. Originals still play. Transcoding, gapless playback, voice boost and merging or splitting files wait for it.",
+  "errorStreamingEngine": "The streaming engine is not reachable right now. Originals still play. Transcoding, voice boost, merging or splitting files, and gapless or crossfade in browsers and on cast speakers wait for it.",
   "@errorStreamingEngine": {
     "description": "Error sentence for `feature-unavailable` when the params name the feature streaming-engine: a request only the streaming engine serves (a queue rendered as one stream, a stream with voice boost, a format or a bitrate, a book merge or split, a CUE split) while the server cannot reach its engine. Temporary: the server retries the engine in the background."
   },

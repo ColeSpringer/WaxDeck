@@ -32,6 +32,9 @@ type MediaResolver interface {
 	// Timeline renders the whole queue as one gapless stream when the
 	// streaming engine supports it and every entry is eligible. A nil
 	// result without error means "not available; use StreamItems".
+	// The stream is to be started at positionMS into entry index, and may
+	// begin at that entry (TimelineMedia.First) rather than have the one
+	// before it heard there.
 	//
 	// How the render sounds - crossfade, leveling - is the resolver's to
 	// look up from the session owner's preferences, deliberately not a
@@ -41,7 +44,7 @@ type MediaResolver interface {
 	// would be passed correctly on the first load and as a zero on every
 	// reload after it, which is a queue that changes how it sounds
 	// halfway through.
-	Timeline(ctx context.Context, userID string, entries []QueueEntry, base string) (*TimelineMedia, error)
+	Timeline(ctx context.Context, userID string, entries []QueueEntry, index int, positionMS int64, base string) (*TimelineMedia, error)
 }
 
 // ProgressSink is the write-through to per-user playback state. Only
@@ -775,7 +778,7 @@ func (s *Service) CreateSession(ctx context.Context, userID, userName string, re
 		return Session{}, err
 	}
 	defer s.endDriving()
-	loaded, err := s.loadOnDevice(ctx, sess.ownerID, ep, entries, req.Index, req.PositionMS, req.Play)
+	loaded, err := s.loadOnDevice(ctx, sess.ownerID, ep, entries, req.Index, req.PositionMS, sess.q.Repeat == "one", req.Play)
 	if err != nil {
 		return Session{}, err
 	}
@@ -885,7 +888,7 @@ type loadedDevice struct {
 // accepts wins; a cast device that cannot fetch HTTPS falls to the
 // LAN base). The device comes back unbound: binding it is the
 // caller's, under the lock that decides the session is still there.
-func (s *Service) loadOnDevice(ctx context.Context, ownerID string, ep Endpoint, entries []QueueEntry, index int, positionMS int64, play bool) (loadedDevice, error) {
+func (s *Service) loadOnDevice(ctx context.Context, ownerID string, ep Endpoint, entries []QueueEntry, index int, positionMS int64, alone, play bool) (loadedDevice, error) {
 	// A probe already has the device and is about to load over
 	// anything put there now, then silence it. Both paths that reach
 	// here - a fresh session and a transfer - are refused for the few
@@ -928,7 +931,7 @@ func (s *Service) loadOnDevice(ctx context.Context, ownerID string, ep Endpoint,
 	}
 	var lastErr error
 	for _, base := range bases {
-		rendered, err := s.renderQueue(ctx, ownerID, ep, driver, entries, base, ttl)
+		rendered, err := s.renderQueue(ctx, ownerID, ep, driver, entries, index, positionMS, alone, base, ttl)
 		if err != nil {
 			// The queue itself is unplayable here, which no other base
 			// would change.
@@ -983,13 +986,20 @@ type deviceLoad struct {
 	tm    *TimelineMedia
 }
 
-// renderQueue renders the queue for one base: a gapless timeline where
-// the endpoint and the queue both allow one, per-item media otherwise.
+// renderQueue renders the queue for one base, to be started at positionMS
+// into entry index: a gapless timeline where the endpoint and the queue
+// both allow one, per-item media otherwise. alone renders that entry and
+// nothing after it. What the endpoint cannot play is refused in that entry
+// and left out of the rest, which the device passes over.
 // An error is the queue's, not the base's - the caller stops rather
 // than trying the next address.
-func (s *Service) renderQueue(ctx context.Context, ownerID string, ep Endpoint, driver Driver, entries []QueueEntry, base string, ttl time.Duration) (deviceLoad, error) {
+func (s *Service) renderQueue(ctx context.Context, ownerID string, ep Endpoint, driver Driver, entries []QueueEntry, index int, positionMS int64, alone bool, base string, ttl time.Duration) (deviceLoad, error) {
+	queue := entries
+	if alone {
+		entries = entries[index : index+1]
+	}
 	if ep.Kind == KindCast && len(entries) > 1 {
-		tm, err := s.cfg.Resolver.Timeline(ctx, ownerID, entries, base)
+		tm, err := s.cfg.Resolver.Timeline(ctx, ownerID, entries, index, positionMS, base)
 		if err != nil {
 			s.cfg.Logger.Warn("timeline mint failed; loading per item", "err", err)
 		} else if tm != nil {
@@ -1000,7 +1010,68 @@ func (s *Service) renderQueue(ctx context.Context, ownerID string, ep Endpoint, 
 	if err != nil {
 		return deviceLoad{}, err
 	}
+	if alone {
+		for i := range items {
+			items[i].Entry = index
+		}
+	}
+	no := refusals(items)
+	if no[index] != nil {
+		if alone {
+			// What else there is to play, for a caller that goes past it.
+			if items, err = s.cfg.Resolver.StreamItems(ctx, ownerID, queue, TargetFor(ep.Kind, driver), base, ttl); err != nil {
+				return deviceLoad{}, err
+			}
+			no = refusals(items)
+		}
+		return deviceLoad{}, refusedAt(index, items, no)
+	}
+	items = slices.DeleteFunc(items, func(item MediaItem) bool { return no[item.Entry] != nil })
 	return deviceLoad{items: items, slots: slotsFor(items)}, nil
+}
+
+// refusals is why the endpoint cannot play an entry, for each it cannot: a
+// book with a part it cannot is one.
+func refusals(items []MediaItem) map[int]error {
+	no := map[int]error{}
+	for _, item := range items {
+		if item.Refusal != nil && no[item.Entry] == nil {
+			no[item.Entry] = item.Refusal
+		}
+	}
+	return no
+}
+
+// entryRefused is a start on an entry the endpoint cannot play: why, and the
+// closest it can play before it and after it, -1 for none.
+type entryRefused struct {
+	error
+	before, after int
+}
+
+func (e entryRefused) Unwrap() error { return e.error }
+
+// next is the entry a queue goes on with instead, from its first again where
+// it goes round.
+func (e entryRefused) next(repeat string) int {
+	if e.after < 0 && repeat == "all" {
+		return 0
+	}
+	return e.after
+}
+
+func refusedAt(index int, items []MediaItem, no map[int]error) error {
+	out := entryRefused{error: no[index], before: -1, after: -1}
+	for _, item := range items {
+		switch {
+		case no[item.Entry] != nil:
+		case item.Entry < index:
+			out.before = item.Entry
+		case out.after < 0:
+			out.after = item.Entry
+		}
+	}
+	return out
 }
 
 // driveLoad hands a rendering to the device at a queue position and,
@@ -1068,6 +1139,7 @@ func mediaTTL(entries []QueueEntry) time.Duration {
 // timelineAbsoluteMS maps (index, in-entry position) to the absolute
 // timeline position.
 func timelineAbsoluteMS(tm *TimelineMedia, index int, positionMS int64) int64 {
+	index -= tm.First
 	if index < 0 || index >= len(tm.Boundaries) || tm.EnvelopeRate <= 0 {
 		return positionMS
 	}
@@ -1079,7 +1151,7 @@ func timelineAbsoluteMS(tm *TimelineMedia, index int, positionMS int64) int64 {
 // in-entry position).
 func timelineLocate(tm *TimelineMedia, absMS int64) (int, int64) {
 	if tm.EnvelopeRate <= 0 || len(tm.Boundaries) == 0 {
-		return 0, absMS
+		return tm.First, absMS
 	}
 	idx := 0
 	for i, b := range tm.Boundaries {
@@ -1091,7 +1163,7 @@ func timelineLocate(tm *TimelineMedia, absMS int64) (int, int64) {
 		}
 	}
 	offsetMS := tm.Boundaries[idx].OffsetSamples * 1000 / int64(tm.EnvelopeRate)
-	return idx, absMS - offsetMS
+	return tm.First + idx, absMS - offsetMS
 }
 
 // bindDeviceLocked makes a loaded device the session's driver, its
@@ -1292,7 +1364,7 @@ func (s *Service) Transfer(ctx context.Context, userID, sessionID, targetEndpoin
 		}
 	} else {
 		var err error
-		if loaded, err = s.loadOnDevice(ctx, sess.ownerID, target, entries, index, positionMS, play); err != nil {
+		if loaded, err = s.loadOnDevice(ctx, sess.ownerID, target, entries, index, positionMS, repeat == "one", play); err != nil {
 			return Session{}, err
 		}
 		if index >= 0 && index < len(entries) {

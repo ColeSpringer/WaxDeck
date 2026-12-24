@@ -30,6 +30,11 @@ type Source struct {
 	// bitrate cap reads it to leave a lossy direct play already inside
 	// the cap alone.
 	BitrateKbps int
+	// Channels is how many the source has, zero where the scan did not say.
+	Channels int
+	// SampleRate is the source's sample rate in Hz, zero where the scan
+	// read none.
+	SampleRate int
 	// DurationMS is the item's duration (the span's for virtual tracks,
 	// the resolved part's for multi-file books).
 	DurationMS int64
@@ -113,11 +118,7 @@ const replayGainMaxBoostDB = 12.0
 // out of no data.
 func TimelineGainDB(members []TimelineMember) (float64, bool) {
 	var weighted, weight float64
-	var peak *float64
 	for _, m := range members {
-		if p := m.Src.TruePeakDB; p != nil && (peak == nil || *p > *peak) {
-			peak = p
-		}
 		if m.Src.IntegratedLUFS == nil {
 			continue
 		}
@@ -134,19 +135,23 @@ func TimelineGainDB(members []TimelineMember) (float64, bool) {
 	if weight <= 0 {
 		return 0, false
 	}
-	db := replayGainTargetLUFS - weighted/weight
-	if db > replayGainMaxBoostDB {
-		db = replayGainMaxBoostDB
-	}
-	// Clipping is the one failure a listener cannot undo by reaching for
-	// the volume, so where a peak is known it wins over the target: a
-	// quiet-but-peaky master is left where it is rather than squared
-	// off. Only ever downward, so this can never turn a cut into more of
-	// one. Where no peak was measured there is nothing to reason from
-	// and the boost stands; the sidecar's limiter is the backstop.
-	if peak != nil {
-		if headroom := replayGainCeilingDBTP - *peak; db > headroom {
-			db = headroom
+	return heldTimelineGain(replayGainTargetLUFS-weighted/weight, members)
+}
+
+// heldTimelineGain is db as members can be rendered at it, and whether that
+// is a gain at all.
+//
+// Clipping is the one failure a listener cannot undo by reaching for the
+// volume, so where a peak is known it wins over the target: a
+// quiet-but-peaky master is left where it is rather than squared off. Only
+// ever downward, so this can never turn a cut into more of one. Where no peak
+// was measured there is nothing to reason from and the boost stands; the
+// sidecar's limiter is the backstop.
+func heldTimelineGain(db float64, members []TimelineMember) (float64, bool) {
+	db = min(db, replayGainMaxBoostDB)
+	for _, m := range members {
+		if p := m.Src.TruePeakDB; p != nil {
+			db = min(db, replayGainCeilingDBTP-*p)
 		}
 	}
 	// A fraction of a decibel is not audible and would still cost the
@@ -440,6 +445,43 @@ func hasOutput(caps *client.Caps, name string) bool {
 		if o.Name == name {
 			return true
 		}
+	}
+	return false
+}
+
+// encodeRate is the sample rate to ask for where audio at rate Hz is encoded
+// to format, 0 for its own: an MP3 states 48 kHz at most and AAC 96, and the
+// engine refuses more rather than lower it unasked.
+func encodeRate(format string, rate int) int {
+	if format == "mp3" && rate > 48_000 || format == "aac" && rate > 96_000 {
+		return 48_000
+	}
+	return 0
+}
+
+// maxCastSampleRate is the highest rate a Chromecast decodes.
+const maxCastSampleRate = 96_000
+
+// CastPlays reports whether a Chromecast plays the file as it is, by
+// Google's list for the default receiver. It goes by the codec, because
+// ALAC shares its container and media type with AAC, and a receiver
+// handed what it cannot decode plays nothing.
+func CastPlays(src Source) bool {
+	if src.Virtual || src.SampleRate > maxCastSampleRate {
+		return false
+	}
+	mime := ContainerMime(src.Container)
+	switch strings.ToLower(strings.TrimSpace(src.Codec)) {
+	case "mp3":
+		return mime == "audio/mpeg"
+	case "aac":
+		return mime == "audio/mp4" || mime == "audio/aac"
+	case "flac":
+		return mime == "audio/flac"
+	case "opus", "vorbis":
+		return mime == "audio/ogg" || mime == "audio/webm"
+	case "pcm":
+		return mime == "audio/wav"
 	}
 	return false
 }

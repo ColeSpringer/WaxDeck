@@ -34,12 +34,16 @@ type Prefs struct {
 	// order. The same shape and the same rules as RadioFavorites: a pin
 	// is about the listener, not the machine they made it on.
 	Pinned []string `json:"pinned,omitempty"`
-	// CrossfadeSeconds and ReplayGain shape a queue the server renders
-	// as one stream (a cast timeline today). They live on the account
+	// MusicTransition is how one track passes into the next, and
+	// SpokenTransition the same for podcasts and books; empty is
+	// TransitionStandard. With CrossfadeSeconds, the fade's length
+	// (CrossfadeLength reads it), and ReplayGain they live on the account
 	// rather than on the device because the reload path has no client
 	// in it: a queue edit arrives over the control socket and the
-	// server re-mints from what it holds.
+	// server renders a cast queue again from what it holds.
+	MusicTransition  string  `json:"musicTransition,omitempty"`
 	CrossfadeSeconds float64 `json:"crossfadeSeconds,omitempty"`
+	SpokenTransition string  `json:"spokenTransition,omitempty"`
 	ReplayGain       bool    `json:"replayGain,omitempty"`
 	// RadioScrobbleOptOut silences radio scrobbling for this listener.
 	RadioScrobbleOptOut bool `json:"radioScrobbleOptOut,omitempty"`
@@ -66,6 +70,36 @@ type Prefs struct {
 // maxCrossfadeSeconds matches the timeline endpoint's own bound, since
 // this value is what that endpoint ends up being called with.
 const maxCrossfadeSeconds = 12
+
+// defaultCrossfadeSeconds is the fade of a document that chose a
+// crossfade and named no length.
+const defaultCrossfadeSeconds = 6
+
+// The ways one item passes into the next. TransitionCrossfade is for
+// music alone.
+const (
+	TransitionStandard  = "standard"
+	TransitionGapless   = "gapless"
+	TransitionCrossfade = "crossfade"
+)
+
+var (
+	validMusicTransitions  = map[string]bool{TransitionStandard: true, TransitionGapless: true, TransitionCrossfade: true}
+	validSpokenTransitions = map[string]bool{TransitionStandard: true, TransitionGapless: true}
+)
+
+// CrossfadeLength is the fade between two tracks in seconds: zero unless
+// the document chose a crossfade.
+func (p Prefs) CrossfadeLength() float64 {
+	switch {
+	case p.MusicTransition != TransitionCrossfade:
+		return 0
+	case p.CrossfadeSeconds > 0:
+		return p.CrossfadeSeconds
+	default:
+		return defaultCrossfadeSeconds
+	}
+}
 
 var validThemes = map[string]bool{"system": true, "dark": true, "light": true, "oled": true}
 
@@ -202,6 +236,12 @@ func (l *Identity) PutPrefs(ctx context.Context, uc *UserCtx, p Prefs) (Prefs, e
 	}
 	if p.CrossfadeSeconds < 0 || p.CrossfadeSeconds > maxCrossfadeSeconds {
 		return Prefs{}, errInvalid(fmt.Sprintf("crossfadeSeconds must be between 0 and %d", maxCrossfadeSeconds))
+	}
+	if p.MusicTransition != "" && !validMusicTransitions[p.MusicTransition] {
+		return Prefs{}, errInvalid("unknown music transition " + p.MusicTransition)
+	}
+	if p.SpokenTransition != "" && !validSpokenTransitions[p.SpokenTransition] {
+		return Prefs{}, errInvalid("unknown spoken transition " + p.SpokenTransition)
 	}
 	if len(p.BrowseSorts) > maxBrowseSorts {
 		return Prefs{}, errInvalid(fmt.Sprintf("at most %d browse sorts", maxBrowseSorts))

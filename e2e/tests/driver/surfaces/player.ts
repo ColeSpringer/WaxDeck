@@ -41,6 +41,11 @@ export class Player extends Surface {
     return this.ctx.page.locator(sem(SemanticsIds.deckNext));
   }
 
+  /// The deck bar's repeat, named for what it is set to.
+  deckRepeat(): Locator {
+    return this.ctx.page.locator(sem(SemanticsIds.deckRepeat));
+  }
+
   /// The offer standing in the deck bar's slot: a queue a launch found
   /// to put back, or one a stopped station displaced.
   offer(): Locator {
@@ -264,11 +269,11 @@ export class Player extends Surface {
   /// press can be swallowed, and one that did land must not land twice,
   /// since on a stream the server cuts a seek is a new encode. The caller
   /// says what proves it landed, which for a cut is the mint it asks for.
-  async seekTo(fraction: number, landed: () => boolean): Promise<void> {
+  async seekTo(fraction: number, landed: () => boolean | Promise<boolean>): Promise<void> {
     const page = this.ctx.page;
     const bar = this.seekBar();
     await expect(async () => {
-      if (!landed()) {
+      if (!(await landed())) {
         await rectAtRest(bar);
         const box = await bar.boundingBox();
         expect(box, 'the seek bar reports a box').toBeTruthy();

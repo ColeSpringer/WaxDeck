@@ -36,6 +36,9 @@ type MediaItem struct {
 	// PartStartMS is where this item begins on its entry's own
 	// timeline; zero for an entry rendered whole.
 	PartStartMS int64
+	// Refusal is why the endpoint cannot play this item, nil where it can.
+	// Drivers are handed none that has one.
+	Refusal error
 }
 
 // DriverEvent is one state observation from a driven endpoint. Fields

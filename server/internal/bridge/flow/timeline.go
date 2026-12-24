@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -74,12 +76,16 @@ type TimelineOptions struct {
 	// items are fixed when it is minted, so a change to what the account
 	// may see has to end it.
 	Cred string
-	// CrossfadeSeconds is the equal-power fade at every seam, 0 to 12.
+	// CrossfadeSeconds is the equal-power fade at every seam, 0 to 12, or
+	// as much of it as the engine renders (longestFade).
 	CrossfadeSeconds float64
 	// ReplayGain asks for the stream to be levelled. What that costs is
 	// decided at the mint: with nothing measured, the render is asked
 	// for gain=off and the listener hears the queue as it was mastered.
 	ReplayGain bool
+	// GainDB is the level the queue already has, where the members are only
+	// what is left of it: nil works one out over them.
+	GainDB *float64
 	// Formats are the caller's decodable formats, most preferred first.
 	// Empty means the default ladder, which is what a cast receiver
 	// wants; a browser names what its media source actually accepts,
@@ -107,8 +113,11 @@ type TimelineResult struct {
 	ExpiresAt        time.Time
 	EnvelopeRate     int
 	CrossfadeSeconds float64
-	Format           string
-	Boundaries       []TimelineBoundary
+	// GainDB is the level it renders at, nil where none was asked for or
+	// nothing was there to work one out from.
+	GainDB     *float64
+	Format     string
+	Boundaries []TimelineBoundary
 
 	JobPID string
 }
@@ -630,7 +639,8 @@ func (b *Bridge) TimelineFor(ctx context.Context, user string, members []Timelin
 	if err != nil {
 		return nil, err
 	}
-	req := client.TimelineRequest{CrossfadeSeconds: opts.CrossfadeSeconds}
+	fade := min(opts.CrossfadeSeconds, longestFade(members))
+	req := client.TimelineRequest{CrossfadeSeconds: fade}
 	var totalMS int64
 	for _, m := range members {
 		if m.Src.Virtual && !caps.Delivery.TimelineMemberWindows {
@@ -687,9 +697,20 @@ func (b *Bridge) TimelineFor(ctx context.Context, user string, members []Timelin
 	// stream), so the gain is always explicit: a number the queue's own
 	// stored measurements produced, or off.
 	gain := "off"
+	var level *float64
 	if opts.ReplayGain {
-		if db, ok := TimelineGainDB(members); ok {
+		db, ok := TimelineGainDB(members)
+		if opts.GainDB != nil {
+			db, ok = heldTimelineGain(*opts.GainDB, members)
+		}
+		if ok {
 			gain = trimFloat(db)
+		}
+		// Not of a queue nothing has measured yet, which may be levelled once
+		// something has. As it is written, so that one kept names the same
+		// rendering.
+		if opts.GainDB != nil || slices.ContainsFunc(members, func(m TimelineMember) bool { return m.Src.IntegratedLUFS != nil }) {
+			level = new(math.Round(db*1000) / 1000)
 		}
 	}
 	params := map[string]string{
@@ -697,13 +718,16 @@ func (b *Bridge) TimelineFor(ctx context.Context, user string, members []Timelin
 		"format": format,
 		"gain":   gain,
 	}
-	if opts.CrossfadeSeconds > 0 {
+	if fade > 0 {
 		// The identical value must ride the render, or the minted
 		// boundaries describe a different presentation.
-		params["crossfadeSeconds"] = trimFloat(opts.CrossfadeSeconds)
+		params["crossfadeSeconds"] = trimFloat(fade)
 	}
 	if bitrate > 0 {
 		params["bitrate"] = strconv.Itoa(bitrate)
+	}
+	if rate := encodeRate(format, tl.EnvelopeRate); rate > 0 {
+		params["rate"] = strconv.Itoa(rate)
 	}
 	signed, err := b.client.Sign(ctx, client.SignRequest{
 		Path:       "/hls/master.m3u8",
@@ -717,7 +741,7 @@ func (b *Bridge) TimelineFor(ctx context.Context, user string, members []Timelin
 		return nil, fmt.Errorf("flow: signing timeline master: %w", err)
 	}
 
-	render := renderKey(format, gain, opts.CrossfadeSeconds, bitrate)
+	render := renderKey(format, gain, fade, bitrate)
 	key := timelineKey(tl.Tl, render)
 	token, exp := b.tokens.MintFor(auth.MediaClaims{
 		User: user, Cred: opts.Cred, Purpose: auth.PurposeHLS, PID: TimelinePIDPrefix + key,
@@ -733,7 +757,8 @@ func (b *Bridge) TimelineFor(ctx context.Context, user string, members []Timelin
 		DurationMS:       int64(tl.DurationSeconds * 1000),
 		ExpiresAt:        exp,
 		EnvelopeRate:     tl.EnvelopeRate,
-		CrossfadeSeconds: opts.CrossfadeSeconds,
+		CrossfadeSeconds: fade,
+		GainDB:           level,
 		Format:           format,
 	}
 	for i, bd := range tl.Boundaries {
@@ -748,6 +773,23 @@ func (b *Bridge) TimelineFor(ctx context.Context, user string, members []Timelin
 		})
 	}
 	return out, nil
+}
+
+// maxBlendSamples is as much of a seam as WaxFlow blends, counted over every
+// channel. It refuses a timeline whose fade takes more.
+const maxBlendSamples = 4 << 20
+
+// longestFade is the longest fade, in seconds, the engine renders between
+// members: it blends them at the highest rate and the most channels of any.
+func longestFade(members []TimelineMember) float64 {
+	rate, channels := 0, 2
+	for _, m := range members {
+		rate, channels = max(rate, m.Src.SampleRate), max(channels, m.Src.Channels)
+	}
+	if rate == 0 {
+		return math.Inf(1)
+	}
+	return math.Floor(10*maxBlendSamples/float64(rate*channels)) / 10
 }
 
 // renderingTTL is how long an HLS rendering's token and signature live:

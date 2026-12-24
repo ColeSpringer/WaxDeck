@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:waxdeck_player/waxdeck_player.dart';
 
@@ -53,6 +54,39 @@ class FakeEngine implements TimelineAudioEngine {
   String? preloadedMimeType;
   Duration? preloadedClipStart;
   Duration? preloadedClipEnd;
+
+  /// The seam, the start and the speed it was prepared with, the last two
+  /// null where the caller named none.
+  Seam? preloadedSeam;
+  Duration? preloadedPosition;
+  double? preloadedSpeed;
+
+  /// What is left of the silence between the item that ended and the one
+  /// waiting behind it; null outside one.
+  Duration? silenceLeft;
+
+  /// The crossfade under way: how long it runs and what is left of it;
+  /// null outside one.
+  ({Duration length, Duration left})? overlap;
+
+  /// What the item crossed out of and the loaded one are each heard at,
+  /// before [volume]: the loaded one alone outside a crossfade.
+  ({double outgoing, double incoming}) get levels {
+    final fade = overlap;
+    if (fade == null) return (outgoing: 0, incoming: 1);
+    final done = 1 - fade.left.inMicroseconds / fade.length.inMicroseconds;
+    return (outgoing: cos(done * pi / 2), incoming: sin(done * pi / 2));
+  }
+
+  /// Holds the next [preloadNext] open until the test completes it, as a
+  /// slow network does: an item not ready by the time the one before it
+  /// ends is not prepared. One-shot, like [loadGate].
+  Completer<void>? preloadGate;
+
+  /// Fails the media of the next [preloadNext]: nothing is prepared and
+  /// nothing is thrown, which is the port's best effort. Cleared as it
+  /// fires.
+  bool failNextPreload = false;
 
   /// The timeline [loadTimeline] holds, or null when a single item does.
   @override
@@ -158,6 +192,15 @@ class FakeEngine implements TimelineAudioEngine {
   Duration _position = Duration.zero;
   Duration? _duration;
 
+  /// Whether the loaded item has run out and no play has followed: the
+  /// next one restarts it ([failNextReplay]), wherever a seek has put it
+  /// since.
+  bool _ranOut = false;
+
+  /// Bumped by whatever decides what is prepared, so a [preloadNext] held
+  /// open ([preloadGate]) finds out it was overtaken.
+  int _preloadGeneration = 0;
+
   /// Duration the preloaded item takes on when it is crossed into,
   /// resolved at [preloadNext] time from the [mediaDuration] then in
   /// force and the window it carried.
@@ -171,25 +214,43 @@ class FakeEngine implements TimelineAudioEngine {
   Duration get position => _position;
 
   @override
-  Stream<Duration> get positionStream => _positions.stream;
+  Stream<Duration> get positionStream =>
+      _replaying(_positions, () => _position);
 
   @override
   Duration? get duration => _duration;
 
   @override
-  Stream<Duration?> get durationStream => _durations.stream;
+  Stream<Duration?> get durationStream =>
+      _replaying(_durations, () => _duration);
 
   @override
   bool get playing => _playing;
 
   @override
-  Stream<bool> get playingStream => _playings.stream;
+  Stream<bool> get playingStream => _replaying(_playings, () => _playing);
+
+  /// [changes], each listener first told what [now] reads, as every real
+  /// player's are: one that took the first word for a change would pass
+  /// over a fake that kept quiet.
+  static Stream<T> _replaying<T>(
+    StreamController<T> changes,
+    T Function() now,
+  ) => Stream<T>.multi((listener) {
+    listener.add(now());
+    final told = changes.stream.listen(
+      listener.addSync,
+      onDone: listener.closeSync,
+    );
+    listener.onCancel = told.cancel;
+  }, isBroadcast: true);
 
   @override
   EngineProcessingState get processingState => _state;
 
   @override
-  Stream<EngineProcessingState> get processingStateStream => _states.stream;
+  Stream<EngineProcessingState> get processingStateStream =>
+      _replaying(_states, () => _state);
 
   @override
   Stream<void> get completed => _completions.stream;
@@ -252,7 +313,7 @@ class FakeEngine implements TimelineAudioEngine {
   double get speed => _speed;
 
   @override
-  Stream<double> get speedStream => _speeds.stream;
+  Stream<double> get speedStream => _replaying(_speeds, () => _speed);
 
   @override
   Future<void> setSpeed(double speed) async {
@@ -273,14 +334,8 @@ class FakeEngine implements TimelineAudioEngine {
   @override
   double get volume => _volume;
 
-  /// Seeded, as the port requires and just_audio's behaviour subject is: a
-  /// plain broadcast stream would draw full loudness in a test and the true
-  /// level in the app.
   @override
-  Stream<double> get volumeStream async* {
-    yield _volume;
-    yield* _volumes.stream;
-  }
+  Stream<double> get volumeStream => _replaying(_volumes, () => _volume);
 
   @override
   Future<void> load(
@@ -320,6 +375,7 @@ class FakeEngine implements TimelineAudioEngine {
     _setPlaying(false);
     // A fresh load starts a fresh window, preload included, and takes
     // the engine off any timeline it was on.
+    _endSeam();
     await clearPreload();
     loadedTimeline = null;
     currentMember = 0;
@@ -347,14 +403,15 @@ class FakeEngine implements TimelineAudioEngine {
   /// the newest was interrupted.
   int _loadGeneration = 0;
 
-  /// Whether this fake keeps a preload window. True by default, which
-  /// is the engine the app is written against; a test sets it false to
-  /// stand in for one with no window (just_audio on the web), where an
-  /// item ends by running off the end rather than by a boundary.
-  bool canPreloadWindow = true;
+  /// The seams this fake passes by. All of them by default, which is the
+  /// engine the app is written against; a test narrows them to stand in for
+  /// one that cannot, down to none at all, where every item ends by running
+  /// off its end rather than by a boundary.
+  Set<SeamKind> seams = {...SeamKind.values};
 
   @override
-  bool get canPreload => canPreloadWindow;
+  bool supportsSeam(SeamKind kind) =>
+      loadedTimeline == null && seams.contains(kind);
 
   @override
   Future<void> preloadNext(
@@ -362,25 +419,59 @@ class FakeEngine implements TimelineAudioEngine {
     String? mimeType,
     Duration? clipStart,
     Duration? clipEnd,
+    Seam seam = const Seam.gapless(),
+    Duration? initialPosition,
+    double? speed,
   }) async {
-    if (!canPreload) return;
+    if (!supportsSeam(seam.kind)) return;
     // Nothing loaded means nothing to follow, exactly as the real engine
     // treats an empty source list.
     if (loadedUrl == null) return;
+    await clearPreload();
+    final generation = _preloadGeneration;
+    final length = _windowDuration(clipStart, clipEnd);
+    final gate = preloadGate;
+    preloadGate = null;
+    if (gate != null) await gate.future;
+    if (failNextPreload) {
+      failNextPreload = false;
+      return;
+    }
+    if (generation != _preloadGeneration) return;
     preloadedUrl = url;
     preloadedMimeType = mimeType;
     preloadedClipStart = clipStart;
     preloadedClipEnd = clipEnd;
-    _preloadedDuration = _windowDuration(clipStart, clipEnd);
+    preloadedSeam = seam;
+    preloadedPosition = initialPosition;
+    preloadedSpeed = speed;
+    _preloadedDuration = length;
   }
 
   @override
   Future<void> clearPreload() async {
+    _preloadGeneration++;
+    // The silence was the one before the item going.
+    if (silenceLeft != null) {
+      silenceLeft = null;
+      _end();
+    }
     preloadedUrl = null;
     preloadedMimeType = null;
     preloadedClipStart = null;
     preloadedClipEnd = null;
+    preloadedSeam = null;
+    preloadedPosition = null;
+    preloadedSpeed = null;
     _preloadedDuration = null;
+  }
+
+  /// Ends a silence or an overlap where it stands, for whatever takes the
+  /// engine from it.
+  void _endSeam() {
+    silenceLeft = null;
+    overlap = null;
+    _ranOut = false;
   }
 
   /// What [supportedTimelineFormats] answers; a test narrows it to
@@ -415,6 +506,11 @@ class FakeEngine implements TimelineAudioEngine {
   }) async {
     if (failNextLoad || failEveryLoad) {
       failNextLoad = false;
+      // As a [load] does: the stream before it is gone by then.
+      _setPlaying(false);
+      loadedTimeline = null;
+      _setPosition(Duration.zero);
+      _setState(EngineProcessingState.idle);
       throw MediaLoadException(
         loadFault,
         const MediaWillNotOpen(),
@@ -501,10 +597,13 @@ class FakeEngine implements TimelineAudioEngine {
         return;
       }
       if (currentMember >= last) {
-        // Off the end of the whole timeline: the queue ended.
+        // Off the end of the whole timeline: the queue ended. Told as a
+        // browser's element tells it, paused first and ended once that has
+        // been heard.
         _timelineAbsMs = seam;
         _setPosition(Duration(milliseconds: media.memberDurationMs(last)));
-        _end();
+        _setPlaying(false);
+        scheduleMicrotask(_end);
         return;
       }
       remaining = target - seam;
@@ -540,14 +639,17 @@ class FakeEngine implements TimelineAudioEngine {
       if (!_refusals.isClosed) _refusals.add(const _RefusedByPlatform());
       return;
     }
-    if (_state == EngineProcessingState.completed) {
+    if (_ranOut) {
       if (failNextReplay) {
         failNextReplay = false;
         throw MediaLoadException(loadFault, const MediaWillNotOpen());
       }
-      // Match real engines: replay after completion restarts from the top.
-      _setPosition(Duration.zero);
-      _setState(EngineProcessingState.ready);
+      _ranOut = false;
+      // From the top, unless a seek has moved it off its end since.
+      if (_state == EngineProcessingState.completed) {
+        _setPosition(Duration.zero);
+        _setState(EngineProcessingState.ready);
+      }
     }
     _setPlaying(true);
     final gate = playGate;
@@ -572,8 +674,25 @@ class FakeEngine implements TimelineAudioEngine {
     if (media != null) {
       _timelineAbsMs = media.absolute(currentMember, at.inMilliseconds);
     }
+    silenceLeft = null;
+    overlap = null;
     _setPosition(at);
+    if (_state == EngineProcessingState.completed && at < max) {
+      _setState(EngineProcessingState.ready);
+    }
+    if (endsPaused &&
+        !_playing &&
+        at >= max &&
+        media == null &&
+        _state == EngineProcessingState.ready) {
+      preloadedUrl == null ? _end() : _crossBoundary();
+    }
   }
+
+  /// Whether a paused item moved to its end has ended there, and gone on
+  /// into the next, as a player that ends whatever has nothing left does.
+  /// Otherwise it stands at its end until it is played.
+  bool endsPaused = false;
 
   @override
   Future<void> stop() async {
@@ -589,6 +708,7 @@ class FakeEngine implements TimelineAudioEngine {
     loadedTimeline = null;
     currentMember = 0;
     _timelineAbsMs = 0;
+    _endSeam();
     await clearPreload();
   }
 
@@ -618,9 +738,10 @@ class FakeEngine implements TimelineAudioEngine {
   /// Media time advances proportionally to the playback speed: at 2.0x,
   /// one second of wall time covers two seconds of media, exactly like a
   /// real engine. Does nothing while paused. Reaching the end of the
-  /// media rolls into the preloaded item when there is one, firing
-  /// [itemBoundary]; with nothing preloaded it fires [completed] and
-  /// leaves the engine in the completed state with playback stopped.
+  /// media passes into the preloaded item when there is one, by the seam
+  /// it was prepared with, firing [itemBoundary]; with nothing preloaded it
+  /// fires [completed] and leaves the engine in the completed state with
+  /// playback stopped.
   ///
   /// [coarse] stands in for a platform whose last position report falls
   /// short of the end: the position stops a millisecond before it and the
@@ -635,26 +756,73 @@ class FakeEngine implements TimelineAudioEngine {
       _advanceTimeline(amount);
       return;
     }
-    var remaining = amount * _speed;
+    // Wall time still to pass. What runs past the end of an item is spent
+    // on the silence behind it, then at the head of the next one: only one
+    // item is ever preloaded, so this crosses at most once.
+    var wall = amount;
     while (true) {
+      final silence = silenceLeft;
+      if (silence != null) {
+        if (wall < silence) {
+          silenceLeft = silence - wall;
+          return;
+        }
+        wall -= silence;
+        _crossBoundary();
+        continue;
+      }
       final end = _duration;
-      final target = _position + remaining;
-      if (end == null || target < end) {
+      final leaves = _leavesAt(end);
+      final target = _position + wall * _speed;
+      if (leaves == null || target < leaves) {
+        _fade(wall);
         _setPosition(target);
         return;
       }
-      if (preloadedUrl == null) {
-        _setPosition(coarse ? end - const Duration(milliseconds: 1) : end);
-        _end();
-        return;
+      final played = leaves > _position
+          ? (leaves - _position) * (1 / _speed)
+          : Duration.zero;
+      _fade(played);
+      wall -= played;
+      switch (preloadedSeam) {
+        case null:
+          _setPosition(coarse ? end! - const Duration(milliseconds: 1) : end!);
+          _end();
+          return;
+        case PauseSeam(:final length):
+          _setPosition(end!);
+          silenceLeft = length;
+        case GaplessSeam():
+          _crossBoundary();
+        case CrossfadeSeam():
+          // What is left of this item is what the next one can fade over.
+          final from = leaves > _position ? leaves : _position;
+          _crossBoundary(over: (end! - from) * (1 / _speed));
       }
-      // Sample-adjacent: the media time that ran past the end of the
-      // item plays out at the head of the preloaded one, with no pause
-      // and no reload in between. Only one item is ever preloaded, so
-      // this rolls at most once before the loop ends or completes.
-      remaining = target - end;
-      _crossBoundary();
     }
+  }
+
+  /// Where in the loaded media playback leaves for the preloaded item: its
+  /// end, or as far ahead of it as a crossfade runs. Null for media that
+  /// never ends.
+  Duration? _leavesAt(Duration? end) {
+    final seam = preloadedSeam;
+    final into = _preloadedDuration;
+    if (end == null || seam is! CrossfadeSeam || into == null) return end;
+    final fade = crossfadeBetween(
+      seam.length,
+      from: end * (1 / _speed),
+      into: into - (preloadedPosition ?? Duration.zero),
+    );
+    return end - fade * _speed;
+  }
+
+  /// Passes [wall] of a crossfade under way.
+  void _fade(Duration wall) {
+    final fade = overlap;
+    if (fade == null) return;
+    final left = fade.left - wall;
+    overlap = left > Duration.zero ? (length: fade.length, left: left) : null;
   }
 
   /// Announces the end of the loaded media once more, with nothing moving:
@@ -670,6 +838,9 @@ class FakeEngine implements TimelineAudioEngine {
   /// stop its player state, a hop later); the getters read stopped at
   /// once.
   void _end() {
+    _ranOut = true;
+    // An item still being prepared was not ready in time.
+    _preloadGeneration++;
     final wasPlaying = _playing;
     _playing = false;
     _setState(EngineProcessingState.completed);
@@ -678,8 +849,12 @@ class FakeEngine implements TimelineAudioEngine {
   }
 
   /// Makes the preloaded item the loaded one, as the engine walking into
-  /// it does.
-  void _crossBoundary() {
+  /// it does, the one before it fading out under it for [over].
+  void _crossBoundary({Duration over = Duration.zero}) {
+    silenceLeft = null;
+    overlap = over > Duration.zero ? (length: over, left: over) : null;
+    final at = preloadedPosition ?? Duration.zero;
+    final speed = preloadedSpeed;
     loadedUrl = preloadedUrl;
     loadedMimeType = preloadedMimeType;
     loadedClipStart = preloadedClipStart;
@@ -689,9 +864,16 @@ class FakeEngine implements TimelineAudioEngine {
     preloadedMimeType = null;
     preloadedClipStart = null;
     preloadedClipEnd = null;
+    preloadedSeam = null;
+    preloadedPosition = null;
+    preloadedSpeed = null;
     _preloadedDuration = null;
     if (!_durations.isClosed) _durations.add(_duration);
-    _setPosition(Duration.zero);
+    _setPosition(at);
+    if (speed != null && speed != _speed) {
+      _speed = speed;
+      if (!_speeds.isClosed) _speeds.add(speed);
+    }
     if (!_boundaries.isClosed) _boundaries.add(null);
   }
 

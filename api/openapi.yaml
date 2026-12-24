@@ -182,7 +182,9 @@ info:
       capability, and `pid`, the subject it was asked about; the values
       defined for `feature` so far are `windowed-track` (a track that is a
       window into a larger file, sent to a device endpoint on a server
-      running without the streaming engine), `podcasts` (a subscribe
+      running without the streaming engine), `cast-format` (a file in a
+      format a Chromecast does not decode, sent to one from such a
+      server), `podcasts` (a subscribe
       or an OPML import on a server whose podcasts are turned off) and
       `streaming-engine` (a request only the streaming engine can serve,
       such as a queue timeline, a stream of a carved window, voice
@@ -7493,9 +7495,8 @@ paths:
             anything else is re-encoded down to it: a live encode,
             positioned through `positionMs` rather than by range
             requests (for a caller that sets `hls`, an HLS presentation
-            the player seeks itself), with no gapless preloading, counted
-            against the transcode session limits like any other
-            transcode. The cap
+            the player seeks itself), counted against the transcode
+            session limits like any other transcode. The cap
             only narrows what the token authorizes: the server clamps it
             to the caller's own transcode ceiling,
             and `appliedBitrateKbps` reports the outcome. Honored only
@@ -24217,8 +24218,22 @@ components:
             Equal-power crossfade applied at every seam, in seconds, 0
             to 12. Omit or 0 for a gapless butt join. The value shapes
             the returned boundaries; the served stream applies the
-            same value by construction.
+            same value by construction. A fade longer than the engine
+            can blend at the queue's highest sample rate and channel
+            count (10.9 seconds of 192 kHz stereo) is shortened to
+            that, and the answer's `crossfadeSeconds` says so.
           minimum: 0
+          maximum: 12
+        gainDb:
+          type: number
+          format: double
+          description: >
+            The `gainDb` another timeline of the same queue was
+            answered with, for this one to be as loud. Left out, a
+            queue begun again part way in is levelled over what is
+            left of it. Read while the account's `replayGain` is on,
+            and lowered where it would clip one of these items.
+          minimum: -60
           maximum: 12
         formats:
           type: array
@@ -24316,7 +24331,14 @@ components:
         crossfadeSeconds:
           type: number
           format: double
-          description: The crossfade the timeline was minted with, when nonzero.
+          description: The crossfade the timeline is rendered with, when nonzero.
+        gainDb:
+          type: number
+          format: double
+          description: >
+            The gain the whole stream is rendered at for the account's
+            `replayGain`, 0 when it needs none. Absent while that is
+            off, or while none of the items has been measured.
         format:
           type: string
           description: >
@@ -29939,26 +29961,45 @@ components:
             pattern: "^(al|ar|rg|pl|pc|bk)-[0-9A-HJKMNP-TV-Z]{26}$"
           maxItems: 64
           example: [al-01JZX5N8QW3F4V9T2B7KD3M9R6]
+        musicTransition:
+          type: string
+          enum: [standard, gapless, crossfade]
+          description: >
+            How one track passes into the next. `standard` leaves a second
+            of silence after a track ends, `gapless` joins the two, and
+            `crossfade` fades one into the other over `crossfadeSeconds`.
+            Absent is `standard`. A skip is a hard cut under all three.
+
+
+            On the account rather than in a client's own per-device
+            storage because the server applies it too: a cast session is
+            rendered server-side again on every queue edit, shuffle, and
+            repeat reload, and those arrive over the control socket
+            carrying no client state at all. A cast queue is rendered as
+            one stream under `gapless` and `crossfade`, when it holds
+            nothing but music, and loaded item by item under `standard`.
+          example: crossfade
         crossfadeSeconds:
           type: number
           format: double
           minimum: 0
           maximum: 12
           description: >
-            Equal-power crossfade applied at every seam of a queue the
-            server renders as one stream, in seconds. Zero or absent is a
-            gapless butt join.
-
-
-            Here rather than in a client's own per-device storage because
-            the server is what applies it: a cast session is re-rendered
-            server-side on every queue edit, shuffle, and repeat reload,
-            and those arrive over the control socket carrying no client
-            state at all. A per-device value would reach the first load
-            and none of the reloads, so the queue would change how it
-            sounds halfway through. Local playback does not read this
-            yet, which is why clients label it for casting.
+            How long a crossfade lasts, in seconds, read only while
+            `musicTransition` is `crossfade`. Zero or absent is six. A
+            cast queue rendered as one stream fades alike at every seam,
+            for at most half its shortest track, and joins its tracks
+            where that is under half a second.
           example: 4
+        spokenTransition:
+          type: string
+          enum: [standard, gapless]
+          description: >
+            How one podcast episode or audiobook passes into the next item
+            of a queue, and music into one: a second of silence, or none.
+            Absent is `standard`. Spoken word is never crossfaded, and the
+            files of one audiobook always join without a gap.
+          example: gapless
         replayGain:
           type: boolean
           description: >
@@ -29966,11 +30007,11 @@ components:
             gain is derived from the measured loudness the analyze pass
             stores per file and applied once to the whole stream, so a
             queue whose files were never analyzed plays unlevelled
-            whatever this says.
+            whatever this says. Only a queue rendered as one stream is
+            levelled, so nothing is while `musicTransition` is `standard`.
 
 
-            Same reason as `crossfadeSeconds` for living on the account
-            rather than on the device, and the same labeling: nothing
+            On the account for the reason `musicTransition` is. Nothing
             local reads it yet.
         browseShowUnknown:
           type: boolean

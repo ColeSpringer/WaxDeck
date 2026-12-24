@@ -10,6 +10,7 @@ import (
 func isZeroPrefs(p Prefs) bool {
 	return p.Timezone == "" && p.Locale == "" && p.Theme == "" &&
 		!p.SharedStatsOptOut && len(p.RadioFavorites) == 0 && len(p.Pinned) == 0 &&
+		p.MusicTransition == "" && p.SpokenTransition == "" &&
 		p.CrossfadeSeconds == 0 && !p.ReplayGain && !p.RadioScrobbleOptOut &&
 		p.BrowseShowUnknown == nil && len(p.BrowseSorts) == 0 && p.Autoplay == nil
 }
@@ -135,6 +136,40 @@ func TestPutPrefsBoundsTheCrossfade(t *testing.T) {
 	// stay legal so the two agree.
 	if _, err := svc.Identity.PutPrefs(ctx, admin, Prefs{CrossfadeSeconds: 12}); err != nil {
 		t.Fatalf("crossfade 12 was refused: %v", err)
+	}
+}
+
+// The transitions are stored as chosen, each refused outside its own set,
+// and a crossfade is as long as the document says, six seconds where it
+// says nothing, and no crossfade at all under another choice.
+func TestPutPrefsStoresTheTransitions(t *testing.T) {
+	t.Parallel()
+	ctx, svc, admin := newAdminFixture(t)
+	for _, p := range []Prefs{{MusicTransition: "fade"}, {SpokenTransition: TransitionCrossfade}} {
+		if _, err := svc.Identity.PutPrefs(ctx, admin, p); KindOf(err) != KindInvalid {
+			t.Fatalf("%+v: err = %v, want a refusal", p, err)
+		}
+	}
+	for _, c := range []struct {
+		p    Prefs
+		fade float64
+	}{
+		{Prefs{}, 0},
+		{Prefs{CrossfadeSeconds: 8}, 0},
+		{Prefs{MusicTransition: TransitionGapless, SpokenTransition: TransitionGapless, CrossfadeSeconds: 8}, 0},
+		{Prefs{MusicTransition: TransitionCrossfade}, 6},
+		{Prefs{MusicTransition: TransitionCrossfade, SpokenTransition: TransitionStandard, CrossfadeSeconds: 2}, 2},
+	} {
+		if _, err := svc.Identity.PutPrefs(ctx, admin, c.p); err != nil {
+			t.Fatal(err)
+		}
+		read := svc.Identity.PrefsForUser(ctx, admin.ID)
+		if read.MusicTransition != c.p.MusicTransition || read.SpokenTransition != c.p.SpokenTransition {
+			t.Fatalf("stored %+v, read %+v", c.p, read)
+		}
+		if got := read.CrossfadeLength(); got != c.fade {
+			t.Fatalf("%+v fades for %v, want %v", c.p, got, c.fade)
+		}
 	}
 }
 

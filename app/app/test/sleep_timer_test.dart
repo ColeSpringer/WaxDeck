@@ -1993,5 +1993,8 @@ class _FakeMediaSession implements MediaSessionPort {
   void publishQueueIndex(int index) {}
 
   @override
+  void publishPosition() {}
+
+  @override
   void publishOpening(bool opening) {}
 }

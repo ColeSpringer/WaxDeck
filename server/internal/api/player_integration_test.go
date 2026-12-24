@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,6 +18,7 @@ import (
 	"github.com/colespringer/waxdeck/server/internal/cast/dlna"
 	"github.com/colespringer/waxdeck/server/internal/cast/dlna/testrenderer"
 	"github.com/colespringer/waxdeck/server/internal/connect"
+	"github.com/colespringer/waxdeck/server/internal/service"
 	"github.com/colespringer/waxdeck/server/internal/supervise"
 )
 
@@ -825,6 +827,46 @@ func TestConnectTransferBetweenClients(t *testing.T) {
 			t.Fatalf("target load %+v", stB)
 		}
 	})
+}
+
+// A rendering says the level it has, and one of the same queue is had at it.
+func TestAQueueTimelineIsRenderedAtTheLevelAskedFor(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	owner, pid := adminUserID(t, h), musicPid(t, h, "Alpha Song")
+	for _, c := range []struct {
+		name    string
+		levels  bool
+		asked   any
+		status  int
+		says    *float64
+		renders string
+	}{
+		{"nothing measured", true, nil, http.StatusCreated, nil, "off"},
+		{"kept", true, -3.5, http.StatusCreated, new(-3.5), "-3.5"},
+		{"kept by one who levels nothing", false, -3.5, http.StatusCreated, nil, "off"},
+		{"out of range", true, 12.5, http.StatusBadRequest, nil, ""},
+	} {
+		setPrefs(t, h, owner, service.Prefs{ReplayGain: c.levels})
+		var tl struct {
+			Url    string
+			GainDb *float64
+		}
+		body := map[string]any{"itemPids": []string{pid}}
+		if c.asked != nil {
+			body["gainDb"] = c.asked
+		}
+		pPost(t, h, "/api/v1/player/timeline", h.token, body, c.status, &tl)
+		if c.status != http.StatusCreated {
+			continue
+		}
+		if (tl.GainDb == nil) != (c.says == nil) || c.says != nil && *tl.GainDb != *c.says {
+			t.Errorf("%s: says %v", c.name, tl.GainDb)
+		}
+		if u, err := url.Parse(tl.Url); err != nil || strings.Split(u.Query().Get("rk"), "~")[1] != c.renders {
+			t.Errorf("%s: renders as %s, want gain %s", c.name, tl.Url, c.renders)
+		}
+	}
 }
 
 // TestQueueTimelineEndpoint mints a gapless timeline over the REST

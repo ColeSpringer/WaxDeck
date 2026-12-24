@@ -15,7 +15,8 @@ Docker Compose stack and the fast single-binary path.
 ## The guides
 
 - [Getting started](getting-started.md): run the stack, point it at
-  your library, first login.
+  your library, first login, and what plays between one track and the
+  next.
 - [Configuration reference](configuration.md): every knob the server
   and the compose stack read, and how a setting reaches the server.
 - [Curation and metadata](curation-and-metadata.md): the matching

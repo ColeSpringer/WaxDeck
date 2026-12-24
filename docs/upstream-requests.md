@@ -315,14 +315,15 @@ note.
   single number on `POST /hls/timeline` and on the signed render
   (`ConcatOptions.Crossfade`), so a queue fades at every seam or at
   none. Real use: an account with Crossfade set casts a live album, or
-  plays it in a browser with Gapless playback on, and tracks that run
-  into each other are faded at every join. A short track costs more: a
-  fade it cannot carry on both sides refuses the whole timeline
-  (`checkCrossfade`), so a ten-second interlude under a six-second fade
-  leaves a cast queue playing file by file, with a gap at every seam.
+  plays it in a browser, and tracks that run into each other are faded
+  at every join. A short track costs more: a fade it cannot carry on
+  both sides refuses the whole timeline (`checkCrossfade`).
   Wanted: a fade per seam, zero for a butt join, in the mint's
   boundaries and the render alike, so WaxDeck can join album neighbours
   and shorten or drop the fade beside a short track. The render reads
   its fade from the signed URL rather than from the timeline, so the
   values have to reach it there for a queue of hundreds. Shipped
-  workaround: none.
+  workaround: `fadeAcross` in `internal/api/player.go` shortens every
+  fade of a cast queue to half its shortest track, and `_holds` in
+  `timeline_feeder.dart` ends a browser's run at a track shorter than
+  the fade. Album neighbours fade.

@@ -38,6 +38,8 @@ mixin _NowPlayingInstall
     _starting = token;
     _endWait();
     _unplayable = null;
+    final owed = _pendingRest;
+    _pendingRest = null;
     _setPark(null);
     if (entry.queueId != _sessionEntryId) _sessionEntryLoaded = false;
     _sessionEntryId = entry.queueId;
@@ -67,13 +69,17 @@ mixin _NowPlayingInstall
       // idle, then resolve, then session start, then load.
       await ref.read(radioPlaybackProvider.notifier).interrupt();
       if (_superseded(token)) return;
-      // A load starts a fresh window, so whatever was prepared behind
-      // the outgoing item is gone at the engine and gone here. Above the
-      // resolve, so a resolve that throws cannot leave a stale record
-      // suppressing the next legitimate arm.
-      _preload = null;
+      // The load drops whatever was prepared behind the outgoing item. Let
+      // go of now rather than then: the outgoing item can end while this one
+      // resolves, and what it would run into is not what is to be heard.
+      // Above the resolve, so a resolve that throws cannot leave a stale
+      // record suppressing the next legitimate arm.
+      unawaited(_dropPreload());
       final item = await _resolve(entry.pid);
       if (_superseded(token)) return;
+      if (owed != null && !pausesBetween(owed.after, item, _transitions)) {
+        owed.rest.end();
+      }
       // Named as soon as it resolves rather than once it loads.
       if (state.item == null) {
         state = NowPlaying(entry: entry, item: item, loading: true);
@@ -101,7 +107,7 @@ mixin _NowPlayingInstall
       // Minted here rather than inside the session: the queue is what
       // gets rendered, and the queue is this layer's. Null everywhere
       // the ordinary per-item path applies, which is everywhere but a
-      // browser playing music with the switch on.
+      // browser playing music gaplessly or crossfaded.
       slot = ordinary
           ? null
           : await _feeder.slotFor(
@@ -122,13 +128,17 @@ mixin _NowPlayingInstall
             : null,
         marked: marked && sameEntry && positionMs != null,
         timeline: slot,
+        entry: entry,
       );
       // The engine's owner changes as start() begins, so the outgoing
       // session flushes its final checkpoint and listen report without
       // stopping media it no longer owns. A press from outside before
       // this point changed how the start lands; one after it reaches the
       // session, which folds it into its own load.
-      final starting = session.start(autoplay: _startPlays ?? true);
+      final starting = session.start(
+        autoplay: _startPlays ?? true,
+        after: owed?.rest,
+      );
       _install(session, entry, farewell);
       _startInstalled = installed = true;
       _settleStartSeek(session);
@@ -217,7 +227,7 @@ mixin _NowPlayingInstall
     // adopt. A session built here would run its checkpoint timer
     // against the radio stream and write this item's pid at the
     // station's position.
-    if (_radioOwnsEngine) return;
+    if (_radioOwnsEngine) return _letGoOf(armed);
     final token = ++_startToken;
     _starting = token;
     _dropStartIntent();
@@ -228,17 +238,7 @@ mixin _NowPlayingInstall
     _entryUseSaved = false;
     var installed = false;
     try {
-      var item = _known[entry.pid];
-      if (item == null) {
-        // Normally the summary is in hand, because arming the preload
-        // resolved it. Without it there is a fetch between the crossing
-        // and the session that owns what is playing, and the outgoing
-        // session has already let go: say so rather than leave a
-        // finalized session on the state for surfaces to read.
-        state = NowPlaying(entry: entry, loading: true);
-        item = await _resolve(entry.pid);
-        if (_superseded(token)) return;
-      }
+      final item = _known[entry.pid] ?? armed.item;
       // A replacement timeline minted while the outgoing one played is
       // swapped in here, at the seam that is happening now, before the
       // session that will own the media exists. Nothing to do in the
@@ -253,11 +253,14 @@ mixin _NowPlayingInstall
         await _start(entry);
         return;
       }
-      final session = _build(item, timeline: _feeder.slotAt(entry));
-      final copy = armed.copy;
-      final adopting = copy != null
-          ? session.adoptCopy(copy)
-          : session.adopt(armed.info!);
+      final session =
+          armed.session ??
+          _build(item, timeline: _feeder.slotAt(entry), entry: entry);
+      final adopting = switch (armed) {
+        _Armed(session: _?) => Future<void>.sync(() => session.takeOver()),
+        _Armed(:final copy?) => session.adoptCopy(copy),
+        _ => session.adopt(armed.info!),
+      };
       _install(session, entry, _farewellFor(entry, positionMs: 0));
       installed = true;
       // Published as soon as the session exists rather than once it
@@ -269,6 +272,8 @@ mixin _NowPlayingInstall
       state = NowPlaying(entry: entry, item: item, session: session);
       _sessionEntryLoaded = true;
       await adopting;
+      if (_superseded(token)) return;
+      await _leaveRendering();
       if (_superseded(token)) return;
       await _syncPreload();
     } on Object catch (error) {
@@ -284,6 +289,7 @@ mixin _NowPlayingInstall
       // A roll-over is playback already running.
       _startFailed(entry, _known[entry.pid], error, meantToPlay: true);
     } finally {
+      if (!installed) _letGoOf(armed);
       if (_starting == token) _starting = null;
     }
   }
@@ -307,7 +313,7 @@ mixin _NowPlayingInstall
     // A failed start waiting for the server must not take the engine back
     // from the station when it returns.
     _endWait();
-    _adopting = null;
+    _dropAdopting();
     // The park is the entry's state now: a queue edit under the station
     // skips nothing past it, and the press that takes it back plays.
     _unplayable = null;
@@ -339,12 +345,17 @@ mixin _NowPlayingInstall
     state = NowPlaying.nothing;
   }
 
+  void _dropAdopting() {
+    _letGoOf(_adopting);
+    _adopting = null;
+  }
+
   /// The queue ran out from under playback: let the item go and say so.
   void _stop() {
     _startToken++;
     _dropStartIntent();
     _endWait();
-    _adopting = null;
+    _dropAdopting();
     _sessionEntryId = null;
     _setPark(null);
     _feeder.clear();
@@ -378,7 +389,7 @@ mixin _NowPlayingInstall
     final session = _session;
     _startToken++;
     _dropStartIntent();
-    _adopting = null;
+    _dropAdopting();
     _sessionEntryId = null;
     _feeder.clear();
     unawaited(_dropPreload());
@@ -421,12 +432,14 @@ mixin _NowPlayingInstall
     atMs: session.standsAtMs,
   );
 
+  @override
   PlaybackSession _build(
     ItemSummary item, {
     int? initialPositionMs,
     int? placeBeforeMs,
     bool marked = false,
     TimelineSlot? timeline,
+    QueueEntry? entry,
   }) => PlaybackSession(
     repository: ref.read(repositoryProvider),
     engine: _engine,
@@ -449,11 +462,38 @@ mixin _NowPlayingInstall
     smartRewind: ref.read(smartRewindProvider),
     maxBitrateKbps: ref.read(streamMaxBitrateKbpsProvider),
     timeline: timeline,
+    renderFrom: entry == null ? null : (load) => _renderFrom(entry, item, load),
     // Only where nothing durable queues a listen that could not be sent.
     listenOutbox: ref.read(syncEngineProvider) == null
         ? ref.read(listenOutboxProvider)
         : null,
   );
+
+  /// A rendering that begins with [entry], given to [load] for its session
+  /// (see [PlaybackSession.renderFrom]). One that will not load is let go of,
+  /// as a start's is.
+  Future<bool> _renderFrom(
+    QueueEntry entry,
+    ItemSummary item,
+    Future<void> Function(TimelineSlot slot) load,
+  ) async {
+    final slot = await _feeder.slotFor(
+      entry,
+      item,
+      ref.read(queueControllerProvider),
+    );
+    if (slot == null) return false;
+    try {
+      await load(slot);
+    } on MediaLoadException catch (error) {
+      debugPrint('rendering would not load: $error');
+      _feeder.clear();
+      if (error.refusal case final refusal?) _feeder.onLoadRefused(refusal);
+      return false;
+    }
+    _feeder.started();
+    return true;
+  }
 
   /// Makes [session] the live one: the previous session lets go as
   /// [farewell] says, Connect and the session registry are pointed here,
@@ -472,10 +512,20 @@ mixin _NowPlayingInstall
     // behind the item: forgotten here too, and prepared again when it is
     // time to.
     _loadedSub = session.mediaLoaded.listen((_) {
-      _preload = null;
+      _forgetPreload();
       unawaited(_syncPreload());
     });
-    _seekedSub = session.seekLanded.listen((_) => _connect.onSeeked());
+    // Another episode of the show, prepared by the settings before these.
+    _settingsSub = session.settingsStored.listen((_) {
+      if (_preload?.session == null) return;
+      _spoiled = _preload;
+      unawaited(_syncPreload());
+    });
+    _seekedSub = session.seekLanded.listen((_) {
+      _connect.onSeeked();
+      _sought = true;
+      unawaited(_syncPreload());
+    });
     session.reopening.addListener(_republishOpening);
     final sleepTimer = ref.read(sleepTimerProvider.notifier)
       // The chapter boundary belonged to the item that armed it: another
@@ -488,7 +538,11 @@ mixin _NowPlayingInstall
     // that armed it can be closed long before the chapter ends.
     _chapterEnd = ref.container.listen<int?>(
       sleepTimerProvider.select((s) => s.endOfChapterEndMs),
-      (_, endMs) => session.stopAt(endMs),
+      (_, endMs) {
+        session.stopAt(endMs);
+        // Nothing follows an end playback is to rest at.
+        unawaited(_syncPreload());
+      },
       fireImmediately: true,
     );
     _stopReachedSub = session.stopReached.listen(
@@ -526,6 +580,7 @@ mixin _NowPlayingInstall
     unawaited(_failedSub?.cancel());
     unawaited(_moveFailedSub?.cancel());
     unawaited(_loadedSub?.cancel());
+    unawaited(_settingsSub?.cancel());
     unawaited(_seekedSub?.cancel());
     unawaited(_positionFeed?.cancel());
     unawaited(_stopReachedSub?.cancel());
@@ -534,6 +589,7 @@ mixin _NowPlayingInstall
     _failedSub = null;
     _moveFailedSub = null;
     _loadedSub = null;
+    _settingsSub = null;
     _seekedSub = null;
     _positionFeed = null;
     _stopReachedSub = null;

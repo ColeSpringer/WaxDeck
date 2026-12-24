@@ -39,7 +39,7 @@ env:
 jobs:
   linux:
     runs-on: ubuntu-latest
-    # The backstop; a green run takes eight minutes, and the budgets
+    # The backstop; a green run takes eleven minutes, and the budgets
     # inside run-desktop.sh are what end a hang.
     timeout-minutes: 45
     steps:

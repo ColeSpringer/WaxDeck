@@ -166,6 +166,9 @@ func (b *Bridge) itemRenderingFor(ctx context.Context, user, apiItemPID string, 
 	if capKbps > 0 && lossyBitrateFormats[format] {
 		params.Set("bitrate", strconv.Itoa(capKbps))
 	}
+	if rate := encodeRate(format, src.SampleRate); rate > 0 {
+		params.Set("rate", strconv.Itoa(rate))
+	}
 	if boost {
 		params.Set("dynamics", "voice")
 		params.Set("gain", strconv.FormatFloat(gainDB, 'f', 1, 64))

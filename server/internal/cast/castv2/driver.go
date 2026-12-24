@@ -25,6 +25,13 @@ import (
 // too, so they take the same LOAD path with the same stream type.
 const streamTypeBuffered = "BUFFERED"
 
+// hlsMimeType is the media type of those loads, and hlsSegments how their
+// segments are packed: fragmented MP4, which is all WaxFlow segments into.
+const (
+	hlsMimeType = "application/vnd.apple.mpegurl"
+	hlsSegments = "fmp4"
+)
+
 // Device is one discovered or statically configured cast device.
 // Speaker groups look exactly like devices and need no special casing.
 type Device struct {
@@ -150,12 +157,16 @@ func mediaInfoFor(item connect.MediaItem) mediaInformation {
 	if item.ArtURL != "" {
 		md.Images = []mediaImage{{URL: item.ArtURL}}
 	}
-	return mediaInformation{
+	info := mediaInformation{
 		ContentID:   item.URL,
 		ContentType: item.MimeType,
 		StreamType:  streamTypeBuffered,
 		Metadata:    md,
 	}
+	if item.MimeType == hlsMimeType {
+		info.HLSSegmentFormat, info.HLSVideoSegmentFormat = hlsSegments, hlsSegments
+	}
+	return info
 }
 
 // ensureApp makes sure the default media receiver is running and the

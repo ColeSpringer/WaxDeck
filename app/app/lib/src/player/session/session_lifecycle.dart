@@ -238,6 +238,7 @@ extension _SessionLifecycle on PlaybackSession {
         heldWithoutLength = true;
         resumeMs = 0;
       }
+      if (heldMs != null && _behind != null) throw const _Unprepared();
       resumeMs = _applyIntroSkip(resumeMs);
       _loadTarget = resumeMs;
       if (slot != null) {
@@ -406,7 +407,7 @@ extension _SessionLifecycle on PlaybackSession {
 
   /// What every road through [_open] ends in, once its media is loaded.
   Future<void> _opened() async {
-    if (_disposed) return;
+    if (_disposed || _behind != null) return;
     // After whichever load branch ran, never before: the engine's rate
     // is player-level state that outlives sources, so a write up where
     // the config landed sat two round trips ahead of the load and
@@ -423,7 +424,14 @@ extension _SessionLifecycle on PlaybackSession {
 
   void _watchEngine() {
     _positionSub = engine.positionStream.listen(_onPosition);
-    _playingSub = engine.playingStream.listen(_onPlayingChanged);
+    // What it is told first is how the engine stands, which is no change:
+    // read as one, a start would be taken for a pause made while it loads.
+    var said = engine.playing;
+    _playingSub = engine.playingStream.listen((playing) {
+      if (playing == said) return;
+      said = playing;
+      _onPlayingChanged(playing);
+    });
     _completedSub = engine.completed.listen((_) => _onCompleted());
     _failureSub = engine.mediaFailed.listen(_onMediaFailed);
   }
@@ -505,6 +513,7 @@ extension _SessionLifecycle on PlaybackSession {
     }
     made?.complete(true);
     _nothingWaits();
+    if (!_settingsStored.isClosed) _settingsStored.add(null);
     return boost != null;
   }
 
@@ -639,6 +648,8 @@ extension _SessionLifecycle on PlaybackSession {
     unawaited(_failureSub?.cancel());
     unawaited(_serverBack?.cancel());
     _askAgain?.cancel();
+    _rest?.end();
+    unawaited(_settingsStored.close());
     unawaited(_stopReached.close());
     unawaited(_timelineMoved.close());
     unawaited(_mediaLoaded.close());

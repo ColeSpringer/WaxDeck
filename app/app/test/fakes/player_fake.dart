@@ -33,20 +33,23 @@ mixin FakePlayer on FakeRepositoryState implements PlayerApi {
   Future<QueueTimeline> createQueueTimeline(
     List<String> pids, {
     double? crossfadeSeconds,
+    double? gainDb,
     List<String>? formats,
   }) async {
     timelineCalls.add((
       pids: pids,
       crossfadeSeconds: crossfadeSeconds,
+      gainDb: gainDb,
       formats: formats,
     ));
     final error = timelineError;
     if (error != null) throw error;
     final made = timelines?.call(pids);
     if (made != null) return made;
-    // One member per pid, tiling exactly at 48 kHz: the shape a queue of
-    // whole tracks mints, so a test that only cares that a timeline
-    // exists does not have to build one.
+    // One member per pid at 48 kHz, tiling exactly or overlapping by the
+    // fade: the shape a queue of whole tracks mints, so a test that only
+    // cares that a timeline exists does not have to build one.
+    final fade = ((crossfadeSeconds ?? 0) * 48000).round();
     var offset = 0;
     final members = <QueueTimelineMember>[];
     for (final pid in pids) {
@@ -62,7 +65,7 @@ mixin FakePlayer on FakeRepositoryState implements PlayerApi {
           durationSamples: samples,
         ),
       );
-      offset += samples;
+      offset += samples - fade;
     }
     return QueueTimeline(
       // One pid per rendering, so a test can tell which mint a release
@@ -76,10 +79,12 @@ mixin FakePlayer on FakeRepositoryState implements PlayerApi {
           '/media/hls/master.m3u8?tl=${pids.join('.')}'
           '&rk=${formats?.firstOrNull ?? 'aac'}&mt=test-token-${timelineCalls.length}',
       mimeType: 'application/vnd.apple.mpegurl',
-      durationMs: offset * 1000 ~/ 48000,
+      durationMs: (offset + fade) * 1000 ~/ 48000,
       expiresAt: DateTime.now().toUtc().add(const Duration(minutes: 30)),
       envelopeRate: 48000,
       crossfadeSeconds: crossfadeSeconds,
+      // Worked out anew for each queue, as the server does.
+      gainDb: timelineGain?.call(gainDb) ?? gainDb ?? -pids.length.toDouble(),
       format: formats?.firstOrNull ?? 'aac',
       members: members,
     );
@@ -87,9 +92,18 @@ mixin FakePlayer on FakeRepositoryState implements PlayerApi {
 
   /// Every timeline mint, in order.
   final List<
-    ({List<String> pids, double? crossfadeSeconds, List<String>? formats})
+    ({
+      List<String> pids,
+      double? crossfadeSeconds,
+      double? gainDb,
+      List<String>? formats,
+    })
   >
   timelineCalls = [];
+
+  /// The level [createQueueTimeline] answers for the one asked for, where not
+  /// that.
+  double? Function(double? asked)? timelineGain;
 
   /// Every timeline release, in order.
   final List<String> timelineReleases = [];

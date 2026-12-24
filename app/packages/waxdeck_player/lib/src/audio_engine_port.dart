@@ -118,6 +118,94 @@ class MediaFailure implements MediaTrouble {
       '${refusal == null ? '' : ' $refusal'}';
 }
 
+/// The kinds of [Seam], which [AudioEnginePort.supportsSeam] answers for.
+enum SeamKind { gapless, pause, crossfade }
+
+/// What is heard between the loaded item and the one prepared behind it.
+sealed class Seam {
+  const Seam();
+
+  /// The next item begins as the last one ends.
+  const factory Seam.gapless() = GaplessSeam;
+
+  /// [length] of silence after the last item ends.
+  const factory Seam.pause(Duration length) = PauseSeam;
+
+  /// The last item's final [length] is heard under the next one's first,
+  /// one fading out as the other fades in, at equal power throughout. An
+  /// engine shortens one that short items cannot carry
+  /// ([crossfadeBetween]).
+  const factory Seam.crossfade(Duration length) = CrossfadeSeam;
+
+  SeamKind get kind;
+}
+
+final class GaplessSeam extends Seam {
+  const GaplessSeam();
+
+  @override
+  SeamKind get kind => SeamKind.gapless;
+
+  @override
+  bool operator ==(Object other) => other is GaplessSeam;
+
+  @override
+  int get hashCode => (GaplessSeam).hashCode;
+
+  @override
+  String toString() => 'Seam.gapless';
+}
+
+final class PauseSeam extends Seam {
+  const PauseSeam(this.length);
+
+  final Duration length;
+
+  @override
+  SeamKind get kind => SeamKind.pause;
+
+  @override
+  bool operator ==(Object other) =>
+      other is PauseSeam && other.length == length;
+
+  @override
+  int get hashCode => Object.hash(PauseSeam, length);
+
+  @override
+  String toString() => 'Seam.pause($length)';
+}
+
+final class CrossfadeSeam extends Seam {
+  const CrossfadeSeam(this.length);
+
+  final Duration length;
+
+  @override
+  SeamKind get kind => SeamKind.crossfade;
+
+  @override
+  bool operator ==(Object other) =>
+      other is CrossfadeSeam && other.length == length;
+
+  @override
+  int get hashCode => Object.hash(CrossfadeSeam, length);
+
+  @override
+  String toString() => 'Seam.crossfade($length)';
+}
+
+/// How long a crossfade of [asked] runs between items lasting [from] and
+/// [into]: never more than a third of either, so an interlude between two
+/// long tracks is still heard at its own level. A length nobody knows
+/// shortens nothing.
+Duration crossfadeBetween(Duration asked, {Duration? from, Duration? into}) {
+  var length = asked;
+  for (final item in [from, into]) {
+    if (item != null && item ~/ 3 < length) length = item ~/ 3;
+  }
+  return length < Duration.zero ? Duration.zero : length;
+}
+
 /// Small, honest facade over whatever audio plugin actually plays sound.
 ///
 /// App code depends on this interface only. Community plugins (just_audio
@@ -144,43 +232,65 @@ abstract interface class AudioEnginePort {
     Duration? clipEnd,
   });
 
-  /// Prepares [url] to follow the loaded item with no reload between
-  /// them, so a queue plays gapless where the platform allows.
+  /// Prepares [url] to follow the loaded item, passing into it as [seam]
+  /// says, with no reload between them.
   ///
-  /// The preloaded item starts at the beginning of its window
-  /// ([clipStart] and [clipEnd] carve it exactly as [load] does): an
-  /// item that has to start anywhere else is loaded on advance instead.
-  /// Calling this again replaces whatever was preloaded. Crossing into
-  /// the preloaded item fires [itemBoundary], and from that moment it is
-  /// the loaded item: [position], [duration], and [completed] are its
-  /// own, and nothing is preloaded until the next call.
+  /// [clipStart] and [clipEnd] carve the item exactly as [load] does. It
+  /// starts at [initialPosition] into its window, the head unless given,
+  /// and plays at [speed] from the crossing on, the speed then playing
+  /// unless given. Calling this again replaces whatever was preloaded.
   ///
+  /// Crossing into the preloaded item fires [itemBoundary], and from that
+  /// moment it is the loaded item: [position], [duration], [speed], and
+  /// [completed] are its own, and nothing is preloaded until the next
+  /// call. A gapless seam crosses as the item before it ends, a pause as
+  /// the silence after that is over, and a crossfade as the overlap
+  /// begins: what is left of the item before it then plays out underneath
+  /// and is nobody's to steer.
+  ///
+  /// Through the silence of a pause the engine reads as it did before it:
+  /// [playing], [EngineProcessingState.ready], the position at the end of
+  /// the item that ended. A [pause] holds what is left of the silence for
+  /// the next [play], a [seek] takes the ended item up again with the next
+  /// one still behind it, and a [load] or a [stop] ends it.
+  ///
+  /// Completes once the item is ready to follow, or was let go of.
   /// Preloading is best effort. An engine that cannot do it leaves this
   /// a no-op and runs off the end normally, so a caller that advances on
-  /// [completed] keeps working, with an audible gap instead of a
-  /// gapless one - and says so through [canPreload], so a caller can
-  /// skip the work of preparing an item nothing will take. Preloading
-  /// before the first [load] does nothing: there is no item to follow.
+  /// [completed] keeps working, with a load between the two - and says so
+  /// through [supportsSeam], so a caller can skip the work of preparing an
+  /// item nothing will take. So does an item that is not ready by the time
+  /// the one before it ends. One a player keeps in a list of its own can turn
+  /// out not to open only as it is crossed into: it then fails there, as the
+  /// loaded item ([mediaFailed]). Preloading before the first [load] does
+  /// nothing: there is no item to follow.
   Future<void> preloadNext(
     String url, {
     String? mimeType,
     Duration? clipStart,
     Duration? clipEnd,
+    Seam seam = const Seam.gapless(),
+    Duration? initialPosition,
+    double? speed,
   });
 
-  /// Whether [preloadNext] does anything here.
+  /// Whether [preloadNext] passes from what is loaded now into the next
+  /// item by a seam of [kind].
   ///
   /// False is not a failure and needs no handling: the engine runs off
   /// the end and answers [completed], which is the path an advance
   /// takes anyway. It is here so a caller does not pay to resolve,
   /// authorize, and mint a stream for an item that will be dropped -
   /// per track, for as long as a queue plays.
-  bool get canPreload;
+  bool supportsSeam(SeamKind kind);
 
   /// Drops the preloaded item, so the loaded one ends the queue.
   ///
-  /// Does nothing when nothing is preloaded. [load] and [stop] clear the
-  /// preload too: a fresh load starts a fresh window, and a stop
+  /// Does nothing when nothing is preloaded, and takes back no crossing
+  /// already made: a crossfade under way plays out. In the silence of a
+  /// pause it leaves nothing to wait for, so the item that ended has ended
+  /// the queue and [completed] says so. [load] and [stop]
+  /// clear the preload too: a fresh load starts a fresh window, and a stop
   /// releases the whole one.
   ///
   /// Throws when the platform does not let the item go in time. It then
@@ -214,6 +324,12 @@ abstract interface class AudioEnginePort {
   Future<void> pause();
 
   /// Moves the playback position.
+  ///
+  /// A seek back from the end of the item leaves it standing there,
+  /// stopped, and a [play] goes on from there. One to the end of a paused
+  /// item starts nothing: what follows it waits for a [play] as well. One
+  /// made while the item before the loaded one is still fading out silences
+  /// that one.
   Future<void> seek(Duration position);
 
   /// Stops playback and releases the media, keeping the engine usable.
@@ -302,10 +418,11 @@ abstract interface class AudioEnginePort {
   /// Fires once each time playback crosses out of the loaded item and
   /// into the one [preloadNext] prepared (item-ended).
   ///
-  /// Playback does not stop across the boundary: the engine stays
-  /// [EngineProcessingState.ready] and playing, and by the time this
-  /// fires [duration] and [position] read against the new item. Callers
-  /// roll their own accounting over here; the engine needs nothing.
+  /// Playback does not stop across the boundary, the silence of a pause
+  /// included: the engine stays [EngineProcessingState.ready] and playing,
+  /// and by the time this fires [duration] and [position] read against the
+  /// new item. Callers roll their own accounting over here; the engine
+  /// needs nothing.
   Stream<void> get itemBoundary;
 
   /// Sets the playback speed multiplier (1.0 is normal speed). The
@@ -352,9 +469,9 @@ abstract interface class AudioEnginePort {
 ///
 /// The two are not exclusive. An engine implementing this still loads
 /// single items through [load] - a podcast, a book, a station - and
-/// says so by answering false to [canPreload] while a timeline is what
+/// says so by answering false to [supportsSeam] while a timeline is what
 /// it holds, since the seams are the server's to arrange and there is
-/// no window for a caller to fill.
+/// nothing for a caller to prepare.
 abstract interface class TimelineAudioEngine implements AudioEnginePort {
   /// Loads [media] and positions at [position] into [member].
   ///

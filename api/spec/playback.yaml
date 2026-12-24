@@ -126,9 +126,8 @@ paths:
             anything else is re-encoded down to it: a live encode,
             positioned through `positionMs` rather than by range
             requests (for a caller that sets `hls`, an HLS presentation
-            the player seeks itself), with no gapless preloading, counted
-            against the transcode session limits like any other
-            transcode. The cap
+            the player seeks itself), counted against the transcode
+            session limits like any other transcode. The cap
             only narrows what the token authorizes: the server clamps it
             to the caller's own transcode ceiling,
             and `appliedBitrateKbps` reports the outcome. Honored only

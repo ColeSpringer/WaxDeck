@@ -13,6 +13,7 @@ extension _SessionEvents on PlaybackSession {
       _msPlayed += delta.inMilliseconds;
       _heardMs += delta.inMilliseconds;
       _countSpeedSaving(delta.inMilliseconds);
+      _playedEndMs = _cutMs + (engine.duration ?? position).inMilliseconds;
     }
     final recoveredAt = _recoveredAtMs;
     if (recoveredAt != null &&
@@ -21,6 +22,10 @@ extension _SessionEvents on PlaybackSession {
       _recoveries = 0;
       _recoveredAtMs = null;
     }
+    // Only a step forward is this item playing. One back is a move, which
+    // the next tick answers for, or the head of the item crossed into: the
+    // engine may tell of that before the crossing.
+    if (delta <= Duration.zero) return;
     _maybeTrimJump(position);
     _maybeOutroStop(position);
   }
@@ -57,13 +62,22 @@ extension _SessionEvents on PlaybackSession {
     final fileMs = _cutMs + position.inMilliseconds;
     if (fileMs < cutoff) return;
     _outroFired = true;
-    _finished = true;
     // The checkpoint records the real end so resume lands past the outro.
     // Held as well as written: the engine is paused at the cutoff, so a
     // final checkpoint taken from it would put the resume point back
     // before the outro and fire this again on the next play.
-    _end(_mediaEndMs ?? fileMs);
+    final end = _mediaEndMs ?? fileMs;
     unawaited(engine.pause());
+    if (_stopAtMs != null) {
+      // Playback was to rest in what is skipped, which is here.
+      _stopAtMs = null;
+      _holdEnd(end);
+      unawaited(_checkpoint());
+      _announceStopReached();
+      return;
+    }
+    _finished = true;
+    _end(end);
     unawaited(_checkpoint());
     unawaited(_reportSession(finished: true));
     _announceCompleted(SessionEnd.played);
@@ -72,6 +86,7 @@ extension _SessionEvents on PlaybackSession {
   void _onPlayingChanged(bool playing) {
     if (_disposed) return;
     _stirs++;
+    _paused = !playing;
     if (playing) {
       _moved = true;
       _rewindForBreak();
@@ -94,10 +109,12 @@ extension _SessionEvents on PlaybackSession {
       // media still standing ready stops that way. The stop that comes
       // with an end or a failure arrives after it, when the end has
       // already begun a load (the roll into a book's next part), and is
-      // no listener stopping.
+      // no listener stopping. Nor is the stop a rendered queue's element
+      // tells before its end.
       if (_busy &&
           _loading == 0 &&
-          engine.processingState == EngineProcessingState.ready) {
+          engine.processingState == EngineProcessingState.ready &&
+          !_renderedOut) {
         _resumeWanted = false;
         _markReopening();
       }
@@ -106,6 +123,15 @@ extension _SessionEvents on PlaybackSession {
       // Nor is a boundary stop's own pause, which checkpoints where it parks.
       if (_loading == 0 && !_stopping) unawaited(_checkpoint());
     }
+  }
+
+  /// Whether the rendering this item is in stands at the item's end.
+  bool get _renderedOut {
+    final length = engine.duration;
+    return timeline != null &&
+        length != null &&
+        length - engine.position <
+            const Duration(milliseconds: PlaybackSession._stopSlackMs);
   }
 
   void _onCompleted() {
@@ -135,11 +161,29 @@ extension _SessionEvents on PlaybackSession {
       unawaited(_advanceToNextPart());
       return;
     }
+    if (_paused && timeline == null) {
+      // In the silence behind it, and what was to follow it was let go. Not
+      // a rendered queue, which has none, and whose element says it paused
+      // as it ends.
+      _holdEnd();
+      unawaited(_checkpoint());
+      return;
+    }
     _finished = true;
     _end(_display(engine.position).inMilliseconds);
     unawaited(_checkpoint());
     unawaited(_reportSession(finished: true));
     _announceCompleted(SessionEnd.played);
+  }
+
+  /// The item is over where it stands, or at display position [atMs], and
+  /// playback rests there: finished, and the queue goes on with the next
+  /// play. The caller writes the place.
+  void _holdEnd([int? atMs]) {
+    _finished = true;
+    _end(atMs ?? _display(engine.position).inMilliseconds);
+    _atEnd = _AtEnd.held;
+    unawaited(_reportSession(finished: true));
   }
 
   Future<void> _advanceToNextPart() async {
@@ -150,7 +194,8 @@ extension _SessionEvents on PlaybackSession {
     // boundary this play actually reached, and the release that answers
     // it reports the listen unfinished, which is what it is.
     final partEnd = _partStartMs + _loadedDurationMs;
-    if (await _recover(partEnd, resume: true)) {
+    // Playing on, unless the end was reached by a move made while paused.
+    if (await _recover(partEnd, resume: !_paused)) {
       // The load's own pause wrote nothing; this is where the book is.
       unawaited(_checkpoint());
     }
@@ -234,10 +279,7 @@ extension _SessionEvents on PlaybackSession {
           } else if (_hasNextPart) {
             await _loadAt(_partStartMs + _loadedDurationMs);
           } else {
-            _finished = true;
-            _end(_display(engine.position).inMilliseconds);
-            _atEnd = _AtEnd.held;
-            unawaited(_reportSession(finished: true));
+            _holdEnd();
           }
         },
       );

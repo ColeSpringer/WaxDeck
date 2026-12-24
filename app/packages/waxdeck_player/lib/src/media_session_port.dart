@@ -130,6 +130,11 @@ abstract interface class MediaSessionPort {
   /// the alternative is five hundred rows over a channel per track.
   void publishQueueIndex(int index);
 
+  /// Says again where playback stands, for a move the engine says nothing
+  /// of: a book running on into its next part, whose place is the whole
+  /// book's. The OS runs its clock on from the last place it was told.
+  void publishPosition();
+
   /// Raises [extra] on the notification, or clears it when null.
   ///
   /// One control at a time: a notification has room for one button past
@@ -213,6 +218,10 @@ class MediaSessionHandle implements MediaSessionPort {
     _pendingIndex = index;
     _port?.publishQueueIndex(index);
   }
+
+  /// Nothing to keep for a session bound later, which asks as it binds.
+  @override
+  void publishPosition() => _port?.publishPosition();
 
   @override
   void showExtra(MediaSessionExtra? extra) {

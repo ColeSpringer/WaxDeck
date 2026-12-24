@@ -111,7 +111,9 @@ class Prefs {
     this.radioFavorites,
     this.radioScrobbleMutedStations,
     this.pinned,
+    this.musicTransition,
     this.crossfadeSeconds,
+    this.spokenTransition,
     this.replayGain,
     this.browseShowUnknown,
     this.browseSorts,
@@ -214,25 +216,39 @@ class Prefs {
   /// field rather than storing `[]`.
   final List<String>? pinned;
 
-  /// Equal-power crossfade applied at every seam of a queue the server renders
-  /// as one stream, in seconds. Zero or absent is a gapless butt join.
+  /// How one track passes into the next. `standard` leaves a second of silence
+  /// after a track ends, `gapless` joins the two, and `crossfade` fades one
+  /// into the other over `crossfadeSeconds`. Absent is `standard`. A skip is a
+  /// hard cut under all three.
   ///
-  /// Here rather than in a client's own per-device storage because the server
-  /// is what applies it: a cast session is re-rendered server-side on every
-  /// queue edit, shuffle, and repeat reload, and those arrive over the control
-  /// socket carrying no client state at all. A per-device value would reach the
-  /// first load and none of the reloads, so the queue would change how it
-  /// sounds halfway through. Local playback does not read this yet, which is
-  /// why clients label it for casting.
+  /// On the account rather than in a client's own per-device storage because
+  /// the server applies it too: a cast session is rendered server-side again on
+  /// every queue edit, shuffle, and repeat reload, and those arrive over the
+  /// control socket carrying no client state at all. A cast queue is rendered
+  /// as one stream under `gapless` and `crossfade`, when it holds nothing but
+  /// music, and loaded item by item under `standard`.
+  final MusicTransition? musicTransition;
+
+  /// How long a crossfade lasts, in seconds, read only while `musicTransition`
+  /// is `crossfade`. Zero or absent is six. A cast queue rendered as one stream
+  /// fades alike at every seam, for at most half its shortest track, and joins
+  /// its tracks where that is under half a second.
   final double? crossfadeSeconds;
+
+  /// How one podcast episode or audiobook passes into the next item of a queue,
+  /// and music into one: a second of silence, or none. Absent is `standard`.
+  /// Spoken word is never crossfaded, and the files of one audiobook always
+  /// join without a gap.
+  final SpokenTransition? spokenTransition;
 
   /// Level a server-rendered queue to a common loudness. The gain is derived
   /// from the measured loudness the analyze pass stores per file and applied
   /// once to the whole stream, so a queue whose files were never analyzed plays
-  /// unlevelled whatever this says.
+  /// unlevelled whatever this says. Only a queue rendered as one stream is
+  /// levelled, so nothing is while `musicTransition` is `standard`.
   ///
-  /// Same reason as `crossfadeSeconds` for living on the account rather than on
-  /// the device, and the same labeling: nothing local reads it yet.
+  /// On the account for the reason `musicTransition` is. Nothing local reads it
+  /// yet.
   final bool? replayGain;
 
   /// Whether a browse index draws the bucket for the items a dimension is

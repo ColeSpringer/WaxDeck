@@ -57,6 +57,9 @@ mixin FakePlayback on FakeRepositoryState implements PlaybackApi {
 
   final List<({String pid, int? positionMs})> playInfoCalls = [];
 
+  /// Every [getPlayInfo] call, those [playInfoError] refused included.
+  int playInfoAsks = 0;
+
   /// The maxBitrateKbps each [getPlayInfo] call carried, in order.
   final List<int?> playInfoMaxBitrates = [];
 
@@ -101,6 +104,7 @@ mixin FakePlayback on FakeRepositoryState implements PlaybackApi {
     int? maxBitrateKbps,
     bool? hls,
   }) async {
+    playInfoAsks++;
     final error = playInfoError;
     if (error != null) throw error;
     playInfoCalls.add((pid: pid, positionMs: positionMs));

@@ -365,9 +365,13 @@ void main() {
       debugDefaultTargetPlatformOverride = TargetPlatform.linux;
       final engine = engineAsking();
       await engine.load(presentation);
-      expect(engine.canPreload, isFalse);
+      expect(engine.supportsSeam(SeamKind.gapless), isFalse);
       await engine.load('http://x/media/stream?pid=tr-1&mt=t');
-      expect(engine.canPreload, isTrue, reason: 'a file is preloaded behind');
+      expect(
+        engine.supportsSeam(SeamKind.gapless),
+        isTrue,
+        reason: 'a file is preloaded behind',
+      );
     });
 
     test('a presentation is known by how the platform reads it', () async {
@@ -380,14 +384,14 @@ void main() {
         platform.players.expand((p) => p.loadedSources).last,
         isA<HlsAudioSourceMessage>(),
       );
-      expect(engine.canPreload, isFalse);
+      expect(engine.supportsSeam(SeamKind.gapless), isFalse);
     });
 
     test('Android still does', () async {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
       final engine = engineAsking();
       await engine.load(presentation);
-      expect(engine.canPreload, isTrue);
+      expect(engine.supportsSeam(SeamKind.gapless), isTrue);
     });
   });
 }

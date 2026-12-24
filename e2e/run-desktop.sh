@@ -89,8 +89,8 @@ done
 # one is probed while it still stands - native thread stacks, VM service
 # isolates, the display - where before it sat until the job's cap
 # cancelled it with nothing kept. The budgets are multiples of a green
-# run, whose suites take one to three minutes; the first carries the
-# Linux build as well.
+# run, whose suites take one to three minutes, the conformance one five;
+# the first carries the Linux build as well.
 DIAG="${WAX_DIAG_DIR:-$(mktemp -d)}"
 mkdir -p "$DIAG"
 CI_TOOLS="$E2E_DIR/../tools/ci"
@@ -119,7 +119,7 @@ suite() {
   return 0
 }
 suite desktop_playback 900
-suite real_engine_conformance 600
+suite real_engine_conformance 900
 suite load_fault 600
 echo "desktop diagnostics: $DIAG"
 if [ ${#SKIPPED[@]} -gt 0 ]; then

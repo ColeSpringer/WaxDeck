@@ -964,6 +964,36 @@ void main() {
       expect(live, isNot(contains(get_().entries.last.queueId)));
     });
 
+    test('no entry gets the id of one before it, in a queue put back or '
+        'after a sign-out', () {
+      final had = <String>{};
+      void allNew(String when) {
+        final ids = [for (final e in get_().entries) e.queueId];
+        expect(ids.where(had.contains), isEmpty, reason: when);
+        expect(get_().sourceOrder.toSet(), ids.toSet(), reason: when);
+        had.addAll(ids);
+      }
+
+      queue.playNow(_tracks(3), source: _album);
+      final stored = get_().toStored(updatedAt: DateTime.utc(2026, 7, 25));
+      allNew('played');
+      queue.setShuffle(true);
+      queue.restore(QueueState.fromStored(stored));
+      expect(pids(), _tracks(3));
+      allNew('put back');
+      queue.addToEnd(['tr-new']);
+      expect(had, isNot(contains(get_().entries.last.queueId)));
+      had.addAll([for (final e in get_().entries) e.queueId]);
+      queue.playNow(['ep-1'], source: _playlist);
+      allNew('played over it');
+      queue.undoReplace();
+      queue.playNow(_tracks(2), source: _album);
+      allNew('after an undo');
+      queue.reset();
+      queue.playNow(_tracks(2), source: _album);
+      allNew('after a sign-out');
+    });
+
     test('ranks that collide fall back to play order', () {
       // What a torn write or an older build could leave behind: every
       // entry claiming the same place in the source order.

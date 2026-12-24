@@ -42,10 +42,13 @@ type LoadedItem struct {
 	ContentID   string
 	ContentType string
 	StreamType  string
-	Title       string
-	Artist      string
-	ArtURL      string
-	Autoplay    bool
+	// SegmentFormat is how an HLS stream's segments are said to be packed,
+	// empty where nothing was said, which a receiver takes for MPEG-TS.
+	SegmentFormat string
+	Title         string
+	Artist        string
+	ArtURL        string
+	Autoplay      bool
 }
 
 // mediaJSON mirrors the media object of LOAD and QUEUE_LOAD.
@@ -53,6 +56,8 @@ type mediaJSON struct {
 	ContentID   string        `json:"contentId"`
 	ContentType string        `json:"contentType"`
 	StreamType  string        `json:"streamType"`
+	HLSAudio    string        `json:"hlsSegmentFormat"`
+	HLSVideo    string        `json:"hlsVideoSegmentFormat"`
 	Metadata    *metadataJSON `json:"metadata"`
 }
 
@@ -506,6 +511,10 @@ func loadedItem(m mediaJSON, autoplay bool) LoadedItem {
 		ContentType: m.ContentType,
 		StreamType:  m.StreamType,
 		Autoplay:    autoplay,
+	}
+	// Both are asked for, whether or not the stream has pictures.
+	if m.HLSAudio == m.HLSVideo {
+		item.SegmentFormat = m.HLSAudio
 	}
 	if m.Metadata != nil {
 		item.Title = m.Metadata.Title

@@ -815,6 +815,28 @@ func TestTimelineForCarriesCrossfadeAndGain(t *testing.T) {
 		t.Fatalf("levelled mint did not carry the crossfade: %s", on)
 	}
 
+	// The level a queue already has is kept, but for what would clip one of
+	// these, and is nothing to a listener who levels nothing.
+	for _, c := range []struct {
+		opts TimelineOptions
+		gain string
+		says *float64
+	}{
+		{TimelineOptions{ReplayGain: true, GainDB: new(-3.25)}, "-3.25", new(-3.25)},
+		{TimelineOptions{ReplayGain: true, GainDB: new(11.9)}, "11", new(11.0)},
+		{TimelineOptions{ReplayGain: true, GainDB: new(0.0)}, "off", new(0.0)},
+		{TimelineOptions{GainDB: new(-3.25)}, "off", nil},
+	} {
+		signedFor(c.opts, c.gain)
+		res, err := b.TimelineFor(context.Background(), "us-alice", members, c.opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (res.GainDB == nil) != (c.says == nil) || c.says != nil && *res.GainDB != *c.says {
+			t.Errorf("rendered at gain=%s and says %v", c.gain, res.GainDB)
+		}
+	}
+
 	// Asking to level a queue nothing has measured is not an error and
 	// not a guess: it renders as mastered.
 	unmeasured := []TimelineMember{{PID: "tr-one", Src: Source{Path: path, DurationMS: 60000}}}
@@ -824,6 +846,9 @@ func TestTimelineForCarriesCrossfadeAndGain(t *testing.T) {
 	}
 	if res.JobPID != "" {
 		t.Fatal("unexpected job")
+	}
+	if res.GainDB != nil {
+		t.Fatalf("says it is levelled at %v, which would be kept once it is measured", *res.GainDB)
 	}
 	b.tl.mu.Lock()
 	st := b.tl.stash[timelineKey("digest123", renderKey("aac", "off", 0, 0))]

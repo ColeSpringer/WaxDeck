@@ -16,6 +16,9 @@ class ScriptedPlatform extends JustAudioPlatform {
   /// decode: the element's error event first, then the thrown failure.
   bool refuseLoads;
 
+  /// The length of whatever it loads; null for a live stream.
+  Duration? length = const Duration(minutes: 3);
+
   /// Holds the next player's start until the test completes it, as a slow
   /// native start does. One-shot.
   Completer<void>? initGate;
@@ -79,6 +82,27 @@ class ScriptedPlayer extends AudioPlayerPlatform {
   final List<Duration?> loadStarts = <Duration?>[];
   final List<Duration?> seeks = <Duration?>[];
 
+  /// Every URL put behind the item playing, in order.
+  final List<String> prepared = <String>[];
+
+  /// The plays, pauses and seeks this player was asked for, in order.
+  final List<String> transport = <String>[];
+
+  /// What the backend reports once asked to seek, as ExoPlayer leaves its
+  /// ended state for the place asked for. Null reports nothing, as the mpv
+  /// bridge does once a file has ended.
+  void Function(ScriptedPlayer player, Duration to)? onSeek;
+
+  /// How long a pause takes to answer.
+  Completer<void>? pauseGate;
+
+  /// Turns the next start down, as a browser does one no gesture led to. A
+  /// clip then answers no start again, just_audio_web's player of one taking
+  /// itself for playing. One-shot.
+  bool refuseNextPlay = false;
+  bool _stuck = false;
+  bool _clip = false;
+
   int get loads => loadStarts.length;
 
   /// Every URL a load asked this player for, in order.
@@ -96,6 +120,7 @@ class ScriptedPlayer extends AudioPlayerPlatform {
     ProcessingStateMessage state = ProcessingStateMessage.ready,
     Duration position = Duration.zero,
     Duration buffered = Duration.zero,
+    Duration? duration,
     int? errorCode,
     String? errorMessage,
   }) {
@@ -108,7 +133,7 @@ class ScriptedPlayer extends AudioPlayerPlatform {
         updateTime: DateTime.now(),
         updatePosition: position,
         bufferedPosition: buffered,
-        duration: const Duration(minutes: 3),
+        duration: duration ?? _platform.length,
         icyMetadata: null,
         currentIndex: 0,
         androidAudioSessionId: null,
@@ -146,6 +171,13 @@ class ScriptedPlayer extends AudioPlayerPlatform {
 
   @override
   Future<LoadResponse> load(LoadRequest request) async {
+    _stuck = false;
+    _clip = switch (request.audioSourceMessage) {
+      ConcatenatingAudioSourceMessage(:final children) => children.any(
+        (child) => child is ClippingAudioSourceMessage,
+      ),
+      final source => source is ClippingAudioSourceMessage,
+    };
     loadedSources.addAll(_leaves(request.audioSourceMessage));
     loadStarts.add(request.initialPosition);
     final gate = _platform.loadGate;
@@ -156,19 +188,44 @@ class ScriptedPlayer extends AudioPlayerPlatform {
       throw PlatformException(code: '4', message: 'Failed to load URL');
     }
     emit();
-    return LoadResponse(duration: const Duration(minutes: 3));
+    return LoadResponse(duration: _platform.length);
   }
 
   @override
-  Future<PlayResponse> play(PlayRequest request) async => PlayResponse();
+  Future<PlayResponse> play(PlayRequest request) async {
+    if (_stuck) return PlayResponse();
+    if (refuseNextPlay) {
+      refuseNextPlay = false;
+      _stuck = _clip;
+      throw PlatformException(code: 'abort', message: 'no gesture led to it');
+    }
+    transport.add('play');
+    return PlayResponse();
+  }
 
   @override
-  Future<PauseResponse> pause(PauseRequest request) async => PauseResponse();
+  Future<PauseResponse> pause(PauseRequest request) async {
+    transport.add('pause');
+    await pauseGate?.future;
+    return PauseResponse();
+  }
 
   @override
   Future<SeekResponse> seek(SeekRequest request) async {
     seeks.add(request.position);
+    transport.add('seek ${request.position?.inSeconds}');
+    onSeek?.call(this, request.position ?? Duration.zero);
     return SeekResponse();
+  }
+
+  @override
+  Future<ConcatenatingInsertAllResponse> concatenatingInsertAll(
+    ConcatenatingInsertAllRequest request,
+  ) async {
+    prepared.addAll(
+      request.children.expand(_leaves).map((source) => source.uri),
+    );
+    return ConcatenatingInsertAllResponse();
   }
 
   @override

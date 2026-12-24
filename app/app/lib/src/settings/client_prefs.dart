@@ -287,11 +287,11 @@ final smartRewindProvider = NotifierProvider<SmartRewindSetting, SmartRewind>(
   SmartRewindSetting.new,
 );
 
-/// Whether gapless preloading waits for an unmetered connection.
+/// Whether preparing the next item waits for an unmetered connection.
 ///
-/// Off by default: preloading buffers one track thirty seconds early,
-/// which is a small enough spend that making every listener find this
-/// switch to get gapless playback would be the wrong trade.
+/// Off by default: that buffers one track thirty seconds early, which is a
+/// small enough spend that making every listener find this switch to have
+/// their transitions would be the wrong trade.
 class PreloadOnWifiOnly extends BoolSetting {
   @override
   String get settingKey => ClientSettingKeys.preloadOnWifiOnly;
@@ -304,30 +304,10 @@ final preloadOnWifiOnlyProvider = NotifierProvider<PreloadOnWifiOnly, bool>(
   PreloadOnWifiOnly.new,
 );
 
-/// Whether a music queue plays through one server-rendered stream in
-/// this browser.
-///
-/// Off by default, and the one playback switch that is a real choice
-/// rather than a preference: the gapless path asks the server to render
-/// the whole queue, which costs it work an ordinary listen does not,
-/// and the standard path plays everything this one does with a gap at
-/// each seam. Web only - every other platform crosses a boundary
-/// gaplessly already.
-class WebGapless extends BoolSetting {
-  @override
-  String get settingKey => ClientSettingKeys.webGapless;
-
-  @override
-  bool get defaultValue => false;
-}
-
-final webGaplessProvider = NotifierProvider<WebGapless, bool>(WebGapless.new);
-
-/// What the gapless switch's help says beyond the copy: null while
-/// nothing has gone wrong, an error code when the server or the browser
-/// turned the feature down. Written by the feeder and the engine, read
-/// by the settings row, so a switch that is on and doing nothing says
-/// why.
+/// Why this browser joins and fades no tracks although the account asks
+/// for it: an error code from the server or the engine, null while nothing
+/// has gone wrong. Written by the feeder, read by the music transition's
+/// row, so a choice that does nothing here says why.
 class WebGaplessStatus extends Notifier<String?> {
   @override
   String? build() => null;
@@ -357,8 +337,9 @@ int? streamQualityKbps(StreamQuality quality) => switch (quality) {
 /// connection where the platform cannot tell a metered one apart
 /// (desktop, web), which store and resolve this value alone.
 ///
-/// Auto by default: a cap is a deliberate trade (no gapless, no
-/// instant seek) that off-LAN listeners opt into.
+/// Auto by default: a cap is a deliberate trade (a re-encode, and in a
+/// browser a gap where one is not rendered ahead) that off-LAN listeners
+/// opt into.
 class StreamQualityWifi extends EnumSetting<StreamQuality> {
   @override
   String get settingKey => ClientSettingKeys.streamQualityWifi;

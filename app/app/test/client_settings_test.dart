@@ -554,9 +554,9 @@ void main() {
       // A web reload: the switch was set before it, and the first start
       // reads it once, before anything has watched it.
       final storage = FakeBrowserStorage()
-        ..values[ClientSettingKeys.webGapless] = 'true';
+        ..values[ClientSettingKeys.preloadOnWifiOnly] = 'true';
       final container = containerOver(BrowserClientSettingsStore(storage));
-      expect(container.read(webGaplessProvider), isTrue);
+      expect(container.read(preloadOnWifiOnlyProvider), isTrue);
     });
 
     test('a decode that throws on that first read is the default', () {

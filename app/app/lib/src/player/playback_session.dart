@@ -12,6 +12,7 @@ import 'smart_rewind.dart';
 // Most of the session's private machinery lives in the parts, as extensions
 // on it. A method handed to addListener or removeListener stays in the class:
 // an extension tear-off is never equal to another tear-off of the same member.
+part 'session/session_ahead.dart';
 part 'session/session_events.dart';
 part 'session/session_lifecycle.dart';
 part 'session/session_listen.dart';
@@ -35,6 +36,11 @@ class TimelineSlot {
   /// The member's own duration, which is what this item reports and
   /// what a finished listen is credited with.
   int get durationMs => media.memberDurationMs(member);
+
+  /// For how much of its head the member before it is still heard, fading
+  /// out: what the stream's own crossing is to sound like, and a start is not.
+  int get fadesInMs =>
+      member == 0 ? 0 : ((media.crossfadeSeconds ?? 0) * 1000).round();
 }
 
 /// How an item came to be over, for the layer that moves the queue.
@@ -45,6 +51,25 @@ enum SessionEnd {
   /// A play pressed on an end an armed stop was holding: whatever follows
   /// it plays, and with nothing following, the item again.
   heldEndPlayed,
+}
+
+/// The silence owed after an item that ended, for the start that follows it
+/// by itself. Counted from the end, so a load is part of it rather than on
+/// top of it.
+class SeamBreak {
+  SeamBreak(Duration length) {
+    _timer = Timer(length, end);
+  }
+
+  late final Timer _timer;
+  final _over = Completer<void>();
+
+  Future<void> get over => _over.future;
+
+  void end() {
+    _timer.cancel();
+    if (!_over.isCompleted) _over.complete();
+  }
 }
 
 /// How the item rests at its end, when it does.
@@ -111,7 +136,8 @@ class PlaybackSession {
     this.defaultVoiceBoost = false,
     this.smartRewind = SmartRewind.off,
     this.maxBitrateKbps,
-    this.timeline,
+    this._timeline,
+    this.renderFrom,
     this.listenOutbox,
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now,
@@ -134,8 +160,17 @@ class PlaybackSession {
   final ItemSummary item;
 
   /// The timeline member this item is, when a whole queue is playing as
-  /// one stream. Null is the ordinary path: one item, one stream URL.
-  final TimelineSlot? timeline;
+  /// one stream. Null is the ordinary path: one item, one stream URL, which
+  /// a member left for it ([leaveTimeline]) is on from then.
+  TimelineSlot? get timeline => _timeline;
+  TimelineSlot? _timeline;
+
+  /// Gives `load` a rendering that begins with this item, for a move to where
+  /// the one it is in still sounds the item before, and for a listener who
+  /// chose other seams ([renderAnew]). False where none could be had or
+  /// loaded: the item then plays on its own from there.
+  final Future<bool> Function(Future<void> Function(TimelineSlot slot) load)?
+  renderFrom;
   final String clientId;
 
   /// The sync engine, when this platform runs one: offline mutations
@@ -387,6 +422,28 @@ class PlaybackSession {
   /// Display-timeline position where playback rests on its own (the
   /// sleep timer's end of chapter); null when nothing is armed.
   int? _stopAtMs;
+
+  /// The seam this item is prepared to be passed into by, from [prepare] until
+  /// [takeOver]: its media goes behind the item playing, and the engine is
+  /// that item's.
+  Seam? _behind;
+
+  /// The book's next part, once the engine holds it, and the part that could
+  /// not be prepared, which is not asked for again.
+  _NextPart? _nextPart;
+  int? _unpreparedPart;
+
+  /// The silence a start or a replay of this session is waiting out.
+  SeamBreak? _rest;
+
+  /// Whether the item stands paused, by the listener or an interruption,
+  /// rather than stopped by its end or a failure.
+  bool _paused = true;
+
+  /// Where the item's audio ends as its player said while it played, for one
+  /// whose length nothing else knows. At a crossing the player already
+  /// speaks of the next item.
+  int _playedEndMs = 0;
 
   /// A stop at the end of the loaded media is under way: the media's own
   /// end, arriving meanwhile, belongs to that stop and is no roll-over.
@@ -675,9 +732,21 @@ class PlaybackSession {
   final StreamController<void> _timelineMoved =
       StreamController<void>.broadcast();
 
+  /// Fires as the display timeline moves under media that may play on
+  /// through it, the next part of a book run into: where the item stands is
+  /// another place, and nothing the engine says tells of it.
+  Stream<void> get timelineMoves => _timelineMoved.stream;
+
   void _announceTimelineMoved() {
     if (!_timelineMoved.isClosed) _timelineMoved.add(null);
   }
+
+  final StreamController<void> _settingsStored =
+      StreamController<void>.broadcast();
+
+  /// Fires once a rate or a boost the listener chose is stored, which another
+  /// episode of the show starts with.
+  Stream<void> get settingsStored => _settingsStored.stream;
 
   final StreamController<void> _mediaLoaded =
       StreamController<void>.broadcast();
@@ -720,14 +789,20 @@ class PlaybackSession {
   /// [autoplay] false loads and stops there, for a queue put back at
   /// launch: the item stands at its checkpoint until someone presses
   /// play.
-  Future<void> start({bool autoplay = true}) {
+  ///
+  /// [after] is what is left of the silence after the item before it, which
+  /// the start waits out once loaded, as part of the load.
+  Future<void> start({bool autoplay = true, SeamBreak? after}) {
     _engineOwners[engine] = this;
     // The first load is one under way like any other: a press made while
     // it resolves decides how it lands, and a seek waits for it.
     return _underway(
       initialPositionMs ?? 0,
       resume: autoplay,
-      load: () => _open(autoplay: autoplay),
+      load: () async {
+        await _open(autoplay: autoplay);
+        await _waitOut(after);
+      },
     );
   }
 
@@ -737,9 +812,8 @@ class PlaybackSession {
   /// nothing is resolved, loaded, or seeked here: the stream never
   /// stopped, and this session picks up accounting where it stands.
   ///
-  /// Only ever called for an item the preload admission policy let
-  /// through, which is why the book branch of [start] has no counterpart:
-  /// a book is never preloaded.
+  /// For music, which starts at its head at 1x: a spoken item prepares
+  /// itself instead ([SessionAhead.prepare]).
   Future<void> adopt(PlayInfo info) => _adopt(
     // A timeline member's info is the rendering's, which the feeder keeps
     // and nothing here can mint again.
@@ -848,10 +922,32 @@ class PlaybackSession {
         // Let go while the mint was out: loading now would put this item
         // over whatever took the engine.
         if (_disposed) return;
-        await _loadTimelineMedia(slot, at);
-        if (_disposed) return;
-        _moveTimeline(durationMs: slot.durationMs);
+        await _loadMember(slot, at);
       },
+    );
+  }
+
+  /// Opens the item on its own where it stands, playing or paused as it was,
+  /// for a listener who no longer has the queue played as one stream. The
+  /// listen goes on. Still a member afterwards where the item could not be
+  /// had, and at the end of one, with nothing left to hear.
+  Future<void> leaveTimeline() => _reopenMember();
+
+  /// The same in the rendering [renderFrom] now has for the item, for a
+  /// listener who changed how the queue's tracks pass into each other.
+  Future<void> renderAnew() => _reopenMember(rendered: true);
+
+  Future<void> _reopenMember({bool rendered = false}) async {
+    await landed;
+    if (_disposed ||
+        (rendered ? renderFrom : timeline) == null ||
+        engine.processingState == EngineProcessingState.completed) {
+      return;
+    }
+    await _reloadKeeping(
+      atMs: _startAt(displayPosition.inMilliseconds),
+      resume: engine.playing,
+      rendered: rendered,
     );
   }
 
@@ -897,6 +993,12 @@ class PlaybackSession {
       await replay();
       return;
     }
+    if (_streamStale && _over) {
+      // What waits behind it was asked for as long ago.
+      _holdEnd();
+      unawaited(_checkpoint());
+      return play();
+    }
     if (_streamStale) {
       // The rewind a long break earns is applied to the reload, so the
       // play that follows it does not seek a second time.
@@ -910,6 +1012,16 @@ class PlaybackSession {
       return;
     }
     await engine.play();
+  }
+
+  /// Whether the item was heard to its end, and the engine stands in the
+  /// silence behind it.
+  bool get _over {
+    final length = engine.duration;
+    return !_hasNextPart &&
+        length != null &&
+        length > Duration.zero &&
+        engine.position >= length;
   }
 
   /// A press of the one play/pause control: it reverses what the control
@@ -1021,6 +1133,7 @@ class PlaybackSession {
     // The end belonged to the play that reached it; one moved back from
     // there is listening again.
     _endedMs = null;
+    _finished = false;
     var targetMs = position.inMilliseconds < 0 ? 0 : position.inMilliseconds;
     final cutoff = _outroCutoffMs;
     if (cutoff != null && targetMs - _partStartMs < cutoff) _outroFired = false;
@@ -1042,6 +1155,8 @@ class PlaybackSession {
       if (landed) _announceSeekLanded();
       return landed;
     }
+    // One that had ended and is taken up again stands paused like any other.
+    _paused = !engine.playing;
     return await _moveTo(targetMs, resume: engine.playing) != _Moved.not;
   }
 
@@ -1103,8 +1218,10 @@ class PlaybackSession {
 
   /// Whether [targetMs] (display timeline) is out of the loaded media's
   /// reach by seeking: a cut stream answers no ranges, so it reaches only
-  /// what it has buffered, and never back before where it was cut.
+  /// what it has buffered, and never back before where it was cut. Nor is a
+  /// member's head reached where the one before it is heard fading out.
   bool _needsCut(int targetMs) {
+    if (targetMs < (timeline?.fadesInMs ?? 0)) return true;
     final info = _info;
     if (info == null || info.seekable) return false;
     if (!engine.seeksWithinUnrangedStream) return true;
@@ -1210,7 +1327,10 @@ class PlaybackSession {
   /// [AudioEnginePort.play]), and one that fails is announced on
   /// [sessionFailed] rather than thrown, for the reason [seek] gives:
   /// the transport's toggle and repeat-one both reach here unawaited.
-  Future<void> replay({bool play = true}) async {
+  ///
+  /// [after] is what is left of the silence after the play that ended, waited
+  /// out at the top as [start] does.
+  Future<void> replay({bool play = true, SeamBreak? after}) async {
     _atEnd = _AtEnd.none;
     _outroFired = false;
     _lastJumpedSpan = -1;
@@ -1229,6 +1349,10 @@ class PlaybackSession {
       _pendingSeekMs = 0;
       _resumeWanted = play;
       _markReopening();
+      return;
+    }
+    if (after != null) {
+      await _replayAfter(after);
       return;
     }
     // A stream whose token lapsed while the item sat at its end (a long
@@ -1345,7 +1469,11 @@ class PlaybackSession {
   Future<void> finishAtBoundary() {
     final end =
         _partStartMs +
-        (_loadedDurationMs > 0 ? _loadedDurationMs : item.durationMs);
+        [
+          _loadedDurationMs,
+          item.durationMs,
+          _playedEndMs,
+        ].firstWhere((ms) => ms > 0, orElse: () => 0);
     _end(end);
     return _shutdown(atMs: end, finished: true, stopEngine: false);
   }

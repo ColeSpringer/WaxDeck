@@ -2,10 +2,10 @@
 # Re-vendor the hls.js build the web app serves from its own origin.
 #
 # A browser's <audio> element takes one source, so a queue played
-# gaplessly is Media Source Extensions fed by hls.js. It is served from
-# this origin rather than a CDN - no third-party fetch, and it works on
-# a server with no route out - and injected only when a listener
-# switches gapless playback on, so an ordinary session never fetches it.
+# gaplessly or crossfaded is Media Source Extensions fed by hls.js. It is
+# served from this origin rather than a CDN - no third-party fetch, and it
+# works on a server with no route out - and injected only for a listener
+# who chose one of those, so an ordinary session never fetches it.
 #
 # The license travels beside it and is picked up by noticegen, which
 # puts it in the notices the binary prints; a vendored file with no
@@ -42,8 +42,8 @@ cp "$WORK/package/dist/hls.min.js" "$OUT/hls.min.js"
 --------------------------------------------------------------------------------
 
 hls.js $VERSION, vendored from the npm registry as dist/hls.min.js and served
-from this origin. It is loaded only when a listener switches gapless
-playback on, so an ordinary web session never fetches it.
+from this origin. It is loaded only when a listener's music runs together
+or fades, so an ordinary web session never fetches it.
 
 Regenerating: tools/fetch-hlsjs.sh [version], or by hand - fetch
 $TARBALL, take package/dist/hls.min.js

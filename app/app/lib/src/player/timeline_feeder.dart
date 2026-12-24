@@ -14,13 +14,17 @@ import 'playback_session.dart';
 /// duration.
 const int kTimelineMembers = 50;
 
+/// How far ahead of its seam a track is still moved to a rendering with other
+/// seams: about what the load takes.
+const kTakeOverLead = Duration(seconds: 1);
+
 /// One minted timeline and the queue entries it was minted for.
 ///
 /// Queue ids rather than pids: the same pid can sit in a queue twice,
 /// and what a member has to answer is "is *this* entry the one playing",
 /// which only the id can.
 class _Minted {
-  const _Minted(this.media, this.queueIds, this.pid, this.server);
+  const _Minted(this.media, this.queueIds, this.pid, this.server, this.fade);
 
   final TimelineMedia media;
   final List<String> queueIds;
@@ -32,7 +36,16 @@ class _Minted {
   /// Who minted it, and so who the slot goes back to.
   final WaxDeckRepository server;
 
+  /// The crossfade it was asked for with, in seconds.
+  final double fade;
+
   int indexOf(String queueId) => queueIds.indexOf(queueId);
+
+  /// Whether its tracks pass into each other as those of [other] do. Where
+  /// one fades for longer, a track in it begins that much further before the
+  /// end of the one ahead.
+  bool passesLike(_Minted other) =>
+      (media.crossfadeSeconds ?? 0) == (other.media.crossfadeSeconds ?? 0);
 }
 
 /// Keeps a queue rendered as one gapless stream, and hands the player
@@ -45,8 +58,9 @@ class _Minted {
 /// when a server cannot render one at all.
 ///
 /// Nothing here ever reloads mid-track except a timeline that stopped
-/// being servable. A queue edit mints a replacement and waits: the
-/// listener hears the swap at the seam they were going to hear anyway.
+/// being servable and one whose seams the listener changed. A queue edit
+/// mints a replacement and waits: the listener hears the swap at the seam
+/// they were going to hear anyway.
 class TimelineFeeder {
   TimelineFeeder({
     required this.repository,
@@ -55,8 +69,10 @@ class TimelineFeeder {
     required this.crossfadeSeconds,
     required this.maxBitrateKbps,
     required this.resolve,
+    required this.standing,
     this.onStatus,
     this.onRefusal,
+    this.onReshaped,
     this.remintDelay = const Duration(milliseconds: 750),
     this.measuringDelay = const Duration(seconds: 3),
   });
@@ -67,11 +83,12 @@ class TimelineFeeder {
   final WaxDeckRepository Function() repository;
   final AudioEnginePort engine;
 
-  /// Whether the listener has asked for this at all.
+  /// Whether the listener's music runs on from track to track, gaplessly or
+  /// in a crossfade, which is what a rendering is for.
   final bool Function() enabled;
 
-  /// The account's crossfade, which shapes the seams the mint returns.
-  final double? Function() crossfadeSeconds;
+  /// How long the seams fade for, zero for none.
+  final double Function() crossfadeSeconds;
 
   /// The quality ceiling this listener chose, null for unlimited. Not
   /// sent to the mint - a timeline has no bitrate parameter - but
@@ -83,6 +100,9 @@ class TimelineFeeder {
   /// music does. The controller's own resolver, cache included.
   final Future<ItemSummary?> Function(String pid) resolve;
 
+  /// The entry playing, and how far into it playback is.
+  final ({String queueId, Duration position})? Function() standing;
+
   /// Told what to say about gapless on this device: null when it is
   /// working, a reason when it is not.
   final void Function(String? reason)? onStatus;
@@ -92,6 +112,10 @@ class TimelineFeeder {
   /// partway through, where playback stopped. Told as it happens, not
   /// per track, so the listener hears it once.
   final void Function(String code, {required bool midStream})? onRefusal;
+
+  /// A rendering with the seams now wanted is here, and the item playing is
+  /// to go on in it from where it stands, which [slotFor] then answers.
+  final void Function()? onReshaped;
 
   /// How long a queue edit settles before a replacement is minted. A
   /// drag across a queue screen is many edits, and each one would
@@ -111,7 +135,11 @@ class TimelineFeeder {
   _Minted? _handedOff;
 
   Timer? _retry;
-  bool _minting = false;
+
+  /// The mints that are out. A replacement waits for them; what is to play
+  /// now does not, and makes them stale ([_starts]).
+  int _minting = 0;
+  int _starts = 0;
 
   /// Bumped by every teardown. A mint already awaiting cannot be
   /// cancelled, so the callback that installed it compares this and
@@ -125,6 +153,24 @@ class TimelineFeeder {
   /// every position tick would be a render a second for the rest of the
   /// track.
   String? _wanted;
+
+  /// How often the seams were changed ([reshape]): a mint begun before that is
+  /// of the old ones.
+  int _shape = 0;
+
+  /// Whether a listener whose track plays on its own chose to have the queue
+  /// rendered, and that has not been taken up yet.
+  bool _chosen = false;
+
+  /// Whether what is minted next is for the item playing to go on in at once.
+  bool get _takesUp {
+    final loaded = _loaded;
+    return loaded == null ? _chosen : loaded.fade != crossfadeSeconds();
+  }
+
+  /// How loud the queue is rendered and the entries it last was for, kept past
+  /// their rendering: a skip that begins another is not to change it.
+  ({Set<String> entries, double gainDb})? _level;
 
   /// What was last said about gapless on this device, so the same
   /// answer is not published twice.
@@ -153,24 +199,36 @@ class TimelineFeeder {
   bool holds(PlaybackSession session) =>
       _loaded != null && session.timeline != null;
 
+  /// Whether a start of [item] would ask for a timeline, so that preparing
+  /// it any other way would keep it off one.
+  bool takes(ItemSummary item) => _admits(item);
+
   /// The member [entry] should start on, minting a timeline for it when
-  /// nothing loaded holds it. Null means the ordinary per-item path:
-  /// the flag is off, the engine plays no timelines, the item is not
-  /// music, or a mint was refused.
+  /// nothing loaded holds it, or holds it only with the track before it
+  /// fading out there: a start is a cut. Null means the ordinary per-item
+  /// path: the listener's music has a pause between tracks, the engine plays
+  /// no timelines, no timeline can hold the item, or a mint was refused.
   Future<TimelineSlot?> slotFor(
     QueueEntry entry,
     ItemSummary item,
     QueueState queue,
   ) async {
+    final start = ++_starts;
+    // The start itself asks for the seams wanted now.
+    _chosen = false;
     _flushHandedOff();
-    if (!_admits(item)) return null;
+    if (!_admits(item)) {
+      if (!enabled()) _retire();
+      return null;
+    }
     final generation = _generation;
     if (!await _engineCanPlay()) return null;
-    final held = _slotIn(_loaded, entry);
-    if (held != null) return held;
-    // A replacement minted while the outgoing timeline played on: if
-    // this start landed on it, it is simply the timeline now.
-    final promoted = _slotIn(_pending, entry);
+    // What is playing goes first, where its seams are still the ones asked
+    // for. Then a replacement minted while it played on: if this start
+    // landed on that, it is simply the timeline now.
+    final held = _slotIn(_loaded, entry, start: true);
+    if (held != null && _loaded!.fade == crossfadeSeconds()) return held;
+    final promoted = _slotIn(_pending, entry, start: true);
     if (promoted != null) {
       // Handed off rather than let go of. The caller loads the promoted
       // rendering after this returns, and a slot is per listener: a
@@ -183,20 +241,34 @@ class TimelineFeeder {
       _handedOff = _loaded;
       _loaded = _pending;
       _pending = null;
+      _forgetRemint();
       return promoted;
     }
     final minted = await _mintFrom(queue, entry);
-    if (minted == null) return null;
-    if (generation != _generation) {
+    if (minted == null) {
+      // Of the old seams, where there is no other.
+      return start == _starts ? _slotIn(_loaded, entry, start: true) : null;
+    }
+    if (generation != _generation || start != _starts) {
       // Cleared while the mint was out (a station took the engine, the
-      // queue stopped): the start it was for is gone, so is its slot.
-      _release(minted);
+      // queue stopped), or skipped past: the start it was for is gone, so
+      // is its slot.
+      _replace(minted, _loaded);
       return null;
     }
     _releaseAll([_loaded, _pending], keeping: minted);
     _loaded = minted;
     _pending = null;
+    _forgetRemint();
     return _slotIn(minted, entry);
+  }
+
+  /// Lets go of a re-mint that waits, which is of the queue before what now
+  /// plays was rendered.
+  void _forgetRemint() {
+    _retry?.cancel();
+    _retry = null;
+    _chosen = false;
   }
 
   /// The member [entry] is on the loaded timeline, without minting.
@@ -253,6 +325,9 @@ class TimelineFeeder {
     if (ahead < loaded.queueIds.length &&
         loaded.queueIds[ahead] == next.queueId) {
       _wanted = null;
+      // Still of the old seams ([reshape]): what was to replace it could not
+      // be had, or came too late in the track before, and is asked for again.
+      if (_takesUp) _scheduleRemint(queue);
       return (
         entry: next,
         info: _infoFor(next.pid, TimelineSlot(loaded.media, ahead)),
@@ -267,15 +342,88 @@ class TimelineFeeder {
     }
     if (_wanted == next.queueId) return null;
     _wanted = next.queueId;
-    // A next item no timeline can hold - a podcast, a book - is not
-    // worth a render: the run would stop before it and hand back the
-    // rendering already loaded. Resolved rather than assumed, and
-    // cached by the resolver, so this costs nothing after the first
-    // tick.
+    // A next item no timeline can hold - a podcast, a book, a track too
+    // short for the fade - is not worth a render: the run would stop before
+    // it and hand back the rendering already loaded. Resolved rather than
+    // assumed, and cached by the resolver, so this costs nothing after the
+    // first tick.
     final item = await resolve(next.pid);
-    if (item == null || item.mediaType != MediaType.music) return null;
+    if (item == null || !_holds(item)) return null;
     _scheduleRemint(queue);
     return null;
+  }
+
+  /// The seam the loaded stream comes to next: how far off it is, and whether
+  /// the member after it fades in over the end of the one playing. Null where
+  /// the stream ends with that one.
+  ({Duration left, bool fades})? get seamAhead {
+    final media = _loaded?.media;
+    final engine = _timelineEngine;
+    if (media == null || engine?.loadedTimeline?.url != media.url) return null;
+    final member = engine!.currentMember;
+    if (member + 1 >= media.members.length) return null;
+    final seam = media.memberPosition(member, media.seamMs(member));
+    return (
+      left: Duration(milliseconds: seam) - engine.position,
+      fades: TimelineSlot(media, member + 1).fadesInMs > 0,
+    );
+  }
+
+  /// The listener chose other seams: the queue is minted with those from the
+  /// entry playing on, in a rendering or on its own, and that goes on in it
+  /// from where it stands ([onReshaped]). Changed back before that, what plays
+  /// is right again. Answers whether a replacement was let go of, and with it
+  /// what [armNext] found on it.
+  bool reshape(QueueState queue) {
+    if (_off || _timelineEngine == null) return false;
+    final loaded = _loaded;
+    _shape++;
+    _forgetRemint();
+    final dropped = _pending != null;
+    _replace(_pending, loaded);
+    _pending = null;
+    // An entry waiting for a replacement asks for it again.
+    _wanted = null;
+    if (enabled() && queue.nextEntry != null) {
+      _chosen = loaded == null;
+      if (_takesUp) _scheduleRemint(queue);
+    }
+    return dropped;
+  }
+
+  /// Whether the item playing can go on in [minted] from where it stands: it
+  /// begins with that item, has one after it, and the seam is not as good as
+  /// there, in it or in the rendering playing. At the seam it would be too
+  /// late: with another fade, the end of the track before would be heard twice,
+  /// or not at all.
+  bool _takesOver(_Minted minted) {
+    final at = standing();
+    if (at == null ||
+        minted.queueIds.length < 2 ||
+        minted.queueIds.first != at.queueId) {
+      return false;
+    }
+    final loaded = _loaded;
+    final engine = _timelineEngine;
+    // Crossed into the next one, which is yet to be told.
+    if (loaded != null &&
+        engine?.loadedTimeline?.url == loaded.media.url &&
+        loaded.queueIds[engine!.currentMember] != at.queueId) {
+      return false;
+    }
+    final left = Duration(milliseconds: minted.media.seamMs(0)) - at.position;
+    return left > kTakeOverLead && (seamAhead?.left ?? left) > kTakeOverLead;
+  }
+
+  /// How long the track before the one playing is still heard, fading out.
+  Duration get _fadeLeft {
+    final media = _loaded?.media;
+    final engine = _timelineEngine;
+    if (media == null || engine?.loadedTimeline?.url != media.url) {
+      return Duration.zero;
+    }
+    final fades = TimelineSlot(media, engine!.currentMember).fadesInMs;
+    return Duration(milliseconds: fades) - engine.position;
   }
 
   /// Puts the stream back at the head of the member it has just run
@@ -286,7 +434,8 @@ class TimelineFeeder {
   /// repeat one has no next entry to arm, so the seam arrives with
   /// nothing to cross into and the listener hears the head of the track
   /// after theirs. Rewound before the queue is told anything; the
-  /// restart that follows is the ordinary repeat.
+  /// restart that follows is the ordinary repeat. A member that fades in is
+  /// started on a stream of its own, and is silent until that has loaded.
   void rewindMember() {
     final loaded = _loaded;
     final engine = _timelineEngine;
@@ -297,7 +446,11 @@ class TimelineFeeder {
     if (engine.loadedTimeline?.url != loaded.media.url) return;
     final back = engine.currentMember - 1;
     if (back < 0) return;
-    unawaited(engine.seekToMember(back, Duration.zero));
+    unawaited(
+      TimelineSlot(loaded.media, back).fadesInMs > 0
+          ? engine.pause()
+          : engine.seekToMember(back, Duration.zero),
+    );
   }
 
   /// Swaps to a replacement timeline as the crossing into [entry]
@@ -358,10 +511,10 @@ class TimelineFeeder {
       clear();
       return false;
     }
-    // A stream can outlive the reason it exists: the switch goes off,
-    // or a server says it renders none, while a timeline loaded earlier
-    // plays on to the end of its track. Losing that one is not a reason
-    // to mint another.
+    // A stream can outlive the reason it exists: the listener goes to
+    // Standard, or a server says it renders none, while a timeline loaded
+    // earlier plays on to the end of its track. Losing that one is not a
+    // reason to mint another.
     if (_off || !enabled()) {
       clear();
       return false;
@@ -369,7 +522,9 @@ class TimelineFeeder {
     final outgoing = <_Minted?>[_loaded, _pending];
     _loaded = null;
     _pending = null;
+    _forgetRemint();
     final generation = _generation;
+    _starts++;
     // After the mint rather than before it, so the pid it answers is
     // known: a re-mint of a queue the server still holds answers the
     // same one.
@@ -419,6 +574,13 @@ class TimelineFeeder {
     if (refusal.status == 429 && code != null) _busy(code);
   }
 
+  /// The listener chose anew how music passes on: that the server was too
+  /// busy for what they had before says nothing about it. What these two
+  /// ends cannot do at all stays said.
+  void chosenAnew() {
+    if (!_off) _say(null);
+  }
+
   /// The queue plays one track at a time because the server's transcode
   /// limit turned a rendering down. Said once, not per track.
   void _busy(String code) {
@@ -426,11 +588,22 @@ class TimelineFeeder {
     _say(code);
   }
 
+  /// Lets go of the renderings of a listener who no longer has any: the
+  /// start that follows plays the item on its own, and the one playing until
+  /// it does goes back once that has loaded ([started]).
+  void _retire() {
+    _forgetRemint();
+    _replace(_pending, _loaded);
+    _pending = null;
+    _handedOff = _loaded;
+    _loaded = null;
+    _wanted = null;
+  }
+
   /// Drops everything. The engine is stopped by whoever called this.
   void clear() {
     _generation++;
-    _retry?.cancel();
-    _retry = null;
+    _forgetRemint();
     _releaseAll([_handedOff, _loaded, _pending]);
     _handedOff = null;
     _loaded = null;
@@ -557,11 +730,21 @@ class TimelineFeeder {
     if (_off || !enabled()) return false;
     if (_timelineEngine == null) return false;
     if (_engineReady == false) return false;
-    // Music only, for the same reason the preload window is music only:
-    // spoken word carries per-item speed and trimming that a seam
-    // inside one stream cannot apply, and a book rolls its parts inside
-    // one session already.
-    return item.mediaType == MediaType.music;
+    return _holds(item);
+  }
+
+  /// Whether a rendering can have [item] in it, with a fade on [sides] of it.
+  ///
+  /// Music only: spoken word carries per-item speed and trimming that a seam
+  /// inside one stream cannot apply, and a book rolls its parts inside one
+  /// session already. And only a track long enough for its fades: the server
+  /// refuses the whole rendering over one that is not, which would leave
+  /// every seam of the queue with a gap. The tick over is what the catalog's
+  /// length and the engine's own measure of it part by.
+  bool _holds(ItemSummary item, {int sides = 1}) {
+    if (item.mediaType != MediaType.music) return false;
+    final fades = crossfadeSeconds() * 1000 * sides;
+    return fades == 0 || item.durationMs <= 0 || item.durationMs > fades + 100;
   }
 
   /// The decodable formats a listener who set a quality ceiling is
@@ -581,10 +764,14 @@ class TimelineFeeder {
     return lossy.isEmpty ? formats : lossy;
   }
 
-  TimelineSlot? _slotIn(_Minted? held, QueueEntry entry) {
+  /// The member [entry] is on [held], if it is; for a [start], only one that
+  /// does not fade in.
+  TimelineSlot? _slotIn(_Minted? held, QueueEntry entry, {bool start = false}) {
     if (held == null) return null;
     final member = held.indexOf(entry.queueId);
-    return member < 0 ? null : TimelineSlot(held.media, member);
+    if (member < 0) return null;
+    final slot = TimelineSlot(held.media, member);
+    return start && slot.fadesInMs > 0 ? null : slot;
   }
 
   /// What a member would have answered had it been resolved on its own.
@@ -599,13 +786,12 @@ class TimelineFeeder {
 
   /// Mints over the run of consecutive music entries beginning at
   /// [entry]. The run stops at the first thing a timeline cannot hold,
-  /// so a podcast in the middle of a queue simply ends the render
-  /// rather than refusing it.
+  /// so a podcast or a very short track in the middle of a queue simply
+  /// ends the render rather than refusing it.
   Future<_Minted?> _mintFrom(QueueState queue, QueueEntry entry) async {
-    if (_minting) return null;
     final start = queue.entries.indexWhere((e) => e.queueId == entry.queueId);
     if (start < 0) return null;
-    _minting = true;
+    _minting++;
     final generation = _generation;
     try {
       final run = await _musicRun(queue, start);
@@ -614,11 +800,26 @@ class TimelineFeeder {
         _timelineEngine?.supportedTimelineFormats,
       );
       final server = repository();
+      final fade = crossfadeSeconds();
+      final level = _level;
+      final leveled =
+          level != null &&
+          queue.entries.any((e) => level.entries.contains(e.queueId));
       final tl = await server.createQueueTimeline(
         <String>[for (final e in run) e.pid],
-        crossfadeSeconds: crossfadeSeconds(),
+        crossfadeSeconds: fade,
+        gainDb: leveled ? level.gainDb : null,
         formats: decodable,
       );
+      _level = switch (tl.gainDb) {
+        // The first of the queue's: one lowered since is only so for a loud
+        // track in it.
+        final gainDb? => (
+          entries: {for (final e in run) e.queueId},
+          gainDb: leveled ? level.gainDb : gainDb,
+        ),
+        null => null,
+      };
       // What came back, not what was asked for. A server that can
       // produce none of them falls back to its own ladder and says so
       // in the answer, and playing that is silence with nothing to
@@ -648,6 +849,7 @@ class TimelineFeeder {
         <String>[for (final e in run) e.queueId],
         tl.pid,
         server,
+        fade,
       );
     } on WaxDeckApiException catch (e) {
       _handleMintRefusal(e, queue, entry, cleared: generation != _generation);
@@ -658,7 +860,7 @@ class TimelineFeeder {
       debugPrint('timeline mint failed: $error');
       return null;
     } finally {
-      _minting = false;
+      _minting--;
     }
   }
 
@@ -686,9 +888,9 @@ class TimelineFeeder {
       case 429:
         // The server's transcode limit, met at the mint. Not sticky -
         // it is about how busy the server is, not about this queue -
-        // but said, because a switch that is on and doing nothing has
-        // to explain itself. The next mint that lands clears it. Not
-        // said for a cleared queue, which nothing plays any more.
+        // but said, because a choice that does nothing has to explain
+        // itself. The next mint that lands clears it. Not said for a
+        // cleared queue, which nothing plays any more.
         if (!cleared) _busy(e.code);
       default:
         // A queue this server cannot render as one stream (409), a bad
@@ -702,10 +904,22 @@ class TimelineFeeder {
     if (_off) return;
     _retry?.cancel();
     final generation = _generation;
-    _retry = Timer(delay ?? remintDelay, () async {
+    var wait = delay ?? remintDelay;
+    // It would cut off a track still fading out.
+    if (_takesUp && _fadeLeft > wait) wait = _fadeLeft;
+    _retry = Timer(wait, () async {
       _retry = null;
       final entry = queue.currentEntry;
-      if (entry == null) return;
+      // Of an answer to a mint made before the listener wanted none.
+      if (entry == null || !enabled()) return;
+      // One at a time, and the one out may be of what this replaces.
+      if (_minting > 0) {
+        _scheduleRemint(queue);
+        return;
+      }
+      final shape = _shape;
+      final starts = _starts;
+      if (!await _engineCanPlay()) return;
       final minted = await _mintFrom(queue, entry);
       if (minted == null) return;
       if (generation != _generation) {
@@ -718,12 +932,26 @@ class TimelineFeeder {
         _release(minted);
         return;
       }
+      if (shape != _shape || starts != _starts) {
+        // The change has asked for its own, or wants none, and what was
+        // started meanwhile is of the queue as it was then.
+        _replace(minted, _loaded);
+        return;
+      }
+      final loaded = _loaded;
+      final reshaped = loaded == null ? _chosen : !minted.passesLike(loaded);
+      if (reshaped && !_takesOver(minted)) {
+        _replace(minted, loaded);
+        return;
+      }
       // Held rather than installed: the stream playing is the one the
       // listener is hearing, and the swap belongs at a seam. A
       // replacement this one displaces was never played, so its slot
       // goes straight back.
       _replace(_pending, minted);
       _pending = minted;
+      _chosen = false;
+      if (reshaped) onReshaped?.call();
     });
   }
 
@@ -744,8 +972,10 @@ class TimelineFeeder {
     final run = <QueueEntry>[];
     for (var i = 0; i < window.length; i++) {
       final item = items[i];
-      if (item == null || item.mediaType != MediaType.music) break;
+      if (item == null || !_holds(item)) break;
       run.add(window[i]);
+      // Long enough to be faded into and not out of as well: the last.
+      if (i > 0 && !_holds(item, sides: 2)) break;
     }
     return run;
   }

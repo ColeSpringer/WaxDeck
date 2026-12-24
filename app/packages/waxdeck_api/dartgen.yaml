@@ -504,6 +504,8 @@ enums:
   MetadataCommitPart.part: {as: MetadataCommitPartKind, add: [unknown], fallback: unknown}
   MetadataCommitPart.status: {as: MetadataCommitStatus, add: [unknown], fallback: unknown}
   MixBasis: {fallback: metadata}
+  Prefs.musicTransition: {as: MusicTransition, fallback: standard}
+  Prefs.spokenTransition: {as: SpokenTransition, fallback: standard}
   Prefs.theme: {as: ThemePref, fallback: system}
   # The listening record's own media type, which carries `radio` where
   # MediaType carries only the item kinds. Unknown falls to `music`, as

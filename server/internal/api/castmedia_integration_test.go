@@ -2,14 +2,22 @@ package api
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
+	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/colespringer/waxdeck/fixtures"
+	"github.com/colespringer/waxdeck/server/internal/bridge/flow"
 	"github.com/colespringer/waxdeck/server/internal/connect"
+	"github.com/colespringer/waxdeck/server/internal/db"
+	"github.com/colespringer/waxdeck/server/internal/service"
 )
 
 // castResolver rebuilds the resolver the harness wired into connect, so
@@ -316,7 +324,7 @@ func TestStreamItemsSplitsAMultiPartBook(t *testing.T) {
 
 	// The timeline is off for such a queue: parts have a reading order
 	// one continuous stream cannot carry.
-	tm, err := r.Timeline(context.Background(), adminUserID(t, h), entries, h.ts.URL)
+	tm, err := r.Timeline(context.Background(), adminUserID(t, h), entries, 0, 0, h.ts.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -405,8 +413,9 @@ func TestCastTimelineChecksEveryEntry(t *testing.T) {
 	items := h.items(t, "?mediaType=music").Items
 	id, _, _ := mediaListener(t, h, "caster", nil)
 	entries := []connect.QueueEntry{{PID: items[0].Pid}, {PID: items[1].Pid}}
+	setPrefs(t, h, id, service.Prefs{MusicTransition: service.TransitionGapless})
 	r := castResolver(h)
-	if tm, err := r.Timeline(ctx, id, entries, h.ts.URL); err != nil || tm == nil {
+	if tm, err := r.Timeline(ctx, id, entries, 0, 0, h.ts.URL); err != nil || tm == nil {
 		t.Fatalf("a visible queue's timeline = %v, %v", tm, err)
 	}
 
@@ -416,7 +425,303 @@ func TestCastTimelineChecksEveryEntry(t *testing.T) {
 	wantStatus(t, h.patchJSON(t, "/api/v1/users/"+id, map[string]any{
 		"libraryAccess": map[string]any{"mode": "granted", "libraryPids": []string{lib.Pid}},
 	}), 200, "narrowing the grant")
-	if tm, err := r.Timeline(ctx, id, entries, h.ts.URL); tm != nil {
+	if tm, err := r.Timeline(ctx, id, entries, 0, 0, h.ts.URL); tm != nil {
 		t.Errorf("a queue its owner can no longer see minted a timeline (%v)", err)
+	}
+}
+
+// setPrefs stores p as the account's whole preference document.
+func setPrefs(t *testing.T, h *harness, userID string, p service.Prefs) {
+	t.Helper()
+	uc, err := h.svc.Grants.UserCtxByID(context.Background(), userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.Identity.PutPrefs(context.Background(), uc, p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A cast queue is one rendered stream only where its owner's music joins
+// or fades between tracks: standard is the device's own break, and spoken
+// word is never rendered into a queue, whose one fade covers every seam.
+func TestCastTimelineFollowsTheMusicTransition(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	ctx := context.Background()
+	if _, err := fixtures.GenerateBook(h.library); err != nil {
+		t.Fatal(err)
+	}
+	h.rescanAndWait(t)
+	owner := adminUserID(t, h)
+	music := castEntries(t, h, "Alpha Song", "Bravo Song")
+	book := h.items(t, "?mediaType=audiobook").Items[0]
+	r := castResolver(h)
+
+	for _, c := range []struct {
+		name    string
+		prefs   service.Prefs
+		entries []connect.QueueEntry
+		renders bool
+		fade    string
+	}{
+		{"nothing chosen", service.Prefs{}, music, false, ""},
+		{"standard", service.Prefs{MusicTransition: service.TransitionStandard, CrossfadeSeconds: 8}, music, false, ""},
+		{"gapless, a length left over", service.Prefs{MusicTransition: service.TransitionGapless, CrossfadeSeconds: 8}, music, true, ""},
+		// The shorter of the two lasts two seconds, and half of it is all
+		// the fade it can carry.
+		{"crossfade", service.Prefs{MusicTransition: service.TransitionCrossfade, CrossfadeSeconds: 2}, music, true, "0.9"},
+		{"crossfade of no named length", service.Prefs{MusicTransition: service.TransitionCrossfade}, music, true, "0.9"},
+		{"a book among the music", service.Prefs{MusicTransition: service.TransitionGapless}, append(slices.Clone(music), connect.QueueEntry{PID: book.Pid}), false, ""},
+	} {
+		setPrefs(t, h, owner, c.prefs)
+		tm, err := r.Timeline(ctx, owner, c.entries, 0, 0, h.ts.URL)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if (tm != nil) != c.renders {
+			t.Fatalf("%s: rendered %v, want %v", c.name, tm != nil, c.renders)
+		}
+		if tm == nil {
+			continue
+		}
+		u, err := url.Parse(tm.Item.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The rendering key is format, gain, and fade.
+		key := strings.Split(u.Query().Get("rk"), "~")
+		if len(key) != 3 || key[2] != c.fade && (c.fade != "" || key[2] != "0") {
+			t.Fatalf("%s: rendering key %q, want a fade of %q", c.name, key, c.fade)
+		}
+		if fade, _ := strconv.ParseFloat(key[2], 64); float64(tm.FadeMS) != fade*1000 {
+			t.Errorf("%s: says it fades for %d ms, want %s s", c.name, tm.FadeMS, key[2])
+		}
+	}
+}
+
+// Under Standard a cast queue goes out item by item, each as the file the
+// receiver decodes or as that item's own rendering.
+func TestStreamItemsSendsAChromecastWhatItDecodes(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	specs := []fixtures.Spec{
+		{Name: "itunes rip", Codec: fixtures.CodecALAC, Duration: 3 * time.Second,
+			Tags: map[string]string{"TITLE": "Ripped Song", "ARTIST": "Ora Vance", "ALBUM": "The Rip"}},
+		{Name: "studio master", Codec: fixtures.CodecFLAC, SampleRate: 192_000, Duration: time.Second,
+			Tags: map[string]string{"TITLE": "Studio Master", "ARTIST": "Ora Vance", "ALBUM": "The Rip"}},
+	}
+	if _, err := fixtures.Generate(h.library, specs...); err != nil {
+		t.Fatal(err)
+	}
+	var parts []fixtures.Spec
+	for part := range 2 {
+		parts = append(parts, fixtures.Spec{
+			Name: fmt.Sprintf("%02d - Part", part+1), Codec: fixtures.CodecALAC, Duration: 2 * time.Second,
+			Tags: map[string]string{"TITLE": fmt.Sprintf("Part %d", part+1), "ARTIST": "Ora Vance", "ALBUM": "Lossless Book",
+				"GENRE": "Audiobook", "TRACKNUMBER": strconv.Itoa(part + 1)},
+		})
+	}
+	if _, err := fixtures.Generate(filepath.Join(h.library, "Ora Vance", "Lossless Book"), parts...); err != nil {
+		t.Fatal(err)
+	}
+	h.rescanAndWait(t)
+	entries := castEntries(t, h, "Alpha Song", "Ripped Song", "Studio Master")
+	for _, book := range h.items(t, "?mediaType=audiobook").Items {
+		entries = append(entries, connect.QueueEntry{PID: book.Pid, Title: book.Title, DurationMS: book.DurationMs})
+	}
+	items, err := castResolver(h).StreamItems(t.Context(), adminUserID(t, h), entries,
+		connect.EndpointTarget{Kind: connect.KindCast}, h.ts.URL, 5*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 5 {
+		t.Fatalf("%d items for three tracks and a book in two parts", len(items))
+	}
+	if items[0].MimeType != "audio/flac" || !strings.Contains(items[0].URL, "/media/stream?") {
+		t.Errorf("a FLAC goes as %s %s, want the file", items[0].MimeType, items[0].URL)
+	}
+	for i, what := range []string{"an ALAC", "a FLAC at 192 kHz", "a book's first part in ALAC", "its second"} {
+		item := items[i+1]
+		if item.MimeType != "application/vnd.apple.mpegurl" {
+			t.Errorf("%s goes as %s %s, want a rendering", what, item.MimeType, item.URL)
+			continue
+		}
+		resp, err := http.Get(item.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("the rendering of %s answers %d", what, resp.StatusCode)
+		}
+	}
+}
+
+// A crossfaded queue started part way in is rendered from there, and one
+// started past the fade, or without one, whole.
+func TestCastTimelineBeginsWhereAStartWouldSoundTheTrackBefore(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	owner := adminUserID(t, h)
+	music := castEntries(t, h, "Alpha Song", "Bravo Song")
+	r := castResolver(h)
+	fade := service.Prefs{MusicTransition: service.TransitionCrossfade, CrossfadeSeconds: 2}
+	for _, c := range []struct {
+		name       string
+		prefs      service.Prefs
+		index      int
+		positionMS int64
+		first      int
+		fades      bool
+	}{
+		{"the head of the queue", fade, 0, 0, 0, true},
+		{"the second track", fade, 1, 0, 1, true},
+		{"the second track, past its fade", fade, 1, 1_500, 0, true},
+		{"the second track, joined", service.Prefs{MusicTransition: service.TransitionGapless}, 1, 0, 0, false},
+	} {
+		setPrefs(t, h, owner, c.prefs)
+		tm, err := r.Timeline(t.Context(), owner, music, c.index, c.positionMS, h.ts.URL)
+		if err != nil || tm == nil {
+			t.Fatalf("%s: %v %v", c.name, tm, err)
+		}
+		if tm.First != c.first || len(tm.Boundaries) != len(music)-c.first || tm.Boundaries[0].PID != music[c.first].PID {
+			t.Errorf("%s: begins at %d with %d members, want %d", c.name, tm.First, len(tm.Boundaries), c.first)
+		}
+		if tm.Item.Title != music[c.first].Title {
+			t.Errorf("%s: called %q, want what it begins with", c.name, tm.Item.Title)
+		}
+		// What a seek reads to tell where a start would still sound the
+		// track before.
+		if (tm.FadeMS > 0) != c.fades {
+			t.Errorf("%s: says it fades for %d ms", c.name, tm.FadeMS)
+		}
+	}
+}
+
+// One level covers a queue, wherever its rendering begins: a skip that
+// begins another is not to make a track louder or quieter.
+func TestACastQueueKeepsItsLevelWhereverItBegins(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	owner := adminUserID(t, h)
+	music := castEntries(t, h, "Alpha Song", "Bravo Song")
+	peak := -14.0
+	for i, lufs := range []float64{-30, -22} {
+		src, err := h.svc.Playback.StreamSource(t.Context(), music[i].PID, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := h.store.PutSilenceMap(t.Context(), db.SilenceMap{EssenceHash: src.EssenceHash, Spans: "[]", IntegratedLUFS: &lufs, TruePeakDB: &peak}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setPrefs(t, h, owner, service.Prefs{MusicTransition: service.TransitionCrossfade, CrossfadeSeconds: 2, ReplayGain: true})
+	var levels []string
+	for index := range music {
+		tm, err := castResolver(h).Timeline(t.Context(), owner, music, index, 0, h.ts.URL)
+		if err != nil || tm == nil || tm.First != index {
+			t.Fatalf("from entry %d: %+v %v", index, tm, err)
+		}
+		u, err := url.Parse(tm.Item.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		levels = append(levels, strings.Split(u.Query().Get("rk"), "~")[1])
+	}
+	if levels[0] == "off" || levels[0] != levels[1] {
+		t.Errorf("rendered at %q from the first and from the second, want one level", levels)
+	}
+}
+
+// With nothing to convert it, what a Chromecast does not decode is not sent
+// to it, and says why.
+func TestStreamItemsSaysWhatAChromecastCannotPlay(t *testing.T) {
+	t.Parallel()
+	away := newHarness(t)
+	for _, c := range []struct {
+		name    string
+		h       *harness
+		feature string
+	}{
+		{"without an engine", newHarnessDirect(t), "cast-format"},
+		{"with the engine away", away, flow.FeatureStreamingEngine},
+	} {
+		if _, err := fixtures.Generate(c.h.library,
+			fixtures.Spec{Name: "itunes rip", Codec: fixtures.CodecALAC, Duration: time.Second,
+				Tags: map[string]string{"TITLE": "Ripped Song", "ARTIST": "Ora Vance", "ALBUM": "The Rip"}},
+			fixtures.Spec{Name: "studio master", Codec: fixtures.CodecFLAC, SampleRate: 192_000, Duration: time.Second,
+				Tags: map[string]string{"TITLE": "Studio Master", "ARTIST": "Ora Vance", "ALBUM": "The Rip"}},
+		); err != nil {
+			t.Fatal(err)
+		}
+		var parts []fixtures.Spec
+		for part := range 2 {
+			parts = append(parts, fixtures.Spec{Name: fmt.Sprintf("%02d - Part", part+1), Codec: fixtures.CodecALAC, Duration: time.Second,
+				Tags: map[string]string{"TITLE": fmt.Sprintf("Part %d", part+1), "ARTIST": "Ora Vance", "ALBUM": "Lossless Book",
+					"GENRE": "Audiobook", "TRACKNUMBER": strconv.Itoa(part + 1)}})
+		}
+		if _, err := fixtures.Generate(filepath.Join(c.h.library, "Ora Vance", "Lossless Book"), parts...); err != nil {
+			t.Fatal(err)
+		}
+		c.h.rescanAndWait(t)
+		entries := castEntries(t, c.h, "Alpha Song", "Ripped Song", "Studio Master")
+		for _, book := range c.h.items(t, "?mediaType=audiobook").Items {
+			entries = append(entries, connect.QueueEntry{PID: book.Pid})
+		}
+		if c.h == away {
+			takeEngineAway(t, away)
+		}
+		for _, kind := range []string{connect.KindCast, connect.KindDLNA} {
+			items, err := castResolver(c.h).StreamItems(t.Context(), adminUserID(t, c.h), entries,
+				connect.EndpointTarget{Kind: kind}, "", time.Hour)
+			if err != nil || len(items) != 5 {
+				t.Fatalf("%s, %s: %d items, %v", c.name, kind, len(items), err)
+			}
+			for i, item := range items {
+				var why connect.InvalidError
+				if refused := errors.As(item.Refusal, &why); refused != (kind == connect.KindCast && i > 0) {
+					t.Errorf("%s, %s: item %d refused %v", c.name, kind, i, item.Refusal)
+				} else if refused && (why.Code != "feature-unavailable" || why.Params["feature"] != c.feature || why.Params["pid"] != item.PID) {
+					t.Errorf("%s: item %d refused as %+v", c.name, i, why)
+				}
+			}
+		}
+	}
+}
+
+// A codec no scan read may be one it decodes: the file is worth a try.
+func TestAChromecastIsNotRefusedWhatNobodyKnows(t *testing.T) {
+	t.Parallel()
+	r := &ConnectResolver{}
+	if why := r.castRefusal("tr-1", flow.Source{Container: "mp4"}); why != nil {
+		t.Errorf("refused: %v", why)
+	}
+	if why := r.castRefusal("tr-1", flow.Source{Container: "mp4", Codec: "alac"}); why == nil {
+		t.Error("an ALAC is sent as it is")
+	}
+}
+
+func TestFadeAcrossFitsTheShortestTrack(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name  string
+		asked float64
+		ms    []int64
+		want  float64
+	}{
+		{"room for it everywhere", 12, []int64{180_000, 24_200, 240_000}, 12},
+		{"an interlude", 12, []int64{180_000, 10_000, 240_000}, 4.9},
+		{"a sting too short to fade", 6, []int64{180_000, 900, 240_000}, 0},
+		{"a length nobody knows", 6, []int64{180_000, 0}, 6},
+		{"no fade asked for", 0, []int64{180_000, 10_000}, 0},
+	} {
+		members := make([]flow.TimelineMember, len(c.ms))
+		for i, ms := range c.ms {
+			members[i].Src.DurationMS = ms
+		}
+		if got := fadeAcross(c.asked, members); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
 	}
 }

@@ -363,3 +363,48 @@ func TestWithCORSMatchesOriginConfiguredWithTrailingSlash(t *testing.T) {
 		t.Errorf("Access-Control-Allow-Origin = %q; want the slash tolerated", got)
 	}
 }
+
+// A cast receiver is a page on another origin that fetches an HLS stream by
+// script. It may read those wherever it is, on a server that names no origin
+// and on one that names others, and nothing else.
+func TestACastReceiverMayReadTheRenderedStreams(t *testing.T) {
+	const receiver = "https://www.gstatic.com"
+	for name, origins := range map[string][]string{"none named": nil, "another named": {"http://localhost:9180"}} {
+		mux := http.NewServeMux()
+		mux.Handle(hlsPath, forReceivers(&countingHandler{}))
+		mux.Handle("/", &countingHandler{})
+		front := withCORS(origins, mux)
+		ask := func(method, path string, headers ...string) http.Header {
+			req := httptest.NewRequest(method, path, nil)
+			req.Header.Set("Origin", receiver)
+			for i := 0; i < len(headers); i += 2 {
+				req.Header.Set(headers[i], headers[i+1])
+			}
+			rec := httptest.NewRecorder()
+			front.ServeHTTP(rec, req)
+			if rec.Code >= 300 {
+				t.Errorf("%s: %s %s answers %d", name, method, path, rec.Code)
+			}
+			return rec.Header()
+		}
+		h := ask(http.MethodGet, "/media/hls/master.m3u8?tl=a&mt=b")
+		if h.Get("Access-Control-Allow-Origin") != receiver || !slices.Contains(h.Values("Vary"), "Origin") {
+			t.Errorf("%s: a playlist answers %v", name, h)
+		}
+		h = ask(http.MethodOptions, "/media/hls/seg/0.m4s", "Access-Control-Request-Method", "GET", "Access-Control-Request-Headers", "range")
+		if h.Get("Access-Control-Allow-Origin") != receiver || h.Get("Access-Control-Allow-Headers") != "range" || h.Get("Access-Control-Allow-Methods") == "" {
+			t.Errorf("%s: a segment's preflight answers %v", name, h)
+		}
+		if h.Get("Access-Control-Allow-Credentials") != "" {
+			t.Errorf("%s: credentials are allowed", name)
+		}
+		if _, granted := ask(http.MethodGet, "/media/hls/master.m3u8", "Origin", "")["Access-Control-Allow-Origin"]; granted {
+			t.Errorf("%s: a request that names no origin is granted one", name)
+		}
+		for _, path := range []string{"/api/v1/items", "/media/stream?pid=tr-1", "/media/hlsx"} {
+			if h := ask(http.MethodGet, path); h.Get("Access-Control-Allow-Origin") != "" {
+				t.Errorf("%s: %s may be read from %s", name, path, h.Get("Access-Control-Allow-Origin"))
+			}
+		}
+	}
+}

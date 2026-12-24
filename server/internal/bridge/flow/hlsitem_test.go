@@ -1033,3 +1033,75 @@ func TestItemRenderingKeys(t *testing.T) {
 		}
 	}
 }
+
+// A Chromecast is handed a file it decodes as it is, and anything else as
+// the item's HLS presentation in AAC, which it can seek: a receiver sent
+// ALAC, or FLAC past what it decodes, plays nothing.
+func TestPlayInfoSendsAChromecastOnlyWhatItDecodes(t *testing.T) {
+	t.Parallel()
+	const length = 4 * 60 * 1000
+	for _, c := range []struct {
+		name  string
+		file  string
+		src   Source
+		boost bool
+		plays bool
+	}{
+		{"flac", "a.flac", Source{Codec: "flac", Container: "flac", SampleRate: 44100}, false, true},
+		{"flac at its limit", "a.flac", Source{Codec: "flac", Container: "flac", SampleRate: 96000}, false, true},
+		{"flac past it", "a.flac", Source{Codec: "flac", Container: "flac", SampleRate: 192000}, false, false},
+		{"mp3", "a.mp3", Source{Codec: "mp3", Container: "mp3", SampleRate: 44100}, false, true},
+		{"aac", "a.m4a", Source{Codec: "aac", Container: "mp4", SampleRate: 44100}, false, true},
+		{"alac beside it", "a.m4a", Source{Codec: "alac", Container: "mp4", SampleRate: 44100}, false, false},
+		{"opus", "a.opus", Source{Codec: "opus", Container: "ogg", SampleRate: 48000}, false, true},
+		{"wav", "a.wav", Source{Codec: "pcm", Container: "wav", SampleRate: 44100}, false, true},
+		{"aiff", "a.aiff", Source{Codec: "pcm", Container: "aiff", SampleRate: 44100}, false, false},
+		{"wavpack", "a.wv", Source{Codec: "wavpack", Container: "wavpack", SampleRate: 44100}, false, false},
+		{"a carved track", "a.flac", Source{Codec: "flac", Container: "flac", SampleRate: 44100, Virtual: true, FromSample: 44100, ToSample: 882000}, false, false},
+		{"a boosted episode", "a.mp3", Source{Codec: "mp3", Container: "mp3", SampleRate: 44100, SpokenWord: true, IntegratedLUFS: new(-24.0)}, true, false},
+	} {
+		c.src.DurationMS = length
+		src := cutSource(t, c.file, c.src)
+		opts := PlayOptions{Cast: true, VoiceBoost: c.boost, TTL: 5 * time.Hour}
+
+		b, sc, _ := newItemHLSBridge(t, src, itemCaps(true), nil)
+		info, err := b.PlayInfoFor(t.Context(), "us-1", "tr-1", opts)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if direct := info.MimeType != hlsMimeType; direct != c.plays {
+			t.Errorf("%s: %s as %s", c.name, info.URL, info.MimeType)
+		}
+		if !info.Seekable {
+			t.Errorf("%s: a stream the speaker cannot move in", c.name)
+		}
+		if c.plays {
+			if u, _ := url.Parse(info.URL); u.Query().Get("fmt") != "" {
+				t.Errorf("%s: encoded for nothing: %s", c.name, info.URL)
+			}
+			continue
+		}
+		if got := sc.lastSign().Params; got["format"] != "aac" || got["bitrate"] != "" {
+			t.Errorf("%s: rendered as %v", c.name, got)
+		}
+		b, sc, gate := newItemHLSBridge(t, src, itemCaps(true), nil)
+		gate.ceiling = 96
+		if _, err = b.PlayInfoFor(t.Context(), "us-1", "tr-1", opts); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if got := sc.lastSign().Params["bitrate"]; got != "96" {
+			t.Errorf("%s: an account held to 96 kbit/s is sent %q", c.name, got)
+		}
+
+		// An engine that segments nothing leaves the format every speaker
+		// plays.
+		b, _, _ = newItemHLSBridge(t, src, itemCaps(false), nil)
+		info, err = b.PlayInfoFor(t.Context(), "us-1", "tr-1", opts)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if info.MimeType != "audio/mpeg" {
+			t.Errorf("%s without HLS: %s", c.name, info.MimeType)
+		}
+	}
+}

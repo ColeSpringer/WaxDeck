@@ -323,6 +323,12 @@ final mediaSessionFeedProvider = Provider.autoDispose<MediaSessionFeed>((ref) {
     opening.removeListener(sayOpening);
     media.publishOpening(false);
   });
+  StreamSubscription<void>? moves;
+  ref.listen(nowPlayingProvider.select((now) => now.session), (_, session) {
+    unawaited(moves?.cancel());
+    moves = session?.timelineMoves.listen((_) => media.publishPosition());
+  }, fireImmediately: true);
+  ref.onDispose(() => unawaited(moves?.cancel()));
   ref.onDispose(feed.dispose);
   return feed;
 });

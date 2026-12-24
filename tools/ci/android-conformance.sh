@@ -15,9 +15,10 @@
 #
 # The budgets are multiples of a green run, not measurements of one:
 # with the Gradle build warmed before the emulator boots, a suite is a
-# minute or two of real-time playback, and one that is still going ten
-# minutes later has stopped. The launch that hung took 51 minutes to be
-# cancelled and left nothing; this is what it leaves now.
+# minute or two of real-time playback, the conformance one about five,
+# and one that is still going ten minutes later has stopped. The launch
+# that hung took 51 minutes to be cancelled and left nothing; this is
+# what it leaves now.
 set -euo pipefail
 
 usage="usage: android-conformance.sh <out-dir> <tone-url> <saf-probe-dir> [serial]"
@@ -337,7 +338,7 @@ suite() {
 }
 FLAGS=(-v --reporter expanded -d "$SERIAL" "--dart-define=WAXDECK_CONFORMANCE_MEDIA=$TONE")
 
-suite real_engine_conformance 720 flutter test "${FLAGS[@]}" \
+suite real_engine_conformance 900 flutter test "${FLAGS[@]}" \
   --file-reporter "json:$OUT/real_engine_conformance.report.json" \
   integration_test/real_engine_conformance_test.dart
 suite load_fault 600 flutter test "${FLAGS[@]}" \

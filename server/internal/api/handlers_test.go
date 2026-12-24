@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -831,6 +832,25 @@ func TestPrefsAcceptBestMatchRoundTrips(t *testing.T) {
 		map[string]any{}))
 	if _, ok := cleared["acceptBestMatch"]; ok {
 		t.Fatalf("cleared prefs = %+v, want acceptBestMatch absent", cleared)
+	}
+}
+
+func TestPrefsTransitionsRoundTrip(t *testing.T) {
+	t.Parallel()
+	ts := newAuthTestServer(t)
+	lr := bootstrap(t, ts)
+
+	chosen := map[string]any{"musicTransition": "crossfade", "crossfadeSeconds": 8.0, "spokenTransition": "gapless"}
+	stored := decode[map[string]any](t, putJSON(t, ts, "/api/v1/users/me/prefs", lr.Token, chosen))
+	read := decode[map[string]any](t, get(t, ts, "/api/v1/users/me/prefs", lr.Token))
+	if !maps.Equal(stored, chosen) || !maps.Equal(read, chosen) {
+		t.Fatalf("stored %+v and read %+v, want %+v", stored, read, chosen)
+	}
+
+	resp := putJSON(t, ts, "/api/v1/users/me/prefs", lr.Token, map[string]any{"spokenTransition": "crossfade"})
+	resp.Body.Close()
+	if resp.StatusCode != 400 {
+		t.Fatalf("a spoken crossfade answered %d, want 400", resp.StatusCode)
 	}
 }
 

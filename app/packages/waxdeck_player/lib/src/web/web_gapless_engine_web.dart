@@ -8,16 +8,18 @@ import 'hls_timeline_player_web.dart';
 /// timeline one for a whole queue rendered as one stream.
 ///
 /// Two halves rather than one, because they are two different browser
-/// mechanisms. A podcast, a book, a station, and every fallback is an
-/// `<audio>` element with a URL, which is what just_audio's web platform
-/// already is. A music queue with gapless switched on is Media Source
-/// Extensions fed by hls.js, which is the only arrangement in a browser
-/// where a track boundary is a position rather than a load.
+/// mechanisms. A podcast, a book, a station, music with a pause between
+/// tracks, and every fallback is an `<audio>` element with a URL, which is
+/// what just_audio's web platform already is; the standard half has two of
+/// them, so the next item can wait behind the one playing. A music queue
+/// played gaplessly or crossfaded is Media Source Extensions fed by hls.js,
+/// the only arrangement in a browser where a track boundary is a position
+/// rather than another element's start.
 ///
-/// Exactly one half is active. Activating one silences the other, so a
-/// listener never has two elements making sound and the media session
-/// never names the wrong one. Volume and speed are written to both, so
-/// they survive the switch.
+/// Exactly one half is active. Activating one silences the other and lets
+/// go of what it had prepared, so the two never sound together and the
+/// media session never names the wrong one. Volume and speed are written to
+/// both, so they survive the switch.
 class WebGaplessEngine implements TimelineAudioEngine {
   WebGaplessEngine(this._standard, {HlsTimelinePlayer? timeline})
     : _timeline = timeline ?? HlsTimelinePlayer();
@@ -26,7 +28,7 @@ class WebGaplessEngine implements TimelineAudioEngine {
   final HlsTimelinePlayer _timeline;
 
   /// Which half owns the sound. The standard one at rest: a browser
-  /// that never plays a queue gaplessly never touches the other.
+  /// that never plays a queue as one stream never touches the other.
   bool _onTimeline = false;
 
   AudioEnginePort get _active => _onTimeline ? _timeline : _standard;
@@ -147,7 +149,7 @@ class WebGaplessEngine implements TimelineAudioEngine {
     try {
       if (moving) await _standard.stop();
       // Carried across rather than reset: a listener who set the level
-      // before the queue went gapless does not expect it to change.
+      // before the queue became one stream does not expect it to change.
       await _timeline.setVolume(_standard.volume);
       await _timeline.setSpeed(_standard.speed);
       _onTimeline = true;
@@ -212,12 +214,12 @@ class WebGaplessEngine implements TimelineAudioEngine {
   @override
   Stream<String> get timelineRefused => _timelineRefusals;
 
-  /// No window on either half. just_audio's web platform re-points one
-  /// element's `src` at a boundary, which is a load and a gap; the
-  /// timeline half needs no window because the next member is already
-  /// in the stream.
+  /// The standard half's while it holds the sound. None on a timeline, whose
+  /// seams are in the stream already, nor while the sound moves between the
+  /// two: what was prepared before a move is let go by it.
   @override
-  bool get canPreload => false;
+  bool supportsSeam(SeamKind kind) =>
+      !_onTimeline && !_switching && _standard.supportsSeam(kind);
 
   @override
   Future<void> preloadNext(
@@ -225,10 +227,24 @@ class WebGaplessEngine implements TimelineAudioEngine {
     String? mimeType,
     Duration? clipStart,
     Duration? clipEnd,
-  }) async {}
+    Seam seam = const Seam.gapless(),
+    Duration? initialPosition,
+    double? speed,
+  }) async {
+    if (!supportsSeam(seam.kind)) return;
+    await _standard.preloadNext(
+      url,
+      mimeType: mimeType,
+      clipStart: clipStart,
+      clipEnd: clipEnd,
+      seam: seam,
+      initialPosition: initialPosition,
+      speed: speed,
+    );
+  }
 
   @override
-  Future<void> clearPreload() async {}
+  Future<void> clearPreload() => _standard.clearPreload();
 
   @override
   Future<void> play() => _active.play();

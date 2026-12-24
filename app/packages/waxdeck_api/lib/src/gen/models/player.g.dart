@@ -363,6 +363,7 @@ class QueueTimeline {
     required this.members,
     this.pid,
     this.crossfadeSeconds,
+    this.gainDb,
     this.format,
   });
 
@@ -391,8 +392,13 @@ class QueueTimeline {
   /// rate).
   final int envelopeRate;
 
-  /// The crossfade the timeline was minted with, when nonzero.
+  /// The crossfade the timeline is rendered with, when nonzero.
   final double? crossfadeSeconds;
+
+  /// The gain the whole stream is rendered at for the account's `replayGain`, 0
+  /// when it needs none. Absent while that is off, or while none of the items
+  /// has been measured.
+  final double? gainDb;
 
   /// The audio format the timeline was rendered in, named as `formats` on the
   /// request names them. A string rather than that closed set: a server whose
@@ -430,6 +436,7 @@ class TimelineCreate {
   const TimelineCreate({
     required this.itemPids,
     this.crossfadeSeconds,
+    this.gainDb,
     this.formats,
   });
 
@@ -438,8 +445,17 @@ class TimelineCreate {
 
   /// Equal-power crossfade applied at every seam, in seconds, 0 to 12. Omit or
   /// 0 for a gapless butt join. The value shapes the returned boundaries; the
-  /// served stream applies the same value by construction.
+  /// served stream applies the same value by construction. A fade longer than
+  /// the engine can blend at the queue's highest sample rate and channel count
+  /// (10.9 seconds of 192 kHz stereo) is shortened to that, and the answer's
+  /// `crossfadeSeconds` says so.
   final double? crossfadeSeconds;
+
+  /// The `gainDb` another timeline of the same queue was answered with, for
+  /// this one to be as loud. Left out, a queue begun again part way in is
+  /// levelled over what is left of it. Read while the account's `replayGain` is
+  /// on, and lowered where it would clip one of these items.
+  final double? gainDb;
 
   /// Audio formats this caller can decode, most preferred first. The timeline
   /// is rendered in the first one the server can produce; when none of them fit

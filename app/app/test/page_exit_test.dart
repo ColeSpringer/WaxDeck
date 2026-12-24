@@ -5,11 +5,12 @@ import 'package:waxdeck/src/player/page_exit/page_exit.dart';
 import 'package:waxdeck/src/player/page_exit_binder.dart';
 import 'package:waxdeck/src/queue/queue_controller.dart';
 import 'package:waxdeck/src/queue/queue_state.dart';
-import 'package:waxdeck/src/settings/client_prefs.dart';
+import 'package:waxdeck/src/settings/transitions.dart';
 import 'package:waxdeck_player_testing/waxdeck_player_testing.dart';
 
 import 'app_host.dart';
 import 'fakes.dart';
+import 'transitions_host.dart';
 
 const _a = 'tr-01JZX5N8QW3F4V9T2B7KDTRACKA';
 
@@ -39,16 +40,6 @@ class _FakeExit implements PageExitPort {
   void dispose() => disposed = true;
 }
 
-/// The gapless switch, forced without a settings store behind it.
-class _Gapless extends WebGapless {
-  _Gapless(this.on);
-
-  final bool on;
-
-  @override
-  bool build() => on;
-}
-
 class _Harness {
   _Harness({bool gapless = false})
     : engine = FakeEngine(),
@@ -59,7 +50,7 @@ class _Harness {
       engine: engine,
       extra: [
         pageExitPortProvider.overrideWithValue(exit),
-        webGaplessProvider.overrideWith(() => _Gapless(gapless)),
+        transitionsAs(gapless ? kGaplessMusic : const Transitions()),
       ],
     );
   }

@@ -25,6 +25,7 @@ import 'prefs_controller.dart';
 import 'save_setting.dart';
 import 'setting_anchor.dart';
 import 'settings_registry.dart';
+import 'transitions.dart';
 
 /// One settings section, at its own location. A drilled-in screen rather
 /// than a pane swap, leaving to the settings home even when opened cold,
@@ -145,31 +146,39 @@ EngineReason? sharedEngineReason(
   _ => (help: help, offered: true),
 };
 
-/// The gapless switch's help. A switch that is on and doing nothing has
-/// to say why, and which why. The engine's whys (none, away, no rendered
-/// queues) are its group's line, as for crossfade and levelling beside
-/// it; what is left is [status], what the last mint or load said, which
-/// health cannot give: the server momentarily too busy, this browser
-/// unable to play one, or nothing rendered being anything this browser
-/// decodes. Only some of those go away on their own, so one sentence for
-/// all of them would send somebody to change a setting that is not the
-/// problem.
-String? webGaplessHelp(
-  AppLocalizations l10n,
-  ServerStreaming? streaming,
-  String? status,
-) => switch (streaming) {
-  ServerStreaming(configured: false) ||
-  ServerStreaming(connected: false) ||
-  ServerStreaming(timelines: false) => null,
-  _ => switch (status) {
-    null => null,
-    'transcode-limited' => l10n.settingsWebGaplessBusy,
-    'gapless-unsupported' => l10n.settingsWebGaplessBrowser,
-    'gapless-format' => l10n.settingsWebGaplessFormat,
-    _ => l10n.settingsWebGaplessUnavailable,
-  },
-};
+/// What the music transition row says in a browser that cannot have the
+/// choice just now, in place of what the choice does. Gapless and
+/// Crossfade reach a browser through a queue the server renders, so no
+/// engine, an engine away or without rendered queues, and whatever the
+/// last mint or load said ([status]) all cost them. Null where the choice
+/// is heard as made, or nothing says otherwise, and always under
+/// Standard, which renders nothing.
+///
+/// The row stays live whatever this says: the choice is the account's,
+/// and its other devices need none of it.
+String? webTransitionNote(
+  AppLocalizations l10n, {
+  required MusicTransition music,
+  required ServerStreaming? streaming,
+  required String? status,
+}) {
+  if (music == MusicTransition.standard) return null;
+  final note = switch (streaming) {
+    ServerStreaming(configured: false) =>
+      l10n.settingsWebTransitionNoEngineHelp,
+    ServerStreaming(connected: false) =>
+      l10n.settingsWebTransitionEngineAwayHelp,
+    ServerStreaming(timelines: false) => l10n.settingsWebTransitionNoQueuesHelp,
+    _ => switch (status) {
+      null => null,
+      'transcode-limited' => l10n.settingsWebTransitionBusyHelp,
+      'gapless-unsupported' ||
+      'gapless-format' => l10n.settingsWebTransitionBrowserHelp,
+      _ => l10n.settingsWebTransitionNoQueuesHelp,
+    },
+  };
+  return note?.call(music.wireName);
+}
 
 /// A heading over a run of related rows, and the one line under it when
 /// a [note] says why several of them are disabled or waiting. With no
@@ -237,6 +246,7 @@ class _PlaybackBody extends ConsumerWidget {
     final prefsController = ref.read(prefsControllerProvider.notifier);
     final streaming = ref.watch(serverStreamingProvider);
     final mobile = ref.watch(mobileProvider);
+    final transitions = ref.watch(transitionsProvider);
     // The rows a feature of the engine serves, by setting id, with what
     // each needs of it, group by group: `shared`, each group's line and
     // each row read them here, and an id no row draws fails the assert
@@ -246,12 +256,9 @@ class _PlaybackBody extends ConsumerWidget {
       'trim-default': (engine) => engine.fileTools,
       'boost-default': (engine) => engine.voiceBoost,
     };
-    // Crossfade and levelling shape the queue the engine renders as one
-    // stream, which is also what the browser's gapless switch plays.
+    // Levelling shapes the queue the engine renders as one stream.
     final casting = <String, bool Function(ServerStreaming)>{
-      'crossfade': (engine) => engine.timelines,
       'replay-gain': (engine) => engine.timelines,
-      if (kIsWeb) 'web-gapless': (engine) => engine.timelines,
     };
     final needs = {...spoken, ...casting};
     final shared = sharedEngineReason(streaming, needs.values.toList());
@@ -277,11 +284,119 @@ class _PlaybackBody extends ConsumerWidget {
         );
     final trim = rowFor('trim-default');
     final boost = rowFor('boost-default');
-    final crossfade = rowFor('crossfade', l10n.settingsCrossfadeHelp);
-    final replayGain = rowFor('replay-gain');
-    final webGapless = kIsWeb ? rowFor('web-gapless') : null;
+    final replayGain = rowFor('replay-gain', l10n.settingsReplayGainHelp);
+    final webNote = kIsWeb
+        ? webTransitionNote(
+            l10n,
+            music: transitions.music,
+            streaming: streaming,
+            status: ref.watch(webGaplessStatusProvider),
+          )
+        : null;
     final body = SectionColumn(
       children: <Widget>[
+        // Never disabled for want of an engine: the apps need none.
+        _Group(
+          title: l10n.settingsGroupTransitions,
+          children: <Widget>[
+            SettingAnchor(
+              id: 'music-transition',
+              child: WaxSettingRow(
+                title: l10n.settingsMusicTransitionTitle,
+                help:
+                    webNote ??
+                    switch (transitions.music) {
+                      MusicTransition.standard =>
+                        l10n.settingsMusicStandardHelp,
+                      MusicTransition.gapless => l10n.settingsMusicGaplessHelp,
+                      // The apps join an album's tracks; a rendered
+                      // stream fades every seam.
+                      MusicTransition.crossfade =>
+                        kIsWeb
+                            ? l10n.settingsMusicCrossfadeHelp
+                            : l10n.settingsMusicCrossfadeAlbumsHelp,
+                    },
+                control: WaxChoice<MusicTransition>(
+                  value: transitions.music,
+                  options: MusicTransition.values,
+                  labelFor: (value) => switch (value) {
+                    MusicTransition.standard => l10n.settingsTransitionStandard,
+                    MusicTransition.gapless => l10n.settingsTransitionGapless,
+                    MusicTransition.crossfade =>
+                      l10n.settingsTransitionCrossfade,
+                  },
+                  label: l10n.settingsMusicTransitionTitle,
+                  semanticsId: SemanticsIds.setting('music-transition'),
+                  optionSemanticsIdFor: (value) => SemanticsIds.settingOption(
+                    'music-transition',
+                    value.wireName,
+                  ),
+                  onChanged: prefs == null
+                      ? null
+                      : (value) => saveSetting(
+                          context,
+                          prefsController.setMusicTransition(value),
+                        ),
+                ),
+              ),
+            ),
+            if (transitions.music == MusicTransition.crossfade)
+              SettingAnchor(
+                id: 'crossfade',
+                child: WaxSettingRow(
+                  title: l10n.settingsCrossfadeLengthTitle,
+                  control: WaxChoice<double>(
+                    value: transitions.crossfadeSeconds,
+                    options: kCrossfadeSeconds,
+                    labelFor: (seconds) =>
+                        wax.spellDuration(Duration(seconds: seconds.round())),
+                    label: l10n.settingsCrossfadeLengthTitle,
+                    semanticsId: SemanticsIds.setting('crossfade'),
+                    // Rounded: the options are doubles, and a spec names 8.
+                    optionSemanticsIdFor: (seconds) =>
+                        SemanticsIds.settingOption(
+                          'crossfade',
+                          seconds.round(),
+                        ),
+                    onChanged: prefs == null
+                        ? null
+                        : (seconds) => saveSetting(
+                            context,
+                            prefsController.setCrossfadeSeconds(seconds),
+                          ),
+                  ),
+                ),
+              ),
+            SettingAnchor(
+              id: 'spoken-transition',
+              child: WaxSettingRow(
+                title: l10n.settingsSpokenTransitionTitle,
+                help: l10n.settingsSpokenTransitionHelp,
+                control: WaxChoice<SpokenTransition>(
+                  value: transitions.spoken,
+                  options: SpokenTransition.values,
+                  labelFor: (value) => switch (value) {
+                    SpokenTransition.standard =>
+                      l10n.settingsTransitionStandard,
+                    SpokenTransition.gapless => l10n.settingsTransitionGapless,
+                  },
+                  label: l10n.settingsSpokenTransitionTitle,
+                  semanticsId: SemanticsIds.setting('spoken-transition'),
+                  optionSemanticsIdFor: (value) => SemanticsIds.settingOption(
+                    'spoken-transition',
+                    value.wireName,
+                  ),
+                  onChanged: prefs == null
+                      ? null
+                      : (value) => saveSetting(
+                          context,
+                          prefsController.setSpokenTransition(value),
+                        ),
+                ),
+              ),
+            ),
+          ],
+        ),
         _Group(
           title: l10n.settingsGroupSpokenWord,
           note: noteFor(spoken.values),
@@ -463,42 +578,11 @@ class _PlaybackBody extends ConsumerWidget {
           ],
         ),
         _Group(
-          // Named for what it applies to rather than for what it is.
-          // Nothing local reads either value yet on the platforms that
-          // play item by item, and a "Crossfade" heading over a control
-          // that does nothing on this device is the kind of promise a
-          // settings screen must not make. A browser playing gaplessly
-          // rides the same server render a cast queue does, so there
-          // both values apply here too - which is why the help lines
-          // say what they apply to rather than where.
+          // Named for what it applies to: nothing local reads the value,
+          // and the row's help says which playback does.
           title: l10n.settingsGroupCasting,
           note: noteFor(casting.values),
           children: <Widget>[
-            SettingAnchor(
-              id: 'crossfade',
-              child: WaxSettingRow(
-                title: l10n.settingsCrossfadeTitle,
-                help: crossfade.help,
-                control: WaxChoice<double>(
-                  value: prefs?.crossfadeSeconds ?? 0,
-                  options: const <double>[0, 2, 4, 6, 8, 12],
-                  labelFor: (seconds) => seconds == 0
-                      ? l10n.settingsOptionOff
-                      : wax.spellDuration(Duration(seconds: seconds.round())),
-                  label: l10n.settingsCrossfadeTitle,
-                  semanticsId: SemanticsIds.setting('crossfade'),
-                  // Rounded: the options are doubles, and a spec names 6.
-                  optionSemanticsIdFor: (seconds) =>
-                      SemanticsIds.settingOption('crossfade', seconds.round()),
-                  onChanged: prefs == null || !crossfade.offered
-                      ? null
-                      : (seconds) => saveSetting(
-                          context,
-                          prefsController.setCrossfadeSeconds(seconds),
-                        ),
-                ),
-              ),
-            ),
             SettingAnchor(
               id: 'replay-gain',
               child: WaxSettingRow(
@@ -517,33 +601,6 @@ class _PlaybackBody extends ConsumerWidget {
                 ),
               ),
             ),
-            // Browsers only, and here rather than under the player
-            // because it is the same rendering the two settings above
-            // shape: a queue the server cuts into one stream. Every
-            // other platform crosses a boundary without a gap already,
-            // so elsewhere this would be a switch between two identical
-            // outcomes.
-            if (webGapless case final gapless?)
-              SettingAnchor(
-                id: 'web-gapless',
-                child: WaxSettingRow(
-                  title: l10n.settingsWebGaplessTitle,
-                  help: webGaplessHelp(
-                    l10n,
-                    streaming,
-                    ref.watch(webGaplessStatusProvider),
-                  ),
-                  // Disabled on a server that renders nothing.
-                  control: WaxSwitch(
-                    value: ref.watch(webGaplessProvider),
-                    label: l10n.settingsWebGaplessTitle,
-                    semanticsId: SemanticsIds.setting('web-gapless'),
-                    onChanged: gapless.offered
-                        ? ref.read(webGaplessProvider.notifier).set
-                        : null,
-                  ),
-                ),
-              ),
           ],
         ),
         _Group(
@@ -595,7 +652,9 @@ class _PlaybackBody extends ConsumerWidget {
               _streamQualityRow(
                 id: 'stream-quality-wifi',
                 title: l10n.settingsStreamQualityTitle,
-                help: l10n.settingsStreamQualityHelp,
+                help: kIsWeb
+                    ? l10n.settingsStreamQualityWebHelp
+                    : l10n.settingsStreamQualityHelp,
                 provider: streamQualityWifiProvider,
               ),
           ],

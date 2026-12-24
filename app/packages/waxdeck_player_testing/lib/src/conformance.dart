@@ -5,6 +5,8 @@
 /// tests, and the real engines in the app's integration tests.
 library;
 
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck_player/waxdeck_player.dart';
 
@@ -42,20 +44,33 @@ abstract class AudioEngineHarness {
   /// assert is the crossing, not which file is playing.
   String get nextMediaUrl => mediaUrl;
 
-  /// Whether the engine actually preloads, which must be what its
-  /// [AudioEnginePort.canPreload] answers. The port lets an engine that
-  /// cannot degrade to load-on-advance, so a harness that says `false`
-  /// gets the degraded contract asserted instead of the gapless one.
+  /// The seams the engine passes by, which must be what its
+  /// [AudioEnginePort.supportsSeam] answers with a single item loaded. The
+  /// port lets an engine that cannot degrade to load-on-advance, so a kind
+  /// left out here is held to that instead.
   ///
   /// Asked of the harness rather than of the engine because it selects
   /// which tests are declared, and the engine does not exist until
   /// `setUp` has built one.
-  bool get preloads => true;
+  Set<SeamKind> get seams => const {SeamKind.gapless};
 
   /// Advances playback by [amount] of media time and lets events settle.
   /// Fakes step a manual clock; a real-engine harness waits in wall
   /// time, seeking ahead first when the amount is large.
   Future<void> advance(AudioEnginePort engine, Duration amount);
+
+  /// Lets [wall] of wall time pass, whatever playback does with it, and
+  /// events settle. What the seam cases measure by: the silence between
+  /// two items is time in which no position moves.
+  Future<void> elapse(AudioEnginePort engine, Duration wall) =>
+      Future<void>.delayed(wall);
+
+  /// A URL no engine can open, for an item that cannot be prepared.
+  String get unopenableUrl => '$mediaUrl.gone';
+
+  /// Whether the engine opens any URL at all, as a fake does: the case that
+  /// needs one refused is skipped with this reason, null to run it.
+  String? get opensAnything => null;
 
   /// A timeline this harness's engine can actually play, or null for an
   /// engine that only ever holds one item. Non-null selects the
@@ -322,6 +337,46 @@ void runAudioEngineConformance(String name, AudioEngineHarness harness) {
       expectNear(engine.position, quarter, 'the replay is really running');
     });
 
+    test('the position at the end is the end', () async {
+      await engine.load(harness.mediaUrl);
+      await engine.play();
+      final done = engine.completed.first;
+      await harness.advance(
+        engine,
+        harness.mediaDuration + const Duration(seconds: 1),
+      );
+      await done.timeout(const Duration(seconds: 5));
+      expectNear(engine.position, engine.duration!, 'position at the end');
+    });
+
+    // A listener who scrubs back once the last item is over, then presses
+    // play: from the place they chose, not from the top.
+    test('a seek back from the end is where the next play starts', () async {
+      await engine.load(harness.mediaUrl);
+      await engine.play();
+      final done = engine.completed.first;
+      await harness.advance(
+        engine,
+        harness.mediaDuration + const Duration(seconds: 1),
+      );
+      await done.timeout(const Duration(seconds: 5));
+      await engine.seek(quarter);
+      await harness.elapse(engine, const Duration(milliseconds: 500));
+      expect(engine.playing, isFalse, reason: 'a seek starts nothing');
+      expect(engine.processingState, isNot(EngineProcessingState.completed));
+      expectNear(engine.position, quarter, 'position after the seek');
+
+      await engine.play();
+      await harness.advance(engine, const Duration(seconds: 1));
+      expect(engine.playing, isTrue);
+      // Counted from when play answered, so a slow device is further on.
+      expect(
+        engine.position,
+        _between(quarter, quarter + const Duration(milliseconds: 2500)),
+        reason: 'playing on from there, not from the top',
+      );
+    });
+
     test('bufferedPosition never exceeds the duration', () async {
       await engine.load(harness.mediaUrl);
       await engine.play();
@@ -447,7 +502,7 @@ void runAudioEngineConformance(String name, AudioEngineHarness harness) {
       await harness.advance(engine, Duration.zero);
     }
 
-    if (!harness.preloads) {
+    if (!harness.seams.contains(SeamKind.gapless)) {
       test('an engine that cannot preload still ends the queue', () async {
         await engine.load(harness.mediaUrl);
         await engine.preloadNext(harness.nextMediaUrl);
@@ -684,6 +739,8 @@ void runAudioEngineConformance(String name, AudioEngineHarness harness) {
       await c.cancel();
     });
   });
+
+  _runSeamConformance(name, harness);
 
   if (harness.canFailPlayback) {
     // Media that loaded and then failed: the load had answered, so the
@@ -968,5 +1025,461 @@ void runAudioEngineConformance(String name, AudioEngineHarness harness) {
       expect(losses, <bool>[false]);
       await l.cancel();
     });
+  });
+}
+
+/// The silence the pause cases ask for, and the overlap the crossfade
+/// ones do. Short enough for a real engine's wall clock, long enough to
+/// tell from its slack.
+const _pause = Duration(seconds: 1);
+const _overlap = Duration(seconds: 2);
+
+/// How often the seam cases look: fine enough to time a seam by.
+const _look = Duration(milliseconds: 50);
+
+Matcher _between(Duration low, Duration high) =>
+    allOf(greaterThanOrEqualTo(low), lessThanOrEqualTo(high));
+
+/// How an item passes into the one prepared behind it, for each kind of
+/// seam the harness says its engine has.
+///
+/// Read off what the port promises: when the crossing is announced, what
+/// the engine reads meanwhile, and what a listener's hand on the transport
+/// does to it. What is heard, the levels of a fade above all, is measured
+/// off a recording instead (an engine has no way to hear itself).
+void _runSeamConformance(String name, AudioEngineHarness harness) {
+  final length = harness.mediaDuration;
+  final quarter = length ~/ 4;
+  final slack = harness.tolerance;
+
+  group('$name seams', () {
+    late AudioEnginePort engine;
+    late List<bool> playing;
+    late List<EngineProcessingState> states;
+    late int crossings;
+    late int ends;
+    final subs = <StreamSubscription<Object?>>[];
+
+    setUp(() async {
+      engine = await harness.createEngine();
+      playing = [];
+      states = [];
+      crossings = 0;
+      ends = 0;
+    });
+
+    tearDown(() async {
+      for (final sub in subs) {
+        await sub.cancel();
+      }
+      subs.clear();
+      await harness.disposeEngine(engine);
+    });
+
+    /// Loads an item [before] its end with the next one behind it by
+    /// [seam], and plays. What the collectors hold starts here.
+    Future<void> approach(
+      Seam seam, {
+      Duration before = const Duration(seconds: 3),
+      Duration? clipStart,
+      Duration? clipEnd,
+      Duration? initialPosition,
+      double? speed,
+    }) async {
+      await engine.load(harness.mediaUrl, initialPosition: length - before);
+      await engine.preloadNext(
+        harness.nextMediaUrl,
+        clipStart: clipStart,
+        clipEnd: clipEnd,
+        seam: seam,
+        initialPosition: initialPosition,
+        speed: speed,
+      );
+      await engine.play();
+      subs
+        ..add(engine.itemBoundary.listen((_) => crossings++))
+        ..add(engine.completed.listen((_) => ends++))
+        ..add(engine.playingStream.listen(playing.add))
+        ..add(engine.processingStateStream.listen(states.add));
+    }
+
+    /// Lets wall time pass until [done], up to [most]; answers how much
+    /// did.
+    Future<Duration> until(
+      bool Function() done, {
+      Duration most = const Duration(seconds: 12),
+    }) async {
+      final real = Stopwatch()..start();
+      var stepped = Duration.zero;
+      while (!done() && stepped < most) {
+        await harness.elapse(engine, _look);
+        stepped += _look;
+      }
+      // A fake's time is what it was stepped by, a real engine's the wall
+      // clock's, which each look can run over.
+      return slack == Duration.zero ? stepped : real.elapsed;
+    }
+
+    bool atTheEnd() => engine.position >= length - slack ~/ 4;
+
+    void expectNeverStopped() {
+      expect(playing, isNot(contains(false)), reason: 'it never stopped');
+      expect(states, isNot(contains(EngineProcessingState.idle)));
+      expect(states, isNot(contains(EngineProcessingState.completed)));
+      expect(ends, 0, reason: 'a crossing is no end of the queue');
+    }
+
+    test('supportsSeam answers what the engine passes by', () async {
+      await engine.load(harness.mediaUrl);
+      expect({
+        for (final kind in SeamKind.values)
+          if (engine.supportsSeam(kind)) kind,
+      }, harness.seams);
+    });
+
+    for (final (kind, seam) in [
+      (SeamKind.gapless, const Seam.gapless()),
+      (SeamKind.pause, const Seam.pause(_pause)),
+      (SeamKind.crossfade, const Seam.crossfade(_overlap)),
+    ]) {
+      if (!harness.seams.contains(kind)) {
+        test('a ${kind.name} seam it has not got ends the queue', () async {
+          await approach(seam);
+          await until(() => ends > 0 || crossings > 0);
+          expect(crossings, 0);
+          expect(ends, 1);
+        });
+        continue;
+      }
+
+      test('a ${kind.name} seam starts the next item at its own place and '
+          'speed', () async {
+        final speeds = <double>[];
+        await approach(seam, initialPosition: quarter, speed: 1.5);
+        subs.add(engine.speedStream.listen(speeds.add));
+        await until(() => crossings > 0);
+        expect(crossings, 1);
+        expect(engine.position, greaterThanOrEqualTo(quarter - slack));
+        expect(engine.position, lessThan(quarter + slack + _overlap));
+        expect(engine.speed, closeTo(1.5, 0.001));
+        expect(speeds.last, closeTo(1.5, 0.001));
+        final from = engine.position;
+        await harness.elapse(engine, const Duration(seconds: 1));
+        expect(engine.position, greaterThan(from), reason: 'it plays on');
+        expectNeverStopped();
+      });
+
+      test('a ${kind.name} seam cleared before the end is the end', () async {
+        await approach(seam);
+        await engine.clearPreload();
+        await until(() => ends > 0 || crossings > 0);
+        expect(crossings, 0);
+        expect(ends, 1);
+        expect(engine.processingState, EngineProcessingState.completed);
+      });
+
+      // Only a join is left to a player with a list of its own.
+      final mayCross = kind == SeamKind.gapless;
+
+      test('a ${kind.name} seam waits for a play where a paused item is moved '
+          'to its end', () async {
+        await approach(seam, before: const Duration(seconds: 6));
+        await engine.pause();
+        await engine.seek(length);
+        await harness.elapse(engine, const Duration(seconds: 2));
+        expect(engine.playing, isFalse, reason: 'nobody asked for sound');
+        expect(ends, 0);
+        // Such a player may step on to the next item, paused.
+        if (!mayCross) expect(crossings, 0);
+
+        await engine.play();
+        await until(() => crossings > 0);
+        expect(crossings, 1);
+        expect(ends, 0);
+        expect(engine.playing, isTrue);
+      });
+
+      // A player with a list of its own may open the item only as it gets to
+      // it: it then crosses, and fails it as it would any item it holds.
+      // What no player may do is fall silent with nothing said, or fail the
+      // item before it.
+      test('a ${kind.name} seam into media that will not open ends the queue'
+          '${mayCross ? ' or fails the item' : ''}', () async {
+        final failures = <MediaFailure>[];
+        await engine.load(
+          harness.mediaUrl,
+          initialPosition: length - const Duration(seconds: 2),
+        );
+        subs
+          ..add(engine.itemBoundary.listen((_) => crossings++))
+          ..add(engine.completed.listen((_) => ends++))
+          ..add(engine.mediaFailed.listen(failures.add));
+        // Not waited for: an engine may take its whole load deadline to
+        // give up on it, and the item before it ends meanwhile.
+        final prepared = engine.preloadNext(harness.unopenableUrl, seam: seam);
+        await engine.play();
+        await until(() => ends > 0 || crossings > 0 || failures.isNotEmpty);
+        if (mayCross && crossings > 0) {
+          await until(() => failures.isNotEmpty);
+          expect(failures, hasLength(1));
+          expect(engine.playing, isFalse);
+          expect(ends, 0);
+          return;
+        }
+        expect(failures, isEmpty);
+        expect(ends, 1);
+        expect(crossings, 0);
+        await prepared;
+      }, skip: harness.opensAnything);
+
+      test('a load ends a ${kind.name} seam under way', () async {
+        await approach(seam);
+        await until(() => crossings > 0 || atTheEnd());
+        await engine.load(
+          harness.mediaUrl,
+          initialPosition: length - const Duration(seconds: 1),
+        );
+        crossings = 0;
+        await engine.play();
+        await until(() => ends > 0 || crossings > 0);
+        expect(crossings, 0, reason: 'nothing follows what was loaded');
+        expect(ends, 1);
+      });
+
+      test('a stop ends a ${kind.name} seam under way', () async {
+        await approach(seam);
+        await until(() => crossings > 0 || atTheEnd());
+        await engine.stop();
+        crossings = 0;
+        await harness.elapse(engine, _pause + _overlap);
+        expect(engine.playing, isFalse);
+        expect(engine.processingState, EngineProcessingState.idle);
+        expect(crossings, 0);
+      });
+    }
+
+    if (harness.seams.contains(SeamKind.pause)) {
+      test('a pause crosses once its silence is over', () async {
+        await approach(const Seam.pause(_pause));
+        await until(atTheEnd);
+        expect(crossings, 0, reason: 'nothing follows straight away');
+        final silence = await until(() => crossings > 0);
+        expect(crossings, 1);
+        expect(
+          silence,
+          _between(_pause - slack, _pause + slack * 2),
+          reason: 'the silence between the two',
+        );
+        expect(engine.duration, isNotNull);
+        expect(engine.position, lessThan(length - slack));
+        final from = engine.position;
+        await harness.elapse(engine, const Duration(seconds: 1));
+        expect(engine.position, greaterThan(from), reason: 'it plays on');
+        expectNeverStopped();
+      });
+
+      test('the silence reads as the end of the item before it', () async {
+        await approach(const Seam.pause(_pause));
+        await until(atTheEnd);
+        await harness.elapse(engine, _pause ~/ 3);
+        expect(crossings, 0, reason: 'precondition: still silent');
+        expect(engine.playing, isTrue);
+        expect(engine.processingState, EngineProcessingState.ready);
+        expect(
+          (engine.position - length).abs(),
+          lessThanOrEqualTo(slack),
+          reason: 'position in the silence, ${engine.position}',
+        );
+      });
+
+      test('a pause in the silence holds what is left of it', () async {
+        await approach(const Seam.pause(_pause));
+        await until(atTheEnd);
+        await engine.pause();
+        expect(engine.playing, isFalse);
+        await harness.elapse(engine, _pause * 2);
+        expect(crossings, 0, reason: 'a paused silence does not run out');
+        await engine.play();
+        expect(engine.playing, isTrue);
+        final rest = await until(() => crossings > 0);
+        expect(crossings, 1);
+        expect(rest, lessThanOrEqualTo(_pause + slack * 2));
+        expect(ends, 0);
+      });
+
+      test('a seek in the silence takes the item up again', () async {
+        await approach(const Seam.pause(_pause));
+        await until(atTheEnd);
+        await harness.elapse(engine, _look);
+        await engine.seek(length - const Duration(seconds: 2));
+        await harness.elapse(engine, const Duration(seconds: 1));
+        expect(crossings, 0, reason: 'its silence went with the seek');
+        expect(engine.playing, isTrue);
+        expect(
+          engine.position,
+          greaterThan(length - const Duration(seconds: 2)),
+          reason: 'playing on from there',
+        );
+        await until(() => crossings > 0);
+        expect(crossings, 1, reason: 'the next item is still behind it');
+        expect(ends, 0);
+      });
+
+      test('moved back out of the silence and on to the end again, both '
+          'paused, it still waits for a play', () async {
+        await approach(const Seam.pause(_pause));
+        await until(atTheEnd);
+        await harness.elapse(engine, _look);
+        await engine.pause();
+        await engine.seek(quarter);
+        await harness.elapse(engine, _look);
+        await engine.seek(length);
+        await harness.elapse(engine, _pause + _look);
+        expect(engine.playing, isFalse);
+        expect(crossings, 0);
+
+        await engine.play();
+        await until(() => crossings > 0);
+        expect(crossings, 1);
+        expect(ends, 0);
+      });
+
+      test('an item cleared in the silence leaves the end', () async {
+        await approach(const Seam.pause(_pause));
+        await until(atTheEnd);
+        await harness.elapse(engine, _look);
+        expect(ends, 0, reason: 'precondition: still silent');
+        await engine.clearPreload();
+        await harness.elapse(engine, _pause);
+        expect(ends, 1);
+        expect(crossings, 0);
+        expect(engine.playing, isFalse);
+      });
+    }
+
+    if (harness.seams.contains(SeamKind.crossfade)) {
+      /// Where the item before stood when the next one was crossed into:
+      /// the furthest it was reported at, since the next one's own first
+      /// position lands ahead of the crossing.
+      Future<Duration> leftAt() async {
+        var last = engine.position;
+        final watch = engine.positionStream.listen((position) {
+          if (position > last) last = position;
+        });
+        await until(() => crossings > 0);
+        await watch.cancel();
+        return last;
+      }
+
+      test('a crossfade crosses its length before the end', () async {
+        await approach(
+          const Seam.crossfade(_overlap),
+          before: const Duration(seconds: 4),
+        );
+        final left = await leftAt();
+        expect(crossings, 1);
+        expect(
+          (length - left - _overlap).abs(),
+          lessThanOrEqualTo(slack + _look),
+          reason: 'the item before stood at $left of $length',
+        );
+        // The overlap plays out, and the item before it ends inside it.
+        await harness.elapse(engine, _overlap + _pause);
+        expect(crossings, 1, reason: 'one seam, one crossing');
+        expect(
+          engine.position,
+          _between(_overlap, _overlap + _pause + slack * 2),
+          reason: 'the next item has run since the crossing',
+        );
+        expectNeverStopped();
+      });
+
+      test('a crossfade takes a third of a short item at most', () async {
+        await approach(
+          const Seam.crossfade(_overlap),
+          before: const Duration(seconds: 4),
+          clipEnd: const Duration(seconds: 3),
+        );
+        final left = await leftAt();
+        expect(
+          (length - left - const Duration(seconds: 1)).abs(),
+          lessThanOrEqualTo(slack + _look),
+          reason: 'the item before stood at $left of $length',
+        );
+      });
+
+      test('the level set is the level read through a crossfade', () async {
+        await engine.setVolume(0.004);
+        final levels = <double>[];
+        await approach(const Seam.crossfade(_overlap));
+        await until(() => crossings > 0);
+        subs.add(engine.volumeStream.listen(levels.add));
+        await harness.elapse(engine, _overlap ~/ 4);
+        expect(engine.volume, closeTo(0.004, 0.0001));
+        // As the sleep timer turns it down, over whichever items sound.
+        await engine.setVolume(0.002);
+        await harness.elapse(engine, _overlap);
+        expect(engine.volume, closeTo(0.002, 0.0001));
+        expect(
+          levels.toSet().difference({0.004, 0.002}),
+          isEmpty,
+          reason: 'the fade is no change of level, saw $levels',
+        );
+      });
+
+      test('a pause holds a crossfade, and a play goes on with it', () async {
+        await approach(const Seam.crossfade(_overlap));
+        await until(() => crossings > 0);
+        await harness.elapse(engine, _overlap ~/ 4);
+        await engine.pause();
+        final at = engine.position;
+        await harness.elapse(engine, _overlap);
+        expect(engine.playing, isFalse);
+        expect((engine.position - at).abs(), lessThanOrEqualTo(slack));
+        await engine.play();
+        await harness.elapse(engine, _overlap);
+        expect(engine.playing, isTrue);
+        expect(engine.position, greaterThan(at));
+        expect(crossings, 1);
+        expect(ends, 0, reason: 'the item before it is nobody\'s to end');
+      });
+
+      test('a seek in a crossfade moves the item crossed into', () async {
+        await approach(const Seam.crossfade(_overlap));
+        await until(() => crossings > 0);
+        await engine.seek(quarter * 2);
+        await harness.elapse(engine, _overlap);
+        expect(engine.playing, isTrue);
+        expect(
+          engine.position,
+          _between(
+            quarter * 2 + _overlap - slack * 2,
+            quarter * 2 + _overlap + slack * 2,
+          ),
+        );
+        expect(ends, 0);
+        expect(crossings, 1);
+      });
+
+      test('the next item can be prepared while the last one fades', () async {
+        await approach(const Seam.crossfade(_overlap));
+        await until(() => crossings > 0);
+        // Which may wait for what is still fading out.
+        var prepared = false;
+        unawaited(
+          engine
+              .preloadNext(
+                harness.nextMediaUrl,
+                seam: const Seam.crossfade(_overlap),
+              )
+              .then((_) => prepared = true),
+        );
+        await until(() => prepared);
+        await engine.seek(length - const Duration(seconds: 3));
+        await until(() => crossings > 1);
+        expect(crossings, 2);
+        expect(ends, 0);
+      });
+    }
   });
 }

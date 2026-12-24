@@ -110,6 +110,38 @@ func TestLoadSingle(t *testing.T) {
 	}
 }
 
+// A receiver takes the segments of an HLS stream for MPEG-TS unless it is
+// told otherwise, and plays nothing of one whose segments are not. A file is
+// not asked about.
+func TestLoadSaysHowAStreamIsPacked(t *testing.T) {
+	r, drv := newTestDriver(t)
+	items := testItems(2)
+	items[0].URL, items[0].MimeType = "http://waxdeck.local:4420/media/hls/master.m3u8?it=a", "application/vnd.apple.mpegurl"
+	if err := drv.Load(context.Background(), items, 0, 0, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := drv.Load(context.Background(), items[:1], 0, 0, true); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, item := range r.LoadedItems() {
+		got = append(got, item.SegmentFormat)
+	}
+	if want := []string{"fmp4"}; !slices.Equal(got, want) {
+		t.Errorf("one stream loaded as %q, want %q", got, want)
+	}
+	if err := drv.Load(context.Background(), items, 0, 0, true); err != nil {
+		t.Fatal(err)
+	}
+	got = got[:0]
+	for _, item := range r.LoadedItems() {
+		got = append(got, item.SegmentFormat)
+	}
+	if want := []string{"fmp4", ""}; !slices.Equal(got, want) {
+		t.Errorf("a stream and a file loaded as %q, want %q", got, want)
+	}
+}
+
 func TestLoadQueue(t *testing.T) {
 	r, drv := newTestDriver(t)
 	items := testItems(3)

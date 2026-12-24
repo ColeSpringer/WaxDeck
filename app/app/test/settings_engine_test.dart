@@ -32,61 +32,76 @@ void main() {
     en.settingsEngineLacksThese,
   ];
 
-  group('the gapless row', () {
-    test('leaves no engine to its group line', () {
-      expect(webGaplessHelp(en, none, null), isNull);
-      // Whatever a mint said before: the server's word wins.
-      expect(webGaplessHelp(en, none, 'feature-unavailable'), isNull);
+  group('the web transition note', () {
+    const plain = ServerStreaming(configured: true, connected: true);
+
+    String? note(
+      ServerStreaming? streaming,
+      String? status, [
+      MusicTransition music = MusicTransition.gapless,
+    ]) => webTransitionNote(
+      en,
+      music: music,
+      streaming: streaming,
+      status: status,
+    );
+
+    test('says nothing under Standard, which renders nothing', () {
+      for (final streaming in [none, away, plain, up, null]) {
+        expect(
+          note(streaming, 'transcode-limited', MusicTransition.standard),
+          isNull,
+          reason: '$streaming',
+        );
+      }
     });
 
-    test('leaves the unreachable engine to its group line', () {
-      expect(webGaplessHelp(en, away, null), isNull);
-      expect(webGaplessHelp(en, away, 'transcode-limited'), isNull);
+    test('says nothing where the choice is heard as made', () {
+      expect(note(up, null), isNull);
+      // A server too old to say keeps the choice's own line.
+      expect(note(null, null), isNull);
     });
 
-    test('leaves an engine that renders no queues to its group line', () {
-      const plain = ServerStreaming(configured: true, connected: true);
-      expect(webGaplessHelp(en, plain, null), isNull);
-      expect(webGaplessHelp(en, plain, 'transcode-limited'), isNull);
-    });
-
-    test('offers its switch unless nothing could be rendered', () {
-      // What the row reads: its rendered-queue need, through the engine
-      // row every engine setting takes.
-      bool offered(ServerStreaming? s) => engineRow(
-        s,
-        offers: (engine) => engine.timelines,
-        lacking: en.settingsEngineLacksThis,
-      ).offered;
-      const plain = ServerStreaming(configured: true, connected: true);
-      expect(offered(none), isFalse);
-      expect(offered(plain), isFalse);
-      // Away, the choice applies once the engine answers again.
-      expect(offered(away), isTrue);
-      expect(offered(up), isTrue);
-      // A server too old to say keeps the switch.
-      expect(offered(null), isTrue);
-    });
-
-    test('says nothing while it works, and keeps the refusals only the '
-        'browser hears', () {
-      expect(webGaplessHelp(en, up, null), isNull);
+    test('says what a browser loses without the engine, by choice', () {
+      for (final music in [
+        MusicTransition.gapless,
+        MusicTransition.crossfade,
+      ]) {
+        final wire = music.wireName;
+        // The server's word wins over whatever a mint said before.
+        expect(
+          note(none, 'feature-unavailable', music),
+          en.settingsWebTransitionNoEngineHelp(wire),
+        );
+        expect(
+          note(away, 'transcode-limited', music),
+          en.settingsWebTransitionEngineAwayHelp(wire),
+        );
+        expect(
+          note(plain, null, music),
+          en.settingsWebTransitionNoQueuesHelp(wire),
+        );
+        expect(
+          note(up, 'transcode-limited', music),
+          en.settingsWebTransitionBusyHelp(wire),
+        );
+        expect(
+          note(up, 'gapless-unsupported', music),
+          en.settingsWebTransitionBrowserHelp(wire),
+        );
+        expect(
+          note(up, 'gapless-format', music),
+          en.settingsWebTransitionBrowserHelp(wire),
+        );
+        expect(
+          note(null, 'feature-unavailable', music),
+          en.settingsWebTransitionNoQueuesHelp(wire),
+        );
+      }
+      // A short gap under Gapless, no fade under Crossfade.
       expect(
-        webGaplessHelp(en, up, 'transcode-limited'),
-        en.settingsWebGaplessBusy,
-      );
-      expect(
-        webGaplessHelp(en, up, 'gapless-unsupported'),
-        en.settingsWebGaplessBrowser,
-      );
-      expect(
-        webGaplessHelp(en, up, 'gapless-format'),
-        en.settingsWebGaplessFormat,
-      );
-      // A server too old to say keeps the row as it always read.
-      expect(
-        webGaplessHelp(en, null, 'feature-unavailable'),
-        en.settingsWebGaplessUnavailable,
+        note(none, null),
+        isNot(note(none, null, MusicTransition.crossfade)),
       );
     });
   });
@@ -119,9 +134,9 @@ void main() {
   Finder control(String id) =>
       find.bySemanticsIdentifier(SemanticsIds.setting(id));
 
-  /// Whether the row's control is drawn but refuses a change, the way the
-  /// card captions refuse one with no pointer.
-  void expectDisabled(WidgetTester tester, String id) {
+  /// What the row's control calls on a change, null where it refuses one,
+  /// the way the card captions refuse one with no pointer.
+  Object? changeOf(WidgetTester tester, String id) {
     expect(control(id), findsOneWidget, reason: id);
     final owner = tester.widget(
       find
@@ -133,13 +148,17 @@ void main() {
           )
           .first,
     );
-    final onChanged = switch (owner) {
+    // Read off the widget as `dynamic`: a choice's callback is typed by
+    // its value, which a `WaxChoice<Object?>` view of it cannot return.
+    return switch (owner) {
       WaxSwitch(:final onChanged) => onChanged,
-      WaxChoice<Object?>(:final onChanged) => onChanged,
+      final WaxChoice<Object?> choice => (choice as dynamic).onChanged,
       _ => fail('$id is neither a switch nor a choice'),
     };
-    expect(onChanged, isNull, reason: id);
   }
+
+  void expectDisabled(WidgetTester tester, String id) =>
+      expect(changeOf(tester, id), isNull, reason: id);
 
   /// The group a heading heads: the column its header opens.
   Finder groupOf(String heading) => find
@@ -196,7 +215,8 @@ void main() {
   // The rows each engine group holds. The test platform is a phone,
   // which splits the stream quality by connection.
   const spoken = ['trim-default', 'boost-default'];
-  const casting = ['crossfade', 'replay-gain'];
+  const casting = ['replay-gain'];
+  const transitions = ['music-transition', 'spoken-transition'];
   const streamed = ['stream-quality-wifi', 'stream-quality-metered'];
 
   testWidgets('without an engine every engine row is disabled, and each of '
@@ -226,6 +246,15 @@ void main() {
     expect(find.text(en.settingsNeedsEngine), findsNWidgets(3));
     // A group with no engine row says nothing of it.
     expectNoGroupNote(en.settingsGroupPlayer);
+  });
+
+  testWidgets('the transitions stay live without an engine, which the apps '
+      'do not need', (tester) async {
+    await pumpPlayback(tester, none);
+    for (final id in transitions) {
+      expect(changeOf(tester, id), isNotNull, reason: id);
+    }
+    expectNoGroupNote(en.settingsGroupTransitions);
   });
 
   testWidgets('an engine away keeps every row live, and each of their '
@@ -291,8 +320,8 @@ void main() {
     expectNoGroupNote(en.settingsGroupSpokenWord);
   });
 
-  testWidgets('an engine that renders no queues disables crossfade and '
-      'levelling, said once under their heading', (tester) async {
+  testWidgets('an engine that renders no queues disables levelling, which '
+      'says why on its own row', (tester) async {
     await pumpPlayback(
       tester,
       const ServerStreaming(
@@ -302,17 +331,11 @@ void main() {
         fileTools: true,
       ),
     );
-    expectDisabled(tester, 'crossfade');
     expectDisabled(tester, 'replay-gain');
     expect(control('stream-quality-wifi'), findsOneWidget);
-    expectGroupNote(
-      tester,
-      en.settingsGroupCasting,
-      en.settingsEngineLacksThese,
-      casting,
-    );
-    expect(find.text(en.settingsEngineLacksThese), findsOneWidget);
-    expect(find.text(en.settingsEngineLacksThis), findsNothing);
+    expect(find.text(en.settingsEngineLacksThis), findsOneWidget);
+    expect(find.text(en.settingsEngineLacksThese), findsNothing);
+    expectNoGroupNote(en.settingsGroupCasting);
     expectNoGroupNote(en.settingsGroupSpokenWord);
     expectNoGroupNote(en.settingsGroupStreaming);
   });
@@ -320,7 +343,7 @@ void main() {
   testWidgets('a reason shared across groups is said in each group it '
       'touches, and only there', (tester) async {
     // No analysis and no rendered queues: trimming in one group,
-    // crossfade and levelling in another; voice boost works.
+    // levelling in another; voice boost works.
     await pumpPlayback(
       tester,
       const ServerStreaming(
@@ -405,9 +428,8 @@ void main() {
     // Large type on a small phone puts the line furthest from a row the
     // landing centres. Drawn in the bundled type, which is what a reader
     // sees at that size: the test font's glyphs are twice as wide. At 2.0
-    // replay-gain is the deepest row a test platform draws; 3.0 puts its
-    // line as far up as web-gapless, one row lower and web only, has it
-    // at 2.0.
+    // replay-gain is the deepest engine row under a group line; 3.0 puts
+    // its line further up still.
     for (final scale in const <double>[2, 3]) {
       testWidgets('on replay-gain at $scale text scale on a small phone '
           'shows its group line', (tester) async {

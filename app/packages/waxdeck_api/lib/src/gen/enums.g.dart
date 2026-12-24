@@ -236,6 +236,37 @@ enum MixBasis {
   }
 }
 
+/// How one track passes into the next. `standard` leaves a second of silence
+/// after a track ends, `gapless` joins the two, and `crossfade` fades one into
+/// the other over `crossfadeSeconds`. Absent is `standard`. A skip is a hard
+/// cut under all three.
+///
+/// On the account rather than in a client's own per-device storage because the
+/// server applies it too: a cast session is rendered server-side again on every
+/// queue edit, shuffle, and repeat reload, and those arrive over the control
+/// socket carrying no client state at all. A cast queue is rendered as one
+/// stream under `gapless` and `crossfade`, when it holds nothing but music, and
+/// loaded item by item under `standard`.
+enum MusicTransition {
+  standard('standard'),
+  gapless('gapless'),
+  crossfade('crossfade');
+
+  const MusicTransition(this.wireName);
+
+  /// The value as the wire spells it.
+  final String wireName;
+
+  /// The member [wire] spells; any other spelling reads as [standard].
+  static MusicTransition? fromWire(String? wire) {
+    if (wire == null) return null;
+    for (final value in values) {
+      if (value.wireName == wire) return value;
+    }
+    return standard;
+  }
+}
+
 /// `web` sessions authenticate with the cookie; `device` sessions with a bearer
 /// token.
 enum SessionKind {
@@ -254,6 +285,29 @@ enum SessionKind {
       if (value.wireName == wire) return value;
     }
     return device;
+  }
+}
+
+/// How one podcast episode or audiobook passes into the next item of a queue,
+/// and music into one: a second of silence, or none. Absent is `standard`.
+/// Spoken word is never crossfaded, and the files of one audiobook always join
+/// without a gap.
+enum SpokenTransition {
+  standard('standard'),
+  gapless('gapless');
+
+  const SpokenTransition(this.wireName);
+
+  /// The value as the wire spells it.
+  final String wireName;
+
+  /// The member [wire] spells; any other spelling reads as [standard].
+  static SpokenTransition? fromWire(String? wire) {
+    if (wire == null) return null;
+    for (final value in values) {
+      if (value.wireName == wire) return value;
+    }
+    return standard;
   }
 }
 

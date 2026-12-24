@@ -23,10 +23,8 @@ import 'hls_stub.dart';
 /// the timeline one, over a real `<audio>` element - is the one the
 /// timeline group drives, in wall time.
 ///
-/// `preloads: false` is the honest answer for the composite: a
-/// browser's element re-points its `src` at a boundary, which is a load
-/// and a gap, so the suite asserts the degraded contract for single
-/// items and the gapless one for a timeline.
+/// The seams are the ones two elements pass in a browser, no crossfade
+/// among them, and the fake is held to the same.
 class WebGaplessHarness extends AudioEngineHarness {
   WebGaplessHarness(this._timelineSrc);
 
@@ -52,7 +50,19 @@ class WebGaplessHarness extends AudioEngineHarness {
   Duration get tolerance => const Duration(milliseconds: 500);
 
   @override
-  bool get preloads => false;
+  Set<SeamKind> get seams => const {SeamKind.gapless, SeamKind.pause};
+
+  @override
+  String? get opensAnything => 'the fake opens every URL';
+
+  /// In step with the wall clock, which the suite times a seam by where the
+  /// tolerance is not zero.
+  @override
+  Future<void> elapse(AudioEnginePort engine, Duration wall) async {
+    final waited = Stopwatch()..start();
+    await Future<void>.delayed(wall);
+    await advance(engine, waited.elapsed);
+  }
 
   @override
   Future<AudioEnginePort> createEngine() async {
@@ -69,7 +79,7 @@ class WebGaplessHarness extends AudioEngineHarness {
     // timeline half drives real media, and whoever runs this should not
     // have to hear it whatever a test does to the volume.
     element.muted = true;
-    final standard = FakeEngine(mediaDuration: mediaDuration);
+    final standard = FakeEngine(mediaDuration: mediaDuration)..seams = seams;
     final engine = WebGaplessEngine(
       standard,
       timeline: HlsTimelinePlayer(element: element),

@@ -157,6 +157,9 @@ class WaxDeckAudioHandler extends BaseAudioHandler implements MediaSessionPort {
   }
 
   @override
+  void publishPosition() => _publishState(engine.playing);
+
+  @override
   void showExtra(MediaSessionExtra? extra) {
     // The label too: the same control relabelled for a new language.
     if (_extra?.action == extra?.action && _extra?.label == extra?.label) {

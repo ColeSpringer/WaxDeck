@@ -74,8 +74,10 @@ self-hosted Subsonic web app, say - name its origin in
 it: scheme, host, and port, lowercase, no path) and let the server
 answer. It matches exactly, never allows credentials, and anything that
 is not a well-formed origin refuses to start rather than matching
-nothing quietly. Empty, the default, leaves the server byte-for-byte
-same-origin.
+nothing quietly. Empty, the default, leaves the server same-origin but
+for `/media/hls/`: a Chromecast reads those streams from an origin of
+its own, so they answer any, and the token in each URL says who may
+read it.
 
 The web app is a cross-origin-isolated WebAssembly build and the
 server already sends the required COOP and COEP headers; pass response

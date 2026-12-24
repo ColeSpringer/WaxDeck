@@ -13,6 +13,7 @@ import (
 	"github.com/colespringer/waxdeck/server/internal/cast/castv2/testreceiver"
 	"github.com/colespringer/waxdeck/server/internal/cast/dlna"
 	"github.com/colespringer/waxdeck/server/internal/cast/dlna/testrenderer"
+	"github.com/colespringer/waxdeck/server/internal/service"
 )
 
 // TestConnectCastSession drives the kitchen-speaker acceptance path
@@ -56,8 +57,10 @@ func TestConnectCastSession(t *testing.T) {
 		t.Fatalf("cast endpoint missing from %+v", eps.Endpoints)
 	}
 
-	// Cast a two-item queue. The harness engine mints timelines, so
-	// the receiver gets ONE gapless HLS load covering the whole queue.
+	// Cast a two-item queue. Its owner plays music gapless and the
+	// harness engine mints timelines, so the receiver gets ONE HLS load
+	// covering the whole queue.
+	setPrefs(t, h, adminUserID(t, h), service.Prefs{MusicTransition: service.TransitionGapless})
 	var sess struct {
 		Id, EndpointId, Authority string
 		Playing                   bool
@@ -156,6 +159,7 @@ func TestConnectCastBookQueue(t *testing.T) {
 	}
 	book := books.Items[0].Pid
 	track := h.items(t, "?mediaType=music").Items[0].Pid
+	setPrefs(t, h, adminUserID(t, h), service.Prefs{MusicTransition: service.TransitionGapless})
 
 	recv := testreceiver.Start(t)
 	dev := recv.Device()

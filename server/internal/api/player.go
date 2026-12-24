@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -47,6 +48,8 @@ type delivery struct {
 	ttl     time.Duration
 	force   string
 	formats []string
+	// cast is a Chromecast, which is sent only what it decodes.
+	cast bool
 	// engineOnly is an endpoint that plays only what the engine makes
 	// (the jukebox, which reads WAV), for which an original is no
 	// fallback while the engine is away.
@@ -54,13 +57,13 @@ type delivery struct {
 }
 
 // StreamItems builds absolute media URLs for a device endpoint. The
-// jukebox gets wav, cast devices get the derived shape, and renderers
-// get the best format they and the engine agree on, falling back to the
-// mp3 floor. Without the engine, span tracks are refused: partial
-// support that loses positions is worse than a clear error. While a
-// configured engine is away the refusal says so, and so does the
-// jukebox's for every item, since it plays nothing but what the engine
-// makes.
+// jukebox gets wav, a Chromecast the file itself where it decodes that
+// and an encode where not, and renderers the best format they and the
+// engine agree on, falling back to the mp3 floor. Without the engine,
+// span tracks are refused, each on its own item: partial support that
+// loses positions is worse than a clear error. While a configured engine
+// is away the refusal says so, and so does the jukebox's, for the whole
+// queue, since it plays nothing but what the engine makes.
 //
 // A multi-file audiobook is one entry rendered as one item per part,
 // because a device fetches whole files and steps through them itself.
@@ -82,6 +85,8 @@ func (r *ConnectResolver) StreamItems(ctx context.Context, userID string, entrie
 	// off its input and fails on anything else, so there is nothing to
 	// negotiate.
 	switch target.Kind {
+	case connect.KindCast:
+		d.cast = true
 	case connect.KindDLNA:
 		// mp3 is the floor rather than the answer: every renderer plays
 		// it, so it is what a renderer that declared nothing (or nothing
@@ -160,6 +165,7 @@ func (r *ConnectResolver) wholeItem(ctx context.Context, uc *service.UserCtx, us
 			TTL:           d.ttl,
 			ForceFormat:   d.force,
 			DeviceFormats: d.formats,
+			Cast:          d.cast,
 			VoiceBoost:    r.Svc.Playback.EffectiveVoiceBoost(ctx, uc, e.PID, nil, false),
 		})
 		switch {
@@ -187,18 +193,43 @@ func (r *ConnectResolver) wholeItem(ctx context.Context, uc *service.UserCtx, us
 		return connect.MediaItem{}, r.engineRefusal(e.PID, res.File.Path, "", "this endpoint plays only what the streaming engine renders")
 	}
 	if res.HasSpan {
-		if r.Bridge != nil {
-			return connect.MediaItem{}, r.engineRefusal(e.PID, res.File.Path, "windowed-track", "this track is a window into a larger file, which only the streaming engine cuts")
+		item.Refusal = r.unconverted(e.PID, res.File.Path, "windowed-track", "this track is a window into a larger file, which only the streaming engine cuts")
+		return item, nil
+	}
+	if d.cast {
+		src, err := r.Svc.Playback.StreamSource(ctx, e.PID, "")
+		if err != nil {
+			return connect.MediaItem{}, err
 		}
-		return connect.MediaItem{}, connect.InvalidError{
-			Msg:    "this track is a window into a larger file and needs the streaming engine to cast: " + e.PID,
-			Code:   "feature-unavailable",
-			Params: map[string]string{"feature": "windowed-track", "pid": e.PID},
-		}
+		item.Refusal = r.castRefusal(e.PID, src)
 	}
 	item.URL = r.downloadURL(userID, e.PID, res.File.ETag, "", d)
 	item.MimeType = res.File.MimeType
 	return item, nil
+}
+
+// castRefusal is why a Chromecast is not sent the file behind src as it is,
+// with no engine there to convert it: a codec it does not decode. Nil where it
+// decodes it, or nobody knows what it is.
+func (r *ConnectResolver) castRefusal(pid string, src flow.Source) error {
+	if src.Codec == "" || flow.CastPlays(src) {
+		return nil
+	}
+	return r.unconverted(pid, src.Path, "cast-format", "a cast device does not decode this file, which only the streaming engine converts")
+}
+
+// unconverted refuses an item only the engine can render for the endpoint, on
+// a server that runs none (feature then names what the device cannot play), or
+// one whose engine is away or refused the library.
+func (r *ConnectResolver) unconverted(pid, path, feature, why string) connect.InvalidError {
+	if r.Bridge != nil {
+		return r.engineRefusal(pid, path, feature, why)
+	}
+	return connect.InvalidError{
+		Msg:    why + ", and this server runs none: " + pid,
+		Code:   "feature-unavailable",
+		Params: map[string]string{"feature": feature, "pid": pid},
+	}
 }
 
 // partItem renders one part of a multi-file audiobook from the
@@ -217,6 +248,7 @@ func (r *ConnectResolver) partItem(ctx context.Context, userID string, e connect
 			TTL:           d.ttl,
 			ForceFormat:   d.force,
 			DeviceFormats: d.formats,
+			Cast:          d.cast,
 			FilePID:       piece.Part.FilePID,
 			VoiceBoost:    voiceBoost,
 		})
@@ -230,6 +262,9 @@ func (r *ConnectResolver) partItem(ctx context.Context, userID string, e connect
 	}
 	if d.engineOnly {
 		return connect.MediaItem{}, r.engineRefusal(e.PID, piece.Src.Path, "", "this endpoint plays only what the streaming engine renders")
+	}
+	if d.cast {
+		item.Refusal = r.castRefusal(e.PID, piece.Src)
 	}
 	item.URL = r.downloadURL(userID, e.PID, piece.File.ETag, piece.Part.FilePID, d)
 	item.MimeType = piece.File.MimeType
@@ -276,17 +311,22 @@ func (r *ConnectResolver) downloadURL(userID, pid, etag, filePID string, d deliv
 	return u
 }
 
-// Timeline renders the queue as one gapless HLS stream when the engine
-// supports timelines and every entry is a whole file. A nil result
-// means "use StreamItems".
+// Timeline renders the queue as one HLS stream when its owner's music
+// joins or fades between tracks, the engine supports timelines, and every
+// entry is a whole track. A nil result means "use StreamItems".
 //
-// A multi-file audiobook in the queue is one of the things that means
-// it. Such a book is several files with a reading order, which a
-// timeline has no way to carry: the boundary table places one member
-// per entry. The queue then loads per item, and the music in it loses
-// the seamless render until the book leaves - a queue mixing the two is
-// rare, and its crossfade would be zeroed at the book anyway.
-func (r *ConnectResolver) Timeline(ctx context.Context, userID string, entries []connect.QueueEntry, base string) (*connect.TimelineMedia, error) {
+// Standard means it: the device's own break between items is the second
+// of silence that setting asks for, and a rendering has no way to carry
+// one. So does a podcast or a book in the queue: spoken word is never
+// faded, one length covers every seam of a rendering, and a book in parts
+// has a reading order the boundary table cannot hold. The music around it
+// loads item by item until it leaves.
+//
+// It is to be started at positionMS into entry index. An entry's own place
+// in a crossfaded rendering has the entry before it fading out there, which
+// a start is not to sound, so one that begins inside the fade is rendered
+// from that entry on.
+func (r *ConnectResolver) Timeline(ctx context.Context, userID string, entries []connect.QueueEntry, index int, positionMS int64, base string) (*connect.TimelineMedia, error) {
 	if !r.Bridge.Up() || !r.Bridge.TimelinesSupported() {
 		return nil, nil
 	}
@@ -294,6 +334,11 @@ func (r *ConnectResolver) Timeline(ctx context.Context, userID string, entries [
 	// permission to drive somebody else's cast session must not have
 	// their own crossfade rewrite how it sounds mid-queue.
 	prefs := r.Svc.Identity.PrefsForUser(ctx, userID)
+	switch prefs.MusicTransition {
+	case service.TransitionGapless, service.TransitionCrossfade:
+	default:
+		return nil, nil
+	}
 	// The queue is the session's stored one, hydrated against the
 	// owner's reach when it was set; a grant or rule may have narrowed
 	// since. An entry the owner can no longer see mints no timeline, and
@@ -304,7 +349,7 @@ func (r *ConnectResolver) Timeline(ctx context.Context, userID string, entries [
 	}
 	opts := flow.TimelineOptions{
 		Cred:             reach,
-		CrossfadeSeconds: prefs.CrossfadeSeconds,
+		CrossfadeSeconds: prefs.CrossfadeLength(),
 		ReplayGain:       prefs.ReplayGain,
 	}
 	members := make([]flow.TimelineMember, 0, len(entries))
@@ -317,16 +362,10 @@ func (r *ConnectResolver) Timeline(ctx context.Context, userID string, entries [
 			return nil, err
 		}
 		if book {
-			parts, err := r.Svc.Playback.BookParts(ctx, e.PID)
-			if err != nil {
-				return nil, err
-			}
-			if len(parts) > 0 {
-				return nil, nil
-			}
+			return nil, nil
 		}
 		src, err := r.Svc.Playback.StreamSource(ctx, e.PID, "")
-		if err != nil {
+		if err != nil || src.SpokenWord {
 			return nil, nil
 		}
 		if src.Virtual && !r.Bridge.TimelineMemberWindowsSupported() {
@@ -338,6 +377,16 @@ func (r *ConnectResolver) Timeline(ctx context.Context, userID string, entries [
 			r.Svc.Playback.FillLoudness(ctx, &src)
 		}
 		members = append(members, flow.TimelineMember{PID: e.PID, Src: src})
+	}
+	asked, first := opts.CrossfadeSeconds, 0
+	opts.CrossfadeSeconds = fadeAcross(asked, members)
+	if index > 0 && index < len(members) && float64(positionMS) < opts.CrossfadeSeconds*1000 {
+		// The level stays the whole queue's, or a skip would make a track
+		// louder or quieter.
+		level, _ := flow.TimelineGainDB(members)
+		opts.GainDB = &level
+		first, members = index, members[index:]
+		opts.CrossfadeSeconds = fadeAcross(asked, members)
 	}
 	res, err := r.Bridge.TimelineFor(ctx, userID, members, opts)
 	if errors.Is(err, flow.ErrEngineDown) {
@@ -360,15 +409,38 @@ func (r *ConnectResolver) Timeline(ctx context.Context, userID string, entries [
 		},
 		EnvelopeRate: res.EnvelopeRate,
 		DurationMS:   res.DurationMS,
+		First:        first,
+		FadeMS:       int64(res.CrossfadeSeconds * 1000),
 	}
-	if len(entries) > 0 {
-		tm.Item.Title = entries[0].Title
-		tm.Item.Artist = entries[0].Artist
+	if first < len(entries) {
+		tm.Item.Title = entries[first].Title
+		tm.Item.Artist = entries[first].Artist
 	}
 	for _, b := range res.Boundaries {
 		tm.Boundaries = append(tm.Boundaries, connect.TimelineBoundary(b))
 	}
 	return tm, nil
+}
+
+// fadeAcross is the crossfade a rendering of members takes: the one asked
+// for, or half the shortest of them where that is less. A rendering has
+// one fade for every seam and the engine refuses it whole over a member too
+// short for the fades on both its sides, which would leave the device's own
+// gap at every seam of the queue; one interlude shortens the fades instead.
+// Under half a second it is no fade.
+func fadeAcross(asked float64, members []flow.TimelineMember) float64 {
+	fade := asked
+	for _, m := range members {
+		// A tick under half: the catalog's length and the engine's own
+		// measure of it part by milliseconds.
+		if half := math.Floor(float64(m.Src.DurationMS)/200-0.5) / 10; m.Src.DurationMS > 0 && half < fade {
+			fade = half
+		}
+	}
+	if fade < 0.5 {
+		return 0
+	}
+	return fade
 }
 
 // ConnectSink implements connect.ProgressSink over the service layer.
@@ -743,6 +815,9 @@ func (s *Server) CreateQueueTimeline(ctx context.Context, req CreateQueueTimelin
 	if crossfade < 0 || crossfade > 12 {
 		return nil, refuse(http.StatusBadRequest, "invalid-request", "crossfadeSeconds must be between 0 and 12")
 	}
+	if body.GainDb != nil && (*body.GainDb < -60 || *body.GainDb > 12) {
+		return nil, refuse(http.StatusBadRequest, "invalid-request", "gainDb must be between -60 and 12")
+	}
 	// The crossfade is the request's, since a caller minting its own
 	// timeline is deciding this queue's presentation. Leveling is not on
 	// the request at all: it says whether this listener wants a level
@@ -771,6 +846,7 @@ func (s *Server) CreateQueueTimeline(ctx context.Context, req CreateQueueTimelin
 		Cred:             cred,
 		CrossfadeSeconds: crossfade,
 		ReplayGain:       s.svc.Identity.PrefsForUser(ctx, p.User.ID).ReplayGain,
+		GainDB:           body.GainDb,
 		Formats:          formats,
 	}
 	members := make([]flow.TimelineMember, 0, len(body.ItemPids))
@@ -840,6 +916,7 @@ func (s *Server) CreateQueueTimeline(ctx context.Context, req CreateQueueTimelin
 		cf := res.CrossfadeSeconds
 		out.CrossfadeSeconds = &cf
 	}
+	out.GainDb = res.GainDB
 	for _, b := range res.Boundaries {
 		out.Boundaries = append(out.Boundaries, TimelineBoundary{
 			Pid:             b.PID,

@@ -67,29 +67,36 @@ test('About reports both versions', async ({ app }) => {
 });
 
 test('an account setting reaches the preference document', async ({ app }) => {
+  // The account outlives the run, and a kept length would answer for the
+  // default below.
+  await app.seed.prefs({ musicTransition: 'standard', crossfadeSeconds: 0 });
   await app.nav.enter('settings');
-  // Opened on its first row: crossfade sits past the part of the list
-  // flutter has built, so it has no node to wait on until `choose`
-  // wheels to it.
+  // Opened on an earlier row: `choose` wheels to any that flutter has
+  // not built yet.
   await app.settings.openSection('playback', 'skip-back');
+  const stored = async () => {
+    const prefs = await app.api.tryGet('/users/me/prefs');
+    // `tryGet` answers undefined on any non-2xx, which must not read as
+    // a document that names nothing.
+    return prefs === undefined
+      ? 'the prefs document did not read'
+      : `${prefs.musicTransition ?? 'standard'} ${prefs.crossfadeSeconds ?? 0}`;
+  };
 
-  await app.settings.choose('crossfade', app.settings.option('crossfade', 6));
-  await expect
-    .poll(async () => (await app.api.tryGet('/users/me/prefs'))?.crossfadeSeconds)
-    .toBe(6);
+  await app.settings.choose(
+    'music-transition',
+    app.settings.option('music-transition', 'crossfade'),
+  );
+  await expect.poll(stored).toBe('crossfade 6');
 
-  // The contract says "zero or absent is a gapless butt join", so
-  // dropping the zero is a legal way to store off. What must not pass as
-  // off is a document that never arrived, which a plain `?? 0` would:
-  // `tryGet` answers undefined on any non-2xx, so the read and the field
-  // are checked separately.
-  await app.settings.choose('crossfade', app.settings.option('crossfade', 0));
-  await expect
-    .poll(async () => {
-      const prefs = await app.api.tryGet('/users/me/prefs');
-      return prefs === undefined ? 'the prefs document did not read' : prefs.crossfadeSeconds ?? 0;
-    })
-    .toBe(0);
+  await app.settings.choose('crossfade', app.settings.option('crossfade', 8));
+  await expect.poll(stored).toBe('crossfade 8');
+
+  await app.settings.choose(
+    'music-transition',
+    app.settings.option('music-transition', 'standard'),
+  );
+  await expect.poll(stored).toBe('standard 8');
 });
 
 test('the radio scrobbling switch stores the opt-out inverted', async ({ app }) => {

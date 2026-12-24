@@ -150,6 +150,8 @@ func fileFacts(src *flow.Source, f *model.File) {
 	src.MTimeNS = f.MTimeNS
 	src.EssenceHash = f.EssenceHash
 	src.BitrateKbps = f.Bitrate
+	src.SampleRate = f.SampleRate
+	src.Channels = f.Channels
 }
 
 // fileFormat answers a file's own codec and container where the scan read

@@ -108,6 +108,64 @@ void main() {
     expect(engine.processingState, EngineProcessingState.ready);
   });
 
+  test('the standard half passes its seams while it has the sound', () async {
+    standard.seams = {SeamKind.gapless, SeamKind.pause};
+    await engine.load('/media/stream?pid=tr-1&mt=t');
+    expect(engine.supportsSeam(SeamKind.gapless), isTrue);
+    expect(engine.supportsSeam(SeamKind.pause), isTrue);
+    expect(engine.supportsSeam(SeamKind.crossfade), isFalse);
+
+    const pause = Seam.pause(Duration(seconds: 1));
+    await engine.preloadNext(
+      '/media/stream?pid=tr-2&mt=t',
+      mimeType: 'audio/flac',
+      clipStart: const Duration(seconds: 1),
+      clipEnd: const Duration(seconds: 3),
+      seam: pause,
+      initialPosition: const Duration(seconds: 1),
+      speed: 1.5,
+    );
+    expect(standard.preloadedUrl, '/media/stream?pid=tr-2&mt=t');
+    expect(standard.preloadedMimeType, 'audio/flac');
+    expect(standard.preloadedClipStart, const Duration(seconds: 1));
+    expect(standard.preloadedClipEnd, const Duration(seconds: 3));
+    expect(standard.preloadedSeam, pause);
+    expect(standard.preloadedPosition, const Duration(seconds: 1));
+    expect(standard.preloadedSpeed, 1.5);
+
+    var crossings = 0;
+    final sub = engine.itemBoundary.listen((_) => crossings++);
+    addTearDown(sub.cancel);
+    await engine.play();
+    standard.advance(const Duration(seconds: 4));
+    await Future<void>.delayed(Duration.zero);
+    expect(crossings, 1);
+    expect(engine.position, const Duration(seconds: 1));
+    expect(engine.speed, 1.5);
+
+    await engine.preloadNext('/media/stream?pid=tr-3&mt=t', seam: pause);
+    await engine.clearPreload();
+    expect(standard.preloadedUrl, isNull);
+  });
+
+  test('a timeline has no seams of its own to prepare', () async {
+    standard.seams = {SeamKind.gapless, SeamKind.pause};
+    await engine.load('/media/stream?pid=tr-1&mt=t');
+    await engine.preloadNext('/media/stream?pid=tr-2&mt=t');
+    expect(standard.preloadedUrl, isNotNull, reason: 'precondition');
+
+    await engine.loadTimeline(media());
+    expect(standard.preloadedUrl, isNull, reason: 'let go by the move');
+    for (final kind in SeamKind.values) {
+      expect(engine.supportsSeam(kind), isFalse, reason: kind.name);
+    }
+    await engine.preloadNext('/media/stream?pid=tr-2&mt=t');
+    expect(standard.preloadedUrl, isNull);
+
+    await engine.load('/media/stream?pid=tr-3&mt=t');
+    expect(engine.supportsSeam(SeamKind.gapless), isTrue);
+  });
+
   test('a member is only reported while a timeline is playing', () async {
     await engine.loadTimeline(media(), member: 2);
     expect(engine.currentMember, 2);

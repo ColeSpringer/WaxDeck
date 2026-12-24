@@ -1406,45 +1406,79 @@ void main() {
       expect(repo.putPrefsCalls, isEmpty);
     });
 
-    testWidgets('the crossfade and the leveling switch ride the account', (
+    Finder setting(String id) =>
+        find.bySemanticsIdentifier(SemanticsIds.setting(id));
+
+    Future<void> choose(WidgetTester tester, String id, Object value) async {
+      await _show(tester, setting(id));
+      await tester.tap(setting(id));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.settingOption(id, value)),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('each music transition is stored on the account and says what '
+        'it does', (tester) async {
+      _tallWindow(tester);
+      final en = AppLocalizationsEn();
+      final repo = _signedInRepo();
+      await _pumpSection(tester, repo, SettingsSection.playback);
+
+      expect(find.text(en.settingsMusicStandardHelp), findsOneWidget);
+      expect(setting('crossfade'), findsNothing);
+
+      await choose(tester, 'music-transition', 'gapless');
+      expect(repo.prefs.musicTransition, MusicTransition.gapless);
+      expect(find.text(en.settingsMusicGaplessHelp), findsOneWidget);
+      expect(setting('crossfade'), findsNothing);
+
+      await choose(tester, 'music-transition', 'crossfade');
+      expect(repo.prefs.musicTransition, MusicTransition.crossfade);
+      // Chosen with no length stored, so the one the picker starts at.
+      expect(repo.prefs.crossfadeSeconds, 6);
+      // Off the web, an album's own tracks are not faded.
+      expect(find.text(en.settingsMusicCrossfadeAlbumsHelp), findsOneWidget);
+      expect(setting('crossfade'), findsOneWidget);
+      expect(find.text('6 seconds'), findsOneWidget);
+
+      await choose(tester, 'crossfade', 8);
+      expect(repo.prefs.crossfadeSeconds, 8);
+      expect(find.text('8 seconds'), findsOneWidget);
+
+      await choose(tester, 'music-transition', 'standard');
+      expect(repo.prefs.musicTransition, MusicTransition.standard);
+      expect(setting('crossfade'), findsNothing);
+      // The length is kept for the next time.
+      expect(repo.prefs.crossfadeSeconds, 8);
+    });
+
+    testWidgets('the podcast and book transition is stored on the account', (
       tester,
     ) async {
+      _tallWindow(tester);
+      final en = AppLocalizationsEn();
+      final repo = _signedInRepo();
+      await _pumpSection(tester, repo, SettingsSection.playback);
+
+      expect(find.text(en.settingsSpokenTransitionHelp), findsOneWidget);
+      await choose(tester, 'spoken-transition', 'gapless');
+      expect(repo.prefs.spokenTransition, SpokenTransition.gapless);
+      await choose(tester, 'spoken-transition', 'standard');
+      expect(repo.prefs.spokenTransition, SpokenTransition.standard);
+      expect(repo.prefs.musicTransition, isNull);
+    });
+
+    testWidgets('the leveling switch rides the account', (tester) async {
       _tallWindow(tester);
       final repo = _signedInRepo();
       await _pumpSection(tester, repo, SettingsSection.playback);
 
-      await _show(
-        tester,
-        find.bySemanticsIdentifier(SemanticsIds.setting('crossfade')),
-      );
-      await tester.tap(
-        find.bySemanticsIdentifier(SemanticsIds.setting('crossfade')),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('4 seconds').last);
-      await tester.pumpAndSettle();
-      expect(repo.prefs.crossfadeSeconds, 4);
-
-      await _show(
-        tester,
-        find.bySemanticsIdentifier(SemanticsIds.setting('replay-gain')),
-      );
-      await tester.tap(
-        find.bySemanticsIdentifier(SemanticsIds.setting('replay-gain')),
-      );
+      await _show(tester, setting('replay-gain'));
+      await tester.tap(setting('replay-gain'));
       await tester.pumpAndSettle();
       expect(repo.prefs.replayGain, isTrue);
-
-      // Off has to survive the round trip: zero is a value and not a
-      // "keep what is stored", which is what turning a crossfade back off
-      // depends on.
-      await tester.tap(
-        find.bySemanticsIdentifier(SemanticsIds.setting('crossfade')),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Off').last);
-      await tester.pumpAndSettle();
-      expect(repo.prefs.crossfadeSeconds, 0);
     });
   });
 

@@ -104,12 +104,13 @@ after `make web build`.)
 
 That alone plays: without a streaming engine configured, WaxDeck
 serves your original files directly (ranged and seekable, no
-transcoding), and tracks carved out of single-file rips by cue sheets
-still play as themselves in the first-party apps. What you give up is
-transcoding for constrained networks and picky clients, gapless
-timelines, and voice boost; on the web, playable formats are whatever
-the browser decodes. To add all of that, run the bundled engine and
-point the server at it, with the same root names on both sides:
+transcoding), and tracks carved out of single-file rips by cue
+sheets still play as themselves in the first-party apps. What you
+give up is transcoding for constrained networks and picky clients,
+gapless and crossfaded music in browsers and on cast speakers, and
+voice boost; on the web, playable formats are whatever the browser
+decodes. To add all of that, run the bundled engine and point the
+server at it, with the same root names on both sides:
 
 ```sh
 cd server && go build -o waxflow github.com/colespringer/waxflow/cli/cmd/waxflow
@@ -190,6 +191,34 @@ screen.
 Links from before this changed carried the location in a `#` fragment
 (`/#/music/albums`). Those still work: the page rewrites them into the
 path before the app starts.
+
+## Between one item and the next
+
+**Transitions**, under Settings, Playback, sets what is heard when one
+item gives way to the next. The choice is your account's, so it follows
+you to every device.
+
+**Music transition** has three:
+
+- **Standard**, the default: one second of silence after each track,
+  tracks of one album included.
+- **Gapless**: each track starts as the last one ends.
+- **Crossfade**: one track fades into the next over 2, 4, 6, 8 or 12
+  seconds (6 until you pick). In the Android and desktop apps a fade
+  takes at most a third of either track, and neighbouring tracks of one
+  album join without one.
+
+**Podcast and book transition** is Standard or Gapless. Spoken word is
+never faded, and neither is a track next to it. The parts of one
+audiobook join without a gap, whichever you choose.
+
+Skipping by hand is always a straight cut, and live radio has no
+transitions. With **Prepare the next track on wifi only** on, nothing
+streamed over mobile data is fetched ahead, so it neither joins nor
+fades, and a book has a gap between its parts. Speakers and browsers
+differ from the apps in places:
+[Connect and casting](connect-and-casting.md#transitions-on-speakers-and-in-browsers)
+says how.
 
 ## Uploads and acquiring from YouTube
 

@@ -583,6 +583,12 @@ func (s *Server) PutPrefs(ctx context.Context, req PutPrefsRequestObject) (PutPr
 	if req.Body.Theme != nil {
 		in.Theme = string(*req.Body.Theme)
 	}
+	if req.Body.MusicTransition != nil {
+		in.MusicTransition = string(*req.Body.MusicTransition)
+	}
+	if req.Body.SpokenTransition != nil {
+		in.SpokenTransition = string(*req.Body.SpokenTransition)
+	}
 	if req.Body.RadioFavorites != nil {
 		in.RadioFavorites = *req.Body.RadioFavorites
 	}
@@ -626,8 +632,14 @@ func prefsJSON(p service.Prefs) Prefs {
 	if len(p.Pinned) > 0 {
 		out.Pinned = &p.Pinned
 	}
+	if p.MusicTransition != "" {
+		out.MusicTransition = new(PrefsMusicTransition(p.MusicTransition))
+	}
 	if p.CrossfadeSeconds > 0 {
 		out.CrossfadeSeconds = new(p.CrossfadeSeconds)
+	}
+	if p.SpokenTransition != "" {
+		out.SpokenTransition = new(PrefsSpokenTransition(p.SpokenTransition))
 	}
 	if p.ReplayGain {
 		out.ReplayGain = new(true)

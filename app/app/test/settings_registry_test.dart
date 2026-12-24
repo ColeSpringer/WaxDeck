@@ -231,8 +231,39 @@ void main() {
           isNative: true,
           isDesktop: true,
         ).map((e) => e.id),
-        contains('crossfade'),
+        contains('music-transition'),
       );
+    });
+
+    test('the words for a transition land on the music row', () {
+      Iterable<String> found(String query, AppLocalizations l10n) =>
+          searchSettings(
+            query,
+            l10n: l10n,
+            isAdmin: true,
+            isNative: true,
+            isDesktop: true,
+          ).map((e) => e.id);
+
+      for (final query in ['gapless', 'crossfade', 'transition']) {
+        expect(found(query, en).first, 'music-transition', reason: query);
+      }
+      // Trimming silence owns some of these by name, so found is enough.
+      for (final query in [
+        'fade',
+        'gap',
+        'pause between songs',
+        'silence',
+        'seam',
+      ]) {
+        expect(found(query, en), contains('music-transition'), reason: query);
+      }
+      for (final query in ['gapless', 'crossfade', 'sin pausas']) {
+        expect(found(query, es).first, 'music-transition', reason: query);
+      }
+      for (final query in ['podcast', 'episode', 'audiobook', 'book']) {
+        expect(found(query, en), contains('spoken-transition'), reason: query);
+      }
     });
   });
 
@@ -272,10 +303,8 @@ void main() {
 
       for (final entry in entries.where(
         // Native-only settings are drawn on this platform: the widget
-        // test runs on the VM, where `kIsWeb` is false. Which is also
-        // why a web-only row cannot be checked from here at all - it is
-        // drawn by the browser suite, where the same assertion runs.
-        (e) => e.section == section && !e.webOnly,
+        // test runs on the VM, where `kIsWeb` is false.
+        (e) => e.section == section,
       )) {
         expect(
           find.bySemanticsIdentifier(entry.semanticsId),
@@ -367,13 +396,11 @@ void main() {
       sessions: [testSession('se-1', current: true)],
     );
 
-    // Web-only rows are not drawn on the VM; the browser suite anchors
-    // them.
     final container = appContainer(
       repo: repo,
       extra: [desktopProvider.overrideWithValue(true)],
     );
-    for (final entry in entries.where((e) => !e.webOnly)) {
+    for (final entry in entries) {
       await pumpApp(
         tester,
         SettingsSectionScreen(section: entry.section, setting: entry.id),

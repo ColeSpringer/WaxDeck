@@ -273,13 +273,13 @@ final _sinceStart = Stopwatch()..start();
 
 /// The one audio engine. Tests override this with a [FakeEngine].
 ///
-/// In a browser the standard engine is wrapped so a music queue can
-/// play as one server-rendered stream, which is the only way a browser
-/// crosses a track boundary without a gap; the wrapper is inert until
-/// something asks it for a timeline, and off the web it is not a
-/// wrapper at all.
+/// It plays on two players, which is what a silence or a crossfade between
+/// two items takes. In a browser those are wrapped so a music queue can play
+/// as one server-rendered stream, which is the only way a browser joins two
+/// tracks to the sample or fades between them; the wrapper is inert until
+/// something asks it for a timeline.
 final audioEngineProvider = Provider<AudioEnginePort>((ref) {
-  final engine = createWebGaplessEngine(JustAudioEngine());
+  final engine = createWebGaplessEngine(DeckedEngine());
   ref.onDispose(engine.dispose);
   return engine;
 });

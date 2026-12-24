@@ -985,8 +985,22 @@ components:
             Equal-power crossfade applied at every seam, in seconds, 0
             to 12. Omit or 0 for a gapless butt join. The value shapes
             the returned boundaries; the served stream applies the
-            same value by construction.
+            same value by construction. A fade longer than the engine
+            can blend at the queue's highest sample rate and channel
+            count (10.9 seconds of 192 kHz stereo) is shortened to
+            that, and the answer's `crossfadeSeconds` says so.
           minimum: 0
+          maximum: 12
+        gainDb:
+          type: number
+          format: double
+          description: >
+            The `gainDb` another timeline of the same queue was
+            answered with, for this one to be as loud. Left out, a
+            queue begun again part way in is levelled over what is
+            left of it. Read while the account's `replayGain` is on,
+            and lowered where it would clip one of these items.
+          minimum: -60
           maximum: 12
         formats:
           type: array
@@ -1084,7 +1098,14 @@ components:
         crossfadeSeconds:
           type: number
           format: double
-          description: The crossfade the timeline was minted with, when nonzero.
+          description: The crossfade the timeline is rendered with, when nonzero.
+        gainDb:
+          type: number
+          format: double
+          description: >
+            The gain the whole stream is rendered at for the account's
+            `replayGain`, 0 when it needs none. Absent while that is
+            off, or while none of the items has been measured.
         format:
           type: string
           description: >

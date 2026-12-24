@@ -5509,6 +5509,10 @@
   "@errorBookToolSingleFile": {
     "description": "Error sentence for a book merge refused with `conflict` and the params' reason single-file: the book is one file already."
   },
+  "errorCastFormat": "This file is in a format the other device can't play. Play it on this one instead.",
+  "@errorCastFormat": {
+    "description": "Error sentence for `feature-unavailable` when the params name the feature as cast-format: a file a Chromecast does not decode, on a server with no streaming engine to convert it."
+  },
   "errorCatalogBusy": "Another job is holding the library's files. Try again shortly.",
   "@errorCatalogBusy": {
     "description": "Error sentence for the spec code `catalog-busy`: a file-moving request cannot start yet, and this one clears on its own."
@@ -5777,7 +5781,7 @@
   "@errorStreamStale": {
     "description": "Error sentence for the spec code `stream-stale`: a minted media URL no longer matches the file it points at."
   },
-  "errorStreamingEngine": "The streaming engine is not reachable right now. Originals still play. Transcoding, gapless playback, voice boost and merging or splitting files wait for it.",
+  "errorStreamingEngine": "The streaming engine is not reachable right now. Originals still play. Transcoding, voice boost, merging or splitting files, and gapless or crossfade in browsers and on cast speakers wait for it.",
   "@errorStreamingEngine": {
     "description": "Error sentence for `feature-unavailable` when the params name the feature streaming-engine: a request only the streaming engine serves (a queue rendered as one stream, a stream with voice boost, a format or a bitrate, a book merge or split, a CUE split) while the server cannot reach its engine. Temporary: the server retries the engine in the background."
   },
@@ -15094,17 +15098,9 @@
   "@settingsCastCheckTitle": {
     "description": "Name of the \"Connection check\" setting, drawn on its own row and in settings search."
   },
-  "settingsCrossfadeHelp": "Applies to cast speakers and browser gapless playback",
-  "@settingsCrossfadeHelp": {
-    "description": "The line under the crossfade setting: where it applies."
-  },
-  "settingsCrossfadeKeywords": "fade, gapless, seam, chromecast, casting",
-  "@settingsCrossfadeKeywords": {
-    "description": "Comma-separated search keywords for the \"Crossfade\" setting - the words somebody would search by that are not in its name. Translate each word and keep the commas."
-  },
-  "settingsCrossfadeTitle": "Crossfade",
-  "@settingsCrossfadeTitle": {
-    "description": "Name of the \"Crossfade\" setting, drawn on its own row and in settings search."
+  "settingsCrossfadeLengthTitle": "Crossfade length",
+  "@settingsCrossfadeLengthTitle": {
+    "description": "Name of the row choosing how long a crossfade lasts, drawn while Crossfade is chosen."
   },
   "settingsDensityComfortable": "Comfortable",
   "@settingsDensityComfortable": {
@@ -15318,9 +15314,9 @@
   "@settingsGroupBrowsing": {
     "description": "Heading over the settings rows about what the library listings show."
   },
-  "settingsGroupCasting": "Casting and gapless",
+  "settingsGroupCasting": "Casting",
   "@settingsGroupCasting": {
-    "description": "Heading over the settings rows that shape a queue the server renders for playback: on a cast device, and as one gapless stream in a browser."
+    "description": "Heading over the settings rows that shape a queue the server renders: on a cast speaker, and in a browser."
   },
   "settingsGroupData": "Data",
   "@settingsGroupData": {
@@ -15369,6 +15365,10 @@
   "settingsGroupThisDevice": "This device",
   "@settingsGroupThisDevice": {
     "description": "Heading over the Appearance settings stored on this device alone, rather than on the account."
+  },
+  "settingsGroupTransitions": "Transitions",
+  "@settingsGroupTransitions": {
+    "description": "Heading over the settings rows about how one item passes into the next."
   },
   "settingsGroupWhatGetsScrobbled": "What gets scrobbled",
   "@settingsGroupWhatGetsScrobbled": {
@@ -15482,6 +15482,30 @@
   "settingsMatchTheSystem": "Match the system",
   "@settingsMatchTheSystem": {
     "description": "The option that follows the device's own setting rather than choosing one. Shown in both the theme picker and the language picker."
+  },
+  "settingsMusicCrossfadeAlbumsHelp": "Tracks crossfade. One album's tracks join without a fade",
+  "@settingsMusicCrossfadeAlbumsHelp": {
+    "description": "The line under the music transition while Crossfade is chosen, in the apps."
+  },
+  "settingsMusicCrossfadeHelp": "Each track fades into the next",
+  "@settingsMusicCrossfadeHelp": {
+    "description": "The line under the music transition while Crossfade is chosen, in a browser."
+  },
+  "settingsMusicGaplessHelp": "Each track starts as the last one ends",
+  "@settingsMusicGaplessHelp": {
+    "description": "The line under the music transition while Gapless is chosen."
+  },
+  "settingsMusicStandardHelp": "One second of silence between tracks",
+  "@settingsMusicStandardHelp": {
+    "description": "The line under the music transition while Standard is chosen."
+  },
+  "settingsMusicTransitionKeywords": "gapless, crossfade, fade, gap, pause between songs, silence, seam",
+  "@settingsMusicTransitionKeywords": {
+    "description": "Comma-separated search keywords for the \"Music transition\" setting - the words somebody would search by that are not in its name. Translate each word and keep the commas."
+  },
+  "settingsMusicTransitionTitle": "Music transition",
+  "@settingsMusicTransitionTitle": {
+    "description": "Name of the \"Music transition\" setting, drawn on its own row and in settings search."
   },
   "settingsNeedsEngine": "Some settings need the streaming engine, which this server lacks",
   "@settingsNeedsEngine": {
@@ -15761,7 +15785,7 @@
   },
   "settingsOptionOff": "Off",
   "@settingsOptionOff": {
-    "description": "The option that turns a setting off, on the pickers that have one - the casting crossfade and the rewind on resume."
+    "description": "The option that turns a setting off, on the picker for the rewind on resume."
   },
   "settingsPasswordChangeAction": "Change",
   "@settingsPasswordChangeAction": {
@@ -15827,7 +15851,11 @@
   "@settingsReduceMotionTitle": {
     "description": "Name of the \"Reduce motion\" setting, drawn on its own row and in settings search."
   },
-  "settingsReplayGainKeywords": "replaygain, loudness, normalize, gain, casting",
+  "settingsReplayGainHelp": "Gapless and crossfaded queues, on cast speakers and in browsers",
+  "@settingsReplayGainHelp": {
+    "description": "The line under the volume levelling switch: the playback it applies to."
+  },
+  "settingsReplayGainKeywords": "replaygain, loudness, normalize, gain, casting, chromecast",
   "@settingsReplayGainKeywords": {
     "description": "Comma-separated search keywords for the \"Level the volume\" setting - the words somebody would search by that are not in its name. Translate each word and keep the commas."
   },
@@ -16091,13 +16119,25 @@
   "@settingsSmartRewindTitle": {
     "description": "Name of the \"Rewind on resume\" setting, drawn on its own row and in settings search."
   },
+  "settingsSpokenTransitionHelp": "Parts of one book play without a gap",
+  "@settingsSpokenTransitionHelp": {
+    "description": "The line under the podcast and audiobook transition."
+  },
+  "settingsSpokenTransitionKeywords": "podcast, episode, audiobook, book, gapless, gap, pause, silence, seam",
+  "@settingsSpokenTransitionKeywords": {
+    "description": "Comma-separated search keywords for the \"Podcast and book transition\" setting - the words somebody would search by that are not in its name. Translate each word and keep the commas."
+  },
+  "settingsSpokenTransitionTitle": "Podcast and book transition",
+  "@settingsSpokenTransitionTitle": {
+    "description": "Name of the \"Podcast and book transition\" setting, drawn on its own row and in settings search."
+  },
   "settingsStreamQualityAuto": "Auto",
   "@settingsStreamQualityAuto": {
     "description": "Streaming quality option: no cap, the original plays directly whenever the server can manage it."
   },
-  "settingsStreamQualityHelp": "Auto sends originals. A cap re-encodes and can turn off gapless playback.",
+  "settingsStreamQualityHelp": "Auto sends originals. A cap re-encodes.",
   "@settingsStreamQualityHelp": {
-    "description": "The line under the streaming quality settings, naming the trade a cap makes so it arrives as a known one."
+    "description": "The line under the streaming quality settings in the apps: what the first choice and the others send."
   },
   "settingsStreamQualityHigh": "High",
   "@settingsStreamQualityHigh": {
@@ -16122,6 +16162,10 @@
   "settingsStreamQualityTitle": "Streaming quality",
   "@settingsStreamQualityTitle": {
     "description": "Name of the streaming quality setting, drawn as the single row on platforms that cannot tell a metered connection apart, and as the settings-search name everywhere."
+  },
+  "settingsStreamQualityWebHelp": "Auto sends originals. A cap re-encodes and can leave gaps.",
+  "@settingsStreamQualityWebHelp": {
+    "description": "The line under the streaming quality setting in a browser, where a re-encoded stream cannot be fetched ahead: a gap is left between episodes, book parts and tracks played one at a time."
   },
   "settingsStreamQualityWifiTitle": "Streaming quality on Wi-Fi",
   "@settingsStreamQualityWifiTitle": {
@@ -16183,6 +16227,18 @@
   "@settingsTitle": {
     "description": "Title of the settings home screen."
   },
+  "settingsTransitionCrossfade": "Crossfade",
+  "@settingsTransitionCrossfade": {
+    "description": "Transition option: one track fades into the next."
+  },
+  "settingsTransitionGapless": "Gapless",
+  "@settingsTransitionGapless": {
+    "description": "Transition option: the next item starts as the last one ends."
+  },
+  "settingsTransitionStandard": "Standard",
+  "@settingsTransitionStandard": {
+    "description": "Transition option: a short silence between items."
+  },
   "settingsTrimDefaultKeywords": "silence, skip, spoken word, podcast, book",
   "@settingsTrimDefaultKeywords": {
     "description": "Comma-separated search keywords for the \"Trim silence by default\" setting - the words somebody would search by that are not in its name. Translate each word and keep the commas."
@@ -16199,29 +16255,50 @@
   "@settingsVisualizerIdleTitle": {
     "description": "Name of the \"Open the visualizer when idle\" setting, drawn on its own row and in settings search."
   },
-  "settingsWebGaplessBrowser": "This browser cannot play a queue gaplessly",
-  "@settingsWebGaplessBrowser": {
-    "description": "The line under the gapless switch when the browser itself cannot play a rendered queue - no media source, or no format it decodes."
+  "settingsWebTransitionBrowserHelp": "{transition, select, crossfade{This browser can't fade tracks. Another one may.} other{This browser can't join tracks. Another one may.}}",
+  "@settingsWebTransitionBrowserHelp": {
+    "description": "The line under the music transition when this browser cannot play the queue the server renders, or none of the formats it renders. Another browser may. {transition} is the chosen music transition, gapless or crossfade. Web only.",
+    "placeholders": {
+      "transition": {
+        "type": "String"
+      }
+    }
   },
-  "settingsWebGaplessBusy": "Transcoding limit reached. Gapless is off for now.",
-  "@settingsWebGaplessBusy": {
-    "description": "The line under the gapless switch when the server refused to render the queue because its transcode session limit is reached. Temporary, unlike the other refusals."
+  "settingsWebTransitionBusyHelp": "{transition, select, crossfade{The server is busy. No fade here for now.} other{The server is busy. Short gaps here for now.}}",
+  "@settingsWebTransitionBusyHelp": {
+    "description": "The line under the music transition when the server is at its transcode limit. Temporary. {transition} is the chosen music transition, gapless or crossfade. Web only.",
+    "placeholders": {
+      "transition": {
+        "type": "String"
+      }
+    }
   },
-  "settingsWebGaplessFormat": "This server renders no format this browser plays",
-  "@settingsWebGaplessFormat": {
-    "description": "The line under the gapless switch when the server rendered the queue in a format this browser cannot decode."
+  "settingsWebTransitionEngineAwayHelp": "{transition, select, crossfade{The server's streaming engine is unreachable. No fade in browsers.} other{The server's streaming engine is unreachable. Short gaps in browsers.}}",
+  "@settingsWebTransitionEngineAwayHelp": {
+    "description": "The line under the music transition while the streaming engine is unreachable. {transition} is the chosen music transition, gapless or crossfade. Web only.",
+    "placeholders": {
+      "transition": {
+        "type": "String"
+      }
+    }
   },
-  "settingsWebGaplessKeywords": "gapless, crossfade, seam, stream, browser",
-  "@settingsWebGaplessKeywords": {
-    "description": "Comma-separated search keywords for the \"Gapless playback\" setting - the words somebody would search by that are not in its name. Translate each word and keep the commas."
+  "settingsWebTransitionNoEngineHelp": "{transition, select, crossfade{This server has no streaming engine. No fade in browsers.} other{This server has no streaming engine. Short gaps in browsers.}}",
+  "@settingsWebTransitionNoEngineHelp": {
+    "description": "The line under the music transition on a server without a streaming engine. The apps need none, so it says where the choice is lost: in browsers. {transition} is the chosen music transition, gapless or crossfade. Web only.",
+    "placeholders": {
+      "transition": {
+        "type": "String"
+      }
+    }
   },
-  "settingsWebGaplessTitle": "Gapless playback",
-  "@settingsWebGaplessTitle": {
-    "description": "Name of the \"Gapless playback\" setting, drawn on its own row and in settings search. Web only."
-  },
-  "settingsWebGaplessUnavailable": "This server cannot render queues as one stream",
-  "@settingsWebGaplessUnavailable": {
-    "description": "Replaces the gapless help text when the server has answered that it renders no timelines."
+  "settingsWebTransitionNoQueuesHelp": "{transition, select, crossfade{This server cannot fade tracks. No fade in browsers.} other{This server cannot join tracks. Short gaps in browsers.}}",
+  "@settingsWebTransitionNoQueuesHelp": {
+    "description": "The line under the music transition when the streaming engine renders no queues. {transition} is the chosen music transition, gapless or crossfade. Web only.",
+    "placeholders": {
+      "transition": {
+        "type": "String"
+      }
+    }
   },
   "sharingAllowDownload": "Allow download",
   "@sharingAllowDownload": {

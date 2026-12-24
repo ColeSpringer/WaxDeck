@@ -203,6 +203,7 @@ mixin _NowPlayingQueue
       if (adopting != null && adopting.entry.queueId == entry.queueId) {
         _inFlight = _adopt(entry, adopting);
       } else {
+        _letGoOf(adopting);
         _inFlight = _start(entry);
       }
       return;

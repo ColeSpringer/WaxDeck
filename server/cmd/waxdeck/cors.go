@@ -45,6 +45,33 @@ func withCORS(origins []string, next http.Handler) http.Handler {
 	for _, origin := range origins {
 		allowed[origin] = struct{}{}
 	}
+	named := grantCORS(func(origin string) bool {
+		_, ok := allowed[origin]
+		return ok
+	}, next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, hlsPath) {
+			next.ServeHTTP(w, r) // answered there, by forReceivers
+			return
+		}
+		named.ServeHTTP(w, r)
+	})
+}
+
+// hlsPath is where the rendered streams are served.
+const hlsPath = "/media/hls/"
+
+// forReceivers answers every origin on the rendered streams, whatever the
+// operator named. A cast receiver is a page on an origin of its own that
+// fetches them by script, and Google documents neither that origin nor a
+// wildcard that would do. What says who may read one is the token in its URL.
+func forReceivers(next http.Handler) http.Handler {
+	return grantCORS(func(origin string) bool { return origin != "" }, next)
+}
+
+// grantCORS answers cross-origin requests from the origins allowed accepts,
+// and passes on the rest.
+func grantCORS(allowed func(origin string) bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
 		// Always, and before the match: the answer differs by origin
@@ -59,7 +86,7 @@ func withCORS(origins []string, next http.Handler) http.Handler {
 		kept := keepVaryOrigin(w)
 		w = kept
 
-		_, ok := allowed[origin]
+		ok := allowed(origin)
 		if ok {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			// Without this, cross-origin JS can read only the handful of

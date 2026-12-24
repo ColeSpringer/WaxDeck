@@ -1,11 +1,12 @@
-// Runs the shared engine conformance suite against whatever real player
-// just_audio resolves to here - mpv via media_kit on the desktops,
-// ExoPlayer on Android - with real decoding and wall-clock waits. The
-// suite lives in waxdeck_player_testing; this file only supplies the
-// real-engine harness. The caller synthesizes the tone fixture and names
-// it in WAXDECK_CONFORMANCE_MEDIA: run-desktop.sh as a path in the
-// environment, the emulator workflow as a loopback URL in a define. The
-// tone's HLS presentations sit beside it, in conformance-hls-<format>/.
+// Runs the shared engine conformance suite against the engine the app
+// ships, over whatever real player just_audio resolves to here - mpv via
+// media_kit on the desktops, ExoPlayer on Android - with real decoding and
+// wall-clock waits. The suite lives in waxdeck_player_testing; this file
+// only supplies the real-engine harness. The caller synthesizes the tone
+// fixture and names it in WAXDECK_CONFORMANCE_MEDIA: run-desktop.sh as a
+// path in the environment, the emulator workflow as a loopback URL in a
+// define. The tone's HLS presentations sit beside it, in
+// conformance-hls-<format>/.
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -42,8 +43,11 @@ class RealEngineHarness extends AudioEngineHarness {
   @override
   Future<AudioEnginePort> createUnsilencedEngine() async {
     ensureAudioEngineInitialized();
-    return JustAudioEngine();
+    return DeckedEngine();
   }
+
+  @override
+  Set<SeamKind> get seams => {...SeamKind.values};
 
   @override
   Future<void> advance(AudioEnginePort engine, Duration amount) async {
@@ -415,7 +419,7 @@ void main() {
   }
 
   runAudioEngineConformance(
-    'JustAudioEngine on ${Platform.operatingSystem}',
+    'DeckedEngine on ${Platform.operatingSystem}',
     RealEngineHarness(_mediaUrl(media)),
   );
 }

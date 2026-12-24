@@ -572,7 +572,7 @@ class QueueController extends Notifier<QueueState> {
   int? undoReplace() {
     final undo = state.undo;
     if (undo == null) return null;
-    state = undo.queue;
+    state = undo.queue.copyWith(nextQueueId: state.nextQueueId);
     return undo.positionMs;
   }
 
@@ -589,9 +589,26 @@ class QueueController extends Notifier<QueueState> {
             positionMs: displacedPositionMs,
           )
         : null;
-    state = displaced == null
-        ? restored.copyWith(clearUndo: true)
-        : restored.copyWith(clearUndo: true).copyWith(undo: displaced);
+    final put = _numberedOn(restored).copyWith(clearUndo: true);
+    state = displaced == null ? put : put.copyWith(undo: displaced);
+  }
+
+  /// [restored] with ids no entry here has had. One built elsewhere counts from
+  /// the start again, and playback knows an entry by its id.
+  QueueState _numberedOn(QueueState restored) {
+    var next = state.nextQueueId;
+    if (next == 0) return restored;
+    final ids = {
+      for (final e in restored.entries) e.queueId: '$kQueueIdPrefix${next++}',
+    };
+    return restored.copyWith(
+      entries: [
+        for (final e in restored.entries)
+          QueueEntry(queueId: ids[e.queueId]!, pid: e.pid),
+      ],
+      sourceOrder: [for (final id in restored.sourceOrder) ?ids[id]],
+      nextQueueId: next,
+    );
   }
 
   /// Empties the queue. Repeat and shuffle are the listener's standing
@@ -609,7 +626,7 @@ class QueueController extends Notifier<QueueState> {
   /// out: the listener whose preferences they were is gone, and the
   /// next one to sign in did not ask for repeat-all.
   void reset() {
-    state = QueueState.empty;
+    state = QueueState.empty.copyWith(nextQueueId: state.nextQueueId);
   }
 
   /// Whether the signed-in account is leaving. Nothing new goes in

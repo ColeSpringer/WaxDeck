@@ -289,8 +289,7 @@ func (s *Service) applyRemoteCommand(ctx context.Context, sess *session, driver 
 	case "set-queue":
 		return s.remoteSetQueue(ctx, sess, args)
 	case "set-repeat":
-		s.updateSession(sess, func() { sess.q.Repeat = args.Repeat })
-		s.persist(ctx, sess, true)
+		return s.remoteSetRepeat(ctx, sess, args.Repeat)
 	case "set-shuffle":
 		return s.remoteSetShuffle(ctx, sess, *args.Shuffle)
 	}
@@ -298,41 +297,45 @@ func (s *Service) applyRemoteCommand(ctx context.Context, sess *session, driver 
 }
 
 // remoteSeek moves within the entry the session is on. A queue loaded
-// as one timeline seeks that stream; a queue loaded per item seeks
-// inside the loaded item, unless the target lies in another part of a
-// multi-file audiobook - a different file, so the device is reloaded at
-// it and the chapter jump costs a brief gap. An idle device has nothing
-// to seek in: the session moves alone, and the next play starts there.
-// chosen says the listener picked the target, which takes the entry up
-// anew and is written at once.
+// as one timeline seeks that stream, or is loaded again from the entry
+// where the one before it would still be heard there; a queue loaded per
+// item seeks inside the loaded item, unless the target lies in another
+// part of a multi-file audiobook - a different file, so the device is
+// reloaded at it and the chapter jump costs a brief gap. An idle device
+// has nothing to seek in: the session moves alone, and the next play
+// starts there. chosen says the listener picked the target, which takes
+// the entry up anew and is written at once.
 func (s *Service) remoteSeek(ctx context.Context, sess *session, driver Driver, tm *TimelineMedia, target int64, chosen bool) error {
 	s.mu.Lock()
 	index := sess.q.Index
 	s.hearLocked(sess, sess.q.extrapolate(s.cfg.Now()), s.cfg.Now())
 	mediaIdx, inMediaMS := place(sess.slots, index, target)
-	loaded := sess.mediaIndex
 	playing, idle := sess.q.Playing, sess.idle
 	version, entries := sess.q.QueueVersion, sess.q.Entries
+	loads := !idle && mediaIdx != sess.mediaIndex
+	if tm != nil {
+		loads, inMediaMS = !idle && !tm.plays(index, target), timelineAbsoluteMS(tm, index, target)
+	}
+	if loads {
+		// What the device says meanwhile is of the new media.
+		sess.moving++
+	}
 	s.mu.Unlock()
 
-	switch {
-	case idle:
-	case tm != nil:
-		if err := driver.SeekTo(ctx, timelineAbsoluteMS(tm, index, target)); err != nil {
-			return commandFailed(err)
-		}
-	case mediaIdx != loaded:
-		if err := s.reloadRemote(ctx, sess, entries, index, target, playing); err != nil {
-			return err
-		}
-	default:
-		if err := driver.SeekTo(ctx, inMediaMS); err != nil {
-			return commandFailed(err)
+	var err error
+	if loads {
+		err = s.reloadRemote(ctx, sess, entries, index, target, playing)
+	} else if !idle {
+		if err = driver.SeekTo(ctx, inMediaMS); err != nil {
+			err = commandFailed(err)
 		}
 	}
 	now := s.cfg.Now()
 	s.updateSession(sess, func() {
-		if !sess.on(index, version) {
+		if loads {
+			sess.moving--
+		}
+		if err != nil || !sess.on(index, version) {
 			return
 		}
 		sess.q.PositionMS = target
@@ -342,10 +345,10 @@ func (s *Service) remoteSeek(ctx context.Context, sess *session, driver Driver, 
 			sess.entry.takenUp, sess.entry.ended = now, false
 		}
 	})
-	if chosen {
+	if err == nil && chosen {
 		s.checkpointRemote(ctx, sess)
 	}
-	return nil
+	return err
 }
 
 func commandFailed(err error) error {
@@ -425,31 +428,49 @@ func (s *Service) remoteSkip(ctx context.Context, sess *session, driver Driver, 
 	now := s.cfg.Now()
 	stood := sess.q.extrapolate(now)
 	version, entries := sess.q.QueueVersion, sess.q.Entries
-	loads := tm == nil || sess.idle
-	starts := loads || !sess.q.Playing
+	// Nothing loaded to be moved in, or a load running on past an entry that
+	// is to repeat (remoteSetRepeat).
+	stale := sess.idle || sess.q.Repeat == "one" && sess.loadEnd() > index
+	playing, repeat := sess.q.Playing, sess.q.Repeat
 	sess.moving++
 	s.mu.Unlock()
 
-	// A skip that stays on the entry (previous on the first, next round a
-	// queue of one) restarts it.
-	moves := index != from
+	var moves, starts bool
 	var entry *entryPlace
 	var startMS int64
-	if moves {
-		entry = s.placeOf(ctx, sess.ownerID, entries[index].PID)
-		startMS = entry.hadMS
-	}
-	var err error
-	if loads {
-		err = s.reloadRemote(ctx, sess, entries, index, startMS, true)
-	} else if err = driver.SeekTo(ctx, timelineAbsoluteMS(tm, index, startMS)); err != nil {
-		err = commandFailed(err)
-	} else if starts {
-		// A seek leaves a paused device paused.
-		if err = driver.Play(ctx); err != nil {
-			err = commandFailed(err)
+	start := func(index int) error {
+		// A skip that stays on the entry (previous on the first, next round a
+		// queue of one) restarts it.
+		moves, entry, startMS = index != from, nil, 0
+		if moves {
+			entry = s.placeOf(ctx, sess.ownerID, entries[index].PID)
+			startMS = entry.hadMS
 		}
+		loads := tm == nil || stale || !tm.plays(index, startMS)
+		starts = loads || !playing
+		if loads {
+			return s.reloadRemote(ctx, sess, entries, index, startMS, true)
+		}
+		if err := driver.SeekTo(ctx, timelineAbsoluteMS(tm, index, startMS)); err != nil {
+			return commandFailed(err)
+		}
+		if starts {
+			// A seek leaves a paused device paused.
+			if err := driver.Play(ctx); err != nil {
+				return commandFailed(err)
+			}
+		}
+		return nil
 	}
+	index, err := startPlayable(index, start, func(no entryRefused) int {
+		switch {
+		case forward:
+			return no.next(repeat)
+		case no.before < 0:
+			return from
+		}
+		return no.before
+	})
 	var left *departure
 	s.updateSession(sess, func() {
 		sess.moving--
@@ -477,6 +498,24 @@ func (s *Service) remoteSkip(ctx context.Context, sess *session, driver Driver, 
 	}
 	s.persist(ctx, sess, true)
 	return nil
+}
+
+// startPlayable has start begin at index, and past an entry the device cannot
+// play, at the one beside it that past names (-1 for none). It answers the one
+// it began at. Three tries reach any that can be played: the one asked for,
+// the queue's first, and the first after that.
+func startPlayable(index int, start func(index int) error, past func(entryRefused) int) (int, error) {
+	err := start(index)
+	var no entryRefused
+	for tries := 1; tries < 3 && errors.As(err, &no); tries++ {
+		to := past(no)
+		if to < 0 {
+			break
+		}
+		index = to
+		err = start(index)
+	}
+	return index, err
 }
 
 // remoteSetQueue replaces a remote session's queue and reloads.
@@ -523,6 +562,38 @@ func (s *Service) remoteSetShuffle(ctx context.Context, sess *session, on bool) 
 	if on {
 		s.cfg.InvalidatePlayer()
 	}
+	return nil
+}
+
+// remoteSetRepeat keeps a device that is to repeat one entry from running on
+// into the next, by loading that entry alone (renderQueue). Taken back,
+// nothing changes at the device: the queue goes on once the entry has ended
+// (onLoadFinished).
+func (s *Service) remoteSetRepeat(ctx context.Context, sess *session, repeat string) error {
+	var runsOn, playing bool
+	var entries []QueueEntry
+	var index int
+	var stood int64
+	var before string
+	s.updateSession(sess, func() {
+		before = sess.q.Repeat
+		sess.q.Repeat = repeat
+		runsOn = repeat == "one" && !sess.idle && sess.loadEnd() > sess.q.Index
+		entries, index, playing = sess.q.Entries, sess.q.Index, sess.q.Playing
+		stood = sess.q.extrapolate(s.cfg.Now())
+	})
+	if runsOn {
+		err := s.loadQueue(ctx, sess, entries, index, stood, playing)
+		if err != nil {
+			s.updateSession(sess, func() {
+				if sess.q.Repeat == repeat {
+					sess.q.Repeat = before
+				}
+			})
+		}
+		return err
+	}
+	s.persist(ctx, sess, true)
 	return nil
 }
 
@@ -577,6 +648,7 @@ func (s *Service) reloadRemote(ctx context.Context, sess *session, entries []Que
 	ep, ok := s.reg.Lookup(sess.ownerID, sess.endpointID)
 	driver := sess.driver
 	ownerID := sess.ownerID
+	alone := sess.q.Repeat == "one"
 	s.mu.Unlock()
 	if !ok || driver == nil {
 		return ErrEndpointOffline
@@ -585,9 +657,11 @@ func (s *Service) reloadRemote(ctx context.Context, sess *session, entries []Que
 	ttl := mediaTTL(entries)
 	var lastErr error
 	for _, base := range bases {
-		rendered, err := s.renderQueue(ctx, ownerID, ep, driver, entries, base, ttl)
+		rendered, err := s.renderQueue(ctx, ownerID, ep, driver, entries, index, positionMS, alone, base, ttl)
 		if err != nil {
-			s.forgetLoad(sess)
+			if lastErr != nil {
+				s.forgetLoad(sess)
+			}
 			return err
 		}
 		if err := s.driveLoad(ctx, sess, driver, rendered, index, positionMS, play); err != nil {
@@ -710,7 +784,6 @@ func (s *Service) HandleSessionReport(ctx context.Context, link *ClientLink, rep
 	sess.q.Playing = rep.Playing
 	sess.q.PositionMS = rep.PositionMS
 	sess.q.PositionAt = now
-	sess.q.Index = rep.Index
 	if rep.Rate != nil {
 		sess.q.Rate = *rep.Rate
 	}
@@ -730,6 +803,7 @@ func (s *Service) HandleSessionReport(ctx context.Context, link *ClientLink, rep
 		sess.q.Entries = entries
 		sess.q.Source = rep.Source
 	}
+	sess.q.Index = sess.q.nearest(rep.Index)
 	sess.settle()
 	sess.updatedAt = now
 	snap := s.snapshotLocked(sess)
@@ -771,7 +845,7 @@ func (s *Service) queueCleared(ctx context.Context, endpointID string, link *Cli
 		return
 	}
 	sess.q.Playing = false
-	sess.q.Index = rep.Index
+	sess.q.Index = sess.q.nearest(rep.Index)
 	sess.q.PositionMS = rep.PositionMS
 	sess.q.PositionAt = s.cfg.Now()
 	s.endLastReportedLocked(sess)
@@ -1315,33 +1389,46 @@ func (s *Service) onDriverEvent(sessionID string, gen int, ev DriverEvent) {
 }
 
 // onLoadFinished applies repeat policy when the whole load ran out: the
-// queue or its last entry plays again, the queue's first carrying on at
-// its own place as anything a session moves onto does. A failed reload
-// falls through to the stopped shape: the physical output is silent, and
-// the session must say so.
+// queue or the one entry plays again, or the queue goes on where only that
+// entry was loaded and it is to repeat no more. Whatever a session moves
+// onto carries on at its own place. A failed reload falls through to the
+// stopped shape: the physical output is silent, and the session must say so.
 func (s *Service) onLoadFinished(ctx context.Context, sess *session) {
 	s.entryRanOut(ctx, sess)
 	s.mu.Lock()
 	repeat, ran, version, entries := sess.q.Repeat, sess.q.Index, sess.q.QueueVersion, sess.q.Entries
-	again := (repeat == "all" || repeat == "one") && ran < len(entries)
-	if again {
+	index, plays := ran, ran < len(entries)
+	switch {
+	case repeat == "one":
+	case ran == sess.loadEnd() && ran+1 < len(entries):
+		index = ran + 1
+	case repeat == "all":
+		index = 0
+	default:
+		plays = false
+	}
+	if plays {
 		sess.moving++
 	}
 	s.mu.Unlock()
-	if !again {
+	if !plays {
 		s.settleFinished(ctx, sess)
 		return
 	}
-	index := ran
-	if repeat == "all" {
-		index = 0
-	}
-	entry := s.placeOf(ctx, sess.ownerID, entries[index].PID)
+	var entry *entryPlace
 	var startMS int64
-	if index != ran {
-		startMS = entry.hadMS
-	}
-	err := s.reloadRemote(ctx, sess, entries, index, startMS, true)
+	index, err := startPlayable(index, func(index int) error {
+		entry, startMS = s.placeOf(ctx, sess.ownerID, entries[index].PID), 0
+		if index != ran {
+			startMS = entry.hadMS
+		}
+		return s.reloadRemote(ctx, sess, entries, index, startMS, true)
+	}, func(no entryRefused) int {
+		if repeat == "one" {
+			return -1 // another entry is not what repeats
+		}
+		return no.next(repeat)
+	})
 	s.updateSession(sess, func() {
 		sess.moving--
 		if err != nil || !sess.on(ran, version) {
@@ -1352,7 +1439,7 @@ func (s *Service) onLoadFinished(ctx context.Context, sess *session) {
 		s.landLocked(sess, index, startMS, true)
 	})
 	if err != nil {
-		s.cfg.Logger.Warn("reloading a queue to repeat it", "repeat", repeat, "err", err)
+		s.cfg.Logger.Warn("reloading a queue to play on", "repeat", repeat, "err", err)
 		s.settleFinished(ctx, sess)
 		return
 	}

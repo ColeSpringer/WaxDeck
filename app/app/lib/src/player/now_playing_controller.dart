@@ -14,7 +14,7 @@ import '../l10n/explain_error.dart';
 import '../notifications/notifications_controller.dart';
 import '../providers.dart';
 import '../settings/client_prefs.dart';
-import '../settings/prefs_controller.dart';
+import '../settings/transitions.dart';
 import '../queue/queue_controller.dart';
 import '../queue/queue_persistence.dart' show mediaTypeOfPid;
 import '../queue/queue_state.dart';
@@ -25,6 +25,7 @@ import '../shell/shell_messages.dart';
 import '../sync/sync_providers.dart';
 import 'listen_outbox.dart';
 import 'playback_session.dart';
+import 'seam_policy.dart';
 import 'session_registry.dart';
 import 'timeline_feeder.dart';
 import 'sleep_timer.dart';
@@ -41,11 +42,50 @@ part 'now_playing/now_playing_preload.dart';
 part 'now_playing/now_playing_install.dart';
 part 'now_playing/now_playing_queue.dart';
 
-/// An entry prepared behind the playing item, with what the engine holds
-/// for it: the stream [info] was minted from, or a device [copy].
-typedef _Armed = ({QueueEntry entry, PlayInfo? info, LocalPlayback? copy});
+/// What the engine holds behind the playing item: the queue's next entry, or
+/// the next part of the book playing.
+class _Armed {
+  const _Armed(
+    this.entry,
+    this.item, {
+    required this.at,
+    this.seam,
+    this.info,
+    this.copy,
+    this.session,
+  }) : part = false;
 
-/// How close to the end of the playing item the next one is prepared.
+  /// The next part of [entry], the book playing, whose session holds it.
+  const _Armed.part(this.entry, this.item, {required this.at})
+    : part = true,
+      seam = null,
+      info = null,
+      copy = null,
+      session = null;
+
+  final QueueEntry entry;
+  final ItemSummary item;
+  final bool part;
+
+  /// When it was prepared ([kPreparedKeeps]).
+  final DateTime at;
+
+  /// How the engine passes into it. Null for a member of the rendered queue,
+  /// whose seams the server made, and for a part.
+  final Seam? seam;
+
+  /// What a track plays from: the stream [info] was minted from, or a device
+  /// [copy].
+  final PlayInfo? info;
+  final LocalPlayback? copy;
+
+  /// The session a spoken item prepared itself with, which takes over at the
+  /// crossing and is let go of when it is dropped.
+  final PlaybackSession? session;
+}
+
+/// How close to the end of the playing item the next one is prepared, and to
+/// the end of a book's part the next part.
 ///
 /// Long enough for the platform to have the next source ready before the
 /// crossing, short enough that the stream URL the preload mints (a
@@ -53,6 +93,20 @@ typedef _Armed = ({QueueEntry entry, PlayInfo? info, LocalPlayback? copy});
 /// current item plays out. Arming at the start of a long track would do
 /// exactly that.
 const Duration kPreloadLead = Duration(seconds: 30);
+
+/// How long what was prepared stays what should follow. Reached only by a
+/// pause: meanwhile the place it was prepared at can have moved on another
+/// device, and its stream's token lapsed.
+const Duration kPreparedKeeps = Duration(minutes: 2);
+
+/// How long before a rendered queue would run on into what is not to be heard
+/// the item playing is given a stream of its own. Long enough for that to
+/// load, short enough for a queue just edited to have been rendered anew.
+const Duration kPlayOutLead = Duration(seconds: 3);
+
+/// How long after a next item could not be prepared it is asked for again,
+/// where the server or the network may answer yet.
+const Duration kPrepareAgain = Duration(seconds: 5);
 
 /// What a session leaves for the next one of its item: the entry it
 /// played, the earlier place to hand on and where it stood, read as it let
@@ -193,6 +247,7 @@ abstract class _NowPlayingCore extends Notifier<NowPlaying> {
   StreamSubscription<Object>? _failedSub;
   StreamSubscription<Object>? _moveFailedSub;
   StreamSubscription<void>? _loadedSub;
+  StreamSubscription<void>? _settingsSub;
   StreamSubscription<void>? _seekedSub;
   StreamSubscription<Duration>? _positionFeed;
   StreamSubscription<void>? _stopReachedSub;
@@ -217,9 +272,24 @@ abstract class _NowPlayingCore extends Notifier<NowPlaying> {
   /// appends), landing the way the start would have.
   ({String entryId, bool play})? _unplayable;
 
-  /// The entry handed to the engine to play next, with what it plays;
-  /// null when nothing is prepared.
+  /// What the engine was handed to play next; null when nothing is
+  /// prepared. Let go of through [_forgetPreload].
   _Armed? _preload;
+
+  /// The session preparing itself to be [_preload], and what tells the arm
+  /// waiting for it that it was let go ([_dropPreparing]).
+  ({String queueId, PlaybackSession session, Completer<bool> dropped})?
+  _preparing;
+
+  /// Bumped by [_forgetPreload]: an arm under way finds out that what it was
+  /// for is gone.
+  int _preloadEpoch = 0;
+
+  /// The item that just ended and the silence owed after it, across the one
+  /// queue call that can consume it: the start it lands on waits it out.
+  /// [_rest] is the last one made, for the container's going.
+  ({SeamBreak rest, ItemSummary after})? _pendingRest;
+  SeamBreak? _rest;
 
   /// Set between a crossing and the queue catching up with it, so the
   /// entry change that follows adopts the playing media instead of
@@ -239,12 +309,17 @@ abstract class _NowPlayingCore extends Notifier<NowPlaying> {
   /// again against what the queue says now.
   bool _armAgain = false;
 
-  /// The entry the admission policy has already turned down. Its answer
-  /// does not change while the entry stays next, and the last thirty
+  /// The next entry that turned out not to be one to prepare. The answer
+  /// does not change while it stays next, and the last thirty
   /// seconds of a track are hundreds of position ticks: without this,
   /// every one of them re-asks the server for a play state and mints a
   /// stream token for an item that will never be prepared.
   String? _refusedNext;
+
+  /// The next entry that failed to be prepared (null for nothing next), and
+  /// when it is worth asking for again: those hundreds of ticks once more, on
+  /// a phone out of reach.
+  ({String? queueId, DateTime until})? _failedNext;
 
   /// The next entry the download store holds no copy of, looked up once
   /// while it stays next, as [_refusedNext] is asked once, and again once
@@ -258,9 +333,13 @@ abstract class _NowPlayingCore extends Notifier<NowPlaying> {
   StreamSubscription<DownloadProgress>? _downloadWatch;
   String? _watchedNext;
 
-  /// The armed record whose download changed, for the next reconcile to
-  /// drop and arm again.
-  _Armed? _copyWent;
+  /// The armed record that is no longer what it was made of (its download
+  /// went, its show's settings changed), for the next reconcile to drop and
+  /// arm again.
+  _Armed? _spoiled;
+
+  /// Whether a seek has landed since the last reconcile.
+  bool _sought = false;
   int _startToken = 0;
   int? _pendingPositionMs;
   bool _pendingPaused = false;
@@ -357,6 +436,15 @@ abstract class _NowPlayingCore extends Notifier<NowPlaying> {
   /// from here would throw.
   bool _superseded(int token) => token != _startToken || !ref.mounted;
 
+  /// How the account's items pass into one another. Followed on the container
+  /// ([NowPlayingController.build]), so always the current answer.
+  Transitions get _transitions => ref.read(transitionsProvider);
+
+  /// Whether a start is on its way to the engine with the item it replaces
+  /// still on it: what that one does meanwhile, ending or passing into what
+  /// was prepared behind it, no longer moves the queue.
+  bool get _startOut => _startPlays != null && !_startInstalled;
+
   /// Whether live radio has taken the engine. Radio never queues, so
   /// nothing it does to the engine is a queue event.
   bool get _radioOwnsEngine => ref.read(radioPlaybackProvider).station != null;
@@ -365,6 +453,12 @@ abstract class _NowPlayingCore extends Notifier<NowPlaying> {
   Future<void> _start(QueueEntry entry, {bool useSavedPosition, bool ordinary});
   Future<void> _adopt(QueueEntry entry, _Armed armed);
   Future<void> _release(PlaybackSession? session, _Farewell farewell);
+  Future<void> _dropPreload();
+  void _forgetPreload();
+  void _letGoOf(_Armed? armed);
+  Future<void> _syncPreload();
+  Future<void> _leaveRendering();
+  PlaybackSession _build(ItemSummary item);
 }
 
 /// How many unplayable items a single run may skip past before
@@ -406,9 +500,15 @@ class NowPlayingController extends _NowPlayingCore
       // before the install has a server.
       repository: () => ref.read(repositoryProvider),
       engine: _engine,
-      enabled: () => ref.read(webGaplessProvider),
-      crossfadeSeconds: () =>
-          ref.read(prefsControllerProvider).value?.crossfadeSeconds,
+      enabled: () => _transitions.music != MusicTransition.standard,
+      crossfadeSeconds: () => switch (_transitions) {
+        Transitions(
+          music: MusicTransition.crossfade,
+          :final crossfadeSeconds,
+        ) =>
+          crossfadeSeconds,
+        _ => 0,
+      },
       maxBitrateKbps: () => ref.read(streamMaxBitrateKbpsProvider),
       resolve: (pid) async {
         try {
@@ -422,6 +522,14 @@ class NowPlayingController extends _NowPlayingCore
           ref.read(webGaplessStatusProvider.notifier).set(reason);
         }
       },
+      standing: () => switch ((_liveEntry, _session)) {
+        (final entry?, final session?) => (
+          queueId: entry.queueId,
+          position: session.displayPosition,
+        ),
+        _ => null,
+      },
+      onReshaped: () => unawaited(_session?.renderAnew()),
       onRefusal: (code, {required midStream}) {
         if (!ref.mounted || code != 'transcode-limited') return;
         ref
@@ -461,6 +569,21 @@ class NowPlayingController extends _NowPlayingCore
       if (next == true && previous != true) _onServerBack();
     });
     ref.onDispose(link.close);
+    // On the container too: a change made mid-item applies at its end, with
+    // no settings screen left watching.
+    final transitions = ref.container.listen<Transitions>(transitionsProvider, (
+      before,
+      now,
+    ) {
+      final music = before?.music != now.music;
+      if (music) _feeder.chosenAnew();
+      unawaited(
+        _transitionsChanged(
+          seams: music || before?.crossfadeSeconds != now.crossfadeSeconds,
+        ),
+      );
+    });
+    ref.onDispose(transitions.close);
     // Radio drives the engine itself, so the item playing has to let go
     // of it rather than keep counting the station's stream as its own.
     // Gated on the station transition, not on every publish: the ICY
@@ -496,6 +619,9 @@ class NowPlayingController extends _NowPlayingCore
       unawaited(_refusedSub?.cancel());
       unawaited(_downloadWatch?.cancel());
       _feeder.dispose();
+      _forgetPreload();
+      _letGoOf(_adopting);
+      _rest?.end();
       unawaited(_release(_session, _Farewell.stop));
       // Not through _setSession: the container is going away, and there
       // is nothing left for Connect to report to.

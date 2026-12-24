@@ -183,7 +183,9 @@ info:
       capability, and `pid`, the subject it was asked about; the values
       defined for `feature` so far are `windowed-track` (a track that is a
       window into a larger file, sent to a device endpoint on a server
-      running without the streaming engine), `podcasts` (a subscribe
+      running without the streaming engine), `cast-format` (a file in a
+      format a Chromecast does not decode, sent to one from such a
+      server), `podcasts` (a subscribe
       or an OPML import on a server whose podcasts are turned off) and
       `streaming-engine` (a request only the streaming engine can serve,
       such as a queue timeline, a stream of a carved window, voice

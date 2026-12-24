@@ -131,6 +131,14 @@ void main() {
       expect(explainError(en, window), en.errorWindowedTrack);
       expect(explainError(es, window), es.errorWindowedTrack);
 
+      const format = WaxDeckApiException(
+        code: 'feature-unavailable',
+        message: _serverMessage,
+        params: <String, String>{'feature': 'cast-format', 'pid': 'tr-1'},
+      );
+      expect(explainError(en, format), en.errorCastFormat);
+      expect(explainError(es, format), es.errorCastFormat);
+
       // Podcasts turned off is the server's, not the request's, so a
       // refusal of what was typed says it in this client's words too.
       const podcasts = WaxDeckApiException(

@@ -346,6 +346,7 @@ String _sourceRefused(AppLocalizations l, WaxDeckApiException e) =>
 String _featureUnavailable(AppLocalizations l, WaxDeckApiException e) =>
     switch (e.params?['feature']) {
       'windowed-track' => l.errorWindowedTrack,
+      'cast-format' => l.errorCastFormat,
       'podcasts' => l.errorPodcastsOff,
       'streaming-engine' => l.errorStreamingEngine,
       _ => l.errorFeatureUnavailable,

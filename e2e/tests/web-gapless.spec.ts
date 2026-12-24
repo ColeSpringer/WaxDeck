@@ -1,14 +1,14 @@
 import { test, expect } from './fixtures';
 import { T } from './driver';
-import { SemanticsIds } from './semantics-ids';
 import type { components } from './api-types';
 import { isNoCover } from './support/artwork';
 
 type TimelineFormat = components['schemas']['TimelineFormat'];
 
-// Gapless playback in a browser, over the real stack: the switch, the
+// Gapless playback in a browser, over the real stack: the choice, the
 // mint it causes, the HLS tree serving it, and a queue crossing from
-// one track to the next inside one stream.
+// one track to the next inside one stream. What a browser does with the
+// other choices is transitions.spec.ts's.
 //
 // The whole point of the arrangement is that the crossing is not a
 // load, so what this asserts is that the deck walks from one track to
@@ -18,8 +18,7 @@ type TimelineFormat = components['schemas']['TimelineFormat'];
 
 test('a music queue plays as one stream and crosses inside it', async ({ app, page }) => {
   // Whether this server renders timelines at all. Without a streaming
-  // engine there is nothing to switch on, and the switch says so on
-  // screen rather than pretending.
+  // engine the tracks hand over from one element to the next instead.
   const { pid } = await app.seed.item('Alpha Song');
   const probe = await app.api.raw.post('/player/timeline', {
     data: { itemPids: [pid] },
@@ -82,18 +81,21 @@ test('a music queue plays as one stream and crosses inside it', async ({ app, pa
     }
   });
 
-  // Reached the way a listener reaches it, which also lands the row on
-  // screen: the section is longer than the window and a row below the
-  // fold has no rect to click.
+  // The account outlives the run, and must not hold the choice already.
+  await app.seed.prefs({ musicTransition: 'standard' });
   await app.nav.enter('settings');
-  await app.settings.findAndOpen('gapless', 'web-gapless', 'web-gapless');
-  await app.settings.setting('web-gapless').click();
-  // Per device, so it lands in this browser's own storage and the
-  // account's document never hears about it.
-  await expect(app.settings.setting('web-gapless')).toBeChecked();
+  await app.settings.findAndOpen('gapless', 'music-transition', 'music-transition');
+  await app.settings.choose(
+    'music-transition',
+    app.settings.option('music-transition', 'gapless'),
+  );
+  // The account's, so every device of this listener's plays by it.
+  await expect
+    .poll(async () => (await app.api.tryGet('/users/me/prefs'))?.musicTransition)
+    .toBe('gapless');
 
   // The codec-mixed album, by its own location rather than where it sorts.
-  // A page load, which the stored switch has to survive.
+  // A page load, so the choice is read off the account again.
   await app.music.playAlbumOf(pid);
 
   // One mint for the whole run, carrying what this browser can actually
@@ -104,7 +106,7 @@ test('a music queue plays as one stream and crosses inside it', async ({ app, pa
     .poll(() => mints.length, { timeout: T.fetch, message: 'the queue should mint one timeline' })
     .toBeGreaterThan(0);
   expect(mints[0].formats?.[0]).not.toBe('aac');
-  // The first start read the switch, so the run begins at Alpha, the
+  // The first start knew the choice, so the run begins at Alpha, the
   // album's FLAC, ahead of its lossy members.
   expect(mints[0].itemPids?.[0], 'the first track should be in the rendering').toBe(pid);
   const crossing = (mints[0].itemPids ?? []).slice(0, 2);
@@ -212,16 +214,4 @@ test('a music queue plays as one stream and crosses inside it', async ({ app, pa
     path: { pid: 'tl-01JZX5N8QW3F4V9T2B7KD3M9R6' },
   });
   expect(unknown.status()).toBe(404);
-});
-
-test('the switch is a browser-only row, found the way any other is', async ({ app }) => {
-  await app.nav.enter('settings');
-
-  // Registered, drawn, and reachable by search the way every other
-  // setting is - the half a widget test on the VM cannot check, because
-  // the row is gated on running in a browser.
-  await app.settings.findAndOpen('gapless', 'web-gapless', 'web-gapless');
-  expect(app.nav.location()).toMatch(/settings\/playback/);
-  await expect(app.settings.setting('web-gapless')).toBeVisible();
-  expect(SemanticsIds.setting('web-gapless')).toBe('setting-web-gapless');
 });

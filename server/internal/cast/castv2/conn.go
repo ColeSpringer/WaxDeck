@@ -127,10 +127,14 @@ type receiverStatusMessage struct {
 
 // mediaInformation is the media object of LOAD and QUEUE_LOAD.
 type mediaInformation struct {
-	ContentID   string         `json:"contentId"`
-	ContentType string         `json:"contentType"`
-	StreamType  string         `json:"streamType"`
-	Metadata    *mediaMetadata `json:"metadata,omitempty"`
+	ContentID   string `json:"contentId"`
+	ContentType string `json:"contentType"`
+	StreamType  string `json:"streamType"`
+	// How an HLS stream's segments are packed. A receiver told nothing
+	// reads them as MPEG-TS.
+	HLSSegmentFormat      string         `json:"hlsSegmentFormat,omitempty"`
+	HLSVideoSegmentFormat string         `json:"hlsVideoSegmentFormat,omitempty"`
+	Metadata              *mediaMetadata `json:"metadata,omitempty"`
 }
 
 // mediaMetadata with MetadataType 3 is MusicTrackMediaMetadata, which

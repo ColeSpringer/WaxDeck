@@ -430,6 +430,11 @@ The book's own screen is **Open book** in the card's menu, which also
 holds **Play** or **Resume** for a touch screen, where the cover's play
 does not show.
 
+Whether one episode or book runs into the next, or leaves a second of
+silence first, is the **Podcast and book transition** setting; the parts
+of one book always join. See
+[Between one item and the next](getting-started.md#between-one-item-and-the-next).
+
 The Books section is always in the navigation, empty or not. An empty
 hub offers the upload set to audiobooks to anyone who may upload.
 

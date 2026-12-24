@@ -835,6 +835,7 @@ class WaxDeckClient extends _WaxDeckCalls
   Future<QueueTimeline> createQueueTimeline(
     List<String> pids, {
     double? crossfadeSeconds,
+    double? gainDb,
     List<String>? formats,
   }) => _guard(() async {
     final Response<Object?> response;
@@ -843,6 +844,7 @@ class WaxDeckClient extends _WaxDeckCalls
         body: TimelineCreate(
           itemPids: pids,
           crossfadeSeconds: crossfadeSeconds,
+          gainDb: gainDb,
           formats: formats,
         ),
         // A 202 carries a job, not a timeline, which would surface "still

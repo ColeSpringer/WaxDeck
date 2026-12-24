@@ -904,8 +904,8 @@ Subsonic client starting an original part way in (`timeOffset`), or any
 Subsonic stream of a book in parts (one slot for the whole book) is a
 real encode and takes a slot.
 
-A queue playing gaplessly - a cast speaker, or a browser with the
-gapless switch on - is a rendering the engine holds open, and it counts
+A queue playing gaplessly or crossfaded - on a cast speaker, or in a
+browser - is a rendering the engine holds open, and it counts
 too. One slot per listener rather than one per rendering: a queue edit
 mints a replacement while the one playing is still being fetched, and
 charging both would refuse the edit's own music. The slot is taken when

@@ -872,11 +872,12 @@ func TestDriverAWaitingSeekGivesUpWithItsItem(t *testing.T) {
 				}
 				time.Sleep(time.Millisecond)
 			}
-			r.StartSlowly(0)
 			move(t, d)
 			if name == "closed" {
 				r.PlayFromElsewhere("http://media.local/other.mp3", 0)
 			}
+			// Only now would it take the seek, so that one still asked is heard.
+			r.StartSlowly(0)
 			if err := <-sought; err == nil {
 				t.Error("the seek was answered")
 			}

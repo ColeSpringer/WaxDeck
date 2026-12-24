@@ -129,7 +129,8 @@ Read by compose itself, not the server. Paths resolve beside
   server from a browser page served somewhere else - a self-hosted
   Feishin or Airsonic web app on its own origin, talking to the
   `/rest` surface. Empty (the default) serves same-origin only, which
-  is what the bundled web app needs. Write each origin exactly as the
+  is what the bundled web app needs, but for the streams a Chromecast
+  reads from an origin of its own. Write each origin exactly as the
   browser sends it: scheme, host, and port, no path. The match is
   exact; a trailing slash is tolerated and nothing else is.
   Credentials are never allowed - Subsonic authenticates per request,
@@ -247,14 +248,15 @@ Read by compose itself, not the server. Paths resolve beside
 
 ## Streaming engine
 
-WaxDeck works without an engine (originals stream directly); the
-engine adds transcoding, gapless timelines, voice boost, and the file
-tools. Under compose the engine runs by default and the three settings
-below are wired; `WAXDECK_ENGINE=0` with an empty `WAXDECK_FLOW_URL` in
-`.env` runs without it.
+WaxDeck works without an engine (originals stream directly); the engine
+adds transcoding, gapless and crossfaded music in browsers and on cast
+speakers, voice boost, and the file tools. Under compose the engine runs
+by default and the three settings below are wired; `WAXDECK_ENGINE=0`
+with an empty `WAXDECK_FLOW_URL` in `.env` runs without it.
 
 - `WAXDECK_FLOW_URL`: WaxFlow sidecar base URL (empty serves originals
-  directly: no transcoding, gapless timelines or voice boost). The
+  directly: no transcoding, no voice boost, and no joined or faded tracks
+  in browsers and on cast speakers). The
   server starts whether or not the engine answers: one that is down at
   start, or goes away later, is retried in the background while
   originals play directly, and `/health` reports `streaming.connected`.

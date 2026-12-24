@@ -33,9 +33,12 @@ void main() {
   group('createQueueTimeline', () {
     test('sends the queue and reads the timeline a 201 carries', () async {
       final adapter = RecordingAdapter(status: 201, body: _timeline);
-      final timeline = await clientOn(
-        adapter,
-      ).createQueueTimeline(['tr-1'], crossfadeSeconds: 2.5, formats: ['flac']);
+      final timeline = await clientOn(adapter).createQueueTimeline(
+        ['tr-1'],
+        crossfadeSeconds: 2.5,
+        gainDb: -3.5,
+        formats: ['flac'],
+      );
 
       final sent = adapter.sent.single;
       expect(sent.method, 'POST');
@@ -43,6 +46,7 @@ void main() {
       expect(sent.json, {
         'itemPids': ['tr-1'],
         'crossfadeSeconds': 2.5,
+        'gainDb': -3.5,
         'formats': ['flac'],
       });
       expect(timeline.pid, 'tl-1');

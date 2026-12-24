@@ -662,6 +662,10 @@ type PlayOptions struct {
 	// seeks itself, wherever the sidecar renders one; StartMS cuts
 	// nothing there.
 	HLS bool
+	// Cast says the stream is for a Chromecast: the file as it is where
+	// the receiver decodes that, else its HLS presentation, which the
+	// receiver seeks.
+	Cast bool
 }
 
 // forceFormats is the closed set of client-visible format hints. The
@@ -733,6 +737,21 @@ func (b *Bridge) PlayInfoForSource(ctx context.Context, user, apiItemPID string,
 		// that differs from ours, which is what the device has to see.
 		capped := b.gate != nil && b.gate.MaxBitrateKbps(ctx, user) > 0
 		force, advertise = DeviceFormat(src, shape, caps, opts.DeviceFormats, opts.ForceFormat, capped)
+	}
+	if opts.Cast && (boost || !CastPlays(src)) {
+		// In the format a queue's rendering takes, held to the account's
+		// ceiling like one. An engine that segments nothing leaves the
+		// format every receiver plays.
+		ceiling := 0
+		if b.gate != nil {
+			ceiling = b.gate.MaxBitrateKbps(ctx, user)
+		}
+		if caps.Delivery.HLS {
+			if info, ok := b.itemRenderingFor(ctx, user, apiItemPID, src, opts, timelineFormat(caps, nil, ceiling), ceiling, gainDB, boost); ok {
+				return info, nil
+			}
+		}
+		force = "mp3"
 	}
 	mime, forced := forceFormats[force]
 	// The fetch side gates on the live caps too, so a format this daemon
@@ -1293,6 +1312,9 @@ func (b *Bridge) ServeStream(w http.ResponseWriter, r *http.Request) {
 		if bitrate := b.heldBitrate(r.Context(), user, q.Get("br")); bitrate > 0 {
 			params.Set("bitrate", strconv.Itoa(bitrate))
 		}
+		if rate := encodeRate(shape.Format, src.SampleRate); rate > 0 {
+			params.Set("rate", strconv.Itoa(rate))
+		}
 	}
 
 	// Stash the upstream query for the Rewrite hook.
@@ -1441,6 +1463,9 @@ func (b *Bridge) ServeShareStream(w http.ResponseWriter, r *http.Request, apiIte
 	if !shape.Seekable && lossyBitrateFormats[shape.Format] {
 		if bitrate := b.heldBitrate(r.Context(), ownerUserID, ""); bitrate > 0 {
 			params.Set("bitrate", strconv.Itoa(bitrate))
+		}
+		if rate := encodeRate(shape.Format, src.SampleRate); rate > 0 {
+			params.Set("rate", strconv.Itoa(rate))
 		}
 	}
 	r = r.WithContext(context.WithValue(r.Context(), upstreamQueryKey{}, params.Encode()))

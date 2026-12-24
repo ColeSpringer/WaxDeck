@@ -314,6 +314,29 @@ void main() {
     expect(failures, isEmpty);
   });
 
+  // mpv opens the next entry of its list ahead of its turn, and says that a
+  // file is not there against the item it is playing, which stops.
+  test('a file that is not there is not put behind the item playing', () async {
+    for (final (there, prepared) in [
+      (ProbeAnswer.unreachable, <String>[]),
+      (const ProbeAnswer(StreamProbe.answered), ['file:///music/b.flac']),
+    ]) {
+      final engine = scriptedEngine(ask: answering(there));
+      await engine.load('http://x/a.flac');
+      await engine.preloadNext('file:///music/b.flac');
+      expect(platform.player.prepared, prepared);
+    }
+  });
+
+  test('a stream is put there unasked', () async {
+    final engine = scriptedEngine(
+      ask: (_, {segmentAt}) => fail('a request per track'),
+    );
+    await engine.load('http://x/a.flac');
+    await engine.preloadNext('http://x/b.flac');
+    expect(platform.player.prepared, ['http://x/b.flac']);
+  });
+
   test('dispose closes the stream', () async {
     final engine = JustAudioEngine.withPlayer(
       AudioPlayer(handleAudioSessionActivation: false),

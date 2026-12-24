@@ -42,5 +42,5 @@ class WebGaplessEngine implements TimelineAudioEngine {
       throw UnsupportedError('the gapless web engine exists only in a browser');
 }
 
-/// Off the web, the engine handed in is already gapless.
+/// Off the web, the engine handed in passes every seam itself.
 AudioEnginePort createWebGaplessEngine(AudioEnginePort standard) => standard;

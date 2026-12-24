@@ -139,13 +139,15 @@ abstract final class ClientSettingKeys {
   /// desktop left running overnight lose the thread differently.
   static const smartRewind = 'waxdeck.playback.smartRewind';
 
-  /// Whether gapless preloading waits for an unmetered connection.
+  /// Whether preparing the next item waits for an unmetered connection.
   static const preloadOnWifiOnly = 'waxdeck.playback.preloadOnWifiOnly';
 
-  /// Whether the browser plays a music queue as one server-rendered
-  /// stream, which is the only way a browser crosses a track boundary
-  /// without a gap. Per device, and only ever asked about on the web.
-  static const webGapless = 'waxdeck.playback.webGapless';
+  /// How items pass into one another, as an account last chose it. The
+  /// choice is the account's and lives in its preference document; this is
+  /// what a device that starts with the server out of reach goes by. Filed
+  /// per account, its id behind this prefix.
+  static String transitionsOf(String account) =>
+      'waxdeck.playback.transitions.$account';
 
   /// The streaming quality cap, split by connection: capping over the
   /// home Wi-Fi and capping on a phone plan are different decisions.

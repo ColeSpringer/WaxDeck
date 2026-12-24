@@ -2,6 +2,39 @@ part of '../playback_session.dart';
 
 /// Loading media: minting, the display timeline, config, parts, local files.
 extension _SessionMedia on PlaybackSession {
+  /// Loads this item's own media. For a session being prepared it goes
+  /// behind the item playing instead ([SessionAhead.prepare]).
+  Future<void> _loadMedia(
+    String url, {
+    String? mimeType,
+    Duration? initialPosition,
+    Duration? clipStart,
+    Duration? clipEnd,
+  }) async {
+    if (_behind case final seam?) {
+      if (_disposed) return;
+      await engine.preloadNext(
+        url,
+        mimeType: mimeType,
+        clipStart: clipStart,
+        clipEnd: clipEnd,
+        seam: seam,
+        initialPosition: initialPosition,
+        speed: _configuredSpeed(),
+      );
+      return;
+    }
+    await _loadInto(
+      () => engine.load(
+        url,
+        mimeType: mimeType,
+        initialPosition: initialPosition,
+        clipStart: clipStart,
+        clipEnd: clipEnd,
+      ),
+    );
+  }
+
   /// Every load this session makes, so the guarantee the caller reads
   /// the failure against is made in one place rather than at five call
   /// sites: what comes out of here is a [MediaLoadException] and
@@ -13,25 +46,23 @@ extension _SessionMedia on PlaybackSession {
   /// way round, as [MediaFault.transport]: a start that stops on a
   /// retryable pane costs a press, and one that walks the queue costs
   /// the listening.
-  Future<void> _loadMedia(
-    String url, {
-    String? mimeType,
-    Duration? initialPosition,
-    Duration? clipStart,
-    Duration? clipEnd,
+  ///
+  /// [slot] is where the item then is on the queue's one stream, null for
+  /// media of its own, which takes the engine off that stream.
+  Future<void> _loadInto(
+    Future<void> Function() load, {
+    TimelineSlot? slot,
   }) async {
     final standing = _standingMs();
     _loading++;
     _loadsBegun++;
     try {
-      await engine.load(
-        url,
-        mimeType: mimeType,
-        initialPosition: initialPosition,
-        clipStart: clipStart,
-        clipEnd: clipEnd,
-      );
+      await load();
       _stoodBeforeFailedLoad = null;
+      _timeline = slot;
+      // What was prepared behind the loaded media went with it.
+      _nextPart = null;
+      _unpreparedPart = null;
       _announceMediaLoaded();
     } on MediaLoadException {
       _stoodBeforeFailedLoad = standing;
@@ -167,24 +198,31 @@ extension _SessionMedia on PlaybackSession {
   /// to begin there. The boost is the listener's choice this session where
   /// they made one, else the server's to resolve: the stored setting, else
   /// this device's default (spoken word), sent only when on.
-  Future<PlayInfo> _mint(int atMs) => repository.getPlayInfo(
-    item.pid,
-    positionMs: _isBook ? atMs : (atMs > 0 ? atMs : null),
-    voiceBoost: _boostChosen ? voiceBoost.value : null,
-    voiceBoostDefault: isSpokenWord && defaultVoiceBoost ? true : null,
-    maxBitrateKbps: maxBitrateKbps,
-    hls: _hls,
-  );
+  ///
+  /// Not for a session being prepared, where only a stream the engine can
+  /// seek will do.
+  Future<PlayInfo> _mint(int atMs) async {
+    final info = await repository.getPlayInfo(
+      item.pid,
+      positionMs: _isBook ? atMs : (atMs > 0 ? atMs : null),
+      voiceBoost: _boostChosen ? voiceBoost.value : null,
+      voiceBoostDefault: isSpokenWord && defaultVoiceBoost ? true : null,
+      maxBitrateKbps: maxBitrateKbps,
+      hls: _hls,
+    );
+    if (_behind != null && !info.seekable) throw const _Unprepared();
+    return info;
+  }
 
   /// Asked on every mint where the engine plays HLS: a re-encode then
   /// comes back as one presentation it seeks itself, seekable, so nothing
   /// here cuts it and trimming jumps. Unasked elsewhere.
   bool? get _hls => engine.playsHls ? true : null;
 
-  /// The timeline half of [_loadMedia], holding the same promise. Never
-  /// asks the engine to play: [start] owns the speed write and the
-  /// first play, in that order, and a timeline that started itself
-  /// would be audible at the wrong speed for a frame.
+  /// The timeline half of [_loadMedia]. Never asks the engine to play:
+  /// [start] owns the speed write and the first play, in that order, and
+  /// a timeline that started itself would be audible at the wrong speed
+  /// for a frame.
   Future<void> _loadTimelineMedia(TimelineSlot slot, Duration? at) async {
     final engine = this.engine;
     if (engine is! TimelineAudioEngine) {
@@ -193,18 +231,21 @@ extension _SessionMedia on PlaybackSession {
         StateError('this engine plays no timelines'),
       );
     }
-    try {
-      await engine.loadTimeline(
+    await _loadInto(
+      () => engine.loadTimeline(
         slot.media,
         member: slot.member,
         position: at ?? Duration.zero,
-      );
-      _announceMediaLoaded();
-    } on MediaLoadException {
-      rethrow;
-    } on Object catch (error) {
-      throw MediaLoadException(MediaFault.transport, error);
-    }
+      ),
+      slot: slot,
+    );
+  }
+
+  /// Puts this item on [slot], a rendering other than the one it was in.
+  Future<void> _loadMember(TimelineSlot slot, Duration at) async {
+    await _loadTimelineMedia(slot, at);
+    if (_disposed) return;
+    _moveTimeline(durationMs: slot.durationMs);
   }
 
   /// Fetches the per-show or per-book playback config; playback works
@@ -216,7 +257,7 @@ extension _SessionMedia on PlaybackSession {
       // Defaults apply; the player still plays.
     }
     // A session let go, or whose engine another took, shows nothing more.
-    if (_disposed || !_ownsEngine) return;
+    if (_disposed || !_ownsEngine && _behind == null) return;
     _applyConfig();
   }
 
@@ -388,13 +429,12 @@ extension _SessionMedia on PlaybackSession {
     if (_disposed) return;
     // The jump cursor is per load; the map is per part, so the same part
     // loaded again (a reopen for effects, a recovery) keeps the one it has.
-    _lastJumpedSpan = -1;
-    if (!samePart) {
-      _skipSpans = const [];
-      _skipMapRetried = false;
-      if (trimEnabled.value) unawaited(_loadSkipMap());
+    if (samePart) {
+      _lastJumpedSpan = -1;
+      _lastPosition = engine.position;
+    } else {
+      _newPart();
     }
-    _lastPosition = engine.position;
   }
 
   /// The same resolution against the download store: which downloaded
@@ -428,15 +468,23 @@ extension _SessionMedia on PlaybackSession {
       partCount: local.parts.length,
       partStartMs: at.startMs,
     );
+    if (samePart) {
+      _lastJumpedSpan = -1;
+      _lastPosition = engine.position;
+    } else {
+      _newPart();
+    }
+  }
+
+  /// Another part of the book is loaded: the skip map and the jumps made by
+  /// it were the last one's. The new one's is asked for, a downloaded part's
+  /// out of reach only once the server has answered this session.
+  void _newPart() {
     _lastJumpedSpan = -1;
-    if (!samePart) {
-      _skipSpans = const [];
-      _skipMapRetried = false;
-      // Wherever the stream's road would ask; out of reach, only once the
-      // server has answered this session.
-      if (trimEnabled.value && (_configAnswered || _socketUp)) {
-        unawaited(_loadSkipMap());
-      }
+    _skipSpans = const [];
+    _skipMapRetried = false;
+    if (trimEnabled.value && (_info != null || _configAnswered || _socketUp)) {
+      unawaited(_loadSkipMap());
     }
     _lastPosition = engine.position;
   }

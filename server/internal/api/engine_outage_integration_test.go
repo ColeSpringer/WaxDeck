@@ -249,6 +249,16 @@ func carveAlpha(t *testing.T, h *harness) string {
 	return musicPid(t, h, "Cue Two")
 }
 
+// deviceRefusal is why an endpoint of kind is not sent an item, nil where it is.
+func deviceRefusal(h *harness, user, pid, kind string) error {
+	items, err := castResolver(h).StreamItems(context.Background(), user,
+		[]connect.QueueEntry{{PID: pid, DurationMS: 30_000}}, connect.EndpointTarget{Kind: kind}, "", time.Hour)
+	if err != nil {
+		return err
+	}
+	return items[0].Refusal
+}
+
 // wantEngineAwayRefusal checks a device queue refused because the engine
 // is away: the outage's feature, naming the item, which a controller
 // reads as "shortly" rather than "never on this server".
@@ -291,10 +301,7 @@ func TestDeviceQueuesOnlyTheEngineRendersWaitForIt(t *testing.T) {
 		{"a window for a renderer", window, connect.KindDLNA},
 		{"a window for a cast device", window, connect.KindCast},
 	} {
-		_, err := castResolver(h).StreamItems(context.Background(), user,
-			[]connect.QueueEntry{{PID: tc.pid, DurationMS: 30_000}},
-			connect.EndpointTarget{Kind: tc.kind}, "", time.Hour)
-		wantEngineAwayRefusal(t, tc.what, err, tc.pid)
+		wantEngineAwayRefusal(t, tc.what, deviceRefusal(h, user, tc.pid, tc.kind), tc.pid)
 	}
 	// What a renderer plays from the original still goes out.
 	if _, err := castResolver(h).StreamItems(context.Background(), user,

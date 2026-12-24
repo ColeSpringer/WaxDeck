@@ -14,15 +14,15 @@ import 'hls_error_policy.dart';
 /// Source Extensions.
 ///
 /// The reason this exists at all: a browser's `<audio>` element takes
-/// one source, and changing it is a load and a gap however the change is
-/// arranged. A timeline is one source that already contains the whole
-/// queue, so the crossing is a position passing a number rather than a
-/// media swap - which is the only way a browser crosses a track boundary
-/// without a hole in the music.
+/// one source, and starting another as it ends leaves a hole, however
+/// small. A timeline is one source that already contains the whole queue,
+/// so the crossing is a position passing a number rather than a media
+/// swap - which is the only way a browser joins two tracks to the sample,
+/// or fades between them in a tab nobody is looking at.
 ///
 /// hls.js is vendored and served from this origin (`web/vendor/`), and
 /// the script is injected the first time a timeline is loaded: a
-/// listener who never switches gapless playback on never fetches it.
+/// listener whose tracks have a pause between them never fetches it.
 class HlsTimelinePlayer implements TimelineAudioEngine {
   HlsTimelinePlayer({
     web.HTMLAudioElement? element,
@@ -82,8 +82,20 @@ class HlsTimelinePlayer implements TimelineAudioEngine {
   // Set from the ask until the element can play again, so the ticker
   // does not read the reset clock as a crossing back to member 0.
   bool _recovering = false;
+
+  /// Whether it plays once a recovery lets it: it did before, and has not been
+  /// paused since.
+  bool _resumes = false;
   TimelineMedia? _media;
   int _member = 0;
+
+  /// Where playback is on the stream's own clock: where it was last sent, or
+  /// has played to since. An element whose source is opened or replaced keeps
+  /// no position, so a load and a recovery end by putting it here.
+  int _standsMs = 0;
+
+  /// The load under way, which such a move waits for and fails with.
+  Future<void>? _opening;
   bool _disposed = false;
   Timer? _ticker;
 
@@ -163,9 +175,10 @@ class HlsTimelinePlayer implements TimelineAudioEngine {
       // The same stream: a move inside it is a seek, and there is
       // nothing to fetch. The swap at a seam is the one case that must
       // not pause on the way through.
-      if (!play) _audio.pause();
+      if (!play) await pause();
       _media = media;
       await seekToMember(at, position ?? Duration.zero);
+      await _opening;
       return;
     }
     await _ensureScript();
@@ -175,10 +188,26 @@ class HlsTimelinePlayer implements TimelineAudioEngine {
         StateError('this browser cannot play a timeline'),
       );
     }
+    // Taking the source away stops the element without its saying so, and
+    // whoever asks for a play next would be told it is playing.
+    if (!play) await pause();
+    final opening = _opening = _open(media, at, position ?? Duration.zero);
+    try {
+      if (await opening && play) await this.play();
+    } finally {
+      if (identical(_opening, opening)) _opening = null;
+    }
+  }
+
+  /// Opens [media] in place of what there was, and leaves it paused. False,
+  /// and never a failure, for one that another took the place of meanwhile:
+  /// the element and what is told of it are that one's.
+  Future<bool> _open(TimelineMedia media, int member, Duration position) async {
     _teardownHls();
     _refused = false;
     _media = media;
-    _member = at;
+    _member = member;
+    _standsMs = media.absolute(member, position.inMilliseconds);
     _setState(EngineProcessingState.loading);
     final ready = Completer<void>();
     final hls = _newHls();
@@ -196,6 +225,22 @@ class HlsTimelinePlayer implements TimelineAudioEngine {
         ready,
       )).toJS,
     );
+    // hls.js leaves a recovery at the very start of a stream to its
+    // automatic start, which does nothing for one with a fragment on its
+    // way: the element then stands at zero, playing nothing. With that off
+    // the load starts again as the element is re-attached, after a fatal
+    // error by way of its interstitials controller (1.7.3: look again when
+    // updating it). Only once loading has begun, which the automatic start
+    // is what does.
+    hls.callMethod<JSAny?>(
+      'on'.toJS,
+      'hlsFragLoading'.toJS,
+      ((JSAny? _, JSAny? _) {
+        hls
+            .getProperty<JSObject?>('config'.toJS)
+            ?.setProperty('autoStartLoad'.toJS, false.toJS);
+      }).toJS,
+    );
     void onCanPlay(web.Event _) {
       if (!ready.isCompleted) ready.complete();
     }
@@ -205,32 +250,31 @@ class HlsTimelinePlayer implements TimelineAudioEngine {
     try {
       hls.callMethod<JSAny?>('attachMedia'.toJS, _audio);
       hls.callMethod<JSAny?>('loadSource'.toJS, media.url.toJS);
-      _audio.currentTime = media.absolute(at, _msOf(position)) / 1000;
+      _audio.currentTime = _standsMs / 1000;
       await ready.future.timeout(_loadDeadline);
-    } on TimeoutException catch (error) {
+    } on Object catch (error) {
+      if (generation != _hlsGeneration) return false;
+      _pauseNow();
       _teardownHls();
       _media = null;
       _setState(EngineProcessingState.idle);
+      if (error is! TimeoutException) rethrow;
       throw MediaLoadException(MediaFault.transport, error);
-    } on MediaLoadException {
-      _teardownHls();
-      _media = null;
-      _setState(EngineProcessingState.idle);
-      rethrow;
     } finally {
       _audio.removeEventListener('canplay', canPlay);
     }
-    if (_disposed) return;
+    // The element tells every load under way that it can play.
+    if (_disposed || generation != _hlsGeneration) return false;
     // Set again after the manifest parsed: an element with no duration
     // yet clamps a seek to zero, and the position asked for is where
     // this member begins. The level and the speed go back on for the
     // same reason - attaching media reset them.
-    _audio.currentTime = media.absolute(at, _msOf(position)) / 1000;
+    _audio.currentTime = _standsMs / 1000;
     _audio.playbackRate = _speedValue;
     _audio.volume = _volumeValue;
-    _publishMember(at, emitBoundary: false);
+    _publishMember(_member, emitBoundary: false);
     _setState(EngineProcessingState.ready);
-    if (play) await this.play();
+    return true;
   }
 
   @override
@@ -238,8 +282,19 @@ class HlsTimelinePlayer implements TimelineAudioEngine {
     final media = _media;
     if (media == null) return;
     final at = member.clamp(0, media.members.length - 1);
-    _audio.currentTime = media.absolute(at, position.inMilliseconds) / 1000;
+    _sendTo(media.absolute(at, position.inMilliseconds));
     _publishMember(at, emitBoundary: false, position: position);
+  }
+
+  /// Moves the element, out of the ended state where that is short of the end:
+  /// the next play goes on from there.
+  void _sendTo(int absMs) {
+    _standsMs = absMs;
+    _audio.currentTime = absMs / 1000;
+    if (_state == EngineProcessingState.completed &&
+        absMs < _media!.durationMs) {
+      _setState(EngineProcessingState.ready);
+    }
   }
 
   @override
@@ -260,7 +315,7 @@ class HlsTimelinePlayer implements TimelineAudioEngine {
   }
 
   @override
-  bool get canPreload => false;
+  bool supportsSeam(SeamKind kind) => false;
 
   @override
   Future<void> preloadNext(
@@ -268,6 +323,9 @@ class HlsTimelinePlayer implements TimelineAudioEngine {
     String? mimeType,
     Duration? clipStart,
     Duration? clipEnd,
+    Seam seam = const Seam.gapless(),
+    Duration? initialPosition,
+    double? speed,
   }) async {}
 
   @override
@@ -276,6 +334,7 @@ class HlsTimelinePlayer implements TimelineAudioEngine {
   @override
   Future<void> play() async {
     if (_media == null) return;
+    _resumes = true;
     if (_refused) {
       _refused = false;
       if (!_losses.isClosed) _losses.add(true);
@@ -284,9 +343,7 @@ class HlsTimelinePlayer implements TimelineAudioEngine {
     // A stream that ran off its end restarts the member playing, the
     // way the port says a play after completion does.
     if (_state == EngineProcessingState.completed) {
-      final media = _media!;
-      _audio.currentTime = media.offsetMs(_member) / 1000;
-      _setState(EngineProcessingState.ready);
+      _sendTo(_media!.offsetMs(_member));
     }
     try {
       await _audio.play().toDart;
@@ -294,12 +351,14 @@ class HlsTimelinePlayer implements TimelineAudioEngine {
     } on Object catch (error) {
       // A browser refusing a resume no gesture led to. The media stays
       // where it is; only the start was turned down.
+      _setPlaying(false);
       if (!_refusals.isClosed) _refusals.add(error);
     }
   }
 
   @override
   Future<void> pause() async {
+    _resumes = false;
     _pauseNow();
   }
 
@@ -317,8 +376,7 @@ class HlsTimelinePlayer implements TimelineAudioEngine {
   Future<void> seek(Duration position) async {
     final media = _media;
     if (media == null) return;
-    _audio.currentTime =
-        media.absolute(_member, position.inMilliseconds) / 1000;
+    _sendTo(media.absolute(_member, position.inMilliseconds));
     _emitPosition(position);
   }
 
@@ -326,6 +384,7 @@ class HlsTimelinePlayer implements TimelineAudioEngine {
   Future<void> stop() async {
     _pauseNow();
     _teardownHls();
+    _hlsGeneration++;
     _refused = false;
     _media = null;
     _member = 0;
@@ -357,7 +416,12 @@ class HlsTimelinePlayer implements TimelineAudioEngine {
   Duration get position {
     final media = _media;
     if (media == null) return Duration.zero;
-    return Duration(milliseconds: media.memberPosition(_member, _absoluteMs));
+    return Duration(
+      milliseconds: media.memberPosition(
+        _member,
+        _clockless ? _standsMs : _absoluteMs,
+      ),
+    );
   }
 
   @override
@@ -463,7 +527,9 @@ class HlsTimelinePlayer implements TimelineAudioEngine {
 
   int get _absoluteMs => (_audio.currentTime * 1000).round();
 
-  int _msOf(Duration? position) => position?.inMilliseconds ?? 0;
+  /// Whether the element has no clock to read, its source being opened or
+  /// replaced.
+  bool get _clockless => _recovering || _state == EngineProcessingState.loading;
 
   /// The `Hls` constructor, when the vendored script has run. Read off
   /// the window every time rather than cached: the browser suite plants
@@ -600,8 +666,15 @@ class HlsTimelinePlayer implements TimelineAudioEngine {
       // what it does not do is play, and detaching pauses the element.
       // Mid-stream the resume is this engine's to make, once the element
       // can play again. During a load the load's own tail does all of it.
-      if (ready.isCompleted) _resumeAfterRecovery(_playingFlag);
+      if (ready.isCompleted) _resumeAfterRecovery();
       hls.callMethod<JSAny?>('recoverMediaError'.toJS);
+      return;
+    }
+    if (!fatal && details == 'mediaSourceRequiresReset') {
+      // The browser let go of the source, and hls.js has recovered from it
+      // by itself: re-attached by now, as above.
+      debugPrint('timeline media source replaced: $reason');
+      if (ready.isCompleted) _resumeAfterRecovery();
       return;
     }
     if (!ready.isCompleted) {
@@ -658,22 +731,32 @@ class HlsTimelinePlayer implements TimelineAudioEngine {
     }
     // Fatal mid-stream: the stream is gone as far as this listener is
     // concerned, and a fresh mint is the recovery.
-    final wasPlaying = _playingFlag;
+    final wasPlaying = _meantToPlay;
     _pauseNow();
     if (!_losses.isClosed) _losses.add(wasPlaying);
   }
 
-  void _resumeAfterRecovery(bool wasPlaying) {
+  /// Whether it plays, or will once the recovery under way lets it: an
+  /// element without its source is paused.
+  bool get _meantToPlay => _recovering ? _resumes : _playingFlag;
+
+  void _resumeAfterRecovery() {
+    _resumes = _meantToPlay;
     _recovering = true;
     late final JSFunction onCanPlay;
     void resume(web.Event _) {
       _audio.removeEventListener('canplay', onCanPlay);
       _recovering = false;
       if (_disposed) return;
+      // hls.js goes back to where it last looked, which for a stream it has
+      // only just opened is the top.
+      if ((_absoluteMs - _standsMs).abs() > 500) {
+        _audio.currentTime = _standsMs / 1000;
+      }
       // Attaching reset these, as loadTimeline's tail says.
       _audio.playbackRate = _speedValue;
       _audio.volume = _volumeValue;
-      if (wasPlaying) unawaited(play());
+      if (_resumes) unawaited(play());
     }
 
     onCanPlay = resume.toJS;
@@ -706,10 +789,10 @@ class HlsTimelinePlayer implements TimelineAudioEngine {
   }
 
   void _tick() {
-    if (_recovering) return;
+    if (_clockless) return;
     final media = _media;
     if (media == null) return;
-    final abs = _absoluteMs;
+    final abs = _standsMs = _absoluteMs;
     final located = media.locate(abs);
     if (located > _member) {
       // Crossed one or more seams. One boundary per tick even when a

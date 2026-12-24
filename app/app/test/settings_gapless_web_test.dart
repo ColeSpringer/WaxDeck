@@ -1,84 +1,30 @@
 @TestOn('browser')
 library;
 
-import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
-import 'package:waxdeck/src/settings/setting_anchor.dart';
 import 'package:waxdeck/src/settings/settings_registry.dart';
 import 'package:waxdeck/src/settings/settings_section_screen.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
+import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import 'app_host.dart';
 import 'fakes.dart';
 
-/// The web half of the registry's drawn-and-anchored assertion.
-///
-/// `settings_registry_test.dart` holds every entry to it on the VM and
-/// skips the web-only ones, because `kIsWeb` is false there and a row
-/// gated on it is simply absent. This is where those rows are checked,
-/// and it is the only place they can be: a registered setting no
-/// section draws is a search result that opens onto nothing, and the
-/// gapless switch is registered.
+/// The web half of the music transition row: a browser plays Gapless and
+/// Crossfade through the server's rendered stream, and the row says so
+/// where it cannot. `settings_screen_test.dart` and
+/// `settings_engine_test.dart` cover the rest on the VM, where `kIsWeb`
+/// is false.
 void main() {
   final en = AppLocalizationsEn();
 
-  testWidgets('every web-only setting is drawn and anchored', (tester) async {
-    tester.view.physicalSize = const Size(1000, 4000);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-
-    final webOnly = settingsEntries(en).where((e) => e.webOnly).toList();
-    expect(
-      webOnly,
-      isNotEmpty,
-      reason: 'the registry has no web-only entries left to check here',
-    );
-
-    for (final entry in webOnly) {
-      await pumpApp(
-        tester,
-        SettingsSectionScreen(section: entry.section, setting: entry.id),
-        container: appContainer(
-          repo: FakeRepository(
-            sessionState: const SessionState(
-              authenticated: true,
-              user: WaxDeckUser(
-                id: 'us-01JZX5N8QW3F4V9T2B7KDEXAMPLE',
-                username: 'listener',
-                roles: ['user'],
-              ),
-            ),
-          ),
-        ),
-      );
-
-      final row = find.bySemanticsIdentifier(entry.semanticsId);
-      expect(
-        row,
-        findsWidgets,
-        reason:
-            '"${entry.title}" is registered and no section draws it in a '
-            'browser',
-      );
-      expect(
-        find.ancestor(
-          of: row.first,
-          matching: find.byWidgetPredicate(
-            (w) => w is SettingAnchor && w.id == entry.id,
-          ),
-        ),
-        findsOneWidget,
-        reason:
-            '"${entry.title}" has no SettingAnchor carrying its own id, so '
-            'arriving with ?setting=${entry.id} lands nowhere near it',
-      );
-    }
-  });
-
-  testWidgets('the gapless switch leaves an engine that renders no queues '
-      'to its group line, as crossfade and levelling do', (tester) async {
+  Future<void> pumpPlayback(
+    WidgetTester tester,
+    MusicTransition music,
+    ServerStreaming streaming,
+  ) async {
     tester.view.physicalSize = const Size(1000, 4000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -93,25 +39,53 @@ void main() {
               ),
             ),
           )
-          ..serverStreaming = const ServerStreaming(
-            configured: true,
-            connected: true,
-            voiceBoost: true,
-            fileTools: true,
-          );
+          ..prefs = Prefs(musicTransition: music)
+          ..serverStreaming = streaming;
     await pumpApp(
       tester,
       const SettingsSectionScreen(section: SettingsSection.playback),
       container: appContainer(repo: repo),
     );
+  }
 
-    expect(
-      find.bySemanticsIdentifier(SemanticsIds.setting('web-gapless')),
-      findsOneWidget,
-    );
-    // Three rows lack the one feature, so the group says it once.
-    expect(find.text(en.settingsEngineLacksThese), findsOneWidget);
-    expect(find.text(en.settingsWebGaplessUnavailable), findsNothing);
-    expect(find.text(en.settingsEngineLacksThis), findsNothing);
+  Object? change(WidgetTester tester) => tester
+      .widget<WaxChoice<MusicTransition>>(
+        find.byType(WaxChoice<MusicTransition>),
+      )
+      .onChanged;
+
+  const none = ServerStreaming(configured: false, connected: false);
+  const up = ServerStreaming(
+    configured: true,
+    connected: true,
+    timelines: true,
+  );
+
+  testWidgets('the row stays live without an engine and says what this '
+      'browser loses', (tester) async {
+    for (final music in [MusicTransition.gapless, MusicTransition.crossfade]) {
+      await pumpPlayback(tester, music, none);
+      expect(
+        find.bySemanticsIdentifier(SemanticsIds.setting('music-transition')),
+        findsOneWidget,
+      );
+      expect(change(tester), isNotNull, reason: music.wireName);
+      expect(
+        find.text(en.settingsWebTransitionNoEngineHelp(music.wireName)),
+        findsOneWidget,
+      );
+    }
+  });
+
+  testWidgets('Standard says nothing of the engine', (tester) async {
+    await pumpPlayback(tester, MusicTransition.standard, none);
+    expect(find.text(en.settingsMusicStandardHelp), findsOneWidget);
+  });
+
+  testWidgets('with the engine up the row reads as the choice, fading every '
+      'seam', (tester) async {
+    await pumpPlayback(tester, MusicTransition.crossfade, up);
+    expect(find.text(en.settingsMusicCrossfadeHelp), findsOneWidget);
+    expect(find.text(en.settingsMusicCrossfadeAlbumsHelp), findsNothing);
   });
 }

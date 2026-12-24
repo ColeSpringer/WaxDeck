@@ -203,6 +203,7 @@ abstract interface class PlayerApi {
   Future<QueueTimeline> createQueueTimeline(
     List<String> pids, {
     double? crossfadeSeconds,
+    double? gainDb,
     List<String>? formats,
   });
 

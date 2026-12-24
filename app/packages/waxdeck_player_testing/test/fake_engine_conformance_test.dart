@@ -16,11 +16,21 @@ class FakeEngineHarness extends AudioEngineHarness {
   Duration get mediaDuration => const Duration(minutes: 2);
 
   @override
+  Set<SeamKind> get seams => {...SeamKind.values};
+
+  @override
   Future<void> advance(AudioEnginePort engine, Duration amount) async {
     (engine as FakeEngine).advance(amount);
     // Let broadcast stream events reach their listeners.
     await Future<void>.delayed(Duration.zero);
   }
+
+  @override
+  Future<void> elapse(AudioEnginePort engine, Duration wall) =>
+      advance(engine, wall);
+
+  @override
+  String? get opensAnything => 'the fake opens every URL';
 
   @override
   TimelineMedia get timeline {

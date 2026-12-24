@@ -56,19 +56,66 @@ extension _SessionRecovery on PlaybackSession {
     if (_remint && !_disposed) await _reopenForEffects();
   }
 
+  /// Waits out [rest] inside a load under way: the item stands loaded and
+  /// the transport reads as playing. A press that stops it ends the wait,
+  /// which then lands paused.
+  Future<void> _waitOut(SeamBreak? rest) async {
+    if (rest == null) return;
+    if (_disposed) return rest.end();
+    _rest = rest;
+    void heard() {
+      if (!_resumeWanted) rest.end();
+    }
+
+    reopening.addListener(heard);
+    heard();
+    await rest.over;
+    reopening.removeListener(heard);
+    _rest = null;
+  }
+
+  /// [PlaybackSession.replay] after a silence: the item goes back to its top
+  /// at once and plays once [after] is over.
+  Future<void> _replayAfter(SeamBreak after) async {
+    try {
+      await _underway(
+        0,
+        resume: true,
+        load: () async {
+          if (_streamStale || !_withinPart(0) || _needsCut(0)) {
+            await _loadAt(0);
+          } else {
+            await engine.seek(_inMedia(0));
+          }
+          await _waitOut(after);
+        },
+      );
+    } on Object catch (error) {
+      _announceFailed(error, meantToPlay: _resumeWanted, atMs: 0);
+      return;
+    }
+    if (_disposed) return;
+    _announceSeekLanded();
+    unawaited(_checkpoint());
+  }
+
   /// Mints this item again and loads it at display position [atMs], as a
   /// load under way. Keeps the listen session and its accounting: the
   /// item never changed, only the stream it plays from.
   ///
   /// Throws what the load threw, the server's refusals as API errors.
-  Future<void> _reload({required int atMs, required bool resume}) => _underway(
+  Future<void> _reload({
+    required int atMs,
+    required bool resume,
+    bool rendered = false,
+  }) => _underway(
     atMs,
     resume: resume,
     load: () async {
       var at = atMs;
       do {
         _remint = false;
-        await _loadAt(at);
+        await _loadAt(at, rendered: rendered);
         if (_disposed) return;
         // Effects changed while the media loaded: minted again where
         // it now stands.
@@ -84,8 +131,18 @@ extension _SessionRecovery on PlaybackSession {
   /// otherwise, or the copy downloaded to this device when the server is
   /// out of reach. A copy passed over for the boost plays without it where
   /// the boosted stream cannot be had, and one already playing where the
-  /// load is to land is left as it is.
-  Future<void> _loadAt(int atMs) async {
+  /// load is to land is left as it is. A member of a rendering moved to where
+  /// nothing but it should be heard begins one of its own ([renderFrom]), as
+  /// does one that is to be [rendered] anew.
+  Future<void> _loadAt(int atMs, {bool rendered = false}) async {
+    final from = renderFrom;
+    if (from != null && (rendered || atMs < (timeline?.fadesInMs ?? 0))) {
+      final loaded = await from((slot) async {
+        if (_disposed) return;
+        await _loadMember(slot, Duration(milliseconds: atMs));
+      });
+      if (loaded || _disposed) return;
+    }
     final served = _boostServed;
     _boostServed = false;
     // The server's positions are placed on its own parts: a book's copy
@@ -174,10 +231,11 @@ extension _SessionRecovery on PlaybackSession {
     required int atMs,
     required bool resume,
     bool say = false,
+    bool rendered = false,
   }) async {
     final loadsBefore = _loadsBegun;
     try {
-      await _reload(atMs: atMs, resume: resume);
+      await _reload(atMs: atMs, resume: resume, rendered: rendered);
       return !_disposed;
     } on Object catch (error) {
       if (_disposed) return false;
@@ -264,6 +322,8 @@ extension _SessionRecovery on PlaybackSession {
   /// [skipMapRetryDelay]; anything else leaves trimming inert for this
   /// load.
   Future<void> _loadSkipMap() async {
+    // Asked for as the item takes the engine over ([SessionAhead.takeOver]).
+    if (_behind != null) return;
     _skipMapRetry?.cancel();
     final requestedPart = _partIndex;
     bool pending;

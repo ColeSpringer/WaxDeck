@@ -30,12 +30,25 @@ type TimelineBoundary struct {
 	DurationSamples int64
 }
 
-// TimelineMedia is a gapless rendering of a whole queue as one stream.
+// TimelineMedia is a gapless rendering of a queue as one stream, through to
+// its last entry.
 type TimelineMedia struct {
 	Item         MediaItem
 	EnvelopeRate int
 	DurationMS   int64
 	Boundaries   []TimelineBoundary
+	// First is the queue entry the rendering begins at, whose boundary is
+	// the first.
+	First int
+	// FadeMS is how long one entry fades into the next, zero for not.
+	FadeMS int64
+}
+
+// plays reports whether the rendering can be started at positionMS into
+// entry index: it holds the entry, and the one before it is not still
+// fading out there, which only the stream's own crossing should sound.
+func (tm *TimelineMedia) plays(index int, positionMS int64) bool {
+	return index == tm.First || index > tm.First && positionMS >= tm.FadeMS
 }
 
 // mediaSlot is one loaded media item's place in the queue: the entry
@@ -61,6 +74,15 @@ func slotsFor(items []MediaItem) []mediaSlot {
 		slots[i] = mediaSlot{Entry: it.Entry, StartMS: it.PartStartMS}
 	}
 	return slots
+}
+
+// loadEnd is the queue entry the device's load ends with: the queue's last
+// but where one entry was loaded alone. Callers hold s.mu.
+func (sess *session) loadEnd() int {
+	if n := len(sess.slots); n > 0 {
+		return sess.slots[n-1].Entry
+	}
+	return len(sess.q.Entries) - 1
 }
 
 // locate maps a driver observation - which loaded item it is playing
@@ -227,6 +249,11 @@ func (q *queueState) extrapolate(now time.Time) int64 {
 		pos = cur
 	}
 	return pos
+}
+
+// nearest is index brought to the closest entry the queue has.
+func (q *queueState) nearest(index int) int {
+	return max(0, min(index, len(q.Entries)-1))
 }
 
 // currentPID is the pid of the entry the queue is on, or "".

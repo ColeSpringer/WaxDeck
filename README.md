@@ -38,8 +38,8 @@ copied.
 
 Without Docker, `make run` (Go and Flutter, versions per CI) serves the same
 thing as a single binary with the web UI embedded: originals stream
-directly, and transcoding, gapless playback, and voice boost arrive
-when you add the streaming engine.
+directly, and transcoding, gapless playback in browsers and on cast
+speakers, and voice boost arrive when you add the streaming engine.
 [Getting started](docs/getting-started.md) covers both paths end to
 end.
 
