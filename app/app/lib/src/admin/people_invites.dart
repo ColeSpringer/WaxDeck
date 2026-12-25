@@ -272,7 +272,7 @@ class _InviteRowState extends ConsumerState<InviteRow>
         done = await write(container.read(repositoryProvider));
       } on WaxDeckApiException catch (error) {
         asked.say(
-          explainRefusal(l10n, error),
+          explainError(l10n, error),
           about: NotificationKind.administration,
           location: WaxRoute.peopleInvites,
         );

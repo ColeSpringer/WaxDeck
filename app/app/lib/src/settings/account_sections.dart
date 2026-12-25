@@ -152,10 +152,11 @@ class AccountSectionBody extends ConsumerWidget {
 /// A refusal lands against the field it is about rather than in a
 /// snackbar, and which field that is comes from the code. `forbidden`
 /// means exactly one thing here - the current password was wrong - and
-/// everything else the endpoint answers is about the new one, because
-/// the policy check runs before the current password is even verified.
-/// Attributing both to the current-password field would tell somebody to
-/// re-type a value that was already right.
+/// `rate-limited` that it was wrong too often. Everything else the
+/// endpoint answers is about the new one, because the policy check runs
+/// before the current password is even verified. Attributing that to the
+/// current-password field would tell somebody to re-type a value that was
+/// already right.
 class _PasswordDialog extends ConsumerStatefulWidget {
   const _PasswordDialog({required this.userId});
 
@@ -204,19 +205,20 @@ class _PasswordDialogState extends ConsumerState<_PasswordDialog> {
       from.closeFinished();
       from.messenger.answer(changed);
     } on WaxDeckApiException catch (e) {
-      // The server's wrong-current-password sentence: the table's
-      // `forbidden` would say the account may not do this at all.
-      // `invalid-request` is the password policy, which the server
-      // owns, so a refusal keeps its sentence; a dropped connection
-      // or a 500 reads from the table instead.
-      final wrongCurrent = e.code == 'forbidden';
-      final refusal = wrongCurrent ? e.message : explainRefusal(l10n, e);
+      // The table's `forbidden` would say the account may not do this at
+      // all. `invalid-request` is the password policy, which the server
+      // owns, so a refusal keeps its sentence; a dropped connection or a
+      // 500 reads from the table instead.
+      final refusal = e.code == 'forbidden'
+          ? l10n.settingsPasswordCurrentInvalid
+          : explainRefusal(l10n, e);
+      final aboutCurrent = const {'forbidden', 'rate-limited'}.contains(e.code);
       // Under the field it is about, or in the shell once the dialog was
       // dismissed while the request was out.
       from.refused(
         refusal,
         inline: (refusal) => setState(() {
-          if (wrongCurrent) {
+          if (aboutCurrent) {
             _currentError = refusal;
           } else {
             _nextError = refusal;

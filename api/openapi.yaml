@@ -237,7 +237,9 @@ info:
       administrator creating one and to somebody joining by an invite,
       `reason: username-asked-for` when somebody waiting to join has
       asked for it, a request to join
-      somebody decided already carries `reason: request-decided`, and a
+      somebody decided already carries `reason: request-decided`, a
+      change or a new link of an invite that is past it carries
+      `reason: invite-revoked` or `reason: invite-used`, and a
       review decide or a new search of an entry already decided carries
       `reason: decided`, and a review decide, new search or revert of an
       entry, or a delete of its upload, while another of these still
@@ -14694,7 +14696,9 @@ paths:
         sessions. Changing your own password always requires
         `currentPassword` (administrators included); a wrong value
         answers `forbidden`, and the session making the request is the
-        only one that survives. An administrator resetting another
+        only one that survives. Repeated wrong values are rate limited
+        per account, apart from failed sign-ins: until that lapses every
+        value answers `rate-limited`. An administrator resetting another
         account's password omits `currentPassword`, and every one of
         that account's sessions is revoked (recorded in the audit log as
         `user.password-reset`). Setting a password on an
@@ -14721,6 +14725,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
 
   /users/{userId}/sessions:
     delete:
@@ -14923,7 +14929,8 @@ paths:
       description: >
         Its link stays the same, so this is what brings an expired or a
         used-up one back. Absent fields are unchanged. Administrators
-        only. A revoked invite answers `conflict`.
+        only. A revoked invite answers `conflict` with
+        `reason: invite-revoked`.
       tags: [users]
       parameters:
         - $ref: "#/components/parameters/InviteId"
@@ -14978,7 +14985,8 @@ paths:
         For a link that was lost, or went to the wrong person: the old
         one stops working, and the new one works for as long as the
         invite was made to. Administrators only. A revoked or used-up
-        invite answers `conflict`.
+        invite answers `conflict` with `reason: invite-revoked` or
+        `reason: invite-used`.
       tags: [users]
       parameters:
         - $ref: "#/components/parameters/InviteId"

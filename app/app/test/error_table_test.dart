@@ -398,6 +398,8 @@ void main() {
         ('job-not-held', en.errorJobNotHeld),
         ('decided', en.errorReviewDecided),
         ('busy', en.errorReviewBusy),
+        ('invite-revoked', en.errorInviteRevoked),
+        ('invite-used', en.errorInviteUsedUp),
       ]) {
         expect(explainError(en, refusal({'reason': reason})), sentence);
       }
@@ -406,6 +408,15 @@ void main() {
       expect(
         explainRefusal(es, refusal({'reason': 'busy'})),
         'Esta entrada se está decidiendo. Inténtalo de nuevo en un momento.',
+      );
+      // So does an invite that is over, under the change somebody typed.
+      expect(
+        explainRefusal(es, refusal({'reason': 'invite-revoked'})),
+        es.errorInviteRevoked,
+      );
+      expect(
+        explainRefusal(es, refusal({'reason': 'invite-used'})),
+        es.errorInviteUsedUp,
       );
       // A parked task holds the book until it is dismissed, which is the
       // word its row's button carries.

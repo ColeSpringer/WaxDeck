@@ -219,6 +219,7 @@
   "settingsOptionOff": "Desactivado",
   "settingsPasswordChangeAction": "Cambiar",
   "settingsPasswordChanged": "Contraseña cambiada",
+  "settingsPasswordCurrentInvalid": "Esa no es tu contraseña actual",
   "settingsPasswordCurrentLabel": "Contraseña actual",
   "settingsPasswordHelp": "Cierra la sesión en tus otros dispositivos. Las contraseñas de aplicación no se ven afectadas.",
   "settingsPasswordKeywords": "seguridad, iniciar sesión, acceso",

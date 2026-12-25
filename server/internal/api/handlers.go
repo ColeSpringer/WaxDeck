@@ -312,7 +312,7 @@ func (s *Server) Login(ctx context.Context, req LoginRequestObject) (LoginRespon
 // byPassword is the account a name and a password are of, or the request to
 // join they were given with, nil for neither. Every check of a password
 // somebody could be guessing is made here, within what the address and the
-// name may try, and a wrong one is logged for fail2ban.
+// name may try, or in ownPassword, and a wrong one is logged for fail2ban.
 func (s *Server) byPassword(ctx context.Context, username, password string) (*service.User, *service.JoinStanding, error) {
 	ip := remoteIPFromContext(ctx)
 	ipKey, nameKey := "login-ip:"+ip, "login-acct:"+strings.ToLower(username)

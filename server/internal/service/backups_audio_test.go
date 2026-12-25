@@ -513,13 +513,18 @@ func TestAnotherServersFullerArchiveIsNoLoss(t *testing.T) {
 	}
 }
 
+// testStall is a stall a test can wait out. It bounds what gets on as well,
+// the databases' own archive first, so it leaves a loaded runner the time
+// to write that.
+const testStall = 3 * time.Second
+
 // A disk that stands still in the middle of a file costs its library, not
 // the run: the others have their turn, and what the copy had written goes
 // once the disk lets go.
 func TestADiskThatStandsStill(t *testing.T) {
 	t.Parallel()
 	a := newAudioBackups(t)
-	a.stall = 200 * time.Millisecond
+	a.stall = testStall
 	other := filepath.Join(t.TempDir(), "books")
 	put(t, other, "Book.m4b", "a book")
 	a.have = append(a.have, backupSource{Name: "books", Path: other, Media: "audiobook", ItemCount: 1})
@@ -826,7 +831,7 @@ func TestABackupDiskThatStopsAnsweringOnTheWay(t *testing.T) {
 	other := filepath.Join(t.TempDir(), "books")
 	put(t, other, "Book.m4b", "a book")
 	a.have = append(a.have, backupSource{Name: "books", Path: other, Media: "audiobook", ItemCount: 1})
-	a.stall, a.Roots.creates.wait = 200*time.Millisecond, 200*time.Millisecond
+	a.stall, a.Roots.creates.wait = testStall, 200*time.Millisecond
 	hung := make(chan struct{})
 	t.Cleanup(func() { a.workers.Wait() })
 	t.Cleanup(func() { close(hung) })

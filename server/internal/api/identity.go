@@ -499,6 +499,27 @@ func userDeleteDetail(deleted service.AccountDeleted, err error) map[string]any 
 // playlist in the catalog.
 type leftCopier interface{ LeftCopy() string }
 
+// ownPassword reports whether password is the signed-in account's own,
+// which somebody at a browser left open could be guessing. The tries are
+// the account's, apart from what byPassword counts: strangers hammering a
+// name at the sign-in form must not keep its owner from a new password.
+func (s *Server) ownPassword(ctx context.Context, u *wdb.User, password string) (bool, error) {
+	key := "own-password:" + u.ID
+	if !s.limiter.Take(key) {
+		return false, refuse(http.StatusTooManyRequests, "rate-limited", "too many attempts; retry later")
+	}
+	user, _, err := s.svc.Identity.VerifyLogin(ctx, u.Username, password)
+	switch {
+	case err != nil:
+		s.limiter.GiveBack(key)
+	case user != nil:
+		s.limiter.Success(key)
+	default:
+		s.log.Warn(authFailureLog, "user", u.Username, "ip", remoteIPFromContext(ctx))
+	}
+	return user != nil, err
+}
+
 func (s *Server) SetPassword(ctx context.Context, req SetPasswordRequestObject) (SetPasswordResponseObject, error) {
 	p, _ := principalFromContext(ctx)
 	if req.Body == nil {
@@ -513,15 +534,18 @@ func (s *Server) SetPassword(ctx context.Context, req SetPasswordRequestObject) 
 	}
 	// Changing your own password always proves possession of the current
 	// one, administrators included; admin privilege only waives it for
-	// other accounts.
-	if self {
+	// other accounts. An account without one has none to prove.
+	if self && p.User.PasswordHash != "" {
 		current := deref(req.Body.CurrentPassword)
-		verified, err := s.svc.Identity.VerifyLocalLogin(ctx, p.User.Username, current)
-		if err != nil {
-			return nil, err
+		right := false
+		// Sending none is wrong and no guess.
+		if current != "" {
+			var err error
+			if right, err = s.ownPassword(ctx, p.User, current); err != nil {
+				return nil, err
+			}
 		}
-		hasPassword := p.User.PasswordHash != ""
-		if hasPassword && (current == "" || verified == nil) {
+		if !right {
 			return nil, refuse(http.StatusForbidden, "forbidden", "wrong current password")
 		}
 	}

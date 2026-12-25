@@ -711,6 +711,38 @@ func TestAStartScanThatCoveredNothingLeavesTheFirstAskToScan(t *testing.T) {
 	})
 }
 
+// A catch-up asked just as the start's scan ends is answered by that scan:
+// an ask that still found the library unscanned does not scan it again
+// once the scan lets go of the catalog.
+func TestACatchUpAskedAsTheStartScanEndsRunsNoSecondScan(t *testing.T) {
+	t.Parallel()
+	dataDir := t.TempDir()
+	ctx, svc, _, _ := openServiceAt(t, dataDir, nil)
+	pid := tablePID(t, svc, filepath.Join(dataDir, "configured"))
+	rec := recordWatch(svc)
+	// Asked without a pause, one ask in a few straddles a scan's end.
+	for range 30 {
+		eng := watchEngine{l: svc.Roots, since: time.Now(), deferred: &watchDeferred{}}
+		if _, err := svc.Rescan(ctx, false); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(watchWait)
+		for {
+			_, err := rescanWith(ctx, eng, pid, "", watch.TriggerInitial)
+			if err == nil {
+				break
+			}
+			if !jobs.IsLeaseHeld(err) || time.Now().After(deadline) {
+				t.Fatalf("the catch-up beside the start's scan = %v", err)
+			}
+		}
+		if n := rec.scanCount(); n != 0 {
+			t.Fatal("the catch-up scanned a library the start's scan had just reached")
+		}
+		awaitCatalogIdle(t, ctx, svc)
+	}
+}
+
 // A start with no startup scan, as on a console-managed install with no
 // configured root, scans each library once after its watch is armed.
 func TestAConsoleManagedStartScansEachLibraryOnceAfterItsArm(t *testing.T) {

@@ -120,14 +120,13 @@ func TestChaptersAnUnjudgedFetchIsNoMiss(t *testing.T) {
 	t.Parallel()
 	ep := chaptersEpisode("ep-1", "https://cdn.example/ep-1.json")
 
+	left, leave := context.WithCancel(context.Background())
 	svc, calls := chaptersLibrary(t, nil, func(ctx context.Context, _ model.PID) error {
+		leave()
 		<-ctx.Done()
 		return waxerr.Classify(waxerr.CodeCanceled, "podcast.FetchChapters", ctx.Err())
 	})
-	left, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
-	defer cancel()
 	svc.Podcasts.fetchedChapters(left, "", ep)
-	<-left.Done()
 	svc.Podcasts.chaptersFetchHook = func(context.Context, model.PID) error {
 		calls.Add(1)
 		return nil

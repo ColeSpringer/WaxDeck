@@ -31,3 +31,5 @@ List of current bugs or correctness issues. Also an area for me to keep my rambl
 [12-23-26] Sometime's the artwork says "From ..." or "Art from ....". Should be consistent. Should use the latter (or maybe "Art sourced from ....")
 
 [12-23-26] When adding a playlist from url, the "Make a playlist from it" should appear at the bottom instead of right underneath the text entry box. Putting it right underneath causes the entire popup to shift downward repeatedly depending on what you select. Looks better if everything just appears from the bottom.
+
+[12-25-26] After approving a song match in the review queue, the song was stored in the library under the youtube channel name rather than the artist name. (was ARTISTVEVO instead of just ARTIST)

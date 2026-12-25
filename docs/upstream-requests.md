@@ -117,6 +117,17 @@ note.
   found empty names Mark gone files missing in the library's menu on
   the libraries screen, which also lists a library's held count beside
   the same action.
+- **A scan canceled as it begins is warned of as a failure.** A scan
+  loads its library's file index before the walk (`scan.Scan`), and
+  whatever stops that load is logged as a warning, "scan fast-path
+  disabled: could not preload file index", a canceled context included.
+  Real use: a person deletes or moves a track just as the timed rescan
+  begins. WaxDeck cancels the rescan so that the change goes ahead, and
+  the server's log warns of a failure that is none. The same line now
+  and then fails `TestADeleteWhileTheTimedRescanRunsGoesAhead`, which
+  holds that a rescan stepping aside is not logged as a failure. Wanted:
+  a canceled load ends the scan as canceled, with no warning. Shipped
+  workaround: none.
 - **Detach's refusals carry no reason.** `Library.Detach` refuses with
   `CodeInvalid` sentences that name `waxbin entity` commands and raw
   pids, and no `waxerr.Reason` (`store/sqlite/detach.go`). Real use:

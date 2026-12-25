@@ -238,7 +238,9 @@ info:
       administrator creating one and to somebody joining by an invite,
       `reason: username-asked-for` when somebody waiting to join has
       asked for it, a request to join
-      somebody decided already carries `reason: request-decided`, and a
+      somebody decided already carries `reason: request-decided`, a
+      change or a new link of an invite that is past it carries
+      `reason: invite-revoked` or `reason: invite-used`, and a
       review decide or a new search of an entry already decided carries
       `reason: decided`, and a review decide, new search or revert of an
       entry, or a delete of its upload, while another of these still

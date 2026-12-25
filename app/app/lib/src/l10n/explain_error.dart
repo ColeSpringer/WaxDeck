@@ -134,8 +134,8 @@ String explainRefusal(AppLocalizations l10n, Object error) {
   }
   if (_invalidRequest(l10n, error) case final refined?) return refined;
   // An entry someone already decided, or one another decision still
-  // holds, and a name that is not free: the sentence names nothing, so the
-  // table words it.
+  // holds, a name that is not free, and an invite that is over: the
+  // sentence names nothing, so the table words it.
   if (error.code == 'conflict' &&
       const {
         'decided',
@@ -143,6 +143,8 @@ String explainRefusal(AppLocalizations l10n, Object error) {
         'request-decided',
         'username-taken',
         'username-asked-for',
+        'invite-revoked',
+        'invite-used',
       }.contains(error.params?['reason'])) {
     return _conflict(l10n, error)!;
   }
@@ -261,6 +263,8 @@ String? _conflict(AppLocalizations l, WaxDeckApiException e) {
     'request-decided' => l.errorRequestDecided,
     'username-taken' => l.errorUsernameTaken,
     'username-asked-for' => l.errorUsernameAskedFor,
+    'invite-revoked' => l.errorInviteRevoked,
+    'invite-used' => l.errorInviteUsedUp,
     'task-running' => l.errorToolTaskRunning,
     'task-parked' => l.errorToolTaskParked,
     'library-unreachable' => l.errorLibraryUnreachable(p['library'] ?? ''),

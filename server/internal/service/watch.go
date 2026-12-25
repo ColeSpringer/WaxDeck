@@ -50,8 +50,9 @@ const (
 )
 
 // errWatchDeferred is a watcher scan held back by a person's change to the
-// library's files or a catalog hand-off. WaxBin reads it as a held lease
-// and asks again a RootInterval later.
+// library's files, a catalog hand-off, or a running scan that may answer
+// the start's catch-up. WaxBin reads it as a held lease and asks again a
+// RootInterval later.
 var errWatchDeferred = waxerr.New(waxerr.CodeConflict, "service.watch", "the library's files are held").WithReason(jobs.ReasonLeaseHeld)
 
 // startupScanLaunched says the startup scan's launch settled, however it
@@ -233,8 +234,17 @@ func (e watchEngine) rescan(ctx context.Context, req watch.Request) (watch.Outco
 	if !ok {
 		return watch.Outcome{}, nil // left the table since the watcher read it
 	}
-	if req.SubPath == "" && req.Trigger == watch.TriggerInitial && !e.deferred.any(pid) && !l.rootReach.held(pid) && e.covered(ctx, pid) {
-		return watch.Outcome{}, nil
+	if req.SubPath == "" && req.Trigger == watch.TriggerInitial && !e.deferred.any(pid) && !l.rootReach.held(pid) {
+		// Read before covered: a scan stamps a library before its job ends,
+		// so one that ends between the two reads is not missed by both. A
+		// read that fails leaves the ask to the catalog's lease.
+		_, scanning, _ := l.Jobs.runningJob(ctx, "scan", newJobsWindow)
+		if e.covered(ctx, pid) {
+			return watch.Outcome{}, nil
+		}
+		if scanning {
+			return watch.Outcome{}, errWatchDeferred
+		}
 	}
 	dir := req.SubPath
 	if dir != "" && filepath.Clean(dir) == filepath.Clean(root.Path) {

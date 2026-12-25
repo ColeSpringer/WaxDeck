@@ -84,9 +84,11 @@ abstract interface class UsersApi {
   /// Changes the account's password and revokes the account's sessions.
   /// Changing your own password always requires `currentPassword`
   /// (administrators included); a wrong value answers `forbidden`, and the
-  /// session making the request is the only one that survives. An administrator
-  /// resetting another account's password omits `currentPassword`, and every
-  /// one of that account's sessions is revoked (recorded in the audit log as
+  /// session making the request is the only one that survives. Repeated wrong
+  /// values are rate limited per account, apart from failed sign-ins: until
+  /// that lapses every value answers `rate-limited`. An administrator resetting
+  /// another account's password omits `currentPassword`, and every one of that
+  /// account's sessions is revoked (recorded in the audit log as
   /// `user.password-reset`). Setting a password on an OIDC-provisioned account
   /// enables local login for it. App passwords are separate credentials and
   /// survive a password change; revoke them individually.
@@ -173,7 +175,7 @@ abstract interface class UsersApi {
   ///
   /// Its link stays the same, so this is what brings an expired or a used-up
   /// one back. Absent fields are unchanged. Administrators only. A revoked
-  /// invite answers `conflict`.
+  /// invite answers `conflict` with `reason: invite-revoked`.
   Future<Invite> updateInvite(
     String inviteId, {
     int? maxUses,
@@ -191,7 +193,8 @@ abstract interface class UsersApi {
   ///
   /// For a link that was lost, or went to the wrong person: the old one stops
   /// working, and the new one works for as long as the invite was made to.
-  /// Administrators only. A revoked or used-up invite answers `conflict`.
+  /// Administrators only. A revoked or used-up invite answers `conflict` with
+  /// `reason: invite-revoked` or `reason: invite-used`.
   Future<InviteCreated> reissueInvite(String inviteId);
 
   /// `POST /invites/{inviteId}/revoke`: Revoke an invite.

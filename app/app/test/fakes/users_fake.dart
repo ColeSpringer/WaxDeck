@@ -238,6 +238,9 @@ mixin FakeUsers on FakeRepositoryState implements UsersApi {
   /// Holds [setUserPassword] until completed.
   Completer<void>? setUserPasswordGate;
 
+  /// Thrown by [setUserPassword] when set.
+  WaxDeckApiException? setUserPasswordError;
+
   @override
   Future<void> setUserPassword(
     String userId,
@@ -245,6 +248,7 @@ mixin FakeUsers on FakeRepositoryState implements UsersApi {
     String? currentPassword,
   }) async {
     await setUserPasswordGate?.future;
+    if (setUserPasswordError case final error?) throw error;
     // The server's own order, which is what makes the two refusals
     // reachable together: the new password's policy is checked before
     // the current one is verified, so a correct current password and a
@@ -261,7 +265,7 @@ mixin FakeUsers on FakeRepositoryState implements UsersApi {
     if (currentPassword != null && currentPassword != 'password123') {
       throw const WaxDeckApiException(
         code: 'forbidden',
-        message: 'That is not your current password',
+        message: 'wrong current password',
       );
     }
     setUserPasswordCalls.add((userId: userId, newPassword: newPassword));

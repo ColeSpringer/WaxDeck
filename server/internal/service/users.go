@@ -260,8 +260,8 @@ func (l *Identity) createAccount(ctx context.Context, in AccountCreate, with wdb
 	}
 	// The account is there: a caller gone now must not leave the rest.
 	ctx = context.WithoutCancel(ctx)
-	if with.RequestID != "" {
-		l.syncJoinInbox(ctx, false)
+	if with.RequestID != "" || administers(u) {
+		l.syncJoinInbox(ctx, false, u.ID)
 	}
 	l.peopleMoved(ctx)
 	// The starter playlists, so a first sign-in lands on something
@@ -321,6 +321,7 @@ func (l *Identity) UpdateAccount(ctx context.Context, id string, upd AccountUpda
 		return nil, &Error{Kind: KindInternal, Err: err}
 	}
 	losesAdmin := false
+	administered := administers(u)
 	visibilityChanged := false
 	// What the account may do, before anything is applied. Compared
 	// whole afterwards rather than tracked per field: a right added to
@@ -416,6 +417,9 @@ func (l *Identity) UpdateAccount(ctx context.Context, id string, upd AccountUpda
 	l.Settings.pacer.SetAccount(pace.Account{ID: u.ID, Kbps: int(u.MaxServeKbps), Exempt: hasRole(u.Roles, "admin")})
 	if rightsChanged {
 		l.emitUserEvent(ctx, u.ID, eventAccount, "")
+	}
+	if administers(u) != administered {
+		l.syncJoinInbox(ctx, false, u.ID)
 	}
 	if rightsChanged || renamed {
 		l.peopleMoved(ctx)
@@ -580,7 +584,7 @@ func (l *Identity) DeleteAccount(ctx context.Context, actor *UserCtx, id string,
 	if taker == nil && opts.Playlists != PlaylistsDelete && slices.ContainsFunc(owned, sharedPlaylist) {
 		return AccountDeleted{}, errInvalid("name the account that takes the shared playlists")
 	}
-	removesAdmin := hasRole(u.Roles, "admin") && !u.Disabled
+	removesAdmin := administers(u)
 	disabledHere := false
 	if !u.Disabled {
 		off := true
@@ -785,24 +789,6 @@ func (l *Identity) SetAccountPassword(ctx context.Context, id, newPassword strin
 	return nil
 }
 
-// VerifyLocalLogin checks username+password against local accounts.
-// It returns nil, nil on any failure (unknown user, no local password,
-// wrong password, disabled account): callers answer 401 without
-// distinguishing, so the response never confirms an account exists. A
-// dummy verification keeps the timing of "unknown user" and "wrong
-// password" alike.
-func (l *Identity) VerifyLocalLogin(ctx context.Context, username, password string) (*User, error) {
-	u, err := l.db.UserByUsername(ctx, username)
-	if err != nil {
-		if errors.Is(err, wdb.ErrNotFound) {
-			auth.VerifyPassword(dummyHash, password)
-			return nil, nil
-		}
-		return nil, &Error{Kind: KindInternal, Err: err}
-	}
-	return verified(u, password), nil
-}
-
 // verified is the account when password is its own and it may sign in.
 func verified(u *wdb.User, password string) *User {
 	if u.PasswordHash == "" || u.Disabled {
@@ -815,8 +801,12 @@ func verified(u *wdb.User, password string) *User {
 	return userOf(u)
 }
 
-// VerifyLogin is VerifyLocalLogin for the sign-in form: the credentials of
-// a request to join that is not an account answer where it stands. An
+// VerifyLogin checks a username and password against the local accounts;
+// the credentials of a request to join that is not an account answer where
+// it stands. Any failure (unknown user, no local password, wrong password,
+// disabled account) answers neither: callers do not distinguish, so the
+// response never confirms an account exists, and a dummy verification
+// keeps the timing of "unknown user" and "wrong password" alike. An
 // account's name is the account's alone, whoever asked for it before, so
 // every sign-in verifies one password whatever the name is.
 func (l *Identity) VerifyLogin(ctx context.Context, username, password string) (*User, *JoinStanding, error) {
@@ -919,6 +909,7 @@ func (l *Identity) linkedAccount(ctx context.Context, ident OidcIdentity) (*Acco
 				// counts it: cursors and timelines from before end.
 				if hasRole(prevRoles, "admin") != hasRole(u.Roles, "admin") {
 					l.reachChanged(ctx, u.ID)
+					l.syncJoinInbox(ctx, false, u.ID)
 				}
 				// The IdP moved this account's roles under whatever
 				// sessions it already has open; they re-read the session
@@ -1175,3 +1166,6 @@ func normalizeAccess(mode string, apiPIDs []string) (string, []string, error) {
 func hasRole(roles []string, want string) bool {
 	return slices.Contains(roles, want)
 }
+
+// administers reports whether u is an administrator who can sign in.
+func administers(u *wdb.User) bool { return hasRole(u.Roles, "admin") && !u.Disabled }

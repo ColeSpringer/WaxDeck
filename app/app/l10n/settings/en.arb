@@ -972,6 +972,10 @@
   "@settingsPasswordChanged": {
     "description": "Snackbar after the password has been replaced."
   },
+  "settingsPasswordCurrentInvalid": "That is not your current password",
+  "@settingsPasswordCurrentInvalid": {
+    "description": "Under the field for the password being replaced, when the server says it is wrong."
+  },
   "settingsPasswordCurrentLabel": "Current password",
   "@settingsPasswordCurrentLabel": {
     "description": "Field for the password being replaced, which the server requires."

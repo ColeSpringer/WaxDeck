@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -74,11 +75,9 @@ func newTestBackups(t *testing.T) (*Backups, *wdb.DB, string) {
 	b.dataDir, b.dir, b.catalog = dataDir, filepath.Join(dataDir, backupsDirName), testCatalog{}
 	b.sourcesHook = func() ([]backupSource, error) { return nil, nil }
 	b.catalogStamp = func() (int32, error) { return testCatalogStamp, nil }
-	clk := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	b.now = func() time.Time {
-		clk = clk.Add(time.Minute)
-		return clk
-	}
+	// Atomic, since the workers that count a library's files read it too.
+	began, minutes := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), atomic.Int64{}
+	b.now = func() time.Time { return began.Add(time.Duration(minutes.Add(1)) * time.Minute) }
 	return b, d, dataDir
 }
 

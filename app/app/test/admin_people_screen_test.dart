@@ -14,6 +14,7 @@ import 'package:waxdeck/src/admin/people_screen.dart';
 import 'package:waxdeck/src/admin/people_sheet.dart';
 import 'package:waxdeck/src/admin/person_edit_screen.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
+import 'package:waxdeck/src/l10n/gen/app_localizations_es.dart';
 import 'package:waxdeck/src/providers.dart';
 import 'package:waxdeck/src/shell/routes.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
@@ -167,6 +168,14 @@ const _decided = WaxDeckApiException(
   code: 'conflict',
   message: 'somebody decided this request already',
   params: {'reason': 'request-decided'},
+  statusCode: 409,
+);
+
+/// An invite that ended since the list was read, refused for [reason].
+WaxDeckApiException _over(String reason) => WaxDeckApiException(
+  code: 'conflict',
+  message: 'the sentence of the server',
+  params: {'reason': reason},
   statusCode: 409,
 );
 
@@ -765,6 +774,37 @@ void main() {
       expect(find.byType(InviteLinkDialog), findsOneWidget);
     });
 
+    testWidgets('a new link of one that is over is refused in the language '
+        'of the app', (tester) async {
+      for (final (reason, sentence) in [
+        ('invite-revoked', 'Esta invitación se ha revocado. Crea otra.'),
+        (
+          'invite-used',
+          'Esta invitación está agotada. Cámbiala para que entre más gente o '
+              'crea otra.',
+        ),
+      ]) {
+        final repo = _Asked()
+          ..invitesById['iv-1'] = _invite('iv-1')
+          ..inviteError = _over(reason);
+        final container = await _mount(
+          tester,
+          repo,
+          locale: const Locale('es'),
+        );
+        final reads = repo.inviteReads;
+        await _act(tester, 'new-link', 'iv-1');
+        await _press(tester, SemanticsIds.inviteConfirm);
+        expect(
+          container.read(shellMessagesProvider)?.build(AppLocalizationsEs()),
+          sentence,
+        );
+        expect(find.byType(InviteLinkDialog), findsNothing);
+        expect(repo.inviteReads, reads + 1);
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
     testWidgets('a revoke asks, is for good, and moves it to the past; a '
         'delete takes it away', (tester) async {
       final repo = FakeRepository()..invitesById['iv-1'] = _invite('iv-1');
@@ -895,11 +935,7 @@ void main() {
         'read again', (tester) async {
       final repo = _Asked()
         ..invitesById['iv-1'] = _invite('iv-1')
-        ..inviteError = const WaxDeckApiException(
-          code: 'conflict',
-          message: 'this invite was revoked; make another',
-          statusCode: 409,
-        );
+        ..inviteError = _over('invite-revoked');
       await _mount(tester, repo);
       final reads = repo.inviteReads;
       await _act(tester, 'change', 'iv-1');
@@ -908,7 +944,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byType(AlertDialog),
-          matching: find.text('this invite was revoked; make another'),
+          matching: find.text('This invite was revoked. Make another one.'),
         ),
         findsOneWidget,
       );

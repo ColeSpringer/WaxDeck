@@ -753,6 +753,50 @@ void main() {
       ]);
     });
 
+    testWidgets('a refused current password is said under its field, in the '
+        'language of the app', (tester) async {
+      _tallWindow(tester);
+      final repo = _signedInRepo();
+      await _pump(
+        tester,
+        repo,
+        const SettingsSectionScreen(section: SettingsSection.account),
+        locale: const Locale('es'),
+      );
+      final open = find.bySemanticsIdentifier(SemanticsIds.setting('password'));
+      await _show(tester, open);
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      Future<List<String?>> refusals(String current) async {
+        await tester.enterText(find.byType(TextField).first, current);
+        await tester.enterText(find.byType(TextField).last, 'newsecret1');
+        await tester.tap(
+          find.bySemanticsIdentifier(SemanticsIds.setting('password-save')),
+        );
+        await tester.pumpAndSettle();
+        return tester
+            .widgetList<WaxTextField>(find.byType(WaxTextField))
+            .map((f) => f.errorText)
+            .toList();
+      }
+
+      expect(await refusals('not-it'), <String?>[
+        'Esa no es tu contraseña actual',
+        null,
+      ]);
+      // Tried too often, which the new one has no part in.
+      repo.setUserPasswordError = const WaxDeckApiException(
+        code: 'rate-limited',
+        message: 'too many login attempts; retry later',
+        statusCode: 429,
+      );
+      expect(await refusals('password123'), <String?>[
+        'Demasiados intentos. Espera un momento e inténtalo de nuevo.',
+        null,
+      ]);
+      expect(repo.setUserPasswordCalls, isEmpty);
+    });
+
     testWidgets('a password change dismissed as it saves leaves the section '
         'up', (tester) async {
       // Answered while the dialog is on its way out, still mounted.

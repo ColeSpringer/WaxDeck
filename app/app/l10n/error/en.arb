@@ -207,6 +207,14 @@
   "@errorInvalidRequest": {
     "description": "Error sentence for the spec code `invalid-request`."
   },
+  "errorInviteRevoked": "This invite was revoked. Make another one.",
+  "@errorInviteRevoked": {
+    "description": "Said to an administrator who changes an invite, or asks for a new link of it, that was revoked meanwhile (`conflict`, reason `invite-revoked`)."
+  },
+  "errorInviteUsedUp": "This invite is used up. Change it to let more people in, or make another one.",
+  "@errorInviteUsedUp": {
+    "description": "Said to an administrator who asks for a new link of an invite that made as many accounts as it may meanwhile (`conflict`, reason `invite-used`). Change is the action beside it."
+  },
   "errorJobNotHeld": "This job runs inside other work and ends with it, so it cannot be canceled on its own.",
   "@errorJobNotHeld": {
     "description": "Error sentence for a cancel refused with `conflict` and the params' reason job-not-held: a running library job that runs inline inside a request or another task (one item's enrichment, a watched folder's scan), so it stops only with that work."

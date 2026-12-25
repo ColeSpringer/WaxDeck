@@ -52,12 +52,14 @@ const (
 )
 
 // Why the server does not let somebody in, the `reason` of join-refused.
+// The last two are also why an invite cannot be brought back, under
+// conflict.
 const (
 	JoinRequestsOff   = "requests-off"
 	JoinRequestsFull  = "requests-full"
 	JoinInviteUnknown = "invite-unknown"
-	JoinInviteRevoked = "invite-revoked"
 	JoinInviteExpired = "invite-expired"
+	JoinInviteRevoked = "invite-revoked"
 	JoinInviteUsed    = "invite-used"
 )
 
@@ -369,6 +371,14 @@ func (l *Identity) JoinByInvite(ctx context.Context, token string, in JoinSubmis
 	if err != nil {
 		return nil, err
 	}
+	if in.RequestID != "" && strings.TrimSpace(in.DisplayName) == "" {
+		// Left out this time, as AskAgain has it: what they asked with stands.
+		r, err := l.db.JoinRequestByID(ctx, in.RequestID)
+		if err != nil && !errors.Is(err, wdb.ErrNotFound) {
+			return nil, &Error{Kind: KindInternal, Err: err}
+		}
+		in.DisplayName = r.DisplayName
+	}
 	create := inviteShape(iv).account(in.Username, in.DisplayName)
 	create.Password = in.Password
 	acct, err := l.createAccount(ctx, create, wdb.NewUser{InviteID: iv.ID, RequestID: in.RequestID, DecidedBy: iv.CreatedBy})
@@ -496,7 +506,7 @@ func (l *Identity) fileRequest(ctx context.Context, r wdb.JoinRequest, secretHas
 	l.Audit.recordBy(ctx, "", r.Username, "join.request", requestTarget(r), detail)
 	l.Integrations.EmitServerNotification(ctx, "join-requested", "New request to join",
 		r.Username+" asked to join and is waiting for approval.", notifyOutbound())
-	l.syncJoinInbox(ctx, true)
+	l.syncJoinInbox(ctx, true, "")
 	l.peopleMoved(ctx)
 	return r, nil
 }
@@ -666,7 +676,7 @@ func (l *Identity) DeclineJoinRequest(ctx context.Context, actor *UserCtx, id, r
 		detail["reason"] = reason
 	}
 	l.Audit.Record(ctx, actor, "join.decline", requestTarget(r), detail)
-	l.syncJoinInbox(ctx, false)
+	l.syncJoinInbox(ctx, false, "")
 	l.peopleMoved(ctx)
 	return nil
 }
@@ -691,11 +701,12 @@ const joinInboxKey = "join-requested"
 const joinInboxNames = 3
 
 // syncJoinInbox sets every administrator's join-requested row to how many
-// wait, recomputed from the requests, and resolves it when none do. An
-// administrator who deleted the row gets another only when joined, a
-// request having come in. Serialized, so the last sync to run reads the
-// last change.
-func (l *Identity) syncJoinInbox(ctx context.Context, joined bool) {
+// wait, recomputed from the requests, and resolves it when none do, and for
+// whoever is no administrator any more. An administrator who deleted the
+// row gets another only when joined, a request having come in; changed, an
+// account that may just have become one, gets its first. Serialized, so the
+// last sync to run reads the last change.
+func (l *Identity) syncJoinInbox(ctx context.Context, joined bool, changed string) {
 	// The change is committed; a caller gone now must not leave the count
 	// behind it.
 	ctx = context.WithoutCancel(ctx)
@@ -723,7 +734,7 @@ func (l *Identity) syncJoinInbox(ctx context.Context, joined bool) {
 	}
 	title, body := joinInboxWords(waiting, first)
 	for _, uid := range admins {
-		l.Integrations.recountNotification(ctx, uid, "join-requested", joinInboxKey, title, body, waiting, !joined)
+		l.Integrations.recountNotification(ctx, uid, "join-requested", joinInboxKey, title, body, waiting, !joined && uid != changed)
 	}
 	for _, uid := range holders {
 		// No administrator any more: none of theirs to answer.
@@ -889,6 +900,16 @@ func inviteError(id string, err error) error {
 	return &Error{Kind: KindInternal, Err: err}
 }
 
+// errInviteOver refuses to bring an invite back that is past it: revoked, by
+// itself or with its maker's rights, or used up.
+func (l *Identity) errInviteOver(ctx context.Context, id string) error {
+	reason, msg := JoinInviteRevoked, "this invite was revoked; make another"
+	if iv, err := l.db.InviteByID(ctx, id); err == nil && inviteState(iv) == InviteUsedUp {
+		reason, msg = JoinInviteUsed, "this invite is used up; let more people use it, or make another"
+	}
+	return &Error{Kind: KindConflict, Msg: msg, Params: map[string]string{"reason": reason}}
+}
+
 // UpdateInvite changes how often an invite may be used and how long, from
 // now, its link works. The link stays the same, so one that expired or was
 // used up works again.
@@ -913,7 +934,7 @@ func (l *Identity) UpdateInvite(ctx context.Context, actor *UserCtx, id string, 
 	}
 	if err := l.db.SetInviteLife(ctx, id, iv.MaxUses, iv.LifetimeDays, iv.ExpiresAtNS); err != nil {
 		if errors.Is(err, wdb.ErrConflict) {
-			return InviteDTO{}, &Error{Kind: KindConflict, Msg: "this invite was revoked; make another"}
+			return InviteDTO{}, l.errInviteOver(ctx, id)
 		}
 		return InviteDTO{}, inviteError(id, err)
 	}
@@ -936,7 +957,7 @@ func (l *Identity) ReissueInvite(ctx context.Context, actor *UserCtx, id string)
 	iv.ExpiresAtNS = inviteExpiry(iv.LifetimeDays)
 	if err := l.db.ReissueInvite(ctx, id, tokenHash, iv.ExpiresAtNS); err != nil {
 		if errors.Is(err, wdb.ErrConflict) {
-			return InviteDTO{}, &Error{Kind: KindConflict, Msg: "this invite is revoked or used up; make another"}
+			return InviteDTO{}, l.errInviteOver(ctx, id)
 		}
 		return InviteDTO{}, inviteError(id, err)
 	}

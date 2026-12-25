@@ -385,6 +385,66 @@ func TestAWaitingPersonsPasswordIsNotThereToGuess(t *testing.T) {
 	wantStatus(t, h.join(t, "ann", map[string]any{"inviteToken": iv.Token}), 201, "somebody else joining by the invite")
 }
 
+// Whoever finds a browser signed in has the account and not its password,
+// which a new one asks for: trying it there is held to a few tries, and
+// logged for fail2ban, as at the sign-in form. They are tries of their own,
+// or strangers hammering a name at the sign-in form would keep its owner
+// from a new password.
+func TestTheCurrentPasswordIsNotThereToGuess(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	var logged bytes.Buffer
+	h.srv.log = slog.New(slog.NewTextHandler(&logged, nil))
+	userID, tokens, _ := wsAccount(t, h, "frodo")
+	const next = "a-new-long-password"
+	change := func(current string) *http.Response {
+		return reqAs(t, h, "PUT", "/api/v1/users/"+userID+"/password", tokens[0],
+			map[string]any{"currentPassword": current, "newPassword": next})
+	}
+	signIn := func(password string) *http.Response {
+		return reqAs(t, h, "POST", "/api/v1/auth/login", "", map[string]any{"username": "frodo", "password": password})
+	}
+	for i := range 5 {
+		wantError(t, "a stranger's guess", signIn(fmt.Sprintf("guess-number-%d", i)), 401, "unauthenticated")
+	}
+	wantError(t, "signing in after them", signIn(testPassword), 429, "rate-limited")
+	wantStatus(t, change(testPassword), 204, "the owner's new password all the same")
+
+	logged.Reset()
+	for range 6 {
+		wantError(t, "a change that sends none", change(""), 403, "forbidden")
+	}
+	for i := range 5 {
+		wantError(t, "a guess", change(fmt.Sprintf("guess-number-%d", i)), 403, "forbidden")
+	}
+	wantError(t, "the sixth guess, though right", change(next), 429, "rate-limited")
+	if n := strings.Count(logged.String(), `msg="auth failure" user=frodo ip=127.0.0.1`); n != 5 {
+		t.Errorf("five wrong guesses logged %d auth failures: %s", n, logged.String())
+	}
+	wantStatus(t, h.putJSON(t, "/api/v1/users/"+userID+"/password",
+		map[string]any{"newPassword": "a-reset-long-password"}), 204, "an administrator's reset, which guesses nothing")
+}
+
+// An account that came by single sign-on has no password to prove: its
+// first is set with the session alone, and the next asks for that one.
+func TestTheFirstPasswordOfASingleSignOnAccount(t *testing.T) {
+	t.Parallel()
+	idp := newFakeIdP(t)
+	idp.claims["preferred_username"] = "sam"
+	ts := newOidcTestServer(t, idp)
+	bootstrap(t, ts)
+	resp := signInBySSO(t, ts.URL, "app")
+	resp.Body.Close()
+	code := mustQueryParam(t, resp.Header.Get("Location"), "code")
+	sam := decode[LoginResponse](t, postJSON(t, ts.URL+"/api/v1/auth/oidc/exchange", "", `{"code":"`+code+`"}`))
+	set := func(password string) *http.Response {
+		return putJSON(t, ts, "/api/v1/users/"+sam.User.Id+"/password", sam.Token, map[string]any{"newPassword": password})
+	}
+	wantStatus(t, set(testPassword), 204, "the first password")
+	loginAs(t, ts, "sam", testPassword)
+	wantError(t, "the next without the current one", set("a-new-long-password"), 403, "forbidden")
+}
+
 // Attempts sent together are counted like ones sent in turn.
 func TestABurstOfSignInsIsHeldToTheBudget(t *testing.T) {
 	t.Parallel()

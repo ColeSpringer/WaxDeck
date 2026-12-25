@@ -334,6 +334,33 @@ func TestAnInviteSettlesTheRequestOfWhoeverUsesIt(t *testing.T) {
 	}
 }
 
+// What somebody asked to be called stands where they join without saying,
+// and gives way to what they say.
+func TestAnInviteKeepsTheDisplayNameAskedWith(t *testing.T) {
+	t.Parallel()
+	ctx, svc, admin := newAdminFixture(t)
+	takeRequests(t, ctx, svc, admin)
+	iv, err := svc.Identity.CreateInvite(ctx, admin, InviteCreate{MaxUses: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, says := range map[string][2]string{"sam": {" ", "Samwise"}, "ros": {"Rosie", "Rosie"}} {
+		if _, err := svc.Identity.AskToJoin(ctx, JoinSubmission{Username: name, Password: joinPassword, DisplayName: "Samwise"}); err != nil {
+			t.Fatal(err)
+		}
+		r, err := svc.db.JoinRequestByUsername(ctx, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		acct, err := svc.Identity.JoinByInvite(ctx, iv.Token, JoinSubmission{
+			Username: name, Password: joinPassword, DisplayName: says[0], RequestID: r.ID,
+		})
+		if err != nil || acct.User.DisplayName != says[1] {
+			t.Errorf("%s, saying %q, joined as %+v (%v), want %q", name, says[0], acct, err, says[1])
+		}
+	}
+}
+
 func TestOnlySoManyRequestsWait(t *testing.T) {
 	t.Parallel()
 	ctx, svc, admin := newAdminFixture(t)
@@ -511,9 +538,8 @@ func TestAnInviteEndsWithItsMakersRights(t *testing.T) {
 		if got := state(); got != InviteRevoked {
 			t.Errorf("the maker %s, it lists as %s", what, got)
 		}
-		if _, err := svc.Identity.ReissueInvite(ctx, admin, iv.ID); KindOf(err) != KindConflict {
-			t.Errorf("a new link, the maker %s = %v, want a conflict", what, err)
-		}
+		_, err = svc.Identity.ReissueInvite(ctx, admin, iv.ID)
+		refusedFor(t, "a new link, the maker "+what, err, KindConflict, JoinInviteRevoked)
 		if u := accountNamed(t, ctx, svc, "grima"); u != nil {
 			t.Fatalf("the maker %s, it made %+v", what, u)
 		}
@@ -633,15 +659,15 @@ func TestAnInviteCanBeBroughtBack(t *testing.T) {
 	if _, err := svc.Identity.UpdateInvite(ctx, admin, iv.ID, InviteUpdate{MaxUses: &one}); KindOf(err) != KindInvalid {
 		t.Errorf("fewer uses than it had = %v, want invalid", err)
 	}
-	if _, err := svc.Identity.ReissueInvite(ctx, admin, iv.ID); KindOf(err) != KindConflict {
-		t.Errorf("a new link of a used-up invite = %v, want conflict", err)
-	}
+	_, err = svc.Identity.ReissueInvite(ctx, admin, iv.ID)
+	refusedFor(t, "a new link of a used-up invite", err, KindConflict, JoinInviteUsed)
 	if err := svc.Identity.RevokeInvite(ctx, admin, iv.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Identity.UpdateInvite(ctx, admin, iv.ID, InviteUpdate{MaxUses: new(int)}); KindOf(err) != KindConflict {
-		t.Errorf("bringing a revoked one back = %v, want conflict", err)
-	}
+	_, err = svc.Identity.UpdateInvite(ctx, admin, iv.ID, InviteUpdate{MaxUses: new(int)})
+	refusedFor(t, "bringing a revoked one back", err, KindConflict, JoinInviteRevoked)
+	_, err = svc.Identity.ReissueInvite(ctx, admin, iv.ID)
+	refusedFor(t, "a new link of a revoked one", err, KindConflict, JoinInviteRevoked)
 	if err := svc.Identity.DeleteInvite(ctx, admin, iv.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -1016,6 +1042,64 @@ func TestWhoWaitsIsOneRowInEveryAdministratorsInbox(t *testing.T) {
 			t.Errorf("with nobody waiting the row of %s = %+v, want it settled", uc.ID, r)
 		}
 	}
+}
+
+// Whoever stops being an administrator has no row left open, and whoever
+// becomes one while somebody waits gets one, however either came about.
+// Nobody else's deleted row comes back for it.
+func TestTheRowOfWhoWaitsFollowsTheAdministrators(t *testing.T) {
+	t.Parallel()
+	ctx, svc, admin := newAdminFixture(t)
+	takeRequests(t, ctx, svc, admin)
+	askToJoin(t, ctx, svc, "ann")
+	if err := svc.Integrations.ClearNotifications(ctx, admin); err != nil {
+		t.Fatal(err)
+	}
+	stands := func(what, userID string, want bool) {
+		t.Helper()
+		open := 0
+		for _, row := range eventRows(t, ctx, svc, &UserCtx{ID: userID}, "join-requested") {
+			if row.ResolvedAt.IsZero() {
+				open++
+			}
+		}
+		if want && open != 1 || !want && open != 0 {
+			t.Errorf("%s, they have %d open rows, want one: %v", what, open, want)
+		}
+	}
+	yes, no := true, false
+	second := otherAccount(t, ctx, svc, "second")
+	for _, step := range []struct {
+		what string
+		upd  AccountUpdate
+		want bool
+	}{
+		{"made an administrator", AccountUpdate{Roles: []string{"admin"}}, true},
+		{"disabled", AccountUpdate{Disabled: &yes}, false},
+		{"let back in", AccountUpdate{Disabled: &no}, true},
+		{"a member", AccountUpdate{Roles: []string{"user"}}, false},
+	} {
+		if _, err := svc.Identity.UpdateAccount(ctx, second.ID, step.upd); err != nil {
+			t.Fatal(err)
+		}
+		stands(step.what, second.ID, step.want)
+	}
+	for _, step := range []struct {
+		role string
+		want bool
+	}{{"user", false}, {"admin", true}, {"user", false}} {
+		acct, _, err := svc.Identity.ResolveOidcAccount(ctx, identityOf("1", "sso", step.role))
+		if err != nil {
+			t.Fatal(err)
+		}
+		stands("signed in as "+step.role+" by the provider's groups", acct.User.ID, step.want)
+	}
+	third, err := svc.Identity.CreateAccount(ctx, AccountCreate{Username: "third", Password: "correct-horse", Roles: []string{"admin"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stands("added as an administrator", third.User.ID, true)
+	stands("having deleted theirs", admin.ID, false)
 }
 
 func TestWhoeverMadeAnInviteHearsWhoUsedIt(t *testing.T) {
