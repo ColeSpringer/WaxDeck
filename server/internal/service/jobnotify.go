@@ -257,16 +257,19 @@ func trashBody(t TrashEmptyDTO) string {
 	return body
 }
 
-// sizeWords is a byte count as a person reads it.
+// sizeWords is a byte count as the app writes one, so a notice and the
+// screen it opens give one figure: by 1024, to a decimal from a megabyte on.
 func sizeWords(n int64) string {
-	const unit = 1000
-	if n < unit {
+	switch size := float64(n); {
+	case n < 1<<10:
 		return fmt.Sprintf("%d B", n)
+	case n < 1<<20:
+		return fmt.Sprintf("%.0f KB", size/(1<<10))
+	case n < 1<<30:
+		return fmt.Sprintf("%.1f MB", size/(1<<20))
+	case n < 1<<40:
+		return fmt.Sprintf("%.1f GB", size/(1<<30))
+	default:
+		return fmt.Sprintf("%.1f TB", size/(1<<40))
 	}
-	div, exp := int64(unit), 0
-	for m := n / unit; m >= unit; m /= unit {
-		div *= unit
-		exp++
-	}
-	return fmt.Sprintf("%.1f %cB", float64(n)/float64(div), "kMGTPE"[exp])
 }

@@ -412,6 +412,9 @@ void main() {
       'library-unavailable':
           'Waiting for the library folder, which the audio engine cannot '
           'open.',
+      'backup-unavailable':
+          'Waiting for the backup folder, which is out of reach or lacks the '
+          'archive.',
       'put-back-blocked':
           'A file cannot leave the trash: free its place or fix its folder.',
       'stopped': 'Cut short by a server stop or a time limit.',
@@ -466,6 +469,7 @@ void main() {
       'source-retry': es.toolsWaitSourceRetry,
       'rate-limited': es.toolsWaitRateLimited,
       'other-downloads': es.toolsWaitOtherDownloads,
+      'backup-unavailable': es.toolsWaitBackupUnavailable,
       'other': es.toolsWaitOther,
     };
     final repo = FakeRepository();

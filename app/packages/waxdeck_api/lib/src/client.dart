@@ -1254,8 +1254,12 @@ class WaxDeckClient extends _WaxDeckCalls
       });
 
   @override
-  String backupArchiveUrl(String backupId) =>
-      '$_baseUrl/api/v1/admin/backups/$backupId/archive';
+  String backupArchiveUrl(String backupId, {String? library}) {
+    final query = library == null
+        ? ''
+        : '?library=${Uri.encodeQueryComponent(library)}';
+    return '$_baseUrl/api/v1/admin/backups/$backupId/archive$query';
+  }
 
   @override
   List<ExitRequest> exitRequests({

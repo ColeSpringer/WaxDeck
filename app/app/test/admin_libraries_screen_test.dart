@@ -778,6 +778,14 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Remove "spare"?'), findsOneWidget);
+    expect(
+      find.text(
+        'Files stay on disk. Items with no other copy are archived and '
+        'backups skip it. Adding it again under this name undoes both. Type '
+        'it.',
+      ),
+      findsOneWidget,
+    );
 
     final confirm = find.bySemanticsIdentifier(
       SemanticsIds.libraryRemoveConfirm,

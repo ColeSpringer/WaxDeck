@@ -20,6 +20,7 @@ services:
       WAXDECK_MANAGED_ROOTS: ${WAXDECK_MANAGED_ROOTS-music,books}
       WAXDECK_PODCAST_DIR: /podcasts
       WAXDECK_PODCAST_ROOT_NAME: podcasts
+      WAXDECK_BACKUP_DIR: /backups
       WAXDECK_FLOW_CONFIG: /waxflow/waxflow.json
       WAXDECK_FLOW_API_KEY: ${WAXDECK_INTERNAL_KEY:?set WAXDECK_INTERNAL_KEY in .env (openssl rand -hex 24)}
       WAXDECK_SEAL_API_KEY: ${WAXDECK_SEAL_KEY:-${WAXDECK_INTERNAL_KEY:-}}
@@ -28,6 +29,7 @@ services:
       - ${WAXDECK_MUSIC:-./music}:/music
       - ${WAXDECK_AUDIOBOOKS:-./audiobooks}:/audiobooks
       - waxdeck-podcasts:/podcasts
+      - ${WAXDECK_BACKUPS:-waxdeck-backups}:/backups
       - waxflow:/waxflow
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
@@ -93,4 +95,5 @@ services:
 volumes:
   waxdeck-data:
   waxdeck-podcasts:
+  waxdeck-backups:
   waxflow:

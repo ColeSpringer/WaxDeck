@@ -5,8 +5,8 @@
   "notifBackupCompletedHelp": "Un archivo de copia de seguridad ha terminado de crearse",
   "notifBackupCompletedRowTitle": "{count, plural, =1{Copia de seguridad terminada} other{{count} copias de seguridad terminadas}}",
   "notifBackupCompletedTitle": "Copia de seguridad terminada",
-  "notifBackupFailedHelp": "Ha fallado un intento de copia de seguridad",
-  "notifBackupFailedTitle": "Copia de seguridad fallida",
+  "notifBackupFailedHelp": "Una copia de seguridad falló o no pudo incluir todo",
+  "notifBackupFailedTitle": "Copia de seguridad fallida o incompleta",
   "notifCatalogResetHelp": "La actualización reconstruyó el catálogo. Añade de nuevo las bibliotecas creadas desde la consola.",
   "notifCatalogResetTitle": "Catálogo recreado",
   "notifEpisodeArrivedHelp": "Un programa al que estás suscrito ha publicado un episodio nuevo",
@@ -39,6 +39,6 @@
   "notifSignupRequestedTitle": "Solicitud de cuenta",
   "notifSubscriptionFailedHelp": "Falló o se rechazó un cambio de suscripción de una app de pódcasts",
   "notifSubscriptionFailedTitle": "Suscripciones de pódcasts sin modificar",
-  "notifToolTaskFailedHelp": "Falló una fusión o división de libro, o una división CUE",
+  "notifToolTaskFailedHelp": "Falló una fusión, división, división CUE o restauración de archivos",
   "notifToolTaskFailedTitle": "Tarea de herramientas fallida"
 }

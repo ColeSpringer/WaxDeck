@@ -555,7 +555,11 @@ Every entry carries a gate tag saying what actually blocks it:
   on a hard mount whose server is gone never returns, so `group.Wait()`
   in `cmd/waxdeck` waits on it unbounded and the service manager's stop
   timeout ends the process. A hung folder holds at most one look, and a
-  scan hung in a walk holds the watcher's run. WaxBin's own looks and
+  scan hung in a walk holds the watcher's run. A backup goes on without a
+  disk that stands still for ten minutes and leaves the worker on it
+  behind, as do the count of a library's files for the Backups screen
+  (one per library) and the question how much room the backup folder has
+  (one in all): each ends once the disk lets go. WaxBin's own looks and
   live units stat off the group and never hold shutdown. The ways out
   each change a contract: a probe-worker kind in `supervise` that `Wait`
   does not count, or a bounded wait in main, which would let `svc.Close`

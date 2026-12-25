@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/colespringer/waxbin/port"
 
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
+	"github.com/colespringer/waxdeck/server/internal/supervise"
 )
 
 // testCatalog is the narrow catalog seam: it writes an empty database
@@ -65,8 +67,12 @@ func newTestBackups(t *testing.T) (*Backups, *wdb.DB, string) {
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	l := bareLibrary(&core{db: d, log: slog.New(slog.DiscardHandler)})
-	b := newBackups(d, testCatalog{}, l.Audit, l.Integrations, l.log, dataDir, nil)
+	b := bareLibrary(&core{db: d, log: slog.New(slog.DiscardHandler)}).Backups
+	ctx, cancel := context.WithCancel(context.Background())
+	b.procCtx, b.workers = ctx, supervise.NewGroup(b.log)
+	t.Cleanup(func() { cancel(); b.workers.Wait() })
+	b.dataDir, b.dir, b.catalog = dataDir, filepath.Join(dataDir, backupsDirName), testCatalog{}
+	b.sourcesHook = func() ([]backupSource, error) { return nil, nil }
 	b.catalogStamp = func() (int32, error) { return testCatalogStamp, nil }
 	clk := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	b.now = func() time.Time {
@@ -87,7 +93,7 @@ func wantKind(t *testing.T, err error, kind ErrorKind) {
 func createAndRun(t *testing.T, b *Backups) Backup {
 	t.Helper()
 	ctx := context.Background()
-	row, err := b.Create(ctx, nil, "manual")
+	row, err := b.Create(ctx, nil, "manual", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,25 +112,25 @@ func TestBackupCreateClaimsConflict(t *testing.T) {
 	b, _, _ := newTestBackups(t)
 	ctx := context.Background()
 
-	if _, err := b.Create(ctx, nil, "sideways"); KindOf(err) != KindInvalid {
+	if _, err := b.Create(ctx, nil, "sideways", nil); KindOf(err) != KindInvalid {
 		t.Fatalf("bad origin err = %v, want invalid", err)
 	}
 
-	row, err := b.Create(ctx, nil, "manual")
+	row, err := b.Create(ctx, nil, "manual", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if row.State != "running" || !strings.HasPrefix(row.ID, PrefixBackup+"-") {
 		t.Fatalf("claimed row = %+v", row)
 	}
-	_, err = b.Create(ctx, nil, "scheduled")
+	_, err = b.Create(ctx, nil, "scheduled", nil)
 	wantKind(t, err, KindConflict)
 
 	if err := b.Run(ctx, row.ID); err != nil {
 		t.Fatal(err)
 	}
 	// The slot frees once the run finishes.
-	if _, err := b.Create(ctx, nil, "scheduled"); err != nil {
+	if _, err := b.Create(ctx, nil, "scheduled", nil); err != nil {
 		t.Fatalf("create after finish: %v", err)
 	}
 }
@@ -137,7 +143,7 @@ func TestBackupRunProducesArchive(t *testing.T) {
 		t.Fatalf("finished row = %+v", row)
 	}
 
-	path, err := b.ArchivePath(context.Background(), row.ID)
+	path, err := b.ArchivePath(context.Background(), row.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +198,7 @@ func TestBackupRunFailureMarksFailed(t *testing.T) {
 	b, _, _ := newTestBackups(t)
 	b.catalog = testCatalog{fail: true}
 	ctx := context.Background()
-	row, err := b.Create(ctx, nil, "manual")
+	row, err := b.Create(ctx, nil, "manual", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,10 +213,10 @@ func TestBackupRunFailureMarksFailed(t *testing.T) {
 		t.Fatalf("row after failed run = %+v", got)
 	}
 	// A failed backup has nothing to download.
-	_, err = b.ArchivePath(ctx, row.ID)
+	_, err = b.ArchivePath(ctx, row.ID, "")
 	wantKind(t, err, KindConflict)
 	// The slot is free again.
-	if _, err := b.Create(ctx, nil, "manual"); err != nil {
+	if _, err := b.Create(ctx, nil, "manual", nil); err != nil {
 		t.Fatalf("create after failure: %v", err)
 	}
 }
@@ -343,7 +349,7 @@ func TestImportValidation(t *testing.T) {
 	wantKind(t, err, KindQuota)
 
 	// No stray temp files survive the refusals.
-	if names, err := os.ReadDir(b.backupsDir()); err == nil {
+	if names, err := os.ReadDir(b.dir); err == nil {
 		for _, e := range names {
 			t.Fatalf("unexpected file after refused imports: %s", e.Name())
 		}
@@ -365,7 +371,7 @@ func TestImportAcceptsValidArchive(t *testing.T) {
 	if !strings.HasPrefix(row.FileName, "waxdeck-backup-imported-") {
 		t.Fatalf("imported file name = %s", row.FileName)
 	}
-	if _, err := b.ArchivePath(ctx, row.ID); err != nil {
+	if _, err := b.ArchivePath(ctx, row.ID, ""); err != nil {
 		t.Fatalf("imported archive path: %v", err)
 	}
 }
@@ -374,13 +380,13 @@ func TestStageCancelMarkerRoundTrip(t *testing.T) {
 	t.Parallel()
 	b, _, dataDir := newTestBackups(t)
 	ctx := context.Background()
-	b.prober = func(ctx context.Context, path string) (bool, bool, []SealedCasualty) {
-		raw, err := os.ReadFile(path)
-		if err != nil || !bytes.HasPrefix(raw, []byte("SQLite format 3\x00")) {
-			t.Errorf("prober got a non-sqlite waxdeck.db at %s", path)
-		}
-		return true, false, []SealedCasualty{{Kind: "app-password", Name: "alice/phone"}}
+	b.sealer, _ = keyedSealers(t, thisHostsKey)
+	foreign, _ := keyedSealers(t, otherHostsKey)
+	sealed, err := foreign.Seal([]byte("pw"))
+	if err != nil {
+		t.Fatal(err)
 	}
+	addAppPassword(t, b, "alice", "phone", sealed)
 	row := createAndRun(t, b)
 
 	plan, err := b.StageRestore(ctx, nil, row.ID)
@@ -419,7 +425,7 @@ func TestStageCancelMarkerRoundTrip(t *testing.T) {
 	}
 
 	// A staged backup cannot be deleted out from under the restore.
-	err = b.Delete(ctx, nil, row.ID)
+	err = b.Delete(ctx, nil, row.ID, "")
 	wantKind(t, err, KindConflict)
 
 	if err := b.CancelStagedRestore(ctx, nil); err != nil {
@@ -434,7 +440,7 @@ func TestStageCancelMarkerRoundTrip(t *testing.T) {
 	wantKind(t, err, KindNotFound)
 
 	// With nothing staged the delete goes through, file and row.
-	if err := b.Delete(ctx, nil, row.ID); err != nil {
+	if err := b.Delete(ctx, nil, row.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	_, err = b.Get(ctx, row.ID)
@@ -444,12 +450,148 @@ func TestStageCancelMarkerRoundTrip(t *testing.T) {
 	}
 }
 
-func TestStageRefusesUnfinishedAndWarnsWithoutProber(t *testing.T) {
+// The start unpacks both databases beside the live ones. Without room for
+// them it would stop there at every restart, so it is not staged at all.
+func TestStageRefusesWhatHasNoRoom(t *testing.T) {
+	t.Parallel()
+	b, _, dataDir := newTestBackups(t)
+	ctx := context.Background()
+	row := createAndRun(t, b)
+	need, err := archiveUnpacked(b.archivePath(row.FileName), archiveEntryWaxbin, archiveEntryWaxdeck)
+	if err != nil || need == 0 {
+		t.Fatalf("unpacked = %d, %v", need, err)
+	}
+	left := need + databasesSpare - 1
+	b.free = func(dir string) (int64, bool) {
+		if dir != dataDir {
+			t.Errorf("asked for the room in %s", dir)
+		}
+		return left, true
+	}
+	_, err = b.StageRestore(ctx, nil, row.ID)
+	wantKind(t, err, KindStorageFull)
+	if p := RefusalParams(err); p["freeBytes"] != strconv.FormatInt(left, 10) || p["needBytes"] != strconv.FormatInt(left+1, 10) {
+		t.Fatalf("params = %v, want both figures", p)
+	}
+	_, err = b.StagedRestore(ctx)
+	wantKind(t, err, KindNotFound)
+	left++
+	if _, err := b.StageRestore(ctx, nil, row.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An archive that goes while it is looked at, by a delete or by the
+// retention of a backup that ends just then, is not staged, though its
+// backup stays listed for the music: the next start would stop at a marker
+// that names nothing.
+func TestStageRefusesAnArchiveThatWentMeanwhile(t *testing.T) {
+	t.Parallel()
+	for name, goes := range map[string]func(ctx context.Context, a *audioBackups, first, last string) error{
+		"by retention": func(ctx context.Context, a *audioBackups, _, last string) error {
+			return a.applyRetention(ctx, last, nil)
+		},
+		"by a delete": func(ctx context.Context, a *audioBackups, first, _ string) error {
+			return a.Delete(ctx, nil, first, "")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a := newAudioBackups(t)
+			ctx := context.Background()
+			first, last := a.back(t, "music"), a.back(t)
+			a.keep(t, settingBackupKeep, "1")
+			stamp := a.catalogStamp
+			a.catalogStamp = func() (int32, error) {
+				if err := goes(ctx, a, first.ID, last.ID); err != nil {
+					t.Error(err)
+				}
+				return stamp()
+			}
+			_, err := a.StageRestore(ctx, nil, first.ID)
+			if kind := KindOf(err); kind != KindConflict && kind != KindNotFound {
+				t.Fatalf("staging = %v (%s), want it refused", err, kind)
+			}
+			if a.names(t)[first.FileName] {
+				t.Fatal("the archive is still there")
+			}
+			if _, err := os.Stat(filepath.Join(a.dataDir, restoreMarkerName)); !os.IsNotExist(err) {
+				t.Fatalf("a marker was left: %v", err)
+			}
+		})
+	}
+}
+
+// A backup disk that is full, or that the system mounted read-only after a
+// power cut, still gives its archives.
+func TestStagingWritesNothingWhereBackupsAre(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root writes everywhere")
+	}
+	b, _, dataDir := newTestBackups(t)
+	row := createAndRun(t, b)
+	if err := os.Chmod(b.dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(b.dir, 0o700) })
+	if _, err := b.StageRestore(context.Background(), nil, row.ID); err != nil {
+		t.Fatal(err)
+	}
+	if left, err := filepath.Glob(filepath.Join(dataDir, backupTempPrefix+"*")); err != nil || len(left) != 0 {
+		t.Fatalf("left in the data directory: %v, %v", left, err)
+	}
+}
+
+// An archive with a bad spot in it is told as damaged, not as a fault of
+// the server's.
+func TestStageNamesADamagedArchive(t *testing.T) {
+	t.Parallel()
+	b, _, _ := newTestBackups(t)
+	row := createAndRun(t, b)
+	path := b.archivePath(row.FileName)
+	zr, err := zip.OpenReader(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := int64(0)
+	for _, f := range zr.File {
+		if f.Name == archiveEntryWaxdeck {
+			if at, err = f.DataOffset(); err != nil {
+				t.Fatal(err)
+			}
+			at += int64(f.CompressedSize64) / 2
+		}
+	}
+	zr.Close()
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spot := make([]byte, 64)
+	if _, err := f.ReadAt(spot, at); err != nil {
+		t.Fatal(err)
+	}
+	for i := range spot {
+		spot[i] ^= 0xff
+	}
+	if _, err := f.WriteAt(spot, at); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	_, err = b.StageRestore(context.Background(), nil, row.ID)
+	wantKind(t, err, KindInvalid)
+	if !strings.Contains(err.Error(), "damaged") {
+		t.Fatalf("refused as %q", err)
+	}
+}
+
+func TestStageRefusesUnfinishedAndWarnsWithoutAKey(t *testing.T) {
 	t.Parallel()
 	b, _, _ := newTestBackups(t)
 	ctx := context.Background()
 
-	running, err := b.Create(ctx, nil, "manual")
+	running, err := b.Create(ctx, nil, "manual", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -462,22 +604,22 @@ func TestStageRefusesUnfinishedAndWarnsWithoutProber(t *testing.T) {
 	_, err = b.StageRestore(ctx, nil, "bu-01JZX5N8QW3F4V9T2B7KDEAAAA")
 	wantKind(t, err, KindNotFound)
 
-	// No prober wired: staging still works, flagged by a warning.
+	// No sealer: staging still works, flagged by a warning.
 	plan, err := b.StageRestore(ctx, nil, running.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if plan.KeyfilePresent || plan.KeyfileMatches {
-		t.Fatalf("plan without prober = %+v", plan)
+		t.Fatalf("plan without a key = %+v", plan)
 	}
 	found := false
 	for _, w := range plan.Warnings {
-		if strings.Contains(w, "key prober") {
+		if strings.Contains(w, "not checked") {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("warnings = %v, want a no-prober warning", plan.Warnings)
+		t.Fatalf("warnings = %v, want one saying the credentials were not checked", plan.Warnings)
 	}
 	if err := b.CancelStagedRestore(ctx, nil); err != nil {
 		t.Fatal(err)
@@ -489,8 +631,8 @@ func TestStageRefusesUnfinishedAndWarnsWithoutProber(t *testing.T) {
 func TestABackupStagesUnderThisBuildsStamp(t *testing.T) {
 	t.Parallel()
 	ctx, svc, _ := newCatalogFixture(t)
-	b := NewBackups(svc, t.TempDir(), nil)
-	row, err := b.Create(ctx, nil, "manual")
+	b := svc.Backups
+	row, err := b.Create(ctx, nil, "manual", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -582,7 +724,7 @@ func TestStageRefusesAServerDatabaseFromAnotherBaseline(t *testing.T) {
 func TestStageFailsClosed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	b, _, dataDir := newTestBackups(t)
+	b, d, dataDir := newTestBackups(t)
 	marker := filepath.Join(dataDir, "restore-staged.json")
 	noMarker := func(name string) {
 		t.Helper()
@@ -600,14 +742,22 @@ func TestStageFailsClosed(t *testing.T) {
 	row := createAndRun(t, b)
 	archive := b.archivePath(row.FileName)
 	rewriteEntry(t, archive, archiveEntryWaxdeck, []byte("not a database either"))
+	info, err := os.Stat(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.Parts[0].SizeBytes = info.Size()
+	if err := d.UpdateBackup(ctx, row.row()); err != nil {
+		t.Fatal(err)
+	}
 	_, err = b.StageRestore(ctx, nil, row.ID)
 	wantKind(t, err, KindInvalid)
 	noMarker("a server database that is not one")
 
 	gone, cancel := context.WithCancel(ctx)
-	b.prober = func(context.Context, string) (bool, bool, []SealedCasualty) {
+	b.sourcesHook = func() ([]backupSource, error) {
 		cancel()
-		return true, true, nil
+		return nil, nil
 	}
 	if _, err := b.StageRestore(gone, nil, createAndRun(t, b).ID); err == nil {
 		t.Fatal("staged for a request that was gone")

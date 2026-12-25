@@ -20,14 +20,68 @@ class AdminSettingsController extends AsyncNotifier<AdminSettings> {
   Future<AdminSettings> build() =>
       ref.watch(repositoryProvider).getAdminSettings();
 
+  /// The plan writes that have not answered.
+  final _planWrites = <Future<void>>{};
+
   /// Stores the settings [change] names and nothing else, so another
   /// administrator's edits to the rest stand; rethrows the structured
   /// error so callers can surface it next to the control that changed.
   /// The answer is the whole stored document.
-  Future<void> edit(AdminSettingsChange change) {
+  Future<void> edit(AdminSettingsChange change) =>
+      _inTurn((repository) => repository.putAdminSettings(change));
+
+  /// Stores the backup plan [change] makes of the one the server holds
+  /// when its turn comes. The plan is stored whole, so it is read first:
+  /// this cache is one screen's, and another device may have stored a
+  /// plan since.
+  Future<void> editBackupPlan(BackupPlan Function(BackupPlan) change) {
+    final write = _inTurn((repository) async {
+      final held = await repository.getAdminSettings();
+      return repository.putAdminSettings(
+        AdminSettingsChange(backupPlan: change(held.backupPlan)),
+      );
+    });
+    _planWrites.add(write);
+    write.whenComplete(() => _planWrites.remove(write)).ignore();
+    return write;
+  }
+
+  /// Completes once the plan writes queued by now have answered, with an
+  /// error where one of them was refused.
+  Future<void> get backupPlanStored => Future.wait([..._planWrites]);
+
+  /// Reads the settings again for a screen that opens on ones read before,
+  /// keeping those until the answer is there. In turn with the writes, so
+  /// a late answer never puts an older document back.
+  Future<void> reread() async {
+    final built = ref;
+    final read = _inTurn((repository) => repository.getAdminSettings());
+    try {
+      await read;
+    } on Object catch (error, stack) {
+      // A write queued behind answers for the document itself.
+      if (!built.mounted || !identical(_pending, read)) return;
+      // A refusal is final and is shown. Anything else is left to the
+      // provider's own retries, as a first read's failure is.
+      if (retryUnlessRefused(0, error) == null) {
+        state = AsyncError(error, stack);
+      } else {
+        built.invalidateSelf();
+      }
+    }
+  }
+
+  /// Runs [ask] once every request ahead of it has answered, and takes
+  /// its answer as the stored document.
+  Future<void> _inTurn(
+    Future<AdminSettings> Function(WaxDeckRepository repository) ask,
+  ) {
     final ahead = _pending;
+    // This build's own ref: the provider is built again for another account
+    // or server, and a late answer is not theirs.
+    final built = ref;
     // The asking account's, whenever its turn comes.
-    final repository = ref.read(repositoryProvider);
+    final repository = built.read(repositoryProvider);
     final run = () async {
       if (ahead != null) {
         try {
@@ -36,8 +90,8 @@ class AdminSettingsController extends AsyncNotifier<AdminSettings> {
           // A failure ahead in the queue is that caller's to report.
         }
       }
-      final stored = await repository.putAdminSettings(change);
-      if (ref.mounted) state = AsyncData(stored);
+      final stored = await ask(repository);
+      if (built.mounted) state = AsyncData(stored);
     }();
     _pending = run;
     return run;
@@ -190,6 +244,69 @@ final backupsProvider = AsyncNotifierProvider<BackupsController, List<Backup>>(
   BackupsController.new,
   retry: retryUnlessRefused,
 );
+
+/// How often the libraries are read again while one is being counted.
+const backupComponentsPoll = Duration(seconds: 3);
+
+/// What a backup can take and the room it has, read when the screen opens,
+/// again while the server is still counting a library's files, and when
+/// what counts as unchanged or what is needed moves: a backup ends or
+/// loses an archive, or another compression is stored.
+class BackupComponentsController extends AsyncNotifier<BackupComponents> {
+  /// How many reads have answered, to tell one from the next.
+  int answered = 0;
+
+  @override
+  Future<BackupComponents> build() async {
+    // This build's own ref: [ref] answers for whichever build is newest.
+    final built = ref;
+    ref.listen(backupsProvider, (previous, next) {
+      final before = previous?.value;
+      final now = next.value;
+      if (before == null || now == null) return;
+      if (_archives(before) != _archives(now) && built.mounted) {
+        built.invalidateSelf();
+      }
+    });
+    ref.listen(
+      adminSettingsProvider.select(
+        (read) => switch (read.value?.backupPlan) {
+          final plan? => (plan.databaseCompression, plan.audioCompression),
+          null => null,
+        },
+      ),
+      (before, now) {
+        if (before != null && now != null && before != now && built.mounted) {
+          built.invalidateSelf();
+        }
+      },
+    );
+    final components = await ref
+        .watch(repositoryProvider)
+        .getBackupComponents();
+    if (built.mounted) answered++;
+    if (components.libraries.any((l) => l.measuring) && built.mounted) {
+      final poll = Timer(backupComponentsPoll, () {
+        if (built.mounted) built.invalidateSelf();
+      });
+      built.onDispose(poll.cancel);
+    }
+    return components;
+  }
+
+  /// What the ended backups hold, to tell when that has moved.
+  static String _archives(List<Backup> backups) => [
+    for (final backup in backups)
+      if (backup.state != 'running')
+        '${backup.id}:${backup.parts.map((p) => p.state).join(',')}',
+  ].join(';');
+}
+
+final backupComponentsProvider =
+    AsyncNotifierProvider.autoDispose<
+      BackupComponentsController,
+      BackupComponents
+    >(BackupComponentsController.new, retry: retryUnlessRefused);
 
 /// Recent catalog jobs, newest first, after any still running that newer
 /// ones pushed out of the window. The dashboard counts what is running;

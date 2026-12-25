@@ -223,14 +223,17 @@ extension WaxFormats on AppLocalizations {
   String sentences(Iterable<String> clauses) => clauses.join('. ');
 
   /// A size in the largest unit that leaves a number worth reading:
-  /// "512 B", "640 KB", "12.4 MB", "1.5 GB".
+  /// "512 B", "640 KB", "12.4 MB", "1.5 GB", "1.8 TB".
   ///
   /// Shared by every surface that shows one (quota, backups, trash,
-  /// delete plans) so they can never drift apart in style.
+  /// delete plans) so they can never drift apart in style. The server's
+  /// notices write theirs the same way (sizeWords).
   String formatBytes(int bytes) {
     const kb = 1024;
     const mb = kb * 1024;
     const gb = mb * 1024;
+    const tb = gb * 1024;
+    if (bytes >= tb) return bytesTb(bytes / tb);
     if (bytes >= gb) return bytesGb(bytes / gb);
     if (bytes >= mb) return bytesMb(bytes / mb);
     // Rounded rather than truncated, and to a whole number: a kilobyte

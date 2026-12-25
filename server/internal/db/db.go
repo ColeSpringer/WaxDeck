@@ -1057,8 +1057,10 @@ const baselineSchema = `
 	-- renames and deletions, and it is deliberately separate from
 	-- event_log (which is the per-user sync stream; admin actions must
 	-- never leak into client sync deltas). backups catalogs the archive
-	-- files in the data directory's backups/ folder ("origin" because
-	-- "trigger" is an SQL keyword).
+	-- files in the backup folder, one row a run ("origin" because
+	-- "trigger" is an SQL keyword); contents is the JSON of what the run
+	-- was asked for and what became of each part, whose file an earlier
+	-- run may have written.
 	CREATE TABLE invites (
 		id                 TEXT    PRIMARY KEY,
 		token_hash         BLOB    NOT NULL UNIQUE,
@@ -1097,6 +1099,7 @@ const baselineSchema = `
 		file_name      TEXT    NOT NULL,
 		size_bytes     INTEGER NOT NULL DEFAULT 0,
 		error          TEXT    NOT NULL DEFAULT '',
+		contents       TEXT    NOT NULL DEFAULT '{}',
 		created_at_ns  INTEGER NOT NULL,
 		finished_at_ns INTEGER NOT NULL DEFAULT 0
 	);

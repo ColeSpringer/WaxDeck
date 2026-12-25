@@ -505,8 +505,9 @@ components:
           description: >
             The operation: `book-merge`, `book-split`, `cue-split`,
             `acquire`, `playlist-sync`, `genre-normalize`, `health-fix`,
-            `catalog-repair`, or an `import-` migration (`import-jellyfin`,
-            `import-subsonic`, ...). A string, not a closed enum.
+            `catalog-repair`, `restore-files`, or an `import-` migration
+            (`import-jellyfin`, `import-subsonic`, ...). A string, not a
+            closed enum.
         state:
           type: string
           description: >
@@ -524,10 +525,11 @@ components:
             leaving files it could not remove keeps its book until one
             does, as a parked one does. A `queued` task waits for its
             worker, which runs one task at a time, oldest first: URL
-            downloads and playlist syncs have one, health fixes and
-            catalog repairs another, and every other kind shares a
-            third, so a task stays `queued`, with no `activity`, while an
-            earlier one of its worker runs. A string, not a closed enum.
+            downloads and playlist syncs have one, health fixes, catalog
+            repairs and file restores another, and every other kind
+            shares a third, so a task stays `queued`, with no
+            `activity`, while an earlier one of its worker runs. A
+            string, not a closed enum.
         cancelRequested:
           type: boolean
           default: false
@@ -548,7 +550,8 @@ components:
             called when the task was queued; for an acquisition, the
             video or playlist as the source names it, read when the link
             was checked, else from the listing once the run reads it;
-            for a playlist sync, the playlist's name. Absent for other
+            for a playlist sync, the playlist's name; for a file
+            restore, the libraries it puts back. Absent for other
             tasks, and for an acquisition whose source has not named it
             yet.
         progressPct:
@@ -613,16 +616,23 @@ components:
             `retryAt` saying when the engine tries again. A `catalog-repair` that
             a catalog hand-off cut short waits too, with
             `catalog-maintenance`, and starts over once the catalog is
-            back. A book merge or split, or CUE split, waits at most six
-            hours in a row, then ends safely for how far it went. An
-            acquisition or playlist sync waits with `source-retry` (the
-            source failed in a way worth retrying) or `rate-limited` (the
-            source asked to slow down; `retryAt` follows its retry-after,
-            thirty minutes away at most), at most three waits in all,
-            after which it fails. An acquisition that has downloaded for
-            a while also waits with `other-downloads` while one asked
-            for since, or one from before it, goes first, and goes on
-            where it was after that. A string, not a closed enum.
+            back. A `restore-files` waits with `catalog-maintenance`
+            too, with `stopped` when a run used up its time, and for at
+            most six hours in a row with `library-unavailable`, when a
+            library's folder is gone or stands empty that held files
+            before (a drive not mounted after a restart), or
+            `backup-unavailable`, when the backup folder does not answer
+            or lacks the archive; it goes on where it was. A book merge
+            or split, or CUE split, waits at most six hours in a row,
+            then ends safely for how far it went. An acquisition or
+            playlist sync waits with `source-retry` (the source failed
+            in a way worth retrying) or `rate-limited` (the source asked
+            to slow down; `retryAt` follows its retry-after, thirty
+            minutes away at most), at most three waits in all, after
+            which it fails. An acquisition that has downloaded for a
+            while also waits with `other-downloads` while one asked for
+            since, or one from before it, goes first, and goes on where
+            it was after that. A string, not a closed enum.
         retryAt:
           type: string
           format: date-time
@@ -714,12 +724,22 @@ components:
             order, with `error` saying why a run stopped short and
             `handedOff` marking one a catalog hand-off cut short; and
             once it has run, `after`, the `CatalogConsistency` its
-            closing check read. A canceled task's counts say what it did
-            before it stopped. A finished `book-merge`, `book-split` or
-            `cue-split` task carries `damagedSeconds` when its sources had
-            damaged or missing audio: damaged stretches the new files hold
-            as silence, plus what a cut-short source lacked at its end,
-            which they leave out; in whole seconds rounded up.
+            closing check read. A `restore-files` task carries `backup`
+            (the backup's id) and `fileName` from the moment it is
+            queued, and `libraries`, one for each library asked for, in
+            order: `library` (its name in the backup), `into` (the
+            library here), and once it has been worked on `files` (how
+            many the archive holds), `restored`, `kept` (there already),
+            `failed`, `failures` (the first few of those, each `name`
+            and `error`), and once its files are back `scanStarted`
+            (whether the scan that follows could start), absent for the
+            podcast downloads, which are not scanned. A canceled task's
+            counts say what it did before it stopped. A finished
+            `book-merge`, `book-split` or `cue-split` task carries
+            `damagedSeconds` when its sources had damaged or missing
+            audio: damaged stretches the new files hold as silence, plus
+            what a cut-short source lacked at its end, which they leave
+            out; in whole seconds rounded up.
 
     ToolTaskActivity:
       type: object
@@ -736,10 +756,12 @@ components:
             (fetching from a source), `processing` (working on what it
             has: converting or cutting what it fetched, fetching a
             streaming-engine result, a playlist sync working out what
-            changed, or a genre normalize going through the catalog) or
+            changed, or a genre normalize going through the catalog),
             `importing` (writing what it fetched or read into the
             library, an account's listening history or the review
-            queue). A waiting task shows `waitReason` instead, with
+            queue) or `restoring` (putting a backup's files back, where
+            the items are files and `itemTitle` is the library in
+            hand). A waiting task shows `waitReason` instead, with
             `retryAt` when it has a time to name, and no `activity`. A
             string, not a closed enum: a client words a phase it does not
             know as plain activity.

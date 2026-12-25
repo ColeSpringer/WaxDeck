@@ -5,7 +5,15 @@ import { SemanticsIds, sem } from '../../semantics-ids';
 import { Surface } from '../context';
 import { T } from '../budgets';
 import { DEST, loaded } from '../nav';
-import { rectAtRest, typeOnce, wheelIntoReach, wheelIntoView } from '../gestures';
+import {
+  chooseFromMenu,
+  clickOnceForAnswer,
+  clickUntilRequested,
+  rectAtRest,
+  typeOnce,
+  wheelIntoReach,
+  wheelIntoView,
+} from '../gestures';
 
 export class Admin extends Surface {
   /// Wheel a control of the console to where a click lands on it. A row
@@ -30,6 +38,71 @@ export class Admin extends Surface {
     await chooser.setFiles(zipPath);
   }
 
+  /// Have the backups take a library's files, as the saved plan. By what
+  /// the server holds, since a press on a switch that landed twice undoes
+  /// itself.
+  async backUpFilesOf(library: string): Promise<void> {
+    const page = this.ctx.page;
+    const toggle = this.control(SemanticsIds.backupLibrary(library));
+    const planned = async () =>
+      (await this.ctx.api.get('/admin/settings')).backupPlan?.libraries?.includes(library) ?? false;
+    await this.intoView(toggle);
+    await expect(async () => {
+      if (await planned()) return;
+      await wheelIntoReach(page, toggle);
+      await clickOnceForAnswer(
+        page,
+        toggle,
+        (r) => r.url().endsWith('/admin/settings') && r.request().method() !== 'GET',
+      );
+      expect(await planned()).toBe(true);
+    }).toPass({ timeout: T.fetch });
+  }
+
+  /// Press Back up now and answer the backup it started.
+  async backUpNow(): Promise<string> {
+    const page = this.ctx.page;
+    const press = this.control(SemanticsIds.backupCreate);
+    let id = '';
+    await this.intoView(press);
+    await expect(async () => {
+      await wheelIntoReach(page, press);
+      const started = await clickOnceForAnswer(
+        page,
+        press,
+        (r) => r.url().endsWith('/admin/backups') && r.request().method() === 'POST',
+      );
+      expect(started?.status()).toBe(202);
+      id = ((await started!.json()) as { id: string }).id;
+    }).toPass({ timeout: T.fetch });
+    return id;
+  }
+
+  /// Put a library's files back from a backup, through its row's menu.
+  async restoreFiles(backupId: string): Promise<void> {
+    const row = this.control(SemanticsIds.backupMenu(backupId));
+    const confirm = this.control(SemanticsIds.restoreFilesConfirm);
+    await this.intoView(row);
+    await chooseFromMenu(row, this.control(SemanticsIds.backupMenuAction('restore-files', backupId)), {
+      settled: confirm,
+    });
+    await clickUntilRequested(
+      this.ctx.page,
+      confirm,
+      (r) => r.url().endsWith(`/admin/backups/${backupId}/restore-files`) && r.method() === 'POST',
+    );
+  }
+
+  /// Cancel the backup that is running, from its row.
+  async cancelBackup(backupId: string): Promise<void> {
+    const cancel = this.control(SemanticsIds.backupCancel(backupId));
+    await this.intoView(cancel);
+    await clickUntilRequested(
+      this.ctx.page,
+      cancel,
+      (r) => r.url().endsWith(`/admin/backups/${backupId}/cancel`) && r.method() === 'POST',
+    );
+  }
 
   /// Leave the first-run wizard: Skip, retried until the console is a
   /// console.

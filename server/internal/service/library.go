@@ -63,6 +63,8 @@ type Config struct {
 	// DataDir holds waxbin.db and its lockfile, and the IPC socket unless
 	// its path would be too long for one.
 	DataDir string
+	// BackupDir is where backups are kept; empty is DataDir/backups.
+	BackupDir string
 	// PathPollInterval is the pid path cache's background poll; zero is
 	// its default, negative none (a test driving its own hand-offs).
 	PathPollInterval time.Duration

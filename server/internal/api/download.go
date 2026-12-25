@@ -184,8 +184,8 @@ const (
 // runs behind, and administrators only, exactly as the generated
 // operation enforced.
 //
-// No locking and no half-written-file guard: buildArchive writes the
-// zip beside its final name and renames it in, so a row that lists at
+// No locking and no half-written-file guard: writeArchive writes the
+// zip beside its final name and renames it in, so a part that has one at
 // all names a complete file.
 func (s *Server) ServeBackupArchive(w http.ResponseWriter, r *http.Request) {
 	if err := requireAdmin(r.Context()); err != nil {
@@ -193,13 +193,13 @@ func (s *Server) ServeBackupArchive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("backupId")
-	path, err := s.backups.ArchivePath(r.Context(), id)
+	path, err := s.svc.Backups.ArchivePath(r.Context(), id, r.URL.Query().Get("library"))
 	if err != nil {
 		switch service.KindOf(err) {
 		case service.KindNotFound:
-			writeError(w, http.StatusNotFound, "not-found", "no backup with id "+id)
+			writeError(w, http.StatusNotFound, "not-found", serviceMessage(err))
 		case service.KindConflict:
-			// A running or failed backup has no archive yet. The spec
+			// A part not written yet, or not at all, has no archive. The spec
 			// declares this code; the generated shape answered it as an
 			// unhandled internal error.
 			writeError(w, http.StatusConflict, "conflict", serviceMessage(err))

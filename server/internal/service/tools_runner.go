@@ -22,12 +22,13 @@ import (
 // uses.
 
 // longToolTasks are the task types one run of which can take hours, a
-// health fix and a catalog repair, and sourceToolTasks those whose run
+// health fix, a catalog repair and a file restore, and sourceToolTasks
+// those whose run
 // lasts as long as their downloads, an acquisition and a playlist sync.
 // Each set gets a worker of its own, which runs its tasks one at a time,
 // so neither holds the other tools, nor they it.
 var (
-	longToolTasks   = []string{taskTypeHealthFix, taskTypeCatalogRepair}
+	longToolTasks   = []string{taskTypeHealthFix, taskTypeCatalogRepair, taskTypeRestoreFiles}
 	sourceToolTasks = []string{taskTypeAcquire, taskTypePlaylistSync}
 )
 
@@ -364,6 +365,8 @@ func (l *Tools) runCanceling(ctx context.Context, cancel context.CancelCauseFunc
 		err = l.Health.runHealthFixTask(ctx, t, p)
 	case t.Type == taskTypeCatalogRepair:
 		err = l.library.runCatalogRepair(ctx, t)
+	case t.Type == taskTypeRestoreFiles:
+		err = l.Backups.runRestoreFiles(ctx, t, p)
 	case strings.HasPrefix(t.Type, taskTypeMigratePrefix):
 		err = l.Migrate.runMigrationTask(ctx, t)
 	default:

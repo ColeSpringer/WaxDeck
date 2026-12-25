@@ -62,13 +62,6 @@ type Server struct {
 	// publicBase is the externally reachable base URL; the OIDC
 	// callback redirect URI derives from it.
 	publicBase string
-	// backups is the backup and staged-restore manager; nil in tests
-	// that exercise other surfaces.
-	backups *service.Backups
-	// backupWake hands a claimed backup id to the supervised runner
-	// loop in main; lossy sends never block a handler (the runner also
-	// sweeps for claimed-but-unrun rows).
-	backupWake chan string
 	// shares mints and verifies the public share capability tokens; the
 	// database stores no share secrets.
 	shares *auth.ShareTokens
@@ -149,8 +142,6 @@ type Options struct {
 	Logger       logger
 	CookieSecure bool
 	PublicBase   string
-	Backups      *service.Backups
-	BackupWake   chan string
 	Shares       *auth.ShareTokens
 	WorkerTokens []string
 	// TrustedProxies is the parsed WAXDECK_TRUSTED_PROXIES list. Empty
@@ -205,8 +196,6 @@ func NewServer(version string, opts Options) *Server {
 		log:          opts.Logger,
 		cookieSecure: opts.CookieSecure,
 		publicBase:   opts.PublicBase,
-		backups:      opts.Backups,
-		backupWake:   opts.BackupWake,
 		shares:       opts.Shares,
 		workerTokens: opts.WorkerTokens,
 		trusted:      opts.TrustedProxies,

@@ -151,6 +151,29 @@ func (l *Integrations) DueSchedule(ctx context.Context, kind string, lastCheck, 
 	return !next.IsZero() && !next.After(now)
 }
 
+// markScheduleStart records that a run began whose outcome comes later
+// (markScheduleOutcome): it counts as run at once, so it does not fire
+// again while it lasts.
+func (l *Integrations) markScheduleStart(ctx context.Context, kind string) {
+	st := l.scheduleState(ctx, kind)
+	st.LastRunNS, st.LastStatus, st.LastError = time.Now().UnixNano(), "", ""
+	if err := l.writeScheduleState(ctx, kind, st); err != nil {
+		l.log.Warn("recording schedule run", "kind", kind, "err", err)
+	}
+}
+
+// markScheduleOutcome records how the run markScheduleStart began ended.
+func (l *Integrations) markScheduleOutcome(ctx context.Context, kind string, runErr error) {
+	st := l.scheduleState(ctx, kind)
+	st.LastStatus, st.LastError = "ok", ""
+	if runErr != nil {
+		st.LastStatus, st.LastError = "failed", runErr.Error()
+	}
+	if err := l.writeScheduleState(ctx, kind, st); err != nil {
+		l.log.Warn("recording schedule run", "kind", kind, "err", err)
+	}
+}
+
 // MarkScheduleRun records a run's outcome.
 func (l *Integrations) MarkScheduleRun(ctx context.Context, kind string, runErr error) {
 	st := l.scheduleState(ctx, kind)

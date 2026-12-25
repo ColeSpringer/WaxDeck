@@ -308,12 +308,13 @@ class ServerNotification {
   /// `episode-downloaded`, the playlist for `playlist-synced`, the review entry
   /// (`rv-`) for `import-completed`, the catalog job (`jb-`) for `job-finished`
   /// and `job-failed`, the tool task (`tk-`) for `tool-task-failed` (a book
-  /// merge or split, a CUE split, a URL download or a playlist sync), the job
-  /// or the tool task that ran the fix for `health-fix-finished`, and the
-  /// pending account (`us-`) for `signup-requested`. Absent for other events
-  /// that are about the server rather than an item, for `review-ready`, which
-  /// counts the whole queue, for `subscription-failed`, whose feed never became
-  /// a show, and for `gpodder-device-removed`.
+  /// merge or split, a CUE split, a URL download, a playlist sync or a file
+  /// restore), the job or the tool task that ran the fix for
+  /// `health-fix-finished`, and the pending account (`us-`) for
+  /// `signup-requested`. Absent for other events that are about the server
+  /// rather than an item, for `review-ready`, which counts the whole queue, for
+  /// `subscription-failed`, whose feed never became a show, and for
+  /// `gpodder-device-removed`.
   final String? targetPid;
 
   /// When the event happened, the row's first occurrence.

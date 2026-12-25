@@ -2,11 +2,13 @@ package api
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -62,6 +64,32 @@ func serveBody(t *testing.T, server http.Handler, method, path, token string, de
 	rec := httptest.NewRecorder()
 	server.ServeHTTP(rec, req)
 	return rec, body.read
+}
+
+// An archive too big to upload is refused on the length it declares, before
+// a byte of it is read, with the bound a client can name.
+func TestABackupTooBigToUploadIsRefusedUnread(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	c := decode[BackupComponents](t, get(t, h.ts, "/api/v1/admin/backups/components", h.token))
+	body := newCountedBody("PK", 1<<20)
+	req := httptest.NewRequest("POST", "/api/v1/admin/backups/import", body)
+	req.ContentLength = c.MaxUploadBytes + 1
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set("Authorization", "Bearer "+h.token)
+	rec := httptest.NewRecorder()
+	h.ts.Config.Handler.ServeHTTP(rec, req)
+	var refusal Error
+	if err := json.Unmarshal(rec.Body.Bytes(), &refusal); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != 413 || refusal.Code != "quota-exceeded" || refusal.Params == nil || (*refusal.Params)["reason"] != "backup-upload" ||
+		(*refusal.Params)["maxBytes"] != strconv.FormatInt(c.MaxUploadBytes, 10) || c.MaxUploadBytes != 16<<30 {
+		t.Errorf("answered %d %s, want 413 naming the bound %d", rec.Code, rec.Body.String(), c.MaxUploadBytes)
+	}
+	if body.read != 0 {
+		t.Errorf("%d bytes were read of it", body.read)
+	}
 }
 
 // A JSON body past the cap is refused as invalid-request whether the

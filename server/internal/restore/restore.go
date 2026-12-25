@@ -26,7 +26,6 @@ import (
 
 const (
 	markerFileName = "restore-staged.json"
-	backupsDirName = "backups"
 
 	entryWaxdeck = "waxdeck.db"
 	entryWaxbin  = "waxbin.db"
@@ -43,6 +42,10 @@ type marker struct {
 	FileName string `json:"fileName"`
 }
 
+// unpackedPrefix starts the names of the databases on their way out of the
+// archive.
+const unpackedPrefix = ".restore-"
+
 // Report says what Apply did, for the caller to log and audit once the
 // server is open.
 type Report struct {
@@ -53,13 +56,14 @@ type Report struct {
 	SetAside []string
 }
 
-// Apply performs the staged restore if one is marked. It returns
+// Apply performs the staged restore if one is marked, over the databases
+// in dataDir from an archive in backupDir. It returns
 // (false, nil, nil) when nothing is staged. On error the marker is left
 // in place: the boot that failed to restore must not quietly come up on
 // the old data while the operator believes the restore happened; they
 // remove restore-staged.json to boot without it. vet, when set, judges
 // the extracted waxdeck.db and catalog before the live ones are set aside.
-func Apply(dataDir string, log *slog.Logger, vet func(waxdeckDB, catalogDB string) error) (applied bool, report *Report, err error) {
+func Apply(dataDir, backupDir string, log *slog.Logger, vet func(waxdeckDB, catalogDB string) error) (applied bool, report *Report, err error) {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
@@ -72,13 +76,19 @@ func Apply(dataDir string, log *slog.Logger, vet func(waxdeckDB, catalogDB strin
 	}
 	log.Info("applying staged restore", "backup", m.BackupID, "archive", m.FileName)
 
-	archive := filepath.Join(dataDir, backupsDirName, m.FileName)
+	archive := filepath.Join(backupDir, m.FileName)
 	if _, err := os.Stat(archive); err != nil {
 		return false, nil, fmt.Errorf(
 			"restore: staged archive %s is missing; remove %s to boot without restoring: %w",
 			archive, filepath.Join(dataDir, markerFileName), err)
 	}
 
+	// What an earlier start that was killed on the way unpacked.
+	if left, err := filepath.Glob(filepath.Join(dataDir, unpackedPrefix+"*")); err == nil {
+		for _, path := range left {
+			os.Remove(path)
+		}
+	}
 	tmps, err := extractArchive(archive, dataDir)
 	if err != nil {
 		removeTemps(tmps)
@@ -145,7 +155,7 @@ func extractArchive(archivePath, dataDir string) (map[string]string, error) {
 		if f == nil {
 			return tmps, fmt.Errorf("the archive has no %s", name)
 		}
-		tmp, err := extractOne(f, dataDir, ".restore-"+name+"-*")
+		tmp, err := extractOne(f, dataDir, unpackedPrefix+name+"-*")
 		if err != nil {
 			return tmps, err
 		}

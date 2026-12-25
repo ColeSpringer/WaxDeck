@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/colespringer/waxdeck/server/internal/bodylimit"
+	"github.com/colespringer/waxdeck/server/internal/service"
 )
 
 // opmlImportMaxBytes caps an OPML import's request body, which the
@@ -27,15 +28,19 @@ const jsonBodyMaxBytes = 24 << 20
 // every resend the client makes.
 const chunkReadIdleLimit = 15 * time.Second
 
-// chunkRoute is the upload chunk endpoint.
-const chunkRoute = "PUT /api/v1/uploads/{uploadId}/data"
+// chunkRoute is the upload chunk endpoint, and importRoute that of a backup
+// archive.
+const (
+	chunkRoute  = "PUT /api/v1/uploads/{uploadId}/data"
+	importRoute = "POST /api/v1/admin/backups/import"
+)
 
 // rawBodies are the operations whose body is not JSON (an upload's bytes,
 // an archive, an export, an image), each of which bounds its own.
 var rawBodies = func() *http.ServeMux {
 	mux := http.NewServeMux()
 	for _, pattern := range []string{
-		"POST /api/v1/admin/backups/import",
+		importRoute,
 		"POST /api/v1/admin/migrations/exports",
 		"PUT /api/v1/items/{pid}/artwork",
 		"PUT /api/v1/entities/{entityType}/{entityPid}/artwork",
@@ -77,9 +82,14 @@ func (b *idleBoundBody) Read(p []byte) (int, error) {
 // capRequestBody bounds the request bodies the binder would otherwise
 // read without limit: past the cap the binder answers invalid-request. A
 // body that declares more is refused before any of it is read, in which
-// case capRequestBody has answered and reports false.
+// case capRequestBody has answered and reports false. So is an archive too
+// big to be uploaded, whose handler counts the bytes itself.
 func capRequestBody(w http.ResponseWriter, r *http.Request) bool {
-	if rawBody(r) {
+	if _, pattern := rawBodies.Handler(r); pattern == importRoute && r.ContentLength > service.MaxBackupUpload {
+		refusal := answerTo(service.BackupUploadTooBig(service.MaxBackupUpload))
+		writeErrorParams(w, refusal.Status, refusal.Code, refusal.Message, refusal.Params)
+		return false
+	} else if pattern != "" {
 		return true
 	}
 	limit := int64(jsonBodyMaxBytes)

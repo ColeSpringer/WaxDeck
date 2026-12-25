@@ -112,15 +112,16 @@ abstract interface class AdminApi {
   /// library's trash entries go, their files staying in its trash folder. Once
   /// the job has taken the library out of the catalog, its name, the account
   /// and invite grants naming it, and the streaming engine's mount of it go
-  /// too, and the removal is audited as `library.remove`. A job stopped before
-  /// that leaves the library in the catalog with its name, grants and mount,
-  /// and removing it again finishes the job. Files its finished batches had let
-  /// go of come back with a scan of the library, which the server starts once
-  /// the job ends; a job a restart cut short is left to the startup scan when
-  /// one runs, and one ending while another catalog job runs, to the library's
-  /// next scan. A library the server's configuration names (`configured`) is
-  /// `conflict`: every start registers it again, so it is taken out of
-  /// `WAXDECK_LIBRARY_ROOTS` first. Administrators only.
+  /// too, and the removal is audited as `library.remove`. Backups stop taking
+  /// its files, and take them again once a library of its name is added. A job
+  /// stopped before that leaves the library in the catalog with its name,
+  /// grants and mount, and removing it again finishes the job. Files its
+  /// finished batches had let go of come back with a scan of the library, which
+  /// the server starts once the job ends; a job a restart cut short is left to
+  /// the startup scan when one runs, and one ending while another catalog job
+  /// runs, to the library's next scan. A library the server's configuration
+  /// names (`configured`) is `conflict`: every start registers it again, so it
+  /// is taken out of `WAXDECK_LIBRARY_ROOTS` first. Administrators only.
   Future<Job> removeLibrary(String libraryPid);
 
   /// `PUT /libraries/{pid}/profile`: Set a managed library's organize profile.
@@ -394,34 +395,60 @@ abstract interface class AdminApi {
 
   /// `GET /admin/backups`: List backup archives.
   ///
-  /// Every backup archive the server holds, newest first, including the one
-  /// currently being written (state `running`) and imported archives.
-  /// Administrators only.
+  /// Every backup, newest first, including the one being made (state
+  /// `running`). An archive put into the backup folder by hand (its name
+  /// starting with `waxdeck-backup`, as downloads are named) joins the list
+  /// here. Administrators only.
   Future<List<Backup>> listBackups();
 
   /// `POST /admin/backups`: Create a backup now.
   ///
-  /// Starts writing a backup archive in the background and answers immediately
-  /// with the `running` backup; poll the list for completion. Administrators
-  /// only. The archive holds both databases (the catalog via its own backup
-  /// facility, the server database via a consistent snapshot) plus
-  /// server-managed settings; media files are never included, and the
-  /// encryption keyfile is excluded by design (an archive holding both the
-  /// database and the key is plaintext-equivalent for stored credentials - keep
-  /// the keyfile safe separately). Retention
-  /// (`backupKeepCount`/`backupKeepBytes` in the runtime settings) is applied
-  /// after every successful backup, oldest first. Answers `conflict` while
-  /// another backup is running.
-  Future<Backup> createBackup();
+  /// Starts a backup in the background and answers immediately with the
+  /// `running` backup; poll the list for its progress and end. Administrators
+  /// only. The two databases (the catalog via its own backup facility, the
+  /// server database via a consistent snapshot) are always in, as one archive
+  /// that holds the settings, accounts, artwork and lyrics too. The encryption
+  /// keyfile is excluded by design (an archive holding both the database and
+  /// the key is plaintext-equivalent for stored credentials - keep the keyfile
+  /// safe separately). The saved plan (`backupPlan` in the runtime settings)
+  /// says which libraries' files go along, each as an archive of its own; a
+  /// plan in the body is used for this backup alone, a field it leaves out
+  /// taking its default. A library whose files are the ones its last archive
+  /// holds is not written again: the backup points at that archive. One whose
+  /// folder is out of reach or stands empty is passed over and keeps its last
+  /// archive, and one that holds clearly fewer files than an older archive of
+  /// it keeps that one beside the new. Retention is applied as each backup
+  /// ends. Answers `conflict` while another backup is running, `storage-full`
+  /// when what is known to be needed does not fit where backups are kept
+  /// (`params` carry `needBytes` and `freeBytes`), `storage-unwritable` when
+  /// that folder refuses the server or does not answer, and `invalid-request`
+  /// for a plan naming a compression this server does not have, or a library it
+  /// does not have and the saved plan does not name.
+  Future<Backup> createBackup({BackupPlan? plan});
+
+  /// `GET /admin/backups/components`: What a backup can take.
+  ///
+  /// The databases and every library a backup can take the files of, the
+  /// podcast downloads included, with what each needs where backups are kept
+  /// and how much is free there. A library's files are counted by reading its
+  /// folder, which can take minutes on a network share: asking starts a count
+  /// that is missing or older than ten minutes, and the library reads
+  /// `measuring` until it is in, its earlier figures standing meanwhile.
+  /// Administrators only.
+  Future<BackupComponents> getBackupComponents();
 
   /// `POST /admin/backups/import`: Upload a backup archive.
   ///
   /// Uploads a backup archive produced by another WaxDeck instance (the
-  /// new-host restore path: upload here, then stage a restore). The body is the
-  /// raw zip. The archive is validated before it is accepted; something that is
-  /// not a WaxDeck backup answers `invalid-request`. Imported archives join the
-  /// list with trigger `imported` and are exempt from retention. Administrators
-  /// only.
+  /// new-host restore path: upload here, then stage a restore), the databases
+  /// or one library's files. The body is the raw zip, up to `maxUploadBytes` of
+  /// `BackupComponents`; a larger one answers `quota-exceeded` with
+  /// `reason: backup-upload` and `maxBytes`, before any of it is read where the
+  /// request declares its length, and goes into the backup folder by hand,
+  /// whose archives join the list as it is read. The archive is validated
+  /// before it is accepted; something that is not a WaxDeck backup answers
+  /// `invalid-request`. Imported archives join the list with trigger `imported`
+  /// and are exempt from retention. Administrators only.
   Future<Backup> importBackup({
     required int sizeBytes,
     required Stream<List<int>> Function() openRead,
@@ -446,11 +473,57 @@ abstract interface class AdminApi {
   /// One backup archive's record. Administrators only.
   Future<Backup> getBackup(String backupId);
 
-  /// `DELETE /admin/backups/{backupId}`: Delete a backup archive.
+  /// `DELETE /admin/backups/{backupId}`: Delete a backup.
   ///
-  /// Deletes the archive file and its record. The backup a staged restore
-  /// points at cannot be deleted (`conflict`). Administrators only.
-  Future<void> deleteBackup(String backupId);
+  /// Deletes the backup and its archives, but for a library's archive a later
+  /// backup points at, which stays for that one. With `library`, only that
+  /// library's archive goes, from this backup and from every other that points
+  /// at it, and the backups stay with their databases. A running backup, the
+  /// one a staged restore points at, and an archive files are being restored
+  /// from answer `conflict`. Administrators only.
+  Future<void> deleteBackup(String backupId, {String? library});
+
+  /// `POST /admin/backups/{backupId}/cancel`: Cancel a running backup.
+  ///
+  /// Asks a running backup to stop and answers it as it then stands: `running`
+  /// with `cancelRequested` until it has stopped, a moment later, and
+  /// `canceled` after that. The archive in hand is dropped; those already
+  /// written stay with the backup. A finished backup is answered as it is.
+  /// Administrators only.
+  Future<Backup> cancelBackup(String backupId);
+
+  /// `POST /admin/backups/{backupId}/restore-files`: Put a backup's files back.
+  ///
+  /// Queues a `restore-files` task that puts back what a library is missing of
+  /// the files this backup holds of it. A file that is there stays as it is,
+  /// whatever it holds, and nothing is deleted. One that was moved or renamed
+  /// since, there under another path with the size and time it had, counts as
+  /// there, so a file to be replaced by its archived copy is moved out of the
+  /// library or deleted first. One that was deleted since comes back, whether
+  /// that was meant or not. A scan of the library follows, whose end the asker
+  /// hears of. It touches no database: to go back to those, stage a restore and
+  /// restart first. Each library named has to be one this backup holds the
+  /// files of (`conflict` otherwise), and is put back into the library of the
+  /// same name, or the one `into` names. A library that is read-only answers
+  /// `read-only`, one whose folder refuses the server `storage-unwritable`, and
+  /// one whose folder is gone or cannot be read `conflict` with
+  /// `reason: library-unreachable` and `library`. One whose disk is too full to
+  /// take any file is `storage-full`. With no library of that name here and no
+  /// `into`, the answer is `conflict` with `reason: no-library` and `library`.
+  /// Two archives cannot go into one library: `invalid-request`. Podcast
+  /// downloads (`media` is `podcast` in the backup) go into the podcast
+  /// downloads whatever those are called here, `no-library` where podcasts are
+  /// turned off, and `invalid-request` answers any other library named for
+  /// them, as it does another library's archive into the podcast downloads. A
+  /// folder that stands empty is taken: a new disk is one, and so is a mount
+  /// point whose drive is missing. A run that then finds a folder empty, or
+  /// gone, that held files before waits for it. A library with no room for what
+  /// it lacks fails the task. One at a time: `conflict` with
+  /// `reason: task-running` and `task` while another runs. Administrators only.
+  Future<ToolTask> restoreBackupFiles(
+    String backupId, {
+    required List<BackupFilesTarget> libraries,
+  });
 
   /// `POST /admin/backups/{backupId}/restore`: Stage a restore from a backup.
   ///
@@ -461,12 +534,15 @@ abstract interface class AdminApi {
   /// host does not hold are marked pending re-auth. The response is the plan:
   /// whether the encryption keyfile this server holds matches the one the
   /// archive's credentials were sealed under, and exactly which credentials
-  /// break when it does not. Staging replaces any previously staged restore.
-  /// Answers `conflict` for a backup still being written or one that failed,
-  /// and `invalid-request` for an archive this server cannot open, with
-  /// `params.reason` `incompatible-schema` when its schema is not this server's
-  /// (an upgrade since moved a database's baseline, or a newer server made it).
-  /// Administrators only.
+  /// break when it does not. Staging replaces any previously staged restore. It
+  /// restores no files: the plan says which libraries' files the backup holds,
+  /// to put back afterwards, and which it does not. Answers `conflict` for a
+  /// backup without its databases, and `invalid-request` for an archive this
+  /// server cannot open, with `params.reason` `incompatible-schema` when its
+  /// schema is not this server's (an upgrade since moved a database's baseline,
+  /// or a newer server made it). With no room in the data directory for the
+  /// archive's databases beside the live ones it answers `storage-full` with
+  /// `needBytes` and `freeBytes`. Administrators only.
   Future<RestorePlan> stageRestore(String backupId);
 
   /// `GET /admin/trash`: List the trash.

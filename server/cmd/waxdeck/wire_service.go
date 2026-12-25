@@ -69,6 +69,7 @@ func newServiceConfig(ctx context.Context, cfg *config, secret []byte, store *db
 
 	svcCfg := service.Config{
 		DataDir:                   cfg.core.dataDir,
+		BackupDir:                 cfg.core.backupDir,
 		WorkerLocalPaths:          cfg.similarity.workerLocalPaths,
 		SonicAnalysisDefault:      cfg.similarity.sonicAnalysis,
 		WorkerAPIConfigured:       len(cfg.similarity.workerTokens) > 0,

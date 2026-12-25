@@ -38,6 +38,7 @@ abstract final class PendingAction {
   static const scan = 'scan';
   static const backup = 'backup';
   static const backupImport = 'backup-import';
+  static String backupCancel(String id) => 'backup-cancel-$id';
   static const trashEmpty = 'trash-empty';
   static String notifyTest(String pid) => 'notify-test-$pid';
   static String notifyTargetRemove(String pid) => 'notify-target-remove-$pid';

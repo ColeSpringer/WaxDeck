@@ -125,6 +125,8 @@ func toolRunTimeoutFor(typ string) time.Duration {
 		return healthFixTimeout
 	case taskTypeCatalogRepair:
 		return catalogRepairTimeout
+	case taskTypeRestoreFiles:
+		return restoreFilesTimeout
 	case taskTypeAcquire, taskTypePlaylistSync:
 		return 0
 	}
@@ -318,6 +320,10 @@ type toolTaskParams struct {
 	// the person when they fail.
 	Asked       bool `json:"asked,omitempty"`
 	AskedBefore bool `json:"askedBefore,omitempty"`
+	// File-restore fields: the backup, and which of its archives goes back
+	// into which library.
+	BackupID string              `json:"backupId,omitempty"`
+	Restores []fileRestoreParams `json:"restores,omitempty"`
 	// Health-fix fields: the rule, and the bare item pids to fix (none
 	// is every item failing it when the task runs). PathFix is how far a
 	// path fix has gone.

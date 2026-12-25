@@ -147,11 +147,12 @@ info:
       quota, or it exceeds a fixed size limit this server puts on that
       kind of upload - an imported backup archive, a staged account
       data export), `storage-full` (the server has no room to stage what
-      the request declared - its own disk, not the caller's allowance,
-      so the caller has nothing to clear), `storage-unwritable` (a
-      library folder refused a write the request needed, through its
-      permissions or a read-only mount, and the write was not made;
-      fixing the folder's ownership or mount is what clears it),
+      the request declared, or for the backup it asked for - its own
+      disk, not the caller's allowance), `storage-unwritable` (a
+      library folder, or the one backups are kept in, refused a write
+      the request needed, through its permissions or a read-only mount,
+      and the write was not made; fixing the folder's ownership or mount
+      is what clears it),
       `field-locked`
       (the edit targets a locked metadata field and did not set
       `force`), `unsupported-format` (the uploaded file's format
@@ -210,8 +211,13 @@ info:
       the trash, `files`, the first few of them, and `more`, how many
       `files` leaves out; and `single-file`, `multi-file`,
       `no-chapters`, `no-cuts`, `no-sample-rate`, `no-file` or
-      `no-sheet`); a catalog repair refused while one is queued or
-      running carries `reason: task-running`, with `task`; a
+      `no-sheet`); a catalog repair or a file restore refused while one
+      is queued or running carries `reason: task-running`, with `task`;
+      a file restore into a library whose folder is gone or cannot be
+      read carries `reason: library-unreachable`, with `library`, and
+      one of a library this server has none of the name of, asked for
+      without saying which takes its files, `reason: no-library`, with
+      `library`; a
       tool task whose clear could not name or remove its hidden files
       carries `reason: outputs-hidden`, with `folder` and `cause`, and
       stays; and a cancel of a book merge or split, or a CUE split, that
@@ -227,7 +233,10 @@ info:
       `reason: decided`, and a review decide, new search or revert of an
       entry, or a delete of its upload, while another of these still
       runs on it carries `reason: busy`, as does that entry's outcome in
-      a bulk decision either way. Under `source-refused`,
+      a bulk decision either way. Under `storage-full`, a backup refused
+      for want of room carries `needBytes` and `freeBytes`, and under
+      `storage-unwritable`, `reason: backup-folder` says the folder
+      backups are kept in refused it. Under `source-refused`,
       `reason` says why, one of
       `playlist-private`, `playlist-not-found` (the source reports no
       such playlist: it does not exist or was deleted),
@@ -896,7 +905,9 @@ paths:
         staying in its trash folder. Once the job has taken the library out
         of the catalog, its name, the account and invite grants naming it,
         and the streaming engine's mount of it go too, and the removal is
-        audited as `library.remove`. A job stopped before that leaves the
+        audited as `library.remove`. Backups stop taking its files, and
+        take them again once a library of its name is added. A job
+        stopped before that leaves the
         library in the catalog with its name, grants and mount, and
         removing it again finishes the job. Files its finished batches
         had let go of come back with a scan of the library, which the
@@ -1353,6 +1364,8 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/CatalogMaintenance"
 
   /admin/genre-tree:
     get:
@@ -1739,9 +1752,10 @@ paths:
       operationId: listBackups
       summary: List backup archives
       description: >
-        Every backup archive the server holds, newest first,
-        including the one currently being written (state `running`)
-        and imported archives. Administrators only.
+        Every backup, newest first, including the one being made (state
+        `running`). An archive put into the backup folder by hand (its
+        name starting with `waxdeck-backup`, as downloads are named)
+        joins the list here. Administrators only.
       tags: [admin]
       responses:
         "200":
@@ -1758,19 +1772,38 @@ paths:
       operationId: createBackup
       summary: Create a backup now
       description: >
-        Starts writing a backup archive in the background and answers
-        immediately with the `running` backup; poll the list for
-        completion. Administrators only. The archive holds both
-        databases (the catalog via its own backup facility, the
-        server database via a consistent snapshot) plus server-managed
-        settings; media files are never included, and the encryption
-        keyfile is excluded by design (an archive holding both the
-        database and the key is plaintext-equivalent for stored
-        credentials - keep the keyfile safe separately). Retention
-        (`backupKeepCount`/`backupKeepBytes` in the runtime settings)
-        is applied after every successful backup, oldest first.
-        Answers `conflict` while another backup is running.
+        Starts a backup in the background and answers immediately with
+        the `running` backup; poll the list for its progress and end.
+        Administrators only. The two databases (the catalog via its own
+        backup facility, the server database via a consistent snapshot)
+        are always in, as one archive that holds the settings, accounts,
+        artwork and lyrics too. The encryption keyfile is excluded by
+        design (an archive holding both the database and the key is
+        plaintext-equivalent for stored credentials - keep the keyfile
+        safe separately). The saved plan (`backupPlan` in the runtime
+        settings) says which libraries' files go along, each as an
+        archive of its own; a plan in the body is used for this backup
+        alone, a field it leaves out taking its default. A library whose
+        files are the ones its last archive holds is not written again:
+        the backup points at that archive. One whose folder is out of
+        reach or stands empty is passed over and keeps its last archive,
+        and one that holds clearly fewer files than an older archive of
+        it keeps that one beside the new.
+        Retention is applied as each backup ends. Answers `conflict`
+        while another backup is running, `storage-full` when what is
+        known to be needed does not fit where backups are kept (`params`
+        carry `needBytes` and `freeBytes`), `storage-unwritable` when
+        that folder refuses the server or does not answer, and
+        `invalid-request` for a plan naming a compression this server
+        does not have, or a library it does not have and the saved plan
+        does not name.
       tags: [admin]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BackupPlan"
       responses:
         "202":
           description: The started backup.
@@ -1778,12 +1811,47 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Backup"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/CatalogMaintenance"
+        "507":
+          description: There is no room for the backup where backups are kept.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /admin/backups/components:
+    get:
+      operationId: getBackupComponents
+      summary: What a backup can take
+      description: >
+        The databases and every library a backup can take the files of,
+        the podcast downloads included, with what each needs where
+        backups are kept and how much is free there. A library's files
+        are counted by reading its folder, which can take minutes on a
+        network share: asking starts a count that is missing or older
+        than ten minutes, and the library reads `measuring` until it is
+        in, its earlier figures standing meanwhile. Administrators only.
+      tags: [admin]
+      responses:
+        "200":
+          description: The databases and the libraries.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupComponents"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/CatalogMaintenance"
 
@@ -1794,10 +1862,15 @@ paths:
       description: >
         Uploads a backup archive produced by another WaxDeck instance
         (the new-host restore path: upload here, then stage a
-        restore). The body is the raw zip. The archive is validated
-        before it is accepted; something that is not a WaxDeck backup
-        answers `invalid-request`. Imported archives join the list
-        with trigger `imported` and are exempt from retention.
+        restore), the databases or one library's files. The body is the
+        raw zip, up to `maxUploadBytes` of `BackupComponents`; a larger
+        one answers `quota-exceeded` with `reason: backup-upload` and
+        `maxBytes`, before any of it is read where the request declares
+        its length, and goes into the backup folder by hand, whose
+        archives join the list as it is read. The archive
+        is validated before it is accepted; something that is not a
+        WaxDeck backup answers `invalid-request`. Imported archives join
+        the list with trigger `imported` and are exempt from retention.
         Administrators only.
       tags: [admin]
       requestBody:
@@ -1826,6 +1899,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "507":
+          $ref: "#/components/responses/StorageFull"
 
   /admin/backups/restore:
     get:
@@ -1888,12 +1963,18 @@ paths:
           $ref: "#/components/responses/NotFound"
     delete:
       operationId: deleteBackup
-      summary: Delete a backup archive
+      summary: Delete a backup
       description: >
-        Deletes the archive file and its record. The backup a staged
-        restore points at cannot be deleted (`conflict`).
-        Administrators only.
+        Deletes the backup and its archives, but for a library's archive
+        a later backup points at, which stays for that one. With
+        `library`, only that library's archive goes, from this backup
+        and from every other that points at it, and the backups stay
+        with their databases. A running backup, the one a staged restore
+        points at, and an archive files are being restored from answer
+        `conflict`. Administrators only.
       tags: [admin]
+      parameters:
+        - $ref: "#/components/parameters/BackupLibraryName"
       responses:
         "204":
           description: Backup deleted.
@@ -1911,13 +1992,15 @@ paths:
       operationId: downloadBackup
       summary: Download a backup archive
       description: >
-        The archive itself, as a zip. Only finished archives download;
-        a running or failed backup answers `conflict`. Administrators
-        only. The response serves byte ranges, so an interrupted
-        download of a large archive resumes instead of restarting.
+        The databases' archive as a zip, or with `library` the archive
+        of that library's files. One not written yet, or not at all,
+        answers `conflict`. Administrators only. The response serves
+        byte ranges, so an interrupted download of a large archive
+        resumes instead of restarting.
       tags: [admin]
       parameters:
         - $ref: "#/components/parameters/BackupId"
+        - $ref: "#/components/parameters/BackupLibraryName"
       responses:
         "200":
           description: The archive.
@@ -1935,6 +2018,100 @@ paths:
         "409":
           $ref: "#/components/responses/Conflict"
 
+  /admin/backups/{backupId}/cancel:
+    post:
+      operationId: cancelBackup
+      summary: Cancel a running backup
+      description: >
+        Asks a running backup to stop and answers it as it then stands:
+        `running` with `cancelRequested` until it has stopped, a moment
+        later, and `canceled` after that. The archive in hand is
+        dropped; those already written stay with the backup. A finished
+        backup is answered as it is. Administrators only.
+      tags: [admin]
+      parameters:
+        - $ref: "#/components/parameters/BackupId"
+      responses:
+        "200":
+          description: The backup.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Backup"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /admin/backups/{backupId}/restore-files:
+    post:
+      operationId: restoreBackupFiles
+      summary: Put a backup's files back
+      description: >
+        Queues a `restore-files` task that puts back what a library is
+        missing of the files this backup holds of it. A file that is
+        there stays as it is, whatever it holds, and nothing is deleted.
+        One that was moved or renamed since, there under another path
+        with the size and time it had, counts as there, so a file to be
+        replaced by its archived copy is moved out of the library or
+        deleted first. One that was deleted since comes back, whether
+        that was meant or not.
+        A scan of the library follows, whose end the asker hears of. It
+        touches no database: to go back to those, stage a restore and
+        restart first. Each library named has to be one this backup
+        holds the files of (`conflict` otherwise), and is put back into
+        the library of the same name, or the one `into` names. A library
+        that is read-only answers `read-only`, one whose folder refuses
+        the server `storage-unwritable`, and one whose folder is gone or
+        cannot be read `conflict` with `reason: library-unreachable` and
+        `library`. One whose disk is too full to take any file is
+        `storage-full`. With no library of that name here and no `into`, the
+        answer is `conflict` with `reason: no-library` and `library`.
+        Two archives cannot go into one library: `invalid-request`.
+        Podcast downloads (`media` is `podcast` in the backup) go into
+        the podcast downloads whatever those are called here,
+        `no-library` where podcasts are turned off, and
+        `invalid-request` answers any other library named for them, as
+        it does another library's archive into the podcast downloads. A
+        folder that stands empty is taken: a new disk is one, and so is
+        a mount point whose drive is missing. A run that then finds a
+        folder empty, or gone, that held files before waits for it. A
+        library with no room for what it lacks fails the task. One at a
+        time: `conflict` with `reason: task-running` and `task` while
+        another runs. Administrators only.
+      tags: [admin]
+      parameters:
+        - $ref: "#/components/parameters/BackupId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BackupFilesRestore"
+      responses:
+        "202":
+          description: The queued task.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ToolTask"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/CatalogMaintenance"
+        "507":
+          $ref: "#/components/responses/StorageFull"
+
   /admin/backups/{backupId}/restore:
     post:
       operationId: stageRestore
@@ -1949,12 +2126,17 @@ paths:
         the plan: whether the encryption keyfile this server holds
         matches the one the archive's credentials were sealed under,
         and exactly which credentials break when it does not. Staging
-        replaces any previously staged restore. Answers `conflict`
-        for a backup still being written or one that failed, and
+        replaces any previously staged restore. It restores no files:
+        the plan says which libraries' files the backup holds, to put
+        back afterwards, and which it does not. Answers `conflict`
+        for a backup without its databases, and
         `invalid-request` for an archive this server cannot open, with
         `params.reason` `incompatible-schema` when its schema is not
         this server's (an upgrade since moved a database's baseline, or
-        a newer server made it). Administrators only.
+        a newer server made it). With no room in the data directory for
+        the archive's databases beside the live ones it answers
+        `storage-full` with `needBytes` and `freeBytes`. Administrators
+        only.
       tags: [admin]
       parameters:
         - $ref: "#/components/parameters/BackupId"
@@ -1975,6 +2157,10 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/CatalogMaintenance"
+        "507":
+          $ref: "#/components/responses/StorageFull"
 
   /admin/trash:
     get:
@@ -6608,11 +6794,15 @@ paths:
         reach the account that started the work: a catalog job (a scan,
         an analysis, an enrichment or organize run, emptying the
         trash) finished or failed, a book merge or split or a CUE split
-        failed or stopped for good (parked), a URL download failed, or
+        failed or stopped for good (parked), a URL download or a file
+        restore failed, or
         a playlist sync asked for with Sync now failed (one whose
         playlist or binding was removed meanwhile files nothing), or a
         health fix finished.
-        Work the server started on its own schedule notifies nobody.
+        Work the server started on its own schedule notifies nobody,
+        backups apart. `backup-failed` also says that a backup could not
+        take everything it was asked for, naming what it saved and what
+        it missed.
         `catalog-reset` says the server built a new catalog because the
         old one's schema was another release's; its body counts the
         libraries added from the console, which the audit log names.
@@ -14791,6 +14981,14 @@ components:
       schema:
         type: string
         pattern: "^bu-[0-9A-HJKMNP-TV-Z]{26}$"
+    BackupLibraryName:
+      name: library
+      in: query
+      description: >
+        A library whose files the backup holds, by name as `BackupPart`
+        gives it. Left out, the databases or the whole backup are meant.
+      schema:
+        type: string
 
     TrashId:
       name: trashId
@@ -16061,15 +16259,42 @@ components:
           type: integer
           minimum: 0
           description: >
-            How many backup archives to keep; older ones are deleted
-            after each successful backup. 0 keeps every archive.
+            How many archives of the databases to keep; older ones are
+            deleted as each backup ends. 0 keeps every one.
         backupKeepBytes:
           type: integer
           format: int64
           minimum: 0
           description: >
-            Total archive bytes to keep, oldest deleted first when
-            exceeded. 0 is unlimited. Imported archives are exempt.
+            Total bytes of database archives to keep, oldest deleted
+            first when exceeded. 0 is unlimited. Imported archives are
+            exempt.
+        backupAudioKeepCount:
+          type: integer
+          minimum: 0
+          description: >
+            How many archives of each library's files to keep, 1 unless
+            set. An unchanged library is not archived again, so these
+            are as many states of it. 0 keeps every one. Always
+            present in responses.
+        backupAudioKeepBytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: >
+            Total bytes of the libraries' archives to keep, oldest
+            deleted first when exceeded, but never a library's newest.
+            0 is unlimited. Always present in responses.
+        backupPlan:
+          description: >
+            What a backup takes, unless its request says otherwise: the
+            scheduled ones follow it. A library that got another name, or
+            is gone from the server's configuration, stays named here and
+            is reported as missed by each backup (`no-library`) until the
+            plan is saved without it. One removed over the API is taken
+            out. Always present in responses.
+          allOf:
+            - $ref: "#/components/schemas/BackupPlan"
         trashRetentionDays:
           type: integer
           minimum: 0
@@ -16128,15 +16353,37 @@ components:
           type: integer
           minimum: 0
           description: >
-            How many backup archives to keep; older ones are deleted
-            after each successful backup. 0 keeps every archive.
+            How many archives of the databases to keep; older ones are
+            deleted as each backup ends. 0 keeps every one.
         backupKeepBytes:
           type: integer
           format: int64
           minimum: 0
           description: >
-            Total archive bytes to keep, oldest deleted first when
-            exceeded. 0 is unlimited. Imported archives are exempt.
+            Total bytes of database archives to keep, oldest deleted
+            first when exceeded. 0 is unlimited. Imported archives are
+            exempt.
+        backupAudioKeepCount:
+          type: integer
+          minimum: 0
+          description: >
+            How many archives of each library's files to keep, 1 unless
+            set. An unchanged library is not archived again, so these
+            are as many states of it. 0 keeps every one.
+        backupAudioKeepBytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: >
+            Total bytes of the libraries' archives to keep, oldest
+            deleted first when exceeded, but never a library's newest.
+            0 is unlimited.
+        backupPlan:
+          description: >
+            What a backup takes, unless its request says otherwise: the
+            scheduled ones follow it.
+          allOf:
+            - $ref: "#/components/schemas/BackupPlan"
         trashRetentionDays:
           type: integer
           minimum: 0
@@ -16380,7 +16627,10 @@ components:
           description: When the job last ran; absent if never.
         lastStatus:
           type: string
-          description: "`ok` or `failed` for the last run. An open string."
+          description: >
+            `ok` or `failed` for the last run, absent while a backup still
+            runs. A backup that could not take everything it was asked for
+            is `failed`. An open string.
         lastError:
           type: string
           description: Failure detail when the last run failed.
@@ -16415,9 +16665,41 @@ components:
           type: boolean
           description: Whether the schedule fires.
 
+    BackupPlan:
+      type: object
+      description: >
+        What a backup takes beside the two databases, which are always
+        in, and how hard it packs them.
+      properties:
+        libraries:
+          type: array
+          default: []
+          description: >
+            The libraries whose files go along (audio, covers, lyrics
+            and whatever else their folders hold), by name: a name
+            outlives a catalog reset and means the same on another
+            server. The podcast downloads are the one named for them.
+          items:
+            type: string
+          example: [music]
+        databaseCompression:
+          type: string
+          default: balanced
+          description: >
+            How the databases are packed: `none`, `fast`, `balanced` or
+            `small`, each slower and tighter than the one before. A
+            string, not a closed enum.
+        audioCompression:
+          type: string
+          default: "none"
+          description: >
+            The same for the libraries' files. Audio is compressed
+            already, so anything past `none` costs hours for about one
+            percent, but for WAV and AIFF.
+
     Backup:
       type: object
-      description: One backup archive.
+      description: One backup.
       required: [id, state, trigger, fileName, createdAt]
       properties:
         id:
@@ -16427,8 +16709,10 @@ components:
         state:
           type: string
           description: >
-            `running`, `done`, or `failed`. A string, not a closed
-            enum.
+            `running`, `done`, `canceled`, or `failed`. `done` says the
+            databases were saved; `parts` say what became of each
+            library's files. A canceled or failed backup keeps the
+            archives it had written. A string, not a closed enum.
         trigger:
           type: string
           description: >
@@ -16436,12 +16720,16 @@ components:
             A string, not a closed enum.
         fileName:
           type: string
-          description: Archive file name.
+          description: >
+            File name of the databases' archive, or of the library's
+            where an imported backup holds no databases.
           example: waxdeck-backup-20260721-030000.zip
         sizeBytes:
           type: integer
           format: int64
-          description: Archive size once written.
+          description: >
+            Size of the archives this backup wrote. One an earlier
+            backup wrote and this one points at does not count.
         error:
           type: string
           description: Why the backup failed, when `failed`.
@@ -16453,10 +16741,331 @@ components:
           type: string
           format: date-time
           description: When it reached a terminal state.
+        parts:
+          type: array
+          default: []
+          description: >
+            What it holds: the databases first, then each library asked
+            for.
+          items:
+            $ref: "#/components/schemas/BackupPart"
+        progress:
+          $ref: "#/components/schemas/BackupProgress"
+        cancelRequested:
+          type: boolean
+          default: false
+          description: True while a `running` backup asked to stop winds down.
+
+    BackupPart:
+      type: object
+      description: One archive of a backup, or what became of it.
+      required: [kind, state]
+      properties:
+        kind:
+          type: string
+          description: >
+            `databases`, or `audio` for a library's files. A string,
+            not a closed enum.
+        library:
+          type: string
+          description: The library's name, for `audio`.
+        media:
+          type: string
+          description: >
+            The library's media as `BackupLibrary` has it, when its files
+            were looked at. `podcast` is the podcast downloads, whose
+            files go back into podcast downloads alone.
+        state:
+          type: string
+          description: >
+            `pending` (not reached yet), `done` (written by this
+            backup), `unchanged` (the library's files are the ones an
+            earlier backup's archive holds, which this one points at),
+            `skipped` (its folder could not be used, see `reason`),
+            `failed`, `canceled`, `removed` (retention or a delete took
+            the archive since) or `missing` (the archive is not in the
+            backup folder). Only `done` and `unchanged` have an archive
+            to download or restore. A string, not a closed enum.
+        reason:
+          type: string
+          description: >
+            Why, where a client can word it: `unreachable` (the folder
+            is gone, does not answer or cannot be read), `empty` (it
+            holds nothing while the catalog knows files there, as an
+            unmounted drive's does), `no-library` (the server has no
+            library of that name any more), `no-files` (it holds nothing
+            and the catalog knows of nothing, so nothing was missed),
+            `no-room` (`needBytes` and `freeBytes` say how much, but
+            where a quota filled up) or `too-big` (the backups' disk
+            takes no file of the archive's size, as one formatted as
+            FAT32 over 4 GB). On a part that has an archive, `shrunk`:
+            it lacks files an older archive of the library holds
+            (`lostFiles`, `olderAt`): over a tenth of them, as when a
+            disk of a pool is gone, or any after a file restore from
+            that archive that did not bring all of them back. A file
+            that was moved is not lost. A string, not a closed enum.
+        error:
+          type: string
+          description: Why a `failed` part failed, in the server's words.
+        needBytes:
+          type: integer
+          format: int64
+          description: >
+            What the archive needed, under `no-room`, with what a backup
+            leaves free beside it.
+        freeBytes:
+          type: integer
+          format: int64
+          description: What was free, under `no-room`.
+        lostFiles:
+          type: integer
+          description: >
+            How many of the older archive's files this one lacks, under
+            `shrunk`.
+        olderAt:
+          type: string
+          format: date-time
+          description: >
+            When the older archive was written that `shrunk` or
+            `olderKept` speaks of, the oldest of them where there are
+            several.
+        olderKept:
+          type: boolean
+          default: false
+          description: >
+            Whether that older archive is there, past what retention
+            would keep, for those files alone, or for files this one
+            could not read (`unreadFiles`). It stays until a later
+            archive has the files again or somebody deletes it. False
+            for one that is kept anyway, of which only the backup that
+            wrote the smaller archive speaks. What a part says of older
+            archives is as the library's last backup found them, on
+            every backup that holds the library's newest archive, and
+            ends when they are gone.
+        olderArchives:
+          type: integer
+          description: >
+            How many older archives are kept so, under `olderKept`: a
+            library whose files come and go can have one for each lot.
+            `lostFiles` counts what they hold together.
+        olderBytes:
+          type: integer
+          format: int64
+          description: The size of those archives together.
+        olderDamaged:
+          type: integer
+          default: 0
+          description: >
+            How many older archives of the library could not be read to
+            be compared with this one. They stay until somebody deletes
+            them, and say `damaged` themselves.
+        damaged:
+          type: boolean
+          default: false
+          description: >
+            Whether this archive could not be read when a newer one was
+            compared with it.
+        holdsLost:
+          type: boolean
+          default: false
+          description: >
+            Whether this archive alone holds files that the newest one
+            of its library lacks (`shrunk` or `unreadFiles` there): a
+            delete of it loses them. As the library's last backup found
+            it.
+        fileName:
+          type: string
+          description: The archive's file name.
+        sizeBytes:
+          type: integer
+          format: int64
+          description: The archive's size.
+        writtenAt:
+          type: string
+          format: date-time
+          description: >
+            When the archive was written: for an `unchanged` part,
+            before this backup.
+        compression:
+          type: string
+          description: How it is packed, as `BackupPlan` names it.
+        files:
+          type: integer
+          description: How many of the library's files it holds.
+        unreadFiles:
+          type: integer
+          default: 0
+          description: >
+            How many files, or folders with all they hold, the server
+            could not read, which the archive lacks.
+        unread:
+          type: array
+          default: []
+          description: The first few of those, by path under the library.
+          items:
+            type: string
+
+    BackupProgress:
+      type: object
+      description: >
+        How far a running backup is. Absent before it has begun and once
+        it has ended.
+      required: [phase]
+      properties:
+        phase:
+          type: string
+          description: >
+            `databases`, `counting` (reading the libraries' folders) or
+            `audio` (copying their files). A string, not a closed enum.
+        library:
+          type: string
+          description: The library in hand.
+        filesDone:
+          type: integer
+          description: >
+            Files copied so far, of every library being archived.
+        filesTotal:
+          type: integer
+          description: How many there are to copy.
+        bytesDone:
+          type: integer
+          format: int64
+          description: Bytes copied so far.
+        bytesTotal:
+          type: integer
+          format: int64
+          description: How many there are to copy.
+
+    BackupComponents:
+      type: object
+      description: What a backup can take, and the room it has.
+      required: [folder, folderWritable, databasesBytes, databasesNeedBytes, maxUploadBytes, libraries]
+      properties:
+        folder:
+          type: string
+          description: The folder backups are kept in, on the server.
+          example: /backups
+        folderWritable:
+          type: boolean
+          description: Whether the server can write there.
+        freeBytes:
+          type: integer
+          format: int64
+          description: >
+            Room left in that folder. Absent where the server cannot
+            tell.
+        databasesBytes:
+          type: integer
+          format: int64
+          description: Size of the two databases.
+        databasesNeedBytes:
+          type: integer
+          format: int64
+          description: >
+            Room their archive needs there while it is made, with the
+            copies it is made from where the data directory shares that
+            room.
+        maxUploadBytes:
+          type: integer
+          format: int64
+          description: >
+            The biggest archive importBackup takes. A bigger one is
+            copied into `folder` on the server.
+        libraries:
+          type: array
+          description: Every library, the podcast downloads last.
+          items:
+            $ref: "#/components/schemas/BackupLibrary"
+
+    BackupLibrary:
+      type: object
+      description: A library a backup can take the files of.
+      required: [name, path, media, itemCount, measuring, unreachable, readOnly, unchanged]
+      properties:
+        name:
+          type: string
+          description: Its name, as a `BackupPlan` names it.
+        path:
+          type: string
+          description: Its folder on the server.
+        media:
+          type: string
+          description: >
+            `music`, `audiobook`, `mixed` or `podcast`. A string, not a
+            closed enum.
+        itemCount:
+          type: integer
+          format: int64
+          description: How many items the catalog holds in it.
+        measuring:
+          type: boolean
+          description: Whether its files are being counted.
+        files:
+          type: integer
+          description: How many files it holds. Absent until counted.
+        sizeBytes:
+          type: integer
+          format: int64
+          description: Their size. Absent until counted.
+        needBytes:
+          type: integer
+          format: int64
+          description: >
+            Room its archive needs: 0 while `unchanged`. Absent until
+            counted.
+        unchanged:
+          type: boolean
+          description: >
+            Whether its files are the ones its newest archive holds, so
+            a backup writes nothing for it.
+        archivedAt:
+          type: string
+          format: date-time
+          description: When its newest archive was written, if it has one.
+        unreachable:
+          type: boolean
+          description: >
+            Whether its folder is out of reach, so a backup passes it
+            over.
+        unreachableReason:
+          type: string
+          description: Why, as `Library` gives it.
+        readOnly:
+          type: boolean
+          description: >
+            Whether the server writes nothing into it, so no files can
+            be put back.
+
+    BackupFilesRestore:
+      type: object
+      description: Which libraries' files to put back.
+      required: [libraries]
+      properties:
+        libraries:
+          type: array
+          minItems: 1
+          description: The libraries, in the order they are restored.
+          items:
+            $ref: "#/components/schemas/BackupFilesTarget"
+
+    BackupFilesTarget:
+      type: object
+      description: One library's files, and where they go.
+      required: [library]
+      properties:
+        library:
+          type: string
+          description: The library's name in the backup.
+        into:
+          type: string
+          description: >
+            The library here they go into, by name. When left out, the
+            one of the same name, or for podcast downloads the podcast
+            downloads here, the one place they can go.
 
     BackupList:
       type: object
-      description: All backup archives.
+      description: All backups.
       required: [backups]
       properties:
         backups:
@@ -16504,6 +17113,23 @@ components:
             data).
           items:
             type: string
+        parts:
+          type: array
+          default: []
+          description: >
+            What the backup holds. The restore takes its databases; the
+            libraries' files are put back afterwards, by
+            `restoreBackupFiles`.
+          items:
+            $ref: "#/components/schemas/BackupPart"
+        leftOut:
+          type: array
+          default: []
+          description: >
+            This server's libraries whose files the backup does not
+            hold, by name: they have to be on the disk already.
+          items:
+            type: string
 
     SealedCasualty:
       type: object
@@ -16513,9 +17139,10 @@ components:
         kind:
           type: string
           description: >
-            What kind of credential: `app-password`, `private-feed`,
-            `scrobble-connection`, or others as integrations grow.
-            An open string.
+            What kind of credential: `app-password`, `private-feed` (an
+            account's own login for a feed), `scrobble-connection`,
+            `notification-target`, `lastfm` (the server's Last.fm
+            secret), or others as integrations grow. An open string.
         name:
           type: string
           description: Which one, in user terms ("Symfonium on the
@@ -22378,8 +23005,8 @@ components:
             the review entry (`rv-`) for `import-completed`, the catalog
             job (`jb-`) for `job-finished` and `job-failed`, the tool task
             (`tk-`) for `tool-task-failed` (a book merge or split, a CUE
-            split, a URL download or a playlist sync), the job or the
-            tool task that ran the fix for `health-fix-finished`, and the
+            split, a URL download, a playlist sync or a file restore),
+            the job or the tool task that ran the fix for `health-fix-finished`, and the
             pending account (`us-`) for `signup-requested`. Absent for
             other events that are about the server rather than an item,
             for `review-ready`, which counts the whole queue, for
@@ -28720,8 +29347,9 @@ components:
           description: >
             The operation: `book-merge`, `book-split`, `cue-split`,
             `acquire`, `playlist-sync`, `genre-normalize`, `health-fix`,
-            `catalog-repair`, or an `import-` migration (`import-jellyfin`,
-            `import-subsonic`, ...). A string, not a closed enum.
+            `catalog-repair`, `restore-files`, or an `import-` migration
+            (`import-jellyfin`, `import-subsonic`, ...). A string, not a
+            closed enum.
         state:
           type: string
           description: >
@@ -28739,10 +29367,11 @@ components:
             leaving files it could not remove keeps its book until one
             does, as a parked one does. A `queued` task waits for its
             worker, which runs one task at a time, oldest first: URL
-            downloads and playlist syncs have one, health fixes and
-            catalog repairs another, and every other kind shares a
-            third, so a task stays `queued`, with no `activity`, while an
-            earlier one of its worker runs. A string, not a closed enum.
+            downloads and playlist syncs have one, health fixes, catalog
+            repairs and file restores another, and every other kind
+            shares a third, so a task stays `queued`, with no
+            `activity`, while an earlier one of its worker runs. A
+            string, not a closed enum.
         cancelRequested:
           type: boolean
           default: false
@@ -28763,7 +29392,8 @@ components:
             called when the task was queued; for an acquisition, the
             video or playlist as the source names it, read when the link
             was checked, else from the listing once the run reads it;
-            for a playlist sync, the playlist's name. Absent for other
+            for a playlist sync, the playlist's name; for a file
+            restore, the libraries it puts back. Absent for other
             tasks, and for an acquisition whose source has not named it
             yet.
         progressPct:
@@ -28828,16 +29458,23 @@ components:
             `retryAt` saying when the engine tries again. A `catalog-repair` that
             a catalog hand-off cut short waits too, with
             `catalog-maintenance`, and starts over once the catalog is
-            back. A book merge or split, or CUE split, waits at most six
-            hours in a row, then ends safely for how far it went. An
-            acquisition or playlist sync waits with `source-retry` (the
-            source failed in a way worth retrying) or `rate-limited` (the
-            source asked to slow down; `retryAt` follows its retry-after,
-            thirty minutes away at most), at most three waits in all,
-            after which it fails. An acquisition that has downloaded for
-            a while also waits with `other-downloads` while one asked
-            for since, or one from before it, goes first, and goes on
-            where it was after that. A string, not a closed enum.
+            back. A `restore-files` waits with `catalog-maintenance`
+            too, with `stopped` when a run used up its time, and for at
+            most six hours in a row with `library-unavailable`, when a
+            library's folder is gone or stands empty that held files
+            before (a drive not mounted after a restart), or
+            `backup-unavailable`, when the backup folder does not answer
+            or lacks the archive; it goes on where it was. A book merge
+            or split, or CUE split, waits at most six hours in a row,
+            then ends safely for how far it went. An acquisition or
+            playlist sync waits with `source-retry` (the source failed
+            in a way worth retrying) or `rate-limited` (the source asked
+            to slow down; `retryAt` follows its retry-after, thirty
+            minutes away at most), at most three waits in all, after
+            which it fails. An acquisition that has downloaded for a
+            while also waits with `other-downloads` while one asked for
+            since, or one from before it, goes first, and goes on where
+            it was after that. A string, not a closed enum.
         retryAt:
           type: string
           format: date-time
@@ -28929,12 +29566,22 @@ components:
             order, with `error` saying why a run stopped short and
             `handedOff` marking one a catalog hand-off cut short; and
             once it has run, `after`, the `CatalogConsistency` its
-            closing check read. A canceled task's counts say what it did
-            before it stopped. A finished `book-merge`, `book-split` or
-            `cue-split` task carries `damagedSeconds` when its sources had
-            damaged or missing audio: damaged stretches the new files hold
-            as silence, plus what a cut-short source lacked at its end,
-            which they leave out; in whole seconds rounded up.
+            closing check read. A `restore-files` task carries `backup`
+            (the backup's id) and `fileName` from the moment it is
+            queued, and `libraries`, one for each library asked for, in
+            order: `library` (its name in the backup), `into` (the
+            library here), and once it has been worked on `files` (how
+            many the archive holds), `restored`, `kept` (there already),
+            `failed`, `failures` (the first few of those, each `name`
+            and `error`), and once its files are back `scanStarted`
+            (whether the scan that follows could start), absent for the
+            podcast downloads, which are not scanned. A canceled task's
+            counts say what it did before it stopped. A finished
+            `book-merge`, `book-split` or `cue-split` task carries
+            `damagedSeconds` when its sources had damaged or missing
+            audio: damaged stretches the new files hold as silence, plus
+            what a cut-short source lacked at its end, which they leave
+            out; in whole seconds rounded up.
 
     ToolTaskActivity:
       type: object
@@ -28951,10 +29598,12 @@ components:
             (fetching from a source), `processing` (working on what it
             has: converting or cutting what it fetched, fetching a
             streaming-engine result, a playlist sync working out what
-            changed, or a genre normalize going through the catalog) or
+            changed, or a genre normalize going through the catalog),
             `importing` (writing what it fetched or read into the
             library, an account's listening history or the review
-            queue). A waiting task shows `waitReason` instead, with
+            queue) or `restoring` (putting a backup's files back, where
+            the items are files and `itemTitle` is the library in
+            hand). A waiting task shows `waitReason` instead, with
             `retryAt` when it has a time to name, and no `activity`. A
             string, not a closed enum: a client words a phase it does not
             know as plain activity.

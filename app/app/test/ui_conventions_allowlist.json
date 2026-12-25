@@ -18,7 +18,7 @@
     "hardcoded-copy": 2
   },
   "lib/src/admin/backups_screen.dart": {
-    "prose-slot-args": 2
+    "prose-slot-args": 1
   },
   "lib/src/admin/enrichment_screen.dart": {
     "prose-slot-args": 3

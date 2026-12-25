@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:waxdeck/src/admin/admin_providers.dart';
 import 'package:waxdeck/src/admin/backups_screen.dart';
+import 'package:waxdeck/src/l10n/formats.dart';
+import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/notifications/notifications_controller.dart';
 import 'package:waxdeck/src/providers.dart';
 import 'package:waxdeck/src/shell/routes.dart';
@@ -16,71 +18,10 @@ import 'package:waxdeck/src/uploads/file_picker_port.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
+import 'admin_backups_support.dart';
 import 'app_host.dart';
 import 'fakes.dart';
 import 'wax_finders.dart';
-
-/// A picker resolving pickFile to one fixed archive.
-class _ZipPicker implements FilePickerPort {
-  _ZipPicker(this.archive);
-
-  final PickedAudioFile? archive;
-
-  @override
-  bool get canPickFolders => false;
-
-  @override
-  Future<List<PickedAudioFile>> pickAudioFiles({
-    String audioLabel = '',
-    String anyLabel = '',
-    UploadFormatSets formats = const UploadFormatSets(),
-  }) async => const [];
-
-  @override
-  Future<FolderPick> pickAudioFolder({
-    UploadFormatSets formats = const UploadFormatSets(),
-  }) async => const FolderPick();
-
-  @override
-  Future<PickedAudioFile?> pickFile({
-    required Set<String> extensions,
-    required String label,
-    String anyLabel = '',
-  }) async => archive;
-}
-
-/// A viewport tall enough to hold the archives and the retention
-/// fields, so no test scrolls through lazily built rows.
-Future<ProviderContainer> _pump(
-  WidgetTester tester,
-  FakeRepository repo, {
-  FilePickerPort? picker,
-}) async {
-  tester.view.physicalSize = const Size(1200, 4000);
-  tester.view.devicePixelRatio = 1;
-  addTearDown(tester.view.reset);
-  return pumpApp(
-    tester,
-    const BackupsScreen(),
-    container: appContainer(
-      repo: repo,
-      extra: [filePickerProvider.overrideWithValue(picker)],
-    ),
-    routed: false,
-  );
-}
-
-/// The same host, with motion off: a running archive holds the create
-/// button busy, and a busy ring only settles with motion off.
-Future<ProviderContainer> _pumpStill(
-  WidgetTester tester,
-  FakeRepository repo,
-) async {
-  tester.platformDispatcher.accessibilityFeaturesTestValue =
-      const FakeAccessibilityFeatures(disableAnimations: true);
-  addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
-  return _pump(tester, repo);
-}
 
 Backup _backup(String id, {String state = 'done'}) => Backup(
   id: id,
@@ -88,9 +29,20 @@ Backup _backup(String id, {String state = 'done'}) => Backup(
   trigger: 'manual',
   fileName: 'waxdeck-$id.tar.zst',
   sizeBytes: 3 * 1024 * 1024,
-  createdAt: DateTime.utc(2026, 7, 18, 3),
-  finishedAt: state == 'done' ? DateTime.utc(2026, 7, 18, 3, 5) : null,
+  createdAt: DateTime.utc(2026, 7, 18, 12),
+  finishedAt: state == 'done' ? DateTime.utc(2026, 7, 18, 12, 5) : null,
+  parts: [
+    BackupPart(
+      kind: 'databases',
+      state: state == 'done' ? 'done' : 'pending',
+      fileName: 'waxdeck-$id.tar.zst',
+      sizeBytes: 3 * 1024 * 1024,
+    ),
+  ],
 );
+
+/// A backup's own time, as the row says it in this zone.
+String _stamp(DateTime at) => AppLocalizationsEn().formatStamp(at);
 
 /// Records the body of every settings write.
 class _RecordedWrites extends FakeRepository {
@@ -111,7 +63,7 @@ void main() {
     tester,
   ) async {
     final repo = _RecordedWrites();
-    await _pump(tester, repo);
+    await pumpBackups(tester, repo);
     Future<void> save(String count) async {
       await tester.enterText(find.byKey(const Key('backup-keep-count')), count);
       await tester.tap(find.byKey(const Key('backup-retention-save')));
@@ -140,7 +92,7 @@ void main() {
   testWidgets('an untouched retention box takes what the server stored, and '
       'a typed one keeps the typing', (tester) async {
     final repo = _RecordedWrites();
-    await _pump(tester, repo);
+    await pumpBackups(tester, repo);
 
     // Another administrator changes both while this one types in the
     // count, and the settings are read again.
@@ -161,7 +113,7 @@ void main() {
     tester,
   ) async {
     final repo = _RecordedWrites();
-    await _pump(tester, repo);
+    await pumpBackups(tester, repo);
     Future<void> save({String? count, String? mb}) async {
       if (count != null) {
         await tester.enterText(
@@ -199,14 +151,16 @@ void main() {
   testWidgets('lists archives', (tester) async {
     final repo = FakeRepository();
     repo.backupsById['ba-1'] = _backup('ba-1');
-    await _pump(tester, repo);
+    await pumpBackups(tester, repo);
 
     final row = find.byKey(const ValueKey('backup-row-ba-1'));
     expect(row, findsOneWidget);
     expect(
       find.descendant(
         of: row,
-        matching: find.textContaining('3.0 MB, done, manual'),
+        matching: find.textContaining(
+          'manual, ${_stamp(DateTime.utc(2026, 7, 18, 12))}\nDatabases 3.0 MB',
+        ),
       ),
       findsOneWidget,
     );
@@ -227,7 +181,7 @@ void main() {
       ],
       warnings: const ['listens after 2026-07-18 are lost'],
     );
-    await _pump(tester, repo);
+    await pumpBackups(tester, repo);
 
     await tester.tap(
       find.bySemanticsIdentifier(SemanticsIds.backupMenu('ba-1')),
@@ -318,7 +272,7 @@ void main() {
   ) async {
     final repo = FakeRepository();
     repo.backupsById['ba-1'] = _backup('ba-1');
-    await _pump(tester, repo);
+    await pumpBackups(tester, repo);
     repo.adminError = const WaxDeckApiException(
       code: 'invalid-request',
       message: 'the archive was built from a different schema baseline',
@@ -350,7 +304,7 @@ void main() {
   ) async {
     final repo = FakeRepository();
     final zipBytes = Uint8List.fromList(List.filled(6144, 7));
-    final picker = _ZipPicker(
+    final picker = ZipPicker(
       PickedAudioFile(
         name: 'waxdeck-elsewhere.zip',
         size: zipBytes.length,
@@ -359,7 +313,7 @@ void main() {
         ),
       ),
     );
-    await _pump(tester, repo, picker: picker);
+    await pumpBackups(tester, repo, picker: picker);
 
     await tester.tap(find.byKey(const Key(SemanticsIds.backupImport)));
     await tester.pumpAndSettle();
@@ -393,7 +347,7 @@ void main() {
           repo: repo,
           extra: [
             filePickerProvider.overrideWithValue(
-              _ZipPicker(
+              ZipPicker(
                 PickedAudioFile(
                   name: 'waxdeck-elsewhere.zip',
                   size: bytes.length,
@@ -426,7 +380,7 @@ void main() {
 
   testWidgets('hides the import button without a picker port', (tester) async {
     final repo = FakeRepository();
-    await _pump(tester, repo);
+    await pumpBackups(tester, repo);
 
     expect(find.byKey(const Key(SemanticsIds.backupImport)), findsNothing);
     expect(find.byKey(const Key(SemanticsIds.backupCreate)), findsOneWidget);
@@ -437,7 +391,7 @@ void main() {
   ) async {
     final repo = FakeRepository();
     repo.backupsById['ba-1'] = _backup('ba-1', state: 'running');
-    await _pumpStill(tester, repo);
+    await pumpBackupsStill(tester, repo);
     final reads = repo.backupReads;
 
     await tester.pump(const Duration(seconds: 5));
@@ -463,7 +417,7 @@ void main() {
       ),
     );
     repo.backupsById['ba-1'] = _backup('ba-1');
-    await _pump(tester, repo);
+    await pumpBackups(tester, repo);
     final reads = repo.backupReads;
     final container = ProviderScope.containerOf(
       tester.element(find.byType(BackupsScreen)),
@@ -506,7 +460,7 @@ void main() {
       ),
     );
     repo.backupsById['ba-1'] = _backup('ba-1');
-    await _pump(tester, repo);
+    await pumpBackups(tester, repo);
     final reads = repo.backupReads;
     final container = ProviderScope.containerOf(
       tester.element(find.byType(BackupsScreen)),
@@ -554,7 +508,7 @@ void main() {
     );
     repo.inbox.add(row(first, 1));
     repo.backupsById['ba-1'] = _backup('ba-1');
-    await _pump(tester, repo);
+    await pumpBackups(tester, repo);
     final reads = repo.backupReads;
     final container = ProviderScope.containerOf(
       tester.element(find.byType(BackupsScreen)),
@@ -574,7 +528,7 @@ void main() {
   ) async {
     final repo = FakeRepository();
     repo.backupsById['ba-1'] = _backup('ba-1', state: 'running');
-    await _pumpStill(tester, repo);
+    await pumpBackupsStill(tester, repo);
 
     final create = tester.widget<WaxButton>(
       waxControl<WaxButton>(SemanticsIds.backupCreate),
@@ -585,7 +539,7 @@ void main() {
   testWidgets('delete and retention are Wax controls', (tester) async {
     final repo = FakeRepository();
     repo.backupsById['ba-1'] = _backup('ba-1');
-    await _pump(tester, repo);
+    await pumpBackups(tester, repo);
 
     expect(
       tester
@@ -623,7 +577,8 @@ void main() {
       adminSettingsProvider.overrideWith(() => _HeldSettings(settings.future)),
     ]);
 
-    expect(find.byType(SkeletonShapes), findsNWidgets(2));
+    // The list, the retention fields and the plan's switches.
+    expect(find.byType(SkeletonShapes), findsNWidgets(3));
     expect(find.byType(WaxSpinner), findsNothing);
     expect(find.byKey(const Key('backup-keep-count')), findsNothing);
 
@@ -647,7 +602,9 @@ void main() {
         SemanticsIds.backupRetentionRetry,
       );
       expect(retry, findsOneWidget);
-      expect(find.byType(ErrorState), findsOneWidget);
+      // Said where the retention fields would be, and where the plan's
+      // switches would.
+      expect(find.byType(ErrorState), findsNWidgets(2));
       // Final, so live: the press is what reloads it, not a retry of
       // Riverpod's own.
       expect(
@@ -710,10 +667,10 @@ void main() {
       find.bySemanticsIdentifier(SemanticsIds.backupRetentionRetry),
       findsOneWidget,
     );
-    // The list's own line and the retention pane's card both explain.
+    // The list's own line, the retention pane's card and the plan's.
     expect(
       find.text('The server ran into a problem it could not handle.'),
-      findsNWidgets(2),
+      findsNWidgets(3),
     );
     expect(find.byType(SkeletonShapes), findsNothing);
     // Unmounted inside the test, so no retry timer outlives it.

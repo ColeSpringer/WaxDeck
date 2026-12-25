@@ -11,8 +11,23 @@ import {
   retryCatalogBusy,
   wheelIntoView,
 } from './driver';
+import type { components } from './api-types';
+import type { Api } from './driver/api';
 import { removeLibrariesNamed, removeLibraryIfThere } from './driver/libraries';
 import { SemanticsIds } from './semantics-ids';
+
+type Backup = components['schemas']['Backup'];
+type BackupPart = components['schemas']['BackupPart'];
+
+/// Has the next backup take the databases alone again, as on a new server.
+async function backUpNoLibrary(api: Api): Promise<void> {
+  await api.raw.put('/admin/settings', { data: { backupPlan: { libraries: [] } } });
+}
+
+/// The backups that finished, newest first.
+async function backupsDone(api: Api): Promise<Backup[]> {
+  return (await api.get('/admin/backups')).backups.filter((b) => b.state === 'done');
+}
 
 // The admin-and-ops surface, driven over the API against the live
 // stack: the audit log answering "who deleted this playlist", the
@@ -74,26 +89,32 @@ test('the audit log says what an account edit changed', async ({ app, otherAccou
   expect((await edits()).length, 'a save that changes nothing records nothing').toBe(before + 1);
 });
 
-// Both of these read the backup set - one creates an archive and
-// stages it, the other exports and imports one back - and there is
-// one backup set on the server. Serial against each other, and only
+// All of these read the backup set and what the next backup takes, and
+// there is one of each on the server. Serial against each other, and only
 // against each other: the rest of this file owns different global
 // surfaces and runs beside them.
 test.describe.serial('backup lifecycle', () => {
   test('a backup archive is written, downloadable, and stageable', async ({ app }) => {
-    const started = await app.api.raw.post('/admin/backups');
-    // A concurrent run from a retry answers conflict; both converge on
-    // polling the list for a finished archive.
-    expect([202, 409]).toContain(started.status());
-
-    let backup: { id: string; state: string; sizeBytes?: number } | undefined;
+    // An earlier attempt at the group can have ended with a library chosen.
+    await backUpNoLibrary(app.api);
+    // An earlier attempt's may still run, and one runs at a time.
+    let started = '';
     await expect(async () => {
-      const list = await app.api.get('/admin/backups');
-      backup = (list.backups ?? []).find((b) => b.state === 'done');
-      expect(backup, 'a finished backup appears').toBeTruthy();
+      const answer = await app.api.raw.post('/admin/backups');
+      expect(answer.status()).toBe(202);
+      started = ((await answer.json()) as { id: string }).id;
+    }).toPass({ timeout: T.fetch });
+
+    let backup: Backup | undefined;
+    await expect(async () => {
+      backup = (await backupsDone(app.api)).find((b) => b.id === started);
+      expect(backup, 'the finished backup appears').toBeTruthy();
     }).toPass({ timeout: T.fetch });
 
     expect(backup!.sizeBytes).toBeGreaterThan(0);
+    // Asked for nothing in particular, it takes what the saved plan says:
+    // the databases alone, until a library is chosen.
+    expect(backup!.parts?.map((p) => p.kind)).toEqual(['databases']);
     const archive = await app.api.raw.get('/admin/backups/{backupId}/archive', {
       path: { backupId: backup!.id },
     });
@@ -140,10 +161,9 @@ test.describe.serial('backup lifecycle', () => {
     expect([202, 409]).toContain(started.status());
     let archiveId = '';
     await expect(async () => {
-      const list = await app.api.get('/admin/backups');
-      const done = (list.backups ?? []).find((b) => b.state === 'done');
+      const [done] = await backupsDone(app.api);
       expect(done, 'a finished backup appears').toBeTruthy();
-      archiveId = done!.id;
+      archiveId = done.id;
     }).toPass({ timeout: T.fetch });
     const archive = await app.api.raw.get('/admin/backups/{backupId}/archive', {
       path: { backupId: archiveId },
@@ -171,6 +191,96 @@ test.describe.serial('backup lifecycle', () => {
         'the imported archive appears in the list',
       ).toBeTruthy();
     }).toPass({ timeout: T.fetch });
+  });
+
+  // A library's files, from the choice in the console to the files back on
+  // disk. On a library of its own, whose files no scan catalogs: what other
+  // tests delete from the shared one would come back under them.
+  test('a library is backed up, left alone while it stands still, and put back', async ({ app }) => {
+    // Long: the create rescans every root, and the removal waits out that
+    // scan's hold on the catalog.
+    test.setTimeout(J.journey);
+    const runDir = path.resolve(process.cwd(), '.run');
+    const root = path.join(runDir, 'kept-root');
+    const archives = path.join(runDir, 'waxdeck-data', 'backups');
+    const notes = path.join(root, 'Boxes', 'One', 'notes.txt');
+    const when = new Date('2026-03-04T05:06:07Z');
+    fs.mkdirSync(path.dirname(notes), { recursive: true });
+    fs.writeFileSync(notes, 'what is in the box\n'.repeat(500));
+    fs.writeFileSync(path.join(root, 'Boxes', 'list.txt'), 'one box\n');
+    fs.utimesSync(notes, when, when);
+
+    await removeLibrariesNamed(app.api, 'kept');
+    const created = await app.api.post('/libraries', {
+      data: { name: 'kept', path: root, media: 'music' as const, managed: false },
+    });
+    const kept = async (id: string, state: string) => {
+      let part: BackupPart | undefined;
+      await expect(async () => {
+        const list = await app.api.get('/admin/backups');
+        const backup = list.backups.find((b) => b.id === id);
+        part = backup?.parts?.find((p) => p.library === 'kept');
+        expect([backup?.state, part?.state]).toEqual([state === 'canceled' ? state : 'done', state]);
+      }).toPass({ timeout: T.fetch });
+      return part!;
+    };
+    try {
+      await app.nav.to('adminBackups');
+      await app.admin.backUpFilesOf('kept');
+      const first = await kept(await app.admin.backUpNow(), 'done');
+      expect(first.files).toBe(2);
+      // The files as they are, under a folder named after the library: a
+      // text would have shrunk under any compression.
+      const archive = path.join(archives, first.fileName!);
+      expect(fs.readFileSync(archive).includes('what is in the box\n'.repeat(500))).toBe(true);
+      expect(fs.readFileSync(archive).includes('kept/Boxes/One/notes.txt')).toBe(true);
+
+      // Nothing changed, so the next one keeps to the archive there is.
+      const again = await app.admin.backUpNow();
+      expect((await kept(again, 'unchanged')).fileName).toBe(first.fileName);
+
+      // One file goes and comes back, through the second backup.
+      fs.rmSync(path.dirname(notes), { recursive: true });
+      await app.admin.restoreFiles(again);
+      await expect
+        .poll(() => fs.existsSync(notes), { timeout: T.fetch, message: 'the file should come back' })
+        .toBe(true);
+      expect(fs.readFileSync(notes, 'utf8')).toBe('what is in the box\n'.repeat(500));
+      expect(fs.statSync(notes).mtime).toEqual(when);
+
+      // A cancel while a file is being copied: nothing half written stays,
+      // and the archive there was does. Four letters at random are what the
+      // compressor is slowest at, some 4 MB a second, so a small file gives
+      // the cancel its time. Zeros would want gigabytes, and a backup asks
+      // for the room of what it copies.
+      const letters = Buffer.from(
+        Array.from({ length: 1024 ** 2 }, () => 'acgt'[Math.floor(Math.random() * 4)]).join(''),
+      );
+      const slow = fs.openSync(path.join(root, 'slow.txt'), 'w');
+      for (let i = 0; i < 64; i++) fs.writeSync(slow, letters);
+      fs.closeSync(slow);
+      await app.api.put('/admin/settings', {
+        data: { backupPlan: { libraries: ['kept'], audioCompression: 'small' } },
+      });
+      const id = await app.admin.backUpNow();
+      await expect
+        .poll(
+          async () =>
+            (await app.api.get('/admin/backups')).backups.find((b) => b.id === id)?.progress
+              ?.bytesDone ?? 0,
+          { timeout: T.fetch, message: 'the copy should be under way' },
+        )
+        .toBeGreaterThan(0);
+      await app.admin.cancelBackup(id);
+      await kept(id, 'canceled');
+      const left = fs.readdirSync(archives);
+      expect(left.filter((name) => name.startsWith('.'))).toEqual([]);
+      expect(left).toContain(first.fileName);
+    } finally {
+      await backUpNoLibrary(app.api);
+      await removeLibraryIfThere(app.api, created.pid);
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

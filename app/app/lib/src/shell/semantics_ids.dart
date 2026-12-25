@@ -33,13 +33,22 @@ abstract final class SemanticsIds {
   static const String auditFilter = 'audit-filter';
   static const String auditFilterClear = 'audit-filter-clear';
   static String auditRow(Object id) => 'audit-row-$id';
+  static const String backupAudioCompression = 'backup-audio-compression';
+  static const String backupAudioKeepCount = 'backup-audio-keep-count';
+  static const String backupAudioKeepGb = 'backup-audio-keep-gb';
+  static String backupCancel(Object id) => 'backup-cancel-$id';
   static const String backupCreate = 'backup-create';
+  static const String backupDatabaseCompression = 'backup-database-compression';
+  static const String backupDatabasesOnly = 'backup-databases-only';
   static const String backupImport = 'backup-import';
+  static String backupLibrary(Object name) => 'backup-library-$name';
   static String backupMenu(Object id) => 'backup-menu-$id';
   static String backupMenuAction(Object action, Object id) =>
       'backup-$action-$id';
+  static const String backupPlanRetry = 'backup-plan-retry';
   static const String backupRetentionRetry = 'backup-retention-retry';
   static String backupRow(Object id) => 'backup-row-$id';
+  static const String backupRoom = 'backup-room';
   static const String confirmAccept = 'confirm-accept';
   static const String confirmCancel = 'confirm-cancel';
   static const String confirmField = 'confirm-field';
@@ -118,6 +127,10 @@ abstract final class SemanticsIds {
   static String requestRow(Object id) => 'request-row-$id';
   static const String restoreBanner = 'restore-banner';
   static const String restoreCancel = 'restore-cancel';
+  static const String restoreFilesConfirm = 'restore-files-confirm';
+  static String restoreFilesLibrary(Object name) =>
+      'restore-files-library-$name';
+  static String restoreFilesTarget(Object name) => 'restore-files-target-$name';
   static String scheduleCron(Object kind) => 'schedule-cron-$kind';
   static String scheduleEnabled(Object kind) => 'schedule-enabled-$kind';
   static String scheduleRow(Object kind) => 'schedule-row-$kind';

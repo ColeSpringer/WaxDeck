@@ -35,8 +35,6 @@ type muxDeps struct {
 	shareTokens  *auth.ShareTokens
 	connectSvc   *connect.Service
 	bases        connect.Bases
-	backups      *service.Backups
-	backupWake   chan string
 	workerTokens []string
 	log          *slog.Logger
 }
@@ -60,8 +58,6 @@ func newMux(ctx context.Context, group *supervise.Group, cfg coreConfig, deps mu
 		Logger:         deps.log,
 		CookieSecure:   cfg.cookieSecure,
 		PublicBase:     cfg.publicBase,
-		Backups:        deps.backups,
-		BackupWake:     deps.backupWake,
 		Shares:         deps.shareTokens,
 		WorkerTokens:   deps.workerTokens,
 		TrustedProxies: deps.front.proxies,

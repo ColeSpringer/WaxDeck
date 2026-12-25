@@ -1,6 +1,20 @@
 {
   "@@locale": "en",
   "@@x-template": "en.arb",
+  "errorBackupFolderUnwritable": "The server cannot write to its backup folder, so nothing was changed. Check that its drive is connected and mounted, then the folder's owner and permissions.",
+  "@errorBackupFolderUnwritable": {
+    "description": "Error sentence for `storage-unwritable` when the params name the reason backup-folder."
+  },
+  "errorBackupUploadTooBig": "That archive is over {limit}, the most that can be uploaded. Copy it into the backup folder on the server, where the backups screen lists it.",
+  "@errorBackupUploadTooBig": {
+    "description": "Error sentence for `quota-exceeded` when the params name the reason backup-upload.",
+    "placeholders": {
+      "limit": {
+        "type": "String",
+        "example": "16.0 GB"
+      }
+    }
+  },
   "errorBookToolCopyElsewhere": "This book has a copy at {copy}, which would be left as the book. Delete the copy, or keep the originals.",
   "@errorBookToolCopyElsewhere": {
     "description": "Error sentence for a book merge or split refused with `conflict` and the params' reason copy-elsewhere, when the copy's library has no name to give.",
@@ -197,6 +211,16 @@
   "@errorJobRunsToEnd": {
     "description": "Error sentence for a cancel refused with `conflict` and the params' reason job-runs-to-end: a library job that always finishes once started (a kind change, a library removal, an organize run, the rescan that applies a library's new media type, or marking a library's gone files missing)."
   },
+  "errorLibraryUnreachable": "The folder of {library} is out of reach on the server, so nothing was changed. Check that its drive is connected.",
+  "@errorLibraryUnreachable": {
+    "description": "Error sentence for `conflict` when the params say a library folder cannot be reached.",
+    "placeholders": {
+      "library": {
+        "type": "String",
+        "example": "Music"
+      }
+    }
+  },
   "errorListTooLong": "That playlist lists more videos than a mirror can follow. Use Append, or a shorter playlist.",
   "@errorListTooLong": {
     "description": "Error sentence for `invalid-request` when the params' reason is list-too-long: a mirror sync, or its preview, of a source playlist longer than one sync reads. Append is the sync mode's label in the sync sheet."
@@ -216,6 +240,16 @@
   "errorNetwork": "Could not reach the server. Check the connection and try again.",
   "@errorNetwork": {
     "description": "Error sentence for the client's own `transport` code: the request never reached a server that could answer it."
+  },
+  "errorNoLibrary": "This server has no library named {library}. Choose the one its files go into.",
+  "@errorNoLibrary": {
+    "description": "Error sentence for a file restore refused with `conflict` and the params' reason no-library: the library of the archive's name is not on this server.",
+    "placeholders": {
+      "library": {
+        "type": "String",
+        "example": "Music"
+      }
+    }
   },
   "errorNoSession": "That device is no longer playing this session.",
   "@errorNoSession": {
@@ -248,6 +282,54 @@
   "errorReadOnly": "The server or this library is read-only right now, so nothing can be changed.",
   "@errorReadOnly": {
     "description": "Error sentence for the spec code `read-only`: reads and playback keep working."
+  },
+  "errorRestoreFull": "There is no room in {library} for the files still missing.",
+  "@errorRestoreFull": {
+    "description": "Why a file restore failed: the library ran out of room, or a quota did, and the figures are not known.",
+    "placeholders": {
+      "library": {
+        "type": "String",
+        "example": "Music"
+      }
+    }
+  },
+  "errorRestoreFullNeeds": "There is no room in {library} for the files still missing: they need {need} and {free} is free.",
+  "@errorRestoreFullNeeds": {
+    "description": "Why a file restore failed: the library had no room for what it lacks.",
+    "placeholders": {
+      "library": {
+        "type": "String",
+        "example": "Music"
+      },
+      "need": {
+        "type": "String",
+        "example": "8.2 GB"
+      },
+      "free": {
+        "type": "String",
+        "example": "1.1 GB"
+      }
+    }
+  },
+  "errorRestoreLibraryUnreachable": "The folder of {library} is out of reach on the server, so the restore stopped. Check that its drive is connected.",
+  "@errorRestoreLibraryUnreachable": {
+    "description": "Why a file restore failed: the library folder went out of reach.",
+    "placeholders": {
+      "library": {
+        "type": "String",
+        "example": "Music"
+      }
+    }
+  },
+  "errorRestoreUnwritable": "The server cannot write to the folder of {library}, so the restore stopped. Check its ownership, permissions and mount.",
+  "@errorRestoreUnwritable": {
+    "description": "Why a file restore failed: the library folder refused a write.",
+    "placeholders": {
+      "library": {
+        "type": "String",
+        "example": "Music"
+      }
+    }
   },
   "errorReviewBusy": "This entry is being decided. Try again shortly.",
   "@errorReviewBusy": {
@@ -344,6 +426,20 @@
   "errorStorageFull": "The server has no room for this right now. Ask whoever runs it.",
   "@errorStorageFull": {
     "description": "Error sentence for the spec code `storage-full`: the server's own disk, not the reader's allowance, so there is nothing they can clear."
+  },
+  "errorStorageFullNeeds": "The server has no room for this: it needs {need} and {free} is free.",
+  "@errorStorageFullNeeds": {
+    "description": "Error sentence for `storage-full` when the params say how much was needed and how much is free.",
+    "placeholders": {
+      "need": {
+        "type": "String",
+        "example": "8.2 GB"
+      },
+      "free": {
+        "type": "String",
+        "example": "1.1 GB"
+      }
+    }
   },
   "errorStorageUnwritable": "The server cannot write to that library's folder, so nothing was changed. Check the folder's ownership and permissions.",
   "@errorStorageUnwritable": {

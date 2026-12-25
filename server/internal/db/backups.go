@@ -1,15 +1,17 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 )
 
-// Backup is one backup archive's record; the file itself lives in the
-// data directory's backups folder. Origin says what produced it
-// (manual, scheduled, imported).
+// Backup is one backup run's record; its archives live in the backup
+// folder. Origin says what produced it (manual, scheduled, imported), and
+// Contents is the JSON the service keeps of what it was asked for and
+// what became of each part.
 type Backup struct {
 	ID           string
 	State        string
@@ -17,16 +19,22 @@ type Backup struct {
 	FileName     string
 	SizeBytes    int64
 	Error        string
+	Contents     string
 	CreatedAtNS  int64
 	FinishedAtNS int64
 }
 
-const backupCols = `id, state, origin, file_name, size_bytes, error, created_at_ns, finished_at_ns`
+const backupCols = `id, state, origin, file_name, size_bytes, error, contents, created_at_ns, finished_at_ns`
+
+func (b Backup) values() []any {
+	return []any{b.ID, b.State, b.Origin, b.FileName, b.SizeBytes, b.Error,
+		cmp.Or(b.Contents, "{}"), b.CreatedAtNS, b.FinishedAtNS}
+}
 
 func scanBackup(row interface{ Scan(...any) error }) (Backup, error) {
 	var b Backup
 	err := row.Scan(&b.ID, &b.State, &b.Origin, &b.FileName, &b.SizeBytes,
-		&b.Error, &b.CreatedAtNS, &b.FinishedAtNS)
+		&b.Error, &b.Contents, &b.CreatedAtNS, &b.FinishedAtNS)
 	return b, err
 }
 
@@ -34,10 +42,20 @@ func scanBackup(row interface{ Scan(...any) error }) (Backup, error) {
 func (d *DB) InsertBackup(ctx context.Context, b Backup) error {
 	_, err := d.w.ExecContext(ctx, `
 		INSERT INTO backups (`+backupCols+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		b.ID, b.State, b.Origin, b.FileName, b.SizeBytes, b.Error, b.CreatedAtNS, b.FinishedAtNS)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, b.values()...)
 	if err != nil {
 		return fmt.Errorf("db: inserting backup: %w", err)
+	}
+	return nil
+}
+
+// PutBackup stores a backup record whole, over the one of its id if there
+// is one.
+func (d *DB) PutBackup(ctx context.Context, b Backup) error {
+	if _, err := d.w.ExecContext(ctx, `
+		INSERT OR REPLACE INTO backups (`+backupCols+`)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, b.values()...); err != nil {
+		return fmt.Errorf("db: storing backup: %w", err)
 	}
 	return nil
 }
@@ -45,9 +63,9 @@ func (d *DB) InsertBackup(ctx context.Context, b Backup) error {
 // UpdateBackup rewrites a backup's mutable fields (same id).
 func (d *DB) UpdateBackup(ctx context.Context, b Backup) error {
 	res, err := d.w.ExecContext(ctx, `
-		UPDATE backups SET state = ?, size_bytes = ?, error = ?, finished_at_ns = ?
+		UPDATE backups SET state = ?, file_name = ?, size_bytes = ?, error = ?, contents = ?, finished_at_ns = ?
 		WHERE id = ?`,
-		b.State, b.SizeBytes, b.Error, b.FinishedAtNS, b.ID)
+		b.State, b.FileName, b.SizeBytes, b.Error, cmp.Or(b.Contents, "{}"), b.FinishedAtNS, b.ID)
 	if err != nil {
 		return fmt.Errorf("db: updating backup: %w", err)
 	}
@@ -102,9 +120,8 @@ func (d *DB) DeleteBackup(ctx context.Context, id string) error {
 func (d *DB) ClaimBackupSlot(ctx context.Context, b Backup) error {
 	res, err := d.w.ExecContext(ctx, `
 		INSERT INTO backups (`+backupCols+`)
-		SELECT ?, ?, ?, ?, ?, ?, ?, ?
-		WHERE NOT EXISTS (SELECT 1 FROM backups WHERE state = 'running')`,
-		b.ID, b.State, b.Origin, b.FileName, b.SizeBytes, b.Error, b.CreatedAtNS, b.FinishedAtNS)
+		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+		WHERE NOT EXISTS (SELECT 1 FROM backups WHERE state = 'running')`, b.values()...)
 	if err != nil {
 		return fmt.Errorf("db: claiming backup slot: %w", err)
 	}
@@ -116,17 +133,4 @@ func (d *DB) ClaimBackupSlot(ctx context.Context, b Backup) error {
 		return ErrConflict
 	}
 	return nil
-}
-
-// FailStaleRunningBackups marks running rows failed; called once at
-// startup, where a running row can only be a crash leftover (and would
-// otherwise hold the single backup slot forever).
-func (d *DB) FailStaleRunningBackups(ctx context.Context, nowNS int64) (int64, error) {
-	res, err := d.w.ExecContext(ctx, `
-		UPDATE backups SET state = 'failed', error = 'interrupted by a server restart', finished_at_ns = ?
-		WHERE state = 'running'`, nowNS)
-	if err != nil {
-		return 0, fmt.Errorf("db: failing stale backups: %w", err)
-	}
-	return res.RowsAffected()
 }

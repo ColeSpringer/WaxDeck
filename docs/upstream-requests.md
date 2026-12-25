@@ -135,13 +135,18 @@ note.
   Real use: WaxDeck's upload picker walks a folder a person picks on a
   Synology or QNAP share with its recycle bin on, or on a USB drive
   used from Windows or macOS, and has to pass over the same folders
-  before it uploads, in Dart on the client. Wanted: the names exported
+  before it uploads, in Dart on the client. A backup of a library's
+  files has to as well, on the server: a share's `#snapshot` holds the
+  library many times over, and a `.DS_Store` Finder rewrites would have
+  an unchanged library written again. Wanted: the names exported
   as data (litter, system folders and the `.trash-<uid>` rule), so
   WaxDeck's `make generate` can emit the picker's Dart set from them
-  the way it emits the semantics ids. A Go predicate alone keeps no
-  Dart mirror in step. Shipped workaround: a hand mirror in
-  `app/app/lib/src/uploads/file_picker_port.dart`, whose comment says
-  to keep it in step with both functions.
+  the way it emits the semantics ids, and a predicate for the server. A
+  Go predicate alone keeps no Dart mirror in step. Shipped workaround:
+  two hand mirrors, `app/app/lib/src/uploads/file_picker_port.dart` and
+  `server/internal/service/backups_walk.go`, whose comments say to keep
+  them in step with both functions. A test holds the second to what a
+  scan passes over, for the names it knows.
 - **Enrichment coverage counts every entity enriched, whatever the
   library's rule.** `EnrichmentCoverage` narrows its track figures by
   `enrichment.exclude` but counts every artist, release group and book
@@ -215,9 +220,10 @@ note.
   has to see each one's size beside the space free where backups go, and
   a choice that will not fit has to be refused before it starts. Wanted:
   each library's file count and bytes in one call, the podcast library
-  included. Shipped workaround: none. WaxDeck's backups hold its two
-  databases only, and taking audio without this means walking every root
-  and reading each file's size, over the network for a library on a NAS.
+  included. Shipped workaround: a walk of each root that reads every
+  file's size, over the network for a library on a NAS, started when the
+  Backups screen asks and kept for ten minutes, the size reading as
+  being counted until then.
 - **A show with no cover is not given its feed's image while the feed
   stands still.** `Sync` sends the stored validators whatever the show
   holds (`podcast/podcast.go`), and a feed that answers Not Modified ends

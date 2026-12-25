@@ -75,6 +75,7 @@ type core struct {
 	Integrations *Integrations
 	Playback     *Playback
 	Reads        *Reads
+	Backups      *Backups
 }
 
 // wire builds every domain over c. It runs once, before any method does.
@@ -101,6 +102,7 @@ func (c *core) wire(cfg Config) {
 	c.Integrations = newIntegrations(c, cfg)
 	c.Playback = newPlayback(c, cfg)
 	c.Reads = newReads(c, cfg)
+	c.Backups = newBackups(c, cfg)
 }
 
 // getItem fetches an item and enforces that the API prefix fits its

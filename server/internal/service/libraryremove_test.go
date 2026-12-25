@@ -71,6 +71,9 @@ func TestRemoveLibraryDetachesAndUnmountsTheBridge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := svc.Settings.AdminSettingsPut(ctx, uc, AdminSettingsChange{BackupPlan: &BackupPlan{Libraries: []string{"books"}}}); err != nil {
+		t.Fatal(err)
+	}
 	configured := libraryAt(t, ctx, svc, filepath.Join(dataDir, "configured")).PID
 	member := memberCtx(t, ctx, svc, "member", configured, lib.PID)
 	invite, err := svc.Identity.CreateInvite(ctx, uc, InviteCreate{AccessMode: "granted", LibraryPIDs: []string{lib.PID}})
@@ -154,6 +157,15 @@ func TestRemoveLibraryDetachesAndUnmountsTheBridge(t *testing.T) {
 			return n.TargetPID == job.PID && n.Title == "Library removed" && strings.Contains(n.Body, "books")
 		})
 	}, "the starter told the removal ended")
+
+	// It left the backups, and is in them again at its new place.
+	waitFor(t, func() bool { return len(svc.Settings.backupPlan(ctx).Libraries) == 0 }, "the library to leave the backups")
+	if _, err := svc.Roots.AddLibrary(ctx, uc, AddLibraryInput{Name: "books", Path: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	if got := svc.Settings.backupPlan(ctx).Libraries; !slices.Equal(got, []string{"books"}) {
+		t.Errorf("the backups take %v, want the books again", got)
+	}
 }
 
 // A removal the CLI starts is followed up all the same, with no account

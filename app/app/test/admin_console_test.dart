@@ -32,10 +32,10 @@ class _HeldWrites extends FakeRepository {
   var normalizesAsked = 0;
 
   @override
-  Future<Backup> createBackup() async {
+  Future<Backup> createBackup({BackupPlan? plan}) async {
     backupsAsked++;
     await release.future;
-    return super.createBackup();
+    return super.createBackup(plan: plan);
   }
 
   @override

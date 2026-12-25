@@ -182,6 +182,8 @@ void main() {
       expect(en.formatBytes((12.4 * 1024 * 1024).round()), '12.4 MB');
       expect(en.formatBytes(1024 * 1024 * 1024), '1.0 GB');
       expect(en.formatBytes((1.5 * 1024 * 1024 * 1024).round()), '1.5 GB');
+      expect(en.formatBytes(1024 * 1024 * 1024 * 1024), '1.0 TB');
+      expect(en.formatBytes(1843 * 1024 * 1024 * 1024), '1.8 TB');
     });
 
     test('every unit groups, or none of them would agree', () {

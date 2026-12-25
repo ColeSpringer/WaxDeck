@@ -220,6 +220,10 @@ final catalogRule = CatalogRule(
         'getBackup',
         'getStagedRestore',
       }),
+      'getBackupComponents':
+          'what a backup can take and the room it has, counted off the '
+          'folders when asked and drawn by the backups screen alone, which '
+          'asks again while a count runs',
       ..._each('a census of a cache, counted when asked', {
         'getThumbnailCache',
         'getEnrichmentCache',
@@ -417,12 +421,14 @@ final catalogRule = CatalogRule(
         'normalizeGenres',
         'repairCatalog',
         'createMigration',
+        'restoreBackupFiles',
       }),
       ..._each(
         'backup archives and the restore staged from one, which replaces '
         'the catalog only at the next start',
         {
           'createBackup',
+          'cancelBackup',
           'importBackup',
           'deleteBackup',
           'stageRestore',

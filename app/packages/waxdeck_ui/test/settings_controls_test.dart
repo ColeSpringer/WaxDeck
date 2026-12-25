@@ -109,6 +109,70 @@ void main() {
         findsOne,
       );
     });
+
+    testWidgets('a setting row draws what it holds under the title, and the '
+        'title stands over it', (tester) async {
+      await tester.pumpWidget(
+        _host(
+          const WaxSettingRow(
+            title: 'Music',
+            detail: '/srv/music. 1200 files, 8.0 GB',
+            control: SizedBox.square(dimension: 24),
+          ),
+        ),
+      );
+
+      final title = find.text('Music');
+      final detail = find.text('/srv/music. 1200 files, 8.0 GB');
+      expect(
+        tester.getTopLeft(detail).dy,
+        greaterThanOrEqualTo(tester.getBottomLeft(title).dy),
+      );
+      // Hung from the title's line, as with help, not centred on the pair.
+      expect(
+        tester.getTopLeft(find.byType(SizedBox).last).dy,
+        lessThan(tester.getTopLeft(detail).dy),
+      );
+    });
+  });
+
+  testWidgets("an option row's words start where it says they do", (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _host(const WaxOptionRow(title: 'Kitchen', glyph: WaxIcons.archive)),
+    );
+
+    expect(
+      tester.getTopLeft(find.text('Kitchen')).dx -
+          tester.getTopLeft(find.byType(WaxOptionRow)).dx,
+      WaxOptionRow.textInset,
+    );
+  });
+
+  testWidgets('an option row with no line cap draws every line', (
+    tester,
+  ) async {
+    final lines = List.generate(30, (i) => 'line $i').join('\n');
+    await tester.pumpWidget(
+      _host(
+        SingleChildScrollView(
+          child: WaxOptionRow(
+            title: 'Kitchen',
+            subtitle: lines,
+            subtitleMaxLines: null,
+          ),
+        ),
+      ),
+    );
+
+    final drawn = tester.renderObject<RenderParagraph>(find.text(lines));
+    expect(drawn.didExceedMaxLines, isFalse);
+    // Every line, not the one an ellipsis without a cap would leave.
+    expect(
+      drawn.size.height,
+      greaterThan(tester.getSize(find.text('Kitchen')).height * 15),
+    );
   });
 
   group('WaxSwitch', () {

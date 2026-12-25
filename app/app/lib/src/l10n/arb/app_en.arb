@@ -152,9 +152,113 @@
   "@adminBackupArchiveLabel": {
     "description": "What the file picker calls the zip it is asking for."
   },
+  "adminBackupAudioCompression": "Audio compression",
+  "@adminBackupAudioCompression": {
+    "description": "Setting: how hard the libraries' files are packed into a backup."
+  },
+  "adminBackupAudioCompressionHelp": "Past None, only WAV and AIFF are worth the hours.",
+  "@adminBackupAudioCompressionHelp": {
+    "description": "Line under the audio compression setting: compressing audio that is compressed already takes hours for almost nothing."
+  },
+  "adminBackupAudioKeepCountLabel": "Copies of each library to keep",
+  "@adminBackupAudioKeepCountLabel": {
+    "description": "Field for how many archives of each library's files the server keeps."
+  },
+  "adminBackupAudioKeepGbLabel": "Space for library copies (GB)",
+  "@adminBackupAudioKeepGbLabel": {
+    "description": "Field for how many gigabytes of library archives the server keeps. GB is the unit abbreviation."
+  },
+  "adminBackupAudioKeepHelp": "With nightly backups, 7 copies reach a week back",
+  "@adminBackupAudioKeepHelp": {
+    "description": "Under the field for how many copies of each library are kept."
+  },
+  "adminBackupCancelSpoken": "Cancel the backup {fileName}",
+  "@adminBackupCancelSpoken": {
+    "description": "What a screen reader hears on the Cancel button of a running backup.",
+    "placeholders": {
+      "fileName": {
+        "type": "String",
+        "example": "waxdeck-backup-20260721.zip"
+      }
+    }
+  },
+  "adminBackupCanceling": "Canceling...",
+  "@adminBackupCanceling": {
+    "description": "The Cancel button of a running backup once it has been asked to stop."
+  },
+  "adminBackupComponentsLoadError": "Could not load what a backup can take",
+  "@adminBackupComponentsLoadError": {
+    "description": "Title of the error state when the list of libraries a backup can take could not be read."
+  },
+  "adminBackupCompressionBalanced": "Balanced",
+  "@adminBackupCompressionBalanced": {
+    "description": "A compression level."
+  },
+  "adminBackupCompressionFast": "Fast",
+  "@adminBackupCompressionFast": {
+    "description": "A compression level."
+  },
+  "adminBackupCompressionNone": "None",
+  "@adminBackupCompressionNone": {
+    "description": "A compression level: no compression."
+  },
+  "adminBackupCompressionSmall": "Small",
+  "@adminBackupCompressionSmall": {
+    "description": "A compression level: the smallest archive, the slowest."
+  },
+  "adminBackupDatabaseCompression": "Database compression",
+  "@adminBackupDatabaseCompression": {
+    "description": "Setting: how hard the databases are packed into a backup."
+  },
+  "adminBackupDatabasesHelp": "Always saved, with settings, accounts, playlists, artwork and lyrics.",
+  "@adminBackupDatabasesHelp": {
+    "description": "Line under the databases row of the backup plan, saying why it has no switch and what the databases hold."
+  },
+  "adminBackupDatabasesOnly": "Databases only",
+  "@adminBackupDatabasesOnly": {
+    "description": "Button that starts a backup without any library files."
+  },
+  "adminBackupDatabasesTitle": "Databases",
+  "@adminBackupDatabasesTitle": {
+    "description": "The server's two databases, which every backup holds: a row of the card and a part of a backup."
+  },
   "adminBackupDeleteAction": "Delete",
   "@adminBackupDeleteAction": {
     "description": "Confirming button of the delete-backup dialog."
+  },
+  "adminBackupDeleteArchiveBody": "{count, plural, =1{The one backup that uses it loses it. Frees {size}.} other{{count} backups use it, and all of them lose it. Frees {size}.}}",
+  "@adminBackupDeleteArchiveBody": {
+    "description": "Body of the dialog confirming that one library's archive is deleted: how many backups point at it and how much it frees.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      },
+      "size": {
+        "type": "String",
+        "example": "8.2 GB"
+      }
+    }
+  },
+  "adminBackupDeleteArchiveMenu": "Delete archive of {library}...",
+  "@adminBackupDeleteArchiveMenu": {
+    "description": "Menu item that deletes one library's archive. The trailing dots say a dialog follows.",
+    "placeholders": {
+      "library": {
+        "type": "String",
+        "example": "Music"
+      }
+    }
+  },
+  "adminBackupDeleteArchiveTitle": "Delete the archive of {library}?",
+  "@adminBackupDeleteArchiveTitle": {
+    "description": "Title of the dialog confirming that one library's archive is deleted.",
+    "placeholders": {
+      "library": {
+        "type": "String",
+        "example": "Music"
+      }
+    }
   },
   "adminBackupDeleteBody": "{fileName} is removed for good.",
   "@adminBackupDeleteBody": {
@@ -163,6 +267,46 @@
       "fileName": {
         "type": "String",
         "example": "waxdeck-backup-20260721.zip"
+      }
+    }
+  },
+  "adminBackupDeleteDamagedBody": "The archive of {library} could not be read, so nothing tells whether it holds files the newer one lacks.",
+  "@adminBackupDeleteDamagedBody": {
+    "description": "In a delete dialog: the archive could not be read to be compared.",
+    "placeholders": {
+      "library": {
+        "type": "String",
+        "example": "Music"
+      }
+    }
+  },
+  "adminBackupDeleteGoesBody": "Its archives go too: {archives}.",
+  "@adminBackupDeleteGoesBody": {
+    "description": "In the delete-backup dialog: the library archives no other backup holds, each with its size.",
+    "placeholders": {
+      "archives": {
+        "type": "String",
+        "example": "Music 300 GB"
+      }
+    }
+  },
+  "adminBackupDeleteHoldsLostBody": "The archive of {library} holds files the newer one lacks. They are lost with it.",
+  "@adminBackupDeleteHoldsLostBody": {
+    "description": "In a delete dialog: deleting this archive loses files no newer archive has.",
+    "placeholders": {
+      "library": {
+        "type": "String",
+        "example": "Music"
+      }
+    }
+  },
+  "adminBackupDeleteKeptBody": "Another backup still uses these, so they stay: {names}.",
+  "@adminBackupDeleteKeptBody": {
+    "description": "In the delete-backup dialog: the libraries whose archives stay because another backup points at them.",
+    "placeholders": {
+      "names": {
+        "type": "String",
+        "example": "Music, Books"
       }
     }
   },
@@ -178,13 +322,55 @@
   "@adminBackupDownload": {
     "description": "Menu item that downloads a backup archive."
   },
+  "adminBackupDownloadDatabases": "Download databases",
+  "@adminBackupDownloadDatabases": {
+    "description": "Menu item that downloads a backup's databases archive."
+  },
+  "adminBackupDownloadLibrary": "Download {library}",
+  "@adminBackupDownloadLibrary": {
+    "description": "Menu item that downloads one library's archive of a backup.",
+    "placeholders": {
+      "library": {
+        "type": "String",
+        "example": "Music"
+      }
+    }
+  },
   "adminBackupDropHint": "Drop a backup archive to import",
   "@adminBackupDropHint": {
     "description": "Hint drawn over the backups page when a file is dragged onto it."
   },
+  "adminBackupFolderError": "The server cannot write to {folder}. Check that its drive is connected and mounted, then its owner and permissions.",
+  "@adminBackupFolderError": {
+    "description": "Banner when the folder backups are kept in refuses the server. WAXDECK_BACKUP_DIR is the environment variable that names it.",
+    "placeholders": {
+      "folder": {
+        "type": "String",
+        "example": "/backups"
+      }
+    }
+  },
   "adminBackupImportArchive": "Import archive",
   "@adminBackupImportArchive": {
     "description": "Button that picks a backup archive from disk and uploads it."
+  },
+  "adminBackupImportTooBigRefused": "{fileName} is over {limit}, the most that can be uploaded. Copy it into the server's backup folder ({folder}, or what Docker mounts there)",
+  "@adminBackupImportTooBigRefused": {
+    "description": "An archive refused before it is uploaded. {folder} is the backup folder on the server.",
+    "placeholders": {
+      "fileName": {
+        "type": "String",
+        "example": "waxdeck-backup-20260721.zip"
+      },
+      "limit": {
+        "type": "String",
+        "example": "16.0 GB"
+      },
+      "folder": {
+        "type": "String",
+        "example": "/backups"
+      }
+    }
   },
   "adminBackupImported": "{fileName} imported. Stage its restore.",
   "@adminBackupImported": {
@@ -196,25 +382,285 @@
       }
     }
   },
+  "adminBackupImportedFiles": "{fileName} imported. Restore files from its menu.",
+  "@adminBackupImportedFiles": {
+    "description": "Message after a library's archive finished uploading. 'Restore files' is the menu item's name.",
+    "placeholders": {
+      "fileName": {
+        "type": "String",
+        "example": "waxdeck-backup-20260721-music.zip"
+      }
+    }
+  },
   "adminBackupKeepAll": "0 keeps all",
   "@adminBackupKeepAll": {
     "description": "Line under both retention fields, saying that zero means no limit."
   },
-  "adminBackupKeepCountLabel": "Backups to keep",
+  "adminBackupKeepCountLabel": "Database backups to keep",
   "@adminBackupKeepCountLabel": {
-    "description": "Field for how many backup archives the server keeps before deleting the oldest."
+    "description": "Field for how many archives of the databases the server keeps before deleting the oldest."
   },
-  "adminBackupKeepMbLabel": "Backup space (MB)",
+  "adminBackupKeepMbLabel": "Space for database backups (MB)",
   "@adminBackupKeepMbLabel": {
-    "description": "Field for how many megabytes of backups the server keeps. MB is the unit abbreviation."
+    "description": "Field for how many megabytes of database archives the server keeps. MB is the unit abbreviation."
   },
   "adminBackupKeepNeedsNumber": "A whole number, or 0 to keep every backup",
   "@adminBackupKeepNeedsNumber": {
     "description": "Refusal under a backup retention field whose text is not a whole number, including an empty one. Saving is what surfaces it."
   },
+  "adminBackupKeyfileNote": "The encryption key file is never in a backup. Keep a copy of it elsewhere.",
+  "@adminBackupKeyfileNote": {
+    "description": "Line on the backups page and in the staged-restore dialog."
+  },
+  "adminBackupLibraryCounting": "Counting files...",
+  "@adminBackupLibraryCounting": {
+    "description": "Stands where the file count and size go while the server reads a library folder."
+  },
+  "adminBackupLibraryFiles": "{count, plural, =1{1 file} other{{count} files}}, {size}",
+  "@adminBackupLibraryFiles": {
+    "description": "How many files a library holds and how big they are, or the same for one of its archives. {size} is already formatted.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "1204"
+      },
+      "size": {
+        "type": "String",
+        "example": "8.2 GB"
+      }
+    }
+  },
+  "adminBackupLibraryGone": "This server has no library of that name. Each backup says so until this is off",
+  "@adminBackupLibraryGone": {
+    "description": "Under the switch of a library the saved backup plan names and the server no longer has."
+  },
+  "adminBackupLibraryOutOfReach": "Folder out of reach. A backup passes it over",
+  "@adminBackupLibraryOutOfReach": {
+    "description": "Under a library whose folder the server cannot reach and of which no archive was ever written."
+  },
+  "adminBackupLibraryUnchanged": "Unchanged since {date}",
+  "@adminBackupLibraryUnchanged": {
+    "description": "Says a library's files are the ones its archive of that date holds, so a backup writes nothing for it.",
+    "placeholders": {
+      "date": {
+        "type": "String",
+        "example": "Jul 1, 2026"
+      }
+    }
+  },
+  "adminBackupLibraryUnreachable": "Folder out of reach. A backup passes it over and keeps its last archive",
+  "@adminBackupLibraryUnreachable": {
+    "description": "Under a library whose folder the server cannot reach: what a backup does about it."
+  },
   "adminBackupNow": "Back up now",
   "@adminBackupNow": {
     "description": "Button that starts a backup."
+  },
+  "adminBackupOlderDamaged": "{count, plural, =1{An older archive of {name} could not be read, so nothing tells whether it holds files the newer one lacks. It is kept until you delete it} other{{count} older archives of {name} could not be read, so nothing tells whether they hold files the newer one lacks. They are kept until you delete them}}",
+  "@adminBackupOlderDamaged": {
+    "description": "A line of a backup's row: older archives of a library that could not be read to be compared with this backup's stay until somebody deletes them.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "1"
+      },
+      "name": {
+        "type": "String",
+        "example": "Music"
+      }
+    }
+  },
+  "adminBackupPartDamaged": "{part}, could not be read",
+  "@adminBackupPartDamaged": {
+    "description": "A library's archive that could not be read when a newer one was compared with it. {part} is the library and its size.",
+    "placeholders": {
+      "part": {
+        "type": "String",
+        "example": "Music 8.2 GB"
+      }
+    }
+  },
+  "adminBackupPartHoldsLost": "{part}, holds files the newer archive lacks",
+  "@adminBackupPartHoldsLost": {
+    "description": "An older archive that alone holds files the newest archive of its library lacks. {part} is the library and its size.",
+    "placeholders": {
+      "part": {
+        "type": "String",
+        "example": "Music 8.2 GB"
+      }
+    }
+  },
+  "adminBackupPartLacks": "{part}, {count, plural, =1{lacks 1 file its archive of {date} holds} other{lacks {count} files its archive of {date} holds}}",
+  "@adminBackupPartLacks": {
+    "description": "A library archived without files an older archive of it holds. {part} is the library and its size.",
+    "placeholders": {
+      "part": {
+        "type": "String",
+        "example": "Music 8.2 GB"
+      },
+      "count": {
+        "type": "int",
+        "example": "240"
+      },
+      "date": {
+        "type": "String",
+        "example": "Mar 3, 2026"
+      }
+    }
+  },
+  "adminBackupPartLacksKept": "{part}, {count, plural, =1{lacks 1 file its archive of {date} holds, which is kept for it. Restore the file from it, or delete it if it was removed or renamed on purpose} other{lacks {count} files its archive of {date} holds, which is kept for them. Restore the files from it, or delete it if they were removed or renamed on purpose}}",
+  "@adminBackupPartLacksKept": {
+    "description": "A library archived without files an older archive of it holds, which is kept for them. {part} is the library and its size.",
+    "placeholders": {
+      "part": {
+        "type": "String",
+        "example": "Music 8.2 GB"
+      },
+      "count": {
+        "type": "int",
+        "example": "240"
+      },
+      "date": {
+        "type": "String",
+        "example": "Mar 3, 2026"
+      }
+    }
+  },
+  "adminBackupPartLacksSeveral": "{part}, {count, plural, =1{lacks 1 file that {archives} older archives hold, {size}, the oldest of {date}. They are kept for it. Restore the file from them, or delete those whose files were removed or renamed on purpose} other{lacks {count} files that {archives} older archives hold, {size}, the oldest of {date}. They are kept for them. Restore the files from them, or delete those whose files were removed or renamed on purpose}}",
+  "@adminBackupPartLacksSeveral": {
+    "description": "A library archived without files that several older archives of it hold, which are kept for them. {part} is the library and its size.",
+    "placeholders": {
+      "part": {
+        "type": "String",
+        "example": "Music 8.2 GB"
+      },
+      "count": {
+        "type": "int",
+        "example": "240"
+      },
+      "archives": {
+        "type": "int",
+        "example": "6"
+      },
+      "size": {
+        "type": "String",
+        "example": "1.8 TB"
+      },
+      "date": {
+        "type": "String",
+        "example": "Mar 3, 2026"
+      }
+    }
+  },
+  "adminBackupPartNot": "{name}: {why}",
+  "@adminBackupPartNot": {
+    "description": "A part a backup does not hold, and why.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Music"
+      },
+      "why": {
+        "type": "String",
+        "example": "folder out of reach"
+      }
+    }
+  },
+  "adminBackupPartShort": "{part}, lacks files",
+  "@adminBackupPartShort": {
+    "description": "On an older backup row: its archive lacks files. The newest backup holding it says what to do. {part} is the library and its size.",
+    "placeholders": {
+      "part": {
+        "type": "String",
+        "example": "Music 8.2 GB"
+      }
+    }
+  },
+  "adminBackupPartSize": "{name} {size}",
+  "@adminBackupPartSize": {
+    "description": "One thing a backup holds and how big it is: the databases, or a library. {size} is already formatted.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Music"
+      },
+      "size": {
+        "type": "String",
+        "example": "8.2 GB"
+      }
+    }
+  },
+  "adminBackupPartUnchanged": "{part}, unchanged since {date}",
+  "@adminBackupPartUnchanged": {
+    "description": "A library whose files had not changed, so the backup points at an earlier archive. {part} is the library and its size.",
+    "placeholders": {
+      "part": {
+        "type": "String",
+        "example": "Music 8.2 GB"
+      },
+      "date": {
+        "type": "String",
+        "example": "Jul 1, 2026"
+      }
+    }
+  },
+  "adminBackupPlanLoadError": "Could not load what a backup takes",
+  "@adminBackupPlanLoadError": {
+    "description": "Title of the error state where the switches of the backup plan would be."
+  },
+  "adminBackupPlanTitle": "What to back up",
+  "@adminBackupPlanTitle": {
+    "description": "Heading over the card saying what a backup takes."
+  },
+  "adminBackupPodcastDownloads": "Podcast downloads",
+  "@adminBackupPodcastDownloads": {
+    "description": "Name of the folder of downloaded podcast episodes, where a library name would stand."
+  },
+  "adminBackupProgressCopying": "Copying {library}",
+  "@adminBackupProgressCopying": {
+    "description": "What a running backup is doing while it copies a library's files and has no totals yet.",
+    "placeholders": {
+      "library": {
+        "type": "String",
+        "example": "Music"
+      }
+    }
+  },
+  "adminBackupProgressCounting": "Looking through {library}",
+  "@adminBackupProgressCounting": {
+    "description": "What a running backup is doing while it reads a library's folder.",
+    "placeholders": {
+      "library": {
+        "type": "String",
+        "example": "Music"
+      }
+    }
+  },
+  "adminBackupProgressDatabases": "Saving the databases",
+  "@adminBackupProgressDatabases": {
+    "description": "What a running backup is doing."
+  },
+  "adminBackupProgressTotals": "{done} of {total} files in all, {bytes} of {totalBytes}",
+  "@adminBackupProgressTotals": {
+    "description": "Under what a running backup is doing: how far the copying is, over every library being copied. The sizes are already formatted.",
+    "placeholders": {
+      "done": {
+        "type": "int",
+        "example": "40100"
+      },
+      "total": {
+        "type": "int",
+        "example": "42000"
+      },
+      "bytes": {
+        "type": "String",
+        "example": "300 GB"
+      },
+      "totalBytes": {
+        "type": "String",
+        "example": "320 GB"
+      }
+    }
   },
   "adminBackupRestoreBody": "The server replaces its database with {fileName} at the next restart. Changes made since the backup are lost.",
   "@adminBackupRestoreBody": {
@@ -226,6 +672,14 @@
       }
     }
   },
+  "adminBackupRestoreDatabasesMenu": "Restore databases...",
+  "@adminBackupRestoreDatabasesMenu": {
+    "description": "Menu item that opens the staged restore of the databases, where the backup also holds libraries. The trailing dots say a dialog follows."
+  },
+  "adminBackupRestoreFilesMenu": "Restore files...",
+  "@adminBackupRestoreFilesMenu": {
+    "description": "Menu item that opens the dialog putting library files back. The trailing dots say a dialog follows."
+  },
   "adminBackupRestoreTitle": "Restore this backup?",
   "@adminBackupRestoreTitle": {
     "description": "Title of the dialog confirming a staged restore."
@@ -233,6 +687,68 @@
   "adminBackupRetentionSaved": "Retention saved",
   "@adminBackupRetentionSaved": {
     "description": "Message after the retention fields were written."
+  },
+  "adminBackupRoom": "{bound, select, atLeast{Kept in {folder}. Needs at least {need}, {free} is free.} other{Kept in {folder}. Needs about {need}, {free} is free.}}",
+  "@adminBackupRoom": {
+    "description": "Where backups are kept and the room the next one needs. {bound} is atLeast while a library is still being counted.",
+    "placeholders": {
+      "bound": {
+        "type": "String",
+        "example": "atLeast"
+      },
+      "folder": {
+        "type": "String",
+        "example": "/backups"
+      },
+      "need": {
+        "type": "String",
+        "example": "8.4 GB"
+      },
+      "free": {
+        "type": "String",
+        "example": "40 GB"
+      }
+    }
+  },
+  "adminBackupRoomShort": "{bound, select, atLeast{Not enough room in {folder}. Needs at least {need}, {free} is free.} other{Not enough room in {folder}. Needs about {need}, {free} is free.}}",
+  "@adminBackupRoomShort": {
+    "description": "Warning drawn when the next backup does not fit where backups are kept.",
+    "placeholders": {
+      "bound": {
+        "type": "String",
+        "example": "other"
+      },
+      "folder": {
+        "type": "String",
+        "example": "/backups"
+      },
+      "need": {
+        "type": "String",
+        "example": "48 GB"
+      },
+      "free": {
+        "type": "String",
+        "example": "4 GB"
+      }
+    }
+  },
+  "adminBackupRoomUnknown": "{bound, select, atLeast{Kept in {folder}. Needs at least {need}.} other{Kept in {folder}. Needs about {need}.}}",
+  "@adminBackupRoomUnknown": {
+    "description": "Where backups are kept and the room the next one needs, where the server cannot tell what is free.",
+    "placeholders": {
+      "bound": {
+        "type": "String",
+        "example": "other"
+      },
+      "folder": {
+        "type": "String",
+        "example": "/backups"
+      },
+      "need": {
+        "type": "String",
+        "example": "8.4 GB"
+      }
+    }
   },
   "adminBackupRunning": "Backing up...",
   "@adminBackupRunning": {
@@ -253,6 +769,10 @@
   "adminBackupStarted": "Backup started",
   "@adminBackupStarted": {
     "description": "Message after a backup was accepted."
+  },
+  "adminBackupStateCanceled": "canceled",
+  "@adminBackupStateCanceled": {
+    "description": "State of a backup that was canceled. Lower case and agreeing with the word for a backup: it sits in a comma-separated run of facts about one."
   },
   "adminBackupStateDone": "done",
   "@adminBackupStateDone": {
@@ -277,6 +797,128 @@
   "adminBackupTriggerScheduled": "scheduled",
   "@adminBackupTriggerScheduled": {
     "description": "Says a backup came from the maintenance timetable. Lower case and agreeing with the word for a backup: it sits in a comma-separated run of facts about one."
+  },
+  "adminBackupUnread": "{count, plural, =1{1 file or folder in {name} could not be read} other{{count} files or folders in {name} could not be read}}: {files}",
+  "@adminBackupUnread": {
+    "description": "Files and folders the server could not read, which the archive lacks, and the first few of their paths, a folder with a slash after it.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      },
+      "name": {
+        "type": "String",
+        "example": "Music"
+      },
+      "files": {
+        "type": "String",
+        "example": "a.flac, b.flac"
+      }
+    }
+  },
+  "adminBackupUnreadKept": "Some of them are in its archive of {date}, which is kept for them",
+  "@adminBackupUnreadKept": {
+    "description": "After the files a backup could not read: an older archive holds some of them and is kept.",
+    "placeholders": {
+      "date": {
+        "type": "String",
+        "example": "Mar 3, 2026"
+      }
+    }
+  },
+  "adminBackupUnreadKeptSeveral": "Some of them are in {archives} older archives, {size}, the oldest of {date}, which are kept for them",
+  "@adminBackupUnreadKeptSeveral": {
+    "description": "After the files a backup could not read: several older archives hold some of them and are kept.",
+    "placeholders": {
+      "archives": {
+        "type": "int",
+        "example": "3"
+      },
+      "size": {
+        "type": "String",
+        "example": "1.8 TB"
+      },
+      "date": {
+        "type": "String",
+        "example": "Mar 3, 2026"
+      }
+    }
+  },
+  "adminBackupUnreadMore": "{files} and {count} more",
+  "@adminBackupUnreadMore": {
+    "description": "The first few files or folders a backup could not read, then how many more.",
+    "placeholders": {
+      "files": {
+        "type": "String",
+        "example": "a.flac, b.flac, c.flac"
+      },
+      "count": {
+        "type": "int",
+        "example": "17"
+      }
+    }
+  },
+  "adminBackupWhyCanceled": "canceled",
+  "@adminBackupWhyCanceled": {
+    "description": "Why a library is not in a backup: the backup was canceled."
+  },
+  "adminBackupWhyEmpty": "folder empty",
+  "@adminBackupWhyEmpty": {
+    "description": "Why a library is not in a backup: its folder holds nothing, as an unmounted drive does."
+  },
+  "adminBackupWhyFailed": "failed",
+  "@adminBackupWhyFailed": {
+    "description": "Why a library is not in a backup, where the server gave no reason."
+  },
+  "adminBackupWhyMissing": "archive missing from the backup folder",
+  "@adminBackupWhyMissing": {
+    "description": "Why a backup no longer holds a library: its archive file is gone from the folder."
+  },
+  "adminBackupWhyNoFiles": "nothing in it",
+  "@adminBackupWhyNoFiles": {
+    "description": "Why a library is not in a backup: it holds no files. Not a problem."
+  },
+  "adminBackupWhyNoLibrary": "no library of that name here any more",
+  "@adminBackupWhyNoLibrary": {
+    "description": "Why a library is not in a backup: the server has none of that name now."
+  },
+  "adminBackupWhyNoRoom": "no room, it needed {need} with {free} free",
+  "@adminBackupWhyNoRoom": {
+    "description": "Why a library is not in a backup: it did not fit. Both sizes are already formatted.",
+    "placeholders": {
+      "need": {
+        "type": "String",
+        "example": "8.2 GB"
+      },
+      "free": {
+        "type": "String",
+        "example": "1.1 GB"
+      }
+    }
+  },
+  "adminBackupWhyNoRoomUnsaid": "no room for it where backups are kept",
+  "@adminBackupWhyNoRoomUnsaid": {
+    "description": "Why a library is not in a backup: it did not fit, and the sizes are not known, as where a quota filled up."
+  },
+  "adminBackupWhyNotReached": "not reached",
+  "@adminBackupWhyNotReached": {
+    "description": "Why a library is not in a backup that ended before reaching it."
+  },
+  "adminBackupWhyRemoved": "archive removed",
+  "@adminBackupWhyRemoved": {
+    "description": "Why a backup no longer holds a library: its archive was deleted, by hand or by retention."
+  },
+  "adminBackupWhyTooBig": "the backup disk takes no file this big (FAT32 stops at 4 GB)",
+  "@adminBackupWhyTooBig": {
+    "description": "Why a library is not in a backup: the disk backups are kept on takes no file of that size."
+  },
+  "adminBackupWhyUnreachable": "folder out of reach",
+  "@adminBackupWhyUnreachable": {
+    "description": "Why a library is not in a backup. Lower case: it follows the library name and a colon."
+  },
+  "adminBackupsEarlierTitle": "Earlier backups",
+  "@adminBackupsEarlierTitle": {
+    "description": "Heading over the list of backups on the admin backups page, all but the newest, which stands under the buttons."
   },
   "adminBackupsEmpty": "No backups yet",
   "@adminBackupsEmpty": {
@@ -1600,7 +2242,7 @@
   "@adminLibraryRemoveAction": {
     "description": "Confirm button of the remove-library dialog."
   },
-  "adminLibraryRemoveBody": "Files stay on disk. Items with no other copy are archived until the folder returns. Type the library's name to confirm.",
+  "adminLibraryRemoveBody": "Files stay on disk. Items with no other copy are archived and backups skip it. Adding it again under this name undoes both. Type it.",
   "@adminLibraryRemoveBody": {
     "description": "Body of the remove-library dialog, which asks for the library's name typed back."
   },
@@ -1836,21 +2478,191 @@
       }
     }
   },
-  "adminRestoreKeyfileMatches": "The secrets keyfile matches. Sealed secrets survive.",
-  "@adminRestoreKeyfileMatches": {
-    "description": "Verdict in the staged-restore dialog when the archive's keyfile is this server's."
+  "adminRestoreFilesAction": "Restore files",
+  "@adminRestoreFilesAction": {
+    "description": "Confirming button of the restore-files dialog."
   },
-  "adminRestoreKeyfileMismatch": "The secrets keyfile does not match this server. The sealed secrets below are lost.",
+  "adminRestoreFilesAfter": "After the restart, put those files back with Restore files.",
+  "@adminRestoreFilesAfter": {
+    "description": "In the staged-restore dialog: the restore takes the databases alone. 'Restore files' is the menu item's name."
+  },
+  "adminRestoreFilesBody": "Puts back missing files, including any deleted since the backup, on purpose or not. Files that are there stay, and nothing is deleted.",
+  "@adminRestoreFilesBody": {
+    "description": "What restoring files does."
+  },
+  "adminRestoreFilesChoose": "Choose a library",
+  "@adminRestoreFilesChoose": {
+    "description": "The library menu of the restore dialog before one is chosen."
+  },
+  "adminRestoreFilesEmptyWarning": "This folder is empty. If its drive is not connected, connect it first.",
+  "@adminRestoreFilesEmptyWarning": {
+    "description": "Warning under a library whose folder stands empty."
+  },
+  "adminRestoreFilesGoesTo": "Goes to {path}",
+  "@adminRestoreFilesGoesTo": {
+    "description": "Where a library's files are put back.",
+    "placeholders": {
+      "path": {
+        "type": "String",
+        "example": "/srv/music"
+      }
+    }
+  },
+  "adminRestoreFilesInto": "Put into",
+  "@adminRestoreFilesInto": {
+    "description": "Label of the menu choosing the library the files of an archive go into, where no library here has its name."
+  },
+  "adminRestoreFilesIntoSpoken": "Where the files of {library} go",
+  "@adminRestoreFilesIntoSpoken": {
+    "description": "What a screen reader hears on the menu choosing the library the files of an archive go into.",
+    "placeholders": {
+      "library": {
+        "type": "String",
+        "example": "Music"
+      }
+    }
+  },
+  "adminRestoreFilesLoadError": "Could not load the libraries",
+  "@adminRestoreFilesLoadError": {
+    "description": "Title of the error state in the restore-files dialog."
+  },
+  "adminRestoreFilesNoPodcasts": "Podcasts are turned off on this server",
+  "@adminRestoreFilesNoPodcasts": {
+    "description": "Restore files dialog, on the row of a podcast archive when this server keeps no podcast downloads."
+  },
+  "adminRestoreFilesOutOfReach": "Its folder is out of reach",
+  "@adminRestoreFilesOutOfReach": {
+    "description": "Why files cannot be put back into a library whose folder the server cannot reach."
+  },
+  "adminRestoreFilesReadOnly": "That library is read-only",
+  "@adminRestoreFilesReadOnly": {
+    "description": "Why files cannot be put back into a library."
+  },
+  "adminRestoreFilesRunningError": "Another file restore is still running. Try again once it has finished.",
+  "@adminRestoreFilesRunningError": {
+    "description": "Refusal of a restore of files while another runs."
+  },
+  "adminRestoreFilesStarted": "Restoring files",
+  "@adminRestoreFilesStarted": {
+    "description": "Message after a restore of files was queued."
+  },
+  "adminRestoreFilesTitle": "Restore files",
+  "@adminRestoreFilesTitle": {
+    "description": "Title of the dialog putting library files back."
+  },
+  "adminRestoreFromOlderToo": "{archives, plural, =1{Restore the files from that one too} other{Restore the files from those too}}",
+  "@adminRestoreFromOlderToo": {
+    "description": "In a restore dialog, after files that could not be read, some of which older archives hold.",
+    "placeholders": {
+      "archives": {
+        "type": "int",
+        "example": "1"
+      }
+    }
+  },
+  "adminRestoreHolds": "This backup holds",
+  "@adminRestoreHolds": {
+    "description": "Heading in the staged-restore dialog over what the backup has."
+  },
+  "adminRestoreHoldsLibrary": "{name}: {files, plural, =1{1 file} other{{files} files}}, {size}, archived {date}",
+  "@adminRestoreHoldsLibrary": {
+    "description": "One library's archive in the staged-restore dialog.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Music"
+      },
+      "files": {
+        "type": "int",
+        "example": "1204"
+      },
+      "size": {
+        "type": "String",
+        "example": "8.2 GB"
+      },
+      "date": {
+        "type": "String",
+        "example": "Jul 1, 2026"
+      }
+    }
+  },
+  "adminRestoreKeyfileMatches": "This server's key opens the stored passwords and tokens, so they survive. There is no key to copy.",
+  "@adminRestoreKeyfileMatches": {
+    "description": "Verdict in the staged-restore dialog when this server's secrets key is the one the backup's stored credentials were sealed with."
+  },
+  "adminRestoreKeyfileMismatch": "This server's key does not open the stored passwords and tokens. Before the restart, set WAXDECK_SECRET_KEY to the old server's key (its variable, or the text in its secret.key), or, with no variable set here, copy its secret.key into this data directory. Otherwise what is listed is lost and has to be entered again.",
   "@adminRestoreKeyfileMismatch": {
-    "description": "Verdict in the staged-restore dialog when the archive's keyfile belongs to another server."
+    "description": "Verdict in the staged-restore dialog when this server's secrets key is not the one the backup's stored credentials were sealed with. secret.key is the key's file name."
+  },
+  "adminRestoreLacks": "{name} {count, plural, =1{lacks 1 file its archive of {date} holds. Restore the file from that one too} other{lacks {count} files its archive of {date} holds. Restore the files from that one too}}",
+  "@adminRestoreLacks": {
+    "description": "In the staged-restore dialog: this backup lacks files of a library that an older archive holds.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Music"
+      },
+      "count": {
+        "type": "int",
+        "example": "240"
+      },
+      "date": {
+        "type": "String",
+        "example": "Mar 3, 2026"
+      }
+    }
+  },
+  "adminRestoreLacksKept": "{name} {count, plural, =1{lacks 1 file its archive of {date} holds, which is kept for it. Restore the file from that one too} other{lacks {count} files its archive of {date} holds, which is kept for them. Restore the files from that one too}}",
+  "@adminRestoreLacksKept": {
+    "description": "In the staged-restore dialog: this backup lacks files of a library that an older archive holds, which is kept for them.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Music"
+      },
+      "count": {
+        "type": "int",
+        "example": "240"
+      },
+      "date": {
+        "type": "String",
+        "example": "Mar 3, 2026"
+      }
+    }
+  },
+  "adminRestoreLacksSeveral": "{name} {count, plural, =1{lacks 1 file that {archives} older archives hold, which are kept for it. Restore the file from those too} other{lacks {count} files that {archives} older archives hold, which are kept for them. Restore the files from those too}}",
+  "@adminRestoreLacksSeveral": {
+    "description": "In the staged-restore dialog: this backup lacks files of a library that several older archives hold.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Music"
+      },
+      "count": {
+        "type": "int",
+        "example": "240"
+      },
+      "archives": {
+        "type": "int",
+        "example": "6"
+      }
+    }
+  },
+  "adminRestoreLeftOut": "Not in this backup",
+  "@adminRestoreLeftOut": {
+    "description": "Heading in the staged-restore dialog over the libraries whose files the backup does not hold."
+  },
+  "adminRestoreLeftOutNote": "Their files have to be on the disk already.",
+  "@adminRestoreLeftOutNote": {
+    "description": "Under the names of libraries the backup does not hold."
   },
   "adminRestoreLostWithRestore": "Lost with the restore",
   "@adminRestoreLostWithRestore": {
     "description": "Heading over the list of sealed secrets a restore cannot carry across."
   },
-  "adminRestoreNoKeyfile": "The archive has no secrets keyfile. Sealed secrets are lost.",
+  "adminRestoreNoKeyfile": "This server has no secrets key. Before the restart, set WAXDECK_SECRET_KEY to the old server's key (its variable, or the text in its secret.key), or copy its secret.key into this data directory. Otherwise stored passwords and tokens are lost and have to be entered again.",
   "@adminRestoreNoKeyfile": {
-    "description": "Verdict in the staged-restore dialog when the archive carries no keyfile. Sealed secrets are stored credentials the server can only read with the key they were sealed with."
+    "description": "Verdict in the staged-restore dialog when this server has no secrets key. secret.key is the file name of the old server's."
   },
   "adminRestoreStagedBanner": "A restore of {backupId} is staged. It applies at the next server restart.",
   "@adminRestoreStagedBanner": {
@@ -1865,6 +2677,20 @@
   "adminRestoreStagedTitle": "Restore staged",
   "@adminRestoreStagedTitle": {
     "description": "Title of the dialog shown once a restore has been staged."
+  },
+  "adminRestoreUnread": "{count, plural, =1{1 file or folder of {name} could not be read} other{{count} files or folders of {name} could not be read}}",
+  "@adminRestoreUnread": {
+    "description": "In the staged-restore dialog: what a library's archive lacks.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      },
+      "name": {
+        "type": "String",
+        "example": "Music"
+      }
+    }
   },
   "adminRoleAdmin": "admin",
   "@adminRoleAdmin": {
@@ -2438,6 +3264,10 @@
       }
     }
   },
+  "adminTileBackupIncomplete": "Not everything was backed up",
+  "@adminTileBackupIncomplete": {
+    "description": "Caption of the backup tile when the newest backup left something out."
+  },
   "adminTileChecked": "{checked} of {total} checked",
   "@adminTileChecked": {
     "description": "Caption of the health tile, saying how much of the library the score covers.",
@@ -2500,13 +3330,13 @@
       }
     }
   },
-  "adminTileNoArchive": "No archive yet",
-  "@adminTileNoArchive": {
-    "description": "Caption of the backup tile when the server has never made one."
-  },
   "adminTileNone": "None",
   "@adminTileNone": {
     "description": "Stands in for the last backup's age when the server has never made one. Agrees with the word for a backup in this language."
+  },
+  "adminTileNotBackedUp": "Not backed up yet",
+  "@adminTileNotBackedUp": {
+    "description": "Under \"None\" on the Last backup tile: this server has made no backup. An archive that was uploaded does not count."
   },
   "adminTileNotScheduled": "Not scheduled",
   "@adminTileNotScheduled": {
@@ -4755,6 +5585,20 @@
       }
     }
   },
+  "bytesTb": "{terabytes} TB",
+  "@bytesTb": {
+    "description": "A file size in terabytes, to one decimal. TB is the unit abbreviation; translate it only where the language uses another.",
+    "placeholders": {
+      "terabytes": {
+        "type": "double",
+        "format": "decimalPatternDigits",
+        "optionalParameters": {
+          "decimalDigits": 1
+        },
+        "example": "1.8"
+      }
+    }
+  },
   "commonCancel": "Cancel",
   "@commonCancel": {
     "description": "Button that closes a dialog or sheet without doing what it asked about."
@@ -5507,6 +6351,20 @@
       }
     }
   },
+  "errorBackupFolderUnwritable": "The server cannot write to its backup folder, so nothing was changed. Check that its drive is connected and mounted, then the folder's owner and permissions.",
+  "@errorBackupFolderUnwritable": {
+    "description": "Error sentence for `storage-unwritable` when the params name the reason backup-folder."
+  },
+  "errorBackupUploadTooBig": "That archive is over {limit}, the most that can be uploaded. Copy it into the backup folder on the server, where the backups screen lists it.",
+  "@errorBackupUploadTooBig": {
+    "description": "Error sentence for `quota-exceeded` when the params name the reason backup-upload.",
+    "placeholders": {
+      "limit": {
+        "type": "String",
+        "example": "16.0 GB"
+      }
+    }
+  },
   "errorBookToolCopyElsewhere": "This book has a copy at {copy}, which would be left as the book. Delete the copy, or keep the originals.",
   "@errorBookToolCopyElsewhere": {
     "description": "Error sentence for a book merge or split refused with `conflict` and the params' reason copy-elsewhere, when the copy's library has no name to give.",
@@ -5703,6 +6561,16 @@
   "@errorJobRunsToEnd": {
     "description": "Error sentence for a cancel refused with `conflict` and the params' reason job-runs-to-end: a library job that always finishes once started (a kind change, a library removal, an organize run, the rescan that applies a library's new media type, or marking a library's gone files missing)."
   },
+  "errorLibraryUnreachable": "The folder of {library} is out of reach on the server, so nothing was changed. Check that its drive is connected.",
+  "@errorLibraryUnreachable": {
+    "description": "Error sentence for `conflict` when the params say a library folder cannot be reached.",
+    "placeholders": {
+      "library": {
+        "type": "String",
+        "example": "Music"
+      }
+    }
+  },
   "errorListTooLong": "That playlist lists more videos than a mirror can follow. Use Append, or a shorter playlist.",
   "@errorListTooLong": {
     "description": "Error sentence for `invalid-request` when the params' reason is list-too-long: a mirror sync, or its preview, of a source playlist longer than one sync reads. Append is the sync mode's label in the sync sheet."
@@ -5722,6 +6590,16 @@
   "errorNetwork": "Could not reach the server. Check the connection and try again.",
   "@errorNetwork": {
     "description": "Error sentence for the client's own `transport` code: the request never reached a server that could answer it."
+  },
+  "errorNoLibrary": "This server has no library named {library}. Choose the one its files go into.",
+  "@errorNoLibrary": {
+    "description": "Error sentence for a file restore refused with `conflict` and the params' reason no-library: the library of the archive's name is not on this server.",
+    "placeholders": {
+      "library": {
+        "type": "String",
+        "example": "Music"
+      }
+    }
   },
   "errorNoSession": "That device is no longer playing this session.",
   "@errorNoSession": {
@@ -5754,6 +6632,54 @@
   "errorReadOnly": "The server or this library is read-only right now, so nothing can be changed.",
   "@errorReadOnly": {
     "description": "Error sentence for the spec code `read-only`: reads and playback keep working."
+  },
+  "errorRestoreFull": "There is no room in {library} for the files still missing.",
+  "@errorRestoreFull": {
+    "description": "Why a file restore failed: the library ran out of room, or a quota did, and the figures are not known.",
+    "placeholders": {
+      "library": {
+        "type": "String",
+        "example": "Music"
+      }
+    }
+  },
+  "errorRestoreFullNeeds": "There is no room in {library} for the files still missing: they need {need} and {free} is free.",
+  "@errorRestoreFullNeeds": {
+    "description": "Why a file restore failed: the library had no room for what it lacks.",
+    "placeholders": {
+      "library": {
+        "type": "String",
+        "example": "Music"
+      },
+      "need": {
+        "type": "String",
+        "example": "8.2 GB"
+      },
+      "free": {
+        "type": "String",
+        "example": "1.1 GB"
+      }
+    }
+  },
+  "errorRestoreLibraryUnreachable": "The folder of {library} is out of reach on the server, so the restore stopped. Check that its drive is connected.",
+  "@errorRestoreLibraryUnreachable": {
+    "description": "Why a file restore failed: the library folder went out of reach.",
+    "placeholders": {
+      "library": {
+        "type": "String",
+        "example": "Music"
+      }
+    }
+  },
+  "errorRestoreUnwritable": "The server cannot write to the folder of {library}, so the restore stopped. Check its ownership, permissions and mount.",
+  "@errorRestoreUnwritable": {
+    "description": "Why a file restore failed: the library folder refused a write.",
+    "placeholders": {
+      "library": {
+        "type": "String",
+        "example": "Music"
+      }
+    }
   },
   "errorReviewBusy": "This entry is being decided. Try again shortly.",
   "@errorReviewBusy": {
@@ -5850,6 +6776,20 @@
   "errorStorageFull": "The server has no room for this right now. Ask whoever runs it.",
   "@errorStorageFull": {
     "description": "Error sentence for the spec code `storage-full`: the server's own disk, not the reader's allowance, so there is nothing they can clear."
+  },
+  "errorStorageFullNeeds": "The server has no room for this: it needs {need} and {free} is free.",
+  "@errorStorageFullNeeds": {
+    "description": "Error sentence for `storage-full` when the params say how much was needed and how much is free.",
+    "placeholders": {
+      "need": {
+        "type": "String",
+        "example": "8.2 GB"
+      },
+      "free": {
+        "type": "String",
+        "example": "1.1 GB"
+      }
+    }
   },
   "errorStorageUnwritable": "The server cannot write to that library's folder, so nothing was changed. Check the folder's ownership and permissions.",
   "@errorStorageUnwritable": {
@@ -8999,11 +9939,11 @@
   "@notifBackupCompletedTitle": {
     "description": "Switch label for the `backup-completed` notification."
   },
-  "notifBackupFailedHelp": "A backup attempt failed",
+  "notifBackupFailedHelp": "A backup failed, or could not take everything asked",
   "@notifBackupFailedHelp": {
     "description": "What the `backup-failed` notification is about. Not drawn in the event checklist, where the title says it; the inbox row's line when the server sends no body."
   },
-  "notifBackupFailedTitle": "Backup failed",
+  "notifBackupFailedTitle": "Backup failed or incomplete",
   "@notifBackupFailedTitle": {
     "description": "Switch label for the `backup-failed` notification."
   },
@@ -9159,7 +10099,7 @@
   "@notifSubscriptionFailedTitle": {
     "description": "Switch label for the `subscription-failed` notification, and the heading of its inbox row: a subscription change a gpodder client asked for was not made, a feed that did not subscribe or any change from an account that may not change its subscriptions."
   },
-  "notifToolTaskFailedHelp": "A book merge, split or CUE split failed",
+  "notifToolTaskFailedHelp": "A merge, split, CUE split or file restore failed",
   "@notifToolTaskFailedHelp": {
     "description": "What the tool-task-failed notification is about, in a delivery target's event checklist."
   },
@@ -17607,6 +18547,20 @@
       }
     }
   },
+  "toolsActivityRestoring": "Putting files back",
+  "@toolsActivityRestoring": {
+    "description": "What a running file restore is doing."
+  },
+  "toolsActivityRestoringTitled": "Putting files back: {title}",
+  "@toolsActivityRestoringTitled": {
+    "description": "What a running file restore is doing, naming the library in hand.",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Music"
+      }
+    }
+  },
   "toolsActivityStalled": "No activity for {minutes} min",
   "@toolsActivityStalled": {
     "description": "Caption on a running task whose last sign of work is more than two minutes old; {minutes} is how long. Min is the unit abbreviation.",
@@ -18209,6 +19163,98 @@
       }
     }
   },
+  "toolsRestoreFilesCounts": "{name}: {restored, plural, =1{1 put back} other{{restored} put back}}, {kept, plural, =1{1 there already} other{{kept} there already}}",
+  "@toolsRestoreFilesCounts": {
+    "description": "What a file restore did in one library: how many files it put back and how many were there already.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Music"
+      },
+      "restored": {
+        "type": "int",
+        "example": "12"
+      },
+      "kept": {
+        "type": "int",
+        "example": "1192"
+      }
+    }
+  },
+  "toolsRestoreFilesCountsOf": "{name}: {restored} of {files} put back, {kept, plural, =1{1 there already} other{{kept} there already}}",
+  "@toolsRestoreFilesCountsOf": {
+    "description": "What a file restore has done in one library while some of its files are still missing.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Music"
+      },
+      "restored": {
+        "type": "int",
+        "example": "1200"
+      },
+      "files": {
+        "type": "int",
+        "example": "40000"
+      },
+      "kept": {
+        "type": "int",
+        "example": "0"
+      }
+    }
+  },
+  "toolsRestoreFilesFailed": "{count, plural, =1{1 failed} other{{count} failed}}",
+  "@toolsRestoreFilesFailed": {
+    "description": "How many files a restore could not put back.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "toolsRestoreFilesFailure": "{name}: {error}",
+  "@toolsRestoreFilesFailure": {
+    "description": "One file a restore could not put back, with the server's reason.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "a/b.flac"
+      },
+      "error": {
+        "type": "String",
+        "example": "file name too long"
+      }
+    }
+  },
+  "toolsRestoreFilesInto": "{library} into {target}",
+  "@toolsRestoreFilesInto": {
+    "description": "A library of a backup whose files went into another library here.",
+    "placeholders": {
+      "library": {
+        "type": "String",
+        "example": "Music"
+      },
+      "target": {
+        "type": "String",
+        "example": "Tracks"
+      }
+    }
+  },
+  "toolsRestoreFilesNotReached": "{name}: not reached",
+  "@toolsRestoreFilesNotReached": {
+    "description": "A library a file restore ended before working on.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Music"
+      }
+    }
+  },
+  "toolsRestoreFilesScan": "A scan follows",
+  "@toolsRestoreFilesScan": {
+    "description": "Said after a restore of files into a library: the server scans it next."
+  },
   "toolsRootEmpty": "folder empty",
   "@toolsRootEmpty": {
     "description": "Marker in a finished scan's result: a library's folder stood empty where the catalog knows files (a drive that is not mounted, say), so nothing under it was marked missing. Lower case: it sits in a comma-separated run of counters."
@@ -18447,6 +19493,10 @@
   "@toolsTaskPlaylistSync": {
     "description": "Name of the task that reconciles a playlist bound to an external source: enumerate, download what is new, and update membership."
   },
+  "toolsTaskRestoreFiles": "Restore files",
+  "@toolsTaskRestoreFiles": {
+    "description": "A task putting library files back from a backup."
+  },
   "toolsTaskTitled": "{task}: {title}",
   "@toolsTaskTitled": {
     "description": "A tool task row's title: what the task does, then the title of the book or album it works on, as it was when the task was queued.",
@@ -18529,6 +19579,10 @@
       }
     }
   },
+  "toolsWaitBackupUnavailable": "Waiting for the backup folder, which is out of reach or lacks the archive.",
+  "@toolsWaitBackupUnavailable": {
+    "description": "Why a waiting task waits: the backup folder does not answer or does not hold the archive, as when its drive is not there."
+  },
   "toolsWaitCatalogBusy": "Another job holds the catalog.",
   "@toolsWaitCatalogBusy": {
     "description": "Why a waiting task waits: another catalog job holds the catalog."
@@ -18574,6 +19628,10 @@
   "toolsWaitReadOnly": "A library it works in is read-only. Turn that off for it or the server.",
   "@toolsWaitReadOnly": {
     "description": "Why a waiting task waits: a library it works in, or the whole server, is in read-only mode."
+  },
+  "toolsWaitRestoreLibraryUnavailable": "Waiting for the library's folder. Is its drive connected?",
+  "@toolsWaitRestoreLibraryUnavailable": {
+    "description": "Why a waiting file restore waits: the drive of the library it puts files into is not there."
   },
   "toolsWaitSourceRetry": "The source had a problem. It will try again.",
   "@toolsWaitSourceRetry": {

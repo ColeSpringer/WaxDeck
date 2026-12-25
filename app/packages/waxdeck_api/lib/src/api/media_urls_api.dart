@@ -39,7 +39,7 @@ abstract interface class MediaUrlsApi {
   /// URL of `GET /admin/backups/{backupId}/archive`, for opening in a
   /// browser or handing to a download manager; the bytes are never
   /// pulled through this client.
-  String backupArchiveUrl(String backupId);
+  String backupArchiveUrl(String backupId, {String? library});
 
   /// The two requests a client that is about to stop existing has to
   /// get out, already addressed, encoded, and carrying whatever

@@ -54,6 +54,7 @@ String _typeLabel(
         ? l10n.toolsTaskGenreNormalizePreview
         : l10n.toolsTaskGenreNormalize,
   'catalog-repair' => l10n.toolsTaskCatalogRepair,
+  'restore-files' => l10n.toolsTaskRestoreFiles,
   'health-fix' => switch (summary?['rule']) {
     final String rule => l10n.toolsTaskHealthFix(
       healthRuleName(l10n, rule) ?? rule,
@@ -328,6 +329,7 @@ class _TaskRow extends ConsumerWidget {
   WaxGlyph get _glyph => switch (task.type) {
     'book-merge' || 'book-split' => WaxIcons.audiobooks,
     'cue-split' => WaxIcons.music,
+    'restore-files' => WaxIcons.archive,
     _ => WaxIcons.library,
   };
 
@@ -382,21 +384,29 @@ class _TaskRow extends ConsumerWidget {
   /// Why a waiting task waits, and what would end it where that takes
   /// somebody; a cause this app has no sentence for reads as passing,
   /// with the server's words under it.
-  static String _waitSentence(AppLocalizations l10n, String reason) =>
-      switch (reason) {
-        'catalog-busy' => l10n.toolsWaitCatalogBusy,
-        'catalog-maintenance' => l10n.toolsWaitCatalogMaintenance,
-        'read-only' => l10n.toolsWaitReadOnly,
-        'storage-unwritable' => l10n.toolsWaitStorageUnwritable,
-        'engine-unavailable' => l10n.toolsWaitEngineUnavailable,
-        'library-unavailable' => l10n.toolsWaitLibraryUnavailable,
-        'put-back-blocked' => l10n.toolsWaitPutBackBlocked,
-        'stopped' => l10n.toolsWaitStopped,
-        'source-retry' => l10n.toolsWaitSourceRetry,
-        'rate-limited' => l10n.toolsWaitRateLimited,
-        'other-downloads' => l10n.toolsWaitOtherDownloads,
-        _ => l10n.toolsWaitOther,
-      };
+  static String _waitSentence(
+    AppLocalizations l10n,
+    String type,
+    String reason,
+  ) => switch (reason) {
+    // A file restore has no engine to open the folder: the drive is
+    // not there.
+    'library-unavailable' when type == 'restore-files' =>
+      l10n.toolsWaitRestoreLibraryUnavailable,
+    'catalog-busy' => l10n.toolsWaitCatalogBusy,
+    'catalog-maintenance' => l10n.toolsWaitCatalogMaintenance,
+    'read-only' => l10n.toolsWaitReadOnly,
+    'storage-unwritable' => l10n.toolsWaitStorageUnwritable,
+    'engine-unavailable' => l10n.toolsWaitEngineUnavailable,
+    'library-unavailable' => l10n.toolsWaitLibraryUnavailable,
+    'backup-unavailable' => l10n.toolsWaitBackupUnavailable,
+    'put-back-blocked' => l10n.toolsWaitPutBackBlocked,
+    'stopped' => l10n.toolsWaitStopped,
+    'source-retry' => l10n.toolsWaitSourceRetry,
+    'rate-limited' => l10n.toolsWaitRateLimited,
+    'other-downloads' => l10n.toolsWaitOtherDownloads,
+    _ => l10n.toolsWaitOther,
+  };
 
   /// The bar's fill, or null for one that sweeps: it fills from the
   /// reported percentage once the task reports anything, activity or a
@@ -442,6 +452,10 @@ class _TaskRow extends ConsumerWidget {
         title == null
             ? l10n.toolsActivityProcessing
             : l10n.toolsActivityProcessingTitled(title),
+      'restoring' =>
+        title == null
+            ? l10n.toolsActivityRestoring
+            : l10n.toolsActivityRestoringTitled(title),
       'downloading' => switch ((place, title)) {
         (final int n, final String t) =>
           l10n.toolsActivityDownloadingCountTitled(n, total!, t),
@@ -486,9 +500,71 @@ class _TaskRow extends ConsumerWidget {
     'skipped',
   };
 
+  /// What a file restore did, library by library: a line of counts, then
+  /// the first few files it could not put back. One that ended short of a
+  /// library says it never came to it.
+  List<String> _restored(AppLocalizations l10n) {
+    final ended = task.state == 'failed' || task.state == 'canceled';
+    final lines = <String>[];
+    for (final library in _restoreLibraries) {
+      final name = switch (library['into']) {
+        final String into when into != library['library'] =>
+          l10n.toolsRestoreFilesInto('${library['library']}', into),
+        _ => '${library['library']}',
+      };
+      final files = summaryCount(library['files']);
+      if (files == null) {
+        if (ended) lines.add(l10n.toolsRestoreFilesNotReached(name));
+        continue;
+      }
+      final restored = summaryCount(library['restored']) ?? 0;
+      final kept = summaryCount(library['kept']) ?? 0;
+      // While files are still missing, out of how many the archive holds.
+      final short = task.state != 'done' && files > restored + kept;
+      lines.add(
+        l10n.sentences([
+          short
+              ? l10n.toolsRestoreFilesCountsOf(name, restored, files, kept)
+              : l10n.toolsRestoreFilesCounts(name, restored, kept),
+          if (summaryCount(library['failed']) case final failed?
+              when failed > 0)
+            l10n.toolsRestoreFilesFailed(failed),
+          if (library['scanStarted'] == true) l10n.toolsRestoreFilesScan,
+        ]),
+      );
+      if (library['failures'] case final List<Object?> failures) {
+        for (final failure in failures) {
+          if (failure is Map) {
+            lines.add(
+              l10n.toolsRestoreFilesFailure(
+                '${failure['name']}',
+                '${failure['error']}',
+              ),
+            );
+          }
+        }
+      }
+    }
+    return lines;
+  }
+
+  /// The libraries a file restore was asked for.
+  Iterable<Map<Object?, Object?>> get _restoreLibraries =>
+      switch ((task.type, task.summary?['libraries'])) {
+        ('restore-files', final List<Object?> libraries) =>
+          libraries.whereType<Map<Object?, Object?>>(),
+        _ => const [],
+      };
+
   /// The summary as a report, or null when it holds no key past those.
   Map<String, Object?>? get _report {
     final summary = task.summary;
+    // A file restore is queued naming its libraries: until it has worked
+    // on one, that is all it holds.
+    if (task.type == 'restore-files' &&
+        !_restoreLibraries.any((library) => library['files'] != null)) {
+      return null;
+    }
     final download = task.type == 'acquire';
     if (summary == null ||
         summary.keys.every(
@@ -901,16 +977,20 @@ class _TaskRow extends ConsumerWidget {
             !(task.errorCode == 'internal' && (error?.isNotEmpty ?? false))
         ? task.errorCode
         : null;
+    final stopped = code == null || task.type != 'restore-files'
+        ? null
+        : explainRestoreStopped(l10n, code, task.errorParams);
     final headline = code == null
         ? null
-        : explainError(
-            l10n,
-            WaxDeckApiException(
-              code: code,
-              message: error ?? '',
-              params: task.errorParams,
-            ),
-          );
+        : stopped ??
+              explainError(
+                l10n,
+                WaxDeckApiException(
+                  code: code,
+                  message: error ?? '',
+                  params: task.errorParams,
+                ),
+              );
     final coded = headline != null && headline.isNotEmpty;
     final activity = running && task.state == 'running' ? task.activity : null;
     final activityCaption = activity == null
@@ -1033,7 +1113,7 @@ class _TaskRow extends ConsumerWidget {
                     if (waitReason != null) ...<Widget>[
                       const SizedBox(height: WaxSpace.s4),
                       Text(
-                        _waitSentence(l10n, waitReason),
+                        _waitSentence(l10n, task.type, waitReason),
                         style: WaxType.caption.copyWith(
                           color: colors.textSecondary,
                         ),
@@ -1083,6 +1163,13 @@ class _TaskRow extends ConsumerWidget {
                         onTap: open?.go,
                       ),
                     ],
+                    for (final line in _restored(l10n))
+                      Text(
+                        line,
+                        style: WaxType.caption.copyWith(
+                          color: colors.textSecondary,
+                        ),
+                      ),
                     if (result != null) ...<Widget>[
                       const SizedBox(height: WaxSpace.s4),
                       Text(

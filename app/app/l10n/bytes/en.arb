@@ -56,5 +56,19 @@
         "example": "12.4"
       }
     }
+  },
+  "bytesTb": "{terabytes} TB",
+  "@bytesTb": {
+    "description": "A file size in terabytes, to one decimal. TB is the unit abbreviation; translate it only where the language uses another.",
+    "placeholders": {
+      "terabytes": {
+        "type": "double",
+        "format": "decimalPatternDigits",
+        "optionalParameters": {
+          "decimalDigits": 1
+        },
+        "example": "1.8"
+      }
+    }
   }
 }

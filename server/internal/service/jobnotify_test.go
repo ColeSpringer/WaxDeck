@@ -32,6 +32,20 @@ func addAdmin(t *testing.T, ctx context.Context, svc *Library, name string) *Use
 	return uc
 }
 
+// What a notice calls a size is what the app's screens call it
+// (formatBytes): GB here must not be another GB there.
+func TestSizesReadAsTheAppWritesThem(t *testing.T) {
+	t.Parallel()
+	for n, want := range map[int64]string{
+		0: "0 B", 1: "1 B", 1023: "1023 B", 1024: "1 KB", 640 << 10: "640 KB", 1 << 20: "1.0 MB", 12<<20 + 419431: "12.4 MB",
+		1 << 30: "1.0 GB", 16 << 30: "16.0 GB", 100 << 30: "100.0 GB", 1 << 40: "1.0 TB", 1843 << 30: "1.8 TB",
+	} {
+		if got := sizeWords(n); got != want {
+			t.Errorf("%d bytes read %q, want %q", n, got, want)
+		}
+	}
+}
+
 // inboxOf is every row in one account's inbox with an event among events.
 func inboxOf(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, events ...string) []InboxNotification {
 	t.Helper()

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -39,6 +40,7 @@ type coreConfig struct {
 	addr           string
 	webDir         string
 	dataDir        string
+	backupDir      string
 	libraryRoots   []root
 	scanOnStart    bool
 	resetCatalog   bool
@@ -161,6 +163,7 @@ func parseConfig(fs *flag.FlagSet, args []string, lookupEnv func(string) (string
 		addr       = fs.String("addr", envOr("WAXDECK_ADDR", ":4420"), "listen address")
 		webDir     = fs.String("web-dir", envOr("WAXDECK_WEB_DIR", ""), "serve the web UI from this directory instead of the embedded build (dev)")
 		dataDir    = fs.String("data-dir", envOr("WAXDECK_DATA_DIR", "./data"), "data directory (waxbin.db + waxdeck.db)")
+		backupDir  = fs.String("backup-dir", envOr("WAXDECK_BACKUP_DIR", ""), "directory backups are kept in, best on another disk than the data directory and big enough for the libraries whose files they take; one server's own (defaults to <data-dir>/backups)")
 		rootsFlag  = fs.String("library-roots", envOr("WAXDECK_LIBRARY_ROOTS", ""), "library roots as name=path pairs, comma separated; names must match the WaxFlow roots serving the same directories")
 		flowURL    = fs.String("flow-url", envOr("WAXDECK_FLOW_URL", ""), "WaxFlow sidecar base URL; one that is not answering is retried in the background while originals play directly, and /health reports it (empty serves originals directly: no transcoding or voice boost, and no joined or faded tracks in browsers and on cast speakers)")
 		flowAPIKey = fs.String("flow-api-key", envOr("WAXDECK_FLOW_API_KEY", ""), "API key WaxDeck presents to the WaxFlow sidecar")
@@ -261,6 +264,7 @@ func parseConfig(fs *flag.FlagSet, args []string, lookupEnv func(string) (string
 			addr:           *addr,
 			webDir:         *webDir,
 			dataDir:        *dataDir,
+			backupDir:      cmp.Or(*backupDir, filepath.Join(*dataDir, "backups")),
 			scanOnStart:    *scanStart,
 			resetCatalog:   *resetStale,
 			cookieSecure:   *cookieSec,

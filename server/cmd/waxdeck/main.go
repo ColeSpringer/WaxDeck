@@ -82,7 +82,7 @@ func run(fs *flag.FlagSet, args []string, lookupEnv func(string) (string, bool))
 		return fmt.Errorf("creating data dir: %w", err)
 	}
 
-	staged, err := applyStagedRestore(cfg.core.dataDir, log)
+	staged, err := applyStagedRestore(cfg.core.dataDir, cfg.core.backupDir, log)
 	if err != nil {
 		return err
 	}
@@ -104,7 +104,7 @@ func run(fs *flag.FlagSet, args []string, lookupEnv func(string) (string, bool))
 		return err
 	}
 	defer store.Close()
-	if err := settleStore(ctx, store, staged, log); err != nil {
+	if err := settleStore(ctx, store, staged); err != nil {
 		return err
 	}
 
@@ -149,8 +149,8 @@ func run(fs *flag.FlagSet, args []string, lookupEnv func(string) (string, bool))
 	if err != nil {
 		return err
 	}
-	backups, backupWake := startBackups(ctx, group, svc, cfg.core.dataDir, svcCfg.Sealer, staged, log)
-	startCron(ctx, group, svc, backups, log)
+	startBackups(ctx, group, svc, staged, log)
+	startCron(ctx, group, svc, log)
 	if svcCfg.PodcastDir != "" {
 		startPodcastWorkers(ctx, group, svc, cfg.podcasts, agent, log)
 	}
@@ -173,7 +173,7 @@ func run(fs *flag.FlagSet, args []string, lookupEnv func(string) (string, bool))
 	mux := newMux(ctx, group, cfg.core, muxDeps{
 		front: front, svc: svc, store: store, bridge: bridge, hub: hub,
 		sessions: sessions, oidc: oidc, media: media, shareTokens: shareTokens,
-		connectSvc: connectSvc, bases: bases, backups: backups, backupWake: backupWake,
+		connectSvc: connectSvc, bases: bases,
 		workerTokens: cfg.similarity.workerTokens, log: log,
 	})
 

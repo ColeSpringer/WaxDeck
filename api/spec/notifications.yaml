@@ -25,11 +25,15 @@ paths:
         reach the account that started the work: a catalog job (a scan,
         an analysis, an enrichment or organize run, emptying the
         trash) finished or failed, a book merge or split or a CUE split
-        failed or stopped for good (parked), a URL download failed, or
+        failed or stopped for good (parked), a URL download or a file
+        restore failed, or
         a playlist sync asked for with Sync now failed (one whose
         playlist or binding was removed meanwhile files nothing), or a
         health fix finished.
-        Work the server started on its own schedule notifies nobody.
+        Work the server started on its own schedule notifies nobody,
+        backups apart. `backup-failed` also says that a backup could not
+        take everything it was asked for, naming what it saved and what
+        it missed.
         `catalog-reset` says the server built a new catalog because the
         old one's schema was another release's; its body counts the
         libraries added from the console, which the audit log names.
@@ -665,8 +669,8 @@ components:
             the review entry (`rv-`) for `import-completed`, the catalog
             job (`jb-`) for `job-finished` and `job-failed`, the tool task
             (`tk-`) for `tool-task-failed` (a book merge or split, a CUE
-            split, a URL download or a playlist sync), the job or the
-            tool task that ran the fix for `health-fix-finished`, and the
+            split, a URL download, a playlist sync or a file restore),
+            the job or the tool task that ran the fix for `health-fix-finished`, and the
             pending account (`us-`) for `signup-requested`. Absent for
             other events that are about the server rather than an item,
             for `review-ready`, which counts the whole queue, for

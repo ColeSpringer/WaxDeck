@@ -304,9 +304,18 @@ mixin FakeAdmin on FakeRepositoryState implements AdminApi {
   /// How many times the settings were read.
   int adminSettingsReads = 0;
 
+  /// Holds a settings read until it completes.
+  Future<void>? adminSettingsGate;
+
+  /// Thrown by a settings read when set.
+  WaxDeckApiException? adminSettingsError;
+
   @override
   Future<AdminSettings> getAdminSettings() async {
     adminSettingsReads++;
+    await adminSettingsGate;
+    final error = adminSettingsError;
+    if (error != null) throw error;
     return adminSettings;
   }
 
@@ -320,6 +329,9 @@ mixin FakeAdmin on FakeRepositoryState implements AdminApi {
       sonicAnalysis: change.sonicAnalysis,
       backupKeepCount: change.backupKeepCount,
       backupKeepBytes: change.backupKeepBytes,
+      backupAudioKeepCount: change.backupAudioKeepCount,
+      backupAudioKeepBytes: change.backupAudioKeepBytes,
+      backupPlan: change.backupPlan,
       trashRetentionDays: change.trashRetentionDays,
       taskRetentionDays: change.taskRetentionDays,
       radioExternalArt: change.radioExternalArt,
@@ -444,6 +456,9 @@ mixin FakeAdmin on FakeRepositoryState implements AdminApi {
   int _backupSeq = 0;
   int createBackupCalls = 0;
 
+  /// The plan each backup was asked with, null for the saved one.
+  final List<BackupPlan?> createBackupPlans = [];
+
   @override
   Future<List<Backup>> listBackups() async {
     backupReads++;
@@ -456,10 +471,11 @@ mixin FakeAdmin on FakeRepositoryState implements AdminApi {
   int backupReads = 0;
 
   @override
-  Future<Backup> createBackup() async {
+  Future<Backup> createBackup({BackupPlan? plan}) async {
     final error = adminError;
     if (error != null) throw error;
     createBackupCalls++;
+    createBackupPlans.add(plan);
     final backup = Backup(
       id: 'ba-FAKE${_backupSeq++}',
       state: 'running',
@@ -484,16 +500,72 @@ mixin FakeAdmin on FakeRepositoryState implements AdminApi {
     return backup;
   }
 
+  /// What a backup can take, as [getBackupComponents] serves it.
+  BackupComponents backupComponents = const BackupComponents(
+    folder: '/data/backups',
+    folderWritable: true,
+    freeBytes: 40000000000,
+    databasesBytes: 200000000,
+    databasesNeedBytes: 400000000,
+    libraries: [],
+    maxUploadBytes: 17179869184,
+  );
+  int backupComponentReads = 0;
+
+  @override
+  Future<BackupComponents> getBackupComponents() async {
+    backupComponentReads++;
+    return backupComponents;
+  }
+
+  /// Ids canceled, in order.
+  final List<String> cancelBackupCalls = [];
+
+  @override
+  Future<Backup> cancelBackup(String backupId) async {
+    final error = adminError;
+    if (error != null) throw error;
+    cancelBackupCalls.add(backupId);
+    return getBackup(backupId);
+  }
+
+  /// What was asked back of a backup's files, by its id, in order.
+  final List<(String, List<BackupFilesTarget>)> restoreFilesCalls = [];
+
+  @override
+  Future<ToolTask> restoreBackupFiles(
+    String backupId, {
+    required List<BackupFilesTarget> libraries,
+  }) async {
+    final error = adminError;
+    if (error != null) throw error;
+    restoreFilesCalls.add((backupId, libraries));
+    return ToolTask(
+      id: 'tk-FAKE-RESTORE',
+      type: 'restore-files',
+      state: 'queued',
+      createdAt: DateTime.utc(2026, 7, 20, 13),
+    );
+  }
+
   /// Ids deleted, in order.
   final List<String> deleteBackupCalls = [];
 
+  /// The library whose archive alone went, beside each of
+  /// [deleteBackupCalls]; null for the whole backup.
+  final List<String?> deleteBackupLibraries = [];
+
   @override
-  Future<void> deleteBackup(String backupId) async {
+  Future<void> deleteBackup(String backupId, {String? library}) async {
     final error = adminError;
     if (error != null) throw error;
     deleteBackupCalls.add(backupId);
-    backupsById.remove(backupId);
+    deleteBackupLibraries.add(library);
+    if (library == null) backupsById.remove(backupId);
   }
+
+  /// What the next imported archive holds.
+  List<BackupPart> importedParts = const [];
 
   /// Byte counts of each imported archive, drained from its stream.
   final List<int> importBackupByteCounts = [];
@@ -516,6 +588,7 @@ mixin FakeAdmin on FakeRepositoryState implements AdminApi {
       trigger: 'imported',
       fileName: 'imported-$_backupSeq.zip',
       sizeBytes: received,
+      parts: importedParts,
       createdAt: DateTime.utc(2026, 7, 20, 12),
     );
     backupsById[backup.id] = backup;

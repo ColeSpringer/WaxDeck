@@ -30,6 +30,28 @@ func parseWith(args []string, vars map[string]string) (*config, error) {
 	return parseConfig(fs, args, envOf(vars))
 }
 
+// Backups are kept in the data directory until another folder is named.
+func TestWhereBackupsAreKept(t *testing.T) {
+	data := filepath.Join("srv", "data")
+	for _, c := range []struct {
+		args []string
+		vars map[string]string
+		want string
+	}{
+		{[]string{"-data-dir", data}, nil, filepath.Join(data, "backups")},
+		{[]string{"-data-dir", data}, map[string]string{"WAXDECK_BACKUP_DIR": "/backups"}, "/backups"},
+		{[]string{"-data-dir", data, "-backup-dir", "/mnt/usb"}, map[string]string{"WAXDECK_BACKUP_DIR": "/backups"}, "/mnt/usb"},
+	} {
+		cfg, err := parseWith(c.args, c.vars)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.core.backupDir != c.want {
+			t.Errorf("%v, %v: backups in %q, want %q", c.args, c.vars, cfg.core.backupDir, c.want)
+		}
+	}
+}
+
 // A variable beats its flag's default and the flag beats the variable,
 // for strings and typed values alike.
 func TestAFlagBeatsItsVariableAndAVariableBeatsTheDefault(t *testing.T) {

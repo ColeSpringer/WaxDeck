@@ -239,46 +239,174 @@ with how many files moved, were held back and failed.
 
 ## Backups and restore
 
-A backup is one zip archive holding both databases (the catalog via
-its own backup facility, the server database as a consistent
-snapshot). Media files are never included, nor are generated
-thumbnails: they live in `waxbin.db.thumbs` beside the catalog and are
-made again as covers are viewed. Nor are the review queue's picture
-folders in the data directory. Losing `candidate-covers` costs the
-candidates' covers, which the server fetches again for the entries
-still pending, and the pictures of entries whose files are still
-staged, which their rows go without until the files land. Losing
-`review-covers` costs the covers approvals replaced: reverting such an
-approval then leaves its cover in place. The encryption keyfile is
-excluded by design: an archive holding both the database and the key
-would be plaintext-equivalent for stored credentials, so keep the
-keyfile safe separately.
+A backup always holds the two databases, and the files of whichever
+libraries you choose.
 
-Back up on demand (Backups > Back up now) or on a schedule. Retention
-keeps the newest N archives and a total byte budget, both editable in
-settings; imported archives are exempt. Archives can be downloaded
-from the UI and uploaded to another server. Outcomes raise the
-`backup-completed` and `backup-failed` server notification events, so
-a schedule that quietly stops producing archives is a notification,
-not a surprise during a restore.
+**The databases** are one zip: the catalog (through its own backup
+facility) and the server database, as consistent snapshots. Your
+settings, accounts, playlists, play history, lyrics and artwork all live
+in them, so a backup without audio is everything but the audio. What
+they leave out is made again: thumbnails (`waxbin.db.thumbs`), and the
+review queue's picture folders in the data directory. Losing
+`candidate-covers` costs the candidates' covers, which the server
+fetches again for the entries still pending, and the pictures of entries
+whose files are still staged, which their rows go without until the
+files land. Losing `review-covers` costs the covers approvals replaced:
+reverting such an approval then leaves its cover in place. Uploads
+waiting for review are not in a backup either.
+
+**A library's files** are a zip of their own for each library, off until
+you turn it on under Backups > What to back up, the podcast downloads
+included. It takes everything in the library's folder: the audio and the
+covers, lyrics and other files beside it. It leaves out what a scan
+leaves out (links, the library's trash, recycle bins, snapshot and
+thumbnail folders of a NAS). The zip opens with any tool, the files
+under a folder named after the library.
+
+- **A library that has not changed is not copied again.** The backup
+  points at the archive it has, so a weekly schedule over a library that
+  stands still costs nothing. Changed means a file more or less, or
+  another size or modification time. A library that did change is
+  written whole again, beside the old archive, which goes once the new
+  one is there: so the disk needs room for both for a while.
+- **A library that is not all there keeps its last archive.** One whose
+  folder is out of reach, stands empty where the catalog knows files, or
+  stops answering for ten minutes while it is copied is passed over, and
+  you are told.
+- **A library that lost files keeps the older archive too.** When over a
+  tenth of the files that one holds are missing, as when a disk of a pool
+  is gone, it stays beside the new archive and you are told, each time,
+  until a later backup has the files again. Restore them from it, or
+  delete it if they were removed or renamed on purpose. A file that was
+  only moved is not missing, and podcast downloads, which come and go,
+  are left out of this. A library whose files come and go, recordings
+  say, can so end up with several older archives: the notice says how
+  many and what they take. An archive you restored files from stays the
+  same way while the library lacks any of them.
+- **A smaller loss is not noticed**, a deleted album say, and each backup
+  of a library that changed replaces its oldest copy. With one copy kept
+  the album is gone from the backups the next night. Seven nightly copies
+  reach a week back, and each takes the library's full size.
+- **A library that got another name** in `WAXDECK_LIBRARY_ROOTS` is
+  reported as missed until you choose again what to back up. The archives
+  under its old name stay until you delete them.
+- **Files the server cannot read are left out**, counted and named on
+  the backup, which is told as incomplete. An older archive that has them
+  stays until a later one does.
+
+**The encryption keyfile is never in a backup**: an archive holding both
+the database and the key would be plaintext-equivalent for stored
+credentials, so keep a copy of `secret.key` elsewhere. It is one line of
+text in the data directory, which under compose
+`docker compose exec waxdeck cat /data/secret.key` prints.
+
+**Where they go**: the `backups` folder of the data directory, or
+`WAXDECK_BACKUP_DIR`; under compose a volume of its own, or the folder
+`WAXDECK_BACKUPS` names. Put them on another disk than the libraries, or
+on two you swap: each is kept to the same rules while it is in. A folder
+on another disk than last time, with none of the earlier archives in it,
+most likely has its drive not mounted, so a scheduled backup stops there
+and tells you. Make the first backup onto a new, empty disk by hand. A
+backup that is known not to fit is refused with both figures, and a
+library that turns out not to fit is left out and told. 512 MiB stay
+free beside a library's archive, 64 MiB beside the databases'. The
+databases are copied in the data directory first, which needs room for
+them too. A disk formatted as FAT32, as many USB sticks are, takes no
+file over 4 GB, so no library of any size: format it as exFAT, NTFS or
+ext4.
+
+**Compression** is None, Fast, Balanced or Small, one setting for the
+databases (Balanced) and one for the files (None). Audio is compressed
+already: anything but None takes hours for about one percent, except on
+WAV and AIFF.
+
+Back up on demand (**Back up now**, or **Databases only** before an
+upgrade) or on a schedule, which follows the same choice. One backup
+runs at a time. The databases are saved first, so they are safe within
+minutes whatever comes after. A running backup shows how far it is and
+can be canceled. A cancel or a restart costs the archive in hand, which
+starts over next time, and keeps those already written.
+
+Retention is by kind. The newest N archives of the databases and a total
+size, both unlimited unless set. Of each library's files the newest
+copies, one unless set, and a total size that never takes a library's
+newest. Backups that saved nothing are forgotten once a newer one did.
+Archives you uploaded or put into the folder yourself, one of this
+server's own that you took out and brought back too, stay until you
+delete them, and one a staged restore or a file restore needs is left
+alone. So does an older archive of a library that can no longer be read:
+it is marked, and the backup says so. Deleting a backup keeps a
+library's archive that a later backup points at; **Delete archive of
+...** frees it.
+
+Archives can be downloaded from the UI, uploaded to another server (up to
+16 GiB), or copied into the backup folder by hand: one whose name starts
+with `waxdeck-backup` is listed the next time the screen reads the list.
+Outcomes raise the `backup-completed` and `backup-failed` server
+notification events, the second also when a backup could not take
+everything it was asked for, so a schedule that quietly stops producing
+archives is a notification, not a surprise during a restore.
 
 **Restore is staged, then applied at the next server start.** Staging
 validates the archive and answers with the plan: whether this server's
 key opens the archive's sealed credentials, and exactly which
 credentials break when it does not (they are marked pending re-auth
-instead of surfacing as scattered errors). At the next start the
-current databases are set aside - not deleted - the archive's
-databases move into place, and every client's sync cursor resets
-cleanly. A staged restore can be cancelled any time before the
-restart. Staging refuses an archive this server's schema cannot open,
-and so does the start itself, for one staged before an upgrade: it
-sets nothing aside and stops with the reason, and removing
-`restore-staged.json` from the data directory starts without it.
+instead of surfacing as scattered errors). At the next start the current
+databases are set aside, the archive's databases move into place, and
+every client's sync cursor resets cleanly. Those set aside
+(`*.pre-restore-*` in the data directory) are deleted after 30 days. A
+staged restore can be cancelled any time before the restart. Staging
+refuses an archive this server's schema cannot open, and one whose
+databases do not fit in the data directory beside the live ones. The
+start refuses too, for one staged before an upgrade: it sets nothing
+aside and stops with the reason, and removing `restore-staged.json` from
+the data directory starts without it.
 
-Restoring onto a new host: upload the archive (Backups > import), stage
-it, restart. Without the old keyfile everything restores except sealed
-credentials (app passwords, scrobbling connections, private feed
-logins, notification target configurations), which need re-entering.
+**Restore files** puts a library's files back from a backup that holds
+them: those that are missing, each where it was. It asks for no restart
+and touches no database, so it serves for one deleted album as well as
+for a whole disk.
+
+- A file that is there stays, whatever it holds, and nothing is deleted.
+  To go back to the backup's copy of a file, move the file out of the
+  library first, or delete it.
+- A file that was moved or renamed since the backup counts as there. One
+  that was deleted since comes back, on purpose or not. For a single
+  album you can also download the archive and open it with any zip tool.
+- The newest archive may lack files an older one holds, as after a disk
+  of a pool died: the dialog says so. Restore from the older one too.
+- It is a task you follow in Tasks. It can be canceled, and what is back
+  stays. After a restart it goes on, once the library's drive and the one
+  the backups are on are there: it waits for them, up to six hours. Files
+  the backup could not read whole are named there and stay missing.
+- After a dead disk, put the new one at the same path and restore onto
+  it. Make sure it is mounted first: an empty mount point looks just
+  like a new disk. Under Docker restart the container once it is, which
+  goes for the backups' drive as well: one the host mounted after the
+  container started is not seen before. A read-only library is refused.
+- A scan follows. Podcast downloads need none, and go back into the
+  podcast downloads only.
+
+To go back to the databases too, stage them first, restart, then restore
+the files: the backup is still listed after the restart.
+
+**Restoring onto a new host**, step by step:
+
+1. Set `WAXDECK_SECRET_KEY` to the text of the old server's
+   `secret.key`, start the server and set up an account: the restore
+   brings the old ones back. Under compose the key goes into `.env`, and
+   so does `WAXDECK_BACKUPS`, a folder of the host's that `WAXDECK_UID`
+   can write to: the volume it stands for otherwise is hard to copy
+   into. `docker compose up -d` takes up a changed `.env`, a restart
+   alone does not. Without the old key everything restores except sealed
+   credentials (app passwords, scrobbling connections, private feed
+   logins, notification target configurations, the Last.fm secret),
+   which need re-entering.
+2. Copy the archives into the backup folder, or upload the databases'
+   (**Import archive** in Backups, up to 16 GiB a file).
+3. Stage the restore of the databases and restart.
+4. Put the libraries' files back with Restore files. A library's archive
+   can go into a library of another name.
 
 The catalog alone can be restored live with the CLI:
 `waxbin restore --force <backup.db>` runs through the server's socket
@@ -389,8 +517,10 @@ attached to:
   the old catalog hits the same refusal the reset exists for, and
   staging a WaxDeck backup archive from before the upgrade is refused
   for the same reason. Restore either under the version it was taken
-  with. A bare binary keeps the old archives in the data directory's
-  `backups` folder, out of the console's list.
+  with. Those in the backup folder stay listed, as imported ones. A
+  compose stack from before it had a `/backups` volume left them in
+  `/data/backups` of the data volume, where nothing lists them: copy the
+  ones you want into the new folder and delete the rest.
 - **Rebuild the `waxbin` CLI from the new pin.** Its socket protocol is
   27, and a CLI built before the upgrade does not connect.
 - **A book renamed and organized after it was sent again** is a case
@@ -553,14 +683,13 @@ and keeps the item.
 
 Uploaded and acquired files stage under the data directory, never in
 a library root, until a review decision imports them; staged bytes
-live on the data volume and are not part of backups (which hold only
-the databases). The uploads screen lists an uploader's own sessions;
-administrators see every account's, with who owns each. Any
-unfinished or undecided session can be deleted there, freeing
-its staged bytes and discarding its pending or skipped review entry,
-except one whose review entry already landed part of its unit, which
-stays until that entry is decided (its Discard drops what is still
-staged). A file that already entered the library is deleted in the
+live on the data volume and are not part of backups. The uploads screen
+lists an uploader's own sessions; administrators see every account's,
+with who owns each. Any unfinished or undecided session can be deleted
+there, freeing its staged bytes and discarding its pending or skipped
+review entry, except one whose review entry already landed part of its
+unit, which stays until that entry is decided (its Discard drops what is
+still staged). A file that already entered the library is deleted in the
 library instead, like
 any other item, and it stopped counting against the pending upload
 limit the moment it was imported. A file that arrives whole but does
@@ -756,7 +885,9 @@ trash folder. Once the job has taken the library out of the catalog, the
 server drops the library's name, the grants naming it, from accounts and
 from invites, and its matching settings, and records the removal as
 `library.remove` in the audit log with what it let go of; whoever
-started it is told whether the library went. A job stopped before then
+started it is told whether the library went. Backups stop taking its
+files, and take them again once you add a library of its name, as when
+you move one to another disk. A job stopped before then
 leaves the library, its name, grants and mount in place, though the
 files of the batches it got through were let go of: when there were
 any, the server scans the library as it follows the job's end, which

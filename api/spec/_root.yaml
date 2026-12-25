@@ -148,11 +148,12 @@ info:
       quota, or it exceeds a fixed size limit this server puts on that
       kind of upload - an imported backup archive, a staged account
       data export), `storage-full` (the server has no room to stage what
-      the request declared - its own disk, not the caller's allowance,
-      so the caller has nothing to clear), `storage-unwritable` (a
-      library folder refused a write the request needed, through its
-      permissions or a read-only mount, and the write was not made;
-      fixing the folder's ownership or mount is what clears it),
+      the request declared, or for the backup it asked for - its own
+      disk, not the caller's allowance), `storage-unwritable` (a
+      library folder, or the one backups are kept in, refused a write
+      the request needed, through its permissions or a read-only mount,
+      and the write was not made; fixing the folder's ownership or mount
+      is what clears it),
       `field-locked`
       (the edit targets a locked metadata field and did not set
       `force`), `unsupported-format` (the uploaded file's format
@@ -211,8 +212,13 @@ info:
       the trash, `files`, the first few of them, and `more`, how many
       `files` leaves out; and `single-file`, `multi-file`,
       `no-chapters`, `no-cuts`, `no-sample-rate`, `no-file` or
-      `no-sheet`); a catalog repair refused while one is queued or
-      running carries `reason: task-running`, with `task`; a
+      `no-sheet`); a catalog repair or a file restore refused while one
+      is queued or running carries `reason: task-running`, with `task`;
+      a file restore into a library whose folder is gone or cannot be
+      read carries `reason: library-unreachable`, with `library`, and
+      one of a library this server has none of the name of, asked for
+      without saying which takes its files, `reason: no-library`, with
+      `library`; a
       tool task whose clear could not name or remove its hidden files
       carries `reason: outputs-hidden`, with `folder` and `cause`, and
       stays; and a cancel of a book merge or split, or a CUE split, that
@@ -228,7 +234,10 @@ info:
       `reason: decided`, and a review decide, new search or revert of an
       entry, or a delete of its upload, while another of these still
       runs on it carries `reason: busy`, as does that entry's outcome in
-      a bulk decision either way. Under `source-refused`,
+      a bulk decision either way. Under `storage-full`, a backup refused
+      for want of room carries `needBytes` and `freeBytes`, and under
+      `storage-unwritable`, `reason: backup-folder` says the folder
+      backups are kept in refused it. Under `source-refused`,
       `reason` says why, one of
       `playlist-private`, `playlist-not-found` (the source reports no
       such playlist: it does not exist or was deleted),

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -12,15 +13,18 @@ import (
 // test replaces the whole document.
 func everySetting(s AdminSettings) AdminSettingsChange {
 	return AdminSettingsChange{
-		SignupEnabled:       &s.SignupEnabled,
-		ReadOnly:            &s.ReadOnly,
-		SonicAnalysis:       &s.SonicAnalysis,
-		BackupKeepCount:     &s.BackupKeepCount,
-		BackupKeepBytes:     &s.BackupKeepBytes,
-		TrashRetentionDays:  &s.TrashRetentionDays,
-		TaskRetentionDays:   &s.TaskRetentionDays,
-		EnrichmentWriteTags: &s.EnrichmentWriteTags,
-		RadioExternalArt:    &s.RadioExternalArt,
+		SignupEnabled:        &s.SignupEnabled,
+		ReadOnly:             &s.ReadOnly,
+		SonicAnalysis:        &s.SonicAnalysis,
+		BackupKeepCount:      &s.BackupKeepCount,
+		BackupKeepBytes:      &s.BackupKeepBytes,
+		BackupAudioKeepCount: &s.BackupAudioKeepCount,
+		BackupAudioKeepBytes: &s.BackupAudioKeepBytes,
+		BackupPlan:           &s.BackupPlan,
+		TrashRetentionDays:   &s.TrashRetentionDays,
+		TaskRetentionDays:    &s.TaskRetentionDays,
+		EnrichmentWriteTags:  &s.EnrichmentWriteTags,
+		RadioExternalArt:     &s.RadioExternalArt,
 	}
 }
 
@@ -52,7 +56,7 @@ func TestAdminSettingsPutKeepsWhatItDoesNotName(t *testing.T) {
 	}
 	want := before
 	want.ReadOnly = true
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("a write naming readOnly stored %+v, want %+v", got, want)
 	}
 	if !svc.Settings.ServerReadOnly() || svc.Settings.SonicAnalysisEnabled() || svc.Settings.RadioExternalArtEnabled() {
@@ -69,7 +73,7 @@ func TestAdminSettingsPutKeepsWhatItDoesNotName(t *testing.T) {
 		return len(page.Events)
 	}
 	was := events()
-	if got, err := svc.Settings.AdminSettingsPut(ctx, admin, AdminSettingsChange{}); err != nil || got != want {
+	if got, err := svc.Settings.AdminSettingsPut(ctx, admin, AdminSettingsChange{}); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("an empty write answered %+v, %v; want %+v", got, err, want)
 	}
 	if events() != was {
@@ -84,7 +88,7 @@ func TestAdminSettingsPutKeepsWhatItDoesNotName(t *testing.T) {
 	}); KindOf(err) != KindInvalid {
 		t.Fatalf("an overflowing window answered %v, want invalid-request", err)
 	}
-	if now, _ := svc.Settings.AdminSettingsGet(ctx); now != want {
+	if now, _ := svc.Settings.AdminSettingsGet(ctx); !reflect.DeepEqual(now, want) {
 		t.Fatalf("a refused write changed the settings: %+v", now)
 	}
 

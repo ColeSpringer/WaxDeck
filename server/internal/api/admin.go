@@ -91,15 +91,18 @@ func (s *Server) PutAdminSettings(ctx context.Context, req PutAdminSettingsReque
 		return nil, errNoBody()
 	}
 	st, err := s.svc.Settings.AdminSettingsPut(ctx, uc, service.AdminSettingsChange{
-		SignupEnabled:       req.Body.SignupEnabled,
-		ReadOnly:            req.Body.ReadOnly,
-		SonicAnalysis:       req.Body.SonicAnalysis,
-		BackupKeepCount:     req.Body.BackupKeepCount,
-		BackupKeepBytes:     req.Body.BackupKeepBytes,
-		TrashRetentionDays:  req.Body.TrashRetentionDays,
-		TaskRetentionDays:   req.Body.TaskRetentionDays,
-		EnrichmentWriteTags: req.Body.EnrichmentWriteTags,
-		RadioExternalArt:    req.Body.RadioExternalArt,
+		SignupEnabled:        req.Body.SignupEnabled,
+		ReadOnly:             req.Body.ReadOnly,
+		SonicAnalysis:        req.Body.SonicAnalysis,
+		BackupKeepCount:      req.Body.BackupKeepCount,
+		BackupKeepBytes:      req.Body.BackupKeepBytes,
+		BackupAudioKeepCount: req.Body.BackupAudioKeepCount,
+		BackupAudioKeepBytes: req.Body.BackupAudioKeepBytes,
+		BackupPlan:           backupPlanFrom(req.Body.BackupPlan),
+		TrashRetentionDays:   req.Body.TrashRetentionDays,
+		TaskRetentionDays:    req.Body.TaskRetentionDays,
+		EnrichmentWriteTags:  req.Body.EnrichmentWriteTags,
+		RadioExternalArt:     req.Body.RadioExternalArt,
 	})
 	if err != nil {
 		return nil, err
@@ -109,15 +112,18 @@ func (s *Server) PutAdminSettings(ctx context.Context, req PutAdminSettingsReque
 
 func adminSettingsJSON(st service.AdminSettings) AdminSettings {
 	return AdminSettings{
-		SignupEnabled:       st.SignupEnabled,
-		ReadOnly:            st.ReadOnly,
-		SonicAnalysis:       new(st.SonicAnalysis),
-		BackupKeepCount:     st.BackupKeepCount,
-		BackupKeepBytes:     st.BackupKeepBytes,
-		TrashRetentionDays:  new(st.TrashRetentionDays),
-		TaskRetentionDays:   new(st.TaskRetentionDays),
-		EnrichmentWriteTags: new(st.EnrichmentWriteTags),
-		RadioExternalArt:    new(st.RadioExternalArt),
+		SignupEnabled:        st.SignupEnabled,
+		ReadOnly:             st.ReadOnly,
+		SonicAnalysis:        new(st.SonicAnalysis),
+		BackupKeepCount:      st.BackupKeepCount,
+		BackupKeepBytes:      st.BackupKeepBytes,
+		BackupAudioKeepCount: new(st.BackupAudioKeepCount),
+		BackupAudioKeepBytes: new(st.BackupAudioKeepBytes),
+		BackupPlan:           new(backupPlanJSON(st.BackupPlan)),
+		TrashRetentionDays:   new(st.TrashRetentionDays),
+		TaskRetentionDays:    new(st.TaskRetentionDays),
+		EnrichmentWriteTags:  new(st.EnrichmentWriteTags),
+		RadioExternalArt:     new(st.RadioExternalArt),
 	}
 }
 
@@ -1089,172 +1095,6 @@ func activityPhase(d service.ToolTaskDTO) string {
 
 func sameActivity(a, b *service.ToolTaskActivity) bool {
 	return (a == nil) == (b == nil) && (a == nil || *a == *b)
-}
-
-// --- backups -----------------------------------------------------------------------
-
-func (s *Server) ListBackups(ctx context.Context, _ ListBackupsRequestObject) (ListBackupsResponseObject, error) {
-	if err := requireAdmin(ctx); err != nil {
-		return nil, err
-	}
-	rows, err := s.backups.List(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := BackupList{Backups: make([]Backup, 0, len(rows))}
-	for _, b := range rows {
-		out.Backups = append(out.Backups, backupJSON(b))
-	}
-	return ListBackups200JSONResponse(out), nil
-}
-
-func (s *Server) CreateBackup(ctx context.Context, _ CreateBackupRequestObject) (CreateBackupResponseObject, error) {
-	uc := userCtx(ctx)
-	if err := requireAdmin(ctx); err != nil {
-		return nil, err
-	}
-	row, err := s.backups.Create(ctx, uc, "manual")
-	if err != nil {
-		return nil, err
-	}
-	// The runner loop in main drains this; a full channel is fine (the
-	// loop also sweeps for claimed-but-unrun rows).
-	if s.backupWake != nil {
-		select {
-		case s.backupWake <- row.ID:
-		default:
-		}
-	}
-	return CreateBackup202JSONResponse(backupJSON(row)), nil
-}
-
-func (s *Server) GetBackup(ctx context.Context, req GetBackupRequestObject) (GetBackupResponseObject, error) {
-	if err := requireAdmin(ctx); err != nil {
-		return nil, err
-	}
-	row, err := s.backups.Get(ctx, string(req.BackupId))
-	if err != nil {
-		return nil, err
-	}
-	return GetBackup200JSONResponse(backupJSON(row)), nil
-}
-
-func (s *Server) DeleteBackup(ctx context.Context, req DeleteBackupRequestObject) (DeleteBackupResponseObject, error) {
-	uc := userCtx(ctx)
-	if err := requireAdmin(ctx); err != nil {
-		return nil, err
-	}
-	if err := s.backups.Delete(ctx, uc, string(req.BackupId)); err != nil {
-		return nil, err
-	}
-	return DeleteBackup204Response{}, nil
-}
-
-// DownloadBackup is unreachable: ServeBackupArchive owns BackupArchiveRoute
-// on the outer mux, and an exact pattern wins over the generated router's
-// /api/v1/ prefix. The method stays because the generated strict
-// interface requires one for every declared operation, and the
-// operation stays declared so clients keep generating against it. The
-// generated response shape streams a whole body and cannot serve
-// ranges, which is exactly why the raw handler exists.
-//
-// Reaching this means a mux registered the generated router without
-// BackupArchiveRoute beside it, so the error names that rather than
-// pretending to be a server fault.
-func (s *Server) DownloadBackup(ctx context.Context, req DownloadBackupRequestObject) (DownloadBackupResponseObject, error) {
-	return nil, errors.New("api: the backup archive is served outside the generated router; this mux is missing api.BackupArchiveRoute")
-}
-
-func (s *Server) ImportBackup(ctx context.Context, req ImportBackupRequestObject) (ImportBackupResponseObject, error) {
-	uc := userCtx(ctx)
-	if err := requireAdmin(ctx); err != nil {
-		return nil, err
-	}
-	if req.Body == nil {
-		return nil, errNoBody()
-	}
-	const maxImportBytes = 16 << 30
-	row, err := s.backups.Import(ctx, uc, req.Body, maxImportBytes)
-	if err != nil {
-		return nil, err
-	}
-	return ImportBackup201JSONResponse(backupJSON(row)), nil
-}
-
-func (s *Server) StageRestore(ctx context.Context, req StageRestoreRequestObject) (StageRestoreResponseObject, error) {
-	uc := userCtx(ctx)
-	if err := requireAdmin(ctx); err != nil {
-		return nil, err
-	}
-	plan, err := s.backups.StageRestore(ctx, uc, string(req.BackupId))
-	if err != nil {
-		kind := service.KindOf(err)
-		if kind == service.KindInvalid && errors.Is(err, service.ErrArchiveSchema) {
-			return nil, refuseParams(http.StatusBadRequest, "invalid-request", serviceMessage(err), map[string]string{"reason": "incompatible-schema"})
-		}
-		return nil, err
-	}
-	return StageRestore200JSONResponse(restorePlanJSON(plan)), nil
-}
-
-func (s *Server) GetStagedRestore(ctx context.Context, _ GetStagedRestoreRequestObject) (GetStagedRestoreResponseObject, error) {
-	if err := requireAdmin(ctx); err != nil {
-		return nil, err
-	}
-	plan, err := s.backups.StagedRestore(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return GetStagedRestore200JSONResponse(restorePlanJSON(plan)), nil
-}
-
-func (s *Server) CancelStagedRestore(ctx context.Context, _ CancelStagedRestoreRequestObject) (CancelStagedRestoreResponseObject, error) {
-	uc := userCtx(ctx)
-	if err := requireAdmin(ctx); err != nil {
-		return nil, err
-	}
-	if err := s.backups.CancelStagedRestore(ctx, uc); err != nil {
-		return nil, err
-	}
-	return CancelStagedRestore204Response{}, nil
-}
-
-func backupJSON(b service.Backup) Backup {
-	out := Backup{
-		Id:        b.ID,
-		State:     b.State,
-		Trigger:   b.Origin,
-		FileName:  b.FileName,
-		CreatedAt: time.Unix(0, b.CreatedAtNS).UTC(),
-	}
-	if b.SizeBytes > 0 {
-		out.SizeBytes = new(b.SizeBytes)
-	}
-	if b.Error != "" {
-		out.Error = new(b.Error)
-	}
-	if b.FinishedAtNS > 0 {
-		out.FinishedAt = new(time.Unix(0, b.FinishedAtNS).UTC())
-	}
-	return out
-}
-
-func restorePlanJSON(plan service.RestorePlan) RestorePlan {
-	out := RestorePlan{
-		BackupId:         plan.BackupID,
-		StagedAt:         time.Unix(0, plan.StagedAtNS).UTC(),
-		KeyfilePresent:   plan.KeyfilePresent,
-		KeyfileMatches:   plan.KeyfileMatches,
-		SealedCasualties: make([]SealedCasualty, 0, len(plan.SealedCasualties)),
-		Warnings:         plan.Warnings,
-	}
-	if out.Warnings == nil {
-		out.Warnings = []string{}
-	}
-	for _, c := range plan.SealedCasualties {
-		out.SealedCasualties = append(out.SealedCasualties, SealedCasualty{Kind: c.Kind, Name: c.Name})
-	}
-	return out
 }
 
 // --- scrobbling credentials ----------------------------------------------------

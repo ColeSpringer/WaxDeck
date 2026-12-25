@@ -209,6 +209,11 @@ func (l *Roots) followRootRemoval(ctx context.Context, j *model.Job, o wdb.JobOr
 			actor = &UserCtx{ID: id}
 		}
 		l.Audit.Record(ctx, actor, "library.remove", AuditTarget{Kind: "library", PID: apiLib, Name: facts.Name}, detail)
+		if !slices.ContainsFunc(l.libraryRoots(), func(r Root) bool { return r.Name == facts.Name }) {
+			if err := l.Settings.dropFromBackupPlan(ctx, facts.Name); err != nil {
+				l.log.Warn("taking a removed library out of the backups", "library", facts.Name, "err", err)
+			}
+		}
 	}
 	l.removals.named(j.TargetPID, facts.Name, facts.Path)
 	l.removals.settle(j.PID, true)

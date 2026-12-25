@@ -17,14 +17,14 @@ func TestBackupArchiveServesRanges(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 
-	row, err := h.backups.Create(ctx, nil, "manual")
+	row, err := h.svc.Backups.Create(ctx, nil, "manual", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := h.backups.Run(ctx, row.ID); err != nil {
+	if err := h.svc.Backups.Run(ctx, row.ID); err != nil {
 		t.Fatal(err)
 	}
-	done, err := h.backups.Get(ctx, row.ID)
+	done, err := h.svc.Backups.Get(ctx, row.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestBackupArchiveServesRanges(t *testing.T) {
 
 	// A running backup has no archive yet, and the spec declares that as
 	// a conflict.
-	running, err := h.backups.Create(ctx, nil, "manual")
+	running, err := h.svc.Backups.Create(ctx, nil, "manual", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,11 +111,11 @@ func TestBackupArchiveRefusesAMember(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 
-	row, err := h.backups.Create(ctx, nil, "manual")
+	row, err := h.svc.Backups.Create(ctx, nil, "manual", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := h.backups.Run(ctx, row.ID); err != nil {
+	if err := h.svc.Backups.Run(ctx, row.ID); err != nil {
 		t.Fatal(err)
 	}
 	wantStatus(t, h.postJSON(t, "/api/v1/users", map[string]any{
@@ -155,11 +155,11 @@ func TestStagingAnArchiveFromAnotherSchemaSaysWhy(t *testing.T) {
 		t.Fatal(err)
 	}
 	setBaseline("an-older-baseline")
-	row, err := h.backups.Create(ctx, nil, "manual")
+	row, err := h.svc.Backups.Create(ctx, nil, "manual", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := h.backups.Run(ctx, row.ID); err != nil {
+	if err := h.svc.Backups.Run(ctx, row.ID); err != nil {
 		t.Fatal(err)
 	}
 	setBaseline(live)

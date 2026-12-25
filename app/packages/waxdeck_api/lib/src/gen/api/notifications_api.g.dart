@@ -25,22 +25,24 @@ abstract interface class NotificationsApi {
   /// reach the account that started the work: a catalog job (a scan, an
   /// analysis, an enrichment or organize run, emptying the trash) finished or
   /// failed, a book merge or split or a CUE split failed or stopped for good
-  /// (parked), a URL download failed, or a playlist sync asked for with Sync
-  /// now failed (one whose playlist or binding was removed meanwhile files
-  /// nothing), or a health fix finished. Work the server started on its own
-  /// schedule notifies nobody. `catalog-reset` says the server built a new
-  /// catalog because the old one's schema was another release's; its body
-  /// counts the libraries added from the console, which the audit log names.
-  /// `subscription-failed` says a podcast app syncing over gpodder asked for a
-  /// feed that will not subscribe, or that still could not be fetched after a
-  /// week of tries, or asked to change the subscriptions of an account that may
-  /// not follow or manage podcasts; one sync names at most five feeds the inbox
-  /// has not named in the last thirty days and counts the rest in one more, and
-  /// an account's refusal is said once in thirty days for each device.
-  /// `gpodder-device-removed` says a new podcast app device took the slot of
-  /// the least recently seen of the account's fifty, and that what it kept
-  /// followed stays followed; a day's first three name the device, and one more
-  /// says others went.
+  /// (parked), a URL download or a file restore failed, or a playlist sync
+  /// asked for with Sync now failed (one whose playlist or binding was removed
+  /// meanwhile files nothing), or a health fix finished. Work the server
+  /// started on its own schedule notifies nobody, backups apart.
+  /// `backup-failed` also says that a backup could not take everything it was
+  /// asked for, naming what it saved and what it missed. `catalog-reset` says
+  /// the server built a new catalog because the old one's schema was another
+  /// release's; its body counts the libraries added from the console, which the
+  /// audit log names. `subscription-failed` says a podcast app syncing over
+  /// gpodder asked for a feed that will not subscribe, or that still could not
+  /// be fetched after a week of tries, or asked to change the subscriptions of
+  /// an account that may not follow or manage podcasts; one sync names at most
+  /// five feeds the inbox has not named in the last thirty days and counts the
+  /// rest in one more, and an account's refusal is said once in thirty days for
+  /// each device. `gpodder-device-removed` says a new podcast app device took
+  /// the slot of the least recently seen of the account's fifty, and that what
+  /// it kept followed stays followed; a day's first three name the device, and
+  /// one more says others went.
   Future<List<NotifyEvent>> listNotificationEvents();
 
   /// `GET /users/me/notification-targets`: List the caller's notification

@@ -1480,20 +1480,27 @@ class WaxOptionRow extends StatelessWidget {
     super.key,
   });
 
+  static const double _glyphSize = 22;
+
+  /// How far in from the row's leading edge its words start beside a
+  /// glyph, for what a caller draws under the row to line up with them.
+  static const double textInset = WaxSpace.s16 + _glyphSize + WaxSpace.s12;
+
   final String title;
 
   /// The line under the name: what a device is, why it cannot be used,
   /// what is playing on it.
   final String? subtitle;
 
-  /// How far [subtitle] may run before it is cut. Two lines keeps a list
+  /// How far [subtitle] may run before it is cut, or null for all of it,
+  /// where every part of the line is bounded. Two lines keeps a list
   /// of rows scannable, which is the right default for a line that
   /// describes a row - and the wrong one for a line that carries a
   /// message from somewhere else. A server's delivery error is a
   /// sentence somebody has to read to the end to act on, so the rows
   /// that put one here raise this rather than ellipsing the part that
   /// says what went wrong.
-  final int subtitleMaxLines;
+  final int? subtitleMaxLines;
 
   /// The leading glyph. [leading] wins where a caller has a whole widget
   /// to put there (a logo, a spinner).
@@ -1557,7 +1564,7 @@ class WaxOptionRow extends StatelessWidget {
         else if (glyph != null)
           WaxIcon(
             glyph!,
-            size: 22,
+            size: _glyphSize,
             active: active,
             color: !enabled
                 ? colors.textDisabled
@@ -1581,7 +1588,10 @@ class WaxOptionRow extends StatelessWidget {
                 Text(
                   subtitle!,
                   maxLines: subtitleMaxLines,
-                  overflow: TextOverflow.ellipsis,
+                  // An ellipsis with no cap would end it at one line.
+                  overflow: subtitleMaxLines == null
+                      ? null
+                      : TextOverflow.ellipsis,
                   style: WaxType.caption.copyWith(
                     color: enabled ? colors.textSecondary : colors.textDisabled,
                   ),

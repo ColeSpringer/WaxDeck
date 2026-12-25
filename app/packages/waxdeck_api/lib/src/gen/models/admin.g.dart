@@ -9,6 +9,9 @@ class AdminSettings {
     required this.backupKeepBytes,
     this.sonicAnalysis = true,
     this.radioExternalArt = false,
+    this.backupAudioKeepCount = 1,
+    this.backupAudioKeepBytes = 0,
+    this.backupPlan = const BackupPlan(),
     this.trashRetentionDays = 0,
     this.taskRetentionDays = 30,
   });
@@ -52,13 +55,30 @@ class AdminSettings {
   /// Always present in responses.
   final bool radioExternalArt;
 
-  /// How many backup archives to keep; older ones are deleted after each
-  /// successful backup. 0 keeps every archive.
+  /// How many archives of the databases to keep; older ones are deleted as each
+  /// backup ends. 0 keeps every one.
   final int backupKeepCount;
 
-  /// Total archive bytes to keep, oldest deleted first when exceeded. 0 is
-  /// unlimited. Imported archives are exempt.
+  /// Total bytes of database archives to keep, oldest deleted first when
+  /// exceeded. 0 is unlimited. Imported archives are exempt.
   final int backupKeepBytes;
+
+  /// How many archives of each library's files to keep, 1 unless set. An
+  /// unchanged library is not archived again, so these are as many states of
+  /// it. 0 keeps every one. Always present in responses.
+  final int backupAudioKeepCount;
+
+  /// Total bytes of the libraries' archives to keep, oldest deleted first when
+  /// exceeded, but never a library's newest. 0 is unlimited. Always present in
+  /// responses.
+  final int backupAudioKeepBytes;
+
+  /// What a backup takes, unless its request says otherwise: the scheduled ones
+  /// follow it. A library that got another name, or is gone from the server's
+  /// configuration, stays named here and is reported as missed by each backup
+  /// (`no-library`) until the plan is saved without it. One removed over the
+  /// API is taken out. Always present in responses.
+  final BackupPlan backupPlan;
 
   /// Automatically purge trashed files older than this many days on a periodic
   /// sweep; 0 disables retention (the trash keeps entries until an
@@ -84,6 +104,9 @@ class AdminSettingsChange {
     this.radioExternalArt,
     this.backupKeepCount,
     this.backupKeepBytes,
+    this.backupAudioKeepCount,
+    this.backupAudioKeepBytes,
+    this.backupPlan,
     this.trashRetentionDays,
     this.taskRetentionDays,
   });
@@ -107,13 +130,26 @@ class AdminSettingsChange {
   /// and makes no outbound request.
   final bool? radioExternalArt;
 
-  /// How many backup archives to keep; older ones are deleted after each
-  /// successful backup. 0 keeps every archive.
+  /// How many archives of the databases to keep; older ones are deleted as each
+  /// backup ends. 0 keeps every one.
   final int? backupKeepCount;
 
-  /// Total archive bytes to keep, oldest deleted first when exceeded. 0 is
-  /// unlimited. Imported archives are exempt.
+  /// Total bytes of database archives to keep, oldest deleted first when
+  /// exceeded. 0 is unlimited. Imported archives are exempt.
   final int? backupKeepBytes;
+
+  /// How many archives of each library's files to keep, 1 unless set. An
+  /// unchanged library is not archived again, so these are as many states of
+  /// it. 0 keeps every one.
+  final int? backupAudioKeepCount;
+
+  /// Total bytes of the libraries' archives to keep, oldest deleted first when
+  /// exceeded, but never a library's newest. 0 is unlimited.
+  final int? backupAudioKeepBytes;
+
+  /// What a backup takes, unless its request says otherwise: the scheduled ones
+  /// follow it.
+  final BackupPlan? backupPlan;
 
   /// Automatically purge trashed files older than this many days on a periodic
   /// sweep; 0 disables retention.
@@ -189,7 +225,7 @@ extension AuditEventPagePaging on AuditEventPage {
   bool get hasMore => nextCursor != null;
 }
 
-/// One backup archive.
+/// One backup.
 class Backup {
   const Backup({
     required this.id,
@@ -200,22 +236,30 @@ class Backup {
     this.sizeBytes,
     this.error,
     this.finishedAt,
+    this.parts = const [],
+    this.progress,
+    this.cancelRequested = false,
   });
 
   /// Backup PID.
   final String id;
 
-  /// `running`, `done`, or `failed`. A string, not a closed enum.
+  /// `running`, `done`, `canceled`, or `failed`. `done` says the databases were
+  /// saved; `parts` say what became of each library's files. A canceled or
+  /// failed backup keeps the archives it had written. A string, not a closed
+  /// enum.
   final String state;
 
   /// What produced it: `manual`, `scheduled`, or `imported`. A string, not a
   /// closed enum.
   final String trigger;
 
-  /// Archive file name.
+  /// File name of the databases' archive, or of the library's where an imported
+  /// backup holds no databases.
   final String fileName;
 
-  /// Archive size once written.
+  /// Size of the archives this backup wrote. One an earlier backup wrote and
+  /// this one points at does not count.
   final int? sizeBytes;
 
   /// Why the backup failed, when `failed`.
@@ -226,14 +270,329 @@ class Backup {
 
   /// When it reached a terminal state.
   final DateTime? finishedAt;
+
+  /// What it holds: the databases first, then each library asked for.
+  final List<BackupPart> parts;
+
+  final BackupProgress? progress;
+
+  /// True while a `running` backup asked to stop winds down.
+  final bool cancelRequested;
 }
 
-/// All backup archives.
+/// What a backup can take, and the room it has.
+class BackupComponents {
+  const BackupComponents({
+    required this.folder,
+    required this.folderWritable,
+    required this.databasesBytes,
+    required this.databasesNeedBytes,
+    required this.maxUploadBytes,
+    required this.libraries,
+    this.freeBytes,
+  });
+
+  /// The folder backups are kept in, on the server.
+  final String folder;
+
+  /// Whether the server can write there.
+  final bool folderWritable;
+
+  /// Room left in that folder. Absent where the server cannot tell.
+  final int? freeBytes;
+
+  /// Size of the two databases.
+  final int databasesBytes;
+
+  /// Room their archive needs there while it is made, with the copies it is
+  /// made from where the data directory shares that room.
+  final int databasesNeedBytes;
+
+  /// The biggest archive importBackup takes. A bigger one is copied into
+  /// `folder` on the server.
+  final int maxUploadBytes;
+
+  /// Every library, the podcast downloads last.
+  final List<BackupLibrary> libraries;
+}
+
+/// Which libraries' files to put back.
+class BackupFilesRestore {
+  const BackupFilesRestore({required this.libraries});
+
+  /// The libraries, in the order they are restored.
+  final List<BackupFilesTarget> libraries;
+}
+
+/// One library's files, and where they go.
+class BackupFilesTarget {
+  const BackupFilesTarget({required this.library, this.into});
+
+  /// The library's name in the backup.
+  final String library;
+
+  /// The library here they go into, by name. When left out, the one of the same
+  /// name, or for podcast downloads the podcast downloads here, the one place
+  /// they can go.
+  final String? into;
+}
+
+/// A library a backup can take the files of.
+class BackupLibrary {
+  const BackupLibrary({
+    required this.name,
+    required this.path,
+    required this.media,
+    required this.itemCount,
+    required this.measuring,
+    required this.unchanged,
+    required this.unreachable,
+    required this.readOnly,
+    this.files,
+    this.sizeBytes,
+    this.needBytes,
+    this.archivedAt,
+    this.unreachableReason,
+  });
+
+  /// Its name, as a `BackupPlan` names it.
+  final String name;
+
+  /// Its folder on the server.
+  final String path;
+
+  /// `music`, `audiobook`, `mixed` or `podcast`. A string, not a closed enum.
+  final String media;
+
+  /// How many items the catalog holds in it.
+  final int itemCount;
+
+  /// Whether its files are being counted.
+  final bool measuring;
+
+  /// How many files it holds. Absent until counted.
+  final int? files;
+
+  /// Their size. Absent until counted.
+  final int? sizeBytes;
+
+  /// Room its archive needs: 0 while `unchanged`. Absent until counted.
+  final int? needBytes;
+
+  /// Whether its files are the ones its newest archive holds, so a backup
+  /// writes nothing for it.
+  final bool unchanged;
+
+  /// When its newest archive was written, if it has one.
+  final DateTime? archivedAt;
+
+  /// Whether its folder is out of reach, so a backup passes it over.
+  final bool unreachable;
+
+  /// Why, as `Library` gives it.
+  final String? unreachableReason;
+
+  /// Whether the server writes nothing into it, so no files can be put back.
+  final bool readOnly;
+}
+
+/// All backups.
 class BackupList {
   const BackupList({required this.backups});
 
   /// Backups, newest first.
   final List<Backup> backups;
+}
+
+/// One archive of a backup, or what became of it.
+class BackupPart {
+  const BackupPart({
+    required this.kind,
+    required this.state,
+    this.library,
+    this.media,
+    this.reason,
+    this.error,
+    this.needBytes,
+    this.freeBytes,
+    this.lostFiles,
+    this.olderAt,
+    this.olderKept = false,
+    this.olderArchives,
+    this.olderBytes,
+    this.olderDamaged = 0,
+    this.damaged = false,
+    this.holdsLost = false,
+    this.fileName,
+    this.sizeBytes,
+    this.writtenAt,
+    this.compression,
+    this.files,
+    this.unreadFiles = 0,
+    this.unread = const [],
+  });
+
+  /// `databases`, or `audio` for a library's files. A string, not a closed
+  /// enum.
+  final String kind;
+
+  /// The library's name, for `audio`.
+  final String? library;
+
+  /// The library's media as `BackupLibrary` has it, when its files were looked
+  /// at. `podcast` is the podcast downloads, whose files go back into podcast
+  /// downloads alone.
+  final String? media;
+
+  /// `pending` (not reached yet), `done` (written by this backup), `unchanged`
+  /// (the library's files are the ones an earlier backup's archive holds, which
+  /// this one points at), `skipped` (its folder could not be used, see
+  /// `reason`), `failed`, `canceled`, `removed` (retention or a delete took the
+  /// archive since) or `missing` (the archive is not in the backup folder).
+  /// Only `done` and `unchanged` have an archive to download or restore. A
+  /// string, not a closed enum.
+  final String state;
+
+  /// Why, where a client can word it: `unreachable` (the folder is gone, does
+  /// not answer or cannot be read), `empty` (it holds nothing while the catalog
+  /// knows files there, as an unmounted drive's does), `no-library` (the server
+  /// has no library of that name any more), `no-files` (it holds nothing and
+  /// the catalog knows of nothing, so nothing was missed), `no-room`
+  /// (`needBytes` and `freeBytes` say how much, but where a quota filled up) or
+  /// `too-big` (the backups' disk takes no file of the archive's size, as one
+  /// formatted as FAT32 over 4 GB). On a part that has an archive, `shrunk`: it
+  /// lacks files an older archive of the library holds (`lostFiles`,
+  /// `olderAt`): over a tenth of them, as when a disk of a pool is gone, or any
+  /// after a file restore from that archive that did not bring all of them
+  /// back. A file that was moved is not lost. A string, not a closed enum.
+  final String? reason;
+
+  /// Why a `failed` part failed, in the server's words.
+  final String? error;
+
+  /// What the archive needed, under `no-room`, with what a backup leaves free
+  /// beside it.
+  final int? needBytes;
+
+  /// What was free, under `no-room`.
+  final int? freeBytes;
+
+  /// How many of the older archive's files this one lacks, under `shrunk`.
+  final int? lostFiles;
+
+  /// When the older archive was written that `shrunk` or `olderKept` speaks of,
+  /// the oldest of them where there are several.
+  final DateTime? olderAt;
+
+  /// Whether that older archive is there, past what retention would keep, for
+  /// those files alone, or for files this one could not read (`unreadFiles`).
+  /// It stays until a later archive has the files again or somebody deletes it.
+  /// False for one that is kept anyway, of which only the backup that wrote the
+  /// smaller archive speaks. What a part says of older archives is as the
+  /// library's last backup found them, on every backup that holds the library's
+  /// newest archive, and ends when they are gone.
+  final bool olderKept;
+
+  /// How many older archives are kept so, under `olderKept`: a library whose
+  /// files come and go can have one for each lot. `lostFiles` counts what they
+  /// hold together.
+  final int? olderArchives;
+
+  /// The size of those archives together.
+  final int? olderBytes;
+
+  /// How many older archives of the library could not be read to be compared
+  /// with this one. They stay until somebody deletes them, and say `damaged`
+  /// themselves.
+  final int olderDamaged;
+
+  /// Whether this archive could not be read when a newer one was compared with
+  /// it.
+  final bool damaged;
+
+  /// Whether this archive alone holds files that the newest one of its library
+  /// lacks (`shrunk` or `unreadFiles` there): a delete of it loses them. As the
+  /// library's last backup found it.
+  final bool holdsLost;
+
+  /// The archive's file name.
+  final String? fileName;
+
+  /// The archive's size.
+  final int? sizeBytes;
+
+  /// When the archive was written: for an `unchanged` part, before this backup.
+  final DateTime? writtenAt;
+
+  /// How it is packed, as `BackupPlan` names it.
+  final String? compression;
+
+  /// How many of the library's files it holds.
+  final int? files;
+
+  /// How many files, or folders with all they hold, the server could not read,
+  /// which the archive lacks.
+  final int unreadFiles;
+
+  /// The first few of those, by path under the library.
+  final List<String> unread;
+}
+
+/// What a backup takes beside the two databases, which are always in, and how
+/// hard it packs them.
+class BackupPlan {
+  const BackupPlan({
+    this.libraries = const [],
+    this.databaseCompression = 'balanced',
+    this.audioCompression = 'none',
+  });
+
+  /// The libraries whose files go along (audio, covers, lyrics and whatever
+  /// else their folders hold), by name: a name outlives a catalog reset and
+  /// means the same on another server. The podcast downloads are the one named
+  /// for them.
+  final List<String> libraries;
+
+  /// How the databases are packed: `none`, `fast`, `balanced` or `small`, each
+  /// slower and tighter than the one before. A string, not a closed enum.
+  final String databaseCompression;
+
+  /// The same for the libraries' files. Audio is compressed already, so
+  /// anything past `none` costs hours for about one percent, but for WAV and
+  /// AIFF.
+  final String audioCompression;
+}
+
+/// How far a running backup is. Absent before it has begun and once it has
+/// ended.
+class BackupProgress {
+  const BackupProgress({
+    required this.phase,
+    this.library,
+    this.filesDone,
+    this.filesTotal,
+    this.bytesDone,
+    this.bytesTotal,
+  });
+
+  /// `databases`, `counting` (reading the libraries' folders) or `audio`
+  /// (copying their files). A string, not a closed enum.
+  final String phase;
+
+  /// The library in hand.
+  final String? library;
+
+  /// Files copied so far, of every library being archived.
+  final int? filesDone;
+
+  /// How many there are to copy.
+  final int? filesTotal;
+
+  /// Bytes copied so far.
+  final int? bytesDone;
+
+  /// How many there are to copy.
+  final int? bytesTotal;
 }
 
 /// The catalog's derived data against a fresh recompute from its own rows. Each
@@ -957,6 +1316,8 @@ class RestorePlan {
     required this.keyfileMatches,
     this.sealedCasualties = const [],
     this.warnings = const [],
+    this.parts = const [],
+    this.leftOut = const [],
   });
 
   /// The backup the restore applies.
@@ -980,6 +1341,14 @@ class RestorePlan {
   /// Human-readable cautions (schema differences, a server-version gap, an
   /// archive older than the current data).
   final List<String> warnings;
+
+  /// What the backup holds. The restore takes its databases; the libraries'
+  /// files are put back afterwards, by `restoreBackupFiles`.
+  final List<BackupPart> parts;
+
+  /// This server's libraries whose files the backup does not hold, by name:
+  /// they have to be on the disk already.
+  final List<String> leftOut;
 }
 
 /// One scheduled job's configuration and history.
@@ -1006,7 +1375,9 @@ class Schedule {
   /// When the job last ran; absent if never.
   final DateTime? lastRunAt;
 
-  /// `ok` or `failed` for the last run. An open string.
+  /// `ok` or `failed` for the last run, absent while a backup still runs. A
+  /// backup that could not take everything it was asked for is `failed`. An
+  /// open string.
   final String? lastStatus;
 
   /// Failure detail when the last run failed.
@@ -1079,8 +1450,10 @@ class ScrobblingAdminConfigPut {
 class SealedCasualty {
   const SealedCasualty({required this.kind, required this.name});
 
-  /// What kind of credential: `app-password`, `private-feed`,
-  /// `scrobble-connection`, or others as integrations grow. An open string.
+  /// What kind of credential: `app-password`, `private-feed` (an account's own
+  /// login for a feed), `scrobble-connection`, `notification-target`, `lastfm`
+  /// (the server's Last.fm secret), or others as integrations grow. An open
+  /// string.
   final String kind;
 
   /// Which one, in user terms ("Symfonium on the kitchen tablet", the feed's
@@ -1264,9 +1637,9 @@ class ToolTask {
   final String id;
 
   /// The operation: `book-merge`, `book-split`, `cue-split`, `acquire`,
-  /// `playlist-sync`, `genre-normalize`, `health-fix`, `catalog-repair`, or an
-  /// `import-` migration (`import-jellyfin`, `import-subsonic`, ...). A string,
-  /// not a closed enum.
+  /// `playlist-sync`, `genre-normalize`, `health-fix`, `catalog-repair`,
+  /// `restore-files`, or an `import-` migration (`import-jellyfin`,
+  /// `import-subsonic`, ...). A string, not a closed enum.
   final String type;
 
   /// `queued`, `running`, `done`, `failed`, `canceled` (stopped because
@@ -1281,10 +1654,10 @@ class ToolTask {
   /// book merge or split canceled leaving files it could not remove keeps its
   /// book until one does, as a parked one does. A `queued` task waits for its
   /// worker, which runs one task at a time, oldest first: URL downloads and
-  /// playlist syncs have one, health fixes and catalog repairs another, and
-  /// every other kind shares a third, so a task stays `queued`, with no
-  /// `activity`, while an earlier one of its worker runs. A string, not a
-  /// closed enum.
+  /// playlist syncs have one, health fixes, catalog repairs and file restores
+  /// another, and every other kind shares a third, so a task stays `queued`,
+  /// with no `activity`, while an earlier one of its worker runs. A string, not
+  /// a closed enum.
   final String state;
 
   /// True while a `running` task that was asked to cancel winds down. It then
@@ -1299,8 +1672,9 @@ class ToolTask {
   /// for a CUE split, the album, as `itemPid` was called when the task was
   /// queued; for an acquisition, the video or playlist as the source names it,
   /// read when the link was checked, else from the listing once the run reads
-  /// it; for a playlist sync, the playlist's name. Absent for other tasks, and
-  /// for an acquisition whose source has not named it yet.
+  /// it; for a playlist sync, the playlist's name; for a file restore, the
+  /// libraries it puts back. Absent for other tasks, and for an acquisition
+  /// whose source has not named it yet.
   final String? itemTitle;
 
   /// Progress in percent, when known: a file tool's as the streaming engine
@@ -1347,16 +1721,21 @@ class ToolTask {
   /// CUE split, shows `library-unavailable` or `engine-unavailable` while the
   /// engine holds its work back, `retryAt` saying when the engine tries again.
   /// A `catalog-repair` that a catalog hand-off cut short waits too, with
-  /// `catalog-maintenance`, and starts over once the catalog is back. A book
-  /// merge or split, or CUE split, waits at most six hours in a row, then ends
-  /// safely for how far it went. An acquisition or playlist sync waits with
-  /// `source-retry` (the source failed in a way worth retrying) or
-  /// `rate-limited` (the source asked to slow down; `retryAt` follows its
-  /// retry-after, thirty minutes away at most), at most three waits in all,
-  /// after which it fails. An acquisition that has downloaded for a while also
-  /// waits with `other-downloads` while one asked for since, or one from before
-  /// it, goes first, and goes on where it was after that. A string, not a
-  /// closed enum.
+  /// `catalog-maintenance`, and starts over once the catalog is back. A
+  /// `restore-files` waits with `catalog-maintenance` too, with `stopped` when
+  /// a run used up its time, and for at most six hours in a row with
+  /// `library-unavailable`, when a library's folder is gone or stands empty
+  /// that held files before (a drive not mounted after a restart), or
+  /// `backup-unavailable`, when the backup folder does not answer or lacks the
+  /// archive; it goes on where it was. A book merge or split, or CUE split,
+  /// waits at most six hours in a row, then ends safely for how far it went. An
+  /// acquisition or playlist sync waits with `source-retry` (the source failed
+  /// in a way worth retrying) or `rate-limited` (the source asked to slow down;
+  /// `retryAt` follows its retry-after, thirty minutes away at most), at most
+  /// three waits in all, after which it fails. An acquisition that has
+  /// downloaded for a while also waits with `other-downloads` while one asked
+  /// for since, or one from before it, goes first, and goes on where it was
+  /// after that. A string, not a closed enum.
   final String? waitReason;
 
   /// When a waiting task tries again, absent for one waiting with
@@ -1422,11 +1801,19 @@ class ToolTask {
   /// the task did: the steps it finished, in order, with `error` saying why a
   /// run stopped short and `handedOff` marking one a catalog hand-off cut
   /// short; and once it has run, `after`, the `CatalogConsistency` its closing
-  /// check read. A canceled task's counts say what it did before it stopped. A
-  /// finished `book-merge`, `book-split` or `cue-split` task carries
-  /// `damagedSeconds` when its sources had damaged or missing audio: damaged
-  /// stretches the new files hold as silence, plus what a cut-short source
-  /// lacked at its end, which they leave out; in whole seconds rounded up.
+  /// check read. A `restore-files` task carries `backup` (the backup's id) and
+  /// `fileName` from the moment it is queued, and `libraries`, one for each
+  /// library asked for, in order: `library` (its name in the backup), `into`
+  /// (the library here), and once it has been worked on `files` (how many the
+  /// archive holds), `restored`, `kept` (there already), `failed`, `failures`
+  /// (the first few of those, each `name` and `error`), and once its files are
+  /// back `scanStarted` (whether the scan that follows could start), absent for
+  /// the podcast downloads, which are not scanned. A canceled task's counts say
+  /// what it did before it stopped. A finished `book-merge`, `book-split` or
+  /// `cue-split` task carries `damagedSeconds` when its sources had damaged or
+  /// missing audio: damaged stretches the new files hold as silence, plus what
+  /// a cut-short source lacked at its end, which they leave out; in whole
+  /// seconds rounded up.
   final Map<String, Object?>? summary;
 }
 
@@ -1446,12 +1833,13 @@ class ToolTaskActivity {
   /// `listing` (reading a playlist or channel), `downloading` (fetching from a
   /// source), `processing` (working on what it has: converting or cutting what
   /// it fetched, fetching a streaming-engine result, a playlist sync working
-  /// out what changed, or a genre normalize going through the catalog) or
+  /// out what changed, or a genre normalize going through the catalog),
   /// `importing` (writing what it fetched or read into the library, an
-  /// account's listening history or the review queue). A waiting task shows
-  /// `waitReason` instead, with `retryAt` when it has a time to name, and no
-  /// `activity`. A string, not a closed enum: a client words a phase it does
-  /// not know as plain activity.
+  /// account's listening history or the review queue) or `restoring` (putting a
+  /// backup's files back, where the items are files and `itemTitle` is the
+  /// library in hand). A waiting task shows `waitReason` instead, with
+  /// `retryAt` when it has a time to name, and no `activity`. A string, not a
+  /// closed enum: a client words a phase it does not know as plain activity.
   final String phase;
 
   /// Items of the task finished so far.

@@ -10,40 +10,33 @@ import '../shell/async_box_face.dart';
 import '../shell/pending_actions.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
+import '../shell/shell_messages.dart';
+import '../tools/tool_tasks_provider.dart';
 import '../uploads/audio_drop_area.dart';
 import '../uploads/file_picker_port.dart';
 import 'admin_console.dart';
 import 'admin_providers.dart';
+import 'backups_plan_card.dart';
+import 'backups_reread.dart';
+import 'backups_restore_files.dart';
+import 'backups_words.dart';
 
-/// Backup archives with create, import, download, delete, staged
-/// restore, and how many the server keeps.
+/// What a backup takes and the backups made: start, import, download,
+/// delete, staged restore, files put back, and how many the server keeps.
 ///
 /// The maintenance timetable moved to its own console section: only one
 /// of those schedules is a backup, and a library scan buried at the
 /// bottom of this page was a scan nobody found.
-class BackupsScreen extends ConsumerWidget {
+class BackupsScreen extends StatelessWidget {
   const BackupsScreen({super.key});
 
-  Future<void> _createBackup(BuildContext context, WidgetRef ref) async {
-    final l10n = context.l10n;
-    final asked = AskedFrom.of(context);
-    final container = ProviderScope.containerOf(context, listen: false);
-    await container.read(pendingActionsProvider.notifier).run(
-      PendingAction.backup,
-      () async {
-        try {
-          await container.read(repositoryProvider).createBackup();
-          container.invalidate(backupsProvider);
-        } on WaxDeckApiException catch (e) {
-          asked.say(
-            explainError(l10n, e),
-            about: NotificationKind.administration,
-            location: asked.location,
-          );
-        }
-      },
-    );
-  }
+  @override
+  Widget build(BuildContext context) =>
+      const RereadBackups(child: _BackupsPage());
+}
+
+class _BackupsPage extends ConsumerWidget {
+  const _BackupsPage();
 
   Future<void> _pickAndImport(BuildContext context, WidgetRef ref) async {
     final picker = ref.read(filePickerProvider);
@@ -71,16 +64,35 @@ class BackupsScreen extends ConsumerWidget {
     final openRead = file.openRead;
     if (openRead == null) return;
     final container = ProviderScope.containerOf(context, listen: false);
+    final components = container.read(backupComponentsProvider).value;
+    if (components != null && file.size > components.maxUploadBytes) {
+      asked.say(
+        l10n.adminBackupImportTooBigRefused(
+          file.name,
+          l10n.formatBytes(components.maxUploadBytes),
+          components.folder,
+        ),
+        about: NotificationKind.administration,
+        location: WaxRoute.backups,
+      );
+      return;
+    }
     await container.read(pendingActionsProvider.notifier).run(
       PendingAction.backupImport,
       () async {
         try {
-          await container
+          final imported = await container
               .read(repositoryProvider)
               .importBackup(sizeBytes: file.size, openRead: () => openRead());
           container.invalidate(backupsProvider);
+          final held = imported.parts.where((p) => p.held);
+          // A library's archive has no databases to stage a restore of.
+          final files =
+              held.any((p) => p.isAudio) && !held.any((p) => p.isDatabases);
           asked.say(
-            l10n.adminBackupImported(file.name),
+            files
+                ? l10n.adminBackupImportedFiles(file.name)
+                : l10n.adminBackupImported(file.name),
             about: NotificationKind.administration,
             location: WaxRoute.backups,
           );
@@ -116,11 +128,19 @@ class BackupsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final backups = ref.watch(backupsProvider);
     final staged = ref.watch(stagedRestoreProvider).value;
-    final anyRunning = backups.value?.any((b) => b.state == 'running') ?? false;
     final pending = ref.watch(pendingActionsProvider);
     final picker = ref.watch(filePickerProvider);
     final sizeClass = WaxSizeClass.of(context);
     final l10n = context.l10n;
+    final made = backups.value ?? const <Backup>[];
+    // The one being made, or else the last, stands under the button that
+    // makes one: how it ended is seen where it was begun.
+    final running = made.where((b) => b.state == 'running').toList();
+    final latest = running.isEmpty ? made.take(1).toList() : running;
+    Widget row(Backup backup) => _BackupRow(
+      key: ValueKey(SemanticsIds.backupRow(backup.id)),
+      backup: backup,
+    );
     return WaxScaffold(
       title: l10n.adminBackupsTitle,
       largeTitle: false,
@@ -166,36 +186,21 @@ class BackupsScreen extends ConsumerWidget {
                             onCancel: () => _cancelRestore(context, ref),
                           ),
                         ),
-                      Row(
-                        children: [
-                          WaxButton(
-                            key: const Key(SemanticsIds.backupCreate),
-                            label: anyRunning
-                                ? l10n.adminBackupRunning
-                                : l10n.adminBackupNow,
-                            icon: WaxIcons.archive,
-                            semanticsId: SemanticsIds.backupCreate,
-                            busy:
-                                anyRunning ||
-                                pending.contains(PendingAction.backup),
-                            onPressed: () => _createBackup(context, ref),
-                          ),
-                          const SizedBox(width: WaxSpace.s8),
-                          if (picker != null)
-                            WaxButton(
-                              key: const Key(SemanticsIds.backupImport),
-                              label: l10n.adminBackupImportArchive,
-                              icon: WaxIcons.upload,
-                              kind: WaxButtonKind.tonal,
-                              semanticsId: SemanticsIds.backupImport,
-                              busy: pending.contains(
-                                PendingAction.backupImport,
+                      BackupPlanCard(
+                        importButton: picker == null
+                            ? null
+                            : WaxButton(
+                                key: const Key(SemanticsIds.backupImport),
+                                label: l10n.adminBackupImportArchive,
+                                icon: WaxIcons.upload,
+                                kind: WaxButtonKind.tonal,
+                                semanticsId: SemanticsIds.backupImport,
+                                busy: pending.contains(
+                                  PendingAction.backupImport,
+                                ),
+                                onPressed: () => _pickAndImport(context, ref),
                               ),
-                              onPressed: () => _pickAndImport(context, ref),
-                            ),
-                        ],
                       ),
-                      const SizedBox(height: WaxSpace.s8),
                       // An error first, as the house faces read it: between
                       // retries the state is loading and still carries it.
                       switch (backups) {
@@ -204,24 +209,30 @@ class BackupsScreen extends ConsumerWidget {
                           title: l10n.adminBackupsLoadError,
                           onRetry: () => ref.invalidate(backupsProvider),
                         ),
-                        AsyncData(:final value) when value.isEmpty => Padding(
+                        AsyncValue(value: _?) when made.isEmpty => Padding(
                           padding: const EdgeInsets.all(WaxSpace.s16),
                           child: Text(l10n.adminBackupsEmpty),
                         ),
-                        AsyncData(:final value) => Column(
+                        AsyncValue(value: _?) => Column(
                           children: [
-                            for (final backup in value)
-                              _BackupRow(backup: backup),
+                            for (final backup in made)
+                              if (latest.contains(backup)) row(backup),
                           ],
                         ),
                         _ => const SkeletonShapes(
                           shape: SkeletonShape.list,
-                          count: 3,
+                          count: 1,
                         ),
                       },
                       SizedBox(height: WaxLayout.of(context).sectionGap),
                       SectionHeader(title: l10n.adminBackupsRetention),
                       const _RetentionFields(),
+                      if (made.length > latest.length) ...[
+                        SizedBox(height: WaxLayout.of(context).sectionGap),
+                        SectionHeader(title: l10n.adminBackupsEarlierTitle),
+                        for (final backup in made)
+                          if (!latest.contains(backup)) row(backup),
+                      ],
                     ],
                   ),
                 ),
@@ -255,8 +266,11 @@ class _RestoreBanner extends StatelessWidget {
   }
 }
 
+/// What a row's menu can ask for.
+enum _Do { download, restoreDatabases, restoreFiles, deleteArchive, delete }
+
 class _BackupRow extends ConsumerWidget {
-  const _BackupRow({required this.backup});
+  const _BackupRow({required this.backup, super.key});
 
   final Backup backup;
 
@@ -304,7 +318,117 @@ class _BackupRow extends ConsumerWidget {
     }
   }
 
+  Future<void> _restoreFiles(BuildContext context, WidgetRef ref) async {
+    final l10n = context.l10n;
+    final asked = AskedFrom.of(context);
+    final container = ProviderScope.containerOf(context, listen: false);
+    final targets = await showDialog<List<BackupFilesTarget>>(
+      context: context,
+      builder: (_) => RestoreFilesDialog(backup: backup),
+    );
+    if (targets == null) return;
+    try {
+      await container
+          .read(repositoryProvider)
+          .restoreBackupFiles(backup.id, libraries: targets);
+      container.invalidate(toolTasksProvider);
+      asked.messenger.answer(
+        l10n.adminRestoreFilesStarted,
+        actionLabel: l10n.commonOpen,
+        onAction: () => asked.goTo(WaxRoute.tasks),
+        actionSemanticsId: SemanticsIds.openTasks,
+        channel: ShellChannel.tasks,
+      );
+    } on WaxDeckApiException catch (e) {
+      final running =
+          e.code == 'conflict' && e.params?['reason'] == 'task-running';
+      asked.say(
+        switch (e.code) {
+          _ when running => l10n.adminRestoreFilesRunningError,
+          // The server says which of the choices made it refused.
+          'invalid-request' => explainRefusal(l10n, e),
+          _ => explainError(l10n, e),
+        },
+        about: NotificationKind.administration,
+        location: WaxRoute.backups,
+      );
+    }
+  }
+
+  /// Whether another listed backup points at the archive [fileName] too.
+  bool _sharedArchive(List<Backup> all, String? fileName) => all.any(
+    (other) =>
+        other.id != backup.id &&
+        other.parts.any((p) => p.held && p.fileName == fileName),
+  );
+
   Future<void> _delete(BuildContext context, WidgetRef ref) async {
+    final l10n = context.l10n;
+    final all = ref.read(backupsProvider).value ?? const <Backup>[];
+    final kept = <String>[];
+    final gone = <String>[];
+    final lost = <String>[];
+    for (final part in backup.parts) {
+      if (!part.isAudio || !part.held) continue;
+      final name = backupPartTitle(l10n, part);
+      if (_sharedArchive(all, part.fileName)) {
+        kept.add(name);
+      } else {
+        gone.add(
+          l10n.adminBackupPartSize(name, l10n.formatBytes(part.sizeBytes ?? 0)),
+        );
+        if (part.holdsLost) {
+          lost.add(l10n.adminBackupDeleteHoldsLostBody(name));
+        }
+        if (part.damaged) lost.add(l10n.adminBackupDeleteDamagedBody(name));
+      }
+    }
+    await _confirmDelete(
+      context,
+      title: l10n.adminBackupDeleteTitle,
+      body: [
+        l10n.adminBackupDeleteBody(backup.fileName),
+        if (gone.isNotEmpty) l10n.adminBackupDeleteGoesBody(gone.join(', ')),
+        ...lost,
+        if (kept.isNotEmpty) l10n.adminBackupDeleteKeptBody(kept.join(', ')),
+      ],
+    );
+  }
+
+  Future<void> _deleteArchive(
+    BuildContext context,
+    WidgetRef ref,
+    BackupPart part,
+  ) async {
+    final l10n = context.l10n;
+    final library = part.library ?? '';
+    final title = backupPartTitle(l10n, part);
+    final all = ref.read(backupsProvider).value ?? const <Backup>[];
+    final losing = all
+        .where((b) => b.parts.any((p) => p.held && p.fileName == part.fileName))
+        .length;
+    await _confirmDelete(
+      context,
+      title: l10n.adminBackupDeleteArchiveTitle(title),
+      body: [
+        l10n.adminBackupDeleteArchiveBody(
+          losing,
+          l10n.formatBytes(part.sizeBytes ?? 0),
+        ),
+        if (part.holdsLost) l10n.adminBackupDeleteHoldsLostBody(title),
+        if (part.damaged) l10n.adminBackupDeleteDamagedBody(title),
+      ],
+      library: library,
+    );
+  }
+
+  /// Asks, then deletes the backup, or [library]'s archive alone.
+  Future<void> _confirmDelete(
+    BuildContext context, {
+    required String title,
+    required List<String> body,
+    String? library,
+  }) async {
     final l10n = context.l10n;
     final asked = AskedFrom.of(context);
     // The container, not `ref`, past the awaits: the screen may be gone.
@@ -312,8 +436,19 @@ class _BackupRow extends ConsumerWidget {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: Text(l10n.adminBackupDeleteTitle),
-        content: WaxProse(l10n.adminBackupDeleteBody(backup.fileName)),
+        title: Text(title),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final (index, line) in body.indexed) ...[
+                if (index > 0) const SizedBox(height: WaxSpace.s8),
+                WaxProse(line),
+              ],
+            ],
+          ),
+        ),
         actions: [
           WaxButton(
             label: l10n.commonCancel,
@@ -331,7 +466,9 @@ class _BackupRow extends ConsumerWidget {
     );
     if (confirmed != true) return;
     try {
-      await container.read(repositoryProvider).deleteBackup(backup.id);
+      await container
+          .read(repositoryProvider)
+          .deleteBackup(backup.id, library: library);
       container.invalidate(backupsProvider);
     } on WaxDeckApiException catch (e) {
       asked.say(
@@ -342,77 +479,375 @@ class _BackupRow extends ConsumerWidget {
     }
   }
 
+  Future<void> _cancel(BuildContext context, WidgetRef ref) async {
+    final l10n = context.l10n;
+    final asked = AskedFrom.of(context);
+    final container = ProviderScope.containerOf(context, listen: false);
+    await container.read(pendingActionsProvider.notifier).run(
+      PendingAction.backupCancel(backup.id),
+      () async {
+        try {
+          await container.read(repositoryProvider).cancelBackup(backup.id);
+          container.invalidate(backupsProvider);
+        } on WaxDeckApiException catch (e) {
+          asked.say(
+            explainError(l10n, e),
+            about: NotificationKind.administration,
+            location: asked.location,
+          );
+        }
+      },
+    );
+  }
+
+  /// The menu, by what there is an archive of.
+  List<WaxMenuItem<(_Do, BackupPart?)>> _menu(AppLocalizations l10n) {
+    final held = backup.parts.where((p) => p.held);
+    final databases = held.where((p) => p.isDatabases).firstOrNull;
+    final libraries = held.where((p) => p.isAudio).toList();
+    final plain = libraries.isEmpty;
+    final running = backup.state == 'running';
+    WaxMenuItem<(_Do, BackupPart?)> item(
+      _Do action,
+      String id,
+      String label, [
+      BackupPart? part,
+    ]) => WaxMenuItem<(_Do, BackupPart?)>(
+      value: (action, part),
+      label: label,
+      semanticsId: SemanticsIds.backupMenuAction(id, backup.id),
+    );
+    String named(BackupPart part) => backupPartTitle(l10n, part);
+    return [
+      if (databases != null)
+        item(
+          _Do.download,
+          'download',
+          plain ? l10n.adminBackupDownload : l10n.adminBackupDownloadDatabases,
+        ),
+      for (final part in libraries)
+        item(
+          _Do.download,
+          'download-${part.library}',
+          l10n.adminBackupDownloadLibrary(named(part)),
+          part,
+        ),
+      if (databases != null)
+        item(
+          _Do.restoreDatabases,
+          'restore',
+          plain
+              ? l10n.adminBackupStageRestoreMenu
+              : l10n.adminBackupRestoreDatabasesMenu,
+        ),
+      if (libraries.isNotEmpty)
+        item(
+          _Do.restoreFiles,
+          'restore-files',
+          l10n.adminBackupRestoreFilesMenu,
+        ),
+      // The server deletes nothing of a backup that is still being made.
+      if (!running) ...[
+        for (final part in libraries)
+          item(
+            _Do.deleteArchive,
+            'delete-${part.library}',
+            l10n.adminBackupDeleteArchiveMenu(named(part)),
+            part,
+          ),
+        item(_Do.delete, 'delete', l10n.adminBackupDeleteMenu),
+      ],
+    ];
+  }
+
+  /// Whether this row says what to do about the older archives of [part]'s
+  /// library: of the backups that hold the same archive, the newest does,
+  /// and it alone. [all] is listed newest first.
+  bool _tells(List<Backup> all, BackupPart part) {
+    final newest = all
+        .where((b) => b.parts.any((p) => p.held && p.fileName == part.fileName))
+        .firstOrNull;
+    return newest == null || newest.id == backup.id;
+  }
+
+  /// One part of the backup in words: what it holds and how big, or why
+  /// it holds nothing. [tells] as [_tells] answers.
+  String _partClause(
+    AppLocalizations l10n,
+    BackupPart part, {
+    required bool tells,
+  }) {
+    final name = part.isDatabases
+        ? l10n.adminBackupDatabasesTitle
+        : backupPartTitle(l10n, part);
+    if (part.held) {
+      final sized = switch (part.sizeBytes) {
+        final size? => l10n.adminBackupPartSize(name, l10n.formatBytes(size)),
+        null => name,
+      };
+      final written = part.writtenAt;
+      final dated = part.state == 'unchanged' && written != null
+          ? l10n.adminBackupPartUnchanged(sized, l10n.formatDate(written))
+          : sized;
+      // Why an old archive is still there: deleting it loses these, or it
+      // is no use to anybody.
+      final said = part.damaged
+          ? l10n.adminBackupPartDamaged(dated)
+          : part.holdsLost
+          ? l10n.adminBackupPartHoldsLost(dated)
+          : dated;
+      if (!tells) {
+        return part.reason == 'shrunk' || part.unreadFiles > 0
+            ? l10n.adminBackupPartShort(said)
+            : said;
+      }
+      final older = part.olderAt;
+      if (older == null) return said;
+      final date = l10n.formatDate(older);
+      if (part.reason == 'shrunk') {
+        final lost = part.lostFiles;
+        if (lost == null) return said;
+        if (!part.olderKept) {
+          return l10n.adminBackupPartLacks(said, lost, date);
+        }
+        final several = severalOlderArchives(part);
+        return several == null
+            ? l10n.adminBackupPartLacksKept(said, lost, date)
+            : l10n.adminBackupPartLacksSeveral(
+                said,
+                lost,
+                several.archives,
+                l10n.formatBytes(several.bytes),
+                date,
+              );
+      }
+      return said;
+    }
+    final need = part.needBytes;
+    final free = part.freeBytes;
+    final why = switch (part.reason) {
+      'unreachable' => l10n.adminBackupWhyUnreachable,
+      'empty' => l10n.adminBackupWhyEmpty,
+      'no-library' => l10n.adminBackupWhyNoLibrary,
+      'no-files' => l10n.adminBackupWhyNoFiles,
+      'too-big' => l10n.adminBackupWhyTooBig,
+      'no-room' when need != null && free != null => l10n.adminBackupWhyNoRoom(
+        l10n.formatBytes(need),
+        l10n.formatBytes(free),
+      ),
+      // A quota refuses without saying how much.
+      'no-room' => l10n.adminBackupWhyNoRoomUnsaid,
+      _ => switch (part.state) {
+        'canceled' when backup.state == 'canceled' =>
+          l10n.adminBackupWhyCanceled,
+        // The server marks what a run never came to as canceled, however
+        // the run ended.
+        'canceled' => l10n.adminBackupWhyNotReached,
+        'removed' => l10n.adminBackupWhyRemoved,
+        'missing' => l10n.adminBackupWhyMissing,
+        'pending' => l10n.adminBackupWhyNotReached,
+        _ =>
+          part.error ??
+              (part.state == 'failed' ? l10n.adminBackupWhyFailed : part.state),
+      },
+    };
+    return l10n.adminBackupPartNot(name, why);
+  }
+
+  /// How many files a part lacks, naming the first few: a list of every
+  /// name would push what follows off the row.
+  String _unreadLine(AppLocalizations l10n, BackupPart part) {
+    const shown = 3;
+    final named = part.unread.take(shown);
+    final names = named.join(', ');
+    final more = part.unreadFiles - named.length;
+    final line = l10n.adminBackupUnread(
+      part.unreadFiles,
+      backupPartTitle(l10n, part),
+      more > 0 && named.isNotEmpty
+          ? l10n.adminBackupUnreadMore(names, more)
+          : names,
+    );
+    final kept = backupKeptForUnread(l10n, part);
+    return kept == null ? line : l10n.sentences([line, kept]);
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
-    final size = backup.sizeBytes;
-    final subtitle = [
-      if (size != null) l10n.formatBytes(size),
-      _stateLabel(l10n, backup.state),
+    final running = backup.state == 'running';
+    final all = ref.watch(backupsProvider).value ?? const <Backup>[];
+    // A part not reached yet is no lack while the backup still runs.
+    final parts = [
+      for (final part in backup.parts)
+        if (!(running && part.state == 'pending')) part,
+    ];
+    final facts = [
+      if (backup.state != 'done') _stateLabel(l10n, backup.state),
       _triggerLabel(l10n, backup.trigger),
-      l10n.formatDate(backup.createdAt),
+      // With the time: on a phone the file name is cut before it tells two
+      // backups of one day apart.
+      l10n.formatStamp(backup.createdAt),
     ].join(', ');
-    return WaxOptionRow(
-      key: ValueKey(SemanticsIds.backupRow(backup.id)),
-      semanticsId: SemanticsIds.backupRow(backup.id),
-      glyph: backup.state == 'failed' ? WaxIcons.errorCircle : WaxIcons.archive,
-      title: backup.fileName,
-      subtitle: backup.error ?? subtitle,
-      // The error branch is the server's own sentence, not a summary.
-      subtitleMaxLines: 6,
-      // The design system's own menu, not Material's: a
-      // `PopupMenuButton` mounts a Material `Tooltip` whatever it is
-      // given, and those share one open set - once any has shown, the
-      // next control a pointer touches opens with no delay at all.
-      trailing: WaxMenuButton<String>(
-        glyph: WaxIcons.moreVertical,
-        label: l10n.adminBackupActions,
-        semanticsId: SemanticsIds.backupMenu(backup.id),
-        items: <WaxMenuItem<String>>[
-          if (backup.state == 'done') ...<WaxMenuItem<String>>[
-            WaxMenuItem<String>(
-              value: 'download',
-              label: l10n.adminBackupDownload,
-              semanticsId: SemanticsIds.backupMenuAction('download', backup.id),
-            ),
-            WaxMenuItem<String>(
-              value: 'restore',
-              label: l10n.adminBackupStageRestoreMenu,
-              semanticsId: SemanticsIds.backupMenuAction('restore', backup.id),
+    final subtitle = [
+      facts,
+      if (parts.isNotEmpty)
+        l10n.sentences(
+          parts.map((p) => _partClause(l10n, p, tells: _tells(all, p))),
+        ),
+      ?backup.error,
+      for (final part in parts)
+        if (part.held && part.unreadFiles > 0 && _tells(all, part))
+          _unreadLine(l10n, part),
+      for (final part in parts)
+        if (part.held && part.olderDamaged > 0 && _tells(all, part))
+          l10n.adminBackupOlderDamaged(
+            part.olderDamaged,
+            backupPartTitle(l10n, part),
+          ),
+    ].join('\n');
+    final items = _menu(l10n);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        WaxOptionRow(
+          semanticsId: SemanticsIds.backupRow(backup.id),
+          glyph: backup.state == 'failed'
+              ? WaxIcons.errorCircle
+              : backup.short
+              ? WaxIcons.warning
+              : WaxIcons.archive,
+          title: backup.fileName,
+          subtitle: subtitle,
+          // All of it: what to do stands at the end of a line, and every
+          // part of the text is bounded.
+          subtitleMaxLines: null,
+          // The design system's own menu, not Material's: a
+          // `PopupMenuButton` mounts a Material `Tooltip` whatever it is
+          // given, and those share one open set - once any has shown, the
+          // next control a pointer touches opens with no delay at all.
+          trailing: items.isEmpty
+              ? null
+              : WaxMenuButton<(_Do, BackupPart?)>(
+                  glyph: WaxIcons.moreVertical,
+                  label: l10n.adminBackupActions,
+                  semanticsId: SemanticsIds.backupMenu(backup.id),
+                  items: items,
+                  onSelected: (chosen) {
+                    final (action, part) = chosen;
+                    switch (action) {
+                      case _Do.download:
+                        ref
+                            .read(urlOpenerProvider)
+                            .open(
+                              ref
+                                  .read(repositoryProvider)
+                                  .backupArchiveUrl(
+                                    backup.id,
+                                    library: part?.library,
+                                  ),
+                            );
+                      case _Do.restoreDatabases:
+                        _stageRestore(context, ref);
+                      case _Do.restoreFiles:
+                        _restoreFiles(context, ref);
+                      case _Do.deleteArchive:
+                        _deleteArchive(context, ref, part!);
+                      case _Do.delete:
+                        _delete(context, ref);
+                    }
+                  },
+                ),
+        ),
+        if (running) _progress(context, ref),
+      ],
+    );
+  }
+
+  /// How far a running backup is, and the way to stop it.
+  Widget _progress(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    final colors = WaxColors.of(context);
+    final progress = backup.progress;
+    final library = progress?.library;
+    final name = library == null
+        ? null
+        : backupLibraryTitle(
+            l10n,
+            ref.watch(backupComponentsProvider).value,
+            library,
+          );
+    final filesTotal = progress?.filesTotal ?? 0;
+    final bytesTotal = progress?.bytesTotal ?? 0;
+    final line = switch (progress?.phase) {
+      'databases' => l10n.adminBackupProgressDatabases,
+      'counting' when name != null => l10n.adminBackupProgressCounting(name),
+      'audio' when name != null => l10n.adminBackupProgressCopying(name),
+      _ => null,
+    };
+    // The counts are of every library being copied, not of the one in hand.
+    final totals =
+        progress?.phase == 'audio' && filesTotal > 0 && bytesTotal > 0
+        ? l10n.adminBackupProgressTotals(
+            progress?.filesDone ?? 0,
+            filesTotal,
+            l10n.formatBytes(progress?.bytesDone ?? 0),
+            l10n.formatBytes(bytesTotal),
+          )
+        : null;
+    final canceling = backup.cancelRequested;
+    return Padding(
+      // Under the row's words, so it reads as that row's.
+      padding: const EdgeInsets.fromLTRB(
+        WaxOptionRow.textInset,
+        0,
+        WaxSpace.s16,
+        WaxSpace.s8,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          WaxProgressBar(
+            value: bytesTotal > 0
+                ? (progress?.bytesDone ?? 0) / bytesTotal
+                : filesTotal > 0
+                ? (progress?.filesDone ?? 0) / filesTotal
+                : null,
+          ),
+          for (final said in [?line, ?totals]) ...[
+            const SizedBox(height: WaxSpace.s4),
+            Text(
+              said,
+              style: WaxType.caption.copyWith(color: colors.textSecondary),
             ),
           ],
-          WaxMenuItem<String>(
-            value: 'delete',
-            label: l10n.adminBackupDeleteMenu,
-            semanticsId: SemanticsIds.backupMenuAction('delete', backup.id),
+          const SizedBox(height: WaxSpace.s4),
+          WaxButton(
+            label: canceling ? l10n.adminBackupCanceling : l10n.commonCancel,
+            spokenLabel: canceling
+                ? null
+                : l10n.adminBackupCancelSpoken(backup.fileName),
+            kind: WaxButtonKind.tonal,
+            semanticsId: SemanticsIds.backupCancel(backup.id),
+            busy: ref
+                .watch(pendingActionsProvider)
+                .contains(PendingAction.backupCancel(backup.id)),
+            onPressed: canceling ? null : () => _cancel(context, ref),
           ),
         ],
-        onSelected: (action) {
-          switch (action) {
-            case 'download':
-              ref
-                  .read(urlOpenerProvider)
-                  .open(
-                    ref.read(repositoryProvider).backupArchiveUrl(backup.id),
-                  );
-            case 'restore':
-              _stageRestore(context, ref);
-            case 'delete':
-              _delete(context, ref);
-          }
-        },
       ),
     );
   }
 }
 
-/// The three states a backup can be in, as words. The contract keeps
+/// The states a backup can be in, as words. The contract keeps
 /// them open strings, so one this build has not heard of draws as the
 /// server wrote it.
 String _stateLabel(AppLocalizations l10n, String state) => switch (state) {
   'running' => l10n.adminBackupStateRunning,
   'done' => l10n.adminBackupStateDone,
   'failed' => l10n.adminBackupStateFailed,
+  'canceled' => l10n.adminBackupStateCanceled,
   _ => state,
 };
 
@@ -425,16 +860,20 @@ String _triggerLabel(AppLocalizations l10n, String trigger) =>
       _ => trigger,
     };
 
-/// The staged plan: keyfile verdict, sealed casualties, and warnings.
-class _RestorePlanDialog extends StatelessWidget {
+/// The staged plan: keyfile verdict, sealed casualties, warnings, and what
+/// the backup holds and does not.
+class _RestorePlanDialog extends ConsumerWidget {
   const _RestorePlanDialog({required this.plan});
 
   final RestorePlan plan;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final colors = WaxColors.of(context);
     final l10n = context.l10n;
+    final components = ref.watch(backupComponentsProvider).value;
+    final held = plan.parts.where((p) => p.held).toList();
+    final heading = WaxType.label.copyWith(color: colors.textPrimary);
     final keyfileVerdict = !plan.keyfilePresent
         ? l10n.adminRestoreNoKeyfile
         : plan.keyfileMatches
@@ -457,10 +896,7 @@ class _RestorePlanDialog extends StatelessWidget {
               Text(keyfileVerdict),
               if (plan.sealedCasualties.isNotEmpty) ...[
                 const SizedBox(height: WaxSpace.s12),
-                Text(
-                  l10n.adminRestoreLostWithRestore,
-                  style: WaxType.label.copyWith(color: colors.textPrimary),
-                ),
+                Text(l10n.adminRestoreLostWithRestore, style: heading),
                 for (final casualty in plan.sealedCasualties)
                   Text(l10n.adminRestoreCasualty(casualty.kind, casualty.name)),
               ],
@@ -471,6 +907,36 @@ class _RestorePlanDialog extends StatelessWidget {
                     warning,
                     style: WaxType.bodySmall.copyWith(color: colors.error),
                   ),
+              ],
+              if (held.isNotEmpty) ...[
+                const SizedBox(height: WaxSpace.s12),
+                Text(l10n.adminRestoreHolds, style: heading),
+                for (final part in held) ...[
+                  Text(_holds(l10n, part, backupPartTitle(l10n, part))),
+                  for (final lack in backupPartLacks(l10n, part))
+                    Text(
+                      lack,
+                      style: WaxType.bodySmall.copyWith(color: colors.error),
+                    ),
+                ],
+                if (held.any((p) => p.isAudio))
+                  Text(l10n.adminRestoreFilesAfter),
+              ],
+              if (plan.leftOut.isNotEmpty) ...[
+                const SizedBox(height: WaxSpace.s12),
+                Text(l10n.adminRestoreLeftOut, style: heading),
+                // This server's own libraries, by name.
+                Text(
+                  plan.leftOut
+                      .map((n) => backupLibraryTitle(l10n, components, n))
+                      .join(', '),
+                ),
+                Text(l10n.adminRestoreLeftOutNote),
+              ],
+              // With a key that matches there is nothing to do about one.
+              if (!(plan.keyfilePresent && plan.keyfileMatches)) ...[
+                const SizedBox(height: WaxSpace.s12),
+                Text(l10n.adminBackupKeyfileNote),
               ],
             ],
           ),
@@ -485,9 +951,27 @@ class _RestorePlanDialog extends StatelessWidget {
       ],
     );
   }
+
+  /// One archive of the backup, as the dialog lists it.
+  static String _holds(AppLocalizations l10n, BackupPart part, String name) {
+    final size = l10n.formatBytes(part.sizeBytes ?? 0);
+    if (part.isDatabases) {
+      return l10n.adminBackupPartSize(l10n.adminBackupDatabasesTitle, size);
+    }
+    final written = part.writtenAt;
+    return written == null
+        ? l10n.adminBackupPartSize(name, size)
+        : l10n.adminRestoreHoldsLibrary(
+            name,
+            part.files ?? 0,
+            size,
+            l10n.formatDate(written),
+          );
+  }
 }
 
-/// Backup retention (count and megabytes) bound to the admin settings.
+/// How many backups the server keeps and how much room they take, for the
+/// databases' archives and for the libraries', bound to the admin settings.
 class _RetentionFields extends ConsumerStatefulWidget {
   const _RetentionFields();
 
@@ -495,96 +979,125 @@ class _RetentionFields extends ConsumerStatefulWidget {
   ConsumerState<_RetentionFields> createState() => _RetentionFieldsState();
 }
 
-class _RetentionFieldsState extends ConsumerState<_RetentionFields> {
-  final _keepCount = TextEditingController();
-  final _keepMb = TextEditingController();
-  var _busy = false;
+const _mib = 1024 * 1024;
+const _gib = 1024 * _mib;
 
-  /// What is stored, as the boxes last took it: a save sends the values
+/// One retention number: the box and what it was last seen to hold.
+class _Kept {
+  _Kept(this.read);
+
+  /// The stored setting, in the box's unit.
+  final int Function(AdminSettings settings) read;
+
+  final controller = TextEditingController();
+
+  /// What is stored, as the box last took it: a save sends the values
   /// that differ from it, so it never rewrites one another administrator
   /// changed, and a box still showing it follows when it moves.
-  int? _storedCount;
-  int? _storedMb;
+  int? stored;
 
-  /// What each box is refusing, once a save has looked at it.
-  String? _countError;
-  String? _mbError;
+  /// What the box is refusing, once a save has looked at it.
+  String? error;
 
-  @override
-  void initState() {
-    super.initState();
-    ref.listenManual(adminSettingsProvider, (_, next) {
-      if (next.value case final settings?) _follow(settings);
-    }, fireImmediately: true);
-  }
+  /// What the box holds, read by the last save.
+  int? typed;
 
-  @override
-  void dispose() {
-    _keepCount.dispose();
-    _keepMb.dispose();
-    super.dispose();
-  }
+  /// What a save sends: nothing for a box that shows what is stored.
+  int? get changed => typed == stored ? null : typed;
 
-  void _follow(AdminSettings settings) {
-    _storedCount = _moved(_keepCount, _storedCount, settings.backupKeepCount);
-    _storedMb = _moved(_keepMb, _storedMb, _megabytes(settings));
-  }
-
-  static int _megabytes(AdminSettings settings) =>
-      settings.backupKeepBytes ~/ (1024 * 1024);
-
-  /// Takes [now] as the stored value behind [box]: a box still showing
-  /// the previous one moves with it, one the admin typed in keeps that.
-  static int _moved(TextEditingController box, int? stored, int now) {
-    if (now != stored && (stored == null || _whole(box.text) == stored)) {
-      box.text = '$now';
+  /// Takes what [settings] hold as stored: a box still showing the
+  /// previous value moves with it, one the admin typed in keeps that.
+  void follow(AdminSettings settings) {
+    final now = read(settings);
+    if (now != stored && (stored == null || whole(controller.text) == stored)) {
+      controller.text = '$now';
     }
-    return now;
+    stored = now;
+  }
+
+  /// Shows what [settings] hold, whatever was typed.
+  void show(AdminSettings settings) {
+    stored = read(settings);
+    controller.text = '$stored';
   }
 
   /// A whole number at or above zero, or null for anything else -
   /// including an empty box, which the field's clear button makes one
   /// tap away.
-  static int? _whole(String text) {
+  static int? whole(String text) {
     final parsed = int.tryParse(text.trim());
     return parsed == null || parsed < 0 ? null : parsed;
+  }
+}
+
+class _RetentionFieldsState extends ConsumerState<_RetentionFields> {
+  final _count = _Kept((s) => s.backupKeepCount);
+  final _mb = _Kept((s) => s.backupKeepBytes ~/ _mib);
+  final _copies = _Kept((s) => s.backupAudioKeepCount);
+  // Rounded up, so a limit set to less than a gigabyte does not read as
+  // none.
+  final _gb = _Kept((s) => (s.backupAudioKeepBytes + _gib - 1) ~/ _gib);
+  late final _all = [_count, _mb, _copies, _gb];
+  var _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    ref.listenManual(adminSettingsProvider, (_, next) {
+      if (next.value case final settings?) {
+        for (final kept in _all) {
+          kept.follow(settings);
+        }
+      }
+    }, fireImmediately: true);
+  }
+
+  @override
+  void dispose() {
+    for (final kept in _all) {
+      kept.controller.dispose();
+    }
+    super.dispose();
   }
 
   Future<void> _save() async {
     if (_busy) return;
-    // Refused rather than quietly kept. Both values used to fall back to
-    // what was already stored, so a typo or a cleared box saved the old
-    // number and reported success - a retention policy silently not
-    // changed is the kind of thing nobody checks twice.
-    final count = _whole(_keepCount.text);
-    final mb = _whole(_keepMb.text);
+    // Refused rather than quietly kept. A value used to fall back to what
+    // was already stored, so a typo or a cleared box saved the old number
+    // and reported success - a retention policy silently not changed is
+    // the kind of thing nobody checks twice.
     setState(() {
-      _countError = count == null
-          ? context.l10n.adminBackupKeepNeedsNumber
-          : null;
-      _mbError = mb == null ? context.l10n.adminBackupKeepNeedsNumber : null;
+      for (final kept in _all) {
+        kept.typed = _Kept.whole(kept.controller.text);
+        kept.error = kept.typed == null
+            ? context.l10n.adminBackupKeepNeedsNumber
+            : null;
+      }
     });
-    if (count == null || mb == null) return;
+    if (_all.any((kept) => kept.typed == null)) return;
     setState(() => _busy = true);
     final l10n = context.l10n;
     final asked = AskedFrom.of(context);
     try {
+      final mb = _mb.changed;
+      final gb = _gb.changed;
       await ref
           .read(adminSettingsProvider.notifier)
           .edit(
             AdminSettingsChange(
-              backupKeepCount: count == _storedCount ? null : count,
-              backupKeepBytes: mb == _storedMb ? null : mb * 1024 * 1024,
+              backupKeepCount: _count.changed,
+              backupKeepBytes: mb == null ? null : mb * _mib,
+              backupAudioKeepCount: _copies.changed,
+              backupAudioKeepBytes: gb == null ? null : gb * _gib,
             ),
           );
-      // Both boxes show what was stored: a value not sent shows the one
+      // The boxes show what was stored: a value not sent shows the one
       // another administrator stored.
       final stored = mounted ? ref.read(adminSettingsProvider).value : null;
       if (stored != null) {
-        _storedCount = stored.backupKeepCount;
-        _storedMb = _megabytes(stored);
-        _keepCount.text = '$_storedCount';
-        _keepMb.text = '$_storedMb';
+        for (final kept in _all) {
+          kept.show(stored);
+        }
       }
       asked.messenger.answer(l10n.adminBackupRetentionSaved);
     } on WaxDeckApiException catch (e) {
@@ -615,30 +1128,54 @@ class _RetentionFieldsState extends ConsumerState<_RetentionFields> {
       }
       return const SkeletonShapes(shape: SkeletonShape.list, count: 2);
     }
+    // The house field rather than a bare Material one: these and the
+    // retention fields on Server settings are the same control, and they
+    // were drawn two different ways because this one wanted a helper line
+    // and the component had no slot for one.
+    Widget field(
+      _Kept kept,
+      String label, {
+      Key? key,
+      String? semanticsId,
+      String? helper,
+    }) => WaxTextField(
+      key: key,
+      label: label,
+      helperText: helper ?? l10n.adminBackupKeepAll,
+      errorText: kept.error,
+      controller: kept.controller,
+      keyboardType: TextInputType.number,
+      semanticsId: semanticsId,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // The house field rather than a bare Material one: this pair
-        // and the retention pair on Server settings are the same
-        // control, and they were drawn two different ways because this
-        // one wanted a helper line and the component had no slot for
-        // one.
-        WaxTextField(
+        field(
+          _count,
+          l10n.adminBackupKeepCountLabel,
           key: const Key('backup-keep-count'),
-          label: l10n.adminBackupKeepCountLabel,
-          helperText: l10n.adminBackupKeepAll,
-          errorText: _countError,
-          controller: _keepCount,
-          keyboardType: TextInputType.number,
         ),
         const SizedBox(height: WaxSpace.s12),
-        WaxTextField(
+        field(
+          _mb,
+          l10n.adminBackupKeepMbLabel,
           key: const Key('backup-keep-mb'),
-          label: l10n.adminBackupKeepMbLabel,
-          helperText: l10n.adminBackupKeepAll,
-          errorText: _mbError,
-          controller: _keepMb,
-          keyboardType: TextInputType.number,
+        ),
+        SizedBox(height: WaxLayout.of(context).sectionGap),
+        field(
+          _copies,
+          l10n.adminBackupAudioKeepCountLabel,
+          semanticsId: SemanticsIds.backupAudioKeepCount,
+          helper: l10n.sentences([
+            l10n.adminBackupAudioKeepHelp,
+            l10n.adminBackupKeepAll,
+          ]),
+        ),
+        const SizedBox(height: WaxSpace.s12),
+        field(
+          _gb,
+          l10n.adminBackupAudioKeepGbLabel,
+          semanticsId: SemanticsIds.backupAudioKeepGb,
         ),
         const SizedBox(height: WaxSpace.s12),
         WaxButton(

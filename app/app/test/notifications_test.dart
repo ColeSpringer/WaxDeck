@@ -1441,7 +1441,7 @@ void main() {
         '3 waiting for review',
         'Alpha stopped refreshing',
         'Beta stopped refreshing',
-        'Backup failed',
+        'Backup failed or incomplete',
       ]);
     });
 

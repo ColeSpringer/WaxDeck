@@ -16,13 +16,15 @@ import 'info_tip.dart';
 ///
 /// Help is for a consequence the label hides (data lost, a third party
 /// contacted, a scope, why a control is disabled), not for restating the
-/// label. Without it the title and the control share one row. The row is
-/// not itself tappable, or a switch would have two ways to be flipped and
-/// a screen reader two nodes claiming the same job.
+/// label. Detail is for what the thing set holds just now, such as a
+/// folder and its size. With neither, the title and the control share one
+/// row. The row is not itself tappable, or a switch would have two ways to
+/// be flipped and a screen reader two nodes claiming the same job.
 class WaxSettingRow extends StatelessWidget {
   const WaxSettingRow({
     required this.title,
     this.help,
+    this.detail,
     this.info,
     required this.control,
     this.glyph,
@@ -34,6 +36,10 @@ class WaxSettingRow extends StatelessWidget {
   /// The one line of inline help. Sentence case, no full stop, says what
   /// changing it does rather than restating the title. Null draws no line.
   final String? help;
+
+  /// Facts about what the row sets, drawn as [help] is and after it: they
+  /// change with the thing, where help explains the setting.
+  final String? detail;
 
   /// A sentence the row holds without printing it, behind a [WaxInfoTip]
   /// right after the title, on the title's line.
@@ -48,9 +54,10 @@ class WaxSettingRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = WaxColors.of(context);
     final layout = WaxLayout.of(context);
-    // With no help line the title and the control share one row, centred
-    // on each other rather than hung from the top of a taller one.
-    final single = help == null;
+    // With no line under it the title and the control share one row,
+    // centred on each other rather than hung from the top of a taller one.
+    final lines = [?help, ?detail];
+    final single = lines.isEmpty;
     final words = Text(
       title,
       style: WaxType.body.copyWith(color: colors.textPrimary),
@@ -88,12 +95,12 @@ class WaxSettingRow extends StatelessWidget {
                   ),
                   null => words,
                 },
-                if (help != null) ...<Widget>[
+                for (final line in lines) ...<Widget>[
                   const SizedBox(height: WaxSpace.s4),
                   // Plain text, not WaxProse: a selectable area costs every
-                  // frame on the web, and one line of help is not worth it.
+                  // frame on the web, and a line or two is not worth it.
                   Text(
-                    help!,
+                    line,
                     style: WaxType.bodySmall.copyWith(
                       color: colors.textTertiary,
                     ),

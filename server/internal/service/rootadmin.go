@@ -756,6 +756,9 @@ func (l *Roots) AddLibrary(ctx context.Context, uc *UserCtx, in AddLibraryInput)
 		detail["streamingWarning"] = streamWarning
 	}
 	l.Audit.Record(ctx, uc, "library.create", AuditTarget{Kind: "library", PID: apiLibPID, Name: name}, detail)
+	if err := l.Settings.backToBackupPlan(ctx, name); err != nil {
+		l.log.Warn("backing up a library that is back", "library", name, "err", err)
+	}
 	info := l.libraryInfo(lib)
 	// The response carries the warning too: the administrator who made the
 	// change reads it, not the log.

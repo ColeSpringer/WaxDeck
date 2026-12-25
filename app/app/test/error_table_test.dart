@@ -105,6 +105,100 @@ void main() {
       );
     });
 
+    test('a refusal for want of room gives both figures', () {
+      const full = WaxDeckApiException(
+        code: 'storage-full',
+        message: _serverMessage,
+        params: <String, String>{
+          'needBytes': '8589934592',
+          'freeBytes': '1073741824',
+        },
+      );
+      expect(
+        explainError(en, full),
+        'The server has no room for this: it needs 8.0 GB and 1.0 GB is '
+        'free.',
+      );
+      expect(explainError(es, full), contains('8,0 GB'));
+      const bare = WaxDeckApiException(
+        code: 'storage-full',
+        message: _serverMessage,
+      );
+      expect(explainError(en, bare), en.errorStorageFull);
+    });
+
+    test('a backup folder that refuses the server is not a library folder', () {
+      const folder = WaxDeckApiException(
+        code: 'storage-unwritable',
+        message: _serverMessage,
+        params: <String, String>{'reason': 'backup-folder'},
+      );
+      expect(explainError(en, folder), en.errorBackupFolderUnwritable);
+      expect(explainError(es, folder), es.errorBackupFolderUnwritable);
+      const library = WaxDeckApiException(
+        code: 'storage-unwritable',
+        message: _serverMessage,
+      );
+      expect(explainError(en, library), en.errorStorageUnwritable);
+    });
+
+    test('an upload over the limit says where the archive goes instead', () {
+      const big = WaxDeckApiException(
+        code: 'quota-exceeded',
+        message: _serverMessage,
+        params: <String, String>{
+          'reason': 'backup-upload',
+          'maxBytes': '17179869184',
+        },
+      );
+      expect(
+        explainError(en, big),
+        'That archive is over 16.0 GB, the most that can be uploaded. Copy '
+        'it into the backup folder on the server, where the backups screen '
+        'lists it.',
+      );
+      expect(explainError(es, big), contains('16,0 GB'));
+      const other = WaxDeckApiException(
+        code: 'quota-exceeded',
+        message: _serverMessage,
+      );
+      expect(explainError(en, other), en.errorQuotaExceeded);
+    });
+
+    test('a backup folder that refuses names its drive first', () {
+      const folder = WaxDeckApiException(
+        code: 'storage-unwritable',
+        message: _serverMessage,
+        params: <String, String>{'reason': 'backup-folder'},
+      );
+      expect(
+        explainError(en, folder),
+        'The server cannot write to its backup folder, so nothing was '
+        "changed. Check that its drive is connected and mounted, then the "
+        "folder's owner and permissions.",
+      );
+    });
+
+    test('a library out of reach is named', () {
+      const gone = WaxDeckApiException(
+        code: 'conflict',
+        message: _serverMessage,
+        params: <String, String>{
+          'reason': 'library-unreachable',
+          'library': 'Music',
+        },
+      );
+      expect(explainError(en, gone), en.errorLibraryUnreachable('Music'));
+      expect(explainError(es, gone), contains('Music'));
+      const none = WaxDeckApiException(
+        code: 'conflict',
+        message: _serverMessage,
+        params: <String, String>{'reason': 'no-library', 'library': 'Music'},
+      );
+      expect(explainError(en, none), en.errorNoLibrary('Music'));
+      expect(explainError(es, none), contains('Music'));
+    });
+
     test('an unknown code keeps the server sentence', () {
       // The contract says unknown codes stay opaque, and English prose
       // beats a shrug.

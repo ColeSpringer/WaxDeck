@@ -104,9 +104,9 @@ RUN apt-get update \
 # writable dirs are 0777. /waxflow is shared with the engine.
 RUN groupadd --system --gid 10001 waxdeck \
     && useradd --system --uid 10001 --gid 10001 --home-dir /data --shell /usr/sbin/nologin waxdeck \
-    && mkdir -p /data /music /audiobooks /podcasts /waxflow \
-    && chown waxdeck:waxdeck /data /podcasts /waxflow \
-    && chmod 0777 /data /podcasts /waxflow
+    && mkdir -p /data /music /audiobooks /podcasts /backups /waxflow \
+    && chown waxdeck:waxdeck /data /podcasts /backups /waxflow \
+    && chmod 0777 /data /podcasts /backups /waxflow
 
 COPY --from=build /out/waxdeck /usr/local/bin/waxdeck
 # The artifact conveys its own terms; the binary also prints the

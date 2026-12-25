@@ -17,6 +17,8 @@ import '../shell/server_health.dart';
 import '../settings/listening_sections.dart';
 import 'admin_console.dart';
 import 'admin_providers.dart';
+import 'backups_reread.dart';
+import 'backups_words.dart';
 import 'first_run_wizard.dart';
 
 /// The console's front page: what needs attention, what is running, and
@@ -36,7 +38,7 @@ class AdminDashboardScreen extends ConsumerWidget {
     // competing with six empty tiles is what made the console feel like
     // a dashboard for somebody else's server.
     final wizard = ref.watch(firstRunWizardProvider);
-    return WaxScaffold(
+    final scaffold = WaxScaffold(
       title: context.l10n.adminDashboardTitle,
       semanticsId: SemanticsIds.adminDashboard,
       body: Padding(
@@ -66,6 +68,7 @@ class AdminDashboardScreen extends ConsumerWidget {
               ),
       ),
     );
+    return RereadBackups(child: scaffold);
   }
 }
 
@@ -218,18 +221,36 @@ class _StatusTiles extends ConsumerWidget {
           semanticsId: SemanticsIds.adminTile('backups'),
           onTap: () => context.go(WaxRoute.backups),
           ready: (backups) {
-            final last = backups.where((b) => b.state == 'done').firstOrNull;
+            // An archive brought from elsewhere is no backup of this
+            // server, however new it is here.
+            final own = backups.where((b) => b.trigger != 'imported');
+            final last = own.where((b) => b.state == 'done').firstOrNull;
+            // What the newest one that ended is short of outranks when the
+            // next one runs. One a person canceled says nothing of that.
+            final newest = own
+                .where((b) => !const {'running', 'canceled'}.contains(b.state))
+                .firstOrNull;
+            final incomplete = newest?.short ?? false;
             if (last == null) {
               return (
                 value: l10n.adminTileNone,
-                caption: l10n.adminTileNoArchive,
-                tone: null,
+                caption: incomplete
+                    ? l10n.adminTileBackupIncomplete
+                    : l10n.adminTileNotBackedUp,
+                tone: incomplete ? colors.error : null,
               );
             }
             // When, not how big: a tile called "Last backup" is answering
             // "did one happen", and a size answers a question nobody
             // asked. The size is on the backups screen this doors into.
             final when = l10n.relativeSpaced(last.createdAt);
+            if (incomplete) {
+              return (
+                value: when,
+                caption: l10n.adminTileBackupIncomplete,
+                tone: colors.error,
+              );
+            }
             final schedules = schedulesRead.value;
             if (schedules == null) {
               final wait = _unread(l10n, colors, schedulesRead);
@@ -527,6 +548,8 @@ class _QuickActions extends ConsumerWidget {
           container.invalidate(backupsProvider);
           asked.messenger.answer(l10n.adminBackupStarted);
         } on WaxDeckApiException catch (error) {
+          // One is running that the list may not have.
+          if (error.code == 'conflict') container.invalidate(backupsProvider);
           asked.say(
             explainRefusal(l10n, error),
             about: NotificationKind.administration,

@@ -151,6 +151,13 @@ void main() {
           'radioExternalArt': false,
           'backupKeepCount': 3,
           'backupKeepBytes': 0,
+          'backupAudioKeepCount': 1,
+          'backupAudioKeepBytes': 0,
+          'backupPlan': {
+            'libraries': <String>[],
+            'databaseCompression': 'balanced',
+            'audioCompression': 'none',
+          },
           'trashRetentionDays': 0,
           'taskRetentionDays': 30,
         },

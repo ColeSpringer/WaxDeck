@@ -15,7 +15,7 @@ editing. The exceptions are the topology variables compose sets itself
 to wire the containers together (`WAXDECK_DATA_DIR`,
 `WAXDECK_LIBRARY_ROOTS`, `WAXDECK_AUDIOBOOK_ROOTS`, `WAXDECK_FLOW_CONFIG`,
 `WAXDECK_FLOW_API_KEY`, `WAXDECK_SEAL_API_KEY`, `WAXDECK_PODCAST_DIR`,
-`WAXDECK_PODCAST_ROOT_NAME`);
+`WAXDECK_PODCAST_ROOT_NAME`, `WAXDECK_BACKUP_DIR`);
 those win over `.env`, because changing them would detach the server
 from its own volumes and sidecars. `WAXDECK_FLOW_URL` and
 `WAXDECK_SEAL_URL` stay `.env` lines on purpose: each is half of the
@@ -50,6 +50,11 @@ Read by compose itself, not the server. Paths resolve beside
   creates a missing one as the user that runs it; with plain `docker
   compose`, create it first, or Docker may make it root-owned and
   unwritable to the server.
+- `WAXDECK_BACKUPS` (default a Docker volume of its own): host path of
+  the folder backups go into, mounted as the stack's
+  `WAXDECK_BACKUP_DIR`. Put it on another disk than the rest, with room
+  for the libraries whose files you back up. `make up` creates a missing
+  one, and plain `docker compose` needs it created first, as above.
 - `WAXDECK_UID` / `WAXDECK_GID`: the user the server and the engine run
   as, so they can write into the folders above. The example sets
   `1000`, the usual first user; `make up` sets them to the user that
@@ -94,10 +99,18 @@ Read by compose itself, not the server. Paths resolve beside
   `candidate-covers` keeps the covers fetched for review candidates and
   the pictures of entries' staged files, and `review-covers` the covers
   an approval replaced, which its revert puts back.
-- `WAXDECK_SECRET_KEY`: hex-encoded server secret (at least 16
-  bytes). Unset, the server generates a keyfile in the data dir on
-  first run, which is right for almost everyone; set it only to inject
-  the secret from outside (a secrets manager). Backups should exclude
+- `WAXDECK_BACKUP_DIR` (default the data directory's `backups` folder):
+  where [backups](admin-and-ops.md#backups-and-restore) are kept.
+  Another disk is the place for them, one with room for the libraries
+  whose files they take. Give each server a folder of its own. Other
+  tools may keep files there too: the server touches only names that
+  start with `waxdeck-backup` or `.waxdeck-`. Move the archives along
+  when you change it, and they are listed again.
+- `WAXDECK_SECRET_KEY`: hex-encoded server secret (at least 16 bytes).
+  Unset, the server generates a keyfile in the data dir on first run,
+  which is right for almost everyone; set it only to inject the secret
+  from outside (a secrets manager), or to bring over the one of a server
+  you restore from, the text of its `secret.key`. Backups should exclude
   this key: an archive holding both the databases and the key is
   plaintext-equivalent for every credential it protects.
 - `WAXDECK_WEB_DIR`: serve the web UI from this directory instead of

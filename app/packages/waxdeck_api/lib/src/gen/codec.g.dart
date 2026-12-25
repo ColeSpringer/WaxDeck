@@ -12,6 +12,7 @@ export 'models.g.dart'
         AppPasswordList,
         ArtworkLock,
         ArtworkRefreshRequest,
+        BackupFilesRestore,
         BackupList,
         BookMergeRequest,
         BookSplitRequest,
@@ -264,6 +265,18 @@ AdminSettings decodeAdminSettings(Map<String, Object?> json, WireContext ctx) {
         readOptional(json, 'radioExternalArt', type, wireBool) ?? false,
     backupKeepCount: readRequired(json, 'backupKeepCount', type, wireInt),
     backupKeepBytes: readRequired(json, 'backupKeepBytes', type, wireInt),
+    backupAudioKeepCount:
+        readOptional(json, 'backupAudioKeepCount', type, wireInt) ?? 1,
+    backupAudioKeepBytes:
+        readOptional(json, 'backupAudioKeepBytes', type, wireInt) ?? 0,
+    backupPlan:
+        readOptional(
+          json,
+          'backupPlan',
+          type,
+          (v, at) => decodeBackupPlan(wireObject(v, at), ctx),
+        ) ??
+        const BackupPlan(),
     trashRetentionDays:
         readOptional(json, 'trashRetentionDays', type, wireInt) ?? 0,
     taskRetentionDays:
@@ -278,6 +291,9 @@ Map<String, Object?> encodeAdminSettings(AdminSettings value) => {
   'radioExternalArt': value.radioExternalArt,
   'backupKeepCount': value.backupKeepCount,
   'backupKeepBytes': value.backupKeepBytes,
+  'backupAudioKeepCount': value.backupAudioKeepCount,
+  'backupAudioKeepBytes': value.backupAudioKeepBytes,
+  'backupPlan': encodeBackupPlan(value.backupPlan),
   'trashRetentionDays': value.trashRetentionDays,
   'taskRetentionDays': value.taskRetentionDays,
 };
@@ -294,6 +310,24 @@ AdminSettingsChange decodeAdminSettingsChange(
     radioExternalArt: readOptional(json, 'radioExternalArt', type, wireBool),
     backupKeepCount: readOptional(json, 'backupKeepCount', type, wireInt),
     backupKeepBytes: readOptional(json, 'backupKeepBytes', type, wireInt),
+    backupAudioKeepCount: readOptional(
+      json,
+      'backupAudioKeepCount',
+      type,
+      wireInt,
+    ),
+    backupAudioKeepBytes: readOptional(
+      json,
+      'backupAudioKeepBytes',
+      type,
+      wireInt,
+    ),
+    backupPlan: readOptional(
+      json,
+      'backupPlan',
+      type,
+      (v, at) => decodeBackupPlan(wireObject(v, at), ctx),
+    ),
     trashRetentionDays: readOptional(json, 'trashRetentionDays', type, wireInt),
     taskRetentionDays: readOptional(json, 'taskRetentionDays', type, wireInt),
   );
@@ -306,6 +340,9 @@ Map<String, Object?> encodeAdminSettingsChange(AdminSettingsChange value) => {
   'radioExternalArt': ?value.radioExternalArt,
   'backupKeepCount': ?value.backupKeepCount,
   'backupKeepBytes': ?value.backupKeepBytes,
+  'backupAudioKeepCount': ?value.backupAudioKeepCount,
+  'backupAudioKeepBytes': ?value.backupAudioKeepBytes,
+  if (value.backupPlan case final v?) 'backupPlan': encodeBackupPlan(v),
   'trashRetentionDays': ?value.trashRetentionDays,
   'taskRetentionDays': ?value.taskRetentionDays,
 };
@@ -620,6 +657,26 @@ Backup decodeBackup(Map<String, Object?> json, WireContext ctx) {
     error: readOptional(json, 'error', type, wireString),
     createdAt: readRequired(json, 'createdAt', type, wireDateTime),
     finishedAt: readOptional(json, 'finishedAt', type, wireDateTime),
+    parts:
+        readOptional(
+          json,
+          'parts',
+          type,
+          (v, at) => wireList(
+            v,
+            at,
+            (e, at) => decodeBackupPart(wireObject(e, at), ctx),
+          ),
+        ) ??
+        const [],
+    progress: readOptional(
+      json,
+      'progress',
+      type,
+      (v, at) => decodeBackupProgress(wireObject(v, at), ctx),
+    ),
+    cancelRequested:
+        readOptional(json, 'cancelRequested', type, wireBool) ?? false,
   );
 }
 
@@ -632,6 +689,123 @@ Map<String, Object?> encodeBackup(Backup value) => {
   'error': ?value.error,
   'createdAt': value.createdAt.toUtc().toIso8601String(),
   if (value.finishedAt case final v?) 'finishedAt': v.toUtc().toIso8601String(),
+  'parts': [for (final e in value.parts) encodeBackupPart(e)],
+  if (value.progress case final v?) 'progress': encodeBackupProgress(v),
+  'cancelRequested': value.cancelRequested,
+};
+
+BackupComponents decodeBackupComponents(
+  Map<String, Object?> json,
+  WireContext ctx,
+) {
+  const type = 'BackupComponents';
+  return BackupComponents(
+    folder: readRequired(json, 'folder', type, wireString),
+    folderWritable: readRequired(json, 'folderWritable', type, wireBool),
+    freeBytes: readOptional(json, 'freeBytes', type, wireInt),
+    databasesBytes: readRequired(json, 'databasesBytes', type, wireInt),
+    databasesNeedBytes: readRequired(json, 'databasesNeedBytes', type, wireInt),
+    maxUploadBytes: readRequired(json, 'maxUploadBytes', type, wireInt),
+    libraries: readRequired(
+      json,
+      'libraries',
+      type,
+      (v, at) => wireList(
+        v,
+        at,
+        (e, at) => decodeBackupLibrary(wireObject(e, at), ctx),
+      ),
+    ),
+  );
+}
+
+Map<String, Object?> encodeBackupComponents(BackupComponents value) => {
+  'folder': value.folder,
+  'folderWritable': value.folderWritable,
+  'freeBytes': ?value.freeBytes,
+  'databasesBytes': value.databasesBytes,
+  'databasesNeedBytes': value.databasesNeedBytes,
+  'maxUploadBytes': value.maxUploadBytes,
+  'libraries': [for (final e in value.libraries) encodeBackupLibrary(e)],
+};
+
+BackupFilesRestore decodeBackupFilesRestore(
+  Map<String, Object?> json,
+  WireContext ctx,
+) {
+  const type = 'BackupFilesRestore';
+  return BackupFilesRestore(
+    libraries: readRequired(
+      json,
+      'libraries',
+      type,
+      (v, at) => wireList(
+        v,
+        at,
+        (e, at) => decodeBackupFilesTarget(wireObject(e, at), ctx),
+      ),
+    ),
+  );
+}
+
+Map<String, Object?> encodeBackupFilesRestore(BackupFilesRestore value) => {
+  'libraries': [for (final e in value.libraries) encodeBackupFilesTarget(e)],
+};
+
+BackupFilesTarget decodeBackupFilesTarget(
+  Map<String, Object?> json,
+  WireContext ctx,
+) {
+  const type = 'BackupFilesTarget';
+  return BackupFilesTarget(
+    library: readRequired(json, 'library', type, wireString),
+    into: readOptional(json, 'into', type, wireString),
+  );
+}
+
+Map<String, Object?> encodeBackupFilesTarget(BackupFilesTarget value) => {
+  'library': value.library,
+  'into': ?value.into,
+};
+
+BackupLibrary decodeBackupLibrary(Map<String, Object?> json, WireContext ctx) {
+  const type = 'BackupLibrary';
+  return BackupLibrary(
+    name: readRequired(json, 'name', type, wireString),
+    path: readRequired(json, 'path', type, wireString),
+    media: readRequired(json, 'media', type, wireString),
+    itemCount: readRequired(json, 'itemCount', type, wireInt),
+    measuring: readRequired(json, 'measuring', type, wireBool),
+    files: readOptional(json, 'files', type, wireInt),
+    sizeBytes: readOptional(json, 'sizeBytes', type, wireInt),
+    needBytes: readOptional(json, 'needBytes', type, wireInt),
+    unchanged: readRequired(json, 'unchanged', type, wireBool),
+    archivedAt: readOptional(json, 'archivedAt', type, wireDateTime),
+    unreachable: readRequired(json, 'unreachable', type, wireBool),
+    unreachableReason: readOptional(
+      json,
+      'unreachableReason',
+      type,
+      wireString,
+    ),
+    readOnly: readRequired(json, 'readOnly', type, wireBool),
+  );
+}
+
+Map<String, Object?> encodeBackupLibrary(BackupLibrary value) => {
+  'name': value.name,
+  'path': value.path,
+  'media': value.media,
+  'itemCount': value.itemCount,
+  'measuring': value.measuring,
+  'files': ?value.files,
+  'sizeBytes': ?value.sizeBytes,
+  'needBytes': ?value.needBytes,
+  'unchanged': value.unchanged,
+  if (value.archivedAt case final v?) 'archivedAt': v.toUtc().toIso8601String(),
+  'unreachable': value.unreachable,
+  'unreachableReason': ?value.unreachableReason,
+  'readOnly': value.readOnly,
 };
 
 BackupList decodeBackupList(Map<String, Object?> json, WireContext ctx) {
@@ -649,6 +823,117 @@ BackupList decodeBackupList(Map<String, Object?> json, WireContext ctx) {
 
 Map<String, Object?> encodeBackupList(BackupList value) => {
   'backups': [for (final e in value.backups) encodeBackup(e)],
+};
+
+BackupPart decodeBackupPart(Map<String, Object?> json, WireContext ctx) {
+  const type = 'BackupPart';
+  return BackupPart(
+    kind: readRequired(json, 'kind', type, wireString),
+    library: readOptional(json, 'library', type, wireString),
+    media: readOptional(json, 'media', type, wireString),
+    state: readRequired(json, 'state', type, wireString),
+    reason: readOptional(json, 'reason', type, wireString),
+    error: readOptional(json, 'error', type, wireString),
+    needBytes: readOptional(json, 'needBytes', type, wireInt),
+    freeBytes: readOptional(json, 'freeBytes', type, wireInt),
+    lostFiles: readOptional(json, 'lostFiles', type, wireInt),
+    olderAt: readOptional(json, 'olderAt', type, wireDateTime),
+    olderKept: readOptional(json, 'olderKept', type, wireBool) ?? false,
+    olderArchives: readOptional(json, 'olderArchives', type, wireInt),
+    olderBytes: readOptional(json, 'olderBytes', type, wireInt),
+    olderDamaged: readOptional(json, 'olderDamaged', type, wireInt) ?? 0,
+    damaged: readOptional(json, 'damaged', type, wireBool) ?? false,
+    holdsLost: readOptional(json, 'holdsLost', type, wireBool) ?? false,
+    fileName: readOptional(json, 'fileName', type, wireString),
+    sizeBytes: readOptional(json, 'sizeBytes', type, wireInt),
+    writtenAt: readOptional(json, 'writtenAt', type, wireDateTime),
+    compression: readOptional(json, 'compression', type, wireString),
+    files: readOptional(json, 'files', type, wireInt),
+    unreadFiles: readOptional(json, 'unreadFiles', type, wireInt) ?? 0,
+    unread:
+        readOptional(
+          json,
+          'unread',
+          type,
+          (v, at) => wireList(v, at, wireString),
+        ) ??
+        const [],
+  );
+}
+
+Map<String, Object?> encodeBackupPart(BackupPart value) => {
+  'kind': value.kind,
+  'library': ?value.library,
+  'media': ?value.media,
+  'state': value.state,
+  'reason': ?value.reason,
+  'error': ?value.error,
+  'needBytes': ?value.needBytes,
+  'freeBytes': ?value.freeBytes,
+  'lostFiles': ?value.lostFiles,
+  if (value.olderAt case final v?) 'olderAt': v.toUtc().toIso8601String(),
+  'olderKept': value.olderKept,
+  'olderArchives': ?value.olderArchives,
+  'olderBytes': ?value.olderBytes,
+  'olderDamaged': value.olderDamaged,
+  'damaged': value.damaged,
+  'holdsLost': value.holdsLost,
+  'fileName': ?value.fileName,
+  'sizeBytes': ?value.sizeBytes,
+  if (value.writtenAt case final v?) 'writtenAt': v.toUtc().toIso8601String(),
+  'compression': ?value.compression,
+  'files': ?value.files,
+  'unreadFiles': value.unreadFiles,
+  'unread': value.unread,
+};
+
+BackupPlan decodeBackupPlan(Map<String, Object?> json, WireContext ctx) {
+  const type = 'BackupPlan';
+  return BackupPlan(
+    libraries:
+        readOptional(
+          json,
+          'libraries',
+          type,
+          (v, at) => wireList(v, at, wireString),
+        ) ??
+        const [],
+    databaseCompression:
+        readOptional(json, 'databaseCompression', type, wireString) ??
+        'balanced',
+    audioCompression:
+        readOptional(json, 'audioCompression', type, wireString) ?? 'none',
+  );
+}
+
+Map<String, Object?> encodeBackupPlan(BackupPlan value) => {
+  'libraries': value.libraries,
+  'databaseCompression': value.databaseCompression,
+  'audioCompression': value.audioCompression,
+};
+
+BackupProgress decodeBackupProgress(
+  Map<String, Object?> json,
+  WireContext ctx,
+) {
+  const type = 'BackupProgress';
+  return BackupProgress(
+    phase: readRequired(json, 'phase', type, wireString),
+    library: readOptional(json, 'library', type, wireString),
+    filesDone: readOptional(json, 'filesDone', type, wireInt),
+    filesTotal: readOptional(json, 'filesTotal', type, wireInt),
+    bytesDone: readOptional(json, 'bytesDone', type, wireInt),
+    bytesTotal: readOptional(json, 'bytesTotal', type, wireInt),
+  );
+}
+
+Map<String, Object?> encodeBackupProgress(BackupProgress value) => {
+  'phase': value.phase,
+  'library': ?value.library,
+  'filesDone': ?value.filesDone,
+  'filesTotal': ?value.filesTotal,
+  'bytesDone': ?value.bytesDone,
+  'bytesTotal': ?value.bytesTotal,
 };
 
 BookCredit decodeBookCredit(Map<String, Object?> json, WireContext ctx) {
@@ -8149,6 +8434,26 @@ RestorePlan decodeRestorePlan(Map<String, Object?> json, WireContext ctx) {
       type,
       (v, at) => wireList(v, at, wireString),
     ),
+    parts:
+        readOptional(
+          json,
+          'parts',
+          type,
+          (v, at) => wireList(
+            v,
+            at,
+            (e, at) => decodeBackupPart(wireObject(e, at), ctx),
+          ),
+        ) ??
+        const [],
+    leftOut:
+        readOptional(
+          json,
+          'leftOut',
+          type,
+          (v, at) => wireList(v, at, wireString),
+        ) ??
+        const [],
   );
 }
 
@@ -8161,6 +8466,8 @@ Map<String, Object?> encodeRestorePlan(RestorePlan value) => {
     for (final e in value.sealedCasualties) encodeSealedCasualty(e),
   ],
   'warnings': value.warnings,
+  'parts': [for (final e in value.parts) encodeBackupPart(e)],
+  'leftOut': value.leftOut,
 };
 
 ReviewBulkDecision decodeReviewBulkDecision(

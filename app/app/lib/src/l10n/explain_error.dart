@@ -3,6 +3,7 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import '../notifications/notifications_controller.dart' show NotificationKind;
 import '../shell/asked_from.dart' show AskedFrom;
 import '../shell/shell_messages.dart' show ShellChannel;
+import 'formats.dart';
 import 'gen/app_localizations.dart';
 
 /// One sentence for an error surface.
@@ -65,9 +66,12 @@ String? _byCode(AppLocalizations l, WaxDeckApiException e) => switch (e.code) {
   'no-session' => l.errorNoSession,
   'queue-end' => l.errorQueueEnd,
   'queue-start' => l.errorQueueStart,
-  'quota-exceeded' => l.errorQuotaExceeded,
-  'storage-full' => l.errorStorageFull,
-  'storage-unwritable' => l.errorStorageUnwritable,
+  'quota-exceeded' => _quota(l, e),
+  'storage-full' => _storageFull(l, e),
+  'storage-unwritable' =>
+    e.params?['reason'] == 'backup-folder'
+        ? l.errorBackupFolderUnwritable
+        : l.errorStorageUnwritable,
   'field-locked' => l.errorFieldLocked,
   'unsupported-format' => switch (e.params?['reason']) {
     'unreadable' => l.errorUnreadableFile,
@@ -243,6 +247,8 @@ String? _conflict(AppLocalizations l, WaxDeckApiException e) {
     'busy' => l.errorReviewBusy,
     'task-running' => l.errorToolTaskRunning,
     'task-parked' => l.errorToolTaskParked,
+    'library-unreachable' => l.errorLibraryUnreachable(p['library'] ?? ''),
+    'no-library' => l.errorNoLibrary(p['library'] ?? ''),
     'parts-in-trash' => l.errorBookToolPartsInTrash(
       int.tryParse(p['count'] ?? '') ??
           (p['files'] ?? '').split(', ').where((f) => f.isNotEmpty).length,
@@ -255,6 +261,55 @@ String? _conflict(AppLocalizations l, WaxDeckApiException e) {
     ),
     _ => null,
   };
+}
+
+/// The sentence for a file restore that broke off on [code], or null for a
+/// cause [explainError] words. What it had put back stays, so none of these
+/// says that nothing was changed, as a refusal before the start does.
+String? explainRestoreStopped(
+  AppLocalizations l,
+  String code,
+  Map<String, String>? params,
+) {
+  final library = params?['library'];
+  if (library == null) return null;
+  final need = int.tryParse(params?['needBytes'] ?? '');
+  final free = int.tryParse(params?['freeBytes'] ?? '');
+  return switch ((code, params?['reason'])) {
+    ('conflict', 'library-unreachable') => l.errorRestoreLibraryUnreachable(
+      library,
+    ),
+    ('storage-unwritable', null) => l.errorRestoreUnwritable(library),
+    // A quota refuses without saying how much.
+    ('storage-full', _) =>
+      need == null || free == null
+          ? l.errorRestoreFull(library)
+          : l.errorRestoreFullNeeds(
+              library,
+              l.formatBytes(need),
+              l.formatBytes(free),
+            ),
+    _ => null,
+  };
+}
+
+/// An archive too big to upload has somewhere else to go; any other limit
+/// keeps the general sentence.
+String _quota(AppLocalizations l, WaxDeckApiException e) {
+  final most = int.tryParse(e.params?['maxBytes'] ?? '');
+  return e.params?['reason'] == 'backup-upload' && most != null
+      ? l.errorBackupUploadTooBig(l.formatBytes(most))
+      : l.errorQuotaExceeded;
+}
+
+/// Both figures where the refusal carries them: how much was needed and
+/// how much is free.
+String _storageFull(AppLocalizations l, WaxDeckApiException e) {
+  final need = int.tryParse(e.params?['needBytes'] ?? '');
+  final free = int.tryParse(e.params?['freeBytes'] ?? '');
+  return need == null || free == null
+      ? l.errorStorageFull
+      : l.errorStorageFullNeeds(l.formatBytes(need), l.formatBytes(free));
 }
 
 /// The sentence for how the feed side failed, by the `reason` a

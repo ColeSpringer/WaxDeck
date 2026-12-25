@@ -336,15 +336,16 @@ func (l *Tools) keepStrandedEntries(ctx context.Context, t *wdb.ToolTask) {
 }
 
 // failureNoticeNames are the tasks whose failure tells their starter, by
-// type, as the starters read them: the file tools, which can park too, and
-// URL downloads and playlist syncs (those the person started: a scheduled
-// one's failures end in the suspension notice instead).
+// type, as the starters read them: the file tools, which can park too, file
+// restores, URL downloads and playlist syncs (those the person started: a
+// scheduled one's failures end in the suspension notice instead).
 var failureNoticeNames = map[string]string{
 	taskTypeBookMerge:    "Book merge",
 	taskTypeBookSplit:    "Book split",
 	taskTypeCueSplit:     "CUE split",
 	taskTypeAcquire:      "URL download",
 	taskTypePlaylistSync: "Playlist sync",
+	taskTypeRestoreFiles: "File restore",
 }
 
 // notifyToolTaskEnd files a task that failed, or a file tool that parked,
@@ -403,6 +404,8 @@ func (l *Tools) taskEnded(ctx context.Context, t *wdb.ToolTask) {
 		l.Health.fixTaskEnded(ctx, t)
 	case taskTypeCatalogRepair:
 		l.library.catalogRepairEnded(ctx, t)
+	case taskTypeRestoreFiles:
+		l.Backups.restoreFilesEnded(ctx, t)
 	case taskTypeAcquire:
 		l.Playlists.downloadEnded(ctx, t)
 	case taskTypePlaylistSync:

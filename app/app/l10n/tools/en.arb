@@ -154,6 +154,20 @@
       }
     }
   },
+  "toolsActivityRestoring": "Putting files back",
+  "@toolsActivityRestoring": {
+    "description": "What a running file restore is doing."
+  },
+  "toolsActivityRestoringTitled": "Putting files back: {title}",
+  "@toolsActivityRestoringTitled": {
+    "description": "What a running file restore is doing, naming the library in hand.",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Music"
+      }
+    }
+  },
   "toolsActivityStalled": "No activity for {minutes} min",
   "@toolsActivityStalled": {
     "description": "Caption on a running task whose last sign of work is more than two minutes old; {minutes} is how long. Min is the unit abbreviation.",
@@ -756,6 +770,98 @@
       }
     }
   },
+  "toolsRestoreFilesCounts": "{name}: {restored, plural, =1{1 put back} other{{restored} put back}}, {kept, plural, =1{1 there already} other{{kept} there already}}",
+  "@toolsRestoreFilesCounts": {
+    "description": "What a file restore did in one library: how many files it put back and how many were there already.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Music"
+      },
+      "restored": {
+        "type": "int",
+        "example": "12"
+      },
+      "kept": {
+        "type": "int",
+        "example": "1192"
+      }
+    }
+  },
+  "toolsRestoreFilesCountsOf": "{name}: {restored} of {files} put back, {kept, plural, =1{1 there already} other{{kept} there already}}",
+  "@toolsRestoreFilesCountsOf": {
+    "description": "What a file restore has done in one library while some of its files are still missing.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Music"
+      },
+      "restored": {
+        "type": "int",
+        "example": "1200"
+      },
+      "files": {
+        "type": "int",
+        "example": "40000"
+      },
+      "kept": {
+        "type": "int",
+        "example": "0"
+      }
+    }
+  },
+  "toolsRestoreFilesFailed": "{count, plural, =1{1 failed} other{{count} failed}}",
+  "@toolsRestoreFilesFailed": {
+    "description": "How many files a restore could not put back.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "toolsRestoreFilesFailure": "{name}: {error}",
+  "@toolsRestoreFilesFailure": {
+    "description": "One file a restore could not put back, with the server's reason.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "a/b.flac"
+      },
+      "error": {
+        "type": "String",
+        "example": "file name too long"
+      }
+    }
+  },
+  "toolsRestoreFilesInto": "{library} into {target}",
+  "@toolsRestoreFilesInto": {
+    "description": "A library of a backup whose files went into another library here.",
+    "placeholders": {
+      "library": {
+        "type": "String",
+        "example": "Music"
+      },
+      "target": {
+        "type": "String",
+        "example": "Tracks"
+      }
+    }
+  },
+  "toolsRestoreFilesNotReached": "{name}: not reached",
+  "@toolsRestoreFilesNotReached": {
+    "description": "A library a file restore ended before working on.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Music"
+      }
+    }
+  },
+  "toolsRestoreFilesScan": "A scan follows",
+  "@toolsRestoreFilesScan": {
+    "description": "Said after a restore of files into a library: the server scans it next."
+  },
   "toolsRootEmpty": "folder empty",
   "@toolsRootEmpty": {
     "description": "Marker in a finished scan's result: a library's folder stood empty where the catalog knows files (a drive that is not mounted, say), so nothing under it was marked missing. Lower case: it sits in a comma-separated run of counters."
@@ -994,6 +1100,10 @@
   "@toolsTaskPlaylistSync": {
     "description": "Name of the task that reconciles a playlist bound to an external source: enumerate, download what is new, and update membership."
   },
+  "toolsTaskRestoreFiles": "Restore files",
+  "@toolsTaskRestoreFiles": {
+    "description": "A task putting library files back from a backup."
+  },
   "toolsTaskTitled": "{task}: {title}",
   "@toolsTaskTitled": {
     "description": "A tool task row's title: what the task does, then the title of the book or album it works on, as it was when the task was queued.",
@@ -1076,6 +1186,10 @@
       }
     }
   },
+  "toolsWaitBackupUnavailable": "Waiting for the backup folder, which is out of reach or lacks the archive.",
+  "@toolsWaitBackupUnavailable": {
+    "description": "Why a waiting task waits: the backup folder does not answer or does not hold the archive, as when its drive is not there."
+  },
   "toolsWaitCatalogBusy": "Another job holds the catalog.",
   "@toolsWaitCatalogBusy": {
     "description": "Why a waiting task waits: another catalog job holds the catalog."
@@ -1121,6 +1235,10 @@
   "toolsWaitReadOnly": "A library it works in is read-only. Turn that off for it or the server.",
   "@toolsWaitReadOnly": {
     "description": "Why a waiting task waits: a library it works in, or the whole server, is in read-only mode."
+  },
+  "toolsWaitRestoreLibraryUnavailable": "Waiting for the library's folder. Is its drive connected?",
+  "@toolsWaitRestoreLibraryUnavailable": {
+    "description": "Why a waiting file restore waits: the drive of the library it puts files into is not there."
   },
   "toolsWaitSourceRetry": "The source had a problem. It will try again.",
   "@toolsWaitSourceRetry": {

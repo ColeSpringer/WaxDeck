@@ -391,12 +391,13 @@ preflight: deploy/.env seal-tz
 	     printf 'make up: %s=%s was missing; created it empty\n' "$$1" "$$dir"; \
 	   fi; \
 	   if ! touch "$$dir/.write-probe" 2>/dev/null; then \
-	     printf 'make up: %s=%s is not writable by %s; imports in the container would fail. Fix its ownership or point deploy/.env at another path.\n' "$$1" "$$dir" "$$(id -un)" >&2; \
+	     printf 'make up: %s=%s is not writable by %s, and the server in the container has to write there. Fix its ownership or point deploy/.env at another path.\n' "$$1" "$$dir" "$$(id -un)" >&2; \
 	     exit 1; \
 	   fi; \
 	   rm -f "$$dir/.write-probe"; \
 	 }; \
-	 folder WAXDECK_MUSIC music && folder WAXDECK_AUDIOBOOKS audiobooks
+	 folder WAXDECK_MUSIC music && folder WAXDECK_AUDIOBOOKS audiobooks && \
+	 if printf '%s\n' "$$vars" | grep -q '^WAXDECK_BACKUPS=.'; then folder WAXDECK_BACKUPS backups; fi
 
 # The stack from this checkout's images, and WaxSeal's latest, which a
 # cached image never becomes on its own. Docker Desktop, macOS runtimes,
@@ -436,8 +437,8 @@ down:
 # Down plus volumes: a first-run stack again. Media folders and deploy/.env stay.
 reset:
 	$(COMPOSE_ANY_TZ) down -v
-	@echo "stack down and volumes dropped: catalog, accounts, episodes, the engine's roots file and cache"
-	@echo "kept: your music and audiobooks, deploy/.env  ->  make up"
+	@echo "stack down and volumes dropped: catalog, accounts, episodes, the engine's roots file and cache, and the backups kept in a volume"
+	@echo "kept: your music and audiobooks, a WAXDECK_BACKUPS folder, deploy/.env  ->  make up"
 
 logs:
 	$(COMPOSE_ANY_TZ) logs -f --tail=100

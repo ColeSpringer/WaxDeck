@@ -43,7 +43,6 @@ var exportedFuncs = map[string]any{
 	"HostOnlyLogger":        HostOnlyLogger,
 	"JoinableMP3":           JoinableMP3,
 	"KindOf":                KindOf,
-	"NewBackups":            NewBackups,
 	"NormalizeGpodderTime":  NormalizeGpodderTime,
 	"NotifyKey":             NotifyKey,
 	"NotifyReadFor":         NotifyReadFor,
@@ -66,8 +65,8 @@ var exportedFuncs = map[string]any{
 }
 
 // No exported function of the package, and no exported method or field of
-// *Library, its domains, *Backups, or a service type reachable from any of
-// them through a parameter, result or field, names a type of the database
+// *Library, its domains, or a service type reachable from any of them
+// through a parameter, result or field, names a type of the database
 // package, dbAllowed aside. A type of another of the server's packages
 // that hands a database type on counts as naming one.
 func TestTheExportedSurfaceHoldsNoDatabaseType(t *testing.T) {
@@ -97,7 +96,6 @@ func TestTheExportedSurfaceHoldsNoDatabaseType(t *testing.T) {
 		}
 	}
 	w.touches(reflect.TypeFor[*Library]())
-	w.touches(reflect.TypeFor[*Backups]())
 	for len(w.queue) > 0 {
 		next := w.queue[0]
 		w.queue = w.queue[1:]

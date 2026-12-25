@@ -54,13 +54,15 @@ type rootClaim struct {
 }
 
 // folderLook is a look at a folder under way, which every create at that
-// folder waits on. answer, probed, probeErr and folder (the folder found
-// when the path answered as one) are set before done closes.
+// folder waits on. answer, probed, probeErr, empty (whether a probed folder
+// held nothing) and folder (the folder found when the path answered as one)
+// are set before done closes.
 type folderLook struct {
 	done     chan struct{}
 	answer   folderAnswer
 	probed   bool
 	probeErr error
+	empty    bool
 	folder   fs.FileInfo
 }
 
@@ -229,35 +231,63 @@ func (l *Roots) folderStatAt(path string) *folderStat {
 }
 
 // lookAtFolder answers whether the claimed folder can be the new library,
-// whether the look probed it for writes and the folder it found, waiting
-// on the look within the bound. A look that settled before this create
-// could ask it for the probe is followed by another.
+// whether the look probed it for writes and the folder it found.
 func (l *Roots) lookAtFolder(ctx context.Context, claim *rootClaim, allowAbsent bool) (bool, fs.FileInfo, error) {
+	look, err := l.answeredLook(ctx, claim)
+	if err != nil {
+		return false, nil, err
+	}
+	if look == nil {
+		l.log.Warn("a new library's folder did not answer; its create is refused", "path", claim.path)
+		return false, nil, errInvalid("the server cannot read the library path: the folder at " + claim.path + " did not answer")
+	}
+	if err := folderRefusal(claim.path, look.answer, allowAbsent); err != nil {
+		return false, nil, err
+	}
+	if claim.probe && look.probeErr != nil {
+		return false, nil, errInvalid("the library path is not writable by the server, so it cannot be managed; fix its ownership or add it unmanaged")
+	}
+	return claim.probe && look.probed, look.folder, nil
+}
+
+// probeFolder looks at the folder of a library there is and probes it for
+// writes when it can be listed; nil when it did not answer in time.
+func (l *Roots) probeFolder(ctx context.Context, path string) (*folderLook, error) {
+	c := &l.creates
+	claim := &rootClaim{path: path, probe: true}
+	c.mu.Lock()
+	c.claims = append(c.claims, claim)
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.claims = slices.DeleteFunc(c.claims, func(x *rootClaim) bool { return x == claim })
+	}()
+	return l.answeredLook(ctx, claim)
+}
+
+// answeredLook waits on the look at the claimed folder within the bound,
+// nil when it did not answer. A look that settled before this claim could
+// ask it for the probe is followed by another.
+func (l *Roots) answeredLook(ctx context.Context, claim *rootClaim) (*folderLook, error) {
 	timer := time.NewTimer(cmp.Or(l.creates.wait, folderCheckWait))
 	defer timer.Stop()
 	for {
 		look, err := l.folderLookAt(claim.path)
 		if err != nil {
-			return false, nil, err
+			return nil, err
 		}
 		select {
 		case <-look.done:
 		case <-timer.C:
-			l.log.Warn("a new library's folder did not answer; its create is refused", "path", claim.path)
-			return false, nil, errInvalid("the server cannot read the library path: the folder at " + claim.path + " did not answer")
+			return nil, nil
 		case <-ctx.Done():
-			return false, nil, ctx.Err()
+			return nil, ctx.Err()
 		}
 		if claim.probe && look.answer == folderListed && !look.probed {
 			continue
 		}
-		if err := folderRefusal(claim.path, look.answer, allowAbsent); err != nil {
-			return false, nil, err
-		}
-		if claim.probe && look.probeErr != nil {
-			return false, nil, errInvalid("the library path is not writable by the server, so it cannot be managed; fix its ownership or add it unmanaged")
-		}
-		return claim.probe && look.probed, look.folder, nil
+		return look, nil
 	}
 }
 
@@ -292,6 +322,7 @@ func (l *Roots) folderLookAt(path string) (*folderLook, error) {
 			}
 		}
 		if answer == folderListed && l.probeAsked(path) {
+			look.empty = folderEmpty(path)
 			look.probed, look.probeErr = true, probeWritable(path)
 		}
 		look.answer = answer

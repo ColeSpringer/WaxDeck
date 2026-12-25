@@ -15,12 +15,15 @@ const (
 	newWaxbin  = "NEW-WAXBIN-BYTES"
 )
 
+// backupsIn is the backup folder of a server that names no other.
+func backupsIn(dataDir string) string { return filepath.Join(dataDir, "backups") }
+
 // stage builds a data dir holding a backup archive and a staged-restore
 // marker pointing at it.
 func stage(t *testing.T) string {
 	t.Helper()
 	dataDir := t.TempDir()
-	backups := filepath.Join(dataDir, backupsDirName)
+	backups := backupsIn(dataDir)
 	if err := os.MkdirAll(backups, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +91,7 @@ func TestRestoreApplyRoundTrip(t *testing.T) {
 		}
 	}
 
-	applied, rep, err := Apply(dataDir, nil, nil)
+	applied, rep, err := Apply(dataDir, backupsIn(dataDir), nil, nil)
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
@@ -123,15 +126,31 @@ func TestRestoreApplyRoundTrip(t *testing.T) {
 		t.Fatal("marker survived a successful Apply")
 	}
 	// Nothing staged now: the next boot is a no-op.
-	applied, rep, err = Apply(dataDir, nil, nil)
+	applied, rep, err = Apply(dataDir, backupsIn(dataDir), nil, nil)
 	if err != nil || applied || rep != nil {
 		t.Fatalf("second Apply = (%v, %v, %v), want (false, nil, nil)", applied, rep, err)
 	}
 }
 
+// A start killed while it unpacked leaves a copy the size of the catalog,
+// which the next one clears away.
+func TestRestoreApplyClearsWhatAKilledStartLeft(t *testing.T) {
+	dataDir := stage(t)
+	left := filepath.Join(dataDir, ".restore-waxbin.db-123")
+	if err := os.WriteFile(left, []byte("half a cata"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if applied, _, err := Apply(dataDir, backupsIn(dataDir), nil, nil); err != nil || !applied {
+		t.Fatalf("Apply = %v, %v", applied, err)
+	}
+	if _, err := os.Stat(left); !os.IsNotExist(err) {
+		t.Fatalf("the half-unpacked catalog is still there: %v", err)
+	}
+}
+
 func TestRestoreApplyNewHost(t *testing.T) {
 	dataDir := stage(t)
-	applied, rep, err := Apply(dataDir, nil, nil)
+	applied, rep, err := Apply(dataDir, backupsIn(dataDir), nil, nil)
 	if err != nil || !applied {
 		t.Fatalf("Apply = (%v, %v)", applied, err)
 	}
@@ -144,7 +163,7 @@ func TestRestoreApplyNewHost(t *testing.T) {
 }
 
 func TestRestoreApplyNoMarker(t *testing.T) {
-	applied, rep, err := Apply(t.TempDir(), nil, nil)
+	applied, rep, err := Apply(t.TempDir(), t.TempDir(), nil, nil)
 	if err != nil || applied || rep != nil {
 		t.Fatalf("Apply = (%v, %v, %v), want (false, nil, nil)", applied, rep, err)
 	}
@@ -152,11 +171,11 @@ func TestRestoreApplyNoMarker(t *testing.T) {
 
 func TestRestoreApplyMissingArchiveKeepsMarker(t *testing.T) {
 	dataDir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dataDir, backupsDirName), 0o700); err != nil {
+	if err := os.MkdirAll(backupsIn(dataDir), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	writeMarker(t, dataDir)
-	applied, _, err := Apply(dataDir, nil, nil)
+	applied, _, err := Apply(dataDir, backupsIn(dataDir), nil, nil)
 	if err == nil || applied {
 		t.Fatalf("Apply with a missing archive = (%v, %v), want an error", applied, err)
 	}
@@ -175,7 +194,7 @@ func TestRestoreApplyRefusalKeepsTheLiveDatabases(t *testing.T) {
 		}
 	}
 	var vetted []string
-	_, _, err := Apply(dataDir, nil, func(waxdeckDB, catalogDB string) error {
+	_, _, err := Apply(dataDir, backupsIn(dataDir), nil, func(waxdeckDB, catalogDB string) error {
 		for _, p := range []string{waxdeckDB, catalogDB} {
 			raw, err := os.ReadFile(p)
 			if err != nil {
@@ -214,7 +233,7 @@ func TestRestoreApplyBadMarkerFileName(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dataDir, markerFileName), []byte(m), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := Apply(dataDir, nil, nil); err == nil {
+	if _, _, err := Apply(dataDir, backupsIn(dataDir), nil, nil); err == nil {
 		t.Fatal("Apply accepted a path-traversing archive name")
 	}
 }
@@ -231,7 +250,7 @@ func TestRestoreCrashOrdering(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	archive := filepath.Join(dataDir, backupsDirName, m.FileName)
+	archive := filepath.Join(backupsIn(dataDir), m.FileName)
 
 	tmps, err := extractArchive(archive, dataDir)
 	if err != nil {
@@ -251,7 +270,7 @@ func TestRestoreCrashOrdering(t *testing.T) {
 	// The re-run a post-swap crash would trigger: Apply extracts the
 	// same archive again, sets the already-restored files aside, swaps
 	// in identical bytes, and only then removes the marker.
-	applied, _, err := Apply(dataDir, nil, nil)
+	applied, _, err := Apply(dataDir, backupsIn(dataDir), nil, nil)
 	if err != nil || !applied {
 		t.Fatalf("re-run Apply = (%v, %v)", applied, err)
 	}

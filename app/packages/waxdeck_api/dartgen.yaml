@@ -14,6 +14,9 @@ models:
       trashRetentionDays: {default: 0}
       # Absent is a server predating the field, whose prune ran on 30 days.
       taskRetentionDays: {default: 30}
+      backupPlan: {default: {}}
+      backupAudioKeepCount: {default: 1}
+      backupAudioKeepBytes: {default: 0}
   AdminSettingsChange:
     # The app sets none of these; drop the omit to start.
     omit: [enrichmentWriteTags]
@@ -571,6 +574,7 @@ operations:
     positional: [pid, positionMs]
     named: [note, id]
   createGenreNormalization: {as: normalizeGenres}
+  createBackup: {body: plan}
   createLibrary:
     params:
       media: {nullable: true}

@@ -26,8 +26,9 @@ mixin FakeMediaUrls on FakeRepositoryState implements MediaUrlsApi {
   String radioSavedArtUrlFor(String pid) => '/api/v1/radio/saved/$pid/art';
 
   @override
-  String backupArchiveUrl(String backupId) =>
-      '/api/v1/admin/backups/$backupId/archive';
+  String backupArchiveUrl(String backupId, {String? library}) =>
+      '/api/v1/admin/backups/$backupId/archive'
+      '${library == null ? '' : '?library=$library'}';
 
   /// Every set of exit requests built, so a test can assert what a
   /// closing tab would have sent without a browser to close.

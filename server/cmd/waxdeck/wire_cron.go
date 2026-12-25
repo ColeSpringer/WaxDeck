@@ -11,7 +11,7 @@ import (
 
 // startCron starts the scheduler that runs the scheduled prune, scan,
 // analyze, enrich and backup passes.
-func startCron(ctx context.Context, group *supervise.Group, svc *service.Library, backups *service.Backups, log *slog.Logger) {
+func startCron(ctx context.Context, group *supervise.Group, svc *service.Library, log *slog.Logger) {
 	group.Go(ctx, "cron-scheduler", func(ctx context.Context) error {
 		tick := time.NewTicker(30 * time.Second)
 		defer tick.Stop()
@@ -40,6 +40,9 @@ func startCron(ctx context.Context, group *supervise.Group, svc *service.Library
 			return false
 		}
 		ran := func(kind string, now time.Time) { lastCheck[kind] = now }
+		// A backup can hold the one due after it for hours, which is said
+		// once rather than at every tick.
+		backupWaits := false
 		for {
 			select {
 			case <-ctx.Done():
@@ -49,13 +52,11 @@ func startCron(ctx context.Context, group *supervise.Group, svc *service.Library
 				if svc.Maintenance() {
 					continue
 				}
-				// Order matters: prune, scan, analyze and enrich finish
-				// fast (the three passes are async catalog jobs), so the
-				// one long-running kind, backup, goes last and can only
-				// delay the next tick, never a sibling due in this one.
-				// Delayed firings are caught up, not lost: DueSchedule
-				// measures from the last run, not from the tick that
-				// should have fired.
+				// Nothing here runs for long: the passes are async catalog
+				// jobs, and a backup is queued for its own runner. Delayed
+				// firings are caught up, not lost: DueSchedule measures
+				// from the last run, not from the tick that should have
+				// fired.
 				if due("prune", now) {
 					svc.Integrations.MarkScheduleRun(ctx, "prune", svc.Integrations.RunPrune(ctx))
 					ran("prune", now)
@@ -101,18 +102,23 @@ func startCron(ctx context.Context, group *supervise.Group, svc *service.Library
 					}
 				}
 				if due("backup", now) {
-					row, err := backups.Create(ctx, nil, "scheduled")
-					if service.KindOf(err) == service.KindConflict {
-						// A manual backup holds the slot; same reasoning
-						// as analyze above.
-						log.Info("scheduled backup waiting on a running backup")
-					} else {
-						if err == nil {
-							err = backups.Run(ctx, row.ID)
+					// Queued, it records its own start and end.
+					_, err := svc.Backups.Create(ctx, nil, "scheduled", nil)
+					switch kind := service.KindOf(err); {
+					case kind == service.KindConflict || kind == service.KindMaintenance:
+						// Another backup holds the slot, or the catalog is
+						// handed off; same reasoning as analyze above.
+						if !backupWaits {
+							log.Info("scheduled backup waiting", "err", err)
 						}
+						backupWaits = true
+						continue
+					case err != nil:
+						log.Warn("scheduled backup", "err", err)
 						svc.Integrations.MarkScheduleRun(ctx, "backup", err)
-						ran("backup", now)
 					}
+					backupWaits = false
+					ran("backup", now)
 				}
 			}
 		}

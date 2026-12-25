@@ -1209,7 +1209,8 @@ func TestKeyedEventsFoldWhereTheyAreEmitted(t *testing.T) {
 		t.Errorf("playlist rows = %+v, want one counting 2", rows)
 	}
 
-	b := newBackups(svc.db, testCatalog{}, svc.Audit, svc.Integrations, svc.log, t.TempDir(), nil)
+	b := svc.Backups
+	b.dataDir, b.dir, b.catalog = t.TempDir(), t.TempDir(), testCatalog{}
 	b.catalogStamp = func() (int32, error) { return testCatalogStamp, nil }
 	for range 2 {
 		createAndRun(t, b)

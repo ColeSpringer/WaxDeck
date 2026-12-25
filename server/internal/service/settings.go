@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -38,11 +39,18 @@ func (l *Settings) Pacer() *pace.Pacer { return l.pacer }
 
 // AdminSettings are the runtime-editable server settings.
 type AdminSettings struct {
-	SignupEnabled   bool
-	ReadOnly        bool
-	SonicAnalysis   bool
-	BackupKeepCount int
-	BackupKeepBytes int64
+	SignupEnabled bool
+	ReadOnly      bool
+	SonicAnalysis bool
+	// BackupKeepCount and BackupKeepBytes bound the databases' archives,
+	// BackupAudioKeepCount (each library's) and BackupAudioKeepBytes the
+	// libraries'; 0 keeps every one.
+	BackupKeepCount      int
+	BackupKeepBytes      int64
+	BackupAudioKeepCount int
+	BackupAudioKeepBytes int64
+	// BackupPlan is what a backup takes unless it is asked otherwise.
+	BackupPlan BackupPlan
 	// TrashRetentionDays purges trashed files older than this many days on
 	// a periodic sweep; 0 disables retention (the trash keeps entries until
 	// emptied by hand).
@@ -65,15 +73,18 @@ type AdminSettings struct {
 // AdminSettingsChange is a write of some settings: a nil field keeps its
 // stored value.
 type AdminSettingsChange struct {
-	SignupEnabled       *bool
-	ReadOnly            *bool
-	SonicAnalysis       *bool
-	BackupKeepCount     *int
-	BackupKeepBytes     *int64
-	TrashRetentionDays  *int
-	TaskRetentionDays   *int
-	EnrichmentWriteTags *bool
-	RadioExternalArt    *bool
+	SignupEnabled        *bool
+	ReadOnly             *bool
+	SonicAnalysis        *bool
+	BackupKeepCount      *int
+	BackupKeepBytes      *int64
+	BackupAudioKeepCount *int
+	BackupAudioKeepBytes *int64
+	BackupPlan           *BackupPlan
+	TrashRetentionDays   *int
+	TaskRetentionDays    *int
+	EnrichmentWriteTags  *bool
+	RadioExternalArt     *bool
 }
 
 // TranscodingLimits cap transcode sessions at the media proxy; zero
@@ -102,6 +113,13 @@ const (
 	settingSonicAnalysis    = "similarity:analysis"
 	settingBackupKeep       = "backup:keep-count"
 	settingBackupKeepBytes  = "backup:keep-bytes"
+	settingBackupAudioKeep  = "backup:audio-keep-count"
+	settingBackupAudioBytes = "backup:audio-keep-bytes"
+	settingBackupPlan       = "backup:plan"
+	settingBackupServer     = "backup:server-id"
+	settingBackupSeen       = "backup:last-seen"
+	settingBackupOwed       = "backup:not-all-back"
+	settingBackupLeft       = "backup:left-plan"
 	settingTranscodeLimits  = "transcode:limits"
 	settingTransferLimits   = "transfer:limits"
 	settingTrashRetention   = "trash:retention-days"
@@ -117,6 +135,10 @@ const (
 	// Unset rather than zero, unlike trash retention: an unconfigured
 	// task list was already being swept.
 	defaultTaskRetentionDays = 30
+
+	// defaultBackupAudioKeep is how many archives of each library's files
+	// an unconfigured server keeps: each is as big as the library.
+	defaultBackupAudioKeep = 1
 )
 
 // runtimeToggles is the hot-path cache of settings consulted per
@@ -201,15 +223,89 @@ func (l *Settings) AdminSettingsGet(ctx context.Context) (AdminSettings, error) 
 		EnrichmentWriteTags: l.currentToggles().enrichWriteTags,
 		RadioExternalArt:    l.RadioExternalArtEnabled(),
 	}
-	if v, err := l.db.SettingGet(ctx, settingBackupKeep); err == nil {
-		out.BackupKeepCount, _ = strconv.Atoi(v)
-	}
-	if v, err := l.db.SettingGet(ctx, settingBackupKeepBytes); err == nil {
-		out.BackupKeepBytes, _ = strconv.ParseInt(v, 10, 64)
-	}
+	keep := l.backupKeep(ctx)
+	out.BackupKeepCount, out.BackupKeepBytes = keep.count, keep.bytes
+	out.BackupAudioKeepCount, out.BackupAudioKeepBytes = keep.audioCount, keep.audioBytes
+	out.BackupPlan = l.backupPlan(ctx)
 	out.TrashRetentionDays = l.TrashRetentionDays(ctx)
 	out.TaskRetentionDays = l.TaskRetentionDays(ctx)
 	return out, nil
+}
+
+// backupKeep is how much of the backups is kept; 0 bounds nothing.
+type backupKeep struct {
+	count, audioCount int
+	bytes, audioBytes int64
+}
+
+func (l *Settings) backupKeep(ctx context.Context) backupKeep {
+	k := backupKeep{audioCount: defaultBackupAudioKeep}
+	if v, err := l.db.SettingGet(ctx, settingBackupKeep); err == nil {
+		k.count, _ = strconv.Atoi(v)
+	}
+	if v, err := l.db.SettingGet(ctx, settingBackupKeepBytes); err == nil {
+		k.bytes, _ = strconv.ParseInt(v, 10, 64)
+	}
+	if v, err := l.db.SettingGet(ctx, settingBackupAudioKeep); err == nil {
+		k.audioCount, _ = strconv.Atoi(v)
+	}
+	if v, err := l.db.SettingGet(ctx, settingBackupAudioBytes); err == nil {
+		k.audioBytes, _ = strconv.ParseInt(v, 10, 64)
+	}
+	return k
+}
+
+// backupPlan is the saved plan, which a backup follows that is asked for
+// nothing in particular. A library it names may be there no more.
+func (l *Settings) backupPlan(ctx context.Context) BackupPlan {
+	var p BackupPlan
+	if raw, err := l.db.SettingGet(ctx, settingBackupPlan); err == nil {
+		_ = json.Unmarshal([]byte(raw), &p)
+	}
+	return p.filled()
+}
+
+// dropFromBackupPlan takes a library that was removed here out of the saved
+// plan, so nobody is told that it is not backed up, and keeps its name for
+// backToBackupPlan.
+func (l *Settings) dropFromBackupPlan(ctx context.Context, library string) error {
+	p := l.backupPlan(ctx)
+	i := slices.Index(p.Libraries, library)
+	if i < 0 {
+		return nil
+	}
+	p.Libraries = slices.Delete(p.Libraries, i, i+1)
+	if err := l.db.SettingSet(ctx, settingBackupLeft, marshalJSON(append(l.leftBackupPlan(ctx), library)), time.Now().UnixNano()); err != nil {
+		return err
+	}
+	return l.db.SettingSet(ctx, settingBackupPlan, marshalJSON(p), time.Now().UnixNano())
+}
+
+// leftBackupPlan are the libraries the saved plan named when they were
+// removed.
+func (l *Settings) leftBackupPlan(ctx context.Context) []string {
+	var left []string
+	if raw, err := l.db.SettingGet(ctx, settingBackupLeft); err == nil {
+		_ = json.Unmarshal([]byte(raw), &left)
+	}
+	return left
+}
+
+// backToBackupPlan has a library added under the name of one that was
+// backed up when it was removed, as one moved to another disk is, backed up
+// again.
+func (l *Settings) backToBackupPlan(ctx context.Context, library string) error {
+	left := l.leftBackupPlan(ctx)
+	if !slices.Contains(left, library) {
+		return nil
+	}
+	p := l.backupPlan(ctx)
+	p.Libraries = append(p.Libraries, library)
+	if err := l.db.SettingSet(ctx, settingBackupPlan, marshalJSON(p.filled()), time.Now().UnixNano()); err != nil {
+		return err
+	}
+	left = slices.DeleteFunc(left, func(name string) bool { return name == library })
+	return l.db.SettingSet(ctx, settingBackupLeft, marshalJSON(left), time.Now().UnixNano())
 }
 
 // TrashRetentionDays reads the configured trash retention window in days;
@@ -252,8 +348,22 @@ func (l *Settings) TaskRetentionDays(ctx context.Context) int {
 // AdminSettingsPut stores the settings c names and keeps the rest as
 // stored; they apply immediately. A refused field stores none of them.
 func (l *Settings) AdminSettingsPut(ctx context.Context, actor *UserCtx, c AdminSettingsChange) (AdminSettings, error) {
-	if c.BackupKeepCount != nil && *c.BackupKeepCount < 0 || c.BackupKeepBytes != nil && *c.BackupKeepBytes < 0 {
-		return AdminSettings{}, errInvalid("backup retention must not be negative")
+	for _, n := range []*int{c.BackupKeepCount, c.BackupAudioKeepCount} {
+		if n != nil && *n < 0 {
+			return AdminSettings{}, errInvalid("backup retention must not be negative")
+		}
+	}
+	for _, n := range []*int64{c.BackupKeepBytes, c.BackupAudioKeepBytes} {
+		if n != nil && *n < 0 {
+			return AdminSettings{}, errInvalid("backup retention must not be negative")
+		}
+	}
+	if c.BackupPlan != nil {
+		plan, err := l.Backups.checkPlan(ctx, *c.BackupPlan)
+		if err != nil {
+			return AdminSettings{}, err
+		}
+		c.BackupPlan = &plan
 	}
 	// Cap well under the point where days*24h overflows time.Duration's
 	// int64 nanoseconds (~106752 days): a wrapped negative would silently
@@ -284,6 +394,15 @@ func (l *Settings) AdminSettingsPut(ctx context.Context, actor *UserCtx, c Admin
 	}
 	if v := c.BackupKeepBytes; v != nil {
 		set(settingBackupKeepBytes, "backupKeepBytes", strconv.FormatInt(*v, 10), *v)
+	}
+	if v := c.BackupAudioKeepCount; v != nil {
+		set(settingBackupAudioKeep, "backupAudioKeepCount", strconv.Itoa(*v), *v)
+	}
+	if v := c.BackupAudioKeepBytes; v != nil {
+		set(settingBackupAudioBytes, "backupAudioKeepBytes", strconv.FormatInt(*v, 10), *v)
+	}
+	if v := c.BackupPlan; v != nil {
+		set(settingBackupPlan, "backupPlan", marshalJSON(*v), *v)
 	}
 	if v := c.TrashRetentionDays; v != nil {
 		set(settingTrashRetention, "trashRetentionDays", strconv.Itoa(*v), *v)

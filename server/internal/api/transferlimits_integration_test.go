@@ -137,11 +137,11 @@ func TestDownloadsKeepToTheLimitsOverThem(t *testing.T) {
 		share := decodeStatus[Share](t, reqAs(t, h, "POST", "/api/v1/shares", token, map[string]any{"pid": pid, "allowDownload": true}), 201, "sharing")
 		return h.ts.URL + share.Url + "/download?i=0"
 	}
-	backup, err := h.backups.Create(context.Background(), nil, "manual")
+	backup, err := h.svc.Backups.Create(context.Background(), nil, "manual", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := h.backups.Run(context.Background(), backup.ID); err != nil {
+	if err := h.svc.Backups.Run(context.Background(), backup.ID); err != nil {
 		t.Fatal(err)
 	}
 	archive := h.ts.URL + "/api/v1/admin/backups/" + backup.ID + "/archive"

@@ -591,15 +591,33 @@ mixin _AdminCalls on _WaxDeckTransport implements AdminApi {
     );
   });
 
-  Future<Response<Object?>> _createBackup() => _send('POST', '/admin/backups');
+  Future<Response<Object?>> _createBackup({BackupPlan? body}) => _send(
+    'POST',
+    '/admin/backups',
+    body: body == null ? null : encodeBackupPlan(body),
+    contentType: 'application/json',
+  );
 
   @override
-  Future<Backup> createBackup() => _guard(() async {
-    final response = await _createBackup();
+  Future<Backup> createBackup({BackupPlan? plan}) => _guard(() async {
+    final response = await _createBackup(body: plan);
     return _decode(
       response,
       'createBackup',
       (v, at) => decodeBackup(wireObject(v, at), _wire),
+    );
+  });
+
+  Future<Response<Object?>> _getBackupComponents() =>
+      _send('GET', '/admin/backups/components');
+
+  @override
+  Future<BackupComponents> getBackupComponents() => _guard(() async {
+    final response = await _getBackupComponents();
+    return _decode(
+      response,
+      'getBackupComponents',
+      (v, at) => decodeBackupComponents(wireObject(v, at), _wire),
     );
   });
 
@@ -668,12 +686,56 @@ mixin _AdminCalls on _WaxDeckTransport implements AdminApi {
     );
   });
 
-  Future<Response<Object?>> _deleteBackup(String backupId) =>
-      _send('DELETE', '/admin/backups/${Uri.encodeComponent(backupId)}');
+  Future<Response<Object?>> _deleteBackup(String backupId, {String? library}) =>
+      _send(
+        'DELETE',
+        '/admin/backups/${Uri.encodeComponent(backupId)}',
+        query: {'library': ?library},
+      );
 
   @override
-  Future<void> deleteBackup(String backupId) => _guard(() async {
-    await _deleteBackup(backupId);
+  Future<void> deleteBackup(String backupId, {String? library}) =>
+      _guard(() async {
+        await _deleteBackup(backupId, library: library);
+      });
+
+  Future<Response<Object?>> _cancelBackup(String backupId) =>
+      _send('POST', '/admin/backups/${Uri.encodeComponent(backupId)}/cancel');
+
+  @override
+  Future<Backup> cancelBackup(String backupId) => _guard(() async {
+    final response = await _cancelBackup(backupId);
+    return _decode(
+      response,
+      'cancelBackup',
+      (v, at) => decodeBackup(wireObject(v, at), _wire),
+    );
+  });
+
+  Future<Response<Object?>> _restoreBackupFiles(
+    String backupId, {
+    required BackupFilesRestore body,
+  }) => _send(
+    'POST',
+    '/admin/backups/${Uri.encodeComponent(backupId)}/restore-files',
+    body: encodeBackupFilesRestore(body),
+    contentType: 'application/json',
+  );
+
+  @override
+  Future<ToolTask> restoreBackupFiles(
+    String backupId, {
+    required List<BackupFilesTarget> libraries,
+  }) => _guard(() async {
+    final response = await _restoreBackupFiles(
+      backupId,
+      body: BackupFilesRestore(libraries: libraries),
+    );
+    return _decode(
+      response,
+      'restoreBackupFiles',
+      (v, at) => decodeToolTask(wireObject(v, at), _wire),
+    );
   });
 
   Future<Response<Object?>> _stageRestore(String backupId) =>
