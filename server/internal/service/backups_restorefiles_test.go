@@ -1734,7 +1734,7 @@ func TestWhatARefusalForRoomSays(t *testing.T) {
 		msg        string
 		figures    bool
 	}{
-		{"what it lacks does not fit", 1_200_000_000, 400_000_000, full,
+		{"what it lacks does not fit", 1200 << 20, 400 << 20, full,
 			"there is no room in lib for the files it lacks: they need 1.2 GB and 400.0 MB is free", true},
 		{"a probe on a full disk", 0, 0, full, "there is no room left in lib", false},
 		{"a disk out of something else than bytes", 10, 5000, full, "there is no room left in lib", false},

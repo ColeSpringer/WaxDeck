@@ -1,0 +1,45 @@
+// Asks Google's mirror of Maven Central before Central itself, which
+// rate-limits the addresses GitHub's runners share: a job whose cached
+// dependencies were evicted failed on its 429s. The plugin portal counts as
+// Central, since it redirects there for whatever it does not host. Central
+// still answers for what the mirror lacks.
+//
+// The Android jobs copy this into GRADLE_USER_HOME/init.d, the one place
+// that also reaches the build Flutter includes from its SDK.
+import org.gradle.api.artifacts.dsl.RepositoryHandler
+import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+
+def mirrorCentral = { RepositoryHandler repositories ->
+    repositories.all { repository ->
+        if (!(repository instanceof MavenArtifactRepository)) return
+        if (!(repository.url.host in ['repo.maven.apache.org', 'plugins.gradle.org'])) return
+        if (repositories.findByName('centralMirror')) return
+
+        def mirror = repositories.maven {
+            name = 'centralMirror'
+            url = 'https://maven-central.storage-download.googleapis.com/maven2/'
+            // Never the engine, for the reason android/build.gradle.kts gives.
+            content { excludeGroup('io.flutter') }
+        }
+        // maven() appends, and repositories are asked in order.
+        repositories.remove(mirror)
+        repositories.add(repositories.indexOf(repository), mirror)
+    }
+}
+
+beforeSettings { settings ->
+    mirrorCentral(settings.pluginManagement.repositories)
+    mirrorCentral(settings.dependencyResolutionManagement.repositories)
+}
+
+settingsEvaluated { settings ->
+    // A build that names no plugin repository gets the portal implicitly,
+    // out of reach of the mirror unless it is named here.
+    def plugins = settings.pluginManagement.repositories
+    if (plugins.empty) plugins.gradlePluginPortal()
+}
+
+beforeProject { project ->
+    mirrorCentral(project.buildscript.repositories)
+    mirrorCentral(project.repositories)
+}

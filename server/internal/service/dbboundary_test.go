@@ -35,6 +35,7 @@ var exportedFuncs = map[string]any{
 	"AccountGrants":         AccountGrants,
 	"AlbumYear":             AlbumYear,
 	"ArtSizeOnLadder":       ArtSizeOnLadder,
+	"BackupUploadTooBig":    BackupUploadTooBig,
 	"DefaultPermissions":    DefaultPermissions,
 	"EnclosureMediaType":    EnclosureMediaType,
 	"EntityArtworkOwned":    EntityArtworkOwned,

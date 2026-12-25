@@ -300,6 +300,9 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
       - uses: gradle/actions/setup-gradle@v5
+      # Maven Central rate-limits the runners, so a mirror is asked first.
+      - name: Put the Maven Central mirror first
+        run: cp tools/ci/maven-mirror.init.gradle "$GRADLE_USER_HOME/init.d/"
       - name: Pub get (workspace root)
         run: cd app && flutter pub get
       # arm64 alone: this job is a correctness gate on the manifest and
