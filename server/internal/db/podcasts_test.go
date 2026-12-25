@@ -15,7 +15,7 @@ func mustCreateTestUser(t *testing.T, d *DB, id string) {
 		LibraryAccess: "all",
 		WaxbinUserPID: "01JZX5N8QW3F4V9T2B7KDEXAMPLE",
 	}
-	if err := d.CreateUser(context.Background(), u, false); err != nil {
+	if err := d.CreateUser(context.Background(), NewUser{User: u}); err != nil {
 		t.Fatal(err)
 	}
 }

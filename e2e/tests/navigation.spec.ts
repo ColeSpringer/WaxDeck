@@ -394,43 +394,56 @@ test('a browser back after signing out leaves the app rather than the sign-in sc
 test.describe('signed out', () => {
   test.use({ session: 'signed-out' });
 
-  test('signup left by the arrow or by browser back is the login form again', async ({
+  test('the join page left by the arrow or by browser back is the login form again', async ({
     app,
   }) => {
-    // Either way out answers the login form's await with nothing, which
-    // it ignores, so the answer is the widget tests' to pin; this pins
-    // that both land on the form and that it opens signup again.
-    await app.auth.enterLogin();
+    // Signed out on a deep link: sign-in keeps where they were headed.
     const login = app.auth.field('username');
-    const open = app.auth.control(SemanticsIds.signupOpen);
-    const signup = app.auth.control(SemanticsIds.signupUsername);
+    const open = app.auth.control(SemanticsIds.joinOpen);
+    const paste = app.auth.control(SemanticsIds.joinLink);
+    await app.nav.open('/music/albums', login);
+    const headed = new URL(app.nav.location()).search;
+    expect(headed).toContain('from=');
 
-    await clickThrough(open, signup);
-    await app.nav.arrow(login);
-    await app.auth.expectAtLogin();
-
-    await clickThrough(open, signup);
+    await clickThrough(open, paste);
     await app.nav.back(login);
     await app.auth.expectAtLogin();
+
+    // Under an address of its own, which a reload opens again: a phone
+    // drops the tab of somebody waiting for an answer.
+    await clickThrough(open, paste);
+    expect(new URL(app.nav.location()).pathname).toBe('/join');
+    await app.nav.reload(paste);
+
+    // The arrow puts the form in the page's place, so back from there does
+    // not return to it.
+    const entries = await app.page.evaluate(() => history.length);
+    await app.nav.arrow(login);
+    const at = new URL(app.nav.location());
+    expect(at.pathname + at.search).toBe(`/login${headed}`);
+    expect(await app.page.evaluate(() => history.length), 'no entry minted').toBe(entries);
+    await app.nav.backOutOf(at.origin);
   });
 
-  test('signup left by its own success fills in the login form that opened it', async ({
-    app,
-  }) => {
-    // The login form awaits the signup it opens and fills in the name it
-    // is handed. Success leaves by a pop, on the web the browser's back,
-    // so the name rides that browser move: only the password is typed.
-    // A walk-up account, as signup-ui's: what the invite produced.
-    const invite = await app.api.post('/invites', {
-      data: { note: 'navigation walk-up', maxUses: 1 },
-    });
-    const username = `walkup-nav-${Date.now().toString(36)}`;
-    const password = 'walkup-pass-123';
+  test('an invite pasted on the page the login form opens ends on Home', async ({ app }) => {
+    // The page was opened over the login form, which the new session has
+    // no more use for: joining leaves both.
+    const invite = await app.api.post('/invites', { data: { note: 'navigation walk-up' } });
     await app.auth.enterLogin();
-    await app.auth.signUpViaForm({ username, password, invite: invite.token });
-
-    await typeInto(app.page, app.auth.control(SemanticsIds.loginPassword), password);
-    await app.auth.control(SemanticsIds.loginSubmit).click();
-    await expect(app.auth.control(SemanticsIds.navRegion)).toBeVisible({ timeout: T.nav });
+    await clickThrough(
+      app.auth.control(SemanticsIds.joinOpen),
+      app.auth.control(SemanticsIds.joinLink),
+    );
+    await typeInto(app.page, app.auth.control(SemanticsIds.joinLink), invite.url);
+    await clickThrough(
+      app.auth.control(SemanticsIds.joinLinkSubmit),
+      app.auth.control(SemanticsIds.joinPreview),
+    );
+    await app.auth.fillJoinForm({
+      username: `walkup-nav-${Date.now().toString(36)}`,
+      password: 'walkup-pass-123',
+    });
+    await app.auth.submitJoinForm(app.shell.region());
+    await app.nav.expectAt('home');
   });
 });

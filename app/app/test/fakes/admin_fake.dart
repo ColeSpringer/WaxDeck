@@ -324,7 +324,9 @@ mixin FakeAdmin on FakeRepositoryState implements AdminApi {
     final error = adminError;
     if (error != null) throw error;
     return adminSettings = adminSettings.copyWith(
-      signupEnabled: change.signupEnabled,
+      joinRequestsEnabled: change.joinRequestsEnabled,
+      joinRequestLimit: change.joinRequestLimit,
+      ssoApproval: change.ssoApproval,
       readOnly: change.readOnly,
       sonicAnalysis: change.sonicAnalysis,
       backupKeepCount: change.backupKeepCount,

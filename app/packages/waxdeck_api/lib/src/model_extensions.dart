@@ -356,18 +356,11 @@ extension ToolTaskX on ToolTask {
   );
 }
 
-extension SignupResultX on SignupResult {
-  bool get pending => state == 'pending';
-}
-
-extension InviteX on Invite {
-  bool get expired =>
-      expiresAt != null && expiresAt!.isBefore(DateTime.now().toUtc());
-}
-
 extension AdminSettingsX on AdminSettings {
   AdminSettings copyWith({
-    bool? signupEnabled,
+    bool? joinRequestsEnabled,
+    int? joinRequestLimit,
+    bool? ssoApproval,
     bool? readOnly,
     bool? sonicAnalysis,
     int? backupKeepCount,
@@ -379,7 +372,9 @@ extension AdminSettingsX on AdminSettings {
     int? taskRetentionDays,
     bool? radioExternalArt,
   }) => AdminSettings(
-    signupEnabled: signupEnabled ?? this.signupEnabled,
+    joinRequestsEnabled: joinRequestsEnabled ?? this.joinRequestsEnabled,
+    joinRequestLimit: joinRequestLimit ?? this.joinRequestLimit,
+    ssoApproval: ssoApproval ?? this.ssoApproval,
     readOnly: readOnly ?? this.readOnly,
     sonicAnalysis: sonicAnalysis ?? this.sonicAnalysis,
     backupKeepCount: backupKeepCount ?? this.backupKeepCount,

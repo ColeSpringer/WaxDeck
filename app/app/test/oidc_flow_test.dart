@@ -276,8 +276,10 @@ void main() {
         final hit = await hitReq.close();
         expect(hit.statusCode, HttpStatus.ok);
         final body = await utf8.decodeStream(hit);
-        expect(body, contains('<h1>Signed in</h1>'));
-        expect(body, contains('Close this tab and return to WaxDeck.'));
+        // Not that they are signed in: the app has yet to be told whether
+        // they wait for an administrator.
+        expect(body, contains('<h1>Return to WaxDeck</h1>'));
+        expect(body, contains('You can close this tab.'));
 
         expect(await receiver.code, 'one-time-code');
         await receiver.close();
@@ -295,9 +297,9 @@ void main() {
       final response = await request.close();
       final body = await utf8.decodeStream(response);
 
-      expect(body, contains('<h1>Sesión iniciada</h1>'));
-      expect(body, contains('Cierra esta pestaña y vuelve a WaxDeck.'));
-      expect(body, isNot(contains('Signed in')));
+      expect(body, contains('<h1>Vuelve a WaxDeck</h1>'));
+      expect(body, contains('Puedes cerrar esta pestaña.'));
+      expect(body, isNot(contains('Return to')));
       await receiver.close();
     });
   });

@@ -273,7 +273,7 @@ func TestRegisterGpodderDeviceMakesRoom(t *testing.T) {
 // after a time.
 func TestCountNotificationsSince(t *testing.T) {
 	d, ctx := gpodderFixture(t)
-	if err := d.CreateUser(ctx, mkUser("us-B", "bob", []string{"user"}), false); err != nil {
+	if err := d.CreateUser(ctx, NewUser{User: mkUser("us-B", "bob", []string{"user"})}); err != nil {
 		t.Fatal(err)
 	}
 	for _, n := range []Notification{

@@ -16,11 +16,11 @@ paths:
         endpoint and bypass event selection.
 
 
-        The current catalog is `signup-requested`, `backup-completed`,
+        The current catalog is `join-requested`, `backup-completed`,
         `backup-failed`, `catalog-reset`, `episode-arrived`,
         `episode-downloaded`, `feed-disabled`, `subscription-failed`,
         `gpodder-device-removed`, `review-ready`, `import-completed`,
-        `playlist-synced`, `job-finished`, `job-failed`,
+        `playlist-synced`, `invite-used`, `job-finished`, `job-failed`,
         `tool-task-failed`, and `health-fix-finished`. The last four
         reach the account that started the work: a catalog job (a scan,
         an analysis, an enrichment or organize run, emptying the
@@ -34,6 +34,8 @@ paths:
         backups apart. `backup-failed` also says that a backup could not
         take everything it was asked for, naming what it saved and what
         it missed.
+        `invite-used` reaches the administrator who made the invite
+        somebody joined by.
         `catalog-reset` says the server built a new catalog because the
         old one's schema was another release's; its body counts the
         libraries added from the console, which the audit log names.
@@ -299,7 +301,7 @@ paths:
       description: >
         The server-scope notification targets: administrator-managed
         destinations that receive server-operations events
-        (signup requests, backup outcomes). Administrators only.
+        (requests to join, backup outcomes). Administrators only.
         `config` is returned verbatim, service tokens included, the
         same documented round-trip decision the admin configuration
         surface has always made; it is sealed at rest. Unpaginated:
@@ -450,7 +452,7 @@ paths:
 
         Rows are pruned by age, read from `updatedAt`, and by a
         per-account cap, so the inbox is recent history rather than an
-        audit log; an unresolved `review-ready` or `signup-requested`
+        audit log; an unresolved `review-ready` or `join-requested`
         row is never pruned, since what it reports is still open.
       tags: [notifications]
       parameters:
@@ -624,7 +626,7 @@ components:
         `playlist-synced` one for each playlist (its per-run synced
         notice; a notice that the playlist's sync was suspended adds a
         row of its own), `episode-arrived` one for each show, and
-        `signup-requested` one for each pending account. A new
+        `join-requested` one row for everybody who waits. A new
         occurrence counts the row up, takes its wording and
         `targetPid`, moves `updatedAt`, so the row rises to the top of
         the listing under the same `id`, and marks it unread, except
@@ -632,17 +634,17 @@ components:
         or acquisition, which arrives read and folds without changing
         the row's read state (an unread row stays unread).
         `review-ready`'s `count` is recomputed from the account's review
-        queue as it changes; a fall leaves the read state and
-        `updatedAt` as they are, and the row resolves when the count
-        reaches zero. `signup-requested` resolves when the account it
-        names is approved, rejected or deleted, and deleting a playlist
-        or a podcast subscription resolves the rows that name it. A
+        queue as it changes, and `join-requested`'s from the requests
+        that wait; a fall leaves the read state and `updatedAt` as they
+        are, and the row resolves when the count reaches zero. Deleting
+        a playlist or a podcast subscription resolves the rows that name
+        it. A
         resolve also marks an unread row read, so a resolved row never
         counts toward `unreadCount`. A resolved row stays as history
         until it is deleted, and a later occurrence starts a new row.
         The `notification` sync marker fires for the account when a row
-        is added, folds, is recounted (`review-ready`'s count moving
-        either way) or resolves; marking rows read and deleting them
+        is added, folds, is recounted (a `review-ready` or
+        `join-requested` count moving either way) or resolves; marking rows read and deleting them
         fire nothing.
       required: [id, event, title, body, createdAt, updatedAt]
       properties:
@@ -671,9 +673,10 @@ components:
             (`tk-`) for `tool-task-failed` (a book merge or split, a CUE
             split, a URL download, a playlist sync or a file restore),
             the job or the tool task that ran the fix for `health-fix-finished`, and the
-            pending account (`us-`) for `signup-requested`. Absent for
+            new account (`us-`) for `invite-used`. Absent for
             other events that are about the server rather than an item,
-            for `review-ready`, which counts the whole queue, for
+            for `review-ready` and `join-requested`, which count a whole
+            queue, for
             `subscription-failed`, whose feed never became a show, and
             for `gpodder-device-removed`.
           example: pc-01JZX5N8QW3F4V9T2B7KD3M9R6
@@ -693,15 +696,15 @@ components:
           minimum: 1
           default: 1
           description: >
-            How many occurrences the row folds; for `review-ready`, how
-            many entries wait in the account's review queue while the row
+            How many occurrences the row folds; for `review-ready` and
+            `join-requested`, how many wait in the queue while the row
             stands, a resolved row keeping the count it last had.
         resolvedAt:
           type: string
           format: date-time
           description: >
             When what the row reports was dealt with: the account's review
-            queue emptied, the signup decided, the playlist or
+            queue emptied, nobody left waiting to join, the playlist or
             subscription it names deleted. Absent while unresolved.
         readAt:
           type: string

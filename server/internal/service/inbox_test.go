@@ -225,15 +225,15 @@ func TestPruneNotificationsByAgeAndCap(t *testing.T) {
 	}
 }
 
-// An open review or sign-up row is live state, not history: the prune
+// An open review or join-requested row is live state, not history: the prune
 // spares it past the horizon and past the cap, and takes it once resolved.
 func TestThePruneSparesOpenQueueRows(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc := newCatalogFixture(t)
 	svc.Integrations.recountNotification(ctx, uc.ID, "review-ready", reviewInboxKey, "1 waiting for review", "", 1, false)
 	if err := svc.db.InsertNotification(ctx, wdb.Notification{
-		ID: "nf-signup", UserID: uc.ID, Event: "signup-requested", Title: "Sign-up",
-		DedupeKey: signupNotifyKey("us-someone"), CreatedNS: time.Now().UnixNano(),
+		ID: "nf-join", UserID: uc.ID, Event: "join-requested", Title: "1 waiting to join",
+		DedupeKey: joinInboxKey, CreatedNS: time.Now().UnixNano(),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +256,7 @@ func TestThePruneSparesOpenQueueRows(t *testing.T) {
 		return out
 	}
 	svc.Integrations.PruneNotifications(ctx)
-	if got := events(); !slices.Equal(got, []string{"review-ready", "signup-requested"}) {
+	if got := events(); !slices.Equal(got, []string{"join-requested", "review-ready"}) {
 		t.Fatalf("past the horizon the inbox holds %v, want the two open queue rows", got)
 	}
 	// Past the cap: a full inbox of newer rows.
@@ -270,7 +270,7 @@ func TestThePruneSparesOpenQueueRows(t *testing.T) {
 	}
 	svc.Integrations.PruneNotifications(ctx)
 	var open int
-	if err := svc.db.Reader().QueryRowContext(ctx, `SELECT COUNT(*) FROM notifications WHERE event IN ('review-ready', 'signup-requested')`).Scan(&open); err != nil || open != 2 {
+	if err := svc.db.Reader().QueryRowContext(ctx, `SELECT COUNT(*) FROM notifications WHERE event IN ('review-ready', 'join-requested')`).Scan(&open); err != nil || open != 2 {
 		t.Fatalf("past the cap %d open queue rows are left (%v), want both", open, err)
 	}
 	svc.Integrations.resolveNotifications(ctx, wdb.NotificationResolve{UserIDs: []string{uc.ID}, Key: reviewInboxKey})
@@ -612,64 +612,6 @@ func TestAnOwnImportArrivesReadAndKeepsTheRowsState(t *testing.T) {
 	}
 	if !markerFor(t, ctx, svc, user, tail, mine[0].ID) {
 		t.Fatal("a fold did not mark the stream")
-	}
-}
-
-// A signup request is one row per administrator naming the account, and
-// deciding it resolves every one of them.
-func TestDecidingASignupResolvesEveryAdministratorsRow(t *testing.T) {
-	t.Parallel()
-	ctx, svc, admin := newAdminFixture(t)
-	acct, err := svc.Identity.CreateAccount(ctx, AccountCreate{
-		Username: "second-admin", Password: "correct-horse", Roles: []string{"admin"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := svc.Grants.UserCtxFor(ctx, acct.User)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.Settings.AdminSettingsPut(ctx, admin, everySetting(AdminSettings{SignupEnabled: true})); err != nil {
-		t.Fatal(err)
-	}
-	decide := map[string]func(id string) error{
-		"approve": func(id string) error {
-			_, err := svc.Identity.ApproveSignup(ctx, admin, id, SignupApproval{})
-			return err
-		},
-		"reject": func(id string) error { return svc.Identity.RejectSignup(ctx, admin, id) },
-		"delete": func(id string) error {
-			_, err := svc.Identity.DeleteAccount(ctx, admin, id, AccountDeletion{})
-			return err
-		},
-	}
-	for _, how := range []string{"approve", "reject", "delete"} {
-		pending, state, err := svc.Identity.Signup(ctx, "pat-"+how, "password123", "", "")
-		if err != nil || state != SignupPending {
-			t.Fatalf("signup: %v %v", state, err)
-		}
-		for _, uc := range []*UserCtx{admin, second} {
-			var row *InboxNotification
-			for _, r := range eventRows(t, ctx, svc, uc, "signup-requested") {
-				if r.TargetPID == pending.User.ID {
-					row = &r
-				}
-			}
-			if row == nil || !row.ResolvedAt.IsZero() {
-				t.Fatalf("%s: %s's row = %+v, want one open row naming the account", how, uc.ID, row)
-			}
-		}
-		if err := decide[how](pending.User.ID); err != nil {
-			t.Fatalf("%s: %v", how, err)
-		}
-		for _, uc := range []*UserCtx{admin, second} {
-			for _, r := range eventRows(t, ctx, svc, uc, "signup-requested") {
-				if r.TargetPID == pending.User.ID && r.ResolvedAt.IsZero() {
-					t.Fatalf("%s: %s's row = %+v, want it resolved", how, uc.ID, r)
-				}
-			}
-		}
 	}
 }
 

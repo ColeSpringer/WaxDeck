@@ -295,6 +295,9 @@ const (
 	// eventLibraries marks the root table moving, wherever the change came
 	// from. Pid-less, and for every account.
 	eventLibraries = "libraries"
+	// eventPeople marks the accounts, invites or requests to join moving.
+	// Pid-less, and for administrators.
+	eventPeople = "people"
 	// eventServer marks what /health reports moving: the streaming engine
 	// going away or coming back. Pid-less, and for every account.
 	eventServer = "server"
@@ -1597,7 +1600,7 @@ func (l *Library) SyncServerDelta(ctx context.Context, uc *UserCtx, since string
 		case eventReview, eventReviewCovers, eventUpload, eventTask, eventTaskProgress, eventEntityState,
 			eventFeedDisabled, eventImportCompleted, eventEpisodeDownloaded,
 			eventPlaylistSynced, eventAccount, eventNotification,
-			eventJob, eventHealth, eventLibraries, eventServer, eventListens:
+			eventJob, eventHealth, eventLibraries, eventPeople, eventServer, eventListens:
 			// Marker kinds hydrate nothing: the pid names what to
 			// refetch and the surfaces are live reads.
 			key := e.Kind + "\x00" + e.ItemPID

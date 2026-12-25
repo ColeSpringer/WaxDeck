@@ -1,6 +1,50 @@
 {
   "@@locale": "en",
   "@@x-template": "en.arb",
+  "adminAccountAdministrator": "Administrator",
+  "@adminAccountAdministrator": {
+    "description": "An account with every right. A choice when making one, and the first word of what an invite gives."
+  },
+  "adminAccountAdministratorHelp": "Every right and every library",
+  "@adminAccountAdministratorHelp": {
+    "description": "Line under the Administrator choice, which hides the ones below it."
+  },
+  "adminAccountChild": "Child",
+  "@adminAccountChild": {
+    "description": "An account for a child. A choice when making one, and the first word of what an invite gives."
+  },
+  "adminAccountChildHelp": "Restricts explicit content, deleting, downloads and uploads. Editable below.",
+  "@adminAccountChildHelp": {
+    "description": "Line under the Child choice, listing what it changes."
+  },
+  "adminAccountEveryLibrary": "Every library, new ones too",
+  "@adminAccountEveryLibrary": {
+    "description": "Switch that lets an account see every library, those added later included. Off, each library has a switch of its own."
+  },
+  "adminAccountLibrariesInvalid": "Choose at least one library",
+  "@adminAccountLibrariesInvalid": {
+    "description": "Said under the libraries where somebody new would get none."
+  },
+  "adminAccountMember": "Member",
+  "@adminAccountMember": {
+    "description": "What an account is that may listen to everything and change nothing. A choice when making one, and the first word of what an invite gives."
+  },
+  "adminAccountMore": "More",
+  "@adminAccountMore": {
+    "description": "Heading that opens the rest of what an account may do: permissions, speed limits and content rules."
+  },
+  "adminAccountOwn": "Own settings",
+  "@adminAccountOwn": {
+    "description": "What an account an invite makes is, where its rights are none of the three presets."
+  },
+  "adminAccountTitle": "What they may do",
+  "@adminAccountTitle": {
+    "description": "Heading over the choices of what a new account may do, in the sheets that approve somebody or make an invite or an account."
+  },
+  "adminAccountUploads": "May add music",
+  "@adminAccountUploads": {
+    "description": "Switch that lets an account upload to the library."
+  },
   "adminAuditChange": "{field}: {from} -> {to}",
   "@adminAuditChange": {
     "description": "One change an audit event recorded, above its stored detail: the field's wire name, then its value before and after. The names and values are wire tokens and stay as they are; the arrow between them is the only thing a translation may move.",
@@ -848,6 +892,10 @@
   "adminBackupsTitle": "Backups",
   "@adminBackupsTitle": {
     "description": "Title of the backups screen in the admin console."
+  },
+  "adminCopied": "Copied",
+  "@adminCopied": {
+    "description": "What a copy button reads for a moment after it copied."
   },
   "adminDashboardTitle": "Admin",
   "@adminDashboardTitle": {
@@ -1729,65 +1777,159 @@
   "@adminGroupServer": {
     "description": "Console group holding the instance's own settings, records, and maintenance."
   },
-  "adminInviteAdminHelp": "Server-wide authority: settings, users, and libraries",
-  "@adminInviteAdminHelp": {
-    "description": "Line under the administrator switch in the new-invite dialog."
+  "adminInviteBy": "made by {username}",
+  "@adminInviteBy": {
+    "description": "Part of the line that says how an invite stands: the administrator who made it, where that is not the reader.",
+    "placeholders": {
+      "username": {
+        "type": "String",
+        "example": "gandalf"
+      }
+    }
   },
-  "adminInviteCreate": "Create invite",
-  "@adminInviteCreate": {
-    "description": "Button that opens the new-invite dialog, and that dialog's own title."
+  "adminInviteChange": "Change",
+  "@adminInviteChange": {
+    "description": "Action on an invite, and the button of the dialog it opens, to change how long and how often it works."
   },
-  "adminInviteCreateAction": "Create",
-  "@adminInviteCreateAction": {
-    "description": "Confirming button of the new-invite dialog."
+  "adminInviteChangeTitle": "Change invite",
+  "@adminInviteChangeTitle": {
+    "description": "Title of the dialog that changes how long and how often an invite works."
   },
-  "adminInviteCreatedBody": "Share this token. It is shown exactly once.",
-  "@adminInviteCreatedBody": {
-    "description": "Body of the dialog showing a freshly created invite token, warning that it is not shown again."
+  "adminInviteCreateLink": "Create link",
+  "@adminInviteCreateLink": {
+    "description": "Button that makes an invite."
   },
-  "adminInviteCreatedTitle": "Invite created",
-  "@adminInviteCreatedTitle": {
-    "description": "Title of the dialog showing a freshly created invite token."
+  "adminInviteDelete": "Delete",
+  "@adminInviteDelete": {
+    "description": "Action that takes a past invite off the list."
+  },
+  "adminInviteDeleteBody": "The record of who joined by it goes too. Their accounts stay.",
+  "@adminInviteDeleteBody": {
+    "description": "Body of the dialog that asks before an invite that no longer works is deleted."
+  },
+  "adminInviteDeleteTitle": "Delete this invite?",
+  "@adminInviteDeleteTitle": {
+    "description": "Title of the dialog that asks before an invite that no longer works is deleted."
+  },
+  "adminInviteEveryLibrary": "every library",
+  "@adminInviteEveryLibrary": {
+    "description": "Part of what an invite gives, in a comma-separated run such as \"Member, every library\"."
   },
   "adminInviteExpired": "expired",
   "@adminInviteExpired": {
     "description": "Leads the line under an expired invite. Lower case and agreeing with the word for an invite: it sits in a comma-separated run of facts about one."
   },
-  "adminInviteExpiresHelp": "Empty never expires",
-  "@adminInviteExpiresHelp": {
-    "description": "Line under the invite expiry field."
+  "adminInviteForGood": "for good",
+  "@adminInviteForGood": {
+    "description": "An invite that never expires, in a comma-separated run of facts about it."
   },
-  "adminInviteExpiresLabel": "Expires in (days)",
-  "@adminInviteExpiresLabel": {
-    "description": "Field for how many days an invite stays usable."
+  "adminInviteJoined": "Joined:",
+  "@adminInviteJoined": {
+    "description": "Leads the names of who joined by an invite."
   },
-  "adminInviteIncludeLibrary": "Include this library",
-  "@adminInviteIncludeLibrary": {
-    "description": "Line under one named library in the new-invite dialog's library list."
+  "adminInviteLibraries": "{count, plural, =0{no library} =1{1 library} other{{count} libraries}}",
+  "@adminInviteLibraries": {
+    "description": "Part of what an invite gives, in a comma-separated run such as \"Member, 2 libraries\".",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
   },
-  "adminInviteMaxUsesLabel": "Max uses",
-  "@adminInviteMaxUsesLabel": {
-    "description": "Field for how many accounts one invite token may create."
+  "adminInviteLifeForGood": "For good",
+  "@adminInviteLifeForGood": {
+    "description": "Choice of how long an invite works: it never expires."
   },
-  "adminInviteNoteHelp": "Who this invite is for",
+  "adminInviteLifeKeep": "Until {date}",
+  "@adminInviteLifeKeep": {
+    "description": "Choice of how long an invite works that leaves its end as it is.",
+    "placeholders": {
+      "date": {
+        "type": "String",
+        "example": "Jan 3"
+      }
+    }
+  },
+  "adminInviteLifeLabel": "Works for",
+  "@adminInviteLifeLabel": {
+    "description": "Choice of how long an invite works."
+  },
+  "adminInviteLinkCopy": "Copy link",
+  "@adminInviteLinkCopy": {
+    "description": "Button that copies an invite's link."
+  },
+  "adminInviteLinkLocal": "This address only works on your own network.",
+  "@adminInviteLinkLocal": {
+    "description": "Warning over an invite's link whose address cannot be reached from outside the home network."
+  },
+  "adminInviteLinkQr": "QR code of the invite link",
+  "@adminInviteLinkQr": {
+    "description": "Accessible name of the picture of an invite's link."
+  },
+  "adminInviteLinkTitle": "Invite link",
+  "@adminInviteLinkTitle": {
+    "description": "Title of the dialog that shows an invite's link once."
+  },
+  "adminInviteLinkWorks": "{life, select, forever{Works for good} other{Works until {date}}}{people, plural, =0{, for any number of people} =1{, for one person} other{, for {people} people}}. It is not shown again.",
+  "@adminInviteLinkWorks": {
+    "description": "Under an invite's link: how long it works, for how many people, and that it is shown this once. {life} is forever or until, {date} the day with its weekday.",
+    "placeholders": {
+      "life": {
+        "type": "String",
+        "example": "until"
+      },
+      "date": {
+        "type": "String",
+        "example": "Friday, January 1"
+      },
+      "people": {
+        "type": "int",
+        "example": "1"
+      }
+    }
+  },
+  "adminInviteMenuLabel": "Actions for {invite}",
+  "@adminInviteMenuLabel": {
+    "description": "Accessible name of the menu on an invite. {invite} is its note.",
+    "placeholders": {
+      "invite": {
+        "type": "String",
+        "example": "For grandma"
+      }
+    }
+  },
+  "adminInviteNewLink": "New link",
+  "@adminInviteNewLink": {
+    "description": "Action that gives an invite another link."
+  },
+  "adminInviteNewLinkBody": "The link you sent stops working.",
+  "@adminInviteNewLinkBody": {
+    "description": "Body of the dialog that asks before an invite whose link still works gets another."
+  },
+  "adminInviteNewLinkTitle": "Make a new link?",
+  "@adminInviteNewLinkTitle": {
+    "description": "Title of the dialog that asks before an invite whose link still works gets another."
+  },
+  "adminInviteNoNote": "Invite with no note",
+  "@adminInviteNoNote": {
+    "description": "Name of an invite nobody wrote a note for."
+  },
+  "adminInviteNoteHelp": "Only administrators see this.",
   "@adminInviteNoteHelp": {
     "description": "Line under the invite note field."
   },
-  "adminInviteNoteLabel": "Note",
+  "adminInviteNoteLabel": "Who is it for",
   "@adminInviteNoteLabel": {
     "description": "Field for the administrator's own note about an invite."
   },
   "adminInviteRevokeAction": "Revoke",
   "@adminInviteRevokeAction": {
-    "description": "Confirming button of the revoke-invite dialog."
+    "description": "Action that stops an invite for good, and the button of the dialog that asks first."
   },
-  "adminInviteRevokeBody": "The token stops working immediately.",
+  "adminInviteRevokeBody": "Its link stops working for good. Accounts made with it stay.",
   "@adminInviteRevokeBody": {
     "description": "Body of the dialog confirming that an invite is revoked."
-  },
-  "adminInviteRevokeButton": "Revoke invite",
-  "@adminInviteRevokeButton": {
-    "description": "Accessible name of the button that revokes one invite from its row."
   },
   "adminInviteRevokeTitle": "Revoke invite?",
   "@adminInviteRevokeTitle": {
@@ -1797,17 +1939,67 @@
   "@adminInviteRevoked": {
     "description": "Leads the line under a revoked invite. Lower case and agreeing with the word for an invite: it sits in a comma-separated run of facts about one."
   },
-  "adminInviteUses": "uses {used}/{total}",
-  "@adminInviteUses": {
-    "description": "How many times an invite has been used, out of how many it allows. Sits in a comma-separated run of facts about one invite, so it is lower case.",
+  "adminInviteUntil": "until {date}",
+  "@adminInviteUntil": {
+    "description": "How long an invite works, in a comma-separated run of facts about it.",
+    "placeholders": {
+      "date": {
+        "type": "String",
+        "example": "Jan 3"
+      }
+    }
+  },
+  "adminInviteUploads": "uploads",
+  "@adminInviteUploads": {
+    "description": "Part of what an invite gives, in a comma-separated run such as \"Member, every library, uploads\"."
+  },
+  "adminInviteUsed": "{used} of {total} used",
+  "@adminInviteUsed": {
+    "description": "How many people joined by an invite for several, in a comma-separated run of facts about it.",
     "placeholders": {
       "used": {
         "type": "int",
-        "example": "1"
+        "example": "2"
       },
       "total": {
         "type": "int",
         "example": "5"
+      }
+    }
+  },
+  "adminInviteUsedAny": "{used} used, no limit",
+  "@adminInviteUsedAny": {
+    "description": "How many people joined by an invite for any number of people, in a comma-separated run of facts about it.",
+    "placeholders": {
+      "used": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "adminInviteUsedUp": "used up",
+  "@adminInviteUsedUp": {
+    "description": "Leads the line under an invite that has made as many accounts as it may. Lower case and agreeing with the word for an invite: it sits in a comma-separated run of facts about one."
+  },
+  "adminInviteUsesHelp": "0 is any number of people",
+  "@adminInviteUsesHelp": {
+    "description": "Line under the field for how many accounts an invite may make."
+  },
+  "adminInviteUsesInvalid": "Enter a whole number, or 0 for any number of people",
+  "@adminInviteUsesInvalid": {
+    "description": "Said under the field for how many accounts an invite may make when it holds no number."
+  },
+  "adminInviteUsesLabel": "For how many people",
+  "@adminInviteUsesLabel": {
+    "description": "Field for how many accounts an invite may make."
+  },
+  "adminInviteUsesTooFewInvalid": "{count, plural, =1{1 person joined already. Enter 1 or more.} other{{count} people joined already. Enter {count} or more.}}",
+  "@adminInviteUsesTooFewInvalid": {
+    "description": "Said under the field for how many accounts an invite may make when more people than that joined by it already.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
       }
     }
   },
@@ -1818,6 +2010,10 @@
   "adminInvitesLoadError": "Could not load the invites",
   "@adminInvitesLoadError": {
     "description": "Title of the error state when the invites tab could not read the invites."
+  },
+  "adminInvitesPast": "Past invites",
+  "@adminInvitesPast": {
+    "description": "Heading that opens the invites that no longer work, and the declined requests."
   },
   "adminLibrariesColumnActions": "Actions",
   "@adminLibrariesColumnActions": {
@@ -2373,6 +2569,236 @@
   "@adminOpenTasks": {
     "description": "Button on a message that opens the task list, where the work it started reports."
   },
+  "adminPeopleAdd": "Add person",
+  "@adminPeopleAdd": {
+    "description": "Button on the People screen, and the title of the sheet it opens, to invite somebody or make their account."
+  },
+  "adminPeopleLoadMore": "Load more",
+  "@adminPeopleLoadMore": {
+    "description": "Button under a long list of requests to join."
+  },
+  "adminPeopleShowAccounts": "Accounts",
+  "@adminPeopleShowAccounts": {
+    "description": "Filter on the People screen, and the heading of the section, for the accounts."
+  },
+  "adminPeopleShowAll": "All",
+  "@adminPeopleShowAll": {
+    "description": "Filter on the People screen that shows every section."
+  },
+  "adminPeopleShowInvited": "Invited",
+  "@adminPeopleShowInvited": {
+    "description": "Filter on the People screen, and the heading of the section, for the invites."
+  },
+  "adminPeopleShowWaiting": "{count, plural, =0{Waiting} other{Waiting ({count})}}",
+  "@adminPeopleShowWaiting": {
+    "description": "Filter on the People screen, and the heading of the section, for people who asked to join and wait for a decision. {count} is how many.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "adminPeopleTitle": "People",
+  "@adminPeopleTitle": {
+    "description": "Title of the console screen with who waits to join, the invites and the accounts, and its entry in the console."
+  },
+  "adminPeopleWaitingEmpty": "Nobody is waiting to join",
+  "@adminPeopleWaitingEmpty": {
+    "description": "What the People screen says when it shows only who waits, and nobody does."
+  },
+  "adminPeopleWaitingLoadError": "Could not load who is waiting to join",
+  "@adminPeopleWaitingLoadError": {
+    "description": "Title of the error card where the requests to join would be."
+  },
+  "adminPersonCopy": "Copy both",
+  "@adminPersonCopy": {
+    "description": "Button that copies a new account's name and password."
+  },
+  "adminPersonCreatedBody": "Hand these over yourself. The password is not shown again.",
+  "@adminPersonCreatedBody": {
+    "description": "Body of the dialog that shows a new account's name and password once."
+  },
+  "adminPersonCreatedTitle": "Account created",
+  "@adminPersonCreatedTitle": {
+    "description": "Title of the dialog that shows a new account's name and password once."
+  },
+  "adminPersonDisplayNameLabel": "Display name (optional)",
+  "@adminPersonDisplayNameLabel": {
+    "description": "Field for the name a new account shows."
+  },
+  "adminPersonGenerate": "Generate",
+  "@adminPersonGenerate": {
+    "description": "Button that fills a new account's password field with a made-up one."
+  },
+  "adminPersonHandover": "Username: {username}\nPassword: {password}",
+  "@adminPersonHandover": {
+    "description": "A new account's name and password, as shown and as copied to send them to the person.",
+    "placeholders": {
+      "username": {
+        "type": "String",
+        "example": "sam"
+      },
+      "password": {
+        "type": "String",
+        "example": "hR7kqwMx2nPz4vTb"
+      }
+    }
+  },
+  "adminPersonNameInvalid": "Enter a username",
+  "@adminPersonNameInvalid": {
+    "description": "Said under the username field of a new account when it is empty."
+  },
+  "adminPersonNameLabel": "Username",
+  "@adminPersonNameLabel": {
+    "description": "Field for the name a new account signs in with."
+  },
+  "adminPersonPasswordHelp": "At least 8 characters",
+  "@adminPersonPasswordHelp": {
+    "description": "Line under a new account's password field, said again as what is wrong when it holds fewer."
+  },
+  "adminPersonPasswordLabel": "Password",
+  "@adminPersonPasswordLabel": {
+    "description": "Field for a new account's password."
+  },
+  "adminPersonSeeRequest": "See the request",
+  "@adminPersonSeeRequest": {
+    "description": "Button that leads to a request to join, where the username typed for a new account is one somebody asked for."
+  },
+  "adminPersonWayAccount": "Create account",
+  "@adminPersonWayAccount": {
+    "description": "Way to add somebody: their account made for them. Also the button that makes it."
+  },
+  "adminPersonWayInvite": "Invite link",
+  "@adminPersonWayInvite": {
+    "description": "Way to add somebody: a link they join by."
+  },
+  "adminPersonWayLabel": "How to add them",
+  "@adminPersonWayLabel": {
+    "description": "Accessible name of the choice between an invite link and making the account."
+  },
+  "adminRequestApprove": "Approve",
+  "@adminRequestApprove": {
+    "description": "Button that lets somebody who asked to join in, on the row and in the sheet it opens."
+  },
+  "adminRequestApproveTitle": "Approve {username}",
+  "@adminRequestApproveTitle": {
+    "description": "Title of the sheet that lets somebody in.",
+    "placeholders": {
+      "username": {
+        "type": "String",
+        "example": "sam"
+      }
+    }
+  },
+  "adminRequestApproved": "{username} can sign in now.",
+  "@adminRequestApproved": {
+    "description": "Said once somebody who asked to join was let in.",
+    "placeholders": {
+      "username": {
+        "type": "String",
+        "example": "sam"
+      }
+    }
+  },
+  "adminRequestAsked": "Asked {when}",
+  "@adminRequestAsked": {
+    "description": "First part of the line under a request to join. {when} is a relative time such as \"3 h ago\".",
+    "placeholders": {
+      "when": {
+        "type": "String",
+        "example": "3 h ago"
+      }
+    }
+  },
+  "adminRequestBy": "by {provider}",
+  "@adminRequestBy": {
+    "description": "Part of the line under a request to join, after when it was made: the single sign-on provider the person came by.",
+    "placeholders": {
+      "provider": {
+        "type": "String",
+        "example": "Authentik"
+      }
+    }
+  },
+  "adminRequestDecline": "Decline",
+  "@adminRequestDecline": {
+    "description": "Button that turns down somebody who asked to join, on the row and in the dialog it opens."
+  },
+  "adminRequestDeclineReasonHelp": "They see this where they follow their request.",
+  "@adminRequestDeclineReasonHelp": {
+    "description": "Line under the field with what to tell somebody who is turned down."
+  },
+  "adminRequestDeclineReasonLabel": "What to tell them",
+  "@adminRequestDeclineReasonLabel": {
+    "description": "Optional field of the dialog that turns somebody down."
+  },
+  "adminRequestDeclineTitle": "Decline {username}?",
+  "@adminRequestDeclineTitle": {
+    "description": "Title of the dialog that turns somebody down.",
+    "placeholders": {
+      "username": {
+        "type": "String",
+        "example": "sam"
+      }
+    }
+  },
+  "adminRequestDeclined": "Declined {when}",
+  "@adminRequestDeclined": {
+    "description": "Line under a declined request whose administrator is not known. {when} is a relative time such as \"2 d ago\".",
+    "placeholders": {
+      "when": {
+        "type": "String",
+        "example": "2 d ago"
+      }
+    }
+  },
+  "adminRequestDeclinedBy": "Declined {when} by {username}",
+  "@adminRequestDeclinedBy": {
+    "description": "Line under a declined request. {when} is a relative time such as \"2 d ago\", {username} the administrator who declined it.",
+    "placeholders": {
+      "when": {
+        "type": "String",
+        "example": "2 d ago"
+      },
+      "username": {
+        "type": "String",
+        "example": "ada"
+      }
+    }
+  },
+  "adminRequestDeclinedNow": "{username} was declined. You can still approve them under Declined requests.",
+  "@adminRequestDeclinedNow": {
+    "description": "Said once a request to join was declined.",
+    "placeholders": {
+      "username": {
+        "type": "String",
+        "example": "sam"
+      }
+    }
+  },
+  "adminRequestNameGone": "An account has that name by now. They can ask again under another one.",
+  "@adminRequestNameGone": {
+    "description": "Refuses approving a declined request whose name an account took since."
+  },
+  "adminRequestNote": "\"{note}\"",
+  "@adminRequestNote": {
+    "description": "What somebody wrote with their request to join, in quotation marks.",
+    "placeholders": {
+      "note": {
+        "type": "String",
+        "example": "It is Sam from work"
+      }
+    }
+  },
+  "adminRequestsDeclinedLoadError": "Could not load the declined requests",
+  "@adminRequestsDeclinedLoadError": {
+    "description": "Title of the error card where the declined requests would be."
+  },
+  "adminRequestsDeclinedTitle": "Declined requests",
+  "@adminRequestsDeclinedTitle": {
+    "description": "Heading over the declined requests to join, among the past invites."
+  },
   "adminRestoreAppliesAtRestart": "The restore applies at the next server restart.",
   "@adminRestoreAppliesAtRestart": {
     "description": "Highlighted line in the staged-restore dialog, saying when the restore happens."
@@ -2605,14 +3031,6 @@
       }
     }
   },
-  "adminRoleAdmin": "admin",
-  "@adminRoleAdmin": {
-    "description": "Display name of the admin role, drawn in the account and invite lists. The wire token stays \"admin\"; this is only how it reads. Lower case because it sits in a comma-separated run of roles."
-  },
-  "adminRoleUser": "user",
-  "@adminRoleUser": {
-    "description": "Display name of the ordinary account role, drawn in the account and invite lists. The wire token stays \"user\"; this is only how it reads. Lower case because it sits in a comma-separated run of roles."
-  },
   "adminScanBusy": "A scan or another catalog job is already running.",
   "@adminScanBusy": {
     "description": "Said when a scan was refused because a catalog job is already running."
@@ -2829,6 +3247,26 @@
   "@adminServerFetchLabel": {
     "description": "Field for how fast the server downloads for itself, such as URL downloads and playlist sync. Mbit/s is the unit."
   },
+  "adminServerJoinHelp": "You decide each request under People. Invites work either way.",
+  "@adminServerJoinHelp": {
+    "description": "Line under the switch for requests to join."
+  },
+  "adminServerJoinLimitHelp": "0 is no limit",
+  "@adminServerJoinLimitHelp": {
+    "description": "Line under the field for how many requests to join may wait at once."
+  },
+  "adminServerJoinLimitInvalid": "Enter a whole number, or 0 for no limit",
+  "@adminServerJoinLimitInvalid": {
+    "description": "Said under the field for how many requests to join may wait at once when it holds no number."
+  },
+  "adminServerJoinLimitLabel": "Requests waiting at most",
+  "@adminServerJoinLimitLabel": {
+    "description": "Field for how many requests to join may wait at once."
+  },
+  "adminServerJoinTitle": "People can ask to join",
+  "@adminServerJoinTitle": {
+    "description": "Switch for whether somebody without an invite can ask for an account."
+  },
   "adminServerLoadError": "Could not load the server settings",
   "@adminServerLoadError": {
     "description": "Title of the error state when the server settings could not be read."
@@ -2889,17 +3327,17 @@
   "@adminServerServePerUserLabel": {
     "description": "Field for how fast the server sends to one account. Mbit/s is the unit."
   },
-  "adminServerSignupHelp": "Requests wait for approval",
-  "@adminServerSignupHelp": {
-    "description": "Line under the open-signup switch, saying that a request is not yet an account."
-  },
-  "adminServerSignupTitle": "Open signup",
-  "@adminServerSignupTitle": {
-    "description": "Switch letting anybody request an account on this server."
-  },
   "adminServerSonicTitle": "Sonic analysis",
   "@adminServerSonicTitle": {
     "description": "Switch letting the server analyze how the library sounds, which is what instant mixes and similar tracks are built from."
+  },
+  "adminServerSsoApprovalHelp": "Off, whoever your provider signs in gets an account.",
+  "@adminServerSsoApprovalHelp": {
+    "description": "Line under the switch for approving single sign-on accounts."
+  },
+  "adminServerSsoApprovalTitle": "Approve new single sign-on accounts",
+  "@adminServerSsoApprovalTitle": {
+    "description": "Switch for whether somebody who signs in through a provider for the first time waits for an administrator."
   },
   "adminServerTaskDaysHelp": "0 keeps every finished task",
   "@adminServerTaskDaysHelp": {
@@ -3481,51 +3919,9 @@
   "@adminTrashTitle": {
     "description": "Title of the trash screen in the admin console: files a deletion parked rather than removed."
   },
-  "adminUserAccessAllHelp": "Off grants specific libraries instead",
-  "@adminUserAccessAllHelp": {
-    "description": "Line under the \"All libraries\" switch in the account editor, saying what turning it off does."
-  },
-  "adminUserAccessAllTitle": "All libraries",
-  "@adminUserAccessAllTitle": {
-    "description": "Switch in the account editor granting the account every library."
-  },
-  "adminUserAccessGroup": "Library access",
-  "@adminUserAccessGroup": {
-    "description": "Heading over the library-access controls in the account editor."
-  },
   "adminUserActionsGroup": "Account actions",
   "@adminUserActionsGroup": {
     "description": "Heading over the buttons that act on the account being edited: set password, sign out, delete."
-  },
-  "adminUserAdminTitle": "Administrator",
-  "@adminUserAdminTitle": {
-    "description": "Switch in the account editor making the account an administrator."
-  },
-  "adminUserApproveAction": "Approve",
-  "@adminUserApproveAction": {
-    "description": "Button that approves a pending signup: on the request row, and in the account editor when it opened to approve one."
-  },
-  "adminUserApproveTitle": "Approve {username}",
-  "@adminUserApproveTitle": {
-    "description": "Title of the account editor when it is approving a pending signup rather than editing a stored account.",
-    "placeholders": {
-      "username": {
-        "type": "String",
-        "example": "ada"
-      }
-    }
-  },
-  "adminUserCatalogLibrary": "A catalog library",
-  "@adminUserCatalogLibrary": {
-    "description": "Stands in for a library's path in the access list when it has none, because the library is a catalog rather than a folder."
-  },
-  "adminUserChildPreset": "Child account preset",
-  "@adminUserChildPreset": {
-    "description": "Button that fills the editor below with the settings a household means by an account for a child."
-  },
-  "adminUserChildPresetHelp": "Restricts explicit content, deleting, downloads and uploads. Editable below.",
-  "@adminUserChildPresetHelp": {
-    "description": "Line under the child-account preset button, listing what the preset changes."
   },
   "adminUserDeleteAccount": "Delete account",
   "@adminUserDeleteAccount": {
@@ -3603,10 +3999,6 @@
   "@adminUserMaxServeLabel": {
     "description": "Field for how fast this account may download. Mbit/s is the unit."
   },
-  "adminUserMayUploadTitle": "May upload",
-  "@adminUserMayUploadTitle": {
-    "description": "Switch in the account editor letting the account upload files."
-  },
   "adminUserNewPasswordLabel": "New password",
   "@adminUserNewPasswordLabel": {
     "description": "Field in the dialog where an administrator sets another account's password."
@@ -3639,10 +4031,6 @@
   "@adminUserPermSharedOutputsTitle": {
     "description": "Permission switch in the account editor for playing to playback endpoints other accounts also use."
   },
-  "adminUserPermissionsGroup": "Permissions",
-  "@adminUserPermissionsGroup": {
-    "description": "Heading over the permission switches in the account editor."
-  },
   "adminUserQuotaHint": "Empty means no limit",
   "@adminUserQuotaHint": {
     "description": "Hint in the pending-upload limit field of the account editor."
@@ -3672,10 +4060,6 @@
   "adminUserRevokeTitle": "Sign out everywhere?",
   "@adminUserRevokeTitle": {
     "description": "Title of the dialog confirming that every session of an account is revoked."
-  },
-  "adminUserRoleGroup": "Role",
-  "@adminUserRoleGroup": {
-    "description": "Heading over the role controls in the account editor."
   },
   "adminUserSessionsRevoked": "Sessions revoked",
   "@adminUserSessionsRevoked": {
@@ -3708,10 +4092,6 @@
   "adminUserTagValueLabel": "Value (optional)",
   "@adminUserTagValueLabel": {
     "description": "Field for the value a tag rule matches on. Left empty, the rule matches the tag whatever its value."
-  },
-  "adminUserUploadsGroup": "Uploads",
-  "@adminUserUploadsGroup": {
-    "description": "Heading over the upload controls in the account editor."
   },
   "adminUsersColumnAccount": "Account",
   "@adminUsersColumnAccount": {
@@ -3751,56 +4131,6 @@
       }
     }
   },
-  "adminUsersNoRequests": "No pending requests",
-  "@adminUsersNoRequests": {
-    "description": "Empty state of the signup requests tab."
-  },
-  "adminUsersRejectAction": "Reject",
-  "@adminUsersRejectAction": {
-    "description": "Button that refuses a signup request, on the row and in the confirming dialog."
-  },
-  "adminUsersRejectBody": "The request is removed. Nothing is created.",
-  "@adminUsersRejectBody": {
-    "description": "Body of the dialog confirming that a signup request is refused."
-  },
-  "adminUsersRejectTitle": "Reject {username}?",
-  "@adminUsersRejectTitle": {
-    "description": "Title of the dialog confirming that a signup request is refused.",
-    "placeholders": {
-      "username": {
-        "type": "String",
-        "example": "ada"
-      }
-    }
-  },
-  "adminUsersRequestedByOn": "{displayName}, requested {date}",
-  "@adminUsersRequestedByOn": {
-    "description": "Line under a signup request that carried a display name. {date} is an already-formatted date.",
-    "placeholders": {
-      "displayName": {
-        "type": "String",
-        "example": "Ada Lovelace"
-      },
-      "date": {
-        "type": "String",
-        "example": "Aug 12, 2026"
-      }
-    }
-  },
-  "adminUsersRequestedOn": "Requested {date}",
-  "@adminUsersRequestedOn": {
-    "description": "Line under a signup request, giving the day it arrived. {date} is an already-formatted date.",
-    "placeholders": {
-      "date": {
-        "type": "String",
-        "example": "Aug 12, 2026"
-      }
-    }
-  },
-  "adminUsersRequestsLoadError": "Could not load the signup requests",
-  "@adminUsersRequestsLoadError": {
-    "description": "Title of the error state when the requests tab could not read the pending signup requests."
-  },
   "adminUsersStateActive": "Active",
   "@adminUsersStateActive": {
     "description": "State of an account that can sign in. Describes the account, so it agrees with the word for an account in this language."
@@ -3808,26 +4138,6 @@
   "adminUsersStateDisabled": "Disabled",
   "@adminUsersStateDisabled": {
     "description": "State of an account an administrator has disabled. Describes the account, so it agrees with the word for an account in this language."
-  },
-  "adminUsersStatePending": "Pending",
-  "@adminUsersStatePending": {
-    "description": "State of an account whose signup has not been approved yet."
-  },
-  "adminUsersTabInvites": "Invites",
-  "@adminUsersTabInvites": {
-    "description": "Segment showing the invite tokens."
-  },
-  "adminUsersTabRequests": "Requests",
-  "@adminUsersTabRequests": {
-    "description": "Segment showing the signup requests waiting for a decision."
-  },
-  "adminUsersTabUsers": "Users",
-  "@adminUsersTabUsers": {
-    "description": "Segment showing the list of accounts."
-  },
-  "adminUsersTitle": "Users",
-  "@adminUsersTitle": {
-    "description": "Title of the account administration screen."
   },
   "adminUsersUploadsMb": "{megabytes} MB",
   "@adminUsersUploadsMb": {
@@ -3850,10 +4160,6 @@
   "adminUsersUploadsUnlimited": "unlimited",
   "@adminUsersUploadsUnlimited": {
     "description": "Upload allowance of an account with no cap on what may await review. Lower case: it sits in a table cell, not at the start of a sentence."
-  },
-  "adminUsersViewLabel": "Show",
-  "@adminUsersViewLabel": {
-    "description": "Segmented control on the users screen choosing which list it shows: the accounts, the signup requests or the invites."
   },
   "adminWarmingBlurb": "Files appear as indexed. Artwork and matching follow.",
   "@adminWarmingBlurb": {

@@ -128,10 +128,10 @@ func TestOrganizeUndoRefusals(t *testing.T) {
 
 	st := decode[AdminSettings](t, get(t, h.ts, "/api/v1/admin/settings", h.token))
 	wantStatus(t, h.putJSON(t, "/api/v1/admin/settings", map[string]any{
-		"signupEnabled":   st.SignupEnabled,
-		"readOnly":        true,
-		"backupKeepCount": st.BackupKeepCount,
-		"backupKeepBytes": st.BackupKeepBytes,
+		"joinRequestsEnabled": st.JoinRequestsEnabled,
+		"readOnly":            true,
+		"backupKeepCount":     st.BackupKeepCount,
+		"backupKeepBytes":     st.BackupKeepBytes,
 	}), 200, "a read-only server")
 	resp = h.postJSON(t, "/api/v1/organize/undo", map[string]any{"jobPid": rep.JobPid})
 	if e := decodeStatus[Error](t, resp, 409, "undo on a read-only server"); e.Code != "read-only" {

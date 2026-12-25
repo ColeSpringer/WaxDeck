@@ -293,15 +293,15 @@ A `@quarantine` tag takes a test out of the blocking run and leaves it to
 the soak. Every one owes an entry in `docs/deferred-work.md` in the same
 commit.
 
-**About one run per fifteen minutes, locally.** The signup limiter is a
-per-source-IP budget of five attempts in a quarter hour - successes burn
-it too - and the suite spends four: the closed-door assertion, two
-signups in `admin-ops`, and `signup-ui`'s walk-up. Past that the next
-signup is refused, and `signup-ui` is what meets it, failing like a
-broken form rather than like a limiter. The limiter lives in memory, so
-restarting the stack clears it. The soak survives because the lockout
-starts at thirty seconds and the attempts are spread out; a tight local
-edit loop will not.
+**About one run of `admin-ops` per fifteen minutes, locally.** Asking to
+join is held to five attempts in a quarter hour per source address,
+requests that are made included, and that file spends three: one while
+nobody may ask, one it declines and one it approves. Past five the next
+is refused with `rate-limited`, which on the join page reads like a
+broken form. Joining by an invite is not held to it. The limiter lives in
+memory, so restarting the stack clears it. The soak survives because the
+lockout starts at thirty seconds and the attempts are spread out; a tight
+local edit loop will not.
 
 ## Soak
 

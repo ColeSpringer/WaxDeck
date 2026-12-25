@@ -12,7 +12,7 @@ import 'package:waxdeck/src/auth/auth_controller.dart';
 import 'package:waxdeck/src/auth/connect_server_screen.dart';
 import 'package:waxdeck/src/auth/login_screen.dart';
 import 'package:waxdeck/src/auth/setup_screen.dart';
-import 'package:waxdeck/src/auth/signup_screen.dart';
+import 'package:waxdeck/src/auth/join_screen.dart';
 import 'package:waxdeck/src/home/home_screen.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/music/music_controllers.dart';
@@ -2762,7 +2762,7 @@ void main() {
 
       for (final (location, page) in <(String, Type)>[
         (WaxRoute.login, LoginScreen),
-        (WaxRoute.signup, SignupScreen),
+        (WaxRoute.join, JoinScreen),
         (WaxRoute.serverConnect, ConnectServerScreen),
       ]) {
         router.go(location);

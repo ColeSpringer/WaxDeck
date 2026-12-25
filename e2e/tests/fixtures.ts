@@ -150,7 +150,7 @@ export type SpecPage = Pick<
 /// - `signed-out`: the account exists and the browser has never heard of
 ///   it, so the app lands on the login form. For the specs that drive
 ///   that form - the walking skeleton, the accessibility walk, the
-///   sign-up path, the identity scenarios.
+///   identity scenarios.
 /// - `virgin`: no account is minted and the bootstrap door is not
 ///   touched. Exactly one spec wants this, and it is the one whose
 ///   subject is a server that has no accounts yet.
@@ -192,8 +192,10 @@ interface SpecFixtures {
   /// The household case: two clients, one listener - which is what the
   /// connect and sync scenarios are about. Each gets a browser context
   /// of its own with the same session planted, and its own `App` to
-  /// drive; all of them close at teardown.
-  device: (options?: { as?: Account; name?: string }) => Promise<App>;
+  /// drive; all of them close at teardown. `signedOut` is a stranger's
+  /// browser instead, for a test about two people of whom one has no
+  /// account yet.
+  device: (options?: { as?: Account; name?: string; signedOut?: boolean }) => Promise<App>;
   /// Another tab in this test's own browser, on demand: the same cookie
   /// jar, so a sign-out or a sign-in in one is the other's too, which a
   /// `device` never shares. Set up as the `page` fixture's page is, with
@@ -387,10 +389,10 @@ const extended = base.extend<SpecFixtures & SpecOptions, SpecWorkerFixtures>({
     if (session !== 'virgin') await libraryReady();
     const opened: BrowserContext[] = [];
     const requests: APIRequestContext[] = [];
-    await use(async ({ as = account, name } = {}) => {
+    await use(async ({ as = account, name, signedOut = false } = {}) => {
       const deviceName = name ?? `Playwright device ${opened.length + 1}`;
       let storageState;
-      if (session === 'planted' || as !== account) {
+      if (!signedOut && (session === 'planted' || as !== account)) {
         const request = await playwright.request.newContext({ baseURL });
         requests.push(request);
         storageState = await signInDevice(request, as, deviceName);

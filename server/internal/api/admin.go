@@ -91,7 +91,9 @@ func (s *Server) PutAdminSettings(ctx context.Context, req PutAdminSettingsReque
 		return nil, errNoBody()
 	}
 	st, err := s.svc.Settings.AdminSettingsPut(ctx, uc, service.AdminSettingsChange{
-		SignupEnabled:        req.Body.SignupEnabled,
+		JoinRequestsEnabled:  req.Body.JoinRequestsEnabled,
+		JoinRequestLimit:     req.Body.JoinRequestLimit,
+		SSOApproval:          req.Body.SsoApproval,
 		ReadOnly:             req.Body.ReadOnly,
 		SonicAnalysis:        req.Body.SonicAnalysis,
 		BackupKeepCount:      req.Body.BackupKeepCount,
@@ -112,7 +114,9 @@ func (s *Server) PutAdminSettings(ctx context.Context, req PutAdminSettingsReque
 
 func adminSettingsJSON(st service.AdminSettings) AdminSettings {
 	return AdminSettings{
-		SignupEnabled:        st.SignupEnabled,
+		JoinRequestsEnabled:  st.JoinRequestsEnabled,
+		JoinRequestLimit:     st.JoinRequestLimit,
+		SsoApproval:          st.SSOApproval,
 		ReadOnly:             st.ReadOnly,
 		SonicAnalysis:        new(st.SonicAnalysis),
 		BackupKeepCount:      st.BackupKeepCount,

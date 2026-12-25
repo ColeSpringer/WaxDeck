@@ -139,6 +139,51 @@ enum FacetSort {
   }
 }
 
+/// Whether its link works, and if not, why: `used-up` made as many accounts as
+/// it may, `expired` is past `expiresAt`, and `revoked` was taken back, or
+/// whoever made it is no administrator any more.
+enum InviteState {
+  live('live'),
+  usedUp('used-up'),
+  expired('expired'),
+  revoked('revoked');
+
+  const InviteState(this.wireName);
+
+  /// The value as the wire spells it.
+  final String wireName;
+
+  /// The member [wire] spells; any other spelling reads as [revoked].
+  static InviteState? fromWire(String? wire) {
+    if (wire == null) return null;
+    for (final value in values) {
+      if (value.wireName == wire) return value;
+    }
+    return revoked;
+  }
+}
+
+/// Where a request to join stands.
+enum JoinRequestState {
+  waiting('waiting'),
+  approved('approved'),
+  declined('declined');
+
+  const JoinRequestState(this.wireName);
+
+  /// The value as the wire spells it.
+  final String wireName;
+
+  /// The member [wire] spells; any other spelling reads as [waiting].
+  static JoinRequestState? fromWire(String? wire) {
+    if (wire == null) return null;
+    for (final value in values) {
+      if (value.wireName == wire) return value;
+    }
+    return waiting;
+  }
+}
+
 /// The three first-class media types.
 enum MediaType {
   music('music'),

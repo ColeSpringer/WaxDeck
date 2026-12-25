@@ -2812,10 +2812,10 @@ func TestAReadOnlyServerKeepsThePodcastTreeAsItIs(t *testing.T) {
 		t.Helper()
 		st := decode[AdminSettings](t, get(t, h.ts, "/api/v1/admin/settings", h.token))
 		resp := h.putJSON(t, "/api/v1/admin/settings", map[string]any{
-			"signupEnabled":   st.SignupEnabled,
-			"readOnly":        on,
-			"backupKeepCount": st.BackupKeepCount,
-			"backupKeepBytes": st.BackupKeepBytes,
+			"joinRequestsEnabled": st.JoinRequestsEnabled,
+			"readOnly":            on,
+			"backupKeepCount":     st.BackupKeepCount,
+			"backupKeepBytes":     st.BackupKeepBytes,
 		})
 		wantStatus(t, resp, 200, "flip the server's read-only flag")
 	}

@@ -22,14 +22,17 @@ class BootstrapRequest {
 
 /// Whether first-run setup is still waiting for an administrator.
 class BootstrapStatus {
-  const BootstrapStatus({required this.required, this.signupEnabled = false});
+  const BootstrapStatus({
+    required this.required,
+    this.joinRequestsEnabled = false,
+  });
 
   /// True while the server has no enabled administrator.
   final bool required;
 
-  /// Whether open self-serve signup is enabled, so the login screen knows to
-  /// offer "request an account". Invite links work regardless of this flag.
-  final bool signupEnabled;
+  /// Whether somebody without an invite can ask to join, so the login screen
+  /// knows to offer it. Invites work regardless.
+  final bool joinRequestsEnabled;
 }
 
 /// One live session, as shown in the device list.
@@ -65,6 +68,127 @@ class DeviceSession {
 
   /// True for the session serving this request.
   final bool current;
+}
+
+/// What joining with an invite would make.
+class InvitePreview {
+  const InvitePreview({
+    required this.invitedBy,
+    this.roles = const [],
+    this.uploadEnabled = false,
+    this.libraries,
+    this.expiresAt,
+  });
+
+  /// Who made the invite, by display name where they have one.
+  final String invitedBy;
+
+  /// Roles the account gets.
+  final List<String> roles;
+
+  /// Names of the libraries the account sees. Absent when it sees every one.
+  final List<String>? libraries;
+
+  /// Whether the account may upload audio.
+  final bool uploadEnabled;
+
+  /// When the invite stops working; absent never does.
+  final DateTime? expiresAt;
+}
+
+/// An invite's token.
+class InviteToken {
+  const InviteToken({required this.token});
+
+  /// The token, from the fragment of the invite's link.
+  final String token;
+}
+
+/// What joining came to.
+class JoinResult {
+  const JoinResult({required this.state, this.session, this.statusSecret});
+
+  /// `joined` made the account and signed it in; `waiting` is a request an
+  /// administrator has yet to decide.
+  final String state;
+
+  final LoginResult? session;
+
+  /// What `/auth/join/status` answers to, when `state` is `waiting`. Shown
+  /// exactly once. A link to `/join` with it in the fragment opens the
+  /// request's status.
+  final String? statusSecret;
+}
+
+/// Where a request to join stands, for the person who made it.
+class JoinStatus {
+  const JoinStatus({
+    required this.state,
+    required this.username,
+    required this.requestedAt,
+    this.provider,
+    this.decidedAt,
+    this.reason,
+  });
+
+  final JoinRequestState state;
+
+  /// The name asked for.
+  final String username;
+
+  /// Id of the single sign-on provider the person came by, which is what they
+  /// sign in with once approved. Absent for a request with a password.
+  final String? provider;
+
+  /// When the request was made.
+  final DateTime requestedAt;
+
+  /// When it was approved or declined.
+  final DateTime? decidedAt;
+
+  /// Why it was declined, in the administrator's words.
+  final String? reason;
+}
+
+/// The status secret of a request to join.
+class JoinStatusQuery {
+  const JoinStatusQuery({required this.secret});
+
+  /// The secret `/auth/join` answered the request with.
+  final String secret;
+}
+
+/// A new account by invite, or a request for one.
+class JoinSubmission {
+  const JoinSubmission({
+    required this.username,
+    required this.password,
+    this.displayName,
+    this.inviteToken,
+    this.note,
+    this.deviceName,
+  });
+
+  /// The name to sign in with, unique case-insensitively. Leading and trailing
+  /// whitespace is rejected.
+  final String username;
+
+  /// The password to sign in with (at least 8 characters).
+  final String password;
+
+  /// Optional display name.
+  final String? displayName;
+
+  /// The token of an invite, from the fragment of its link.
+  final String? inviteToken;
+
+  /// What the person wants the administrator to know, such as who they are.
+  /// Kept with a request, ignored with an invite.
+  final String? note;
+
+  /// Label for the session an invite opens, as at login. Native clients pass
+  /// one.
+  final String? deviceName;
 }
 
 /// Credentials for local-account login.
@@ -180,39 +304,6 @@ class SessionServer {
   /// or off marks every enabled account changed on its sync stream (the
   /// `account` event), so a client re-reads the session.
   final bool readOnly;
-}
-
-/// A self-serve registration.
-class SignupRequest {
-  const SignupRequest({
-    required this.username,
-    required this.password,
-    this.displayName,
-    this.inviteToken,
-  });
-
-  /// Requested login name, unique case-insensitively. Leading and trailing
-  /// whitespace is rejected.
-  final String username;
-
-  /// The account password (at least 8 characters).
-  final String password;
-
-  /// Optional display name.
-  final String? displayName;
-
-  /// An invite token. A valid one pre-approves the account with the role,
-  /// access, and permissions the invite carries.
-  final String? inviteToken;
-}
-
-/// What a registration produced.
-class SignupResult {
-  const SignupResult({required this.state});
-
-  /// `pending` awaits an administrator's approval before it can log in;
-  /// `active` (invited) can log in immediately.
-  final String state;
 }
 
 /// A WaxDeck account as visible to its owner.

@@ -609,11 +609,11 @@ Future<void> startLibraryScan(WidgetRef ref, {bool fromPage = true}) async {
 }
 
 /// The section list, for the widths with no room for a sidebar.
-class _SectionCards extends StatelessWidget {
+class _SectionCards extends ConsumerWidget {
   const _SectionCards();
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -625,6 +625,11 @@ class _SectionCards extends StatelessWidget {
               if (section.group == group)
                 WaxOptionRow(
                   title: section.titleOf(l10n),
+                  // Said in words: a card has the room a badge saves.
+                  subtitle: switch (section.waitingIn(ref)) {
+                    > 0 && final waiting => l10n.shellNavAdminWaiting(waiting),
+                    _ => null,
+                  },
                   glyph: section.glyph,
                   trailing: const WaxIcon(WaxIcons.forward, size: 16),
                   semanticsId: section.semanticsId,

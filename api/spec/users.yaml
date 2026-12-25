@@ -42,8 +42,10 @@ paths:
       summary: Create an account
       description: >
         Creates a local account. Administrators only. Usernames are unique
-        case-insensitively; a taken name answers `conflict`. The account is
-        immediately able to log in with the given password.
+        case-insensitively; a taken name answers `conflict` with
+        `reason: username-taken`, one somebody waiting to join has asked
+        for `reason: username-asked-for`. The account is immediately able
+        to log in with the given password.
       tags: [users]
       requestBody:
         required: true
@@ -182,9 +184,8 @@ paths:
           description: >
             The account that takes the shared playlists when `playlists`
             is `transfer`; the calling administrator when omitted. An
-            unknown, disabled or pending account, the deleted account
-            itself, and any value alongside `playlists=delete` are
-            `invalid-request`.
+            unknown or disabled account, the deleted account itself, and
+            any value alongside `playlists=delete` are `invalid-request`.
           schema:
             type: string
             pattern: "^us-[0-9A-HJKMNP-TV-Z]{26}$"
@@ -266,15 +267,22 @@ paths:
 
   /users/requests:
     get:
-      operationId: listSignupRequests
-      summary: List pending signup requests
+      operationId: listJoinRequests
+      summary: List requests to join
       description: >
-        Keyset-paginated pending accounts (self-serve registrations
-        awaiting a decision), oldest first so the queue drains in
-        arrival order. Administrators only. Pending accounts also
-        carry `pending: true` when they appear anywhere else.
+        Keyset-paginated requests to join. Waiting ones come oldest first,
+        so the queue drains in arrival order; declined ones, kept for
+        thirty days, newest first. Administrators only. The `people`
+        marker of the sync stream says when they move.
       tags: [users]
       parameters:
+        - name: state
+          in: query
+          description: Which requests.
+          schema:
+            type: string
+            enum: [waiting, declined]
+            default: waiting
         - name: cursor
           in: query
           description: >
@@ -292,11 +300,11 @@ paths:
             default: 100
       responses:
         "200":
-          description: One page of pending accounts.
+          description: One page of requests.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/UserPage"
+                $ref: "#/components/schemas/JoinRequestPage"
         "400":
           $ref: "#/components/responses/InvalidRequest"
         "401":
@@ -304,28 +312,31 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
 
-  /users/requests/{userId}/approve:
+  /users/requests/{requestId}/approve:
     post:
-      operationId: approveSignupRequest
-      summary: Approve a signup request
+      operationId: approveJoinRequest
+      summary: Let somebody in who asked to join
       description: >
-        Approves a pending account so it can log in, assigning its
-        role, library access, and permissions in the same step (absent
-        fields keep the registration defaults: the `user` role, access
-        to every library, and default permissions). Administrators
-        only. A user that is not pending answers `conflict`.
+        Makes the account the request asked for, with the password it was
+        made with or the single sign-on identity it came by, and the
+        role, library access and permissions given here (absent fields
+        keep the defaults: the `user` role, every library, default
+        permissions). A declined request can still be approved while it
+        is kept. Administrators only. One already approved answers
+        `conflict` with `reason: request-decided`, one whose name has gone
+        to somebody else since with `reason: username-taken`.
       tags: [users]
       parameters:
-        - $ref: "#/components/parameters/UserId"
+        - $ref: "#/components/parameters/JoinRequestId"
       requestBody:
         required: false
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/SignupApproval"
+              $ref: "#/components/schemas/JoinApproval"
       responses:
         "200":
-          description: The approved, now-active account.
+          description: The new account.
           content:
             application/json:
               schema:
@@ -341,21 +352,30 @@ paths:
         "409":
           $ref: "#/components/responses/Conflict"
 
-  /users/requests/{userId}/reject:
+  /users/requests/{requestId}/decline:
     post:
-      operationId: rejectSignupRequest
-      summary: Reject a signup request
+      operationId: declineJoinRequest
+      summary: Decline a request to join
       description: >
-        Rejects and deletes a pending account. The username becomes
-        available again. Administrators only. A user that is not
-        pending answers `conflict` (reject never deletes an active
-        account).
+        Declines a waiting request and frees its name. The person sees
+        that, and the reason, where they follow their request and when
+        they sign in with what they chose, for thirty days. Administrators
+        only. A request that is not waiting answers `conflict` with
+        `reason: request-decided`.
       tags: [users]
       parameters:
-        - $ref: "#/components/parameters/UserId"
+        - $ref: "#/components/parameters/JoinRequestId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/JoinDecline"
       responses:
         "204":
-          description: Request rejected and removed.
+          description: Request declined.
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -370,11 +390,9 @@ paths:
       operationId: listInvites
       summary: List invites
       description: >
-        Every invite, newest first, revoked and exhausted ones
-        included (the list is the record of who was let in with
-        what). Invite tokens are never returned here; a token is
-        shown exactly once, by the create response. Administrators
-        only.
+        Every invite, newest first, with who joined by it, until it is
+        deleted. Their tokens are never here: a token is shown once, by
+        the answer that made it. Administrators only.
       tags: [users]
       responses:
         "200":
@@ -391,11 +409,10 @@ paths:
       operationId: createInvite
       summary: Create an invite
       description: >
-        Creates an invite link token that pre-approves signup with the
-        given role, library access, and permissions (absent fields use
-        the registration defaults). The response is the only place the
-        token ever appears; the server stores a hash. Administrators
-        only.
+        Makes an invite whose link lets somebody join with the given
+        role, library access and permissions (absent fields use the
+        defaults). The answer is the only place the link ever appears;
+        the server stores a hash. Administrators only.
       tags: [users]
       requestBody:
         required: false
@@ -405,7 +422,7 @@ paths:
               $ref: "#/components/schemas/InviteCreate"
       responses:
         "201":
-          description: The invite, with its token.
+          description: The invite, with its link.
           content:
             application/json:
               schema:
@@ -418,13 +435,95 @@ paths:
           $ref: "#/components/responses/Forbidden"
 
   /invites/{inviteId}:
+    patch:
+      operationId: updateInvite
+      summary: Change how long or how often an invite works
+      description: >
+        Its link stays the same, so this is what brings an expired or a
+        used-up one back. Absent fields are unchanged. Administrators
+        only. A revoked invite answers `conflict`.
+      tags: [users]
+      parameters:
+        - $ref: "#/components/parameters/InviteId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InviteUpdate"
+      responses:
+        "200":
+          description: The changed invite.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Invite"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
     delete:
+      operationId: deleteInvite
+      summary: Delete an invite
+      description: >
+        Takes the invite off the list, and with it the record of who
+        joined by it. A link that still worked stops. Accounts it made
+        are unaffected. Administrators only.
+      tags: [users]
+      parameters:
+        - $ref: "#/components/parameters/InviteId"
+      responses:
+        "204":
+          description: Invite deleted.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /invites/{inviteId}/reissue:
+    post:
+      operationId: reissueInvite
+      summary: Make a new link for an invite
+      description: >
+        For a link that was lost, or went to the wrong person: the old
+        one stops working, and the new one works for as long as the
+        invite was made to. Administrators only. A revoked or used-up
+        invite answers `conflict`.
+      tags: [users]
+      parameters:
+        - $ref: "#/components/parameters/InviteId"
+      responses:
+        "200":
+          description: The invite, with its new link.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InviteCreated"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /invites/{inviteId}/revoke:
+    post:
       operationId: revokeInvite
       summary: Revoke an invite
       description: >
-        Revokes the invite so its token stops working. Accounts it
-        already admitted are unaffected. The invite stays listed as
-        revoked. Administrators only.
+        Ends the invite for good: its link stops working and no other can
+        be made for it. It stays listed with who joined by it. Accounts
+        it made are unaffected. Administrators only.
       tags: [users]
       parameters:
         - $ref: "#/components/parameters/InviteId"
@@ -589,6 +688,15 @@ components:
       schema:
         type: string
         pattern: "^iv-[0-9A-HJKMNP-TV-Z]{26}$"
+
+    JoinRequestId:
+      name: requestId
+      in: path
+      required: true
+      description: Join request PID (e.g. `jr-01JZX5N8QW3F4V9T2B7KD3M9R6`).
+      schema:
+        type: string
+        pattern: "^jr-[0-9A-HJKMNP-TV-Z]{26}$"
   schemas:
     User:
       type: object
@@ -656,20 +764,13 @@ components:
           # flattens this allOf, and a duplicate property definition here
           # would silently override the merged field there (dartgen
           # refuses one).
-          required: [disabled, libraryAccess, createdAt, uploadEnabled, pending, permissions]
+          required: [disabled, libraryAccess, createdAt, uploadEnabled, permissions]
           properties:
             disabled:
               type: boolean
               description: >
                 Disabled accounts cannot log in; disabling revokes their
                 live sessions and closes the sockets those opened.
-            pending:
-              type: boolean
-              description: >
-                True for a self-serve registration still awaiting an
-                administrator's decision. Pending accounts cannot log
-                in; approve or reject them through the signup request
-                endpoints.
             libraryAccess:
               $ref: "#/components/schemas/LibraryAccess"
             permissions:
@@ -824,10 +925,7 @@ components:
       properties:
         users:
           type: array
-          description: >
-            Accounts, in the endpoint's documented order (the account
-            list orders by username; the signup request queue oldest
-            first).
+          description: Accounts, ordered by username.
           items:
             $ref: "#/components/schemas/UserAccount"
         nextCursor:
@@ -1276,12 +1374,80 @@ components:
           maxLength: 256
           description: Tag value to match; absent matches any value.
 
-    SignupApproval:
+    JoinRequestState:
+      type: string
+      enum: [waiting, approved, declined]
+      description: Where a request to join stands.
+
+    JoinRequest:
+      type: object
+      description: Somebody who asked to join.
+      required: [id, username, state, requestedAt]
+      properties:
+        id:
+          type: string
+          description: Join request PID.
+          example: jr-01JZX5N8QW3F4V9T2B7KD3M9R6
+        username:
+          type: string
+          description: The name asked for, kept for the person while they wait.
+          example: samwise
+        displayName:
+          type: string
+          description: Display name, when one was given.
+        note:
+          type: string
+          description: What the person wrote for the administrator.
+        state:
+          $ref: "#/components/schemas/JoinRequestState"
+        provider:
+          type: string
+          description: >
+            Id of the single sign-on provider the person came by. Absent
+            for a request with a password.
+          example: dex
+        email:
+          type: string
+          description: Email the provider reported, if any.
+        requestedAt:
+          type: string
+          format: date-time
+          description: When the request was made.
+        decidedAt:
+          type: string
+          format: date-time
+          description: When it was declined.
+        decidedBy:
+          type: string
+          description: Username of the administrator who declined it.
+        reason:
+          type: string
+          description: The reason given.
+
+    JoinRequestPage:
+      type: object
+      description: One keyset-paginated page of requests to join.
+      required: [requests, waiting]
+      properties:
+        requests:
+          type: array
+          description: Requests, in the order the endpoint documents.
+          items:
+            $ref: "#/components/schemas/JoinRequest"
+        nextCursor:
+          type: string
+          description: Opaque cursor for the next page. Absent on the last page.
+        waiting:
+          type: integer
+          description: >
+            How many wait for a decision altogether, whatever this page
+            holds.
+
+    JoinApproval:
       type: object
       description: >
-        What the approved account becomes. Absent fields keep the
-        registration defaults (the `user` role, access to every
-        library, default permissions).
+        What the new account may do. Absent fields keep the defaults (the
+        `user` role, every library, default permissions).
       properties:
         roles:
           type: array
@@ -1300,13 +1466,22 @@ components:
           format: int64
           minimum: 1
           description: >
-            Bytes an account made from this invite may hold in upload
-            staging at once.
+            Bytes the account may hold in upload staging at once; absent
+            means no limit.
+
+    JoinDecline:
+      type: object
+      description: A request to join turned down.
+      properties:
+        reason:
+          type: string
+          maxLength: 500
+          description: What to tell the person; absent says nothing.
 
     Invite:
       type: object
-      description: One invite link's record.
-      required: [id, roles, uploadEnabled, maxUses, usedCount, revoked, createdAt]
+      description: One invite's record.
+      required: [id, state, roles, uploadEnabled, maxUses, usedCount, joined, createdAt]
       properties:
         id:
           type: string
@@ -1314,7 +1489,17 @@ components:
           example: iv-01JZX5N8QW3F4V9T2B7KD3M9R6
         note:
           type: string
-          description: Free-form label ("for grandma").
+          description: >
+            Free-form label ("for grandma"). Whoever holds the invite
+            never sees it.
+        state:
+          type: string
+          enum: [live, used-up, expired, revoked]
+          description: >
+            Whether its link works, and if not, why: `used-up` made as
+            many accounts as it may, `expired` is past `expiresAt`, and
+            `revoked` was taken back, or whoever made it is no
+            administrator any more.
         roles:
           type: array
           description: Roles the invite assigns.
@@ -1326,34 +1511,59 @@ components:
           $ref: "#/components/schemas/Permissions"
         uploadEnabled:
           type: boolean
-          description: Whether admitted accounts get upload rights.
+          description: Whether the accounts it makes get upload rights.
+        uploadQuotaBytes:
+          type: integer
+          format: int64
+          description: >
+            Bytes an account it makes may hold in upload staging at once;
+            absent means no limit.
         maxUses:
           type: integer
-          description: How many accounts the invite admits; 0 is unlimited.
+          description: How many accounts it may make; 0 is unlimited.
         usedCount:
           type: integer
-          description: How many accounts it has admitted.
-        revoked:
-          type: boolean
-          description: Whether the invite was revoked.
+          description: How many it has made.
+        joined:
+          type: array
+          description: Who joined by it, oldest first.
+          items:
+            $ref: "#/components/schemas/InviteJoin"
         expiresAt:
           type: string
           format: date-time
-          description: When the token stops working; absent never expires.
+          description: When its link stops working; absent never does.
         createdAt:
           type: string
           format: date-time
-          description: When the invite was created.
+          description: When the invite was made.
         createdBy:
           type: string
-          description: Username of the administrator who created it.
+          description: Username of the administrator who made it.
+
+    InviteJoin:
+      type: object
+      description: Somebody who joined by an invite.
+      required: [username, joinedAt]
+      properties:
+        username:
+          type: string
+          description: The name they joined under.
+          example: samwise
+        userId:
+          type: string
+          description: Their account; absent once it was deleted.
+          example: us-01JZX5N8QW3F4V9T2B7KD3M9R6
+        joinedAt:
+          type: string
+          format: date-time
+          description: When they joined.
 
     InviteCreate:
       type: object
       description: >
-        A new invite. Absent fields use the registration defaults
-        (the `user` role, access to every library, default
-        permissions, one use, no expiry).
+        A new invite. Absent fields use the defaults (the `user` role,
+        every library, default permissions, one use, seven days).
       properties:
         note:
           type: string
@@ -1371,29 +1581,65 @@ components:
         uploadEnabled:
           type: boolean
           description: Grant upload rights; defaults to false.
+        uploadQuotaBytes:
+          type: integer
+          format: int64
+          minimum: 1
+          description: >
+            Bytes an account it makes may hold in upload staging at once;
+            absent means no limit.
         maxUses:
           type: integer
           minimum: 0
+          maximum: 1000000
           default: 1
-          description: How many accounts it may admit; 0 is unlimited.
-        expiresAt:
-          type: string
-          format: date-time
-          description: Expiry; absent never expires.
+          description: How many accounts it may make; 0 is unlimited.
+        expiresInDays:
+          type: integer
+          minimum: 0
+          maximum: 3650
+          default: 7
+          description: How many days its link works; 0 is for good.
+
+    InviteUpdate:
+      type: object
+      description: >
+        A changed life for an invite. Absent fields are unchanged.
+      properties:
+        maxUses:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+          description: >
+            How many accounts it may make altogether, those it has made
+            included; 0 is unlimited.
+        expiresInDays:
+          type: integer
+          minimum: 0
+          maximum: 3650
+          description: How many days from now its link works; 0 is for good.
 
     InviteCreated:
       allOf:
         - $ref: "#/components/schemas/Invite"
         - type: object
-          description: The create response, carrying the token.
-          required: [token]
+          description: An invite with the link that was just made.
+          required: [token, url]
           properties:
             token:
               type: string
+              description: The invite's token, shown exactly once.
+              example: wxi_T4hVn6Zr1sWk9yQeBxMcJ0uGdLfPa3oR
+            url:
+              type: string
+              format: uri-reference
               description: >
-                The invite token, shown exactly once. The server
-                stores only a hash.
-      description: A created invite with its one-time-visible token.
+                The link to hand over, which carries the token in its
+                fragment. Absolute when the server knows its public
+                address (`WAXDECK_PUBLIC_BASE`), else relative to the
+                address the server answers at.
+              example: https://music.example.com/join#wxi_T4hVn6Zr1sWk9yQeBxMcJ0uGdLfPa3oR
+      description: An invite with its one-time-visible link.
 
     InviteList:
       type: object

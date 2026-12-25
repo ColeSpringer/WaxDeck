@@ -542,7 +542,6 @@ void main() {
         'uploadEnabled': true,
         'uploadQuotaBytes': 1073741824,
         'disabled': false,
-        'pending': false,
         'permissions': {
           'download': true,
           'delete': false,
@@ -565,7 +564,6 @@ void main() {
       ]);
       expect(account.disabled, isFalse);
       expect(account.hasPassword, isTrue);
-      expect(account.pending, isFalse);
       expect(account.permissions.download, isTrue);
       expect(account.permissions.explicitContent, isFalse);
       expect(account.permissions.sharedOutputs, isTrue);

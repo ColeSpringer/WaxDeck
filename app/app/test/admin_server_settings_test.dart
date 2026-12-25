@@ -110,7 +110,7 @@ void main() {
     await _pump(tester, appContainer(repo: repo));
 
     await tester.tap(
-      find.bySemanticsIdentifier(SemanticsIds.settingSignupEnabled),
+      find.bySemanticsIdentifier(SemanticsIds.settingJoinRequests),
     );
     await tester.pump();
     await tester.tap(find.bySemanticsIdentifier(SemanticsIds.settingReadOnly));
@@ -124,13 +124,13 @@ void main() {
 
     // Each write names its own switch and nothing else.
     expect(repo.bodies, hasLength(2));
-    expect(repo.bodies[0].signupEnabled, isTrue);
+    expect(repo.bodies[0].joinRequestsEnabled, isTrue);
     expect(repo.bodies[0].readOnly, isNull);
     expect(repo.bodies[1].readOnly, isTrue);
-    expect(repo.bodies[1].signupEnabled, isNull);
-    expect(repo.adminSettings.signupEnabled, isTrue);
+    expect(repo.bodies[1].joinRequestsEnabled, isNull);
+    expect(repo.adminSettings.joinRequestsEnabled, isTrue);
     expect(repo.adminSettings.readOnly, isTrue);
-    expect(_switchOn(tester, SemanticsIds.settingSignupEnabled), isTrue);
+    expect(_switchOn(tester, SemanticsIds.settingJoinRequests), isTrue);
     expect(_switchOn(tester, SemanticsIds.settingReadOnly), isTrue);
   });
 
@@ -142,7 +142,7 @@ void main() {
     expect(repo.adminSettingsReads, 1, reason: 'the screen reads once');
 
     await tester.tap(
-      find.bySemanticsIdentifier(SemanticsIds.settingSignupEnabled),
+      find.bySemanticsIdentifier(SemanticsIds.settingJoinRequests),
     );
     await tester.pumpAndSettle();
     repo.parked.single.complete();
@@ -151,7 +151,7 @@ void main() {
     expect(repo.adminSettingsReads, 1, reason: 'no read before the write');
     expect(repo.bodies, hasLength(1));
     final body = repo.bodies.single;
-    expect(body.signupEnabled, isTrue);
+    expect(body.joinRequestsEnabled, isTrue);
     expect([
       body.readOnly,
       body.sonicAnalysis,
@@ -175,34 +175,34 @@ void main() {
       trashRetentionDays: 21,
     );
     await tester.tap(
-      find.bySemanticsIdentifier(SemanticsIds.settingSignupEnabled),
+      find.bySemanticsIdentifier(SemanticsIds.settingJoinRequests),
     );
     await tester.pumpAndSettle();
 
-    expect(repo.adminSettings.signupEnabled, isTrue);
+    expect(repo.adminSettings.joinRequestsEnabled, isTrue);
     expect(repo.adminSettings.readOnly, isTrue);
     expect(repo.adminSettings.trashRetentionDays, 21);
     // The answer is the stored document, so the screen catches up.
     expect(_switchOn(tester, SemanticsIds.settingReadOnly), isTrue);
   });
 
-  testWidgets('toggling signup and read-only saves server-wide', (
+  testWidgets('toggling requests to join and read-only saves server-wide', (
     tester,
   ) async {
     final repo = FakeRepository();
     await _pump(tester, appContainer(repo: repo));
 
     await tester.tap(
-      find.bySemanticsIdentifier(SemanticsIds.settingSignupEnabled),
+      find.bySemanticsIdentifier(SemanticsIds.settingJoinRequests),
     );
     await tester.pumpAndSettle();
-    expect(repo.adminSettings.signupEnabled, isTrue);
+    expect(repo.adminSettings.joinRequestsEnabled, isTrue);
 
     await tester.tap(find.bySemanticsIdentifier(SemanticsIds.settingReadOnly));
     await tester.pumpAndSettle();
     expect(repo.adminSettings.readOnly, isTrue);
     // The first toggle survived the second save.
-    expect(repo.adminSettings.signupEnabled, isTrue);
+    expect(repo.adminSettings.joinRequestsEnabled, isTrue);
 
     await tester.tap(
       find.bySemanticsIdentifier(SemanticsIds.settingSonicAnalysis),
@@ -210,6 +210,68 @@ void main() {
     await tester.pumpAndSettle();
     expect(repo.adminSettings.sonicAnalysis, isFalse);
     expect(repo.adminSettings.readOnly, isTrue);
+  });
+
+  group('requests to join', () {
+    Finder limit() =>
+        find.bySemanticsIdentifier(SemanticsIds.settingJoinRequestLimit);
+    Finder save() =>
+        find.bySemanticsIdentifier(SemanticsIds.settingJoinRequestLimitSave);
+
+    testWidgets('how many may wait is asked while they can, and saved once '
+        'it is another number', (tester) async {
+      final repo = _RecordedWrites();
+      await _pump(tester, appContainer(repo: repo));
+      expect(limit(), findsNothing);
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.settingJoinRequests),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        waxControl<WaxTextField>(SemanticsIds.settingJoinRequestLimit),
+        findsOneWidget,
+      );
+      expect(save(), findsNothing);
+
+      await tester.enterText(limit(), '');
+      await tester.pumpAndSettle();
+      await tester.tap(save());
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Enter a whole number, or 0 for no limit'),
+        findsOneWidget,
+      );
+      expect(repo.bodies, hasLength(1), reason: 'the switch alone');
+
+      await tester.enterText(limit(), '5');
+      await tester.pumpAndSettle();
+      await tester.tap(save());
+      await tester.pumpAndSettle();
+      expect(repo.bodies.last.joinRequestLimit, 5);
+      expect(repo.bodies.last.joinRequestsEnabled, isNull);
+      expect(repo.adminSettings.joinRequestLimit, 5);
+      expect(save(), findsNothing);
+    });
+
+    testWidgets('approving single sign-on is asked only where somebody can '
+        'come by it', (tester) async {
+      final repo = _RecordedWrites();
+      final sso = find.bySemanticsIdentifier(SemanticsIds.settingSsoApproval);
+      await _pump(tester, appContainer(repo: repo));
+      expect(sso, findsNothing);
+
+      repo.ssoProviders.add(
+        const OidcProvider(
+          id: 'authentik',
+          displayName: 'Family login',
+          startUrl: '/auth/oidc/start',
+        ),
+      );
+      await _pump(tester, appContainer(repo: repo));
+      await tester.tap(sso);
+      await tester.pumpAndSettle();
+      expect(repo.bodies.last.ssoApproval, isTrue);
+    });
   });
 
   testWidgets('limits that fail to load say so in place of the group, and '
@@ -502,7 +564,7 @@ void main() {
       '9',
     );
     await tester.tap(
-      find.bySemanticsIdentifier(SemanticsIds.settingSignupEnabled),
+      find.bySemanticsIdentifier(SemanticsIds.settingJoinRequests),
     );
     await tester.pumpAndSettle();
 

@@ -128,7 +128,7 @@ func (s *Sessions) Alive(ctx context.Context, sessionID string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return !user.Disabled && !user.Pending, nil
+	return !user.Disabled, nil
 }
 
 // Created is a freshly established session with its one-time-visible

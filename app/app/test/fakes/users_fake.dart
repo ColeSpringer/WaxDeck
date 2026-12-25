@@ -76,6 +76,25 @@ mixin FakeUsers on FakeRepositoryState implements UsersApi {
     return UserPage(users: usersById.values.toList());
   }
 
+  /// What each [createUser] asked for, in order.
+  final List<
+    ({
+      String username,
+      String password,
+      String? displayName,
+      List<String>? roles,
+      LibraryAccess? libraryAccess,
+      Permissions? permissions,
+      bool? uploadEnabled,
+      int? uploadQuotaBytes,
+    })
+  >
+  createUserCalls = [];
+
+  /// Thrown by [createUser] when set, and what holds it until completed.
+  WaxDeckApiException? createUserError;
+  Completer<void>? createUserGate;
+
   @override
   Future<UserAccount> createUser({
     required String username,
@@ -87,6 +106,39 @@ mixin FakeUsers on FakeRepositoryState implements UsersApi {
     int? uploadQuotaBytes,
     Permissions? permissions,
   }) async {
+    createUserCalls.add((
+      username: username,
+      password: password,
+      displayName: displayName,
+      roles: roles,
+      libraryAccess: libraryAccess,
+      permissions: permissions,
+      uploadEnabled: uploadEnabled,
+      uploadQuotaBytes: uploadQuotaBytes,
+    ));
+    await createUserGate?.future;
+    final error = createUserError;
+    if (error != null) throw error;
+    return _account(
+      username: username,
+      displayName: displayName,
+      roles: roles,
+      libraryAccess: libraryAccess,
+      uploadEnabled: uploadEnabled,
+      uploadQuotaBytes: uploadQuotaBytes,
+      permissions: permissions,
+    );
+  }
+
+  UserAccount _account({
+    required String username,
+    String? displayName,
+    List<String>? roles,
+    LibraryAccess? libraryAccess,
+    bool? uploadEnabled,
+    int? uploadQuotaBytes,
+    Permissions? permissions,
+  }) {
     final account = UserAccount(
       id: 'us-FAKE${userSeq++}',
       username: username,
@@ -137,7 +189,6 @@ mixin FakeUsers on FakeRepositoryState implements UsersApi {
       uploadQuotaBytes: uploadQuotaBytes ?? current.uploadQuotaBytes,
       disabled: disabled ?? current.disabled,
       hasPassword: current.hasPassword,
-      pending: current.pending,
       permissions: permissions ?? current.permissions,
     );
     usersById[userId] = updated;
@@ -225,76 +276,102 @@ mixin FakeUsers on FakeRepositoryState implements UsersApi {
   }
 
   @override
-  Future<UserPage> listSignupRequests({String? cursor, int? limit}) async {
+  Future<JoinRequestPage> listJoinRequests({
+    String? state,
+    String? cursor,
+    int? limit,
+  }) async {
     final error = listError;
     if (error != null) throw error;
-    final pending = usersById.values.where((u) => u.pending).toList()
-      ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
-    return UserPage(users: pending);
+    final asked = JoinRequestState.values.byName(state ?? 'waiting');
+    Iterable<JoinRequest> of(JoinRequestState state) =>
+        joinRequestsById.values.where((r) => r.state == state);
+    return JoinRequestPage(
+      requests: of(asked).toList(),
+      waiting: of(JoinRequestState.waiting).length,
+    );
   }
 
+  /// What each [approveJoinRequest] asked for, in order.
   final List<
     ({
-      String userId,
+      String requestId,
       List<String>? roles,
       LibraryAccess? libraryAccess,
       Permissions? permissions,
       bool? uploadEnabled,
+      int? uploadQuotaBytes,
     })
   >
-  approveSignupCalls = [];
+  approveJoinCalls = [];
+
+  /// Holds [approveJoinRequest] and [declineJoinRequest] until completed.
+  Completer<void>? decideJoinGate;
+
+  /// Thrown by [approveJoinRequest] and [declineJoinRequest] when set.
+  WaxDeckApiException? decideJoinError;
 
   @override
-  Future<UserAccount> approveSignupRequest(
-    String userId, {
+  Future<UserAccount> approveJoinRequest(
+    String requestId, {
     List<String>? roles,
     LibraryAccess? libraryAccess,
     Permissions? permissions,
     bool? uploadEnabled,
     int? uploadQuotaBytes,
   }) async {
-    approveSignupCalls.add((
-      userId: userId,
+    approveJoinCalls.add((
+      requestId: requestId,
       roles: roles,
       libraryAccess: libraryAccess,
       permissions: permissions,
       uploadEnabled: uploadEnabled,
+      uploadQuotaBytes: uploadQuotaBytes,
     ));
-    final current = usersById[userId];
-    if (current == null || !current.pending) {
-      throw const WaxDeckApiException(
-        code: 'not-found',
-        message: 'no such signup request',
-        statusCode: 404,
-      );
-    }
-    final approved = UserAccount(
-      id: current.id,
-      username: current.username,
-      displayName: current.displayName,
-      roles: roles ?? current.roles,
-      createdAt: current.createdAt,
-      libraryAccess: libraryAccess ?? current.libraryAccess,
-      uploadEnabled: uploadEnabled ?? current.uploadEnabled,
-      uploadQuotaBytes: uploadQuotaBytes ?? current.uploadQuotaBytes,
-      permissions: permissions ?? current.permissions,
+    final request = await _undecided(requestId);
+    decideJoinRequest(request, JoinRequestState.approved);
+    final gone = usersById.values.any((u) => u.username == request.username);
+    return _account(
+      // They never type it, so the server finds them another.
+      username: gone && request.provider != null
+          ? '${request.username}2'
+          : request.username,
+      displayName: request.displayName,
+      roles: roles,
+      libraryAccess: libraryAccess,
+      uploadEnabled: uploadEnabled,
+      uploadQuotaBytes: uploadQuotaBytes,
+      permissions: permissions,
     );
-    usersById[userId] = approved;
-    return approved;
   }
 
-  /// Ids rejected, in order.
-  final List<String> rejectSignupCalls = [];
+  /// What each [declineJoinRequest] said, in order.
+  final List<({String requestId, String? reason})> declineJoinCalls = [];
 
   @override
-  Future<void> rejectSignupRequest(String userId) async {
-    rejectSignupCalls.add(userId);
-    usersById.remove(userId);
+  Future<void> declineJoinRequest(String requestId, {String? reason}) async {
+    declineJoinCalls.add((requestId: requestId, reason: reason));
+    final request = await _undecided(requestId);
+    decideJoinRequest(request, JoinRequestState.declined, reason: reason);
   }
 
-  /// Invites by id.
-  final Map<String, Invite> invitesById = {};
-  int _inviteSeq = 0;
+  Future<JoinRequest> _undecided(String requestId) async {
+    await decideJoinGate?.future;
+    final error = decideJoinError;
+    if (error != null) throw error;
+    final request = joinRequestsById[requestId];
+    if (request == null || request.state == JoinRequestState.approved) {
+      throw const WaxDeckApiException(
+        code: 'conflict',
+        message: 'somebody decided this request already',
+        params: {'reason': 'request-decided'},
+        statusCode: 409,
+      );
+    }
+    return request;
+  }
+
+  int _tokenSeq = 0;
 
   @override
   Future<List<Invite>> listInvites() async {
@@ -303,8 +380,12 @@ mixin FakeUsers on FakeRepositoryState implements UsersApi {
     return invitesById.values.toList();
   }
 
-  /// Holds [createInvite] until completed.
+  /// Holds [createInvite] until completed, and thrown by it when set.
   Completer<void>? createInviteGate;
+  WaxDeckApiException? createInviteError;
+
+  /// What each [createInvite] asked for its life, in order.
+  final List<({int? maxUses, int? expiresInDays})> createInviteLives = [];
 
   @override
   Future<InviteCreated> createInvite({
@@ -313,24 +394,113 @@ mixin FakeUsers on FakeRepositoryState implements UsersApi {
     LibraryAccess? libraryAccess,
     Permissions? permissions,
     bool? uploadEnabled,
+    int? uploadQuotaBytes,
     int? maxUses,
-    DateTime? expiresAt,
+    int? expiresInDays,
   }) async {
     await createInviteGate?.future;
-    final seq = _inviteSeq++;
-    final created = InviteCreated(
-      id: 'iv-FAKE$seq',
-      note: note,
-      roles: roles ?? const ['user'],
-      libraryAccess: libraryAccess,
-      permissions: permissions,
-      uploadEnabled: uploadEnabled ?? false,
-      maxUses: maxUses ?? 1,
-      createdAt: DateTime.utc(2026, 7, 15),
-      token: 'invite-token-$seq',
+    final error = createInviteError;
+    if (error != null) throw error;
+    createInviteLives.add((maxUses: maxUses, expiresInDays: expiresInDays));
+    return _linked(
+      Invite(
+        id: 'iv-FAKE${invitesById.length}',
+        note: note,
+        roles: roles ?? const ['user'],
+        libraryAccess: libraryAccess,
+        permissions: permissions,
+        uploadEnabled: uploadEnabled ?? false,
+        uploadQuotaBytes: uploadQuotaBytes,
+        maxUses: maxUses ?? 1,
+        createdAt: DateTime.utc(2026, 7, 15),
+        createdBy: 'admin',
+        expiresAt: _expiry(expiresInDays ?? 7),
+      ),
     );
-    invitesById[created.id] = created;
-    return created;
+  }
+
+  static DateTime? _expiry(int days) =>
+      days == 0 ? null : DateTime.now().toUtc().add(Duration(days: days));
+
+  /// Stores [invite] under a new link, the only one it has then.
+  InviteCreated _linked(Invite invite) {
+    final token = 'wxi_fake-${_tokenSeq++}';
+    invitesByToken
+      ..removeWhere((_, id) => id == invite.id)
+      ..[token] = invite.id;
+    invitesById[invite.id] = invite;
+    return InviteCreated(
+      id: invite.id,
+      note: invite.note,
+      state: invite.state,
+      roles: invite.roles,
+      libraryAccess: invite.libraryAccess,
+      permissions: invite.permissions,
+      uploadEnabled: invite.uploadEnabled,
+      uploadQuotaBytes: invite.uploadQuotaBytes,
+      maxUses: invite.maxUses,
+      usedCount: invite.usedCount,
+      joined: invite.joined,
+      expiresAt: invite.expiresAt,
+      createdAt: invite.createdAt,
+      createdBy: invite.createdBy,
+      token: token,
+      url: '/join#$token',
+    );
+  }
+
+  /// Thrown by every change to an invite that exists when set, and held
+  /// until [inviteGate] completes.
+  WaxDeckApiException? inviteError;
+  Completer<void>? inviteGate;
+
+  Future<Invite> _invite(String inviteId) async {
+    await inviteGate?.future;
+    final error = inviteError;
+    if (error != null) throw error;
+    return invitesById[inviteId] ??
+        (throw const WaxDeckApiException(
+          code: 'not-found',
+          message: 'no such invite',
+          statusCode: 404,
+        ));
+  }
+
+  /// What each [updateInvite] asked for, in order.
+  final List<({String inviteId, int? maxUses, int? expiresInDays})>
+  updateInviteCalls = [];
+
+  @override
+  Future<Invite> updateInvite(
+    String inviteId, {
+    int? maxUses,
+    int? expiresInDays,
+  }) async {
+    updateInviteCalls.add((
+      inviteId: inviteId,
+      maxUses: maxUses,
+      expiresInDays: expiresInDays,
+    ));
+    final invite = await _invite(inviteId);
+    return changeInvite(
+      invite,
+      state: InviteState.live,
+      maxUses: maxUses,
+      expiresAt: expiresInDays == null ? null : _expiry(expiresInDays),
+      forGood: expiresInDays == 0,
+    );
+  }
+
+  /// Ids given a new link, in order.
+  final List<String> reissueInviteCalls = [];
+
+  @override
+  Future<InviteCreated> reissueInvite(String inviteId) async {
+    reissueInviteCalls.add(inviteId);
+    final invite = await _invite(inviteId);
+    return _linked(
+      changeInvite(invite, state: InviteState.live, expiresAt: _expiry(7)),
+    );
   }
 
   /// Ids revoked, in order.
@@ -339,21 +509,16 @@ mixin FakeUsers on FakeRepositoryState implements UsersApi {
   @override
   Future<void> revokeInvite(String inviteId) async {
     revokeInviteCalls.add(inviteId);
-    final current = invitesById[inviteId];
-    if (current == null) return;
-    invitesById[inviteId] = Invite(
-      id: current.id,
-      note: current.note,
-      roles: current.roles,
-      libraryAccess: current.libraryAccess,
-      permissions: current.permissions,
-      uploadEnabled: current.uploadEnabled,
-      maxUses: current.maxUses,
-      usedCount: current.usedCount,
-      revoked: true,
-      expiresAt: current.expiresAt,
-      createdAt: current.createdAt,
-      createdBy: current.createdBy,
-    );
+    changeInvite(await _invite(inviteId), state: InviteState.revoked);
+  }
+
+  /// Ids deleted, in order.
+  final List<String> deleteInviteCalls = [];
+
+  @override
+  Future<void> deleteInvite(String inviteId) async {
+    deleteInviteCalls.add(inviteId);
+    await _invite(inviteId);
+    invitesById.remove(inviteId);
   }
 }

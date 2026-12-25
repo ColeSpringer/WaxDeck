@@ -21,13 +21,15 @@ func TestSettingsPutKeepsWhatItLeavesOut(t *testing.T) {
 	}
 
 	put(map[string]any{
-		"signupEnabled":      true,
-		"backupKeepCount":    7,
-		"backupKeepBytes":    4096,
-		"trashRetentionDays": 30,
-		"taskRetentionDays":  14,
-		"sonicAnalysis":      false,
-		"radioExternalArt":   false,
+		"joinRequestsEnabled": true,
+		"joinRequestLimit":    5,
+		"ssoApproval":         true,
+		"backupKeepCount":     7,
+		"backupKeepBytes":     4096,
+		"trashRetentionDays":  30,
+		"taskRetentionDays":   14,
+		"sonicAnalysis":       false,
+		"radioExternalArt":    false,
 	})
 	before := read()
 
@@ -40,7 +42,7 @@ func TestSettingsPutKeepsWhatItLeavesOut(t *testing.T) {
 	if !settingsEqual(got, before) {
 		t.Fatalf("a PUT carrying only readOnly changed other settings:\n got  %+v\n want %+v", got, before)
 	}
-	if after := read(); !after.ReadOnly || !after.SignupEnabled || after.BackupKeepCount != 7 ||
+	if after := read(); !after.ReadOnly || !after.JoinRequestsEnabled || after.JoinRequestLimit != 5 || !after.SsoApproval || after.BackupKeepCount != 7 ||
 		after.BackupKeepBytes != 4096 || *after.TrashRetentionDays != 30 || *after.TaskRetentionDays != 14 ||
 		*after.SonicAnalysis || *after.RadioExternalArt {
 		t.Fatalf("settings after a readOnly-only PUT: %+v", after)
@@ -49,28 +51,28 @@ func TestSettingsPutKeepsWhatItLeavesOut(t *testing.T) {
 	// The same for a number: one retention field, the rest untouched.
 	put(map[string]any{"readOnly": false})
 	got = put(map[string]any{"backupKeepCount": 3})
-	if got.BackupKeepCount != 3 || !got.SignupEnabled || got.BackupKeepBytes != 4096 || got.ReadOnly {
+	if got.BackupKeepCount != 3 || !got.JoinRequestsEnabled || got.BackupKeepBytes != 4096 || got.ReadOnly {
 		t.Fatalf("a PUT carrying only backupKeepCount: %+v", got)
 	}
 
 	// An empty body writes nothing and answers what is stored.
-	if got := put(map[string]any{}); got.BackupKeepCount != 3 || !got.SignupEnabled {
+	if got := put(map[string]any{}); got.BackupKeepCount != 3 || !got.JoinRequestsEnabled {
 		t.Fatalf("an empty PUT changed settings: %+v", got)
 	}
 
 	// A refused field stores none of the others sent with it.
 	resp := h.putJSON(t, "/api/v1/admin/settings", map[string]any{
-		"signupEnabled":      false,
-		"trashRetentionDays": 200000,
+		"joinRequestsEnabled": false,
+		"trashRetentionDays":  200000,
 	})
 	wantStatus(t, resp, 400, "overflow retention rejected")
-	if !read().SignupEnabled {
-		t.Fatalf("a refused PUT still stored the signup switch it carried")
+	if !read().JoinRequestsEnabled {
+		t.Fatalf("a refused PUT still stored the request switch it carried")
 	}
 }
 
 func settingsEqual(a, b AdminSettings) bool {
-	return a.SignupEnabled == b.SignupEnabled && a.ReadOnly == b.ReadOnly &&
+	return a.JoinRequestsEnabled == b.JoinRequestsEnabled && a.JoinRequestLimit == b.JoinRequestLimit && a.SsoApproval == b.SsoApproval && a.ReadOnly == b.ReadOnly &&
 		a.BackupKeepCount == b.BackupKeepCount && a.BackupKeepBytes == b.BackupKeepBytes &&
 		*a.SonicAnalysis == *b.SonicAnalysis && *a.TrashRetentionDays == *b.TrashRetentionDays &&
 		*a.TaskRetentionDays == *b.TaskRetentionDays && *a.EnrichmentWriteTags == *b.EnrichmentWriteTags &&

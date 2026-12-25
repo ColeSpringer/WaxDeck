@@ -54,7 +54,7 @@ func TestUserContextMiddlewareResolvesOnlySecuredOperations(t *testing.T) {
 	svc, store := openCallerLibrary(t)
 	ctx := context.Background()
 	user := &db.User{ID: "us-granted", Username: "granted", LibraryAccess: "granted"}
-	if err := store.CreateUser(ctx, user, false); err != nil {
+	if err := store.CreateUser(ctx, db.NewUser{User: user}); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.SetLibraryGrants(ctx, user.ID, []string{"lib-a"}); err != nil {
@@ -142,7 +142,7 @@ func TestAServerWithNoServiceResolvesNoUser(t *testing.T) {
 	}
 	t.Cleanup(func() { store.Close() })
 	user := &db.User{ID: "us-sessions", Username: "sessions"}
-	if err := store.CreateUser(ctx, user, false); err != nil {
+	if err := store.CreateUser(ctx, db.NewUser{User: user}); err != nil {
 		t.Fatal(err)
 	}
 	sessions := auth.NewSessions(store)

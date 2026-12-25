@@ -12,14 +12,17 @@ mixin FakeAuth on FakeRepositoryState implements AuthApi {
   /// Thrown by [bootstrap] when set, to exercise the error path.
   WaxDeckApiException? bootstrapError;
 
-  /// Hold [login], [bootstrap] and [signup] open, when set, until
+  /// Hold [login], [bootstrap] and [join] open, when set, until
   /// completed.
   Completer<void>? loginGate;
   Completer<void>? bootstrapGate;
-  Completer<void>? signupGate;
+  Completer<void>? joinGate;
 
   /// Holds [oidcExchange], when set, until completed.
   Completer<void>? oidcExchangeGate;
+
+  /// Thrown by [oidcExchange] when set.
+  WaxDeckApiException? oidcExchangeError;
 
   /// Thrown by [refreshToken] when set, to exercise rotation failures.
   WaxDeckApiException? refreshError;
@@ -106,7 +109,7 @@ mixin FakeAuth on FakeRepositoryState implements AuthApi {
   @override
   Future<BootstrapStatus> bootstrapStatus() async => BootstrapStatus(
     required: bootstrapNeeded,
-    signupEnabled: adminSettings.signupEnabled,
+    joinRequestsEnabled: adminSettings.joinRequestsEnabled,
   );
 
   @override
@@ -266,11 +269,14 @@ mixin FakeAuth on FakeRepositoryState implements AuthApi {
       deviceName: deviceName,
     ));
     await oidcExchangeGate?.future;
+    if (oidcExchangeError case final error?) throw error;
     return _signInAsked(asked, token: 'oidc-token');
   }
 
-  /// Thrown by [signup] when set.
-  WaxDeckApiException? signupError;
+  /// Thrown by [join], [previewInvite] and [joinStatus] when set.
+  WaxDeckApiException? joinError;
+  WaxDeckApiException? previewError;
+  WaxDeckApiException? joinStatusError;
 
   final List<
     ({
@@ -278,38 +284,176 @@ mixin FakeAuth on FakeRepositoryState implements AuthApi {
       String password,
       String? displayName,
       String? inviteToken,
+      String? note,
+      String? deviceName,
     })
   >
-  signupCalls = [];
+  joinCalls = [];
+
+  /// The password each request filed by [join] was made with, by its id.
+  final Map<String, String> joinPasswords = {};
+
+  static WaxDeckApiException _joinRefused(String reason) => WaxDeckApiException(
+    code: 'join-refused',
+    message: reason,
+    params: {'reason': reason},
+    statusCode: 403,
+  );
+
+  /// The invite [token] is of, or the server's refusal of it.
+  Invite _usable(String token) {
+    final invite = invitesById[invitesByToken[token]];
+    return switch (invite?.state) {
+      null => throw _joinRefused('invite-unknown'),
+      InviteState.revoked => throw _joinRefused('invite-revoked'),
+      InviteState.expired => throw _joinRefused('invite-expired'),
+      InviteState.usedUp => throw _joinRefused('invite-used'),
+      InviteState.live => invite!,
+    };
+  }
 
   @override
-  Future<SignupResult> signup({
+  Future<JoinResult> join({
     required String username,
     required String password,
     String? displayName,
     String? inviteToken,
+    String? note,
+    String? deviceName,
   }) async {
-    signupCalls.add((
+    final asked = _signOuts;
+    joinCalls.add((
       username: username,
       password: password,
       displayName: displayName,
       inviteToken: inviteToken,
+      note: note,
+      deviceName: deviceName,
     ));
-    await signupGate?.future;
-    final error = signupError;
+    await joinGate?.future;
+    final error = joinError;
     if (error != null) throw error;
-    // An invite activates the account immediately; open signup queues it.
-    final active = inviteToken != null;
+    if (inviteToken == null) {
+      if (!adminSettings.joinRequestsEnabled) {
+        throw _joinRefused('requests-off');
+      }
+      final secret = fileJoinRequest(
+        username,
+        displayName: displayName,
+        note: note,
+      );
+      joinPasswords[joinRequestsBySecret[secret]!] = password;
+      return JoinResult(state: 'waiting', statusSecret: secret);
+    }
+    final invite = _usable(inviteToken);
+    // A waiting request's name is its asker's: their password settles it,
+    // and another's does not take it.
+    for (final request in joinRequestsById.values.toList()) {
+      if (request.state != JoinRequestState.waiting ||
+          request.username.toLowerCase() != username.toLowerCase()) {
+        continue;
+      }
+      if (joinPasswords[request.id] != password) {
+        throw const WaxDeckApiException(
+          code: 'conflict',
+          message: 'somebody waiting to join has asked for that name',
+          params: {'reason': 'username-asked-for'},
+          statusCode: 409,
+        );
+      }
+      decideJoinRequest(request, JoinRequestState.approved);
+    }
     final account = UserAccount(
       id: 'us-FAKE${userSeq++}',
       username: username,
       displayName: displayName,
-      roles: const ['user'],
+      roles: invite.roles,
       createdAt: DateTime.utc(2026, 7, 15),
-      libraryAccess: const LibraryAccess(mode: 'all'),
-      pending: !active,
+      libraryAccess: invite.libraryAccess ?? const LibraryAccess(mode: 'all'),
+      uploadEnabled: invite.uploadEnabled,
     );
     usersById[account.id] = account;
-    return SignupResult(state: active ? 'active' : 'pending');
+    final used = invite.usedCount + 1;
+    changeInvite(
+      invite,
+      usedCount: used,
+      state: invite.maxUses > 0 && used >= invite.maxUses
+          ? InviteState.usedUp
+          : InviteState.live,
+      joined: [
+        ...invite.joined,
+        InviteJoin(
+          username: username,
+          userId: account.id,
+          joinedAt: DateTime.utc(2026, 7, 15),
+        ),
+      ],
+    );
+    return JoinResult(
+      state: 'joined',
+      session: _signInAsked(
+        asked,
+        user: WaxDeckUser(
+          id: account.id,
+          username: username,
+          displayName: displayName,
+          roles: account.roles,
+          uploadEnabled: account.uploadEnabled,
+        ),
+        token: 'joined-token',
+      ),
+    );
+  }
+
+  /// Tokens looked at, in order, and what holds the answer until completed.
+  final List<String> previewCalls = [];
+  Completer<void>? previewGate;
+
+  @override
+  Future<InvitePreview> previewInvite(String token) async {
+    previewCalls.add(token);
+    await previewGate?.future;
+    final error = previewError;
+    if (error != null) throw error;
+    final invite = _usable(token);
+    return InvitePreview(
+      invitedBy: invite.createdBy!,
+      roles: invite.roles,
+      libraries: switch (invite.libraryAccess) {
+        LibraryAccess(mode: 'granted', :final libraryPids) => libraryPids,
+        _ => null,
+      },
+      uploadEnabled: invite.uploadEnabled,
+      expiresAt: invite.expiresAt,
+    );
+  }
+
+  /// Secrets asked after, in order, and what holds the answer until
+  /// completed.
+  final List<String> joinStatusCalls = [];
+  Completer<void>? joinStatusGate;
+
+  @override
+  Future<JoinStatus> joinStatus(String secret) async {
+    joinStatusCalls.add(secret);
+    await joinStatusGate?.future;
+    final error = joinStatusError;
+    if (error != null) throw error;
+    final request = joinRequestsById[joinRequestsBySecret[secret]];
+    if (request == null) {
+      throw const WaxDeckApiException(
+        code: 'not-found',
+        message: 'no request to join has that secret, or no longer',
+        statusCode: 404,
+      );
+    }
+    return JoinStatus(
+      state: request.state,
+      username: request.username,
+      provider: request.provider,
+      requestedAt: request.requestedAt,
+      decidedAt: request.decidedAt,
+      reason: request.reason,
+    );
   }
 }

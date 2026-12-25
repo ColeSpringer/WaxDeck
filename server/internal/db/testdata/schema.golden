@@ -232,13 +232,23 @@ table identities
   fk user_id->users.id|on_update=NO ACTION|on_delete=CASCADE|match=NONE
   autoindex u|unique=1|(provider,subject)
   index identities_by_user|unique=0|partial=0|(user_id)
+table invite_redemptions
+  column id|INTEGER|notnull=0|default=<none>|pk=1
+  column invite_id|TEXT|notnull=1|default=<none>|pk=0
+  column joined_at_ns|INTEGER|notnull=1|default=<none>|pk=0
+  column user_id|TEXT|notnull=1|default=<none>|pk=0
+  column username|TEXT|notnull=1|default=<none>|pk=0
+  fk invite_id->invites.id|on_update=NO ACTION|on_delete=CASCADE|match=NONE
+  index invite_redemptions_invite|unique=0|partial=0|(invite_id,id)
 table invites
   column created_at_ns|INTEGER|notnull=1|default=<none>|pk=0
+  column created_by_id|TEXT|notnull=1|default=''|pk=0
   column created_by|TEXT|notnull=1|default=''|pk=0
   column expires_at_ns|INTEGER|notnull=1|default=0|pk=0
   column id|TEXT|notnull=0|default=<none>|pk=1
   column library_access|TEXT|notnull=1|default='all'|pk=0
   column library_grants|TEXT|notnull=1|default='[]'|pk=0
+  column lifetime_days|INTEGER|notnull=1|default=0|pk=0
   column max_uses|INTEGER|notnull=1|default=1|pk=0
   column note|TEXT|notnull=1|default=''|pk=0
   column perms|TEXT|notnull=1|default=''|pk=0
@@ -282,6 +292,35 @@ table job_origins
   column settling_at_ns|INTEGER|notnull=1|default=0|pk=0
   column user_id|TEXT|notnull=1|default=<none>|pk=0
   autoindex pk|unique=1|(pid)
+table join_request_secrets
+  column id|INTEGER|notnull=0|default=<none>|pk=1
+  column request_id|TEXT|notnull=1|default=<none>|pk=0
+  column secret_hash|BLOB|notnull=1|default=<none>|pk=0
+  fk request_id->join_requests.id|on_update=NO ACTION|on_delete=CASCADE|match=NONE
+  autoindex u|unique=1|(secret_hash)
+  index join_request_secrets_request|unique=0|partial=0|(request_id,id)
+table join_requests
+  column created_at_ns|INTEGER|notnull=1|default=<none>|pk=0
+  column decided_at_ns|INTEGER|notnull=1|default=0|pk=0
+  column decided_by|TEXT|notnull=1|default=''|pk=0
+  column display_name|TEXT|notnull=1|default=''|pk=0
+  column email|TEXT|notnull=1|default=''|pk=0
+  column id|TEXT|notnull=0|default=<none>|pk=1
+  column note|TEXT|notnull=1|default=''|pk=0
+  column password_hash|TEXT|notnull=1|default=''|pk=0
+  column provider|TEXT|notnull=1|default=''|pk=0
+  column reason|TEXT|notnull=1|default=''|pk=0
+  column state|TEXT|notnull=1|default='waiting'|pk=0
+  column subject|TEXT|notnull=1|default=''|pk=0
+  column user_id|TEXT|notnull=0|default=<none>|pk=0
+  column username_ci|TEXT|notnull=1|default=<none>|pk=0
+  column username|TEXT|notnull=1|default=<none>|pk=0
+  fk user_id->users.id|on_update=NO ACTION|on_delete=CASCADE|match=NONE
+  autoindex pk|unique=1|(id)
+  index join_requests_identity|unique=1|partial=1|(provider,subject)
+  index join_requests_name|unique=1|partial=1|(username_ci)
+  index join_requests_state|unique=0|partial=0|(state,created_at_ns,id)
+  index join_requests_user|unique=0|partial=1|(user_id)
 table library_grants
   column library_pid|TEXT|notnull=1|default=<none>|pk=2
   column user_id|TEXT|notnull=1|default=<none>|pk=1
@@ -401,7 +440,9 @@ table oidc_codes
   column code_hash|BLOB|notnull=0|default=<none>|pk=1
   column created_at_ns|INTEGER|notnull=1|default=<none>|pk=0
   column expires_at_ns|INTEGER|notnull=1|default=<none>|pk=0
-  column user_id|TEXT|notnull=1|default=<none>|pk=0
+  column request_id|TEXT|notnull=0|default=<none>|pk=0
+  column user_id|TEXT|notnull=0|default=<none>|pk=0
+  fk request_id->join_requests.id|on_update=NO ACTION|on_delete=CASCADE|match=NONE
   fk user_id->users.id|on_update=NO ACTION|on_delete=CASCADE|match=NONE
   autoindex pk|unique=1|(code_hash)
 table organize_profiles
@@ -819,7 +860,6 @@ table users
   column max_serve_kbps|INTEGER|notnull=1|default=0|pk=0
   column max_transcode_kbps|INTEGER|notnull=1|default=0|pk=0
   column password_hash|TEXT|notnull=1|default=''|pk=0
-  column pending|INTEGER|notnull=1|default=0|pk=0
   column perm_delete|INTEGER|notnull=1|default=0|pk=0
   column perm_download|INTEGER|notnull=1|default=1|pk=0
   column perm_explicit|INTEGER|notnull=1|default=1|pk=0

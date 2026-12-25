@@ -124,7 +124,7 @@ func (l *Podcasts) GpodderSession(ctx context.Context, token string) (*User, *Gp
 		}
 		return nil, nil, &Error{Kind: KindInternal, Err: err}
 	}
-	if u.Disabled || u.Pending {
+	if u.Disabled {
 		return nil, nil, nil
 	}
 	return userOf(u), &GpodderSession{AppPasswordID: s.AppPasswordID, row: s}, nil

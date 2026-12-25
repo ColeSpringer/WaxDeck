@@ -7,6 +7,7 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_data/waxdeck_data.dart' show ClientSettingKeys;
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
+import '../admin/people_providers.dart';
 import '../auth/auth_controller.dart';
 import '../books/book_dimension.dart';
 import '../l10n/l10n.dart';
@@ -337,6 +338,7 @@ enum WaxNavTarget {
   String? _spokenCount(AppLocalizations l10n, int count) => switch (this) {
     WaxNavTarget.review => l10n.shellNavReviewWaiting(count),
     WaxNavTarget.tasks => l10n.shellNavTasksActive(count),
+    WaxNavTarget.admin => l10n.shellNavAdminWaiting(count),
     WaxNavTarget.notifications => l10n.shellNavNotificationsUnread(count),
     _ => null,
   };
@@ -621,6 +623,9 @@ final shellChromeProvider = Provider.autoDispose<ShellChrome>((ref) {
   final tasksActive = visible.contains(WaxNavTarget.tasks)
       ? ref.watch(activeTasksCountProvider.select(_settledCount))
       : null;
+  final peopleWaiting = visible.contains(WaxNavTarget.admin)
+      ? ref.watch(waitingPeopleProvider.select(_settledCount))
+      : null;
   // Offered to every account.
   final unread = ref.watch(unseenNotificationsProvider);
   return ShellChrome(
@@ -632,6 +637,7 @@ final shellChromeProvider = Provider.autoDispose<ShellChrome>((ref) {
     counts: <WaxNavTarget, int>{
       WaxNavTarget.review: ?reviewWaiting,
       WaxNavTarget.tasks: ?tasksActive,
+      WaxNavTarget.admin: ?peopleWaiting,
       WaxNavTarget.notifications: unread,
     },
   );

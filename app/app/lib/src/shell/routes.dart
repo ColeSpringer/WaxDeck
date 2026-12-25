@@ -25,19 +25,29 @@ abstract final class WaxRoute {
 
   static const login = '/login';
   static const setup = '/setup';
-  static const signup = '/signup';
+
+  /// Where somebody new comes in, by invite or request. An invite's link
+  /// and a request's status link are this location with the secret in the
+  /// fragment, which the page takes out of the address as it loads.
+  static const join = '/join';
 
   /// The pre-login server-address screen, native only: the web build
   /// talks to its own origin and never sees it.
   static const serverConnect = '/connect';
 
-  /// Locations that only make sense while signed out. The auth redirect
-  /// bounces a signed-in session away from all of them.
-  static const authLocations = {login, setup, signup, serverConnect};
+  /// The screens outside a session. The auth redirect bounces a signed-in
+  /// session away from all of them, but [join] while it has a link in hand.
+  static const authLocations = {login, setup, join, serverConnect};
 
   /// Query parameter carrying the location a signed-out visitor asked
   /// for, so the deep link survives the trip through the login form.
   static const fromParam = 'from';
+
+  /// [page], one of [authLocations], for a visitor headed for [from].
+  static String outside(String page, {String? from}) => Uri(
+    path: page,
+    queryParameters: from == null ? null : {fromParam: from},
+  ).toString();
 
   /// One search over everything the caller can see. The query is in the
   /// URL, so a result set is a link.
@@ -310,21 +320,19 @@ abstract final class WaxRoute {
   /// The query parameter [organizePreviewOwn] carries, and its value.
   static const organizePreviewParam = 'preview';
   static const organizeOwnProfiles = 'own';
-  static const users = '$admin/users';
+  static const people = '$admin/people';
 
-  /// [users] opened on its signup requests, where a signup notification
-  /// sends an administrator, and on its invites: each view a location of
-  /// its own, so a reload or a copied link opens the view on screen. A
-  /// query rather than a path segment, so the one route answers all three
-  /// and `edit` keeps its place under it.
-  static const userRequests = '$users?$usersViewParam=$usersRequestsView';
-  static const userInvites = '$users?$usersViewParam=$usersInvitesView';
+  /// [people] showing one of its sections alone, each a location of its
+  /// own, so a reload or a copied link opens what is on screen. A query
+  /// rather than a path segment, so the one route answers them all and
+  /// `edit` keeps its place under it.
+  static const peopleRequests = '$people?$peopleShowParam=requests';
+  static const peopleInvites = '$people?$peopleShowParam=invites';
+  static const peopleAccounts = '$people?$peopleShowParam=accounts';
 
-  /// The query parameter the views ride in, and its values.
-  static const usersViewParam = 'view';
-  static const usersRequestsView = 'requests';
-  static const usersInvitesView = 'invites';
-  static const userEdit = '$users/edit';
+  /// The query parameter the sections ride in.
+  static const peopleShowParam = 'show';
+  static const personEdit = '$people/edit';
   static const audit = '$admin/audit';
 
   /// Every account's share links, distinct from [shares], which is the
@@ -380,13 +388,11 @@ class TrackListArgs {
   final String sourceLabel;
 }
 
-/// The account an admin opened, plus whether this is an approval of a
-/// pending signup rather than an edit of a stored account.
-class UserEditArgs {
-  const UserEditArgs({required this.user, this.approve = false});
+/// The account an admin opened.
+class PersonEditArgs {
+  const PersonEditArgs({required this.user});
 
   final UserAccount user;
-  final bool approve;
 }
 
 /// The name and visibility a smart playlist is about to be created with;
@@ -440,9 +446,9 @@ extension WaxLeave on GoRouter {
   /// nothing is.
   ///
   /// A screen that finishes by removing itself (a deleted playlist, a
-  /// completed signup) can be the only page on the stack when a visitor
-  /// opened its link directly. Popping then throws, and leaving them
-  /// staring at what they just deleted is not an answer either.
+  /// remote session that ended) can be the only page on the stack when a
+  /// visitor opened its link directly. Popping then throws, and leaving
+  /// them staring at what they just deleted is not an answer either.
   ///
   /// [result] reaches a caller awaiting the push only through the pop
   /// branch, which is the only branch that can have one: a push always

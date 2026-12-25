@@ -2,8 +2,6 @@
 
 List of current bugs or correctness issues. Also an area for me to keep my rambling where what I want to add is not clear.
 
-[11-26-26] The whole invite, request account system needs a revamp.
-
 [12-21-26] When editing an artist I noticed it says "a provider" for the music brainz artist ID when it should specify the provider. In general, we should be trying to specify the actual provider of the metadata wether that is from sources like musicbrainz, a user edit, the source file, etc.
 
 [12-21-26] Should be able to set album genres. Setting an album genre should add (or set/overwrite?) the genre to its tracks as well. Should still be able to edit track genre as desired.
@@ -30,6 +28,6 @@ List of current bugs or correctness issues. Also an area for me to keep my rambl
 
 [12-23-26] In the review queue, when a track doesn't come back with a candidate and you try the "Search again" button after changing some of the information nothing happens. That might be fine but there is no feedback that anything occured.
 
-[12-23-26] Sometime's the artwork says "From ..." or "Art from ....". Should be consistent. Should use the latter.
+[12-23-26] Sometime's the artwork says "From ..." or "Art from ....". Should be consistent. Should use the latter (or maybe "Art sourced from ....")
 
 [12-23-26] When adding a playlist from url, the "Make a playlist from it" should appear at the bottom instead of right underneath the text entry box. Putting it right underneath causes the entire popup to shift downward repeatedly depending on what you select. Looks better if everything just appears from the bottom.

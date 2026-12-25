@@ -25,7 +25,7 @@ func addUser(t *testing.T, d *db.DB, id, username string) *db.User {
 	t.Helper()
 	u := &db.User{ID: id, Username: username, Roles: []string{"user"}, LibraryAccess: "all",
 		WaxbinUserPID: "01JZX5N8QW3F4V9T2B7KDEXAMPLE"}
-	if err := d.CreateUser(context.Background(), u, false); err != nil {
+	if err := d.CreateUser(context.Background(), db.NewUser{User: u}); err != nil {
 		t.Fatal(err)
 	}
 	return u

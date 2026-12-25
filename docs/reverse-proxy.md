@@ -36,7 +36,7 @@ Four things trip generic proxy configs:
 After the proxy is up, set these on the server:
 
 ```sh
-WAXDECK_PUBLIC_BASE=https://wax.example.com   # OIDC callbacks, share page previews
+WAXDECK_PUBLIC_BASE=https://wax.example.com   # OIDC callbacks, share page previews, invite links
 WAXDECK_COOKIE_SECURE=true                    # cookies are HTTPS-only
 WAXDECK_TRUSTED_PROXIES=10.0.0.0/8            # whose X-Forwarded-For to believe
 ```
@@ -48,11 +48,12 @@ failed logins from one person lock the whole household out for 30
 seconds, then a minute, then two, then four, until the window lapses.
 It is self-healing in the ordinary case (one correct password clears
 the key for everybody) and not self-healing against somebody hammering
-on purpose. Signup counts the same way, and its budget is spent by
-successes as well as failures - deliberately, since account creation is
-the outcome worth capping - so on a shared address that also caps how
-many members can join in a window. Correct client addresses make both
-budgets per person, which is what they were always meant to be.
+on purpose. Requests to join count the same way, one that is made as
+well as one that is refused, since filling the queue is what that budget
+is there to stop: on a shared address it caps how many people can ask in
+a window. Joining by an invite is never held to it. Correct client
+addresses make both budgets per person, which is what they were always
+meant to be.
 
 Set it to the CIDRs or addresses your proxies actually come from
 (comma-separated; a bare address is taken as itself). The server then

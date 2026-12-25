@@ -158,9 +158,10 @@ WAXDECK_FLOW_API_KEY=devkey \
 
 A fresh server has no accounts. Open the web UI (or call
 `POST /api/v1/auth/bootstrap`) and create the first administrator;
-the setup door closes permanently once any account exists. Further
-accounts are created from the admin API. If the server is reached
-over HTTPS, set `WAXDECK_COOKIE_SECURE=true`.
+the setup door closes permanently once any account exists. Everybody
+else joins by a link you send them: Admin > People, **Add person** (see
+[inviting people](admin-and-ops.md#inviting-people-and-requests-to-join)).
+If the server is reached over HTTPS, set `WAXDECK_COOKIE_SECURE=true`.
 
 To enable single sign-on, set `WAXDECK_PUBLIC_BASE` and the
 `WAXDECK_OIDC_*` variables (see `deploy/.env.example`) and register
@@ -334,12 +335,12 @@ contract):
 | `POST /acquisitions/probe` | See what a link names, without downloading it |
 | `GET /review/queue` | The metadata review queue |
 | `GET /tools/tasks/{id}` | Follow a background acquire, merge, split, or import task |
-| `POST /auth/signup` | Request an account (when open signup or an invite allows it) |
+| `POST /auth/join` | Join by an invite, or ask to where the server takes requests |
 | `GET /admin/audit` | The admin-action audit log (admin) |
 | `POST /admin/backups` | Back up now; schedules and restore ride the same surface (admin) |
 
-Administration - accounts and granular permissions, signup requests
-and invites, the audit log, scheduled scans and backups, staged
+Administration - accounts and granular permissions, invites and
+requests to join, the audit log, scheduled scans and backups, staged
 restore, the trash, read-only mode, transcoding and transfer limits,
 Prometheus metrics (set `WAXDECK_METRICS_TOKEN`), and the migration
 assistant for moving in from Navidrome or Audiobookshelf - is covered in

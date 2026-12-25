@@ -8,7 +8,7 @@ import (
 	"github.com/colespringer/waxbin/model"
 )
 
-// Identity is accounts: users, signup, app passwords, preferences,
+// Identity is accounts: users, joining, app passwords, preferences,
 // per-entity stars and ratings, and media authorization.
 type Identity struct {
 	*core
@@ -29,6 +29,9 @@ type Identity struct {
 	// running for, so a second request for one is refused rather than run
 	// beside the first.
 	deletingAccounts sync.Map
+	// joinInboxMu keeps one recount of the join-requested inbox rows at a
+	// time.
+	joinInboxMu sync.Mutex
 }
 
 func newIdentity(c *core, _ Config) *Identity { return &Identity{core: c} }

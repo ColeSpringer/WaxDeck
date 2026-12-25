@@ -27,7 +27,7 @@ test.describe('through a real identity provider', () => {
       'dex',
       { username: 'gandalf@waxdeck.e2e', password: 'mithrandir-e2e' },
       /127\.0\.0\.1:5556\/dex\/auth/,
-      'dex',
+      { form: 'dex' },
     );
 
     // Signed in as the provisioned account rather than as this test's

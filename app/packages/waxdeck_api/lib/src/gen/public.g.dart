@@ -7,6 +7,8 @@ export 'enums.g.dart'
         EntityCardKind,
         EntityRenameOutcome,
         FacetSort,
+        InviteState,
+        JoinRequestState,
         MediaType,
         MetadataCommitPartKind,
         MetadataCommitStatus,
@@ -63,10 +65,12 @@ export 'models/auth.g.dart'
     show
         BootstrapStatus,
         DeviceSession,
+        InvitePreview,
+        JoinResult,
+        JoinStatus,
         LoginResult,
         OidcProvider,
         SessionServer,
-        SignupResult,
         WaxDeckUser;
 export 'models/books.g.dart'
     show
@@ -333,6 +337,10 @@ export 'models/users.g.dart'
         AppPasswordCreated,
         Invite,
         InviteCreated,
+        InviteJoin,
+        JoinRequest,
+        JoinRequestPage,
+        JoinRequestPagePaging,
         LibraryAccess,
         LinkedIdentity,
         Permissions,

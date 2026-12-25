@@ -443,7 +443,8 @@ services. Each target selects its own events (a subscribed show's new
 episode, an episode you asked for downloaded, a podcast feed disabled,
 the review queue ready, an upload or acquisition filed without review,
 a synced playlist pulling in changes or being suspended, and for an
-administrator the end of a library job or a health fix they started)
+administrator somebody joining by their invite and the end of a library
+job or a health fix they started)
 from the server's event catalog, has
 a per-target test button that waits for the delivery and says whether
 it landed, and shows its delivery health:
@@ -451,10 +452,10 @@ the last successful delivery, or the standing error while deliveries
 fail (a revoked token no longer fails silently). Configuration is
 sealed at rest and round-trips verbatim to its owner for editing.
 
-Server operations events (account requests, backup outcomes) are a
+Server operations events (requests to join, backup outcomes) are a
 separate scope: administrators manage server-wide destinations under
 Settings, Integrations, Server notifications, and can additionally subscribe their
-own personal targets to server events, so a signup request reaching
+own personal targets to server events, so a request to join reaching
 an administrator's phone is a personal choice, not server
 configuration.
 

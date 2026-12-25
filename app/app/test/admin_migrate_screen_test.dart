@@ -160,21 +160,20 @@ void main() {
       createdAt: DateTime.utc(2026),
       libraryAccess: const LibraryAccess(mode: 'all'),
     );
-    // The one nobody can import onto: a signup nobody approved holds no
-    // play state to write.
-    repo.usersById['us-PENDING'] = UserAccount(
-      id: 'us-PENDING',
-      username: 'newcomer',
+    // One nobody can sign in to is nobody to import onto.
+    repo.usersById['us-AWAY'] = UserAccount(
+      id: 'us-AWAY',
+      username: 'moved-out',
       createdAt: DateTime.utc(2026),
       libraryAccess: const LibraryAccess(mode: 'all'),
-      pending: true,
+      disabled: true,
     );
     await _pump(tester, repo);
 
     // Defaults to the signed-in administrator, which is what the form
     // did before there was a choice at all.
     expect(find.text('You'), findsOneWidget);
-    expect(find.text('newcomer'), findsNothing);
+    expect(find.text('moved-out'), findsNothing);
 
     await tester.tap(find.byKey(const Key(SemanticsIds.migrateAccount)));
     await tester.pumpAndSettle();

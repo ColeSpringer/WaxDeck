@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:waxdeck/src/admin/people_providers.dart';
 import 'package:waxdeck/src/auth/auth_controller.dart';
 import 'package:waxdeck/src/books/book_dimension.dart';
 import 'package:waxdeck/src/books/book_screen.dart';
@@ -150,6 +151,15 @@ WaxDestination _reviewEntry(WidgetTester tester) =>
 
 SemanticsNode _reviewRow(WidgetTester tester) =>
     _sidebarRow(tester, 'Review queue');
+
+/// A server [waiting] people asked to join.
+FakeRepository _waitingServer(int waiting) {
+  final server = FakeRepository();
+  for (var i = 0; i < waiting; i++) {
+    server.fileJoinRequest('somebody$i');
+  }
+  return server;
+}
 
 /// A server with [tasks] tool tasks and [jobs] library jobs under way, and
 /// [unread] notifications.
@@ -1368,6 +1378,56 @@ void main() {
         isEmpty,
       );
       semantics.dispose();
+    });
+  });
+
+  group('the sidebar counts who waits to join beside Admin', () {
+    testWidgets('two read 2, and say what they are', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final container = await _pumpShell(tester, server: _waitingServer(2));
+
+      final entry = _secondary(tester, WaxNavTarget.admin);
+      expect(entry.badge, '2');
+      expect(entry.badgeWaits, isTrue);
+      expect(_sidebarRow(tester, 'Admin console').value, '2 waiting to join');
+
+      final repo = container.read(repositoryProvider) as FakeRepository;
+      repo.joinRequestsById.clear();
+      container.invalidate(waitingPeopleProvider);
+      await tester.pumpAndSettle();
+      expect(_secondary(tester, WaxNavTarget.admin).badge, isNull);
+      semantics.dispose();
+    });
+
+    testWidgets('a menu that hides the row wears the dot', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await _pumpShell(
+        tester,
+        size: const Size(400, 800),
+        server: _waitingServer(1),
+      );
+      expect(
+        tester.getSemantics(find.bySemanticsLabel('Account')).value,
+        'Something waiting',
+      );
+      semantics.dispose();
+    });
+
+    testWidgets('an account that is no administrator never asks', (
+      tester,
+    ) async {
+      final server = _waitingServer(1)
+        ..listError = const WaxDeckApiException(
+          code: 'forbidden',
+          message: 'not an administrator',
+          statusCode: 403,
+        );
+      final container = await _pumpShell(
+        tester,
+        user: _listener,
+        server: server,
+      );
+      expect(container.exists(waitingPeopleProvider), isFalse);
     });
   });
 

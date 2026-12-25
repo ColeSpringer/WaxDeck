@@ -12,10 +12,11 @@ abstract interface class AuthApi {
   /// and read the bearer token from the response body instead of the cookie;
   /// passing `deviceName` labels the session in the device list. Invalid
   /// credentials and disabled accounts answer 401 without distinguishing the
-  /// two. Repeated failures are rate limited per source and account. An account
-  /// holds at most a server-configured number of sessions (250 unless the
-  /// operator changes it); signing in past that ends its least recently used
-  /// one.
+  /// two. The username and password of a request to join that is not an account
+  /// yet answer 403, saying whether it waits or was declined. Repeated failures
+  /// are rate limited per source and account. An account holds at most a
+  /// server-configured number of sessions (250 unless the operator changes it);
+  /// signing in past that ends its least recently used one.
   Future<LoginResult> login({
     required String username,
     required String password,
@@ -61,24 +62,49 @@ abstract interface class AuthApi {
     String? displayName,
   });
 
-  /// `POST /auth/signup`: Request an account.
+  /// `POST /auth/join`: Join with an invite, or ask to.
   ///
-  /// Self-serve registration. Without an invite token it requires the
-  /// administrator to have enabled open signup, and the account lands pending:
-  /// it cannot log in until an administrator approves it (`state` is
-  /// `pending`). With a valid invite token the account is pre-approved and can
-  /// log in immediately with the role, library access, and permissions the
-  /// invite carries (`state` is `active`); invites work whether or not open
-  /// signup is enabled. A taken username answers `conflict` (an unavoidable
-  /// existence probe; the rate limit bounds it). Signup disabled and no invite,
-  /// or an invalid, expired, exhausted, or revoked invite token, answer
-  /// `forbidden`. Rate limited per address.
-  Future<SignupResult> signup({
+  /// With `inviteToken` the account is made at once, with the role, library
+  /// access and permissions the invite carries, and signed in as a login would
+  /// (`state` is `joined`, with `session` and the cookie). Without one it is a
+  /// request an administrator decides, which the server has to be taking
+  /// (`joinRequestsEnabled`): `state` is `waiting`, and `statusSecret` is what
+  /// `/auth/join/status` answers to. No account exists until the request is
+  /// approved; until then its name is kept for it.
+  ///
+  /// An invite is looked at before the name. One that cannot be used, and a
+  /// request the server does not take, answer `join-refused` with the `reason`.
+  /// A name that is not free answers `conflict` with `reason: username-taken`.
+  /// To somebody with an invite, a name a waiting request has is theirs when
+  /// `password` is the one it was asked for with, and joining settles the
+  /// request; otherwise it answers `reason: username-asked-for`. Requests are
+  /// rate limited per address, joining by an invite is not.
+  ///
+  /// The same name and password sent again are the same person, as when an
+  /// answer was lost on the way: an invite answers with a session for the
+  /// account it made, and a request with another `statusSecret`.
+  Future<JoinResult> join({
     required String username,
     required String password,
     String? displayName,
     String? inviteToken,
+    String? note,
+    String? deviceName,
   });
+
+  /// `POST /auth/join/preview`: See what an invite gives.
+  ///
+  /// What joining with the invite would make, and who made it. Uses nothing up.
+  /// One that cannot be used answers `join-refused` with the `reason`. The
+  /// token travels in the body so that no log on the way keeps it.
+  Future<InvitePreview> previewInvite(String token);
+
+  /// `POST /auth/join/status`: Read what became of a request to join.
+  ///
+  /// Where the request `secret` was given for stands. A decided one is kept for
+  /// thirty days. A secret that belongs to none, or no longer, answers
+  /// `not-found`. Asking again and again is fine.
+  Future<JoinStatus> joinStatus(String secret);
 
   /// `POST /auth/refresh`: Rotate the caller's bearer token.
   ///
@@ -136,7 +162,8 @@ abstract interface class AuthApi {
   /// Redeems the one-time code delivered by an `app`, `loopback`, or `code`
   /// mode OIDC flow for a session (bearer token plus user, exactly like login).
   /// Codes are single-use and expire within minutes; redeeming one again fails.
-  /// Guessing is rate limited.
+  /// A code for somebody who waits for an administrator to let them in, or was
+  /// declined, answers 403. Guessing is rate limited.
   Future<LoginResult> oidcExchange({
     required String code,
     String? verifier,

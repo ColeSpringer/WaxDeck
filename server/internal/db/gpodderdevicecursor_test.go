@@ -8,7 +8,7 @@ import "testing"
 // gone with the device.
 func TestAGpodderDeviceHoldsItsSubscriptionCursor(t *testing.T) {
 	d, ctx := gpodderFixture(t)
-	if err := d.CreateUser(ctx, mkUser("us-B", "bob", []string{"user"}), false); err != nil {
+	if err := d.CreateUser(ctx, NewUser{User: mkUser("us-B", "bob", []string{"user"})}); err != nil {
 		t.Fatal(err)
 	}
 	register := func(user, id string, at int64) {

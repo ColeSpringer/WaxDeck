@@ -294,14 +294,14 @@ func TestOidcRoleChangeMovesTheEpochs(t *testing.T) {
 	t.Parallel()
 	ctx, svc, _ := newCatalogFixture(t)
 	ident := OidcIdentity{Provider: "idp", Subject: "s-1", Username: "claimed", Roles: []string{"admin"}}
-	acct, err := svc.Identity.ResolveOidcAccount(ctx, ident)
+	acct, _, err := svc.Identity.ResolveOidcAccount(ctx, ident)
 	if err != nil {
 		t.Fatal(err)
 	}
 	reach, _ := svc.Identity.reachEpoch(ctx, acct.User.ID)
 	grant, _ := svc.Grants.grantEpoch(ctx, acct.User.ID)
 	ident.Roles = []string{"user"}
-	if _, err := svc.Identity.ResolveOidcAccount(ctx, ident); err != nil {
+	if _, _, err := svc.Identity.ResolveOidcAccount(ctx, ident); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := svc.Identity.reachEpoch(ctx, acct.User.ID); got == reach {

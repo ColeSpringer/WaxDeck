@@ -168,17 +168,17 @@ func TestAReadFoldKeepsTheReadState(t *testing.T) {
 func TestResolvedRowsStandAsHistory(t *testing.T) {
 	d, ctx := inboxFixture(t)
 	for _, uid := range []string{"us-1", "us-2"} {
-		upsert(t, d, ctx, Notification{ID: "nf-a" + uid, UserID: uid, Event: "signup-requested",
-			DedupeKey: "signup-requested:us-9", TargetPID: "us-9", CreatedNS: 100}, NotificationFold{})
+		upsert(t, d, ctx, Notification{ID: "nf-a" + uid, UserID: uid, Event: "join-requested",
+			DedupeKey: "join-requested:us-9", TargetPID: "us-9", CreatedNS: 100}, NotificationFold{})
 	}
 	if err := d.InsertNotification(ctx, Notification{ID: "nf-pl", UserID: "us-1", Event: "playlist-synced", TargetPID: "pl-1", CreatedNS: 150}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := d.ResolveNotifications(ctx, NotificationResolve{Key: "signup-requested:us-9"}, 500)
+	got, err := d.ResolveNotifications(ctx, NotificationResolve{Key: "join-requested:us-9"}, 500)
 	if err != nil || len(got) != 2 {
 		t.Fatalf("resolved %+v (%v), want both accounts' rows", got, err)
 	}
-	if again, err := d.ResolveNotifications(ctx, NotificationResolve{Key: "signup-requested:us-9"}, 600); err != nil || len(again) != 0 {
+	if again, err := d.ResolveNotifications(ctx, NotificationResolve{Key: "join-requested:us-9"}, 600); err != nil || len(again) != 0 {
 		t.Fatalf("a second resolve settled %+v (%v), want nothing", again, err)
 	}
 	if got, err := d.ResolveNotifications(ctx, NotificationResolve{TargetPID: "pl-1", UserIDs: []string{"us-2"}}, 500); err != nil || len(got) != 0 {
@@ -191,8 +191,8 @@ func TestResolvedRowsStandAsHistory(t *testing.T) {
 		t.Fatal("a resolve naming nothing was taken")
 	}
 	// The partial index covers unresolved rows only.
-	upsert(t, d, ctx, Notification{ID: "nf-b", UserID: "us-1", Event: "signup-requested",
-		DedupeKey: "signup-requested:us-9", CreatedNS: 700}, NotificationFold{})
+	upsert(t, d, ctx, Notification{ID: "nf-b", UserID: "us-1", Event: "join-requested",
+		DedupeKey: "join-requested:us-9", CreatedNS: 700}, NotificationFold{})
 	rows := listAll(t, d, ctx, "us-1")
 	if len(rows) != 3 || rows[0].ID != "nf-b" || rows[0].ResolvedNS != 0 || rows[0].Count != 1 {
 		t.Fatalf("rows = %+v, want a fresh row over the resolved one", rows)
@@ -301,7 +301,7 @@ func TestPruneSparesUnresolvedRowsOfTheEventsNamed(t *testing.T) {
 	d, ctx := inboxFixture(t)
 	for _, n := range []Notification{
 		{ID: "nf-review", UserID: "us-1", Event: "review-ready", DedupeKey: "review-ready", CreatedNS: 10},
-		{ID: "nf-signup", UserID: "us-1", Event: "signup-requested", DedupeKey: "signup-requested:us-9", CreatedNS: 20},
+		{ID: "nf-join", UserID: "us-1", Event: "join-requested", DedupeKey: "join-requested:us-9", CreatedNS: 20},
 		{ID: "nf-cleared", UserID: "us-1", Event: "review-ready", CreatedNS: 30, ResolvedNS: 35},
 		{ID: "nf-synced", UserID: "us-1", Event: "playlist-synced", DedupeKey: "playlist-synced:pl-1", CreatedNS: 40},
 		{ID: "nf-200", UserID: "us-1", Event: "job-finished", CreatedNS: 200},
@@ -312,7 +312,7 @@ func TestPruneSparesUnresolvedRowsOfTheEventsNamed(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	spare := []string{"review-ready", "signup-requested"}
+	spare := []string{"review-ready", "join-requested"}
 	ids := func() []string {
 		var out []string
 		for _, r := range listAll(t, d, ctx, "us-1") {
@@ -323,13 +323,13 @@ func TestPruneSparesUnresolvedRowsOfTheEventsNamed(t *testing.T) {
 	if n, err := d.PruneNotifications(ctx, 100, 0, spare); err != nil || n != 2 {
 		t.Fatalf("pruned %d (%v) by age, want the resolved review row and the synced row", n, err)
 	}
-	if got := ids(); !slices.Equal(got, []string{"nf-400", "nf-300", "nf-200", "nf-signup", "nf-review"}) {
+	if got := ids(); !slices.Equal(got, []string{"nf-400", "nf-300", "nf-200", "nf-join", "nf-review"}) {
 		t.Fatalf("after the horizon rows = %v", got)
 	}
 	if n, err := d.PruneNotifications(ctx, 0, 2, spare); err != nil || n != 1 {
 		t.Fatalf("pruned %d (%v) by cap, want the oldest other row", n, err)
 	}
-	if got := ids(); !slices.Equal(got, []string{"nf-400", "nf-300", "nf-signup", "nf-review"}) {
+	if got := ids(); !slices.Equal(got, []string{"nf-400", "nf-300", "nf-join", "nf-review"}) {
 		t.Fatalf("after the cap rows = %v", got)
 	}
 }

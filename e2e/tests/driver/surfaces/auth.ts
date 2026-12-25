@@ -20,7 +20,7 @@ import { loaded } from '../nav';
 /// Almost nothing calls this: the suite plants the session as a cookie
 /// before the first navigation (tests/fixtures.ts), so a spec opens the
 /// app already signed in. What is left is for the specs whose subject IS
-/// the door - first run, sign-up, identity, the accessibility walk.
+/// the door - first run, joining, identity, the accessibility walk.
 export class Auth extends Surface {
   /// Drive the real login form, as a person does: open the app cold and
   /// sign in from wherever it puts you.
@@ -57,17 +57,30 @@ export class Auth extends Surface {
     );
   }
 
-  /// Walk in off the login screen with an invite. Settles on the form
-  /// rather than the chrome: an invited signup activates immediately and
-  /// pops back to it prefilled, `signup-result` being the pending path.
-  async signUpViaForm(who: { username: string; password: string; invite: string }) {
+  /// Open a link somebody was sent, an invite's or a request's. At this
+  /// stack's address, since the server writes one under its public one.
+  async openJoinLink(link: string, shows: Locator) {
+    const { pathname, hash } = new URL(link, 'http://stack.invalid');
+    await this.ctx.page.goto(pathname + hash);
+    await shows.waitFor({ timeout: T.nav });
+  }
+
+  /// Fill in the form somebody joins or asks to join by, `note` being for
+  /// whoever decides a request.
+  async fillJoinForm(who: { username: string; password: string; note?: string }) {
     const page = this.ctx.page;
-    const field = (id: string) => page.locator(sem(id));
-    await clickThrough(field(SemanticsIds.signupOpen), field(SemanticsIds.signupUsername));
-    await typeInto(page, field(SemanticsIds.signupUsername), who.username);
-    await typeInto(page, field(SemanticsIds.signupPassword), who.password);
-    await typeInto(page, field(SemanticsIds.signupInviteToken), who.invite);
-    await clickThrough(field(SemanticsIds.signupSubmit), field(SemanticsIds.loginUsername));
+    await typeInto(page, this.control(SemanticsIds.joinUsername), who.username);
+    await typeInto(page, this.control(SemanticsIds.joinPassword), who.password);
+    await typeInto(page, this.control(SemanticsIds.joinConfirm), who.password);
+    if (who.note !== undefined) {
+      await typeInto(page, this.control(SemanticsIds.joinNote), who.note);
+    }
+  }
+
+  /// Send it, and wait for what follows: the chrome for an invite, the
+  /// request's status for a request.
+  async submitJoinForm(lands: Locator) {
+    await clickThrough(this.control(SemanticsIds.joinSubmit), lands);
   }
 
   /// The first-run wizard: name the administrator a server has none of

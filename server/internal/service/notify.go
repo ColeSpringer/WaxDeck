@@ -32,8 +32,8 @@ type NotifyEvent struct {
 // first. The reserved "test" event never appears here: per-target
 // tests bypass event selection by construction.
 var notifyEventCatalog = []NotifyEvent{
-	{Name: "signup-requested", Scope: NotifyScopeServer,
-		Description: "A new account request is waiting for approval."},
+	{Name: "join-requested", Scope: NotifyScopeServer,
+		Description: "Somebody asked to join and is waiting for approval."},
 	{Name: "backup-completed", Scope: NotifyScopeServer,
 		Description: "A backup saved everything it was asked for."},
 	{Name: "backup-failed", Scope: NotifyScopeServer,
@@ -56,6 +56,8 @@ var notifyEventCatalog = []NotifyEvent{
 		Description: "An upload or acquisition identified confidently enough to file itself, with no review."},
 	{Name: "playlist-synced", Scope: NotifyScopeUser,
 		Description: "A synced playlist pulled in changes from its source, or its syncing kept failing and was suspended."},
+	{Name: "invite-used", Scope: NotifyScopeUser,
+		Description: "Somebody joined with an invite you made."},
 	{Name: "job-finished", Scope: NotifyScopeUser,
 		Description: "A library job you started finished: a scan, an analysis, an enrichment or organize run, or emptying the trash."},
 	{Name: "job-failed", Scope: NotifyScopeUser,
@@ -538,6 +540,7 @@ type notifyOptions struct {
 	targetPID string
 	readFor   string
 	once      bool
+	outbound  bool
 }
 
 // NotifyKey folds the emit into each inbox's one unresolved row for key
@@ -563,6 +566,12 @@ func NotifyReadFor(userID string) NotifyOption {
 // news of something that happens once, which a redone step may emit again.
 func notifyOnce() NotifyOption {
 	return func(o *notifyOptions) { o.once = true }
+}
+
+// notifyOutbound queues a server-scope emit to its targets and files no
+// inbox row: for an event whose row is kept some other way.
+func notifyOutbound() NotifyOption {
+	return func(o *notifyOptions) { o.outbound = true }
 }
 
 func applyNotifyOptions(opts []NotifyOption) notifyOptions {
@@ -672,7 +681,9 @@ func (l *Integrations) EmitServerNotification(ctx context.Context, event, title,
 		// The inbox is the administrator's own record of what the
 		// server did, so it is written for every enabled admin whether
 		// or not they configured a destination.
-		l.recordNotification(ctx, uid, event, title, body, o.targetPID, now, o)
+		if !o.outbound {
+			l.recordNotification(ctx, uid, event, title, body, o.targetPID, now, o)
+		}
 		l.deliverTo(ctx, uid, event, title, body, o.targetPID, now)
 	}
 }
@@ -727,9 +738,8 @@ func (l *Integrations) notificationLink(event, targetPID string) string {
 	switch event {
 	case "review-ready":
 		path = "/review"
-	case "signup-requested":
-		// The users screen on its requests, as the app's own row opens it.
-		path = "/admin/users?view=requests"
+	case "join-requested", "invite-used":
+		path = "/admin/people"
 	case "backup-completed", "backup-failed":
 		path = "/admin/backups"
 	case "catalog-reset":

@@ -23,11 +23,12 @@ abstract interface class WaxDeckRepository implements WaxDeckApi, MediaUrlsApi {
   String get baseUrl;
 
   /// Bearer token applied to every request. [login], [bootstrap],
-  /// [oidcExchange], and [refreshToken] set it: the first three unless a
-  /// sign-out was asked while they were out, the last only while the
-  /// token it was asked with is still the one held; native clients
-  /// persist it and restore it here before the startup session probe. Web
-  /// builds leave it null and rely on the HttpOnly session cookie.
+  /// [oidcExchange], [join] by an invite, and [refreshToken] set it: the
+  /// first four unless a sign-out was asked while they were out, the last
+  /// only while the token it was asked with is still the one held; native
+  /// clients persist it and restore it here before the startup session
+  /// probe. Web builds leave it null and rely on the HttpOnly session
+  /// cookie.
   abstract String? authToken;
 
   /// Ends the session [token] presents, as [logout] ends the one this
@@ -614,6 +615,37 @@ class WaxDeckClient extends _WaxDeckCalls
       'login',
       (v, at) => _signedIn(wireObject(v, at), asked),
     );
+  });
+
+  /// With an invite the answer signs in, as [login]'s does; a request to
+  /// join holds no session and changes none.
+  @override
+  Future<JoinResult> join({
+    required String username,
+    required String password,
+    String? displayName,
+    String? inviteToken,
+    String? note,
+    String? deviceName,
+  }) => _guard(() async {
+    final asked = _signOuts;
+    final response = await _join(
+      body: JoinSubmission(
+        username: username,
+        password: password,
+        displayName: displayName,
+        inviteToken: inviteToken,
+        note: note,
+        deviceName: deviceName,
+      ),
+    );
+    return _decode(response, 'join', (v, at) {
+      final json = wireObject(v, at);
+      if (json['session'] case final session?) {
+        _signedIn(wireObject(session, '$at.session'), asked);
+      }
+      return decodeJoinResult(json, _wire);
+    });
   });
 
   @override

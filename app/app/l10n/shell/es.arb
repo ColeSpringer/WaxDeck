@@ -30,6 +30,7 @@
   "shellCommandVolumeDown": "Bajar el volumen",
   "shellCommandVolumeUp": "Subir el volumen",
   "shellNavAdmin": "Administración",
+  "shellNavAdminWaiting": "{count, plural, =1{1 persona espera para entrar} other{{count} personas esperan para entrar}}",
   "shellNavAlbums": "Álbumes",
   "shellNavArtists": "Artistas",
   "shellNavAuthors": "Autores",

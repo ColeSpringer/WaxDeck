@@ -5,7 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:waxdeck/src/admin/backups_screen.dart';
-import 'package:waxdeck/src/admin/users_screen.dart';
 import 'package:waxdeck/src/providers.dart';
 import 'package:waxdeck/src/settings/client_prefs.dart';
 import 'package:waxdeck/src/settings/settings_registry.dart';
@@ -215,10 +214,6 @@ final _bareTextScreens = <String, ({Widget screen, String text})>{
   'in a WaxScaffold body': (
     screen: const BackupsScreen(),
     text: 'No backups yet',
-  ),
-  'under a Scaffold of its own': (
-    screen: const UsersScreen(view: UsersView.invites),
-    text: 'No invites yet',
   ),
 };
 

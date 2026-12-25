@@ -49,11 +49,8 @@ enum NotificationKind {
     WaxRoute.admin,
     isHint: true,
   ),
-  signupRequested(
-    'signup-requested',
-    WaxIcons.hourglass,
-    WaxRoute.userRequests,
-  ),
+  joinRequested('join-requested', WaxIcons.hourglass, WaxRoute.people),
+  inviteUsed('invite-used', WaxIcons.addPerson, WaxRoute.people),
   backupCompleted('backup-completed', WaxIcons.success, WaxRoute.backups),
   backupFailed('backup-failed', WaxIcons.warning, WaxRoute.backups),
   catalogReset('catalog-reset', WaxIcons.warning, WaxRoute.libraries),
@@ -106,7 +103,7 @@ enum NotificationKind {
   /// done, where another kind resolved by a deletion keeps its own.
   bool get isQueue =>
       this == NotificationKind.reviewReady ||
-      this == NotificationKind.signupRequested;
+      this == NotificationKind.joinRequested;
 
   /// Whether news of this kind is about one entity rather than about a
   /// surface - which is what makes a pid worth recording, what
@@ -138,7 +135,8 @@ enum NotificationKind {
     NotificationKind.reviewReady ||
     NotificationKind.reviewQueue => l10n.bellSurfaceReview,
     NotificationKind.download => l10n.bellSurfaceDownloads,
-    NotificationKind.signupRequested => l10n.bellSurfaceAccounts,
+    NotificationKind.joinRequested ||
+    NotificationKind.inviteUsed => l10n.bellSurfacePeople,
     NotificationKind.backupCompleted ||
     NotificationKind.backupFailed => l10n.bellSurfaceBackups,
     NotificationKind.catalogReset => l10n.bellSurfaceLibraries,
@@ -279,7 +277,7 @@ class WaxNotification {
   final int count;
 
   /// Whether what the row reports has been dealt with: a queue emptied, a
-  /// signup decided, the playlist or subscription it names deleted. A
+  /// request to join decided, the playlist or subscription it names deleted. A
   /// resolved row never navigates.
   final bool resolved;
 
@@ -453,8 +451,8 @@ class LocalNotifications extends Notifier<List<WaxNotification>> {
   /// news points at the queue and is dealt with by opening an entry in
   /// it; a show's news is dealt with by opening one of its episodes.
   /// Neither is the row's own location, and both are unmistakably "I
-  /// went and looked". A query names a view of a screen (the signup
-  /// requests), which the screen's other views do not deal with.
+  /// went and looked". A query names a view of a screen (who waits to
+  /// join), which the screen's other views do not deal with.
   static bool under(String location, String target) {
     final at = Uri.parse(location);
     final to = Uri.parse(target);

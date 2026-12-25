@@ -1073,32 +1073,58 @@ mixin _AuthCalls on _WaxDeckTransport implements AuthApi {
     validateStatus: validateStatus,
   );
 
-  Future<Response<Object?>> _signup({required SignupRequest body}) => _send(
+  Future<Response<Object?>> _join({
+    required JoinSubmission body,
+    CancelToken? cancelToken,
+    ProgressCallback? onSendProgress,
+    bool Function(int?)? validateStatus,
+    Map<String, Object?>? extra,
+  }) => _send(
     'POST',
-    '/auth/signup',
-    body: encodeSignupRequest(body),
+    '/auth/join',
+    body: encodeJoinSubmission(body),
     contentType: 'application/json',
+    extra: extra,
+    cancelToken: cancelToken,
+    onSendProgress: onSendProgress,
+    validateStatus: validateStatus,
   );
 
+  Future<Response<Object?>> _previewInvite({required InviteToken body}) =>
+      _send(
+        'POST',
+        '/auth/join/preview',
+        body: encodeInviteToken(body),
+        contentType: 'application/json',
+      );
+
   @override
-  Future<SignupResult> signup({
-    required String username,
-    required String password,
-    String? displayName,
-    String? inviteToken,
-  }) => _guard(() async {
-    final response = await _signup(
-      body: SignupRequest(
-        username: username,
-        password: password,
-        displayName: displayName,
-        inviteToken: inviteToken,
-      ),
+  Future<InvitePreview> previewInvite(String token) => _guard(() async {
+    final response = await _previewInvite(body: InviteToken(token: token));
+    return _decode(
+      response,
+      'previewInvite',
+      (v, at) => decodeInvitePreview(wireObject(v, at), _wire),
+    );
+  });
+
+  Future<Response<Object?>> _getJoinStatus({required JoinStatusQuery body}) =>
+      _send(
+        'POST',
+        '/auth/join/status',
+        body: encodeJoinStatusQuery(body),
+        contentType: 'application/json',
+      );
+
+  @override
+  Future<JoinStatus> joinStatus(String secret) => _guard(() async {
+    final response = await _getJoinStatus(
+      body: JoinStatusQuery(secret: secret),
     );
     return _decode(
       response,
-      'signup',
-      (v, at) => decodeSignupResult(wireObject(v, at), _wire),
+      'getJoinStatus',
+      (v, at) => decodeJoinStatus(wireObject(v, at), _wire),
     );
   });
 
@@ -5977,49 +6003,56 @@ mixin _UsersCalls on _WaxDeckTransport implements UsersApi {
     await _revokeUserSessions(userId);
   });
 
-  Future<Response<Object?>> _listSignupRequests({
+  Future<Response<Object?>> _listJoinRequests({
+    String? state = 'waiting',
     String? cursor,
     int? limit = 100,
   }) => _send(
     'GET',
     '/users/requests',
-    query: {'cursor': ?cursor, 'limit': ?limit},
+    query: {'state': ?state, 'cursor': ?cursor, 'limit': ?limit},
   );
 
   @override
-  Future<UserPage> listSignupRequests({String? cursor, int? limit}) => _guard(
-    () async {
-      final response = await _listSignupRequests(cursor: cursor, limit: limit);
-      return _decode(
-        response,
-        'listSignupRequests',
-        (v, at) => decodeUserPage(wireObject(v, at), _wire),
-      );
-    },
-  );
+  Future<JoinRequestPage> listJoinRequests({
+    String? state,
+    String? cursor,
+    int? limit,
+  }) => _guard(() async {
+    final response = await _listJoinRequests(
+      state: state,
+      cursor: cursor,
+      limit: limit,
+    );
+    return _decode(
+      response,
+      'listJoinRequests',
+      (v, at) => decodeJoinRequestPage(wireObject(v, at), _wire),
+    );
+  });
 
-  Future<Response<Object?>> _approveSignupRequest(
-    String userId, {
-    SignupApproval? body,
+  Future<Response<Object?>> _approveJoinRequest(
+    String requestId, {
+    JoinApproval? body,
   }) => _send(
     'POST',
-    '/users/requests/${Uri.encodeComponent(userId)}/approve',
-    body: body == null ? null : encodeSignupApproval(body),
+    '/users/requests/${Uri.encodeComponent(requestId)}/approve',
+    body: body == null ? null : encodeJoinApproval(body),
     contentType: 'application/json',
   );
 
   @override
-  Future<UserAccount> approveSignupRequest(
-    String userId, {
+  Future<UserAccount> approveJoinRequest(
+    String requestId, {
     List<String>? roles,
     LibraryAccess? libraryAccess,
     Permissions? permissions,
     bool? uploadEnabled,
     int? uploadQuotaBytes,
   }) => _guard(() async {
-    final response = await _approveSignupRequest(
-      userId,
-      body: SignupApproval(
+    final response = await _approveJoinRequest(
+      requestId,
+      body: JoinApproval(
         roles: roles,
         libraryAccess: libraryAccess,
         permissions: permissions,
@@ -6029,18 +6062,26 @@ mixin _UsersCalls on _WaxDeckTransport implements UsersApi {
     );
     return _decode(
       response,
-      'approveSignupRequest',
+      'approveJoinRequest',
       (v, at) => decodeUserAccount(wireObject(v, at), _wire),
     );
   });
 
-  Future<Response<Object?>> _rejectSignupRequest(String userId) =>
-      _send('POST', '/users/requests/${Uri.encodeComponent(userId)}/reject');
+  Future<Response<Object?>> _declineJoinRequest(
+    String requestId, {
+    JoinDecline? body,
+  }) => _send(
+    'POST',
+    '/users/requests/${Uri.encodeComponent(requestId)}/decline',
+    body: body == null ? null : encodeJoinDecline(body),
+    contentType: 'application/json',
+  );
 
   @override
-  Future<void> rejectSignupRequest(String userId) => _guard(() async {
-    await _rejectSignupRequest(userId);
-  });
+  Future<void> declineJoinRequest(String requestId, {String? reason}) =>
+      _guard(() async {
+        await _declineJoinRequest(requestId, body: JoinDecline(reason: reason));
+      });
 
   Future<Response<Object?>> _listInvites() => _send('GET', '/invites');
 
@@ -6068,8 +6109,9 @@ mixin _UsersCalls on _WaxDeckTransport implements UsersApi {
     LibraryAccess? libraryAccess,
     Permissions? permissions,
     bool? uploadEnabled,
+    int? uploadQuotaBytes,
     int? maxUses,
-    DateTime? expiresAt,
+    int? expiresInDays,
   }) => _guard(() async {
     final response = await _createInvite(
       body: InviteCreate(
@@ -6078,8 +6120,9 @@ mixin _UsersCalls on _WaxDeckTransport implements UsersApi {
         libraryAccess: libraryAccess,
         permissions: permissions,
         uploadEnabled: uploadEnabled,
+        uploadQuotaBytes: uploadQuotaBytes,
         maxUses: maxUses,
-        expiresAt: expiresAt,
+        expiresInDays: expiresInDays,
       ),
     );
     return _decode(
@@ -6089,8 +6132,56 @@ mixin _UsersCalls on _WaxDeckTransport implements UsersApi {
     );
   });
 
-  Future<Response<Object?>> _revokeInvite(String inviteId) =>
+  Future<Response<Object?>> _updateInvite(
+    String inviteId, {
+    required InviteUpdate body,
+  }) => _send(
+    'PATCH',
+    '/invites/${Uri.encodeComponent(inviteId)}',
+    body: encodeInviteUpdate(body),
+    contentType: 'application/json',
+  );
+
+  @override
+  Future<Invite> updateInvite(
+    String inviteId, {
+    int? maxUses,
+    int? expiresInDays,
+  }) => _guard(() async {
+    final response = await _updateInvite(
+      inviteId,
+      body: InviteUpdate(maxUses: maxUses, expiresInDays: expiresInDays),
+    );
+    return _decode(
+      response,
+      'updateInvite',
+      (v, at) => decodeInvite(wireObject(v, at), _wire),
+    );
+  });
+
+  Future<Response<Object?>> _deleteInvite(String inviteId) =>
       _send('DELETE', '/invites/${Uri.encodeComponent(inviteId)}');
+
+  @override
+  Future<void> deleteInvite(String inviteId) => _guard(() async {
+    await _deleteInvite(inviteId);
+  });
+
+  Future<Response<Object?>> _reissueInvite(String inviteId) =>
+      _send('POST', '/invites/${Uri.encodeComponent(inviteId)}/reissue');
+
+  @override
+  Future<InviteCreated> reissueInvite(String inviteId) => _guard(() async {
+    final response = await _reissueInvite(inviteId);
+    return _decode(
+      response,
+      'reissueInvite',
+      (v, at) => decodeInviteCreated(wireObject(v, at), _wire),
+    );
+  });
+
+  Future<Response<Object?>> _revokeInvite(String inviteId) =>
+      _send('POST', '/invites/${Uri.encodeComponent(inviteId)}/revoke');
 
   @override
   Future<void> revokeInvite(String inviteId) => _guard(() async {

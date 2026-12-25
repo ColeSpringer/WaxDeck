@@ -408,6 +408,13 @@ components:
             changed, from anywhere, so re-read `GET /libraries`.
 
 
+            `people` carries no `pid` and reaches administrators:
+            somebody asked to join or was answered, an invite was made,
+            changed or used, or an account was made, changed or deleted,
+            so re-read `GET /users/requests`, `GET /invites` and
+            `GET /users`.
+
+
             `server` carries no `pid`: what `GET /health` reports moved
             (the streaming engine went away or came back), so re-read it.
             It reaches every signed-in account.
@@ -435,8 +442,8 @@ components:
 
             `notification` (`pid` is the inbox row that changed;
             refetch `GET /users/me/notifications`) fires when a row is
-            added, folds, is recounted (`review-ready`'s count moving
-            either way) or resolves, whether or not the account has a
+            added, folds, is recounted (a `review-ready` or
+            `join-requested` count moving either way) or resolves, whether or not the account has a
             delivery target for the event; marking rows read and deleting
             them fire nothing.
 
@@ -454,7 +461,7 @@ components:
           description: >
             The item, show, book, playlist, or job the event is about
             (absent for `prefs`, `account`, `health`, `libraries`,
-            `server`, and `listens`).
+            `people`, `server`, and `listens`).
           example: tr-01JZX5N8QW3F4V9T2B7KD3M9R6
         playState:
           $ref: "#/components/schemas/PlayState"

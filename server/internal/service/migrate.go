@@ -438,8 +438,8 @@ type migrationQueued struct {
 // migrationTarget resolves the account the writes land on, and its name.
 // Empty means the caller, which is the household administrator moving
 // their own library; anything else has to be an account that can actually
-// hold play state, so a disabled one and a signup nobody approved are
-// refused here rather than at run time.
+// hold play state, so a disabled one is refused here rather than at run
+// time.
 func (l *Migrate) migrationTarget(ctx context.Context, uc *UserCtx, accountID string) (string, string, error) {
 	id := strings.TrimSpace(accountID)
 	if id == "" || id == uc.ID {
@@ -457,9 +457,6 @@ func (l *Migrate) migrationTarget(ctx context.Context, uc *UserCtx, accountID st
 	}
 	if u.Disabled {
 		return "", "", errInvalid("that account is disabled")
-	}
-	if u.Pending {
-		return "", "", errInvalid("that signup has not been approved yet")
 	}
 	return u.ID, cmp.Or(u.DisplayName, u.Username), nil
 }
@@ -535,11 +532,6 @@ func (l *Migrate) runMigrationTask(ctx context.Context, t *wdb.ToolTask) error {
 	}
 	if target.Disabled {
 		return fmt.Errorf("%w: the target account is disabled", errToolPermanent)
-	}
-	if target.Pending {
-		// The same refusal the start makes, for the same reason it is
-		// re-read at all: an approval can be revoked while a task waits.
-		return fmt.Errorf("%w: the target signup is not approved", errToolPermanent)
 	}
 	uc, err := l.Grants.UserCtx(ctx, target)
 	if err != nil {

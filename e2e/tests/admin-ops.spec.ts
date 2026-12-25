@@ -7,8 +7,10 @@ import {
   T,
   chooseFromMenu,
   clickThrough,
+  clickUntilGone,
   clickUntilRequested,
   retryCatalogBusy,
+  typeInto,
   wheelIntoView,
 } from './driver';
 import type { components } from './api-types';
@@ -31,7 +33,7 @@ async function backupsDone(api: Api): Promise<Backup[]> {
 
 // The admin-and-ops surface, driven over the API against the live
 // stack: the audit log answering "who deleted this playlist", the
-// backup lifecycle through staged restore, signup requests and
+// backup lifecycle through staged restore, requests to join and
 // invites, the trash round trip, and read-only mode. The UI halves of
 // these surfaces are covered by widget tests; these scenarios pin the
 // contract a real deployment exercises.
@@ -43,8 +45,8 @@ async function backupsDone(api: Api): Promise<Backup[]> {
 // every write on the stack while it is on, and that test now has a
 // project of its own after this one (admin-readonly.spec.ts). What is
 // left needs serializing only where two tests share one surface: the
-// backup set, and the catalog check and its repair - hence two
-// `describe.serial` pairs and the tests that run beside them.
+// backup set, the catalog check and its repair, and who may ask to join -
+// hence three `describe.serial` groups and the tests that run beside them.
 
 test('the audit log answers who deleted a playlist', async ({ app }) => {
   const items = await app.api.get('/library/items', { query: { limit: 5 } });
@@ -488,104 +490,169 @@ test('a data export imports onto another account', async ({ app, otherAccount })
   }
 });
 
-test('signup requests await approval and invites pre-approve', async ({ app }) => {
-  const anon = app.api.as('');
-  const suffix = Date.now().toString(36);
-  const pendingName = `pending-${suffix}`;
-  const invitedName = `invited-${suffix}`;
-  const password = 'password123';
+// Each flips who may join, which is the whole server's, and writes that
+// one setting alone: the backup group beside this one writes its own.
+test.describe.serial('requests to join', () => {
+  test('a request waits for an administrator, and an invite signs its holder in', async ({
+    app,
+  }) => {
+    const anon = app.api.as('');
+    const suffix = Date.now().toString(36);
+    const asking = `asking-${suffix}`;
+    const invited = `invited-${suffix}`;
+    const password = 'password123';
 
-  // Open signup off by default: the door answers forbidden.
-  //
-  // The signup limiter is a per-source-IP budget of five attempts in
-  // fifteen minutes - every outcome burns it, successes included - and
-  // every test on the stack shares one address. The suite spends four of
-  // those five per run: this refusal, the pending signup and the invited
-  // one below, and signup-ui's walk-up. So roughly ONE full run fits in a
-  // quarter of an hour before the next signup is refused 429, and the
-  // spec that meets it is signup-ui, which fails looking like a broken
-  // form rather than like a limiter.
-  //
-  // Under the soak that is survivable: the lockout starts at thirty
-  // seconds and the attempts are spread across a pass. Iterating locally
-  // it is not, and the answer is to restart the stack - the limiter is
-  // in memory. What it is NOT is a reason to stop asserting this: a
-  // closed door answering forbidden is the whole point of the switch.
-  const closed = await anon.raw.post('/auth/signup', {
-    data: { username: pendingName, password },
-  });
-  expect(closed.status()).toBe(403);
+    // Off by default. Asking is held to five attempts in fifteen minutes an
+    // address, a refused one included, and the whole suite is one address
+    // (see e2e/README.md).
+    const closed = await anon.raw.post('/auth/join', { data: { username: asking, password } });
+    expect(closed.status()).toBe(403);
+    expect((await closed.json()).code).toBe('join-refused');
 
-  // Opened here and closed in the `finally`, like the read-only switch
-  // in admin-readonly.spec.ts. It is server-global: a run that dies between the two writes
-  // leaves open signup on for every later run on this stack, and
-  // signup-ui - whose whole subject is the invite path an account meets
-  // when open signup is OFF - then fails somewhere else entirely.
-  const current = await app.api.get('/admin/settings');
-  await app.api.put('/admin/settings', { data: { ...current, signupEnabled: true } });
-  try {
-    // The login screen learns from the public bootstrap probe.
-    expect((await anon.get('/auth/bootstrap')).signupEnabled).toBe(true);
+    await app.api.put('/admin/settings', { data: { joinRequestsEnabled: true } });
+    try {
+      // The sign-in screen learns it from the public bootstrap probe.
+      expect((await anon.get('/auth/bootstrap')).joinRequestsEnabled).toBe(true);
 
-    const signup = await anon.post('/auth/signup', {
-      data: { username: pendingName, password },
+      const asked = await anon.post('/auth/join', {
+        data: { username: asking, password, note: 'from the e2e' },
+      });
+      expect(asked.state).toBe('waiting');
+      expect(asked.session, 'nobody is signed in by asking').toBeUndefined();
+      const status = () =>
+        anon.post('/auth/join/status', { data: { secret: asked.statusSecret! } });
+      expect((await status()).state).toBe('waiting');
+
+      // There is no account yet, and signing in says that rather than that
+      // the password is wrong.
+      const early = await anon.raw.post('/auth/login', { data: { username: asking, password } });
+      expect(early.status()).toBe(403);
+      expect((await early.json()).code).toBe('account-pending');
+
+      const queue = await app.api.get('/users/requests', { query: { limit: 500 } });
+      const waiting = queue.requests.find((r) => r.username === asking);
+      expect(waiting?.note, 'the request waits, with its note').toBe('from the e2e');
+
+      // Turned down, they are told why in both places.
+      await app.api.post('/users/requests/{requestId}/decline', {
+        path: { requestId: waiting!.id },
+        data: { reason: 'one account a person' },
+      });
+      expect(await status()).toMatchObject({ state: 'declined', reason: 'one account a person' });
+      const told = await anon.raw.post('/auth/login', { data: { username: asking, password } });
+      expect(told.status()).toBe(403);
+      expect(await told.json()).toMatchObject({
+        code: 'request-declined',
+        params: { words: 'one account a person' },
+      });
+    } finally {
+      // In a `finally`, or a run that died here would leave it open for the
+      // next one on this stack.
+      await app.api.put('/admin/settings', { data: { joinRequestsEnabled: false } });
+    }
+
+    // An invite works whether or not people can ask.
+    const invite = await app.api.post('/invites', { data: { note: 'e2e invite' } });
+    const joined = await anon.post('/auth/join', {
+      data: { username: invited, password, inviteToken: invite.token },
     });
-    expect(signup.state).toBe('pending');
+    expect(joined.state).toBe('joined');
+    expect(joined.session?.user.username).toBe(invited);
 
-    // Pending accounts cannot log in.
-    const refused = await anon.raw.post('/auth/login', {
-      data: { username: pendingName, password },
+    const listed = (await app.api.get('/invites')).invites.find((iv) => iv.id === invite.id);
+    expect(listed).toMatchObject({
+      state: 'used-up',
+      usedCount: 1,
+      joined: [{ username: invited }],
     });
-    expect(refused.status()).toBe(401);
-
-    const queue = await app.api.get('/users/requests');
-    const pending = (queue.users ?? []).find((u) => u.username === pendingName);
-    expect(pending, 'the request is queued').toBeTruthy();
-    expect(pending!.pending).toBe(true);
-
-    await app.api.post('/users/requests/{userId}/approve', {
-      path: { userId: pending!.id },
-      data: {
-        permissions: {
-          download: true,
-          delete: false,
-          explicitContent: true,
-          sharedOutputs: true,
-          managePodcasts: true,
-        },
-      },
-    });
-    expect(
-      (await anon.raw.post('/auth/login', { data: { username: pendingName, password } })).ok(),
-    ).toBeTruthy();
-
-    // Invites admit immediately, even with open signup back off.
-    await app.api.put('/admin/settings', { data: { ...current, signupEnabled: false } });
-    const invite = await app.api.post('/invites', {
-      data: { note: 'e2e invite', maxUses: 1 },
-    });
-    expect(invite.token).toBeTruthy();
-
-    const invited = await anon.post('/auth/signup', {
-      data: { username: invitedName, password, inviteToken: invite.token },
-    });
-    expect(invited.state).toBe('active');
-    expect(
-      (await anon.raw.post('/auth/login', { data: { username: invitedName, password } })).ok(),
-    ).toBeTruthy();
-
-    // The list shows the spent invite without its token.
-    const listed = ((await app.api.get('/invites')).invites ?? []).find(
-      (iv) => iv.id === invite.id,
-    );
-    expect(listed!.usedCount).toBe(1);
-    // The contract does not give a listed invite a token at all, so this
-    // is belt to the compiler's braces: what a spent invite must never do
-    // is hand its secret back to a listing.
+    // The contract gives a listed invite no token, so this is belt to the
+    // compiler's braces.
     expect(Object.keys(listed!), 'a listed invite carries no token').not.toContain('token');
-  } finally {
-    await app.api.put('/admin/settings', { data: { ...current, signupEnabled: false } });
-  }
+  });
+
+  test('somebody asks from the sign-in screen, is let in from People, and signs in', async ({
+    app,
+    device,
+  }) => {
+    test.setTimeout(J.long);
+    const username = `newcomer-${Date.now().toString(36)}`;
+    const password = 'password123';
+    // Open from before, so the row has to arrive by itself.
+    await app.nav.enter('adminPeople');
+    await app.api.put('/admin/settings', { data: { joinRequestsEnabled: true } });
+    try {
+      const visitor = await device({ signedOut: true });
+      await visitor.auth.enterLogin();
+      await clickThrough(
+        visitor.auth.control(SemanticsIds.joinOpen),
+        visitor.auth.control(SemanticsIds.joinUsername),
+      );
+      await visitor.auth.fillJoinForm({ username, password, note: 'from next door' });
+      await visitor.auth.submitJoinForm(visitor.auth.control(SemanticsIds.joinStatus('waiting')));
+
+      const { requests } = await app.api.get('/users/requests', { query: { limit: 500 } });
+      const id = requests.find((r) => r.username === username)?.id;
+      expect(id, 'the request is filed').toBeTruthy();
+      const approve = app.admin.control(SemanticsIds.requestApprove(id!));
+      const confirm = app.admin.control(SemanticsIds.requestApproveConfirm);
+      await app.admin.intoView(approve);
+      await clickThrough(approve, confirm);
+      await clickUntilGone(confirm);
+
+      // Their page asks again by itself.
+      await expect(visitor.auth.control(SemanticsIds.joinStatus('approved'))).toBeVisible({
+        timeout: T.fetch,
+      });
+      await clickThrough(
+        visitor.auth.control(SemanticsIds.joinSignIn),
+        visitor.auth.field('password'),
+      );
+      // The name is filled in.
+      await typeInto(visitor.page, visitor.auth.field('password'), password);
+      await clickThrough(visitor.auth.submit(), visitor.shell.region());
+      expect((await visitor.auth.session()).user?.username).toBe(username);
+    } finally {
+      await app.api.put('/admin/settings', { data: { joinRequestsEnabled: false } });
+    }
+  });
+
+  test('somebody new to single sign-on waits too, where the server says so', async ({
+    app,
+    device,
+  }) => {
+    test.setTimeout(J.long);
+    // The test provider knows one person, whom the identity spec gave an
+    // account: without it they are new again.
+    const known = await app.api.get('/users', { query: { limit: 500 } });
+    const before = known.users.find((u) => u.username === 'gandalf');
+    if (before) await app.api.raw.delete('/users/{userId}', { path: { userId: before.id } });
+
+    await app.api.put('/admin/settings', { data: { ssoApproval: true } });
+    try {
+      const visitor = await device({ signedOut: true });
+      await visitor.auth.enterLogin();
+      const who = { username: 'gandalf', password: 'mithrandir-e2e' };
+      const provider = /127\.0\.0\.1:4419\/authorize/;
+      await visitor.sso.signIn('testidp', who, provider, {
+        lands: visitor.auth.control(SemanticsIds.joinStatus('waiting')),
+      });
+      expect(await visitor.page.evaluate(() => location.pathname + location.hash)).toBe('/join');
+
+      const { requests } = await app.api.get('/users/requests', { query: { limit: 500 } });
+      const asked = requests.find((r) => r.username === 'gandalf');
+      expect(asked?.provider).toBe('testidp');
+      await app.api.post('/users/requests/{requestId}/approve', {
+        path: { requestId: asked!.id },
+        data: {},
+      });
+      const signIn = visitor.auth.control(SemanticsIds.joinSignIn);
+      await expect(signIn).toBeVisible({ timeout: T.fetch });
+      await visitor.sso.signIn('testidp', who, provider, { from: signIn });
+      expect((await visitor.auth.session()).user?.username).toBe('gandalf');
+    } finally {
+      await app.api.put('/admin/settings', { data: { ssoApproval: false } });
+    }
+  });
 });
 
 test('deleted items land in the trash and restore cleanly', async ({ app }) => {

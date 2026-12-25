@@ -245,7 +245,7 @@ export default defineConfig({
     // ui.spec.ts, and one test running twice at once aliases.
     {
       name: 'motion-smoke',
-      // Anchored both ends or it also matches signup-ui.spec.ts.
+      // Anchored both ends or it also matches perf-ui.spec.ts.
       testMatch: /[\\/]ui\.spec\.ts$/,
       dependencies: ['mutators-engine'],
       ...motion('no-preference'),

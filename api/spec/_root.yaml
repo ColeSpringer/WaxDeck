@@ -52,8 +52,8 @@ info:
     and split tooling with chapter stamping and progress remapping,
     CUE rip splitting, and library enrichment status and dispatch,
     and the administration surface: granular per-account permissions
-    with tag allow and deny lists, self-serve signup requests with
-    admin approval and invite links, the admin-action audit log,
+    with tag allow and deny lists, invite links and requests to join
+    that an administrator decides, the admin-action audit log,
     scheduled scans, backups, and pruning (cron expressions), backup
     archives with staged restore, the deletion surface and the trash
     (list, restore, empty), read-only library mode, transcoding
@@ -80,8 +80,8 @@ info:
       `lb-` library, `us-` user, `se-` session, `ap-` app password,
       `pl-` playlist, `rs-` radio station, `nt-` notification target,
       `pe-` player endpoint, `ps-` playback session, `rv-` review
-      entry, `up-` upload, `tk-` tool task, `iv-` invite, `bu-` backup
-      archive, `th-` trash entry, `sh-` share link, `nf-` inbox row,
+      entry, `up-` upload, `tk-` tool task, `iv-` invite, `jr-` request
+      to join, `bu-` backup archive, `th-` trash entry, `sh-` share link, `nf-` inbox row,
       `mx-` staged migration export, `tl-` gapless rendering, `fl-` file
       behind an item). A track's
       and a book's prefix follow the item's kind, which can change under
@@ -97,7 +97,11 @@ info:
     - Errors are always the `Error` schema. `code` is a stable machine-readable
       string; currently defined codes: `invalid-request`, `unauthenticated`,
       `forbidden`, `not-found`, `conflict`, `internal`, `rate-limited` (too
-      many attempts; retry later), `stream-stale` (a minted media URL no longer
+      many attempts; retry later), `join-refused` (the server does not let
+      this person in this way: an invite that cannot be used, or a request
+      it does not take), `account-pending` (the credentials are those of a
+      request to join that waits for an administrator), `request-declined`
+      (they are those of one that was turned down), `stream-stale` (a minted media URL no longer
       matches the file on disk, a metadata-only retag included since the
       pin is byte identity, or names one item's HLS rendering at a lossy
       rate above the account's bitrate ceiling as it is now; re-request
@@ -229,12 +233,24 @@ info:
       its end: one of a kind that does, a library's rescan after its
       media changed, or the scan `reconcileLibrary` starts) or
       `reason: job-not-held` (a scan or enrichment run inside a request
-      or another task). Also under `conflict`, a
+      or another task). Also under `conflict`, a name for a new account
+      that is not free carries `reason: username-taken`, or, to an
+      administrator creating one and to somebody joining by an invite,
+      `reason: username-asked-for` when somebody waiting to join has
+      asked for it, a request to join
+      somebody decided already carries `reason: request-decided`, and a
       review decide or a new search of an entry already decided carries
       `reason: decided`, and a review decide, new search or revert of an
       entry, or a delete of its upload, while another of these still
       runs on it carries `reason: busy`, as does that entry's outcome in
-      a bulk decision either way. Under `storage-full`, a backup refused
+      a bulk decision either way. Under `join-refused`, `reason` is
+      `requests-off` (the server takes nobody without an invite),
+      `requests-full` (as many wait as it takes; try again later),
+      `invite-unknown` (no invite of this server's has that token),
+      `invite-revoked`, `invite-expired` or `invite-used` (it made as
+      many accounts as it may), and under `request-declined`, `words` is
+      the reason the administrator gave, as they wrote it. Under
+      `storage-full`, a backup refused
       for want of room carries `needBytes` and `freeBytes`, and under
       `storage-unwritable`, `reason: backup-folder` says the folder
       backups are kept in refused it. Under `source-refused`,

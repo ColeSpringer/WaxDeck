@@ -17,6 +17,9 @@ models:
       backupPlan: {default: {}}
       backupAudioKeepCount: {default: 1}
       backupAudioKeepBytes: {default: 0}
+      # The constructor's defaults only: decode still requires both.
+      joinRequestLimit: {default: 20}
+      ssoApproval: {default: false}
   AdminSettingsChange:
     # The app sets none of these; drop the omit to start.
     omit: [enrichmentWriteTags]
@@ -45,7 +48,7 @@ models:
       series: {default: []}
   BootstrapStatus:
     fields:
-      signupEnabled: {default: false}
+      joinRequestsEnabled: {default: false}
   BulkEditResult:
     fields:
       skipped: {default: []}
@@ -187,13 +190,20 @@ models:
       excludePids: {omitEmpty: true}
   Invite:
     fields:
+      # The constructor's defaults only: decode still requires them.
+      state: {default: live}
+      joined: {default: []}
       roles: {default: []}
       uploadEnabled: {default: false}
       usedCount: {default: 0}
-      revoked: {default: false}
   InviteCreate:
     fields:
       maxUses: {serverDefault: true}
+      expiresInDays: {serverDefault: true}
+  InvitePreview:
+    fields:
+      roles: {default: []}
+      uploadEnabled: {default: false}
   Item: {as: ItemDetail}
   ItemMetadata:
     fields:
@@ -461,7 +471,6 @@ models:
   UserAccount:
     fields:
       disabled: {default: false}
-      pending: {default: false}
       permissions: {default: {}}
       hasPassword: {default: true}
   Waveform:
@@ -503,6 +512,9 @@ enums:
   EntityCard.kind: {fallback: drop}
   EntityRenameResult.outcome: {as: EntityRenameOutcome, fallback: renamed}
   FacetSort: {}
+  # An invite this build cannot tell the state of is not one to hand over.
+  Invite.state: {as: InviteState, fallback: revoked}
+  JoinRequestState: {fallback: waiting}
   MediaType: {fallback: music}
   MetadataCommitPart.part: {as: MetadataCommitPartKind, add: [unknown], fallback: unknown}
   MetadataCommitPart.status: {as: MetadataCommitStatus, add: [unknown], fallback: unknown}
@@ -669,6 +681,7 @@ operations:
   getRadioStationLogo: {skip: true}
   getReviewCandidateArt: {skip: true}
   getReviewEntryArt: {skip: true}
+  getJoinStatus: {as: joinStatus, positional: [secret]}
   getSession: {hand: true}
   # No staged restore is a state, not an error, for callers.
   getStagedRestore: {nullOn: [404]}
@@ -693,6 +706,7 @@ operations:
     named: [partial, name]
     params:
       partial: {omitFalse: true}
+  join: {hand: true}
   lastfmCallback: {skip: true}
   listAppPasswords: {unwrap: appPasswords}
   listBackups: {unwrap: backups}
@@ -746,6 +760,7 @@ operations:
   previewEnrichItem:
     params:
       proposal: {omit: true}
+  previewInvite: {positional: [token]}
   previewOrganize: {hand: true}
   previewOrganizeProfile:
     params:

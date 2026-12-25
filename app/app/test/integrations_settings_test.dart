@@ -891,7 +891,7 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.byKey(const ValueKey('notify-event-signup-requested')),
+      find.byKey(const ValueKey('notify-event-join-requested')),
       findsNothing,
     );
     await tester.tap(find.text('Cancel'));
@@ -903,7 +903,7 @@ void main() {
     await tester.tap(find.bySemanticsIdentifier(SemanticsIds.notifyTargetAdd));
     await tester.pumpAndSettle();
     expect(
-      find.byKey(const ValueKey('notify-event-signup-requested')),
+      find.byKey(const ValueKey('notify-event-join-requested')),
       findsOneWidget,
     );
     expect(find.text('Server events'), findsOneWidget);
@@ -913,36 +913,43 @@ void main() {
   testWidgets("a listener's checklist leaves out the administrators' work", (
     tester,
   ) async {
-    // Only an administrator starts a scan or a health fix, so only one
-    // is ever told how it ended.
-    const work = NotifyEvent(
-      name: 'job-finished',
-      scope: 'user',
-      description: 'A library job you started finished.',
-    );
+    // Only an administrator starts a scan or a health fix, or makes an
+    // invite, so only one is ever told how it ended or who used it.
+    const work = [
+      NotifyEvent(
+        name: 'job-finished',
+        scope: 'user',
+        description: 'A library job you started finished.',
+      ),
+      NotifyEvent(
+        name: 'invite-used',
+        scope: 'user',
+        description: 'Somebody joined with your invite.',
+      ),
+    ];
+    Finder rowOf(NotifyEvent event) =>
+        find.byKey(ValueKey('notify-event-${event.name}'));
     final repo = FakeRepository()
-      ..notifyEvents = [...FakeRepository().notifyEvents, work];
+      ..notifyEvents = [...FakeRepository().notifyEvents, ...work];
     await _mount(tester, repo, const PersonalNotificationTargetsSection());
     await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsIdentifier(SemanticsIds.notifyTargetAdd));
     await tester.pumpAndSettle();
-    expect(
-      find.byKey(const ValueKey('notify-event-job-finished')),
-      findsNothing,
-    );
+    for (final event in work) {
+      expect(rowOf(event), findsNothing, reason: event.name);
+    }
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
 
     final adminRepo = _adminRepo()
-      ..notifyEvents = [...FakeRepository().notifyEvents, work];
+      ..notifyEvents = [...FakeRepository().notifyEvents, ...work];
     await _mount(tester, adminRepo, const PersonalNotificationTargetsSection());
     await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsIdentifier(SemanticsIds.notifyTargetAdd));
     await tester.pumpAndSettle();
-    expect(
-      find.byKey(const ValueKey('notify-event-job-finished')),
-      findsOneWidget,
-    );
+    for (final event in work) {
+      expect(rowOf(event), findsOneWidget, reason: event.name);
+    }
   });
 
   testWidgets('the server section edits server-scope targets only', (
@@ -963,7 +970,7 @@ void main() {
 
     // Server-scope editors list server events only, flat.
     expect(
-      find.byKey(const ValueKey('notify-event-signup-requested')),
+      find.byKey(const ValueKey('notify-event-join-requested')),
       findsOneWidget,
     );
     expect(
@@ -980,7 +987,7 @@ void main() {
       find.byKey(const ValueKey('notify-config-url')),
       'https://hooks.example.net/ops',
     );
-    await tester.tap(_eventSwitch('signup-requested'));
+    await tester.tap(_eventSwitch('join-requested'));
     await tester.pump();
     await tester.tap(find.byKey(const Key('notify-target-save')));
     await tester.pumpAndSettle();
@@ -989,7 +996,7 @@ void main() {
     expect(repo.serverNotificationTargets.single.scope, 'server');
     expect(repo.serverNotificationTargets.single.kind, 'webhook');
     expect(repo.serverNotificationTargets.single.enabledEvents, [
-      'signup-requested',
+      'join-requested',
     ]);
   });
 

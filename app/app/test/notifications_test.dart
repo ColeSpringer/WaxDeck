@@ -71,7 +71,8 @@ void main() {
     // `toBeHidden` would pass.
     test('every kind carries the event name it comes from', () {
       const events = <NotificationKind, String>{
-        NotificationKind.signupRequested: 'signup-requested',
+        NotificationKind.joinRequested: 'join-requested',
+        NotificationKind.inviteUsed: 'invite-used',
         NotificationKind.backupCompleted: 'backup-completed',
         NotificationKind.backupFailed: 'backup-failed',
         NotificationKind.catalogReset: 'catalog-reset',
@@ -92,8 +93,9 @@ void main() {
         expect(entry.key.token, entry.value);
         expect(NotificationKind.forEvent(entry.value), entry.key);
       }
-      // A signup request is answered on the users screen's requests.
-      expect(NotificationKind.signupRequested.location, WaxRoute.userRequests);
+      // Both are about somebody on the People screen.
+      expect(NotificationKind.joinRequested.location, WaxRoute.people);
+      expect(NotificationKind.inviteUsed.location, WaxRoute.people);
       // The kinds this client mints for itself: each has a token so a
       // spec can address its row, and no event on the stream is called
       // that.
@@ -260,15 +262,15 @@ void main() {
         'carries it', () {
       bool under(String location, String target) =>
           LocalNotifications.under(location, target);
-      const requests = WaxRoute.userRequests;
+      const requests = WaxRoute.peopleRequests;
       expect(under(requests, requests), isTrue);
       expect(under('$requests&from=bell', requests), isTrue);
-      expect(under(WaxRoute.users, requests), isFalse);
-      expect(under(WaxRoute.userInvites, requests), isFalse);
-      expect(under(WaxRoute.userEdit, requests), isFalse);
+      expect(under(WaxRoute.people, requests), isFalse);
+      expect(under(WaxRoute.peopleInvites, requests), isFalse);
+      expect(under(WaxRoute.personEdit, requests), isFalse);
       // A path-only target keeps its rule, whatever query the location
       // carries.
-      expect(under(requests, WaxRoute.users), isTrue);
+      expect(under(requests, WaxRoute.people), isTrue);
       expect(under('${WaxRoute.review}/rv-1?x=1', WaxRoute.review), isTrue);
       expect(under('${WaxRoute.review}er', WaxRoute.review), isFalse);
     });
@@ -1323,21 +1325,17 @@ void main() {
             resolvedAt: DateTime.now(),
             at: _ago(1),
           ),
-          _inboxRow(
-            'signup-requested',
-            resolvedAt: DateTime.now(),
-            at: _ago(2),
-          ),
+          _inboxRow('join-requested', resolvedAt: DateTime.now(), at: _ago(2)),
           _inboxRow('review-ready', count: 2, at: _ago(3)),
-          _inboxRow('signup-requested', at: _ago(4)),
+          _inboxRow('join-requested', at: _ago(4)),
         ];
         final rows = (await view()).rows;
         final en = AppLocalizationsEn();
         expect(rows.map((r) => r.messageOf(en)), <String>[
           'Review queue cleared',
-          'Request decided',
+          'Nobody is waiting to join',
           '2 waiting for review',
-          'Account request',
+          'Somebody asked to join',
         ]);
         expect(rows[0].glyph, WaxIcons.check);
         expect(rows[1].glyph, WaxIcons.check);
@@ -1448,7 +1446,7 @@ void main() {
     test('Clear completed removes only the resolved rows', () async {
       repo.inbox = <ServerNotification>[
         _inboxRow('review-ready', resolvedAt: DateTime.now()),
-        _inboxRow('signup-requested', resolvedAt: DateTime.now()),
+        _inboxRow('join-requested', resolvedAt: DateTime.now()),
         _inboxRow('backup-completed'),
         _inboxRow('backup-failed', readAt: DateTime.now()),
       ];
@@ -1886,13 +1884,13 @@ void main() {
   });
 
   // Through the real router: it is what reports where the visitor is, and
-  // a location carrying a query is what a signup row points at.
-  testWidgets('arriving at the signup requests marks a signup row read, and '
-      'one that arrives while there', (tester) async {
+  // the People screen is where a request to join is answered.
+  testWidgets('arriving at People marks a request to join read, and one that '
+      'arrives while there', (tester) async {
     final repo = FakeRepository(
       sessionState: const SessionState(authenticated: true, user: _user),
     );
-    final first = _inboxRow('signup-requested');
+    final first = _inboxRow('join-requested');
     repo.inbox = <ServerNotification>[first];
     final container = appContainer(repo: repo);
     await pumpWholeApp(tester, container: container);
@@ -1908,20 +1906,19 @@ void main() {
         .singleWhere((row) => row.id == id)
         .read;
 
-    // The users view is not the requests one.
-    router.go(WaxRoute.users);
+    router.go(WaxRoute.adminShares);
     await tester.pumpAndSettle();
     expect(read(first.id), isFalse);
     expect(repo.inboxEventReads, isEmpty);
 
-    router.go(WaxRoute.userRequests);
+    router.go(WaxRoute.people);
     await tester.pumpAndSettle();
     expect(read(first.id), isTrue);
     expect(repo.inboxEventReads.map((c) => c.events), <List<String>>[
-      <String>['signup-requested'],
+      <String>['join-requested', 'invite-used'],
     ]);
 
-    final next = _inboxRow('signup-requested');
+    final next = _inboxRow('join-requested');
     repo.inbox = <ServerNotification>[next, ...repo.inbox];
     container.invalidate(notificationsProvider);
     await tester.pumpAndSettle();

@@ -15,11 +15,13 @@ import '../radio/radio_controller.dart';
 import '../search/search_controller.dart';
 import '../sync/session_gate.dart';
 import 'credential_store.dart';
+import 'join_link_provider.dart';
 import 'oidc_flow.dart';
+import 'own_join_request.dart';
 import 'owed_revoke.dart';
 
-/// The pre-auth server probe: first-run setup state and whether open
-/// signup is on. Probed only while unauthenticated;
+/// The pre-auth server probe: first-run setup state and whether the
+/// server takes requests to join. Probed only while unauthenticated;
 /// [AuthController.bootstrap] invalidates it once setup completes so a
 /// later logout lands on the login screen. Behind the connect gate the
 /// probe never fires at all: there is no server to ask, and Riverpod's
@@ -36,11 +38,10 @@ final bootstrapRequiredProvider = FutureProvider<bool>(
   (ref) async => (await ref.watch(bootstrapStatusProvider.future)).required,
 );
 
-/// Whether open self-signup is on, for the login screen's affordance
-/// label. Invite-token signups work regardless.
-final signupEnabledProvider = FutureProvider<bool>(
+/// Whether somebody without an invite can ask to join.
+final joinRequestsEnabledProvider = FutureProvider<bool>(
   (ref) async =>
-      (await ref.watch(bootstrapStatusProvider.future)).signupEnabled,
+      (await ref.watch(bootstrapStatusProvider.future)).joinRequestsEnabled,
 );
 
 /// What a session read made of the account the client held when it was
@@ -269,10 +270,14 @@ class AuthController extends AsyncNotifier<SessionState> {
 
   /// Tells the client [session] shows from now: what a session read found
   /// for its account is lent from here on, and nothing made for the
-  /// account before goes out.
+  /// account before goes out. A request to join this device follows under
+  /// that account's name is answered by it.
   void _shows(SessionState session) {
     if (ref.read(apiClientProvider) case final AccountCredentials client) {
       client.shows(session);
+    }
+    if (session.user?.username case final username?) {
+      unawaited(ref.read(ownJoinRequestProvider.notifier).signedIn(username));
     }
   }
 
@@ -953,6 +958,30 @@ class AuthController extends AsyncNotifier<SessionState> {
               deviceName: waxDeckDeviceName,
             ),
       );
+
+  /// Joins by the invite in [inviteToken] and lands signed in. The link in
+  /// hand is dropped as the answer arrives, before the session shows, or
+  /// the page it was on would be kept for the new account.
+  Future<bool> join({
+    required String username,
+    required String password,
+    required String inviteToken,
+    String? displayName,
+  }) {
+    final links = ref.read(joinLinkProvider.notifier);
+    return _signIn(() async {
+      final result = await ref
+          .read(apiClientProvider)
+          .join(
+            username: username,
+            password: password,
+            displayName: displayName,
+            inviteToken: inviteToken,
+            deviceName: waxDeckDeviceName,
+          );
+      return result.session!;
+    }, answered: () => links.drop(InviteLink(inviteToken)));
+  }
 
   /// Creates the first administrator and lands signed in.
   Future<bool> bootstrap({

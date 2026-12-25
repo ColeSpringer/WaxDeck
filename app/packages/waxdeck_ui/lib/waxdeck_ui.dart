@@ -43,6 +43,7 @@ export 'src/components/pick_rows.dart';
 export 'src/components/player_scaffold.dart';
 export 'src/components/progress_bar.dart';
 export 'src/components/prose.dart';
+export 'src/components/qr_code.dart';
 export 'src/components/reading_column.dart';
 export 'src/components/scaffold.dart';
 export 'src/components/screen_reader.dart';

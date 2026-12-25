@@ -529,7 +529,7 @@ List<SettingEntry> settingsEntries(AppLocalizations l10n) => <SettingEntry>[
     adminOnly: true,
   ),
   // The switches themselves live in the console now, but searching
-  // settings for "read-only" or "signup" has to land somewhere, and the
+  // settings for "read-only" or "invites" has to land somewhere, and the
   // row that opens the console is the honest destination: the query is
   // about the server, and this is the way to the server's own screens.
   SettingEntry(

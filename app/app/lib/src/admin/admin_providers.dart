@@ -8,7 +8,7 @@ import '../notifications/notifications_controller.dart';
 import '../providers.dart';
 import '../sync/catalog_writes.dart';
 
-/// Server-wide switches (signup, read-only, backup retention). Shared by
+/// Server-wide switches (requests to join, read-only, backup retention). Shared by
 /// the server settings section and the backups screen's retention
 /// fields, so both see one stored value.
 class AdminSettingsController extends AsyncNotifier<AdminSettings> {
@@ -615,19 +615,6 @@ final thumbnailCacheProvider =
       ThumbnailCacheController.new,
       retry: (_, _) => null,
     );
-
-/// Pending signup requests, oldest first.
-final signupRequestsProvider = FutureProvider<List<UserAccount>>(
-  (ref) async =>
-      (await ref.watch(repositoryProvider).listSignupRequests()).users,
-  retry: retryUnlessRefused,
-);
-
-/// Every invite, live and spent.
-final invitesProvider = FutureProvider<List<Invite>>(
-  (ref) => ref.watch(repositoryProvider).listInvites(),
-  retry: retryUnlessRefused,
-);
 
 /// How often a running pass is asked after: no event says it ended.
 const enrichmentRunningPoll = Duration(seconds: 5);

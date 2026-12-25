@@ -212,11 +212,11 @@ void main() {
     expect(_step(FirstRunStep.warming), findsOneWidget);
 
     await tester.tap(
-      find.bySemanticsIdentifier(SemanticsIds.adminAction('users')),
+      find.bySemanticsIdentifier(SemanticsIds.adminAction('people')),
     );
     await tester.pumpAndSettle();
 
-    final create = find.bySemanticsIdentifier(SemanticsIds.inviteCreate);
+    final create = find.bySemanticsIdentifier(SemanticsIds.personAdd);
     expect(create, findsOneWidget);
     expect(
       GoRouter.of(tester.element(create))
@@ -224,7 +224,7 @@ void main() {
           .currentConfiguration
           .uri
           .toString(),
-      WaxRoute.userInvites,
+      WaxRoute.people,
     );
   });
 

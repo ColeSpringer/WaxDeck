@@ -1,13 +1,15 @@
 package auth
 
 import (
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
 // The policy these tests pin is a product decision rather than an
 // implementation detail: it is what a household actually feels when
-// several people sign in or sign up at once. It had no test, which is
+// several people sign in or ask to join at once. It had no test, which is
 // how the shape of the ladder came to be something you had to read the
 // code to learn - and the `now` seam exists for exactly this.
 
@@ -17,12 +19,22 @@ func newAt(t time.Time) (*RateLimiter, *time.Time) {
 	return l, &clock
 }
 
+// spend makes n attempts, each of which must be let through.
+func spend(t *testing.T, l *RateLimiter, n int, keys ...string) {
+	t.Helper()
+	for i := range n {
+		if !l.Take(keys...) {
+			t.Fatalf("attempt %d of %d was refused", i+1, n)
+		}
+	}
+}
+
 // The first freeAttempts cost nothing, and after them the wait doubles
-// from baseBackoff. Walked the way a handler walks it: ask Allowed, and
-// burn one only when it says yes.
+// from baseBackoff. Walked the way a handler walks it: one refused is not
+// charged.
 func TestBackoffLadder(t *testing.T) {
 	l, clock := newAt(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
-	const key = "signup-ip:198.51.100.7"
+	const key = "join-ip:198.51.100.7"
 
 	want := []time.Duration{
 		0, 0, 0, 0, 0, // freeAttempts, immediate
@@ -40,7 +52,7 @@ func TestBackoffLadder(t *testing.T) {
 	}
 	for i, expect := range want {
 		waited := time.Duration(0)
-		for !l.Allowed(key) {
+		for !l.Take(key) {
 			*clock = clock.Add(time.Second)
 			waited += time.Second
 			if waited > 30*time.Minute {
@@ -50,7 +62,6 @@ func TestBackoffLadder(t *testing.T) {
 		if waited != expect {
 			t.Errorf("attempt %d waited %v, want %v", i+1, waited, expect)
 		}
-		l.Failure(key)
 	}
 }
 
@@ -60,46 +71,82 @@ func TestWindowReset(t *testing.T) {
 	l, clock := newAt(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	const key = "login-ip:198.51.100.7"
 
-	for range freeAttempts {
-		l.Failure(key)
-	}
-	if l.Allowed(key) {
+	spend(t, l, freeAttempts, key)
+	if l.Take(key) {
 		t.Fatal("the key should be locked after freeAttempts failures")
 	}
 	*clock = clock.Add(failureWindow + time.Minute)
-	if !l.Allowed(key) {
-		t.Fatal("the key should be free again once the window has lapsed")
-	}
-	for range freeAttempts - 1 {
-		l.Failure(key)
-		if !l.Allowed(key) {
-			t.Fatal("the counter should have restarted, not resumed")
-		}
-	}
+	// All of them again: the counter restarts, it does not resume.
+	spend(t, l, freeAttempts, key)
 }
 
 // One success releases the key. This is the login path's own valve, and
 // it is why a mistyped password strands nobody: the next correct one
-// clears the address for everyone sharing it. Signup has no equivalent -
-// it burns on every outcome by design - so its budget comes back only
-// with the window.
+// clears the address for everyone sharing it. Asking to join has no
+// equivalent - it burns on every outcome by design - so its budget comes
+// back only with the window.
 func TestSuccessClears(t *testing.T) {
 	l, clock := newAt(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	const key = "login-ip:198.51.100.7"
 
-	for range freeAttempts {
-		l.Failure(key)
-	}
-	if l.Allowed(key) {
+	spend(t, l, freeAttempts, key)
+	if l.Take(key) {
 		t.Fatal("the key should be locked after freeAttempts failures")
 	}
 	l.Success(key)
-	if !l.Allowed(key) {
-		t.Fatal("a success should release the key immediately")
-	}
+	// Released at once, and it stays released.
+	spend(t, l, 1, key)
 	*clock = clock.Add(time.Second)
-	if !l.Allowed(key) {
-		t.Fatal("and it should stay released")
+	spend(t, l, 1, key)
+}
+
+// An attempt is charged as it is made, not as it fails, or as many as can
+// be sent together would all be let through. One that says nothing about
+// whoever made it is given back.
+func TestAttemptsTogetherAreCountedToo(t *testing.T) {
+	l, _ := newAt(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	const ip, name = "login-ip:198.51.100.7", "login-acct:alice"
+
+	var let atomic.Int32
+	var wg sync.WaitGroup
+	for range 50 {
+		wg.Go(func() {
+			if l.Take(ip, name) {
+				let.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if let.Load() != freeAttempts {
+		t.Fatalf("%d of fifty at once were let through, want %d", let.Load(), freeAttempts)
+	}
+	l.GiveBack(ip, name)
+	spend(t, l, 1, ip, name)
+	// Locked by one of its keys, an attempt is charged to none of them.
+	l.Success(ip)
+	if l.Take(ip, name) {
+		t.Fatal("the name should still be locked")
+	}
+	spend(t, l, freeAttempts, ip)
+}
+
+// Somebody whose name was guessed at is not locked out by their own right
+// password: a lock goes with the attempt that set it, past the first too.
+func TestAnAttemptGivenBackLeavesNoLock(t *testing.T) {
+	l, clock := newAt(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	const name = "login-acct:sam"
+
+	spend(t, l, freeAttempts, name)
+	*clock = clock.Add(baseBackoff)
+	for range 3 {
+		spend(t, l, 1, name)
+		l.GiveBack(name)
+	}
+	// The guesses still count: the next that stands is the sixth.
+	spend(t, l, 1, name)
+	*clock = clock.Add(2*baseBackoff - time.Second)
+	if l.Take(name) {
+		t.Fatal("the sixth attempt should lock for twice as long as the fifth")
 	}
 }
 
@@ -107,16 +154,14 @@ func TestSuccessClears(t *testing.T) {
 // noisy address never locks a second one.
 func TestKeysAreIndependent(t *testing.T) {
 	l, _ := newAt(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
-	for range freeAttempts {
-		l.Failure("login-acct:alice")
-	}
-	if l.Allowed("login-acct:alice") {
+	spend(t, l, freeAttempts, "login-acct:alice")
+	if l.Take("login-acct:alice") {
 		t.Fatal("alice should be locked")
 	}
-	if !l.Allowed("login-acct:bob") {
+	if !l.Take("login-acct:bob") {
 		t.Fatal("bob should be untouched by alice's failures")
 	}
-	if !l.Allowed("login-ip:198.51.100.7") {
+	if !l.Take("login-ip:198.51.100.7") {
 		t.Fatal("the address key should be untouched by an account key")
 	}
 }

@@ -42,7 +42,7 @@ func TestPruneLibraryGrants(t *testing.T) {
 	ctx := context.Background()
 	d := openTest(t)
 	for _, id := range []string{"us-1", "us-2"} {
-		if err := d.CreateUser(ctx, mkUser(id, id, nil), false); err != nil {
+		if err := d.CreateUser(ctx, NewUser{User: mkUser(id, id, nil)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -87,7 +87,7 @@ func TestPruneLibraryGrants(t *testing.T) {
 func TestGrantedLibraryPIDs(t *testing.T) {
 	ctx := context.Background()
 	d := openTest(t)
-	if err := d.CreateUser(ctx, mkUser("us-1", "us-1", nil), false); err != nil {
+	if err := d.CreateUser(ctx, NewUser{User: mkUser("us-1", "us-1", nil)}); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.SetLibraryGrants(ctx, "us-1", []string{"held", "shared"}); err != nil {

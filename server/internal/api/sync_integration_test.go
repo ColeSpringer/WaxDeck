@@ -523,19 +523,25 @@ func TestSyncServerFlow(t *testing.T) {
 		t.Fatalf("prefs delta = %+v", delta2.Events)
 	}
 
-	// Another user's activity never appears on this user's stream.
+	// An administrator hears that an account was made.
 	resp = h.postJSON(t, "/api/v1/users", map[string]any{"username": "watcher", "password": "watcher-pass"})
 	if resp.StatusCode != 201 {
 		t.Fatalf("create user status = %d", resp.StatusCode)
 	}
 	resp.Body.Close()
+	made := decode[ServerSyncPage](t, get(t, h.ts, "/api/v1/sync/server?since="+delta2.NextSince, h.token))
+	if len(made.Events) != 1 || made.Events[0].Kind != "people" {
+		t.Fatalf("a new account put %+v on its maker's stream, want one people marker", made.Events)
+	}
+
+	// Another user's activity never appears on this user's stream.
 	wToken := loginAs(t, h.ts, "watcher", "watcher-pass").Token
 	resp = putJSON(t, h.ts, "/api/v1/items/"+pid+"/star", wToken, map[string]any{"starred": true})
 	if resp.StatusCode != 200 {
 		t.Fatalf("watcher star status = %d", resp.StatusCode)
 	}
 	resp.Body.Close()
-	delta3 := decode[ServerSyncPage](t, get(t, h.ts, "/api/v1/sync/server?since="+delta2.NextSince, h.token))
+	delta3 := decode[ServerSyncPage](t, get(t, h.ts, "/api/v1/sync/server?since="+made.NextSince, h.token))
 	if len(delta3.Events) != 0 {
 		t.Fatalf("saw another user's events: %+v", delta3.Events)
 	}

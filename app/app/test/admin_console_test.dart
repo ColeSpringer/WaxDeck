@@ -217,8 +217,8 @@ void main() {
   testWidgets("a row tap from a view of the row's own page is a move", (
     tester,
   ) async {
-    // Users' requests are a view in the query: the Users row leaves it,
-    // and back returns to it rather than to an earlier Users visit.
+    // Who waits is a section in the query: the People row leaves it, and
+    // back returns to it rather than to an earlier visit to everybody.
     final container = appContainer(
       repo: FakeRepository(
         sessionState: const SessionState(authenticated: true, user: _admin),
@@ -230,20 +230,20 @@ void main() {
     await pumpWholeApp(tester, container: container);
     final router = container.read(routerProvider);
     String at() => router.routerDelegate.currentConfiguration.uri.toString();
-    router.go(WaxRoute.users);
+    router.go(WaxRoute.people);
     await tester.pumpAndSettle();
-    router.go(WaxRoute.userRequests);
+    router.go(WaxRoute.peopleRequests);
     await tester.pumpAndSettle();
 
     await tester.tap(
-      find.bySemanticsIdentifier(AdminSection.users.semanticsId),
+      find.bySemanticsIdentifier(AdminSection.people.semanticsId),
     );
     await tester.pumpAndSettle();
-    expect(at(), WaxRoute.users);
+    expect(at(), WaxRoute.people);
 
     await tester.tap(find.bySemanticsIdentifier(SemanticsIds.navBack));
     await tester.pumpAndSettle();
-    expect(at(), WaxRoute.userRequests);
+    expect(at(), WaxRoute.peopleRequests);
   });
 
   testWidgets('below sidebar width the console is the page alone', (
@@ -264,6 +264,39 @@ void main() {
       find.bySemanticsIdentifier(AdminSection.trash.semanticsId),
       findsNothing,
     );
+  });
+
+  testWidgets('the console and the compact dashboard say who waits beside '
+      'People', (tester) async {
+    final semantics = tester.ensureSemantics();
+    final repo = FakeRepository()
+      ..fileJoinRequest('pippin')
+      ..fileJoinRequest('merry');
+    final people = find.bySemanticsIdentifier(AdminSection.people.semanticsId);
+    await _pump(
+      tester,
+      _container(repo, user: _admin),
+      const AdminConsole(location: WaxRoute.trash, child: SizedBox.shrink()),
+    );
+    expect(tester.getSemantics(people).value, '2 waiting to join');
+    expect(
+      find.descendant(of: people, matching: find.text('2')),
+      findsOneWidget,
+    );
+
+    // Signed out there is no first-run tour in place of the sections.
+    repo.sessionState = const SessionState(authenticated: false);
+    await _pump(
+      tester,
+      _container(repo),
+      const AdminDashboardScreen(),
+      size: const Size(390, 3000),
+    );
+    expect(
+      find.descendant(of: people, matching: find.text('2 waiting to join')),
+      findsOneWidget,
+    );
+    semantics.dispose();
   });
 
   testWidgets('the compact dashboard lists every section', (tester) async {
@@ -292,7 +325,7 @@ void main() {
     // server is read-only; a second one on this page said it twice.
     final repo = FakeRepository()
       ..adminSettings = const AdminSettings(
-        signupEnabled: false,
+        joinRequestsEnabled: false,
         readOnly: true,
         sonicAnalysis: true,
         backupKeepCount: 5,

@@ -47,11 +47,17 @@ export 'models.g.dart'
         InstantMixRequest,
         InviteCreate,
         InviteList,
+        InviteToken,
+        InviteUpdate,
         ItemAcquisitionEdit,
         ItemFiles,
         ItemResolveQuery,
         JobList,
         JobsCleared,
+        JoinApproval,
+        JoinDecline,
+        JoinStatusQuery,
+        JoinSubmission,
         LastfmConnectStart,
         Libraries,
         LibraryCreate,
@@ -123,8 +129,6 @@ export 'models.g.dart'
         SessionRename,
         SetItemKindRequest,
         ShareCreate,
-        SignupApproval,
-        SignupRequest,
         SimilarityWorkItem,
         SimilarityWorkPage,
         StarUpdate,
@@ -258,7 +262,14 @@ Map<String, Object?> encodeActiveTaskCount(ActiveTaskCount value) => {
 AdminSettings decodeAdminSettings(Map<String, Object?> json, WireContext ctx) {
   const type = 'AdminSettings';
   return AdminSettings(
-    signupEnabled: readRequired(json, 'signupEnabled', type, wireBool),
+    joinRequestsEnabled: readRequired(
+      json,
+      'joinRequestsEnabled',
+      type,
+      wireBool,
+    ),
+    joinRequestLimit: readRequired(json, 'joinRequestLimit', type, wireInt),
+    ssoApproval: readRequired(json, 'ssoApproval', type, wireBool),
     readOnly: readRequired(json, 'readOnly', type, wireBool),
     sonicAnalysis: readOptional(json, 'sonicAnalysis', type, wireBool) ?? true,
     radioExternalArt:
@@ -285,7 +296,9 @@ AdminSettings decodeAdminSettings(Map<String, Object?> json, WireContext ctx) {
 }
 
 Map<String, Object?> encodeAdminSettings(AdminSettings value) => {
-  'signupEnabled': value.signupEnabled,
+  'joinRequestsEnabled': value.joinRequestsEnabled,
+  'joinRequestLimit': value.joinRequestLimit,
+  'ssoApproval': value.ssoApproval,
   'readOnly': value.readOnly,
   'sonicAnalysis': value.sonicAnalysis,
   'radioExternalArt': value.radioExternalArt,
@@ -304,7 +317,14 @@ AdminSettingsChange decodeAdminSettingsChange(
 ) {
   const type = 'AdminSettingsChange';
   return AdminSettingsChange(
-    signupEnabled: readOptional(json, 'signupEnabled', type, wireBool),
+    joinRequestsEnabled: readOptional(
+      json,
+      'joinRequestsEnabled',
+      type,
+      wireBool,
+    ),
+    joinRequestLimit: readOptional(json, 'joinRequestLimit', type, wireInt),
+    ssoApproval: readOptional(json, 'ssoApproval', type, wireBool),
     readOnly: readOptional(json, 'readOnly', type, wireBool),
     sonicAnalysis: readOptional(json, 'sonicAnalysis', type, wireBool),
     radioExternalArt: readOptional(json, 'radioExternalArt', type, wireBool),
@@ -334,7 +354,9 @@ AdminSettingsChange decodeAdminSettingsChange(
 }
 
 Map<String, Object?> encodeAdminSettingsChange(AdminSettingsChange value) => {
-  'signupEnabled': ?value.signupEnabled,
+  'joinRequestsEnabled': ?value.joinRequestsEnabled,
+  'joinRequestLimit': ?value.joinRequestLimit,
+  'ssoApproval': ?value.ssoApproval,
   'readOnly': ?value.readOnly,
   'sonicAnalysis': ?value.sonicAnalysis,
   'radioExternalArt': ?value.radioExternalArt,
@@ -1310,13 +1332,14 @@ BootstrapStatus decodeBootstrapStatus(
   const type = 'BootstrapStatus';
   return BootstrapStatus(
     required: readRequired(json, 'required', type, wireBool),
-    signupEnabled: readOptional(json, 'signupEnabled', type, wireBool) ?? false,
+    joinRequestsEnabled:
+        readOptional(json, 'joinRequestsEnabled', type, wireBool) ?? false,
   );
 }
 
 Map<String, Object?> encodeBootstrapStatus(BootstrapStatus value) => {
   'required': value.required,
-  'signupEnabled': value.signupEnabled,
+  'joinRequestsEnabled': value.joinRequestsEnabled,
 };
 
 BulkEdit decodeBulkEdit(Map<String, Object?> json, WireContext ctx) {
@@ -4093,6 +4116,12 @@ Invite decodeInvite(Map<String, Object?> json, WireContext ctx) {
   return Invite(
     id: readRequired(json, 'id', type, wireString),
     note: readOptional(json, 'note', type, wireString),
+    state: readRequired(
+      json,
+      'state',
+      type,
+      (v, at) => wireEnum(v, at, InviteState.fromWire),
+    ),
     roles: readRequired(
       json,
       'roles',
@@ -4112,9 +4141,16 @@ Invite decodeInvite(Map<String, Object?> json, WireContext ctx) {
       (v, at) => decodePermissions(wireObject(v, at), ctx),
     ),
     uploadEnabled: readRequired(json, 'uploadEnabled', type, wireBool),
+    uploadQuotaBytes: readOptional(json, 'uploadQuotaBytes', type, wireInt),
     maxUses: readRequired(json, 'maxUses', type, wireInt),
     usedCount: readRequired(json, 'usedCount', type, wireInt),
-    revoked: readRequired(json, 'revoked', type, wireBool),
+    joined: readRequired(
+      json,
+      'joined',
+      type,
+      (v, at) =>
+          wireList(v, at, (e, at) => decodeInviteJoin(wireObject(e, at), ctx)),
+    ),
     expiresAt: readOptional(json, 'expiresAt', type, wireDateTime),
     createdAt: readRequired(json, 'createdAt', type, wireDateTime),
     createdBy: readOptional(json, 'createdBy', type, wireString),
@@ -4124,14 +4160,16 @@ Invite decodeInvite(Map<String, Object?> json, WireContext ctx) {
 Map<String, Object?> encodeInvite(Invite value) => {
   'id': value.id,
   'note': ?value.note,
+  'state': value.state.wireName,
   'roles': value.roles,
   if (value.libraryAccess case final v?)
     'libraryAccess': encodeLibraryAccess(v),
   if (value.permissions case final v?) 'permissions': encodePermissions(v),
   'uploadEnabled': value.uploadEnabled,
+  'uploadQuotaBytes': ?value.uploadQuotaBytes,
   'maxUses': value.maxUses,
   'usedCount': value.usedCount,
-  'revoked': value.revoked,
+  'joined': [for (final e in value.joined) encodeInviteJoin(e)],
   if (value.expiresAt case final v?) 'expiresAt': v.toUtc().toIso8601String(),
   'createdAt': value.createdAt.toUtc().toIso8601String(),
   'createdBy': ?value.createdBy,
@@ -4160,8 +4198,9 @@ InviteCreate decodeInviteCreate(Map<String, Object?> json, WireContext ctx) {
       (v, at) => decodePermissions(wireObject(v, at), ctx),
     ),
     uploadEnabled: readOptional(json, 'uploadEnabled', type, wireBool),
+    uploadQuotaBytes: readOptional(json, 'uploadQuotaBytes', type, wireInt),
     maxUses: readOptional(json, 'maxUses', type, wireInt),
-    expiresAt: readOptional(json, 'expiresAt', type, wireDateTime),
+    expiresInDays: readOptional(json, 'expiresInDays', type, wireInt),
   );
 }
 
@@ -4172,8 +4211,9 @@ Map<String, Object?> encodeInviteCreate(InviteCreate value) => {
     'libraryAccess': encodeLibraryAccess(v),
   if (value.permissions case final v?) 'permissions': encodePermissions(v),
   'uploadEnabled': ?value.uploadEnabled,
+  'uploadQuotaBytes': ?value.uploadQuotaBytes,
   'maxUses': ?value.maxUses,
-  if (value.expiresAt case final v?) 'expiresAt': v.toUtc().toIso8601String(),
+  'expiresInDays': ?value.expiresInDays,
 };
 
 InviteCreated decodeInviteCreated(Map<String, Object?> json, WireContext ctx) {
@@ -4181,6 +4221,12 @@ InviteCreated decodeInviteCreated(Map<String, Object?> json, WireContext ctx) {
   return InviteCreated(
     id: readRequired(json, 'id', type, wireString),
     note: readOptional(json, 'note', type, wireString),
+    state: readRequired(
+      json,
+      'state',
+      type,
+      (v, at) => wireEnum(v, at, InviteState.fromWire),
+    ),
     roles: readRequired(
       json,
       'roles',
@@ -4200,31 +4246,62 @@ InviteCreated decodeInviteCreated(Map<String, Object?> json, WireContext ctx) {
       (v, at) => decodePermissions(wireObject(v, at), ctx),
     ),
     uploadEnabled: readRequired(json, 'uploadEnabled', type, wireBool),
+    uploadQuotaBytes: readOptional(json, 'uploadQuotaBytes', type, wireInt),
     maxUses: readRequired(json, 'maxUses', type, wireInt),
     usedCount: readRequired(json, 'usedCount', type, wireInt),
-    revoked: readRequired(json, 'revoked', type, wireBool),
+    joined: readRequired(
+      json,
+      'joined',
+      type,
+      (v, at) =>
+          wireList(v, at, (e, at) => decodeInviteJoin(wireObject(e, at), ctx)),
+    ),
     expiresAt: readOptional(json, 'expiresAt', type, wireDateTime),
     createdAt: readRequired(json, 'createdAt', type, wireDateTime),
     createdBy: readOptional(json, 'createdBy', type, wireString),
     token: readRequired(json, 'token', type, wireString),
+    url: readRequired(
+      json,
+      'url',
+      type,
+      (v, at) => resolveMediaUrl(ctx.baseUrl, wireString(v, at)),
+    ),
   );
 }
 
 Map<String, Object?> encodeInviteCreated(InviteCreated value) => {
   'id': value.id,
   'note': ?value.note,
+  'state': value.state.wireName,
   'roles': value.roles,
   if (value.libraryAccess case final v?)
     'libraryAccess': encodeLibraryAccess(v),
   if (value.permissions case final v?) 'permissions': encodePermissions(v),
   'uploadEnabled': value.uploadEnabled,
+  'uploadQuotaBytes': ?value.uploadQuotaBytes,
   'maxUses': value.maxUses,
   'usedCount': value.usedCount,
-  'revoked': value.revoked,
+  'joined': [for (final e in value.joined) encodeInviteJoin(e)],
   if (value.expiresAt case final v?) 'expiresAt': v.toUtc().toIso8601String(),
   'createdAt': value.createdAt.toUtc().toIso8601String(),
   'createdBy': ?value.createdBy,
   'token': value.token,
+  'url': value.url,
+};
+
+InviteJoin decodeInviteJoin(Map<String, Object?> json, WireContext ctx) {
+  const type = 'InviteJoin';
+  return InviteJoin(
+    username: readRequired(json, 'username', type, wireString),
+    userId: readOptional(json, 'userId', type, wireString),
+    joinedAt: readRequired(json, 'joinedAt', type, wireDateTime),
+  );
+}
+
+Map<String, Object?> encodeInviteJoin(InviteJoin value) => {
+  'username': value.username,
+  'userId': ?value.userId,
+  'joinedAt': value.joinedAt.toUtc().toIso8601String(),
 };
 
 InviteList decodeInviteList(Map<String, Object?> json, WireContext ctx) {
@@ -4242,6 +4319,57 @@ InviteList decodeInviteList(Map<String, Object?> json, WireContext ctx) {
 
 Map<String, Object?> encodeInviteList(InviteList value) => {
   'invites': [for (final e in value.invites) encodeInvite(e)],
+};
+
+InvitePreview decodeInvitePreview(Map<String, Object?> json, WireContext ctx) {
+  const type = 'InvitePreview';
+  return InvitePreview(
+    invitedBy: readRequired(json, 'invitedBy', type, wireString),
+    roles: readRequired(
+      json,
+      'roles',
+      type,
+      (v, at) => wireList(v, at, wireString),
+    ),
+    libraries: readOptional(
+      json,
+      'libraries',
+      type,
+      (v, at) => wireList(v, at, wireString),
+    ),
+    uploadEnabled: readRequired(json, 'uploadEnabled', type, wireBool),
+    expiresAt: readOptional(json, 'expiresAt', type, wireDateTime),
+  );
+}
+
+Map<String, Object?> encodeInvitePreview(InvitePreview value) => {
+  'invitedBy': value.invitedBy,
+  'roles': value.roles,
+  'libraries': ?value.libraries,
+  'uploadEnabled': value.uploadEnabled,
+  if (value.expiresAt case final v?) 'expiresAt': v.toUtc().toIso8601String(),
+};
+
+InviteToken decodeInviteToken(Map<String, Object?> json, WireContext ctx) {
+  const type = 'InviteToken';
+  return InviteToken(token: readRequired(json, 'token', type, wireString));
+}
+
+Map<String, Object?> encodeInviteToken(InviteToken value) => {
+  'token': value.token,
+};
+
+InviteUpdate decodeInviteUpdate(Map<String, Object?> json, WireContext ctx) {
+  const type = 'InviteUpdate';
+  return InviteUpdate(
+    maxUses: readOptional(json, 'maxUses', type, wireInt),
+    expiresInDays: readOptional(json, 'expiresInDays', type, wireInt),
+  );
+}
+
+Map<String, Object?> encodeInviteUpdate(InviteUpdate value) => {
+  'maxUses': ?value.maxUses,
+  'expiresInDays': ?value.expiresInDays,
 };
 
 ItemAcquisition decodeItemAcquisition(
@@ -4764,6 +4892,194 @@ JobsCleared decodeJobsCleared(Map<String, Object?> json, WireContext ctx) {
 
 Map<String, Object?> encodeJobsCleared(JobsCleared value) => {
   'cleared': value.cleared,
+};
+
+JoinApproval decodeJoinApproval(Map<String, Object?> json, WireContext ctx) {
+  const type = 'JoinApproval';
+  return JoinApproval(
+    roles: readOptional(
+      json,
+      'roles',
+      type,
+      (v, at) => wireList(v, at, wireString),
+    ),
+    libraryAccess: readOptional(
+      json,
+      'libraryAccess',
+      type,
+      (v, at) => decodeLibraryAccess(wireObject(v, at), ctx),
+    ),
+    permissions: readOptional(
+      json,
+      'permissions',
+      type,
+      (v, at) => decodePermissions(wireObject(v, at), ctx),
+    ),
+    uploadEnabled: readOptional(json, 'uploadEnabled', type, wireBool),
+    uploadQuotaBytes: readOptional(json, 'uploadQuotaBytes', type, wireInt),
+  );
+}
+
+Map<String, Object?> encodeJoinApproval(JoinApproval value) => {
+  'roles': ?value.roles,
+  if (value.libraryAccess case final v?)
+    'libraryAccess': encodeLibraryAccess(v),
+  if (value.permissions case final v?) 'permissions': encodePermissions(v),
+  'uploadEnabled': ?value.uploadEnabled,
+  'uploadQuotaBytes': ?value.uploadQuotaBytes,
+};
+
+JoinDecline decodeJoinDecline(Map<String, Object?> json, WireContext ctx) {
+  const type = 'JoinDecline';
+  return JoinDecline(reason: readOptional(json, 'reason', type, wireString));
+}
+
+Map<String, Object?> encodeJoinDecline(JoinDecline value) => {
+  'reason': ?value.reason,
+};
+
+JoinRequest decodeJoinRequest(Map<String, Object?> json, WireContext ctx) {
+  const type = 'JoinRequest';
+  return JoinRequest(
+    id: readRequired(json, 'id', type, wireString),
+    username: readRequired(json, 'username', type, wireString),
+    displayName: readOptional(json, 'displayName', type, wireString),
+    note: readOptional(json, 'note', type, wireString),
+    state: readRequired(
+      json,
+      'state',
+      type,
+      (v, at) => wireEnum(v, at, JoinRequestState.fromWire),
+    ),
+    provider: readOptional(json, 'provider', type, wireString),
+    email: readOptional(json, 'email', type, wireString),
+    requestedAt: readRequired(json, 'requestedAt', type, wireDateTime),
+    decidedAt: readOptional(json, 'decidedAt', type, wireDateTime),
+    decidedBy: readOptional(json, 'decidedBy', type, wireString),
+    reason: readOptional(json, 'reason', type, wireString),
+  );
+}
+
+Map<String, Object?> encodeJoinRequest(JoinRequest value) => {
+  'id': value.id,
+  'username': value.username,
+  'displayName': ?value.displayName,
+  'note': ?value.note,
+  'state': value.state.wireName,
+  'provider': ?value.provider,
+  'email': ?value.email,
+  'requestedAt': value.requestedAt.toUtc().toIso8601String(),
+  if (value.decidedAt case final v?) 'decidedAt': v.toUtc().toIso8601String(),
+  'decidedBy': ?value.decidedBy,
+  'reason': ?value.reason,
+};
+
+JoinRequestPage decodeJoinRequestPage(
+  Map<String, Object?> json,
+  WireContext ctx,
+) {
+  const type = 'JoinRequestPage';
+  return JoinRequestPage(
+    requests: readRequired(
+      json,
+      'requests',
+      type,
+      (v, at) =>
+          wireList(v, at, (e, at) => decodeJoinRequest(wireObject(e, at), ctx)),
+    ),
+    nextCursor: readOptional(json, 'nextCursor', type, wireString),
+    waiting: readRequired(json, 'waiting', type, wireInt),
+  );
+}
+
+Map<String, Object?> encodeJoinRequestPage(JoinRequestPage value) => {
+  'requests': [for (final e in value.requests) encodeJoinRequest(e)],
+  'nextCursor': ?value.nextCursor,
+  'waiting': value.waiting,
+};
+
+JoinResult decodeJoinResult(Map<String, Object?> json, WireContext ctx) {
+  const type = 'JoinResult';
+  return JoinResult(
+    state: readRequired(json, 'state', type, wireString),
+    session: readOptional(
+      json,
+      'session',
+      type,
+      (v, at) => decodeLoginResult(wireObject(v, at), ctx),
+    ),
+    statusSecret: readOptional(json, 'statusSecret', type, wireString),
+  );
+}
+
+Map<String, Object?> encodeJoinResult(JoinResult value) => {
+  'state': value.state,
+  if (value.session case final v?) 'session': encodeLoginResult(v),
+  'statusSecret': ?value.statusSecret,
+};
+
+JoinStatus decodeJoinStatus(Map<String, Object?> json, WireContext ctx) {
+  const type = 'JoinStatus';
+  return JoinStatus(
+    state: readRequired(
+      json,
+      'state',
+      type,
+      (v, at) => wireEnum(v, at, JoinRequestState.fromWire),
+    ),
+    username: readRequired(json, 'username', type, wireString),
+    provider: readOptional(json, 'provider', type, wireString),
+    requestedAt: readRequired(json, 'requestedAt', type, wireDateTime),
+    decidedAt: readOptional(json, 'decidedAt', type, wireDateTime),
+    reason: readOptional(json, 'reason', type, wireString),
+  );
+}
+
+Map<String, Object?> encodeJoinStatus(JoinStatus value) => {
+  'state': value.state.wireName,
+  'username': value.username,
+  'provider': ?value.provider,
+  'requestedAt': value.requestedAt.toUtc().toIso8601String(),
+  if (value.decidedAt case final v?) 'decidedAt': v.toUtc().toIso8601String(),
+  'reason': ?value.reason,
+};
+
+JoinStatusQuery decodeJoinStatusQuery(
+  Map<String, Object?> json,
+  WireContext ctx,
+) {
+  const type = 'JoinStatusQuery';
+  return JoinStatusQuery(
+    secret: readRequired(json, 'secret', type, wireString),
+  );
+}
+
+Map<String, Object?> encodeJoinStatusQuery(JoinStatusQuery value) => {
+  'secret': value.secret,
+};
+
+JoinSubmission decodeJoinSubmission(
+  Map<String, Object?> json,
+  WireContext ctx,
+) {
+  const type = 'JoinSubmission';
+  return JoinSubmission(
+    username: readRequired(json, 'username', type, wireString),
+    password: readRequired(json, 'password', type, wireString),
+    displayName: readOptional(json, 'displayName', type, wireString),
+    inviteToken: readOptional(json, 'inviteToken', type, wireString),
+    note: readOptional(json, 'note', type, wireString),
+    deviceName: readOptional(json, 'deviceName', type, wireString),
+  );
+}
+
+Map<String, Object?> encodeJoinSubmission(JoinSubmission value) => {
+  'username': value.username,
+  'password': value.password,
+  'displayName': ?value.displayName,
+  'inviteToken': ?value.inviteToken,
+  'note': ?value.note,
+  'deviceName': ?value.deviceName,
 };
 
 KindFields decodeKindFields(Map<String, Object?> json, WireContext ctx) {
@@ -9766,70 +10082,6 @@ Map<String, Object?> encodeSidecarStatus(SidecarStatus value) => {
   if (value.checkedAt case final v?) 'checkedAt': v.toUtc().toIso8601String(),
 };
 
-SignupApproval decodeSignupApproval(
-  Map<String, Object?> json,
-  WireContext ctx,
-) {
-  const type = 'SignupApproval';
-  return SignupApproval(
-    roles: readOptional(
-      json,
-      'roles',
-      type,
-      (v, at) => wireList(v, at, wireString),
-    ),
-    libraryAccess: readOptional(
-      json,
-      'libraryAccess',
-      type,
-      (v, at) => decodeLibraryAccess(wireObject(v, at), ctx),
-    ),
-    permissions: readOptional(
-      json,
-      'permissions',
-      type,
-      (v, at) => decodePermissions(wireObject(v, at), ctx),
-    ),
-    uploadEnabled: readOptional(json, 'uploadEnabled', type, wireBool),
-    uploadQuotaBytes: readOptional(json, 'uploadQuotaBytes', type, wireInt),
-  );
-}
-
-Map<String, Object?> encodeSignupApproval(SignupApproval value) => {
-  'roles': ?value.roles,
-  if (value.libraryAccess case final v?)
-    'libraryAccess': encodeLibraryAccess(v),
-  if (value.permissions case final v?) 'permissions': encodePermissions(v),
-  'uploadEnabled': ?value.uploadEnabled,
-  'uploadQuotaBytes': ?value.uploadQuotaBytes,
-};
-
-SignupRequest decodeSignupRequest(Map<String, Object?> json, WireContext ctx) {
-  const type = 'SignupRequest';
-  return SignupRequest(
-    username: readRequired(json, 'username', type, wireString),
-    password: readRequired(json, 'password', type, wireString),
-    displayName: readOptional(json, 'displayName', type, wireString),
-    inviteToken: readOptional(json, 'inviteToken', type, wireString),
-  );
-}
-
-Map<String, Object?> encodeSignupRequest(SignupRequest value) => {
-  'username': value.username,
-  'password': value.password,
-  'displayName': ?value.displayName,
-  'inviteToken': ?value.inviteToken,
-};
-
-SignupResult decodeSignupResult(Map<String, Object?> json, WireContext ctx) {
-  const type = 'SignupResult';
-  return SignupResult(state: readRequired(json, 'state', type, wireString));
-}
-
-Map<String, Object?> encodeSignupResult(SignupResult value) => {
-  'state': value.state,
-};
-
 SimilarTracks decodeSimilarTracks(Map<String, Object?> json, WireContext ctx) {
   const type = 'SimilarTracks';
   return SimilarTracks(
@@ -11128,7 +11380,6 @@ UserAccount decodeUserAccount(Map<String, Object?> json, WireContext ctx) {
         readOptional(json, 'managePodcasts', type, wireBool) ?? false,
     canDelete: readOptional(json, 'delete', type, wireBool) ?? false,
     disabled: readRequired(json, 'disabled', type, wireBool),
-    pending: readRequired(json, 'pending', type, wireBool),
     libraryAccess: readRequired(
       json,
       'libraryAccess',
@@ -11168,7 +11419,6 @@ Map<String, Object?> encodeUserAccount(UserAccount value) => {
   'managePodcasts': value.managePodcasts,
   'delete': value.canDelete,
   'disabled': value.disabled,
-  'pending': value.pending,
   'libraryAccess': encodeLibraryAccess(value.libraryAccess),
   'permissions': encodePermissions(value.permissions),
   'uploadQuotaBytes': ?value.uploadQuotaBytes,

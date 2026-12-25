@@ -112,11 +112,11 @@ func TestAdminActionsAreAudited(t *testing.T) {
 		const secret = "https://hooks.example.net/secret-path-4417"
 		created := createTarget(t, h, "/api/v1/admin/notification-targets", h.token, map[string]any{
 			"kind": "webhook", "label": "Ops hook", "config": map[string]any{"url": secret},
-			"enabledEvents": []string{"signup-requested"},
+			"enabledEvents": []string{"join-requested"},
 		})
 		resp := reqAs(t, h, "PUT", "/api/v1/admin/notification-targets/"+created.Pid, h.token, map[string]any{
 			"label": "Ops hook (paging)", "config": map[string]any{"url": secret},
-			"enabledEvents": []string{"signup-requested"},
+			"enabledEvents": []string{"join-requested"},
 		})
 		wantStatus(t, resp, 200, "rename the target")
 		wantStatus(t, reqAs(t, h, "DELETE", "/api/v1/admin/notification-targets/"+created.Pid, h.token, nil),

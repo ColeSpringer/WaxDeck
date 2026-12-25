@@ -2,16 +2,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
+import '../auth/login_screen.dart' show oidcProvidersProvider;
 import '../l10n/l10n.dart';
 import '../notifications/notifications_controller.dart';
 import '../shell/asked_from.dart';
 import '../shell/async_box_face.dart';
+import '../shell/in_flight.dart';
 import '../shell/semantics_ids.dart';
 import 'admin_console.dart';
 import 'admin_providers.dart';
-import 'speed_box.dart';
+import 'number_box.dart';
 
-/// What this instance does: who may sign up, whether it accepts writes,
+/// What this instance does: who may ask to join, whether it accepts writes,
 /// what it analyzes, what it transcodes, how fast it transfers, and how long
 /// it keeps things.
 ///
@@ -103,16 +105,41 @@ class _Switches extends ConsumerWidget {
       children: <Widget>[
         SectionHeader(title: l10n.adminServerAccessGroup),
         WaxSettingRow(
-          title: l10n.adminServerSignupTitle,
-          help: l10n.adminServerSignupHelp,
+          title: l10n.adminServerJoinTitle,
+          help: l10n.adminServerJoinHelp,
           control: WaxSwitch(
-            label: l10n.adminServerSignupTitle,
-            value: settings.signupEnabled,
-            semanticsId: SemanticsIds.settingSignupEnabled,
-            onChanged: (value) =>
-                _save(context, ref, AdminSettingsChange(signupEnabled: value)),
+            label: l10n.adminServerJoinTitle,
+            value: settings.joinRequestsEnabled,
+            semanticsId: SemanticsIds.settingJoinRequests,
+            onChanged: (value) => _save(
+              context,
+              ref,
+              AdminSettingsChange(joinRequestsEnabled: value),
+            ),
           ),
         ),
+        if (settings.joinRequestsEnabled)
+          _JoinLimitField(
+            stored: settings.joinRequestLimit,
+            onSave: (limit) => _save(
+              context,
+              ref,
+              AdminSettingsChange(joinRequestLimit: limit),
+            ),
+          ),
+        // Nothing to decide where nobody can come by a provider.
+        if (ref.watch(oidcProvidersProvider).value?.isNotEmpty ?? false)
+          WaxSettingRow(
+            title: l10n.adminServerSsoApprovalTitle,
+            help: l10n.adminServerSsoApprovalHelp,
+            control: WaxSwitch(
+              label: l10n.adminServerSsoApprovalTitle,
+              value: settings.ssoApproval,
+              semanticsId: SemanticsIds.settingSsoApproval,
+              onChanged: (value) =>
+                  _save(context, ref, AdminSettingsChange(ssoApproval: value)),
+            ),
+          ),
         WaxSettingRow(
           title: l10n.adminServerReadOnlyTitle,
           help: l10n.adminServerReadOnlyHelp,
@@ -155,6 +182,100 @@ class _Switches extends ConsumerWidget {
       ],
     );
   }
+}
+
+/// How many requests to join may wait at once, saved on its own button once
+/// it is another number than the one stored.
+class _JoinLimitField extends StatefulWidget {
+  const _JoinLimitField({required this.stored, required this.onSave});
+
+  final int stored;
+  final Future<void> Function(int limit) onSave;
+
+  @override
+  State<_JoinLimitField> createState() => _JoinLimitFieldState();
+}
+
+class _JoinLimitFieldState extends State<_JoinLimitField>
+    with InFlight<_JoinLimitField, bool> {
+  final TextEditingController _limit = TextEditingController();
+  var _refused = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _limit.text = '${widget.stored}';
+  }
+
+  @override
+  void didUpdateWidget(_JoinLimitField old) {
+    super.didUpdateWidget(old);
+    _movedTo(_limit, old.stored, widget.stored);
+  }
+
+  @override
+  void dispose() {
+    _limit.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final limit = int.tryParse(_limit.text.trim());
+    setState(() => _refused = limit == null);
+    if (limit != null) await runAs(true, () => widget.onSave(limit));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        WaxSpace.s4,
+        0,
+        WaxSpace.s4,
+        WaxSpace.s12,
+      ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            WaxTextField(
+              label: l10n.adminServerJoinLimitLabel,
+              helperText: l10n.adminServerJoinLimitHelp,
+              errorText: _refused ? l10n.adminServerJoinLimitInvalid : null,
+              digitsOnly: true,
+              maxCharacters: 6,
+              controller: _limit,
+              semanticsId: SemanticsIds.settingJoinRequestLimit,
+              onChanged: (_) => setState(() => _refused = false),
+              onSubmitted: (_) => _save(),
+            ),
+            if (_limit.text.trim() != '${widget.stored}') ...<Widget>[
+              const SizedBox(height: WaxSpace.s8),
+              WaxButton(
+                label: l10n.commonSave,
+                kind: WaxButtonKind.tonal,
+                busy: busy,
+                semanticsId: SemanticsIds.settingJoinRequestLimitSave,
+                onPressed: _save,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Takes [now] as the stored value behind [box]: a box still showing the
+/// previous one moves with it, one the administrator typed in keeps that.
+int _movedTo(TextEditingController box, int? stored, int now) {
+  if (now != stored &&
+      (stored == null || int.tryParse(box.text.trim()) == stored)) {
+    box.text = '$now';
+  }
+  return now;
 }
 
 /// The three transcoding ceilings, each with what it actually bounds.
@@ -358,9 +479,9 @@ class _TransfersGroup extends ConsumerStatefulWidget {
 }
 
 class _TransfersGroupState extends ConsumerState<_TransfersGroup> {
-  final SpeedBox _serve = SpeedBox();
-  final SpeedBox _perUser = SpeedBox();
-  final SpeedBox _fetch = SpeedBox();
+  final NumberBox _serve = NumberBox.speed();
+  final NumberBox _perUser = NumberBox.speed();
+  final NumberBox _fetch = NumberBox.speed();
   bool _seeded = false;
   bool _busy = false;
 
@@ -446,7 +567,7 @@ class _TransfersGroupState extends ConsumerState<_TransfersGroup> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              SpeedField(
+              NumberField(
                 box: _serve,
                 label: l10n.adminServerServeLabel,
                 hint: l10n.adminServerTransfersHint,
@@ -454,7 +575,7 @@ class _TransfersGroupState extends ConsumerState<_TransfersGroup> {
                 semanticsId: SemanticsIds.transfersServe,
               ),
               const SizedBox(height: WaxSpace.s12),
-              SpeedField(
+              NumberField(
                 box: _perUser,
                 label: l10n.adminServerServePerUserLabel,
                 hint: l10n.adminServerTransfersHint,
@@ -462,7 +583,7 @@ class _TransfersGroupState extends ConsumerState<_TransfersGroup> {
                 semanticsId: SemanticsIds.transfersServePerUser,
               ),
               const SizedBox(height: WaxSpace.s12),
-              SpeedField(
+              NumberField(
                 box: _fetch,
                 label: l10n.adminServerFetchLabel,
                 hint: l10n.adminServerTransfersHint,
@@ -526,22 +647,12 @@ class _RetentionGroupState extends ConsumerState<_RetentionGroup> {
   }
 
   void _follow(AdminSettings settings) {
-    _storedDays = _moved(_days, _storedDays, settings.trashRetentionDays);
-    _storedTaskDays = _moved(
+    _storedDays = _movedTo(_days, _storedDays, settings.trashRetentionDays);
+    _storedTaskDays = _movedTo(
       _taskDays,
       _storedTaskDays,
       settings.taskRetentionDays,
     );
-  }
-
-  /// Takes [now] as the stored value behind [box]: a box still showing
-  /// the previous one moves with it, one the admin typed in keeps that.
-  static int _moved(TextEditingController box, int? stored, int now) {
-    if (now != stored &&
-        (stored == null || int.tryParse(box.text.trim()) == stored)) {
-      box.text = '$now';
-    }
-    return now;
   }
 
   Future<void> _save() async {

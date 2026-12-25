@@ -8,7 +8,7 @@ import (
 func TestContentDuplicateByHash(t *testing.T) {
 	d := openTest(t)
 	ctx := context.Background()
-	if err := d.CreateUser(ctx, mkUser("us-1", "u1", nil), false); err != nil {
+	if err := d.CreateUser(ctx, NewUser{User: mkUser("us-1", "u1", nil)}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -66,10 +66,10 @@ func TestContentDuplicateByHash(t *testing.T) {
 func TestUploadBytesInUseChargesOnlyStagedSessions(t *testing.T) {
 	d := openTest(t)
 	ctx := context.Background()
-	if err := d.CreateUser(ctx, mkUser("us-1", "u1", nil), false); err != nil {
+	if err := d.CreateUser(ctx, NewUser{User: mkUser("us-1", "u1", nil)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.CreateUser(ctx, mkUser("us-2", "u2", nil), false); err != nil {
+	if err := d.CreateUser(ctx, NewUser{User: mkUser("us-2", "u2", nil)}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -111,10 +111,10 @@ func TestUploadBytesInUseChargesOnlyStagedSessions(t *testing.T) {
 func TestUploadBytesOutstandingCountsOnlyWhatIsStillComing(t *testing.T) {
 	d := openTest(t)
 	ctx := context.Background()
-	if err := d.CreateUser(ctx, mkUser("us-1", "u1", nil), false); err != nil {
+	if err := d.CreateUser(ctx, NewUser{User: mkUser("us-1", "u1", nil)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.CreateUser(ctx, mkUser("us-2", "u2", nil), false); err != nil {
+	if err := d.CreateUser(ctx, NewUser{User: mkUser("us-2", "u2", nil)}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -174,7 +174,7 @@ func TestUploadBytesOutstandingCountsOnlyWhatIsStillComing(t *testing.T) {
 func TestAdvanceUploadReceivedIsACompareAndSet(t *testing.T) {
 	d := openTest(t)
 	ctx := context.Background()
-	if err := d.CreateUser(ctx, mkUser("us-1", "u1", nil), false); err != nil {
+	if err := d.CreateUser(ctx, NewUser{User: mkUser("us-1", "u1", nil)}); err != nil {
 		t.Fatal(err)
 	}
 	for id, state := range map[string]string{"up-receiving": "receiving", "up-staged": "staged"} {
@@ -225,7 +225,7 @@ func TestAdvanceUploadReceivedIsACompareAndSet(t *testing.T) {
 func TestTouchUploadReceivedOnlyMovesForward(t *testing.T) {
 	d := openTest(t)
 	ctx := context.Background()
-	if err := d.CreateUser(ctx, mkUser("us-1", "u1", nil), false); err != nil {
+	if err := d.CreateUser(ctx, NewUser{User: mkUser("us-1", "u1", nil)}); err != nil {
 		t.Fatal(err)
 	}
 	for id, state := range map[string]string{"up-receiving": "receiving", "up-staged": "staged"} {

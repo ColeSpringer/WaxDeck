@@ -272,8 +272,8 @@ class FirstRunCard extends ConsumerWidget {
           label: l10n.adminWizardInvite,
           icon: WaxIcons.artists,
           kind: WaxButtonKind.tonal,
-          semanticsId: SemanticsIds.adminAction('users'),
-          onPressed: () => context.go(WaxRoute.userInvites),
+          semanticsId: SemanticsIds.adminAction('people'),
+          onPressed: () => context.go(WaxRoute.people),
         ),
         WaxButton(
           label: l10n.adminSectionReview,

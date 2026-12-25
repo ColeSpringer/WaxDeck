@@ -42,7 +42,7 @@ func currentParams() argonParams {
 
 // WeakenKDFForTesting drops new hashes to argon2id's cheapest
 // parameters, for test suites that mint accounts by the hundred and
-// would otherwise spend seconds of memory-hard hashing per signup
+// would otherwise spend seconds of memory-hard hashing per account
 // under the race detector. Call it from TestMain.
 //
 // The guard reads the test flag set rather than testing.Testing():

@@ -8,8 +8,11 @@ import { DEST, loaded } from '../nav';
 import {
   chooseFromMenu,
   clickOnceForAnswer,
+  clickThrough,
+  clickUntilGone,
   clickUntilRequested,
   rectAtRest,
+  typeInto,
   typeOnce,
   wheelIntoReach,
   wheelIntoView,
@@ -21,6 +24,24 @@ export class Admin extends Surface {
   async intoView(target: Locator): Promise<void> {
     if (!(await target.isVisible())) await wheelIntoView(this.ctx.page, target);
     await wheelIntoReach(this.ctx.page, target);
+  }
+
+  /// Make an invite noted `note` from People, everything else as offered,
+  /// and answer the link the dialog shows this once.
+  async makeInvite(note: string): Promise<string> {
+    const page = this.ctx.page;
+    const field = this.control(SemanticsIds.inviteNote);
+    const make = this.control(SemanticsIds.inviteCreate);
+    const link = this.control(SemanticsIds.inviteLink);
+    await clickThrough(this.control(SemanticsIds.personAdd), field);
+    await typeInto(page, field, note);
+    await this.intoView(make);
+    await clickThrough(make, link);
+    const said = await link.evaluate((el) =>
+      [el.getAttribute('aria-label'), el.textContent].join(' '),
+    );
+    await clickUntilGone(this.control(SemanticsIds.inviteLinkDone));
+    return /https?:\/\/\S+/.exec(said)?.[0] ?? said;
   }
 
   /// Import an archive through the backups screen's own control. The

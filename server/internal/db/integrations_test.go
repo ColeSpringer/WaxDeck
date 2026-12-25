@@ -190,7 +190,7 @@ func TestNotificationTargetOwnershipAndScopes(t *testing.T) {
 
 	server := NotificationTarget{
 		ID: "srv-1", Kind: "webhook", Scope: "server",
-		SealedConfig: []byte("sealed"), EnabledEvents: `["signup-requested"]`, CreatedAtNS: 1,
+		SealedConfig: []byte("sealed"), EnabledEvents: `["join-requested"]`, CreatedAtNS: 1,
 	}
 	personal := NotificationTarget{
 		ID: "per-1", Kind: "webhook", Scope: "user", UserID: "us-1",

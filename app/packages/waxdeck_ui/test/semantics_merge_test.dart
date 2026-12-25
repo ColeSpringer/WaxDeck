@@ -1141,6 +1141,7 @@ const _nonInteractive = <String>{
   'WaxHairline',
   'WaxInsetsTaken',
   'WaxPageMessages',
+  'WaxQrCode',
   'WaxSpinner',
   'WaxWordmark',
 };

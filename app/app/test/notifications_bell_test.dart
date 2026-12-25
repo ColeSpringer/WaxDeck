@@ -578,7 +578,7 @@ void main() {
         ..report(
           'Not saved',
           about: NotificationKind.administration,
-          location: WaxRoute.users,
+          location: WaxRoute.people,
         );
       await tester.pumpAndSettle();
       final ids = handles(container, NotificationKind.administration);

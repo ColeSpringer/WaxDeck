@@ -1668,6 +1668,29 @@ void main() {
     );
 
     goldenTest(
+      'a QR code is dark on white in both themes',
+      fileName: 'qr_code',
+      builder: () => GoldenTestGroup(
+        columns: 2,
+        children: <Widget>[
+          for (final variant in _lightAndDark)
+            GoldenTestScenario(
+              name: variant.name,
+              child: _themed(
+                variant,
+                WaxQrCode(
+                  side: 25,
+                  dark: <bool>[for (var i = 0; i < 625; i++) i * i % 7 < 3],
+                  label: 'QR code of the link',
+                  size: 160,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+
+    goldenTest(
       'a pick group: picture-led rows, one picked with its footer, the '
       'rest where they were',
       fileName: 'pick_rows',

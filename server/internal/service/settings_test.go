@@ -13,7 +13,9 @@ import (
 // test replaces the whole document.
 func everySetting(s AdminSettings) AdminSettingsChange {
 	return AdminSettingsChange{
-		SignupEnabled:        &s.SignupEnabled,
+		JoinRequestsEnabled:  &s.JoinRequestsEnabled,
+		JoinRequestLimit:     &s.JoinRequestLimit,
+		SSOApproval:          &s.SSOApproval,
 		ReadOnly:             &s.ReadOnly,
 		SonicAnalysis:        &s.SonicAnalysis,
 		BackupKeepCount:      &s.BackupKeepCount,
@@ -37,11 +39,12 @@ func TestAdminSettingsPutKeepsWhatItDoesNotName(t *testing.T) {
 	yes, no := true, false
 	days, keep := 30, 5
 	if _, err := svc.Settings.AdminSettingsPut(ctx, admin, AdminSettingsChange{
-		SignupEnabled:      &yes,
-		SonicAnalysis:      &no,
-		RadioExternalArt:   &no,
-		TrashRetentionDays: &days,
-		BackupKeepCount:    &keep,
+		JoinRequestsEnabled: &yes,
+		SSOApproval:         &yes,
+		SonicAnalysis:       &no,
+		RadioExternalArt:    &no,
+		TrashRetentionDays:  &days,
+		BackupKeepCount:     &keep,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -83,8 +86,8 @@ func TestAdminSettingsPutKeepsWhatItDoesNotName(t *testing.T) {
 	// A refused field stores none of the others in the same write.
 	bad := maxRetentionDays + 1
 	if _, err := svc.Settings.AdminSettingsPut(ctx, admin, AdminSettingsChange{
-		SignupEnabled:      &no,
-		TrashRetentionDays: &bad,
+		JoinRequestsEnabled: &no,
+		TrashRetentionDays:  &bad,
 	}); KindOf(err) != KindInvalid {
 		t.Fatalf("an overflowing window answered %v, want invalid-request", err)
 	}
@@ -138,7 +141,7 @@ func TestAdminSettingsPutsOfDifferentFieldsBothStick(t *testing.T) {
 	yes := true
 	days, keep := 9, 4
 	writes := []AdminSettingsChange{
-		{SignupEnabled: &yes},
+		{JoinRequestsEnabled: &yes},
 		{ReadOnly: &yes},
 		{TrashRetentionDays: &days},
 		{BackupKeepCount: &keep},
@@ -157,7 +160,7 @@ func TestAdminSettingsPutsOfDifferentFieldsBothStick(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !got.SignupEnabled || !got.ReadOnly || got.TrashRetentionDays != 9 || got.BackupKeepCount != 4 {
+	if !got.JoinRequestsEnabled || !got.ReadOnly || got.TrashRetentionDays != 9 || got.BackupKeepCount != 4 {
 		t.Fatalf("settings after four concurrent writes: %+v", got)
 	}
 	if !svc.Settings.ServerReadOnly() {

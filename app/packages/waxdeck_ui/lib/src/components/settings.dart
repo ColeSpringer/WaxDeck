@@ -488,7 +488,8 @@ class WaxChoice<T> extends StatelessWidget {
     final overlay =
         Navigator.of(context).overlay!.context.findRenderObject()! as RenderBox;
     final origin = trigger.localToGlobal(Offset.zero, ancestor: overlay);
-    final chosen = await showMenu<T>(
+    // Wrapped, since a menu dismissed answers null, which can be an option.
+    final chosen = await showMenu<(T,)>(
       context: context,
       position: RelativeRect.fromLTRB(
         origin.dx,
@@ -496,10 +497,10 @@ class WaxChoice<T> extends StatelessWidget {
         overlay.size.width - origin.dx - trigger.size.width,
         overlay.size.height - origin.dy,
       ),
-      items: <PopupMenuEntry<T>>[
+      items: <PopupMenuEntry<(T,)>>[
         for (final option in options)
-          waxMenuEntry<T>(
-            value: option,
+          waxMenuEntry<(T,)>(
+            value: (option,),
             builder: (context) {
               final colors = WaxColors.of(context);
               return Semantics(
@@ -522,7 +523,7 @@ class WaxChoice<T> extends StatelessWidget {
           ),
       ],
     );
-    if (chosen != null) onChanged?.call(chosen);
+    if (chosen case (final value,)) onChanged?.call(value);
   }
 
   @override

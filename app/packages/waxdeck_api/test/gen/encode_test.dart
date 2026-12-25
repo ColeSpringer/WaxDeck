@@ -138,14 +138,16 @@ void main() {
       expect(
         encodeAdminSettings(
           const AdminSettings(
-            signupEnabled: false,
+            joinRequestsEnabled: false,
             readOnly: false,
             backupKeepCount: 3,
             backupKeepBytes: 0,
           ),
         ),
         {
-          'signupEnabled': false,
+          'joinRequestsEnabled': false,
+          'joinRequestLimit': 20,
+          'ssoApproval': false,
           'readOnly': false,
           'sonicAnalysis': true,
           'radioExternalArt': false,

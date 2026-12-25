@@ -107,7 +107,7 @@ func TestNotificationEventCatalog(t *testing.T) {
 	if !scopes["server"] || !scopes["user"] {
 		t.Fatalf("catalog scopes = %v, want both", scopes)
 	}
-	for _, want := range []string{"signup-requested", "backup-completed", "backup-failed", "episode-downloaded", "feed-disabled", "review-ready", "import-completed"} {
+	for _, want := range []string{"join-requested", "backup-completed", "backup-failed", "episode-downloaded", "feed-disabled", "review-ready", "import-completed"} {
 		found := false
 		for _, e := range list.Events {
 			if e.Name == want {
@@ -278,7 +278,7 @@ func TestNotificationScopeRules(t *testing.T) {
 	// A non-admin cannot subscribe a personal target to a server event.
 	resp = reqAs(t, h, "POST", "/api/v1/users/me/notification-targets", sam.Token, map[string]any{
 		"kind": "webhook", "config": map[string]any{"url": "https://hooks.example.net/x"},
-		"enabledEvents": []string{"signup-requested"},
+		"enabledEvents": []string{"join-requested"},
 	})
 	if resp.StatusCode != 400 {
 		t.Fatalf("non-admin server event status = %d, want 400", resp.StatusCode)
@@ -287,10 +287,10 @@ func TestNotificationScopeRules(t *testing.T) {
 		t.Fatalf("non-admin server event error = %+v", e)
 	}
 
-	// An admin can; that is the signup-to-admin-phone flow.
+	// An admin can; that is the request-to-an-administrator's-phone flow.
 	created := createTarget(t, h, "/api/v1/users/me/notification-targets", h.token, map[string]any{
 		"kind": "webhook", "config": map[string]any{"url": "https://hooks.example.net/admin"},
-		"enabledEvents": []string{"signup-requested", "episode-downloaded"},
+		"enabledEvents": []string{"join-requested", "episode-downloaded"},
 	})
 	if len(created.EnabledEvents) != 2 {
 		t.Fatalf("admin personal target = %+v", created)
@@ -334,11 +334,11 @@ func TestNotificationDeliveryRouting(t *testing.T) {
 	})
 	createTarget(t, h, "/api/v1/admin/notification-targets", h.token, map[string]any{
 		"kind": "webhook", "config": map[string]any{"url": serverSink.ts.URL},
-		"enabledEvents": []string{"signup-requested"},
+		"enabledEvents": []string{"join-requested"},
 	})
 	createTarget(t, h, "/api/v1/users/me/notification-targets", h.token, map[string]any{
 		"kind": "webhook", "config": map[string]any{"url": adminSink.ts.URL},
-		"enabledEvents": []string{"signup-requested"},
+		"enabledEvents": []string{"join-requested"},
 	})
 
 	// A user event reaches only the named user's targets, and only
@@ -356,9 +356,9 @@ func TestNotificationDeliveryRouting(t *testing.T) {
 
 	// A server event reaches server targets and the admin's opted-in
 	// personal target, never a non-admin's.
-	h.svc.Integrations.EmitServerNotification(ctx, "signup-requested", "New account request", "pat is waiting.")
+	h.svc.Integrations.EmitServerNotification(ctx, "join-requested", "New request to join", "pat is waiting.")
 	drainNotify(t, h)
-	if got := serverSink.deliveries(); len(got) != 1 || got[0]["event"] != "signup-requested" {
+	if got := serverSink.deliveries(); len(got) != 1 || got[0]["event"] != "join-requested" {
 		t.Fatalf("server deliveries = %v", got)
 	}
 	if got := adminSink.deliveries(); len(got) != 1 {

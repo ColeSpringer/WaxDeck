@@ -48,6 +48,12 @@ String? _byCode(AppLocalizations l, WaxDeckApiException e) => switch (e.code) {
   'conflict' => _conflict(l, e) ?? l.errorConflict,
   'internal' => l.errorInternal,
   'rate-limited' => l.errorRateLimited,
+  'join-refused' => _joinRefused(l, e),
+  'account-pending' => l.errorAccountPending,
+  'request-declined' => switch (e.params?['words']) {
+    final words? when words.isNotEmpty => l.errorRequestDeclinedWords(words),
+    _ => l.errorRequestDeclined,
+  },
   'stream-stale' => l.errorStreamStale,
   'catalog-maintenance' => l.errorCatalogMaintenance,
   'catalog-busy' => l.errorCatalogBusy,
@@ -128,9 +134,16 @@ String explainRefusal(AppLocalizations l10n, Object error) {
   }
   if (_invalidRequest(l10n, error) case final refined?) return refined;
   // An entry someone already decided, or one another decision still
-  // holds: the sentence names nothing, so the table words it.
+  // holds, and a name that is not free: the sentence names nothing, so the
+  // table words it.
   if (error.code == 'conflict' &&
-      const {'decided', 'busy'}.contains(error.params?['reason'])) {
+      const {
+        'decided',
+        'busy',
+        'request-decided',
+        'username-taken',
+        'username-asked-for',
+      }.contains(error.params?['reason'])) {
     return _conflict(l10n, error)!;
   }
   if (const {
@@ -245,6 +258,9 @@ String? _conflict(AppLocalizations l, WaxDeckApiException e) {
     'job-not-held' => l.errorJobNotHeld,
     'decided' => l.errorReviewDecided,
     'busy' => l.errorReviewBusy,
+    'request-decided' => l.errorRequestDecided,
+    'username-taken' => l.errorUsernameTaken,
+    'username-asked-for' => l.errorUsernameAskedFor,
     'task-running' => l.errorToolTaskRunning,
     'task-parked' => l.errorToolTaskParked,
     'library-unreachable' => l.errorLibraryUnreachable(p['library'] ?? ''),
@@ -311,6 +327,18 @@ String _storageFull(AppLocalizations l, WaxDeckApiException e) {
       ? l.errorStorageFull
       : l.errorStorageFullNeeds(l.formatBytes(need), l.formatBytes(free));
 }
+
+/// Why the server does not let somebody join by an invite or a request.
+String _joinRefused(AppLocalizations l, WaxDeckApiException e) =>
+    switch (e.params?['reason']) {
+      'requests-off' => l.errorJoinRequestsOff,
+      'requests-full' => l.errorJoinRequestsFull,
+      'invite-unknown' => l.errorJoinInviteUnknown,
+      'invite-revoked' => l.errorJoinInviteRevoked,
+      'invite-expired' => l.errorJoinInviteExpired,
+      'invite-used' => l.errorJoinInviteUsed,
+      _ => l.errorJoinRefused,
+    };
 
 /// The sentence for how the feed side failed, by the `reason` a
 /// `feed-unreachable` or an import entry carries, or null to keep the

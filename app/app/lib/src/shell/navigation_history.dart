@@ -241,6 +241,9 @@ class WaxHistory {
 
   RouteMatchList get _config => _router.routerDelegate.currentConfiguration;
 
+  /// Whether a browser keeps the list too.
+  bool get inBrowser => _browser != null;
+
   /// Whether back has somewhere recorded to return to.
   bool get canGoBack => _target(_visitOf(_config)) != null;
 

@@ -135,6 +135,26 @@
         if (url.origin !== window.location.origin) return null;
         return url.pathname + url.search;
       }
+      // An invite's link and a request's status link carry their secret in
+      // the fragment of `/join`, which never reaches a server or a log. It
+      // is taken out of the address here, before the engine reads it, and
+      // kept for the app. Session storage, because a phone drops a tab in
+      // the background and loads it again at the bare address: whoever went
+      // to look something up comes back to their invite. Kept on the window
+      // where storage is refused. `auth/join_link/` reads it back.
+      function takeJoin(url) {
+        var path = url.pathname;
+        if (path !== '/join' && path !== '/join/') return false;
+        var secret = url.hash.slice(1);
+        if (!/^wx[ir]_./.test(secret)) return false;
+        try {
+          window.sessionStorage.setItem('waxdeck.join', secret);
+        } catch (e) {
+          window.waxdeckJoin = secret;
+        }
+        window.history.replaceState(null, '', '/join');
+        return true;
+      }
       // Carries a query that sat before the fragment
       // (`/?ref=x#/music/albums`) across the rewrite, so this is a change
       // of form and not of content. Skipped where the fragment brought
@@ -167,6 +187,11 @@
       // branch below.
       window.addEventListener('hashchange', function (event) {
         var url = (event && event.newURL) || window.location.href;
+        // A second link pasted into the open tab: the app starts over on it.
+        if (takeJoin(new URL(url))) {
+          window.location.reload();
+          return;
+        }
         var at = url.indexOf('#');
         var next = at < 0 ? null : pathFor(url.slice(at));
         if (next) window.location.replace(next);
@@ -175,6 +200,7 @@
       // Registered before the cold-load rewrite runs, so that anything
       // unexpected thrown below leaves the in-tab half of the shim alive
       // rather than taking it down with the page load that hit it.
+      takeJoin(window.location);
       var target = pathFor(window.location.hash);
       // Only from the root: a fragment sitting on a real path is not a
       // link this app ever minted, and rewriting it would throw the path

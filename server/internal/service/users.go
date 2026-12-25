@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/colespringer/waxbin/model"
@@ -30,7 +31,6 @@ type User struct {
 	DisplayName      string
 	Roles            []string
 	Disabled         bool
-	Pending          bool
 	LibraryAccess    string
 	UploadEnabled    bool
 	UploadQuotaBytes int64
@@ -42,7 +42,7 @@ type User struct {
 func userOf(u *wdb.User) *User {
 	return &User{
 		ID: u.ID, Username: u.Username, DisplayName: u.DisplayName, Roles: u.Roles,
-		Disabled: u.Disabled, Pending: u.Pending, LibraryAccess: u.LibraryAccess,
+		Disabled: u.Disabled, LibraryAccess: u.LibraryAccess,
 		UploadEnabled: u.UploadEnabled, UploadQuotaBytes: u.UploadQuotaBytes,
 		HasPassword: u.PasswordHash != "", CreatedAt: u.CreatedAt, row: u,
 	}
@@ -101,9 +101,9 @@ type AccountCreate struct {
 	UploadQuotaBytes int64
 	// Permissions is the granular toggle set; nil applies the defaults.
 	Permissions *Permissions
-	// Pending lands the account as a signup request awaiting approval
-	// (the self-serve path); admin-created accounts are never pending.
-	Pending bool
+	// passwordHash is the password as somebody who asked to join chose it,
+	// in place of Password.
+	passwordHash string
 }
 
 // AccountUpdate is a partial account update; nil fields are unchanged.
@@ -121,6 +121,9 @@ type AccountUpdate struct {
 	Permissions *Permissions
 }
 
+// maxUsernameRunes is how long a username may be, in characters.
+const maxUsernameRunes = 64
+
 // validRoles is the role vocabulary.
 var validRoles = map[string]bool{"admin": true, "user": true}
 
@@ -137,10 +140,8 @@ func (l *Identity) BootstrapRequired(ctx context.Context) (bool, error) {
 }
 
 // Bootstrap creates an administrator while none exists, then the door
-// closes forever. The one-shot property lives in the insert itself,
-// which is guarded on "no enabled administrator exists" in a single
-// atomic statement: two concurrent bootstraps with different usernames
-// both pass any separate count, but only one guarded insert applies.
+// closes forever. The one-shot property lives in the insert itself, which
+// is guarded on "no enabled administrator exists".
 func (l *Identity) Bootstrap(ctx context.Context, username, password, displayName string) (*Account, error) {
 	acct, err := l.createAccount(ctx, AccountCreate{
 		Username:    username,
@@ -148,7 +149,7 @@ func (l *Identity) Bootstrap(ctx context.Context, username, password, displayNam
 		DisplayName: displayName,
 		Roles:       []string{"admin"},
 		AccessMode:  "all",
-	}, true)
+	}, wdb.NewUser{OnlyIfNoAdmin: true})
 	if err != nil && KindOf(err) == KindConflict {
 		// Disambiguate for the caller: the door being closed reads
 		// differently from a taken username.
@@ -163,21 +164,49 @@ func (l *Identity) Bootstrap(ctx context.Context, username, password, displayNam
 // user (the WaxBin user is named by the WaxDeck user id, which never
 // collides). The catalog user is created first; if the username then
 // turns out taken, the catalog row is orphaned, which the pre-check
-// makes rare and the dangling-tolerant design makes harmless.
+// makes rare and the dangling-tolerant design makes harmless. A name
+// somebody waiting to join has asked for is refused with a reason of its
+// own.
 func (l *Identity) CreateAccount(ctx context.Context, in AccountCreate) (*Account, error) {
-	return l.createAccount(ctx, in, false)
+	return l.createAccount(ctx, in, wdb.NewUser{})
 }
 
-// createAccount is CreateAccount plus the bootstrap door's atomic
-// only-while-adminless guard.
-func (l *Identity) createAccount(ctx context.Context, in AccountCreate, onlyIfNoAdmin bool) (*Account, error) {
-	username := strings.TrimSpace(in.Username)
-	if username == "" || username != in.Username {
-		return nil, errInvalid("username must not be empty or carry surrounding whitespace")
+// checkNewName refuses a name no new account can have: malformed, another
+// account's, or asked for by somebody waiting to join, unless that is the
+// request with id. The insert asks again; this spares what comes before
+// it.
+func (l *Identity) checkNewName(ctx context.Context, username, displayName, requestID string) error {
+	switch {
+	case username == "" || strings.TrimSpace(username) != username:
+		return errInvalid("username must not be empty or carry surrounding whitespace")
+	case utf8.RuneCountInString(username) > maxUsernameRunes:
+		return errInvalid(fmt.Sprintf("username must be at most %d characters", maxUsernameRunes))
+	case strings.ContainsFunc(username, unicode.IsControl):
+		return errInvalid("username must not hold control characters")
+	case utf8.RuneCountInString(displayName) > maxDisplayNameRunes:
+		return errInvalid(fmt.Sprintf("displayName must be at most %d characters", maxDisplayNameRunes))
 	}
-	if len(username) > 64 {
-		return nil, errInvalid("username must be at most 64 characters")
+	switch err := l.db.NameFree(ctx, username, requestID); {
+	case errors.Is(err, wdb.ErrConflict):
+		return errUsernameTaken()
+	case errors.Is(err, wdb.ErrNameAskedFor):
+		return errUsernameAskedFor()
+	case err != nil:
+		return &Error{Kind: KindInternal, Err: err}
 	}
+	return nil
+}
+
+// createAccount is CreateAccount with what the account comes by, stored
+// with it: with's fields but the user and the grants.
+func (l *Identity) createAccount(ctx context.Context, in AccountCreate, with wdb.NewUser) (*Account, error) {
+	if err := l.checkNewName(ctx, in.Username, in.DisplayName, with.RequestID); err != nil {
+		// The first administrator's name is theirs, whoever asked for it.
+		if !with.OnlyIfNoAdmin || RefusalParams(err)["reason"] != nameAskedFor {
+			return nil, err
+		}
+	}
+	username := in.Username
 	roles, err := normalizeRoles(in.Roles)
 	if err != nil {
 		return nil, err
@@ -186,12 +215,7 @@ func (l *Identity) createAccount(ctx context.Context, in AccountCreate, onlyIfNo
 	if err != nil {
 		return nil, err
 	}
-	if _, err := l.db.UserByUsername(ctx, username); err == nil {
-		return nil, &Error{Kind: KindConflict, Msg: "username is taken"}
-	} else if !errors.Is(err, wdb.ErrNotFound) {
-		return nil, &Error{Kind: KindInternal, Err: err}
-	}
-	hash := ""
+	hash := in.passwordHash
 	if in.Password != "" {
 		if hash, err = auth.HashPassword(in.Password); err != nil {
 			return nil, &Error{Kind: KindInternal, Err: err}
@@ -211,7 +235,6 @@ func (l *Identity) createAccount(ctx context.Context, in AccountCreate, onlyIfNo
 		LibraryAccess: mode,
 		WaxbinUserPID: string(catalogUser.PID),
 		UploadEnabled: in.UploadEnabled,
-		Pending:       in.Pending,
 	}
 	if in.UploadQuotaBytes > 0 {
 		u.UploadQuotaBytes = in.UploadQuotaBytes
@@ -226,22 +249,24 @@ func (l *Identity) createAccount(ctx context.Context, in AccountCreate, onlyIfNo
 	if err := applyPermissions(u, perms); err != nil {
 		return nil, err
 	}
-	if err := l.db.CreateUser(ctx, u, onlyIfNoAdmin); err != nil {
-		if errors.Is(err, wdb.ErrConflict) {
-			return nil, &Error{Kind: KindConflict, Msg: "username is taken"}
-		}
+	with.User, with.Grants = u, grants
+	switch err := l.db.CreateUser(ctx, with); {
+	case errors.Is(err, wdb.ErrConflict):
+		return nil, errUsernameTaken()
+	case errors.Is(err, wdb.ErrNameAskedFor):
+		return nil, errUsernameAskedFor()
+	case err != nil:
 		return nil, &Error{Kind: KindInternal, Err: err}
 	}
-	if len(grants) > 0 {
-		if err := l.db.SetLibraryGrants(ctx, u.ID, grants); err != nil {
-			return nil, &Error{Kind: KindInternal, Err: err}
-		}
+	// The account is there: a caller gone now must not leave the rest.
+	ctx = context.WithoutCancel(ctx)
+	if with.RequestID != "" {
+		l.syncJoinInbox(ctx, false)
 	}
+	l.peopleMoved(ctx)
 	// The starter playlists, so a first sign-in lands on something
 	// rather than an empty grid. Every way an account is made comes
-	// through here - an admin create, a signup, an OIDC provision, and
-	// the bootstrap - except approval, which turns a pending row into an
-	// account of its own and seeds there.
+	// through here.
 	l.Playlists.seedStartersFor(ctx, u)
 	return l.accountFor(ctx, u)
 }
@@ -322,8 +347,10 @@ func (l *Identity) UpdateAccount(ctx context.Context, id string, upd AccountUpda
 		}
 		u.Disabled = *upd.Disabled
 	}
+	renamed := false
 	if upd.DisplayName != nil {
-		u.DisplayName = strings.TrimSpace(*upd.DisplayName)
+		name := strings.TrimSpace(*upd.DisplayName)
+		renamed, u.DisplayName = name != u.DisplayName, name
 	}
 	if upd.UploadEnabled != nil {
 		u.UploadEnabled = *upd.UploadEnabled
@@ -389,6 +416,9 @@ func (l *Identity) UpdateAccount(ctx context.Context, id string, upd AccountUpda
 	l.Settings.pacer.SetAccount(pace.Account{ID: u.ID, Kbps: int(u.MaxServeKbps), Exempt: hasRole(u.Roles, "admin")})
 	if rightsChanged {
 		l.emitUserEvent(ctx, u.ID, eventAccount, "")
+	}
+	if rightsChanged || renamed {
+		l.peopleMoved(ctx)
 	}
 	return l.accountFor(ctx, u)
 }
@@ -595,7 +625,7 @@ func (l *Identity) DeleteAccount(ctx context.Context, actor *UserCtx, id string,
 		return settled, &Error{Kind: KindInternal, Err: err}
 	}
 	settled.LinksEnded = ended
-	l.resolveSignupNotice(ctx, id)
+	l.peopleMoved(ctx)
 	if err := l.db.DeletePlaylistHandoversOf(ctx, id); err != nil {
 		l.log.Warn("clearing a deleted account's playlist handover records", "user", id, "err", err)
 	}
@@ -658,8 +688,6 @@ func (l *Identity) playlistTaker(ctx context.Context, actor *UserCtx, victim *wd
 		return nil, &Error{Kind: KindInternal, Err: err}
 	case taker.Disabled:
 		return nil, errInvalid("that account is disabled")
-	case taker.Pending:
-		return nil, errInvalid("that signup has not been approved yet")
 	}
 	switch known, err := l.Playlists.hasCatalogUser(ctx, taker); {
 	case err != nil:
@@ -772,14 +800,44 @@ func (l *Identity) VerifyLocalLogin(ctx context.Context, username, password stri
 		}
 		return nil, &Error{Kind: KindInternal, Err: err}
 	}
-	if u.PasswordHash == "" || u.Disabled || u.Pending {
+	return verified(u, password), nil
+}
+
+// verified is the account when password is its own and it may sign in.
+func verified(u *wdb.User, password string) *User {
+	if u.PasswordHash == "" || u.Disabled {
 		auth.VerifyPassword(dummyHash, password)
-		return nil, nil
+		return nil
 	}
 	if !auth.VerifyPassword(u.PasswordHash, password) {
-		return nil, nil
+		return nil
 	}
-	return userOf(u), nil
+	return userOf(u)
+}
+
+// VerifyLogin is VerifyLocalLogin for the sign-in form: the credentials of
+// a request to join that is not an account answer where it stands. An
+// account's name is the account's alone, whoever asked for it before, so
+// every sign-in verifies one password whatever the name is.
+func (l *Identity) VerifyLogin(ctx context.Context, username, password string) (*User, *JoinStanding, error) {
+	u, err := l.db.UserByUsername(ctx, username)
+	if err == nil {
+		return verified(u, password), nil, nil
+	}
+	if !errors.Is(err, wdb.ErrNotFound) {
+		return nil, nil, &Error{Kind: KindInternal, Err: err}
+	}
+	r, err := l.db.JoinRequestByUsername(ctx, username)
+	switch {
+	case errors.Is(err, wdb.ErrNotFound):
+		auth.VerifyPassword(dummyHash, password)
+		return nil, nil, nil
+	case err != nil:
+		return nil, nil, &Error{Kind: KindInternal, Err: err}
+	case !auth.VerifyPassword(r.PasswordHash, password):
+		return nil, nil, nil
+	}
+	return nil, standingOf(r), nil
 }
 
 // dummyHash burns the same argon2 work as a real verification when the
@@ -806,13 +864,30 @@ type OidcIdentity struct {
 }
 
 // ResolveOidcAccount maps a verified identity to an account, creating
-// one on first login. Resolution is by (provider, subject) only: a new
-// identity NEVER links onto an existing local account by username or
-// email (silent merges are an account-takeover class); a taken
-// username is disambiguated with a numeric suffix. When the provider
+// one on first login, or to the request to join it has instead where
+// newcomers wait for an administrator. Resolution is by (provider,
+// subject) only: a new identity NEVER links onto an existing local account
+// by username or email (silent merges are an account-takeover class); a
+// taken username is disambiguated with a numeric suffix. When the provider
 // carries a group-claim role mapping, every login re-applies it, so
 // the IdP stays authoritative over OIDC accounts' roles.
-func (l *Identity) ResolveOidcAccount(ctx context.Context, ident OidcIdentity) (*Account, error) {
+func (l *Identity) ResolveOidcAccount(ctx context.Context, ident OidcIdentity) (acct *Account, standing *JoinStanding, err error) {
+	// Again where another sign-in of the same person got there first: what
+	// that one made, an account or a request, is theirs.
+	for range 3 {
+		if acct, err = l.linkedAccount(ctx, ident); acct != nil || err != nil {
+			return acct, nil, err
+		}
+		acct, standing, err = l.newcomer(ctx, ident)
+		if !errors.Is(err, wdb.ErrIdentityLinked) && !errors.Is(err, wdb.ErrRequestDecided) {
+			break
+		}
+	}
+	return acct, standing, err
+}
+
+// linkedAccount is the account an identity signs in to, nil for none.
+func (l *Identity) linkedAccount(ctx context.Context, ident OidcIdentity) (*Account, error) {
 	existing, err := l.db.IdentityBySubject(ctx, ident.Provider, ident.Subject)
 	if err == nil {
 		u, err := l.db.UserByID(ctx, existing.UserID)
@@ -821,9 +896,6 @@ func (l *Identity) ResolveOidcAccount(ctx context.Context, ident OidcIdentity) (
 		}
 		if u.Disabled {
 			return nil, &Error{Kind: KindConflict, Msg: "this account is disabled"}
-		}
-		if u.Pending {
-			return nil, &Error{Kind: KindConflict, Msg: "this account is waiting for approval"}
 		}
 		if ident.Roles != nil && !sameRoles(u.Roles, ident.Roles) {
 			// The IdP's mapping applies on every login, but never demotes
@@ -852,6 +924,7 @@ func (l *Identity) ResolveOidcAccount(ctx context.Context, ident OidcIdentity) (
 				// sessions it already has open; they re-read the session
 				// rather than waiting for a relaunch.
 				l.emitUserEvent(ctx, u.ID, eventAccount, "")
+				l.peopleMoved(ctx)
 			}
 		}
 		if ident.Email != existing.Email {
@@ -866,41 +939,80 @@ func (l *Identity) ResolveOidcAccount(ctx context.Context, ident OidcIdentity) (
 	if !errors.Is(err, wdb.ErrNotFound) {
 		return nil, &Error{Kind: KindInternal, Err: err}
 	}
+	return nil, nil
+}
 
-	// First login: provision a fresh account.
-	base := usernameHint(ident)
-	roles := ident.Roles
-	if roles == nil {
-		roles = []string{"user"}
+// newcomer is the first sign-in of an identity no account has: an account
+// at once, or, where newcomers wait, the request an administrator decides.
+// The provider's administrator group never waits: the operator named it,
+// and a server whose only administrators sign in this way has nobody else
+// to let them in.
+func (l *Identity) newcomer(ctx context.Context, ident OidcIdentity) (*Account, *JoinStanding, error) {
+	waits := l.SSOApproval(ctx) && !hasRole(ident.Roles, "admin")
+	shape := AccountShape{Roles: ident.Roles}
+	r, err := l.db.JoinRequestByIdentity(ctx, ident.Provider, ident.Subject)
+	switch {
+	case errors.Is(err, wdb.ErrNotFound):
+	case err != nil:
+		return nil, nil, &Error{Kind: KindInternal, Err: err}
+	case r.State == wdb.JoinApproved:
+		// Approved since the look for their account.
+		return nil, nil, wdb.ErrIdentityLinked
+	case waits || r.State == wdb.JoinDeclined && !hasRole(ident.Roles, "admin"):
+		return nil, standingOf(r), nil
+	default:
+		// Nobody waits any more, so neither does whoever did.
+		acct, err := l.admit(ctx, r, shape, "")
+		return acct, nil, err
 	}
+	displayName := clipName(ident.Name)
 	var acct *Account
+	var standing *JoinStanding
+	err = underFreeName(usernameHint(ident), func(name string) error {
+		var err error
+		if waits {
+			standing, err = l.fileIdentityRequest(ctx, ident, name, displayName)
+		} else {
+			acct, err = l.createAccount(ctx, shape.account(name, displayName), wdb.NewUser{
+				Identity: &wdb.Identity{Provider: ident.Provider, Subject: ident.Subject, Email: ident.Email},
+			})
+		}
+		return err
+	})
+	return acct, standing, err
+}
+
+// underFreeName makes something under base, or under the first of base2,
+// base3 and so on that is free. Only for somebody who does not sign in by
+// their name.
+func underFreeName(base string, make func(name string) error) error {
 	for attempt := range 20 {
 		name := base
 		if attempt > 0 {
 			name = fmt.Sprintf("%s%d", base, attempt+1)
 		}
-		acct, err = l.CreateAccount(ctx, AccountCreate{
-			Username:    name,
-			DisplayName: ident.Name,
-			Roles:       roles,
-			AccessMode:  "all",
-		})
-		if err == nil {
-			break
-		}
-		if KindOf(err) != KindConflict {
-			return nil, err
+		if err := make(name); KindOf(err) != KindConflict {
+			return err
 		}
 	}
-	if acct == nil {
-		return nil, &Error{Kind: KindConflict, Msg: "could not find a free username for " + base}
+	return &Error{Kind: KindConflict, Msg: "could not find a free username for " + base}
+}
+
+// fileIdentityRequest files the request of somebody who came by single
+// sign-on. The administrator's limit on requests does not hold them: the
+// provider vouched for them, and a stranger cannot fill the queue so.
+func (l *Identity) fileIdentityRequest(ctx context.Context, ident OidcIdentity, name, displayName string) (*JoinStanding, error) {
+	if err := l.checkNewName(ctx, name, displayName, ""); err != nil {
+		return nil, err
 	}
-	if err := l.db.LinkIdentity(ctx, wdb.Identity{
-		UserID: acct.User.ID, Provider: ident.Provider, Subject: ident.Subject, Email: ident.Email,
-	}); err != nil {
-		return nil, &Error{Kind: KindInternal, Err: err}
+	r, err := l.fileRequest(ctx, wdb.JoinRequest{
+		Username: name, DisplayName: displayName,
+		Provider: ident.Provider, Subject: ident.Subject, Email: ident.Email,
+	}, nil, 0)
+	if err != nil {
+		return nil, err
 	}
-	return l.Account(ctx, acct.User.ID)
+	return standingOf(r), nil
 }
 
 // usernameHint derives a base username from the identity's claims.
@@ -912,11 +1024,30 @@ func usernameHint(ident OidcIdentity) string {
 	if name == "" {
 		name = ident.Subject
 	}
-	name = truncateUTF8(strings.TrimSpace(name), 60)
+	name = truncateUTF8(oneLine(name), 60)
 	if name == "" {
 		name = "sso-user"
 	}
 	return name
+}
+
+// oneLine is s without control characters and surrounding whitespace.
+func oneLine(s string) string {
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s))
+}
+
+// clipName is a display name a provider reported, as an account holds one.
+func clipName(s string) string {
+	s = oneLine(s)
+	if r := []rune(s); len(r) > maxDisplayNameRunes {
+		s = strings.TrimSpace(string(r[:maxDisplayNameRunes]))
+	}
+	return s
 }
 
 // truncateUTF8 bounds s to maxBytes without splitting a rune, so a

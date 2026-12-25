@@ -113,6 +113,16 @@
   "@shellNavAdmin": {
     "description": "Navigation entry for the administration console. Every shellNav* label draws in a 224px sidebar (about 150px of text room, 20px less for the indexes indented under Music and Books), so translations stay short - a label past that ellipsizes."
   },
+  "shellNavAdminWaiting": "{count, plural, =1{1 waiting to join} other{{count} waiting to join}}",
+  "@shellNavAdminWaiting": {
+    "description": "Spoken after the Admin navigation entry, and after People in the console, while people wait to join: what the count drawn on the entry stands for.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
   "shellNavAlbums": "Albums",
   "@shellNavAlbums": {
     "description": "Navigation entry for the album index, under Music."

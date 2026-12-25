@@ -292,25 +292,54 @@ func (s *Server) Login(ctx context.Context, req LoginRequestObject) (LoginRespon
 	if req.Body.Username == "" || req.Body.Password == "" {
 		return nil, refuse(http.StatusBadRequest, "invalid-request", "username and password are required")
 	}
-	ip := remoteIPFromContext(ctx)
-	ipKey := "login-ip:" + ip
-	acctKey := "login-acct:" + strings.ToLower(req.Body.Username)
-	if !s.limiter.Allowed(ipKey) || !s.limiter.Allowed(acctKey) {
-		return nil, refuse(http.StatusTooManyRequests, "rate-limited", "too many login attempts; retry later")
-	}
-	user, err := s.svc.Identity.VerifyLocalLogin(ctx, req.Body.Username, req.Body.Password)
+	user, asked, err := s.byPassword(ctx, req.Body.Username, req.Body.Password)
 	if err != nil {
 		return nil, err
 	}
+	if asked != nil {
+		return nil, asked.Refusal()
+	}
 	if user == nil {
-		s.limiter.Failure(ipKey)
-		s.limiter.Failure(acctKey)
-		s.log.Warn(authFailureLog, "user", req.Body.Username, "ip", ip)
 		return nil, refuse(http.StatusUnauthorized, "unauthenticated", "invalid credentials")
 	}
-	s.limiter.Success(ipKey)
-	s.limiter.Success(acctKey)
+	signedIn, setCookie, err := s.signIn(ctx, user, deref(req.Body.DeviceName))
+	if err != nil {
+		return nil, err
+	}
+	return Login200JSONResponse{Body: signedIn, Headers: Login200ResponseHeaders{SetCookie: &setCookie}}, nil
+}
 
+// byPassword is the account a name and a password are of, or the request to
+// join they were given with, nil for neither. Every check of a password
+// somebody could be guessing is made here, within what the address and the
+// name may try, and a wrong one is logged for fail2ban.
+func (s *Server) byPassword(ctx context.Context, username, password string) (*service.User, *service.JoinStanding, error) {
+	ip := remoteIPFromContext(ctx)
+	ipKey, nameKey := "login-ip:"+ip, "login-acct:"+strings.ToLower(username)
+	if !s.limiter.Take(ipKey, nameKey) {
+		return nil, nil, refuse(http.StatusTooManyRequests, "rate-limited", "too many login attempts; retry later")
+	}
+	user, asked, err := s.svc.Identity.VerifyLogin(ctx, username, password)
+	switch {
+	case err != nil:
+		s.limiter.GiveBack(ipKey, nameKey)
+	case user != nil:
+		s.limiter.Success(ipKey, nameKey)
+	case asked != nil:
+		// The credentials are right. The address pays all the same, or a
+		// stranger who asked to join could have the server hash passwords
+		// for as long as they like, and its budget is not cleared, or they
+		// could clear it between guesses at others.
+		s.limiter.GiveBack(nameKey)
+	default:
+		s.log.Warn(authFailureLog, "user", username, "ip", ip)
+	}
+	return user, asked, err
+}
+
+// signIn opens a session for an account that proved itself, and answers it
+// with the cookie that carries it.
+func (s *Server) signIn(ctx context.Context, user *service.User, deviceName string) (LoginResponse, string, error) {
 	// The kind keys on whether the client sent a label at all, not on
 	// whether one survives the trim: a native client that pads or blanks
 	// its name is still a device, and letting the trim decide would
@@ -318,22 +347,17 @@ func (s *Server) Login(ctx context.Context, req LoginRequestObject) (LoginRespon
 	// Trimmed and capped rather than refused for storage, because a
 	// sign-in must never fail over a label.
 	kind := "web"
-	if deref(req.Body.DeviceName) != "" {
+	if deviceName != "" {
 		kind = "device"
 	}
-	deviceName := truncatedDeviceName(deref(req.Body.DeviceName))
-	created, err := s.sessions.Create(ctx, user.ID, kind, deviceName, clientFromContext(ctx))
+	created, err := s.sessions.Create(ctx, user.ID, kind, truncatedDeviceName(deviceName), clientFromContext(ctx))
 	if err != nil {
-		return nil, err
+		return LoginResponse{}, "", err
 	}
-	setCookie := s.newSessionCookie(created.Token)
-	return Login200JSONResponse{
-		Body: LoginResponse{
-			User: userJSON(user), Token: created.Token, CsrfToken: created.CSRFToken,
-			SessionId: created.Session.ID,
-		},
-		Headers: Login200ResponseHeaders{SetCookie: &setCookie},
-	}, nil
+	return LoginResponse{
+		User: userJSON(user), Token: created.Token, CsrfToken: created.CSRFToken,
+		SessionId: created.Session.ID,
+	}, s.newSessionCookie(created.Token), nil
 }
 
 func (s *Server) Logout(ctx context.Context, _ LogoutRequestObject) (LogoutResponseObject, error) {

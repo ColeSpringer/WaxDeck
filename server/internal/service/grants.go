@@ -499,16 +499,16 @@ func (l *Grants) bumpGrantEpoch(ctx context.Context, userID string) {
 
 // UserCtxByID rebuilds a user context from a bare user id, for the paths
 // that carry ids rather than principals: the connect core, a media
-// capability, a share, a queued task. It refuses a disabled or pending
-// account as if it did not exist: every caller acts for an account that
-// has to be able to sign in. A read that failed is not an answer, so it
+// capability, a share, a queued task. It refuses a disabled account as if
+// it did not exist: every caller acts for an account that has to be able
+// to sign in. A read that failed is not an answer, so it
 // stays an internal error.
 func (l *Grants) UserCtxByID(ctx context.Context, userID string) (*UserCtx, error) {
 	u, err := l.db.UserByID(ctx, userID)
 	if err != nil && !errors.Is(err, wdb.ErrNotFound) {
 		return nil, &Error{Kind: KindInternal, Err: err}
 	}
-	if u == nil || u.Disabled || u.Pending {
+	if u == nil || u.Disabled {
 		return nil, errNotFound("no such user")
 	}
 	return l.UserCtx(ctx, u)

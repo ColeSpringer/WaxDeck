@@ -17,6 +17,9 @@
   "../packages/waxdeck_ui/lib/src/components/wordmark.dart": {
     "hardcoded-copy": 2
   },
+  "lib/src/admin/account_shape.dart": {
+    "prose-slot-args": 2
+  },
   "lib/src/admin/backups_screen.dart": {
     "prose-slot-args": 1
   },
@@ -32,14 +35,20 @@
   "lib/src/admin/migrate_screen.dart": {
     "prose-slot-args": 2
   },
+  "lib/src/admin/people_add.dart": {
+    "prose-slot-args": 2
+  },
+  "lib/src/admin/people_invites.dart": {
+    "prose-slot-args": 1
+  },
+  "lib/src/admin/people_requests.dart": {
+    "prose-slot-args": 1
+  },
+  "lib/src/admin/person_edit_screen.dart": {
+    "prose-slot-args": 3
+  },
   "lib/src/admin/server_settings_screen.dart": {
-    "prose-slot-args": 6
-  },
-  "lib/src/admin/user_edit_screen.dart": {
-    "prose-slot-args": 6
-  },
-  "lib/src/admin/users_screen.dart": {
-    "prose-slot-args": 4
+    "prose-slot-args": 8
   },
   "lib/src/app.dart": {
     "hardcoded-copy": 1

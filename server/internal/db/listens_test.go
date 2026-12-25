@@ -25,7 +25,7 @@ func openTwoUsersTest(t *testing.T) *DB {
 	t.Helper()
 	d := openTest(t)
 	for _, id := range []string{"us-1", "us-2"} {
-		if err := d.CreateUser(context.Background(), mkUser(id, "user-"+id, nil), false); err != nil {
+		if err := d.CreateUser(context.Background(), NewUser{User: mkUser(id, "user-"+id, nil)}); err != nil {
 			t.Fatal(err)
 		}
 	}

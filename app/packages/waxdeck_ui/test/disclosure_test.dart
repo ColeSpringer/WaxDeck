@@ -40,6 +40,27 @@ SemanticsData _header(WidgetTester tester) => tester
     .getSemanticsData();
 
 void main() {
+  testWidgets('one that starts open shows what it holds, and closes', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      const WaxDisclosure(
+        title: 'Edition',
+        initiallyExpanded: true,
+        children: <Widget>[
+          MonoDetailRow(label: 'Publisher', value: 'Harbour Press'),
+        ],
+      ),
+    );
+    expect(find.text('Harbour Press'), findsOneWidget);
+    expect(tester.getSize(find.text('Harbour Press')).height, greaterThan(0));
+
+    await tester.tap(find.text('Edition'));
+    await tester.pumpAndSettle();
+    expect(find.text('Harbour Press'), findsNothing);
+  });
+
   testWidgets('a press opens it and says so, and another closes it', (
     tester,
   ) async {

@@ -85,6 +85,15 @@ const (
 	// organize, delete) or the podcast download tree's (409 catalog-busy
 	// at the API). Unlike KindConflict it clears on its own.
 	KindCatalogBusy ErrorKind = "catalog-busy"
+	// KindJoinRefused marks somebody the server does not let in this way,
+	// by an invite or a request (403 join-refused at the API), its reason
+	// in Params.
+	KindJoinRefused ErrorKind = "join-refused"
+	// KindAccountPending and KindRequestDeclined mark the right credentials
+	// of a request to join that is not an account (403 at the API, under
+	// their own names).
+	KindAccountPending  ErrorKind = "account-pending"
+	KindRequestDeclined ErrorKind = "request-declined"
 	// KindRefused marks a link or an item the acquisition source refused
 	// (422 source-refused at the API), its reason in Params.
 	KindRefused ErrorKind = "source-refused"

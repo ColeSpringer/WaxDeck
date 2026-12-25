@@ -7,10 +7,11 @@
 
 /// Stable identifiers for the controls the e2e suite drives.
 abstract final class SemanticsIds {
-  // admin: The admin console: its shell and dashboard, libraries, genres, users, settings, schedules, backups, trash, audit, migration.
+  // admin: The admin console: its shell and dashboard, libraries, genres, people, settings, schedules, backups, trash, audit, migration.
+  static const String accountMore = 'account-more';
+  static String accountPreset(Object name) => 'account-preset-$name';
   static String adminAction(Object name) => 'admin-action-$name';
   static const String adminAudit = 'admin-audit';
-  static const String adminNotifications = 'admin-notifications';
   static const String adminBackups = 'admin-backups';
   static const String adminConsole = 'admin-console';
   static const String adminDashboard = 'admin-dashboard';
@@ -19,6 +20,8 @@ abstract final class SemanticsIds {
   static const String adminGenres = 'admin-genres';
   static const String adminLibraries = 'admin-libraries';
   static const String adminMigrate = 'admin-migrate';
+  static const String adminNotifications = 'admin-notifications';
+  static const String adminPeople = 'admin-people';
   static const String adminSchedules = 'admin-schedules';
   static String adminSection(Object name) => 'admin-section-$name';
   static const String adminSettingsSection = 'admin-settings-section';
@@ -26,7 +29,6 @@ abstract final class SemanticsIds {
   static const String adminSharesEmpty = 'admin-shares-empty';
   static String adminTile(Object name) => 'admin-tile-$name';
   static const String adminTrash = 'admin-trash';
-  static const String adminUsers = 'admin-users';
   static const String adminWizard = 'admin-wizard';
   static const String adminWizardSkip = 'admin-wizard-skip';
   static String adminWizardStep(Object name) => 'admin-wizard-step-$name';
@@ -47,8 +49,8 @@ abstract final class SemanticsIds {
       'backup-$action-$id';
   static const String backupPlanRetry = 'backup-plan-retry';
   static const String backupRetentionRetry = 'backup-retention-retry';
-  static String backupRow(Object id) => 'backup-row-$id';
   static const String backupRoom = 'backup-room';
+  static String backupRow(Object id) => 'backup-row-$id';
   static const String confirmAccept = 'confirm-accept';
   static const String confirmCancel = 'confirm-cancel';
   static const String confirmField = 'confirm-field';
@@ -76,10 +78,25 @@ abstract final class SemanticsIds {
   static const String genreParent = 'genre-parent';
   static const String genreRevert = 'genre-revert';
   static const String genreSave = 'genre-save';
+  static const String inviteChange = 'invite-change';
+  static const String inviteConfirm = 'invite-confirm';
   static const String inviteCreate = 'invite-create';
-  static String inviteRevoke(Object id) => 'invite-revoke-$id';
+  static String inviteJoined(Object id, Object user) =>
+      'invite-joined-$id-$user';
+  static const String inviteLife = 'invite-life';
+  static String inviteLifeOption(Object name) => 'invite-life-$name';
+  static const String inviteLink = 'invite-link';
+  static const String inviteLinkCopy = 'invite-link-copy';
+  static const String inviteLinkDone = 'invite-link-done';
+  static const String inviteLinkLocal = 'invite-link-local';
+  static const String inviteLinkQr = 'invite-link-qr';
+  static String inviteMenu(Object id) => 'invite-menu-$id';
+  static String inviteMenuAction(Object action, Object id) =>
+      'invite-$action-$id';
+  static const String inviteNote = 'invite-note';
   static String inviteRow(Object id) => 'invite-row-$id';
-  static const String inviteToken = 'invite-token';
+  static const String inviteUses = 'invite-uses';
+  static const String invitesPast = 'invites-past';
   static const String libraryAbsent = 'library-absent';
   static String libraryDetail(Object id) => 'library-detail-$id';
   static String libraryFolderFallback(Object id) =>
@@ -115,6 +132,10 @@ abstract final class SemanticsIds {
   static const String migrateSubmit = 'migrate-submit';
   static const String migrateToken = 'migrate-token';
   static const String migrateUsername = 'migrate-username';
+  static const String peopleInvited = 'people-invited';
+  static const String peopleLoadMore = 'people-load-more';
+  static String peopleShow(Object name) => 'people-show-$name';
+  static const String peopleWaiting = 'people-waiting';
   static const String permDelete = 'perm-delete';
   static const String permDownload = 'perm-download';
   static const String permExplicit = 'perm-explicit';
@@ -122,9 +143,24 @@ abstract final class SemanticsIds {
   static const String permMaxKbps = 'perm-max-kbps';
   static const String permMaxServe = 'perm-max-serve';
   static const String permSharedOutputs = 'perm-shared-outputs';
+  static const String personAdd = 'person-add';
+  static const String personCreate = 'person-create';
+  static const String personDisplayName = 'person-display-name';
+  static const String personHandover = 'person-handover';
+  static const String personHandoverCopy = 'person-handover-copy';
+  static const String personHandoverDone = 'person-handover-done';
+  static const String personName = 'person-name';
+  static const String personPassword = 'person-password';
+  static const String personPasswordGenerate = 'person-password-generate';
+  static const String personSeeRequest = 'person-see-request';
+  static String personWay(Object name) => 'person-way-$name';
   static String requestApprove(Object id) => 'request-approve-$id';
-  static String requestReject(Object id) => 'request-reject-$id';
+  static const String requestApproveConfirm = 'request-approve-confirm';
+  static String requestDecline(Object id) => 'request-decline-$id';
+  static const String requestDeclineConfirm = 'request-decline-confirm';
+  static const String requestDeclineReason = 'request-decline-reason';
   static String requestRow(Object id) => 'request-row-$id';
+  static const String requestsDeclined = 'requests-declined';
   static const String restoreBanner = 'restore-banner';
   static const String restoreCancel = 'restore-cancel';
   static const String restoreFilesConfirm = 'restore-files-confirm';
@@ -135,15 +171,19 @@ abstract final class SemanticsIds {
   static String scheduleEnabled(Object kind) => 'schedule-enabled-$kind';
   static String scheduleRow(Object kind) => 'schedule-row-$kind';
   static String scheduleSave(Object kind) => 'schedule-save-$kind';
-  static const String settingReadOnly = 'setting-read-only';
-  static const String settingSignupEnabled = 'setting-signup-enabled';
+  static const String settingJoinRequestLimit = 'setting-join-request-limit';
+  static const String settingJoinRequestLimitSave =
+      'setting-join-request-limit-save';
+  static const String settingJoinRequests = 'setting-join-requests';
   static const String settingRadioExternalArt = 'setting-radio-external-art';
+  static const String settingReadOnly = 'setting-read-only';
   static const String settingSonicAnalysis = 'setting-sonic-analysis';
-  static const String signupRequests = 'signup-requests';
+  static const String settingSsoApproval = 'setting-sso-approval';
   static String tagRule(Object list, Object index) => '$list-rule-$index';
   static String tagRuleAdd(Object list) => '$list-add';
   static String tagRuleKey(Object list) => '$list-key';
   static String tagRuleValue(Object list) => '$list-value';
+  static const String taskRetentionDays = 'task-retention-days';
   static const String thumbsCard = 'thumbs-card';
   static const String thumbsClear = 'thumbs-clear';
   static const String thumbsClearConfirm = 'thumbs-clear-confirm';
@@ -165,13 +205,10 @@ abstract final class SemanticsIds {
   static String trashPurge(Object id) => 'trash-purge-$id';
   static const String trashPurgeConfirm = 'trash-purge-confirm';
   static String trashRestore(Object id) => 'trash-restore-$id';
-  static const String taskRetentionDays = 'task-retention-days';
   static const String trashRetentionDays = 'trash-retention-days';
   static const String trashRetentionSave = 'trash-retention-save';
   static String trashRow(Object id) => 'trash-row-$id';
   static const String userAccessAll = 'user-access-all';
-  static const String userAdminRole = 'user-admin-role';
-  static const String userChildPreset = 'user-child-preset';
   static const String userDelete = 'user-delete';
   static String userDeletePlaylists(Object mode) =>
       'user-delete-playlists-$mode';
@@ -185,7 +222,7 @@ abstract final class SemanticsIds {
   static const String userSetPassword = 'user-set-password';
   static const String userUploadEnabled = 'user-upload-enabled';
 
-  // auth: Sign-in, first-run setup, signup, and the pre-login server-address screen. The names here are frozen vocabulary for the accessibility audit.
+  // auth: Sign-in, first-run setup, joining by invite or request, and the pre-login server-address screen. The names here are frozen vocabulary for the accessibility audit.
   static const String connectServerAddress = 'connect-server-address';
   static const String connectServerError = 'connect-server-error';
   static const String connectServerForget = 'connect-server-forget';
@@ -193,6 +230,31 @@ abstract final class SemanticsIds {
       'connect-server-forget-confirm';
   static const String connectServerOpen = 'connect-server-open';
   static const String connectServerSubmit = 'connect-server-submit';
+  static const String joinAgain = 'join-again';
+  static const String joinAsk = 'join-ask';
+  static const String joinBack = 'join-back';
+  static const String joinClosed = 'join-closed';
+  static const String joinConfirm = 'join-confirm';
+  static const String joinConnect = 'join-connect';
+  static const String joinCopyLink = 'join-copy-link';
+  static const String joinDisplayName = 'join-display-name';
+  static const String joinError = 'join-error';
+  static const String joinHaveInvite = 'join-have-invite';
+  static const String joinLink = 'join-link';
+  static const String joinLinkSubmit = 'join-link-submit';
+  static const String joinNote = 'join-note';
+  static const String joinOpen = 'join-open';
+  static const String joinPassword = 'join-password';
+  static const String joinPreview = 'join-preview';
+  static const String joinRefused = 'join-refused';
+  static const String joinRetry = 'join-retry';
+  static const String joinSignIn = 'join-sign-in';
+  static const String joinSignOut = 'join-sign-out';
+  static const String joinSignedIn = 'join-signed-in';
+  static String joinStatus(Object state) => 'join-status-$state';
+  static const String joinStay = 'join-stay';
+  static const String joinSubmit = 'join-submit';
+  static const String joinUsername = 'join-username';
   static const String loginError = 'login-error';
   static const String loginPassword = 'login-password';
   static const String loginSubmit = 'login-submit';
@@ -204,13 +266,6 @@ abstract final class SemanticsIds {
   static const String setupPassword = 'setup-password';
   static const String setupSubmit = 'setup-submit';
   static const String setupUsername = 'setup-username';
-  static const String signupError = 'signup-error';
-  static const String signupInviteToken = 'signup-invite-token';
-  static const String signupOpen = 'signup-open';
-  static const String signupPassword = 'signup-password';
-  static const String signupResult = 'signup-result';
-  static const String signupSubmit = 'signup-submit';
-  static const String signupUsername = 'signup-username';
 
   // books: Audiobooks: the hub with its tiles and cover plays, the author and genre pages, the book screen, its chapters, and its per-book settings.
   static String book(Object pid) => 'book-$pid';

@@ -10,7 +10,7 @@ import (
 // shareUser satisfies the shares table's user foreign key.
 func shareUser(t *testing.T, d *DB, id, username string) {
 	t.Helper()
-	if err := d.CreateUser(context.Background(), mkUser(id, username, []string{"user"}), false); err != nil {
+	if err := d.CreateUser(context.Background(), NewUser{User: mkUser(id, username, []string{"user"})}); err != nil {
 		t.Fatal(err)
 	}
 }

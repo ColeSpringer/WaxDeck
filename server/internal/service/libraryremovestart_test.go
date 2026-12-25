@@ -215,7 +215,7 @@ func TestALibraryRemovedWhileTheServerWasDownIsCleanedAtStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	member := memberCtx(t, ctx, svc, "member", lib.PID)
-	invite, err := svc.Identity.CreateInvite(ctx, uc, InviteCreate{AccessMode: "granted", LibraryPIDs: []string{lib.PID}})
+	invite, err := svc.Identity.CreateInvite(ctx, uc, InviteCreate{AccountShape: AccountShape{AccessMode: "granted", LibraryPIDs: []string{lib.PID}}})
 	if err != nil {
 		t.Fatal(err)
 	}

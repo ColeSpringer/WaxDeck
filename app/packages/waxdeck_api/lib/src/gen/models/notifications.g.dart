@@ -261,22 +261,22 @@ class PushRegistrationList {
 /// `backup-completed` one row each, `playlist-synced` one for each playlist
 /// (its per-run synced notice; a notice that the playlist's sync was suspended
 /// adds a row of its own), `episode-arrived` one for each show, and
-/// `signup-requested` one for each pending account. A new occurrence counts the
-/// row up, takes its wording and `targetPid`, moves `updatedAt`, so the row
+/// `join-requested` one row for everybody who waits. A new occurrence counts
+/// the row up, takes its wording and `targetPid`, moves `updatedAt`, so the row
 /// rises to the top of the listing under the same `id`, and marks it unread,
 /// except an `import-completed` for the account that submitted the upload or
 /// acquisition, which arrives read and folds without changing the row's read
 /// state (an unread row stays unread). `review-ready`'s `count` is recomputed
-/// from the account's review queue as it changes; a fall leaves the read state
-/// and `updatedAt` as they are, and the row resolves when the count reaches
-/// zero. `signup-requested` resolves when the account it names is approved,
-/// rejected or deleted, and deleting a playlist or a podcast subscription
-/// resolves the rows that name it. A resolve also marks an unread row read, so
-/// a resolved row never counts toward `unreadCount`. A resolved row stays as
-/// history until it is deleted, and a later occurrence starts a new row. The
-/// `notification` sync marker fires for the account when a row is added, folds,
-/// is recounted (`review-ready`'s count moving either way) or resolves; marking
-/// rows read and deleting them fire nothing.
+/// from the account's review queue as it changes, and `join-requested`'s from
+/// the requests that wait; a fall leaves the read state and `updatedAt` as they
+/// are, and the row resolves when the count reaches zero. Deleting a playlist
+/// or a podcast subscription resolves the rows that name it. A resolve also
+/// marks an unread row read, so a resolved row never counts toward
+/// `unreadCount`. A resolved row stays as history until it is deleted, and a
+/// later occurrence starts a new row. The `notification` sync marker fires for
+/// the account when a row is added, folds, is recounted (a `review-ready` or
+/// `join-requested` count moving either way) or resolves; marking rows read and
+/// deleting them fire nothing.
 class ServerNotification {
   const ServerNotification({
     required this.id,
@@ -310,9 +310,9 @@ class ServerNotification {
   /// and `job-failed`, the tool task (`tk-`) for `tool-task-failed` (a book
   /// merge or split, a CUE split, a URL download, a playlist sync or a file
   /// restore), the job or the tool task that ran the fix for
-  /// `health-fix-finished`, and the pending account (`us-`) for
-  /// `signup-requested`. Absent for other events that are about the server
-  /// rather than an item, for `review-ready`, which counts the whole queue, for
+  /// `health-fix-finished`, and the new account (`us-`) for `invite-used`.
+  /// Absent for other events that are about the server rather than an item, for
+  /// `review-ready` and `join-requested`, which count a whole queue, for
   /// `subscription-failed`, whose feed never became a show, and for
   /// `gpodder-device-removed`.
   final String? targetPid;
@@ -325,14 +325,14 @@ class ServerNotification {
   /// is.
   final DateTime updatedAt;
 
-  /// How many occurrences the row folds; for `review-ready`, how many entries
-  /// wait in the account's review queue while the row stands, a resolved row
-  /// keeping the count it last had.
+  /// How many occurrences the row folds; for `review-ready` and
+  /// `join-requested`, how many wait in the queue while the row stands, a
+  /// resolved row keeping the count it last had.
   final int count;
 
   /// When what the row reports was dealt with: the account's review queue
-  /// emptied, the signup decided, the playlist or subscription it names
-  /// deleted. Absent while unresolved.
+  /// emptied, nobody left waiting to join, the playlist or subscription it
+  /// names deleted. Absent while unresolved.
   final DateTime? resolvedAt;
 
   /// When the row was marked read, or resolved while unread. Absent while

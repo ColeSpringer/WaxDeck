@@ -88,6 +88,50 @@
   "@aboutVersionsTitle": {
     "description": "Heading over the version numbers a bug report is asked for."
   },
+  "adminAccountAdministrator": "Administrator",
+  "@adminAccountAdministrator": {
+    "description": "An account with every right. A choice when making one, and the first word of what an invite gives."
+  },
+  "adminAccountAdministratorHelp": "Every right and every library",
+  "@adminAccountAdministratorHelp": {
+    "description": "Line under the Administrator choice, which hides the ones below it."
+  },
+  "adminAccountChild": "Child",
+  "@adminAccountChild": {
+    "description": "An account for a child. A choice when making one, and the first word of what an invite gives."
+  },
+  "adminAccountChildHelp": "Restricts explicit content, deleting, downloads and uploads. Editable below.",
+  "@adminAccountChildHelp": {
+    "description": "Line under the Child choice, listing what it changes."
+  },
+  "adminAccountEveryLibrary": "Every library, new ones too",
+  "@adminAccountEveryLibrary": {
+    "description": "Switch that lets an account see every library, those added later included. Off, each library has a switch of its own."
+  },
+  "adminAccountLibrariesInvalid": "Choose at least one library",
+  "@adminAccountLibrariesInvalid": {
+    "description": "Said under the libraries where somebody new would get none."
+  },
+  "adminAccountMember": "Member",
+  "@adminAccountMember": {
+    "description": "What an account is that may listen to everything and change nothing. A choice when making one, and the first word of what an invite gives."
+  },
+  "adminAccountMore": "More",
+  "@adminAccountMore": {
+    "description": "Heading that opens the rest of what an account may do: permissions, speed limits and content rules."
+  },
+  "adminAccountOwn": "Own settings",
+  "@adminAccountOwn": {
+    "description": "What an account an invite makes is, where its rights are none of the three presets."
+  },
+  "adminAccountTitle": "What they may do",
+  "@adminAccountTitle": {
+    "description": "Heading over the choices of what a new account may do, in the sheets that approve somebody or make an invite or an account."
+  },
+  "adminAccountUploads": "May add music",
+  "@adminAccountUploads": {
+    "description": "Switch that lets an account upload to the library."
+  },
   "adminAuditChange": "{field}: {from} -> {to}",
   "@adminAuditChange": {
     "description": "One change an audit event recorded, above its stored detail: the field's wire name, then its value before and after. The names and values are wire tokens and stay as they are; the arrow between them is the only thing a translation may move.",
@@ -935,6 +979,10 @@
   "adminBackupsTitle": "Backups",
   "@adminBackupsTitle": {
     "description": "Title of the backups screen in the admin console."
+  },
+  "adminCopied": "Copied",
+  "@adminCopied": {
+    "description": "What a copy button reads for a moment after it copied."
   },
   "adminDashboardTitle": "Admin",
   "@adminDashboardTitle": {
@@ -1816,65 +1864,159 @@
   "@adminGroupServer": {
     "description": "Console group holding the instance's own settings, records, and maintenance."
   },
-  "adminInviteAdminHelp": "Server-wide authority: settings, users, and libraries",
-  "@adminInviteAdminHelp": {
-    "description": "Line under the administrator switch in the new-invite dialog."
+  "adminInviteBy": "made by {username}",
+  "@adminInviteBy": {
+    "description": "Part of the line that says how an invite stands: the administrator who made it, where that is not the reader.",
+    "placeholders": {
+      "username": {
+        "type": "String",
+        "example": "gandalf"
+      }
+    }
   },
-  "adminInviteCreate": "Create invite",
-  "@adminInviteCreate": {
-    "description": "Button that opens the new-invite dialog, and that dialog's own title."
+  "adminInviteChange": "Change",
+  "@adminInviteChange": {
+    "description": "Action on an invite, and the button of the dialog it opens, to change how long and how often it works."
   },
-  "adminInviteCreateAction": "Create",
-  "@adminInviteCreateAction": {
-    "description": "Confirming button of the new-invite dialog."
+  "adminInviteChangeTitle": "Change invite",
+  "@adminInviteChangeTitle": {
+    "description": "Title of the dialog that changes how long and how often an invite works."
   },
-  "adminInviteCreatedBody": "Share this token. It is shown exactly once.",
-  "@adminInviteCreatedBody": {
-    "description": "Body of the dialog showing a freshly created invite token, warning that it is not shown again."
+  "adminInviteCreateLink": "Create link",
+  "@adminInviteCreateLink": {
+    "description": "Button that makes an invite."
   },
-  "adminInviteCreatedTitle": "Invite created",
-  "@adminInviteCreatedTitle": {
-    "description": "Title of the dialog showing a freshly created invite token."
+  "adminInviteDelete": "Delete",
+  "@adminInviteDelete": {
+    "description": "Action that takes a past invite off the list."
+  },
+  "adminInviteDeleteBody": "The record of who joined by it goes too. Their accounts stay.",
+  "@adminInviteDeleteBody": {
+    "description": "Body of the dialog that asks before an invite that no longer works is deleted."
+  },
+  "adminInviteDeleteTitle": "Delete this invite?",
+  "@adminInviteDeleteTitle": {
+    "description": "Title of the dialog that asks before an invite that no longer works is deleted."
+  },
+  "adminInviteEveryLibrary": "every library",
+  "@adminInviteEveryLibrary": {
+    "description": "Part of what an invite gives, in a comma-separated run such as \"Member, every library\"."
   },
   "adminInviteExpired": "expired",
   "@adminInviteExpired": {
     "description": "Leads the line under an expired invite. Lower case and agreeing with the word for an invite: it sits in a comma-separated run of facts about one."
   },
-  "adminInviteExpiresHelp": "Empty never expires",
-  "@adminInviteExpiresHelp": {
-    "description": "Line under the invite expiry field."
+  "adminInviteForGood": "for good",
+  "@adminInviteForGood": {
+    "description": "An invite that never expires, in a comma-separated run of facts about it."
   },
-  "adminInviteExpiresLabel": "Expires in (days)",
-  "@adminInviteExpiresLabel": {
-    "description": "Field for how many days an invite stays usable."
+  "adminInviteJoined": "Joined:",
+  "@adminInviteJoined": {
+    "description": "Leads the names of who joined by an invite."
   },
-  "adminInviteIncludeLibrary": "Include this library",
-  "@adminInviteIncludeLibrary": {
-    "description": "Line under one named library in the new-invite dialog's library list."
+  "adminInviteLibraries": "{count, plural, =0{no library} =1{1 library} other{{count} libraries}}",
+  "@adminInviteLibraries": {
+    "description": "Part of what an invite gives, in a comma-separated run such as \"Member, 2 libraries\".",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
   },
-  "adminInviteMaxUsesLabel": "Max uses",
-  "@adminInviteMaxUsesLabel": {
-    "description": "Field for how many accounts one invite token may create."
+  "adminInviteLifeForGood": "For good",
+  "@adminInviteLifeForGood": {
+    "description": "Choice of how long an invite works: it never expires."
   },
-  "adminInviteNoteHelp": "Who this invite is for",
+  "adminInviteLifeKeep": "Until {date}",
+  "@adminInviteLifeKeep": {
+    "description": "Choice of how long an invite works that leaves its end as it is.",
+    "placeholders": {
+      "date": {
+        "type": "String",
+        "example": "Jan 3"
+      }
+    }
+  },
+  "adminInviteLifeLabel": "Works for",
+  "@adminInviteLifeLabel": {
+    "description": "Choice of how long an invite works."
+  },
+  "adminInviteLinkCopy": "Copy link",
+  "@adminInviteLinkCopy": {
+    "description": "Button that copies an invite's link."
+  },
+  "adminInviteLinkLocal": "This address only works on your own network.",
+  "@adminInviteLinkLocal": {
+    "description": "Warning over an invite's link whose address cannot be reached from outside the home network."
+  },
+  "adminInviteLinkQr": "QR code of the invite link",
+  "@adminInviteLinkQr": {
+    "description": "Accessible name of the picture of an invite's link."
+  },
+  "adminInviteLinkTitle": "Invite link",
+  "@adminInviteLinkTitle": {
+    "description": "Title of the dialog that shows an invite's link once."
+  },
+  "adminInviteLinkWorks": "{life, select, forever{Works for good} other{Works until {date}}}{people, plural, =0{, for any number of people} =1{, for one person} other{, for {people} people}}. It is not shown again.",
+  "@adminInviteLinkWorks": {
+    "description": "Under an invite's link: how long it works, for how many people, and that it is shown this once. {life} is forever or until, {date} the day with its weekday.",
+    "placeholders": {
+      "life": {
+        "type": "String",
+        "example": "until"
+      },
+      "date": {
+        "type": "String",
+        "example": "Friday, January 1"
+      },
+      "people": {
+        "type": "int",
+        "example": "1"
+      }
+    }
+  },
+  "adminInviteMenuLabel": "Actions for {invite}",
+  "@adminInviteMenuLabel": {
+    "description": "Accessible name of the menu on an invite. {invite} is its note.",
+    "placeholders": {
+      "invite": {
+        "type": "String",
+        "example": "For grandma"
+      }
+    }
+  },
+  "adminInviteNewLink": "New link",
+  "@adminInviteNewLink": {
+    "description": "Action that gives an invite another link."
+  },
+  "adminInviteNewLinkBody": "The link you sent stops working.",
+  "@adminInviteNewLinkBody": {
+    "description": "Body of the dialog that asks before an invite whose link still works gets another."
+  },
+  "adminInviteNewLinkTitle": "Make a new link?",
+  "@adminInviteNewLinkTitle": {
+    "description": "Title of the dialog that asks before an invite whose link still works gets another."
+  },
+  "adminInviteNoNote": "Invite with no note",
+  "@adminInviteNoNote": {
+    "description": "Name of an invite nobody wrote a note for."
+  },
+  "adminInviteNoteHelp": "Only administrators see this.",
   "@adminInviteNoteHelp": {
     "description": "Line under the invite note field."
   },
-  "adminInviteNoteLabel": "Note",
+  "adminInviteNoteLabel": "Who is it for",
   "@adminInviteNoteLabel": {
     "description": "Field for the administrator's own note about an invite."
   },
   "adminInviteRevokeAction": "Revoke",
   "@adminInviteRevokeAction": {
-    "description": "Confirming button of the revoke-invite dialog."
+    "description": "Action that stops an invite for good, and the button of the dialog that asks first."
   },
-  "adminInviteRevokeBody": "The token stops working immediately.",
+  "adminInviteRevokeBody": "Its link stops working for good. Accounts made with it stay.",
   "@adminInviteRevokeBody": {
     "description": "Body of the dialog confirming that an invite is revoked."
-  },
-  "adminInviteRevokeButton": "Revoke invite",
-  "@adminInviteRevokeButton": {
-    "description": "Accessible name of the button that revokes one invite from its row."
   },
   "adminInviteRevokeTitle": "Revoke invite?",
   "@adminInviteRevokeTitle": {
@@ -1884,17 +2026,67 @@
   "@adminInviteRevoked": {
     "description": "Leads the line under a revoked invite. Lower case and agreeing with the word for an invite: it sits in a comma-separated run of facts about one."
   },
-  "adminInviteUses": "uses {used}/{total}",
-  "@adminInviteUses": {
-    "description": "How many times an invite has been used, out of how many it allows. Sits in a comma-separated run of facts about one invite, so it is lower case.",
+  "adminInviteUntil": "until {date}",
+  "@adminInviteUntil": {
+    "description": "How long an invite works, in a comma-separated run of facts about it.",
+    "placeholders": {
+      "date": {
+        "type": "String",
+        "example": "Jan 3"
+      }
+    }
+  },
+  "adminInviteUploads": "uploads",
+  "@adminInviteUploads": {
+    "description": "Part of what an invite gives, in a comma-separated run such as \"Member, every library, uploads\"."
+  },
+  "adminInviteUsed": "{used} of {total} used",
+  "@adminInviteUsed": {
+    "description": "How many people joined by an invite for several, in a comma-separated run of facts about it.",
     "placeholders": {
       "used": {
         "type": "int",
-        "example": "1"
+        "example": "2"
       },
       "total": {
         "type": "int",
         "example": "5"
+      }
+    }
+  },
+  "adminInviteUsedAny": "{used} used, no limit",
+  "@adminInviteUsedAny": {
+    "description": "How many people joined by an invite for any number of people, in a comma-separated run of facts about it.",
+    "placeholders": {
+      "used": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "adminInviteUsedUp": "used up",
+  "@adminInviteUsedUp": {
+    "description": "Leads the line under an invite that has made as many accounts as it may. Lower case and agreeing with the word for an invite: it sits in a comma-separated run of facts about one."
+  },
+  "adminInviteUsesHelp": "0 is any number of people",
+  "@adminInviteUsesHelp": {
+    "description": "Line under the field for how many accounts an invite may make."
+  },
+  "adminInviteUsesInvalid": "Enter a whole number, or 0 for any number of people",
+  "@adminInviteUsesInvalid": {
+    "description": "Said under the field for how many accounts an invite may make when it holds no number."
+  },
+  "adminInviteUsesLabel": "For how many people",
+  "@adminInviteUsesLabel": {
+    "description": "Field for how many accounts an invite may make."
+  },
+  "adminInviteUsesTooFewInvalid": "{count, plural, =1{1 person joined already. Enter 1 or more.} other{{count} people joined already. Enter {count} or more.}}",
+  "@adminInviteUsesTooFewInvalid": {
+    "description": "Said under the field for how many accounts an invite may make when more people than that joined by it already.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
       }
     }
   },
@@ -1905,6 +2097,10 @@
   "adminInvitesLoadError": "Could not load the invites",
   "@adminInvitesLoadError": {
     "description": "Title of the error state when the invites tab could not read the invites."
+  },
+  "adminInvitesPast": "Past invites",
+  "@adminInvitesPast": {
+    "description": "Heading that opens the invites that no longer work, and the declined requests."
   },
   "adminLibrariesColumnActions": "Actions",
   "@adminLibrariesColumnActions": {
@@ -2460,6 +2656,236 @@
   "@adminOpenTasks": {
     "description": "Button on a message that opens the task list, where the work it started reports."
   },
+  "adminPeopleAdd": "Add person",
+  "@adminPeopleAdd": {
+    "description": "Button on the People screen, and the title of the sheet it opens, to invite somebody or make their account."
+  },
+  "adminPeopleLoadMore": "Load more",
+  "@adminPeopleLoadMore": {
+    "description": "Button under a long list of requests to join."
+  },
+  "adminPeopleShowAccounts": "Accounts",
+  "@adminPeopleShowAccounts": {
+    "description": "Filter on the People screen, and the heading of the section, for the accounts."
+  },
+  "adminPeopleShowAll": "All",
+  "@adminPeopleShowAll": {
+    "description": "Filter on the People screen that shows every section."
+  },
+  "adminPeopleShowInvited": "Invited",
+  "@adminPeopleShowInvited": {
+    "description": "Filter on the People screen, and the heading of the section, for the invites."
+  },
+  "adminPeopleShowWaiting": "{count, plural, =0{Waiting} other{Waiting ({count})}}",
+  "@adminPeopleShowWaiting": {
+    "description": "Filter on the People screen, and the heading of the section, for people who asked to join and wait for a decision. {count} is how many.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "adminPeopleTitle": "People",
+  "@adminPeopleTitle": {
+    "description": "Title of the console screen with who waits to join, the invites and the accounts, and its entry in the console."
+  },
+  "adminPeopleWaitingEmpty": "Nobody is waiting to join",
+  "@adminPeopleWaitingEmpty": {
+    "description": "What the People screen says when it shows only who waits, and nobody does."
+  },
+  "adminPeopleWaitingLoadError": "Could not load who is waiting to join",
+  "@adminPeopleWaitingLoadError": {
+    "description": "Title of the error card where the requests to join would be."
+  },
+  "adminPersonCopy": "Copy both",
+  "@adminPersonCopy": {
+    "description": "Button that copies a new account's name and password."
+  },
+  "adminPersonCreatedBody": "Hand these over yourself. The password is not shown again.",
+  "@adminPersonCreatedBody": {
+    "description": "Body of the dialog that shows a new account's name and password once."
+  },
+  "adminPersonCreatedTitle": "Account created",
+  "@adminPersonCreatedTitle": {
+    "description": "Title of the dialog that shows a new account's name and password once."
+  },
+  "adminPersonDisplayNameLabel": "Display name (optional)",
+  "@adminPersonDisplayNameLabel": {
+    "description": "Field for the name a new account shows."
+  },
+  "adminPersonGenerate": "Generate",
+  "@adminPersonGenerate": {
+    "description": "Button that fills a new account's password field with a made-up one."
+  },
+  "adminPersonHandover": "Username: {username}\nPassword: {password}",
+  "@adminPersonHandover": {
+    "description": "A new account's name and password, as shown and as copied to send them to the person.",
+    "placeholders": {
+      "username": {
+        "type": "String",
+        "example": "sam"
+      },
+      "password": {
+        "type": "String",
+        "example": "hR7kqwMx2nPz4vTb"
+      }
+    }
+  },
+  "adminPersonNameInvalid": "Enter a username",
+  "@adminPersonNameInvalid": {
+    "description": "Said under the username field of a new account when it is empty."
+  },
+  "adminPersonNameLabel": "Username",
+  "@adminPersonNameLabel": {
+    "description": "Field for the name a new account signs in with."
+  },
+  "adminPersonPasswordHelp": "At least 8 characters",
+  "@adminPersonPasswordHelp": {
+    "description": "Line under a new account's password field, said again as what is wrong when it holds fewer."
+  },
+  "adminPersonPasswordLabel": "Password",
+  "@adminPersonPasswordLabel": {
+    "description": "Field for a new account's password."
+  },
+  "adminPersonSeeRequest": "See the request",
+  "@adminPersonSeeRequest": {
+    "description": "Button that leads to a request to join, where the username typed for a new account is one somebody asked for."
+  },
+  "adminPersonWayAccount": "Create account",
+  "@adminPersonWayAccount": {
+    "description": "Way to add somebody: their account made for them. Also the button that makes it."
+  },
+  "adminPersonWayInvite": "Invite link",
+  "@adminPersonWayInvite": {
+    "description": "Way to add somebody: a link they join by."
+  },
+  "adminPersonWayLabel": "How to add them",
+  "@adminPersonWayLabel": {
+    "description": "Accessible name of the choice between an invite link and making the account."
+  },
+  "adminRequestApprove": "Approve",
+  "@adminRequestApprove": {
+    "description": "Button that lets somebody who asked to join in, on the row and in the sheet it opens."
+  },
+  "adminRequestApproveTitle": "Approve {username}",
+  "@adminRequestApproveTitle": {
+    "description": "Title of the sheet that lets somebody in.",
+    "placeholders": {
+      "username": {
+        "type": "String",
+        "example": "sam"
+      }
+    }
+  },
+  "adminRequestApproved": "{username} can sign in now.",
+  "@adminRequestApproved": {
+    "description": "Said once somebody who asked to join was let in.",
+    "placeholders": {
+      "username": {
+        "type": "String",
+        "example": "sam"
+      }
+    }
+  },
+  "adminRequestAsked": "Asked {when}",
+  "@adminRequestAsked": {
+    "description": "First part of the line under a request to join. {when} is a relative time such as \"3 h ago\".",
+    "placeholders": {
+      "when": {
+        "type": "String",
+        "example": "3 h ago"
+      }
+    }
+  },
+  "adminRequestBy": "by {provider}",
+  "@adminRequestBy": {
+    "description": "Part of the line under a request to join, after when it was made: the single sign-on provider the person came by.",
+    "placeholders": {
+      "provider": {
+        "type": "String",
+        "example": "Authentik"
+      }
+    }
+  },
+  "adminRequestDecline": "Decline",
+  "@adminRequestDecline": {
+    "description": "Button that turns down somebody who asked to join, on the row and in the dialog it opens."
+  },
+  "adminRequestDeclineReasonHelp": "They see this where they follow their request.",
+  "@adminRequestDeclineReasonHelp": {
+    "description": "Line under the field with what to tell somebody who is turned down."
+  },
+  "adminRequestDeclineReasonLabel": "What to tell them",
+  "@adminRequestDeclineReasonLabel": {
+    "description": "Optional field of the dialog that turns somebody down."
+  },
+  "adminRequestDeclineTitle": "Decline {username}?",
+  "@adminRequestDeclineTitle": {
+    "description": "Title of the dialog that turns somebody down.",
+    "placeholders": {
+      "username": {
+        "type": "String",
+        "example": "sam"
+      }
+    }
+  },
+  "adminRequestDeclined": "Declined {when}",
+  "@adminRequestDeclined": {
+    "description": "Line under a declined request whose administrator is not known. {when} is a relative time such as \"2 d ago\".",
+    "placeholders": {
+      "when": {
+        "type": "String",
+        "example": "2 d ago"
+      }
+    }
+  },
+  "adminRequestDeclinedBy": "Declined {when} by {username}",
+  "@adminRequestDeclinedBy": {
+    "description": "Line under a declined request. {when} is a relative time such as \"2 d ago\", {username} the administrator who declined it.",
+    "placeholders": {
+      "when": {
+        "type": "String",
+        "example": "2 d ago"
+      },
+      "username": {
+        "type": "String",
+        "example": "ada"
+      }
+    }
+  },
+  "adminRequestDeclinedNow": "{username} was declined. You can still approve them under Declined requests.",
+  "@adminRequestDeclinedNow": {
+    "description": "Said once a request to join was declined.",
+    "placeholders": {
+      "username": {
+        "type": "String",
+        "example": "sam"
+      }
+    }
+  },
+  "adminRequestNameGone": "An account has that name by now. They can ask again under another one.",
+  "@adminRequestNameGone": {
+    "description": "Refuses approving a declined request whose name an account took since."
+  },
+  "adminRequestNote": "\"{note}\"",
+  "@adminRequestNote": {
+    "description": "What somebody wrote with their request to join, in quotation marks.",
+    "placeholders": {
+      "note": {
+        "type": "String",
+        "example": "It is Sam from work"
+      }
+    }
+  },
+  "adminRequestsDeclinedLoadError": "Could not load the declined requests",
+  "@adminRequestsDeclinedLoadError": {
+    "description": "Title of the error card where the declined requests would be."
+  },
+  "adminRequestsDeclinedTitle": "Declined requests",
+  "@adminRequestsDeclinedTitle": {
+    "description": "Heading over the declined requests to join, among the past invites."
+  },
   "adminRestoreAppliesAtRestart": "The restore applies at the next server restart.",
   "@adminRestoreAppliesAtRestart": {
     "description": "Highlighted line in the staged-restore dialog, saying when the restore happens."
@@ -2692,14 +3118,6 @@
       }
     }
   },
-  "adminRoleAdmin": "admin",
-  "@adminRoleAdmin": {
-    "description": "Display name of the admin role, drawn in the account and invite lists. The wire token stays \"admin\"; this is only how it reads. Lower case because it sits in a comma-separated run of roles."
-  },
-  "adminRoleUser": "user",
-  "@adminRoleUser": {
-    "description": "Display name of the ordinary account role, drawn in the account and invite lists. The wire token stays \"user\"; this is only how it reads. Lower case because it sits in a comma-separated run of roles."
-  },
   "adminScanBusy": "A scan or another catalog job is already running.",
   "@adminScanBusy": {
     "description": "Said when a scan was refused because a catalog job is already running."
@@ -2916,6 +3334,26 @@
   "@adminServerFetchLabel": {
     "description": "Field for how fast the server downloads for itself, such as URL downloads and playlist sync. Mbit/s is the unit."
   },
+  "adminServerJoinHelp": "You decide each request under People. Invites work either way.",
+  "@adminServerJoinHelp": {
+    "description": "Line under the switch for requests to join."
+  },
+  "adminServerJoinLimitHelp": "0 is no limit",
+  "@adminServerJoinLimitHelp": {
+    "description": "Line under the field for how many requests to join may wait at once."
+  },
+  "adminServerJoinLimitInvalid": "Enter a whole number, or 0 for no limit",
+  "@adminServerJoinLimitInvalid": {
+    "description": "Said under the field for how many requests to join may wait at once when it holds no number."
+  },
+  "adminServerJoinLimitLabel": "Requests waiting at most",
+  "@adminServerJoinLimitLabel": {
+    "description": "Field for how many requests to join may wait at once."
+  },
+  "adminServerJoinTitle": "People can ask to join",
+  "@adminServerJoinTitle": {
+    "description": "Switch for whether somebody without an invite can ask for an account."
+  },
   "adminServerLoadError": "Could not load the server settings",
   "@adminServerLoadError": {
     "description": "Title of the error state when the server settings could not be read."
@@ -2976,17 +3414,17 @@
   "@adminServerServePerUserLabel": {
     "description": "Field for how fast the server sends to one account. Mbit/s is the unit."
   },
-  "adminServerSignupHelp": "Requests wait for approval",
-  "@adminServerSignupHelp": {
-    "description": "Line under the open-signup switch, saying that a request is not yet an account."
-  },
-  "adminServerSignupTitle": "Open signup",
-  "@adminServerSignupTitle": {
-    "description": "Switch letting anybody request an account on this server."
-  },
   "adminServerSonicTitle": "Sonic analysis",
   "@adminServerSonicTitle": {
     "description": "Switch letting the server analyze how the library sounds, which is what instant mixes and similar tracks are built from."
+  },
+  "adminServerSsoApprovalHelp": "Off, whoever your provider signs in gets an account.",
+  "@adminServerSsoApprovalHelp": {
+    "description": "Line under the switch for approving single sign-on accounts."
+  },
+  "adminServerSsoApprovalTitle": "Approve new single sign-on accounts",
+  "@adminServerSsoApprovalTitle": {
+    "description": "Switch for whether somebody who signs in through a provider for the first time waits for an administrator."
   },
   "adminServerTaskDaysHelp": "0 keeps every finished task",
   "@adminServerTaskDaysHelp": {
@@ -3568,51 +4006,9 @@
   "@adminTrashTitle": {
     "description": "Title of the trash screen in the admin console: files a deletion parked rather than removed."
   },
-  "adminUserAccessAllHelp": "Off grants specific libraries instead",
-  "@adminUserAccessAllHelp": {
-    "description": "Line under the \"All libraries\" switch in the account editor, saying what turning it off does."
-  },
-  "adminUserAccessAllTitle": "All libraries",
-  "@adminUserAccessAllTitle": {
-    "description": "Switch in the account editor granting the account every library."
-  },
-  "adminUserAccessGroup": "Library access",
-  "@adminUserAccessGroup": {
-    "description": "Heading over the library-access controls in the account editor."
-  },
   "adminUserActionsGroup": "Account actions",
   "@adminUserActionsGroup": {
     "description": "Heading over the buttons that act on the account being edited: set password, sign out, delete."
-  },
-  "adminUserAdminTitle": "Administrator",
-  "@adminUserAdminTitle": {
-    "description": "Switch in the account editor making the account an administrator."
-  },
-  "adminUserApproveAction": "Approve",
-  "@adminUserApproveAction": {
-    "description": "Button that approves a pending signup: on the request row, and in the account editor when it opened to approve one."
-  },
-  "adminUserApproveTitle": "Approve {username}",
-  "@adminUserApproveTitle": {
-    "description": "Title of the account editor when it is approving a pending signup rather than editing a stored account.",
-    "placeholders": {
-      "username": {
-        "type": "String",
-        "example": "ada"
-      }
-    }
-  },
-  "adminUserCatalogLibrary": "A catalog library",
-  "@adminUserCatalogLibrary": {
-    "description": "Stands in for a library's path in the access list when it has none, because the library is a catalog rather than a folder."
-  },
-  "adminUserChildPreset": "Child account preset",
-  "@adminUserChildPreset": {
-    "description": "Button that fills the editor below with the settings a household means by an account for a child."
-  },
-  "adminUserChildPresetHelp": "Restricts explicit content, deleting, downloads and uploads. Editable below.",
-  "@adminUserChildPresetHelp": {
-    "description": "Line under the child-account preset button, listing what the preset changes."
   },
   "adminUserDeleteAccount": "Delete account",
   "@adminUserDeleteAccount": {
@@ -3690,10 +4086,6 @@
   "@adminUserMaxServeLabel": {
     "description": "Field for how fast this account may download. Mbit/s is the unit."
   },
-  "adminUserMayUploadTitle": "May upload",
-  "@adminUserMayUploadTitle": {
-    "description": "Switch in the account editor letting the account upload files."
-  },
   "adminUserNewPasswordLabel": "New password",
   "@adminUserNewPasswordLabel": {
     "description": "Field in the dialog where an administrator sets another account's password."
@@ -3726,10 +4118,6 @@
   "@adminUserPermSharedOutputsTitle": {
     "description": "Permission switch in the account editor for playing to playback endpoints other accounts also use."
   },
-  "adminUserPermissionsGroup": "Permissions",
-  "@adminUserPermissionsGroup": {
-    "description": "Heading over the permission switches in the account editor."
-  },
   "adminUserQuotaHint": "Empty means no limit",
   "@adminUserQuotaHint": {
     "description": "Hint in the pending-upload limit field of the account editor."
@@ -3759,10 +4147,6 @@
   "adminUserRevokeTitle": "Sign out everywhere?",
   "@adminUserRevokeTitle": {
     "description": "Title of the dialog confirming that every session of an account is revoked."
-  },
-  "adminUserRoleGroup": "Role",
-  "@adminUserRoleGroup": {
-    "description": "Heading over the role controls in the account editor."
   },
   "adminUserSessionsRevoked": "Sessions revoked",
   "@adminUserSessionsRevoked": {
@@ -3795,10 +4179,6 @@
   "adminUserTagValueLabel": "Value (optional)",
   "@adminUserTagValueLabel": {
     "description": "Field for the value a tag rule matches on. Left empty, the rule matches the tag whatever its value."
-  },
-  "adminUserUploadsGroup": "Uploads",
-  "@adminUserUploadsGroup": {
-    "description": "Heading over the upload controls in the account editor."
   },
   "adminUsersColumnAccount": "Account",
   "@adminUsersColumnAccount": {
@@ -3838,56 +4218,6 @@
       }
     }
   },
-  "adminUsersNoRequests": "No pending requests",
-  "@adminUsersNoRequests": {
-    "description": "Empty state of the signup requests tab."
-  },
-  "adminUsersRejectAction": "Reject",
-  "@adminUsersRejectAction": {
-    "description": "Button that refuses a signup request, on the row and in the confirming dialog."
-  },
-  "adminUsersRejectBody": "The request is removed. Nothing is created.",
-  "@adminUsersRejectBody": {
-    "description": "Body of the dialog confirming that a signup request is refused."
-  },
-  "adminUsersRejectTitle": "Reject {username}?",
-  "@adminUsersRejectTitle": {
-    "description": "Title of the dialog confirming that a signup request is refused.",
-    "placeholders": {
-      "username": {
-        "type": "String",
-        "example": "ada"
-      }
-    }
-  },
-  "adminUsersRequestedByOn": "{displayName}, requested {date}",
-  "@adminUsersRequestedByOn": {
-    "description": "Line under a signup request that carried a display name. {date} is an already-formatted date.",
-    "placeholders": {
-      "displayName": {
-        "type": "String",
-        "example": "Ada Lovelace"
-      },
-      "date": {
-        "type": "String",
-        "example": "Aug 12, 2026"
-      }
-    }
-  },
-  "adminUsersRequestedOn": "Requested {date}",
-  "@adminUsersRequestedOn": {
-    "description": "Line under a signup request, giving the day it arrived. {date} is an already-formatted date.",
-    "placeholders": {
-      "date": {
-        "type": "String",
-        "example": "Aug 12, 2026"
-      }
-    }
-  },
-  "adminUsersRequestsLoadError": "Could not load the signup requests",
-  "@adminUsersRequestsLoadError": {
-    "description": "Title of the error state when the requests tab could not read the pending signup requests."
-  },
   "adminUsersStateActive": "Active",
   "@adminUsersStateActive": {
     "description": "State of an account that can sign in. Describes the account, so it agrees with the word for an account in this language."
@@ -3895,26 +4225,6 @@
   "adminUsersStateDisabled": "Disabled",
   "@adminUsersStateDisabled": {
     "description": "State of an account an administrator has disabled. Describes the account, so it agrees with the word for an account in this language."
-  },
-  "adminUsersStatePending": "Pending",
-  "@adminUsersStatePending": {
-    "description": "State of an account whose signup has not been approved yet."
-  },
-  "adminUsersTabInvites": "Invites",
-  "@adminUsersTabInvites": {
-    "description": "Segment showing the invite tokens."
-  },
-  "adminUsersTabRequests": "Requests",
-  "@adminUsersTabRequests": {
-    "description": "Segment showing the signup requests waiting for a decision."
-  },
-  "adminUsersTabUsers": "Users",
-  "@adminUsersTabUsers": {
-    "description": "Segment showing the list of accounts."
-  },
-  "adminUsersTitle": "Users",
-  "@adminUsersTitle": {
-    "description": "Title of the account administration screen."
   },
   "adminUsersUploadsMb": "{megabytes} MB",
   "@adminUsersUploadsMb": {
@@ -3937,10 +4247,6 @@
   "adminUsersUploadsUnlimited": "unlimited",
   "@adminUsersUploadsUnlimited": {
     "description": "Upload allowance of an account with no cap on what may await review. Lower case: it sits in a table cell, not at the start of a sentence."
-  },
-  "adminUsersViewLabel": "Show",
-  "@adminUsersViewLabel": {
-    "description": "Segmented control on the users screen choosing which list it shows: the accounts, the signup requests or the invites."
   },
   "adminWarmingBlurb": "Files appear as indexed. Artwork and matching follow.",
   "@adminWarmingBlurb": {
@@ -4542,7 +4848,7 @@
   },
   "authBackToSignIn": "Back to sign-in",
   "@authBackToSignIn": {
-    "description": "Returns from the sign-up screen to the sign-in screen."
+    "description": "Returns from the Join page to the sign-in screen."
   },
   "authChangeServer": "Change server",
   "@authChangeServer": {
@@ -4550,11 +4856,11 @@
   },
   "authChoosePassword": "Choose a password",
   "@authChoosePassword": {
-    "description": "Said under the password field on the sign-up screen when it is empty."
+    "description": "Said under the password field on the Join page when it is empty."
   },
   "authChooseUsername": "Choose a username",
   "@authChooseUsername": {
-    "description": "Said under the username field on the sign-up screen when it is empty. Choosing, because the account does not exist yet."
+    "description": "Said under the username field on the Join page when it is empty. Choosing, because the account does not exist yet."
   },
   "authConfirmPassword": "Confirm password",
   "@authConfirmPassword": {
@@ -4590,25 +4896,299 @@
   "@authFirstAdmin": {
     "description": "What the first-run screen is for: a fresh server has no accounts at all."
   },
-  "authHaveInvite": "Have an invite?",
+  "authHaveInvite": "I have an invite",
   "@authHaveInvite": {
-    "description": "The link to the sign-up screen on a server that only takes invited accounts."
+    "description": "A link that opens the Join page on a server that takes new people by invite only, and on the Join page's request form, opens the field an invite link is pasted into."
   },
-  "authInviteToken": "Invite token (optional)",
-  "@authInviteToken": {
-    "description": "The field for an invite code, which skips the wait for approval."
+  "authJoinAdmin": "You will be an administrator.",
+  "@authJoinAdmin": {
+    "description": "One line of what an invite gives: the account administers the server."
+  },
+  "authJoinAnother": "Ask for another account",
+  "@authJoinAnother": {
+    "description": "On a waiting request: forgets it on this device and opens the request form."
+  },
+  "authJoinApproved": "Sign in as {name} with the password you chose.",
+  "@authJoinApproved": {
+    "description": "Under the heading of an approved request. {name} is the username.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "sam"
+      }
+    }
+  },
+  "authJoinApprovedBy": "Sign in as {name} with {provider}.",
+  "@authJoinApprovedBy": {
+    "description": "Under the heading of an approved request made by single sign-on. {provider} is the identity provider's own name.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "sam"
+      },
+      "provider": {
+        "type": "String",
+        "example": "Authelia"
+      }
+    }
+  },
+  "authJoinApprovedName": "Sign in as {name}.",
+  "@authJoinApprovedName": {
+    "description": "Under the heading of an approved request made by single sign-on, where the provider is not among the ways to sign in. {name} is the username.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "sam"
+      }
+    }
+  },
+  "authJoinApprovedTitle": "You are in",
+  "@authJoinApprovedTitle": {
+    "description": "Heading of an approved request."
+  },
+  "authJoinAskAgain": "Ask again",
+  "@authJoinAskAgain": {
+    "description": "On a declined request: opens the request form again."
+  },
+  "authJoinAskInstead": "Ask to join instead",
+  "@authJoinAskInstead": {
+    "description": "Under an invite that does not work, on a server that takes requests: opens the request form."
+  },
+  "authJoinAskLead": "An administrator decides. The answer shows here.",
+  "@authJoinAskLead": {
+    "description": "Under the heading of the request form."
+  },
+  "authJoinAskOpen": "Ask to join",
+  "@authJoinAskOpen": {
+    "description": "The sign-in screen's link to the Join page on a server that takes requests."
+  },
+  "authJoinAskTitle": "Ask to join {host}.",
+  "@authJoinAskTitle": {
+    "description": "Heading of the request form. {host} is the server's address.",
+    "placeholders": {
+      "host": {
+        "type": "String",
+        "example": "music.example.com"
+      }
+    }
+  },
+  "authJoinCanAdd": "You can add music.",
+  "@authJoinCanAdd": {
+    "description": "One line of what an invite gives: the account may upload audio."
+  },
+  "authJoinClosed": "{host} takes new people by invite only.",
+  "@authJoinClosed": {
+    "description": "Heading of the Join page without a link on a server that takes no requests.",
+    "placeholders": {
+      "host": {
+        "type": "String",
+        "example": "music.example.com"
+      }
+    }
+  },
+  "authJoinClosedLead": "Open the link you were sent, or paste it here.",
+  "@authJoinClosedLead": {
+    "description": "Under the heading of the invite-only page, above the field the link is pasted into."
+  },
+  "authJoinConnect": "Connect to {host}",
+  "@authJoinConnect": {
+    "description": "Native builds: button that switches to the server a pasted invite is for. {host} is its address.",
+    "placeholders": {
+      "host": {
+        "type": "String",
+        "example": "music.example.com"
+      }
+    }
+  },
+  "authJoinContinue": "Continue",
+  "@authJoinContinue": {
+    "description": "Button that looks at the pasted invite link."
+  },
+  "authJoinCopied": "Link copied",
+  "@authJoinCopied": {
+    "description": "Said once the status link is on the clipboard."
+  },
+  "authJoinCopyHelp": "To look from another device.",
+  "@authJoinCopyHelp": {
+    "description": "Under the button that copies a request's status link."
+  },
+  "authJoinCopyLink": "Copy link",
+  "@authJoinCopyLink": {
+    "description": "Button that copies the link a request's status is followed by."
+  },
+  "authJoinDead": "This link was for a new account, and no longer works.",
+  "@authJoinDead": {
+    "description": "Said to somebody signed in who opened an invite that is used up, expired, revoked or gone."
+  },
+  "authJoinDeclinedTitle": "Your request was declined",
+  "@authJoinDeclinedTitle": {
+    "description": "Heading of a declined request."
+  },
+  "authJoinElsewhere": "This invite is for {host}.",
+  "@authJoinElsewhere": {
+    "description": "Said when a pasted invite is not known here and its link names another server. {host} is that server's address.",
+    "placeholders": {
+      "host": {
+        "type": "String",
+        "example": "music.example.com"
+      }
+    }
+  },
+  "authJoinEveryLibrary": "You get every library.",
+  "@authJoinEveryLibrary": {
+    "description": "One line of what an invite gives: the account sees all libraries."
+  },
+  "authJoinGone": "There is no request here any more",
+  "@authJoinGone": {
+    "description": "Said when the server no longer has the request this page was about."
+  },
+  "authJoinInvitedBy": "{name} invited you to {host}.",
+  "@authJoinInvitedBy": {
+    "description": "Heading of an invite that works. {name} is who made it, {host} is the server's address.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Ann"
+      },
+      "host": {
+        "type": "String",
+        "example": "music.example.com"
+      }
+    }
+  },
+  "authJoinLibraries": "You get {names}.",
+  "@authJoinLibraries": {
+    "description": "One line of what an invite gives. {names} is the libraries' names, already joined into a list.",
+    "placeholders": {
+      "names": {
+        "type": "String",
+        "example": "Music and Audiobooks"
+      }
+    }
+  },
+  "authJoinLink": "Invite link",
+  "@authJoinLink": {
+    "description": "Label of the field an invite link is pasted into."
+  },
+  "authJoinNameAsked": "Somebody who asked to join has that name. If that was you, use the password you chose then.",
+  "@authJoinNameAsked": {
+    "description": "Under the form an invite opens, when the username typed is one a waiting request to join asked for and the password is not that request's."
+  },
+  "authJoinNames": "{first} and {last}",
+  "@authJoinNames": {
+    "description": "The end of a list of library names. {first} is the earlier names separated by commas, {last} the final one.",
+    "placeholders": {
+      "first": {
+        "type": "String",
+        "example": "Music, Films"
+      },
+      "last": {
+        "type": "String",
+        "example": "Audiobooks"
+      }
+    }
+  },
+  "authJoinNoLibrary": "You get no library yet.",
+  "@authJoinNoLibrary": {
+    "description": "One line of what an invite gives, where it grants no library."
+  },
+  "authJoinNotALink": "That is not an invite link.",
+  "@authJoinNotALink": {
+    "description": "Under the paste field when what was pasted is neither an invite link nor an invite code."
+  },
+  "authJoinNote": "Tell the administrator who you are",
+  "@authJoinNote": {
+    "description": "Label of the optional message sent with a request to join."
+  },
+  "authJoinOpenLink": "Open the link itself.",
+  "@authJoinOpenLink": {
+    "description": "After saying which server a pasted invite is for, in a browser."
+  },
+  "authJoinSeeRequest": "See your request",
+  "@authJoinSeeRequest": {
+    "description": "The sign-in screen's link while this device follows a request to join."
+  },
+  "authJoinSend": "Send request",
+  "@authJoinSend": {
+    "description": "The request form's confirming button."
+  },
+  "authJoinSent": "Your request was sent.",
+  "@authJoinSent": {
+    "description": "Said when a request to join lands after its page was left."
+  },
+  "authJoinSignIn": "Sign in",
+  "@authJoinSignIn": {
+    "description": "Button on an approved request: opens the sign-in form with the username filled in."
+  },
+  "authJoinSignOut": "Sign out and continue",
+  "@authJoinSignOut": {
+    "description": "Button that signs out and keeps the invite link in hand."
+  },
+  "authJoinSignOutLead": "This link makes a new account. Sign out to use it.",
+  "@authJoinSignOutLead": {
+    "description": "Under that heading for an invite link."
+  },
+  "authJoinSignedIn": "You are signed in as {name}.",
+  "@authJoinSignedIn": {
+    "description": "Heading of the Join page opened by a link while somebody is signed in. {name} is their display name or username.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Ann"
+      }
+    }
+  },
+  "authJoinStay": "Stay signed in",
+  "@authJoinStay": {
+    "description": "Button that drops the link and goes home."
+  },
+  "authJoinSubmit": "Join",
+  "@authJoinSubmit": {
+    "description": "The confirming button of the form an invite opens: makes the account and signs in."
+  },
+  "authJoinTitle": "Join",
+  "@authJoinTitle": {
+    "description": "Title of the Join page, where somebody new comes in by an invite or asks to."
+  },
+  "authJoinWaiting": "You asked to join as {name} {when}. The answer shows here, and when you sign in.",
+  "@authJoinWaiting": {
+    "description": "Under the heading of a waiting request. {name} is the username asked for, {when} how long ago, already worded (such as 2 h ago).",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "sam"
+      },
+      "when": {
+        "type": "String",
+        "example": "2 h ago"
+      }
+    }
+  },
+  "authJoinWaitingTitle": "Waiting for an administrator",
+  "@authJoinWaitingTitle": {
+    "description": "Heading of a request to join nobody has decided."
+  },
+  "authJoinWords": "\"{words}\"",
+  "@authJoinWords": {
+    "description": "The administrator's reason for declining a request, quoted. {words} is their own text.",
+    "placeholders": {
+      "words": {
+        "type": "String",
+        "example": "Ask me in person."
+      }
+    }
   },
   "authLogIn": "Log in",
   "@authLogIn": {
     "description": "The sign-in screen's confirming button."
   },
-  "authLoopbackMessage": "Close this tab and return to WaxDeck.",
+  "authLoopbackMessage": "You can close this tab.",
   "@authLoopbackMessage": {
     "description": "Under the heading of the page the system browser shows once a desktop sign-in is done: the tab has nothing left to do."
   },
-  "authLoopbackTitle": "Signed in",
+  "authLoopbackTitle": "Return to WaxDeck",
   "@authLoopbackTitle": {
-    "description": "Heading of the page the system browser shows once a desktop sign-in has handed its code back to the app."
+    "description": "Heading of the page the system browser shows once a desktop sign-in has handed its code back to the app, which says whether it was let in."
   },
   "authOr": "or",
   "@authOr": {
@@ -4620,35 +5200,19 @@
   },
   "authPasswordTooShort": "Use at least 8 characters",
   "@authPasswordTooShort": {
-    "description": "Said under the password field on the first-run screen when it is too short."
+    "description": "Said under the password field on the first-run screen and the Join page when it is too short."
   },
   "authPasswordsDiffer": "Passwords do not match",
   "@authPasswordsDiffer": {
     "description": "Said under the confirm-password field when the two do not match."
   },
-  "authRequestAccount": "Request an account",
-  "@authRequestAccount": {
-    "description": "The link to the sign-up screen, and that screen's own title."
-  },
-  "authRequestPending": "An administrator has to approve your account before you can sign in.",
-  "@authRequestPending": {
-    "description": "Shown after a sign-up that needs approving."
-  },
-  "authRequestReceived": "Request received",
-  "@authRequestReceived": {
-    "description": "Shown after a sign-up that needs approving."
-  },
-  "authRequestSubmit": "Request account",
-  "@authRequestSubmit": {
-    "description": "The sign-up screen's confirming button."
-  },
   "authServerAddressHint": "wax.example.com or 192.168.1.20:4420",
   "@authServerAddressHint": {
     "description": "Placeholder inside the server-address field, showing the shapes an address can take. Not translated hostnames; example addresses."
   },
-  "authServerAddressLabel": "Server address",
+  "authServerAddressLabel": "Server address or invite link",
   "@authServerAddressLabel": {
-    "description": "Label on the server-address field of the connect screen."
+    "description": "Label on the field of the connect screen, which takes the server's address or an invite link somebody was sent."
   },
   "authServerConnect": "Connect",
   "@authServerConnect": {
@@ -4696,20 +5260,6 @@
   "@authSignInRejected": {
     "description": "Under the sign-in form when the server rejected the credentials just typed."
   },
-  "authSignupPendingNotice": "Request received: an administrator has to approve your account before you can sign in.",
-  "@authSignupPendingNotice": {
-    "description": "Said once the screen it was asked from was left, after a sign-up that needs approving."
-  },
-  "authSignupReady": "Your account {username} is ready: sign in with it.",
-  "@authSignupReady": {
-    "description": "Said once the screen it was asked from was left, after a sign-up that is active at once.",
-    "placeholders": {
-      "username": {
-        "type": "String",
-        "example": "sam"
-      }
-    }
-  },
   "authSsoFailed": "Single sign-on did not go through. Try again.",
   "@authSsoFailed": {
     "description": "Under the sign-in form when a single-sign-on round trip came back refused, whether the provider is unconfigured or the code was stale."
@@ -4724,7 +5274,7 @@
   },
   "authUsername": "Username",
   "@authUsername": {
-    "description": "The account-name field on the sign-in, sign-up and first-run screens."
+    "description": "The account-name field on the sign-in, join and first-run screens."
   },
   "autoControlBack": "Back 10 seconds",
   "@autoControlBack": {
@@ -4878,10 +5428,6 @@
       }
     }
   },
-  "bellSurfaceAccounts": "Accounts",
-  "@bellSurfaceAccounts": {
-    "description": "Which surface a bell row is about."
-  },
   "bellSurfaceBackups": "Backups",
   "@bellSurfaceBackups": {
     "description": "Which surface a bell row is about."
@@ -4901,6 +5447,10 @@
   "bellSurfaceLibraries": "Libraries",
   "@bellSurfaceLibraries": {
     "description": "Overline of a bell row about the libraries an administrator manages: the catalog was recreated."
+  },
+  "bellSurfacePeople": "People",
+  "@bellSurfacePeople": {
+    "description": "What a row about requests to join or a used invite is about, in the bell and on the Notifications screen."
   },
   "bellSurfacePlaylists": "Playlists",
   "@bellSurfacePlaylists": {
@@ -6351,6 +6901,10 @@
       }
     }
   },
+  "errorAccountPending": "Your request to join is waiting for an administrator. You can sign in once it is approved.",
+  "@errorAccountPending": {
+    "description": "Error sentence for the spec code `account-pending`: the name and password typed are those of a request to join nobody has decided."
+  },
   "errorBackupFolderUnwritable": "The server cannot write to its backup folder, so nothing was changed. Check that its drive is connected and mounted, then the folder's owner and permissions.",
   "@errorBackupFolderUnwritable": {
     "description": "Error sentence for `storage-unwritable` when the params name the reason backup-folder."
@@ -6561,6 +7115,34 @@
   "@errorJobRunsToEnd": {
     "description": "Error sentence for a cancel refused with `conflict` and the params' reason job-runs-to-end: a library job that always finishes once started (a kind change, a library removal, an organize run, the rescan that applies a library's new media type, or marking a library's gone files missing)."
   },
+  "errorJoinInviteExpired": "This invite has expired. Ask whoever sent it for a new one.",
+  "@errorJoinInviteExpired": {
+    "description": "Said when an invite link is past its date (`join-refused`, reason `invite-expired`)."
+  },
+  "errorJoinInviteRevoked": "This invite was withdrawn. Ask whoever sent it for a new one.",
+  "@errorJoinInviteRevoked": {
+    "description": "Said when an administrator revoked the invite (`join-refused`, reason `invite-revoked`)."
+  },
+  "errorJoinInviteUnknown": "This server does not know that invite. Check that the link is whole, or ask whoever sent it for a new one.",
+  "@errorJoinInviteUnknown": {
+    "description": "Said when no invite has the token in the link (`join-refused`, reason `invite-unknown`)."
+  },
+  "errorJoinInviteUsed": "This invite was used already. If that was you, sign in. Otherwise ask whoever sent it for a new one.",
+  "@errorJoinInviteUsed": {
+    "description": "Said when the invite made as many accounts as it may (`join-refused`, reason `invite-used`)."
+  },
+  "errorJoinRefused": "This server does not let you in that way.",
+  "@errorJoinRefused": {
+    "description": "Error sentence for the spec code `join-refused` with a reason this build does not know."
+  },
+  "errorJoinRequestsFull": "As many people are waiting as this server takes. Try again later.",
+  "@errorJoinRequestsFull": {
+    "description": "Said when the administrator's limit on waiting requests is reached (`join-refused`, reason `requests-full`)."
+  },
+  "errorJoinRequestsOff": "This server takes new people by invite only.",
+  "@errorJoinRequestsOff": {
+    "description": "Said when somebody without an invite asks to join a server that takes no requests (`join-refused`, reason `requests-off`)."
+  },
   "errorLibraryUnreachable": "The folder of {library} is out of reach on the server, so nothing was changed. Check that its drive is connected.",
   "@errorLibraryUnreachable": {
     "description": "Error sentence for `conflict` when the params say a library folder cannot be reached.",
@@ -6632,6 +7214,23 @@
   "errorReadOnly": "The server or this library is read-only right now, so nothing can be changed.",
   "@errorReadOnly": {
     "description": "Error sentence for the spec code `read-only`: reads and playback keep working."
+  },
+  "errorRequestDecided": "Somebody already decided this request.",
+  "@errorRequestDecided": {
+    "description": "Said to an administrator who approves or declines a request to join another one decided meanwhile."
+  },
+  "errorRequestDeclined": "Your request to join was declined.",
+  "@errorRequestDeclined": {
+    "description": "Error sentence for the spec code `request-declined`, when the administrator gave no reason."
+  },
+  "errorRequestDeclinedWords": "Your request to join was declined: {words}",
+  "@errorRequestDeclinedWords": {
+    "description": "Error sentence for the spec code `request-declined`. {words} is the reason as the administrator typed it.",
+    "placeholders": {
+      "words": {
+        "type": "String"
+      }
+    }
   },
   "errorRestoreFull": "There is no room in {library} for the files still missing.",
   "@errorRestoreFull": {
@@ -6868,6 +7467,14 @@
   "errorUnsupportedFormat": "This server does not accept that file's format.",
   "@errorUnsupportedFormat": {
     "description": "Error sentence for the spec code `unsupported-format`."
+  },
+  "errorUsernameAskedFor": "Somebody waiting to join asked for that name. Approve their request, or choose another name.",
+  "@errorUsernameAskedFor": {
+    "description": "Said to an administrator who creates an account under a name a waiting request has."
+  },
+  "errorUsernameTaken": "That name is taken. Choose another.",
+  "@errorUsernameTaken": {
+    "description": "Said when the name somebody typed for a new account is not free."
   },
   "errorWindowedTrack": "This track is part of a larger file, which another device can't play yet. Play it on this one instead.",
   "@errorWindowedTrack": {
@@ -10023,6 +10630,14 @@
   "@notifImportCompletedTitle": {
     "description": "Switch label for the `import-completed` notification."
   },
+  "notifInviteUsedHelp": "Somebody made an account through your invite link",
+  "@notifInviteUsedHelp": {
+    "description": "What the `invite-used` notification is about. Not drawn in the event checklist, where the title says it; the inbox row's line when the server sends no body."
+  },
+  "notifInviteUsedTitle": "Somebody joined with your invite",
+  "@notifInviteUsedTitle": {
+    "description": "Switch label for the `invite-used` notification, and the heading of its inbox row."
+  },
   "notifJobFailedHelp": "A library job you started failed",
   "@notifJobFailedHelp": {
     "description": "What the `job-failed` notification is about. Not drawn in the event checklist, where the title says it; the inbox row's line when the server sends no body."
@@ -10038,6 +10653,28 @@
   "notifJobFinishedTitle": "Library job finished",
   "@notifJobFinishedTitle": {
     "description": "Heading of the notification that a library job the reader started finished: a scan, an analysis, an enrichment or organize run, or emptying the trash. The line under it says which and what it did."
+  },
+  "notifJoinRequestedHelp": "Somebody asked for an account and waits for you",
+  "@notifJoinRequestedHelp": {
+    "description": "What the `join-requested` notification is about. Not drawn in the event checklist, where the title says it; the inbox row's line when the server sends no body."
+  },
+  "notifJoinRequestedResolvedTitle": "Nobody is waiting to join",
+  "@notifJoinRequestedResolvedTitle": {
+    "description": "Heading of a `join-requested` inbox row once every request was decided."
+  },
+  "notifJoinRequestedRowTitle": "{count, plural, =1{Somebody asked to join} other{{count} people are waiting to join}}",
+  "@notifJoinRequestedRowTitle": {
+    "description": "Heading of a `join-requested` inbox row. {count} is how many wait.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "notifJoinRequestedTitle": "Requests to join",
+  "@notifJoinRequestedTitle": {
+    "description": "Switch label for the `join-requested` notification."
   },
   "notifPlaylistSyncedHelp": "A synced playlist pulled changes or was suspended",
   "@notifPlaylistSyncedHelp": {
@@ -10078,18 +10715,6 @@
   "notifReviewReadyTitle": "Waiting for review",
   "@notifReviewReadyTitle": {
     "description": "Switch label for the `review-ready` notification."
-  },
-  "notifSignupRequestedHelp": "A new account request is waiting for approval",
-  "@notifSignupRequestedHelp": {
-    "description": "What the `signup-requested` notification is about. Not drawn in the event checklist, where the title says it; the inbox row's line when the server sends no body."
-  },
-  "notifSignupRequestedResolvedTitle": "Request decided",
-  "@notifSignupRequestedResolvedTitle": {
-    "description": "Heading of a signup-requested inbox row once the account was approved, rejected or deleted."
-  },
-  "notifSignupRequestedTitle": "Account request",
-  "@notifSignupRequestedTitle": {
-    "description": "Switch label for the `signup-requested` notification."
   },
   "notifSubscriptionFailedHelp": "A podcast app's subscription change failed or was refused",
   "@notifSubscriptionFailedHelp": {
@@ -15878,7 +16503,7 @@
   "@settingsAccountSignedIn": {
     "description": "What the account row reads for an account with no display name of its own."
   },
-  "settingsAdminConsoleKeywords": "read-only, signup, libraries, users, backups, schedules, trash, audit, transcoding, genres",
+  "settingsAdminConsoleKeywords": "read-only, people, users, invites, requests to join, single sign-on, libraries, backups, schedules, trash, audit, transcoding, genres",
   "@settingsAdminConsoleKeywords": {
     "description": "Comma-separated search keywords for the \"Admin console\" setting - the words somebody would search by that are not in its name. Translate each word and keep the commas."
   },
@@ -17571,6 +18196,16 @@
   "shellNavAdmin": "Admin console",
   "@shellNavAdmin": {
     "description": "Navigation entry for the administration console. Every shellNav* label draws in a 224px sidebar (about 150px of text room, 20px less for the indexes indented under Music and Books), so translations stay short - a label past that ellipsizes."
+  },
+  "shellNavAdminWaiting": "{count, plural, =1{1 waiting to join} other{{count} waiting to join}}",
+  "@shellNavAdminWaiting": {
+    "description": "Spoken after the Admin navigation entry, and after People in the console, while people wait to join: what the count drawn on the entry stands for.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
   },
   "shellNavAlbums": "Albums",
   "@shellNavAlbums": {

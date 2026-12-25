@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 
+	wdb "github.com/colespringer/waxdeck/server/internal/db"
 	"github.com/colespringer/waxdeck/server/internal/pagetext"
 	"github.com/colespringer/waxdeck/server/internal/service"
 )
@@ -82,7 +83,7 @@ func (s *Server) OidcCallback(ctx context.Context, req OidcCallbackRequestObject
 		// string nobody can grep for.
 		return oidcErrorPage(loc, loc.OidcCouldNotComplete+": "+ownWords(err)), nil
 	}
-	acct, err := s.svc.Identity.ResolveOidcAccount(ctx, service.OidcIdentity{
+	acct, asked, err := s.svc.Identity.ResolveOidcAccount(ctx, service.OidcIdentity{
 		Provider: done.Identity.Provider,
 		Subject:  done.Identity.Subject,
 		Email:    done.Identity.Email,
@@ -93,6 +94,25 @@ func (s *Server) OidcCallback(ctx context.Context, req OidcCallbackRequestObject
 	if err != nil {
 		s.log.Warn("oidc account resolution failed", "err", err)
 		return oidcErrorPage(loc, loc.OidcCouldNotComplete+": "+serviceMessage(err)), nil
+	}
+	// What a code from any other mode stands for: the account, or, for
+	// somebody an administrator has yet to let in, their request, which the
+	// exchange then says.
+	stands := wdb.OidcCode{Challenge: done.Challenge}
+	if asked != nil {
+		if done.Mode == "web" {
+			// The app reads where the request stands by the secret, which
+			// the fragment keeps out of every log on the way.
+			secret, err := s.svc.Identity.FollowJoinRequest(ctx, asked.RequestID())
+			if err != nil {
+				return nil, err
+			}
+			location := "/join#" + secret
+			return OidcCallback302Response{Headers: OidcCallback302ResponseHeaders{Location: &location}}, nil
+		}
+		stands.RequestID = asked.RequestID()
+	} else {
+		stands.UserID = acct.User.ID
 	}
 	switch done.Mode {
 	case "web":
@@ -110,21 +130,21 @@ func (s *Server) OidcCallback(ctx context.Context, req OidcCallbackRequestObject
 			SetCookie: &setCookie,
 		}}, nil
 	case "app":
-		otc, err := s.oidc.MintCode(ctx, acct.User.ID, done.Challenge)
+		otc, err := s.oidc.MintCode(ctx, stands)
 		if err != nil {
 			return nil, err
 		}
 		location := "waxdeck://auth?code=" + url.QueryEscape(otc)
 		return OidcCallback302Response{Headers: OidcCallback302ResponseHeaders{Location: &location}}, nil
 	case "loopback":
-		otc, err := s.oidc.MintCode(ctx, acct.User.ID, done.Challenge)
+		otc, err := s.oidc.MintCode(ctx, stands)
 		if err != nil {
 			return nil, err
 		}
 		location := fmt.Sprintf("http://127.0.0.1:%d/callback?code=%s", done.LoopbackPort, url.QueryEscape(otc))
 		return OidcCallback302Response{Headers: OidcCallback302ResponseHeaders{Location: &location}}, nil
 	case "code":
-		otc, err := s.oidc.MintCode(ctx, acct.User.ID, done.Challenge)
+		otc, err := s.oidc.MintCode(ctx, stands)
 		if err != nil {
 			return nil, err
 		}
@@ -146,17 +166,27 @@ func (s *Server) ExchangeOidcCode(ctx context.Context, req ExchangeOidcCodeReque
 	if s.oidc == nil {
 		return nil, refuse(http.StatusUnauthorized, "unauthenticated", "single sign-on is not configured")
 	}
-	if !s.limiter.Allowed(key) {
+	if !s.limiter.Take(key) {
 		return nil, refuse(http.StatusTooManyRequests, "rate-limited", "too many attempts; retry later")
 	}
-	userID, err := s.oidc.RedeemCode(ctx, req.Body.Code, deref(req.Body.Verifier))
+	redeemed, err := s.oidc.RedeemCode(ctx, req.Body.Code, deref(req.Body.Verifier))
 	if err != nil {
-		s.limiter.Failure(key)
 		s.log.Warn(authFailureLog, "user", "oidc-exchange", "ip", ip)
 		return nil, refuse(http.StatusUnauthorized, "unauthenticated", "invalid code")
 	}
 	s.limiter.Success(key)
-	acct, err := s.svc.Identity.Account(ctx, userID)
+	if redeemed.RequestID != "" {
+		asked, err := s.svc.Identity.JoinStandingByID(ctx, redeemed.RequestID)
+		if err != nil {
+			return nil, err
+		}
+		if asked.UserID == "" {
+			return nil, asked.Refusal()
+		}
+		// Approved while they typed the code in.
+		redeemed.UserID = asked.UserID
+	}
+	acct, err := s.svc.Identity.Account(ctx, redeemed.UserID)
 	if err != nil {
 		return nil, err
 	}

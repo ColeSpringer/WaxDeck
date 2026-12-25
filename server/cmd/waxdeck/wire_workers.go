@@ -110,7 +110,8 @@ func startSweeps(ctx context.Context, group *supervise.Group, svc *service.Libra
 }
 
 // startJanitor starts the hourly clean-up of expired auth state and
-// the prunes of the outboxes, notifications and migration exports.
+// decided join requests, and the prunes of the outboxes, notifications
+// and migration exports.
 func startJanitor(ctx context.Context, group *supervise.Group, store *db.DB, svc *service.Library, log *slog.Logger) {
 	// Expired sessions, spent OIDC state, and stale one-time codes are
 	// swept on a coarse timer; correctness never depends on the sweep
@@ -127,6 +128,7 @@ func startJanitor(ctx context.Context, group *supervise.Group, store *db.DB, svc
 				if err := store.SweepExpired(ctx); err != nil {
 					log.Warn("sweeping expired auth state", "err", err)
 				}
+				svc.Identity.SweepJoinRequests(ctx)
 				svc.Integrations.PruneScrobbleOutbox(ctx)
 				svc.Integrations.PruneNotifyOutbox(ctx)
 				svc.Integrations.PruneNotifications(ctx)

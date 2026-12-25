@@ -32,8 +32,10 @@ export class Sso extends Surface {
     return this.ctx.page.locator(sem(SemanticsIds.oidcLogin(id)));
   }
 
-  /// Sign in through a provider, from WaxDeck's login screen to the
-  /// chrome on the other side.
+  /// Sign in through a provider, from WaxDeck's login screen, or another
+  /// button of ours that starts it, to the chrome on the other side, or to
+  /// what else the visitor `lands` on: a newcomer can be left waiting for
+  /// an administrator.
   ///
   /// Three hops: our button, the provider's form, and the callback the
   /// server turns into a session. Waiting on the URL between them is
@@ -43,11 +45,11 @@ export class Sso extends Surface {
     provider: string,
     who: { username: string; password: string },
     at: RegExp,
-    form: SsoForm = 'testidp',
+    options: { form?: SsoForm; from?: Locator; lands?: Locator } = {},
   ): Promise<void> {
     const page = this.ctx.page;
-    const fields = FORMS[form];
-    const button = this.provider(provider);
+    const fields = FORMS[options.form ?? 'testidp'];
+    const button = options.from ?? this.provider(provider);
     await button.waitFor({ timeout: T.nav });
     await button.click();
 
@@ -57,7 +59,8 @@ export class Sso extends Surface {
     await page.locator(`input[name="${fields.password}"]`).fill(who.password);
     await page.locator('button[type="submit"]').click();
 
-    // Back through the server callback, and the app loads signed in.
-    await page.locator(sem(SemanticsIds.navRegion)).waitFor({ timeout: T.nav });
+    // Back through the server callback, and the app loads.
+    const lands = options.lands ?? page.locator(sem(SemanticsIds.navRegion));
+    await lands.waitFor({ timeout: T.nav });
   }
 }

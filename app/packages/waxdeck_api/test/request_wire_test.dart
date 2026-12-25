@@ -946,18 +946,18 @@ final _rows = <_Row>[
     },
   ),
   _Row(
-    'createInvite leaves the use count out when none is given',
+    'createInvite leaves the uses and the life out when none is given',
     (c) => c.createInvite(),
     'POST',
     '/invites',
     json: <String, Object?>{},
   ),
   _Row(
-    'createInvite sends the default use count when it is named',
-    (c) => c.createInvite(maxUses: 1),
+    'createInvite sends the default uses and life when they are named',
+    (c) => c.createInvite(maxUses: 1, expiresInDays: 7),
     'POST',
     '/invites',
-    json: {'maxUses': 1},
+    json: {'maxUses': 1, 'expiresInDays': 7},
   ),
   _Row(
     'createInstantMix leaves the adventurousness, size and exclusions out '

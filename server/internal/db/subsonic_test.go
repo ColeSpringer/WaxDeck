@@ -48,7 +48,7 @@ func TestSubsonicBookmarksPerUser(t *testing.T) {
 	d := openTest(t)
 	ctx := context.Background()
 	for _, u := range []*User{mkUser("us-1", "u1", nil), mkUser("us-2", "u2", nil)} {
-		if err := d.CreateUser(ctx, u, false); err != nil {
+		if err := d.CreateUser(ctx, NewUser{User: u}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -94,7 +94,7 @@ func TestSubsonicBookmarksPerUser(t *testing.T) {
 func TestSubsonicBookmarksAreCapped(t *testing.T) {
 	d := openTest(t)
 	ctx := context.Background()
-	if err := d.CreateUser(ctx, mkUser("us-1", "u1", nil), false); err != nil {
+	if err := d.CreateUser(ctx, NewUser{User: mkUser("us-1", "u1", nil)}); err != nil {
 		t.Fatal(err)
 	}
 	for i := range SubsonicBookmarkCap {

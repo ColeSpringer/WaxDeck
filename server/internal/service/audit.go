@@ -47,17 +47,27 @@ type AuditPage struct {
 // it over its record would trade a consistent audit trail for an
 // inconsistent system.
 func (l *Audit) Record(ctx context.Context, actor *UserCtx, action string, target AuditTarget, detail map[string]any) {
+	// What it records is done, so it is written though the caller has gone.
+	ctx = context.WithoutCancel(ctx)
+	id, name := "", ""
+	if actor != nil {
+		id, name = actor.ID, l.usernameOf(ctx, actor.ID)
+	}
+	l.recordBy(ctx, id, name, action, target, detail)
+}
+
+// recordBy is Record for whoever goes by actorName, who need not have an
+// account: actorID is then empty.
+func (l *Audit) recordBy(ctx context.Context, actorID, actorName, action string, target AuditTarget, detail map[string]any) {
 	e := wdb.AuditEvent{
+		ActorID:     actorID,
+		ActorName:   actorName,
 		Action:      action,
 		TargetKind:  target.Kind,
 		TargetPID:   target.PID,
 		TargetName:  target.Name,
 		Detail:      "{}",
 		CreatedAtNS: time.Now().UnixNano(),
-	}
-	if actor != nil {
-		e.ActorID = actor.ID
-		e.ActorName = l.usernameOf(ctx, actor.ID)
 	}
 	if len(detail) > 0 {
 		if raw, err := json.Marshal(detail); err == nil {

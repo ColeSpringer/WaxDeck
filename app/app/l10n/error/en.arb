@@ -1,6 +1,10 @@
 {
   "@@locale": "en",
   "@@x-template": "en.arb",
+  "errorAccountPending": "Your request to join is waiting for an administrator. You can sign in once it is approved.",
+  "@errorAccountPending": {
+    "description": "Error sentence for the spec code `account-pending`: the name and password typed are those of a request to join nobody has decided."
+  },
   "errorBackupFolderUnwritable": "The server cannot write to its backup folder, so nothing was changed. Check that its drive is connected and mounted, then the folder's owner and permissions.",
   "@errorBackupFolderUnwritable": {
     "description": "Error sentence for `storage-unwritable` when the params name the reason backup-folder."
@@ -211,6 +215,34 @@
   "@errorJobRunsToEnd": {
     "description": "Error sentence for a cancel refused with `conflict` and the params' reason job-runs-to-end: a library job that always finishes once started (a kind change, a library removal, an organize run, the rescan that applies a library's new media type, or marking a library's gone files missing)."
   },
+  "errorJoinInviteExpired": "This invite has expired. Ask whoever sent it for a new one.",
+  "@errorJoinInviteExpired": {
+    "description": "Said when an invite link is past its date (`join-refused`, reason `invite-expired`)."
+  },
+  "errorJoinInviteRevoked": "This invite was withdrawn. Ask whoever sent it for a new one.",
+  "@errorJoinInviteRevoked": {
+    "description": "Said when an administrator revoked the invite (`join-refused`, reason `invite-revoked`)."
+  },
+  "errorJoinInviteUnknown": "This server does not know that invite. Check that the link is whole, or ask whoever sent it for a new one.",
+  "@errorJoinInviteUnknown": {
+    "description": "Said when no invite has the token in the link (`join-refused`, reason `invite-unknown`)."
+  },
+  "errorJoinInviteUsed": "This invite was used already. If that was you, sign in. Otherwise ask whoever sent it for a new one.",
+  "@errorJoinInviteUsed": {
+    "description": "Said when the invite made as many accounts as it may (`join-refused`, reason `invite-used`)."
+  },
+  "errorJoinRefused": "This server does not let you in that way.",
+  "@errorJoinRefused": {
+    "description": "Error sentence for the spec code `join-refused` with a reason this build does not know."
+  },
+  "errorJoinRequestsFull": "As many people are waiting as this server takes. Try again later.",
+  "@errorJoinRequestsFull": {
+    "description": "Said when the administrator's limit on waiting requests is reached (`join-refused`, reason `requests-full`)."
+  },
+  "errorJoinRequestsOff": "This server takes new people by invite only.",
+  "@errorJoinRequestsOff": {
+    "description": "Said when somebody without an invite asks to join a server that takes no requests (`join-refused`, reason `requests-off`)."
+  },
   "errorLibraryUnreachable": "The folder of {library} is out of reach on the server, so nothing was changed. Check that its drive is connected.",
   "@errorLibraryUnreachable": {
     "description": "Error sentence for `conflict` when the params say a library folder cannot be reached.",
@@ -282,6 +314,23 @@
   "errorReadOnly": "The server or this library is read-only right now, so nothing can be changed.",
   "@errorReadOnly": {
     "description": "Error sentence for the spec code `read-only`: reads and playback keep working."
+  },
+  "errorRequestDecided": "Somebody already decided this request.",
+  "@errorRequestDecided": {
+    "description": "Said to an administrator who approves or declines a request to join another one decided meanwhile."
+  },
+  "errorRequestDeclined": "Your request to join was declined.",
+  "@errorRequestDeclined": {
+    "description": "Error sentence for the spec code `request-declined`, when the administrator gave no reason."
+  },
+  "errorRequestDeclinedWords": "Your request to join was declined: {words}",
+  "@errorRequestDeclinedWords": {
+    "description": "Error sentence for the spec code `request-declined`. {words} is the reason as the administrator typed it.",
+    "placeholders": {
+      "words": {
+        "type": "String"
+      }
+    }
   },
   "errorRestoreFull": "There is no room in {library} for the files still missing.",
   "@errorRestoreFull": {
@@ -518,6 +567,14 @@
   "errorUnsupportedFormat": "This server does not accept that file's format.",
   "@errorUnsupportedFormat": {
     "description": "Error sentence for the spec code `unsupported-format`."
+  },
+  "errorUsernameAskedFor": "Somebody waiting to join asked for that name. Approve their request, or choose another name.",
+  "@errorUsernameAskedFor": {
+    "description": "Said to an administrator who creates an account under a name a waiting request has."
+  },
+  "errorUsernameTaken": "That name is taken. Choose another.",
+  "@errorUsernameTaken": {
+    "description": "Said when the name somebody typed for a new account is not free."
   },
   "errorWindowedTrack": "This track is part of a larger file, which another device can't play yet. Play it on this one instead.",
   "@errorWindowedTrack": {

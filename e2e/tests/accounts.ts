@@ -114,7 +114,7 @@ export const accountShapes: Record<string, AccountShape> = {
   // The review queue again, on the matching stack, fed by downloads,
   // which need the upload right.
   'review-matching': { role: 'admin' },
-  'signup-ui': { role: 'admin' },
+  joining: { role: 'admin' },
   uploads: { role: 'admin' },
   // The metadata editor is administrators and the uploader; the cover
   // this sets belongs to a scanned track nobody uploaded.

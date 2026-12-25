@@ -24,7 +24,7 @@ func TestLastAdminGuardSequential(t *testing.T) {
 	a := mkUser("us-A", "alice", []string{"admin"})
 	b := mkUser("us-B", "bob", []string{"admin"})
 	for _, u := range []*User{a, b} {
-		if err := d.CreateUser(ctx, u, false); err != nil {
+		if err := d.CreateUser(ctx, NewUser{User: u}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -54,7 +54,7 @@ func TestLastAdminGuardConcurrent(t *testing.T) {
 	a := mkUser("us-A", "alice", []string{"admin"})
 	b := mkUser("us-B", "bob", []string{"admin"})
 	for _, u := range []*User{a, b} {
-		if err := d.CreateUser(ctx, u, false); err != nil {
+		if err := d.CreateUser(ctx, NewUser{User: u}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -89,7 +89,7 @@ func TestLastAdminGuardConcurrent(t *testing.T) {
 			t.Fatal(err)
 		}
 		if _, err := d.UserByID(ctx, "us-B"); errors.Is(err, ErrNotFound) {
-			if err := d.CreateUser(ctx, mkUser("us-B", "bob", []string{"admin"}), false); err != nil {
+			if err := d.CreateUser(ctx, NewUser{User: mkUser("us-B", "bob", []string{"admin"})}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -111,7 +111,7 @@ func TestBootstrapInsertGuard(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			u := mkUser(fmt.Sprintf("us-%02d", i), fmt.Sprintf("admin%02d", i), []string{"admin"})
-			errs[i] = d.CreateUser(ctx, u, true)
+			errs[i] = d.CreateUser(ctx, NewUser{User: u, OnlyIfNoAdmin: true})
 		}(i)
 	}
 	wg.Wait()
@@ -134,10 +134,10 @@ func TestBootstrapInsertGuard(t *testing.T) {
 
 	// The door stays closed afterwards, and unguarded creation of
 	// ordinary accounts still works.
-	if err := d.CreateUser(ctx, mkUser("us-late", "latecomer", []string{"admin"}), true); !errors.Is(err, ErrConflict) {
+	if err := d.CreateUser(ctx, NewUser{User: mkUser("us-late", "latecomer", []string{"admin"}), OnlyIfNoAdmin: true}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("post-admin guarded insert = %v, want ErrConflict", err)
 	}
-	if err := d.CreateUser(ctx, mkUser("us-plain", "plain", []string{"user"}), false); err != nil {
+	if err := d.CreateUser(ctx, NewUser{User: mkUser("us-plain", "plain", []string{"user"})}); err != nil {
 		t.Fatalf("plain create after bootstrap: %v", err)
 	}
 }

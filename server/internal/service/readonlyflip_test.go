@@ -67,7 +67,7 @@ func TestFlippingServerReadOnlyMarksEveryAccountChanged(t *testing.T) {
 		}
 	}
 
-	save(func(s *AdminSettings) { s.SignupEnabled = true })
+	save(func(s *AdminSettings) { s.JoinRequestsEnabled = true })
 	both(0, "a setting that is not the read-only switch")
 
 	save(func(s *AdminSettings) { s.ReadOnly = true })

@@ -27,6 +27,7 @@ const (
 	PrefixRadioStation = "rs"
 	PrefixNotifyTarget = "nt"
 	PrefixInvite       = "iv"
+	PrefixJoinRequest  = "jr"
 	PrefixBackup       = "bu"
 	PrefixTrash        = "th"
 	PrefixShare        = "sh"

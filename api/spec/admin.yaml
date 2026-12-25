@@ -2499,13 +2499,27 @@ components:
     AdminSettings:
       type: object
       description: Runtime-editable server settings.
-      required: [signupEnabled, readOnly, backupKeepCount, backupKeepBytes]
+      required: [joinRequestsEnabled, joinRequestLimit, ssoApproval, readOnly, backupKeepCount, backupKeepBytes]
       properties:
-        signupEnabled:
+        joinRequestsEnabled:
           type: boolean
           description: >
-            Whether open self-serve signup is accepted (registrations
-            land pending). Invite links work regardless.
+            Whether somebody without an invite can ask to join, for an
+            administrator to decide. Invites work regardless.
+        joinRequestLimit:
+          type: integer
+          minimum: 0
+          description: >
+            How many requests to join may wait at once, 20 unless set;
+            the next is refused until one is decided. 0 is no limit.
+            Single sign-on newcomers are not held to it.
+        ssoApproval:
+          type: boolean
+          description: >
+            Whether somebody new who signs in with single sign-on waits
+            for an administrator to let them in, off unless set. Without
+            it the provider's word is enough. A member of its
+            administrator group never waits.
         readOnly:
           type: boolean
           description: >
@@ -2623,11 +2637,23 @@ components:
         A write of runtime settings. Every field is optional, and a field
         left out keeps its stored value.
       properties:
-        signupEnabled:
+        joinRequestsEnabled:
           type: boolean
           description: >
-            Whether open self-serve signup is accepted (registrations
-            land pending). Invite links work regardless.
+            Whether somebody without an invite can ask to join. Turning
+            it off leaves the requests that wait.
+        joinRequestLimit:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+          description: >
+            How many requests to join may wait at once; 0 is no limit.
+        ssoApproval:
+          type: boolean
+          description: >
+            Whether somebody new who signs in with single sign-on waits
+            for an administrator to let them in. Turning it off lets in
+            whoever waited at their next sign-in.
         readOnly:
           type: boolean
           description: >
@@ -3967,8 +3993,7 @@ components:
             caller, which is what a household administrator moving
             their own library wants; naming another account is how the
             rest of the household is moved without knowing their
-            passwords. The target must exist, be enabled, and not be
-            a pending signup.
+            passwords. The target must exist and be enabled.
           example: us-01JZX5N8QW3F4V9T2B7KD3M9R6
         username:
           type: string

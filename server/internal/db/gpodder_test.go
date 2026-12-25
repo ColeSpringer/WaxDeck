@@ -12,7 +12,7 @@ func gpodderFixture(t *testing.T) (*DB, context.Context) {
 	t.Helper()
 	d := openTest(t)
 	ctx := context.Background()
-	if err := d.CreateUser(ctx, mkUser("us-A", "alice", []string{"user"}), false); err != nil {
+	if err := d.CreateUser(ctx, NewUser{User: mkUser("us-A", "alice", []string{"user"})}); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"ap-1", "ap-2"} {

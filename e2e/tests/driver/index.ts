@@ -241,6 +241,7 @@ export {
   clickInView,
   clickThrough,
   clickUntil,
+  clickUntilGone,
   clickOnceForAnswer,
   pressOnce,
   clickUntilRequested,

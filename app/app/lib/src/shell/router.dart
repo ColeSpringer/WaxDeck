@@ -19,8 +19,8 @@ import '../admin/notifications_screen.dart';
 import '../admin/schedules_screen.dart';
 import '../admin/server_settings_screen.dart';
 import '../admin/trash_screen.dart';
-import '../admin/user_edit_screen.dart';
-import '../admin/users_screen.dart';
+import '../admin/people_screen.dart';
+import '../admin/person_edit_screen.dart';
 import '../auth/account_binder.dart';
 import '../auth/auth_controller.dart';
 import '../auto/media_session_feed.dart';
@@ -28,9 +28,10 @@ import '../desktop/discord_binder.dart';
 import '../diagnostics/defect_log_screen.dart';
 import '../desktop/tray_binder.dart';
 import '../auth/connect_server_screen.dart';
+import '../auth/join_link_provider.dart';
+import '../auth/join_screen.dart';
 import '../auth/login_screen.dart';
 import '../auth/setup_screen.dart';
-import '../auth/signup_screen.dart';
 import '../books/book_bucket_screen.dart';
 import '../books/book_dimension.dart';
 import '../books/book_screen.dart';
@@ -137,7 +138,7 @@ final routerProvider = Provider<GoRouter>((ref) {
   // result. Off a microtask, because a delegate notifies its listeners
   // in the middle of resolving a route and provider state may not
   // change under a build. The query rides along: a row can point at one
-  // view of a screen (the signup requests).
+  // view of a screen (who waits to join).
   void dismissArrivedNews() {
     if (router.routerDelegate.currentConfiguration.isEmpty) return;
     final location = router.state.uri.toString();
@@ -210,10 +211,18 @@ class _SessionRefresh extends ChangeNotifier {
   _SessionRefresh(Ref ref) {
     _subscriptions = [
       ref.listen(authControllerProvider, (_, _) => notifyListeners()),
-      ref.listen(bootstrapRequiredProvider, (_, _) => notifyListeners()),
+      // The answer alone: the Join page has it read again as it opens, and
+      // running the redirect for the same one would have a browser read
+      // its entry again, which loses whoever awaits the page on top.
+      ref.listen(
+        bootstrapRequiredProvider.select((read) => read.value),
+        (_, _) => notifyListeners(),
+      ),
       // Adopting a server address is what moves an unconfigured build
       // off the connect screen; the redirect has to re-run to see it.
       ref.listen(serverAddressProvider, (_, _) => notifyListeners()),
+      // A link dropped ends what keeps a signed-in visitor on `/join`.
+      ref.listen(joinLinkProvider, (_, _) => notifyListeners()),
     ];
   }
 
@@ -284,7 +293,7 @@ bool _isInAppLocation(String location) =>
 ///
 /// Signed out lands on setup (no accounts yet) or login, remembering
 /// where the visitor was headed; signing in returns them there. Signed
-/// in, the auth screens are unreachable.
+/// in, the auth screens are unreachable, but `/join` with a link in hand.
 ///
 /// Synchronous, and the navigation history relies on it: a move the router
 /// does not answer within the call is read as no change, so an async
@@ -302,6 +311,10 @@ String? _redirect(Ref ref, GoRouterState state) {
   final signedIn =
       ref.read(authControllerProvider).value?.authenticated ?? false;
   if (signedIn) {
+    // Somebody signed in who opened a link is told so there, not sent off.
+    if (location == WaxRoute.join && ref.read(joinLinkProvider) != null) {
+      return null;
+    }
     if (WaxRoute.authLocations.contains(location)) {
       final from = state.uri.queryParameters[WaxRoute.fromParam];
       return from != null && _isInAppLocation(from) ? from : WaxRoute.home;
@@ -331,18 +344,20 @@ String? _redirect(Ref ref, GoRouterState state) {
     return location == WaxRoute.setup ? null : WaxRoute.setup;
   }
 
-  if (location == WaxRoute.login || location == WaxRoute.signup) return null;
+  if (location == WaxRoute.login || location == WaxRoute.join) return null;
+  // A server adopted by an invite link is not the set-up screen's, which the
+  // last server's answer may have sent them to while this one was asked.
+  if (location == WaxRoute.setup && ref.read(joinLinkProvider) != null) {
+    return WaxRoute.join;
+  }
   // Signed out and configured, the connect screen stays reachable on
   // native ("Change server" on the login screen); the web build always
   // has its origin and is sent to sign in instead.
   if (location == WaxRoute.serverConnect && !kIsWeb) return null;
-  final target = Uri(
-    path: WaxRoute.login,
-    queryParameters: location == WaxRoute.home
-        ? null
-        : {WaxRoute.fromParam: state.uri.toString()},
+  return WaxRoute.outside(
+    WaxRoute.login,
+    from: location == WaxRoute.home ? null : state.uri.toString(),
   );
-  return target.toString();
 }
 
 /// Sends a route that needs an in-memory payload back to a real screen
@@ -492,12 +507,9 @@ Widget _ruleEdit(BuildContext context, GoRouterState state) =>
       _ => _Unpaid(at: state.matchedLocation),
     };
 
-Widget _userEdit(BuildContext context, GoRouterState state) =>
+Widget _personEdit(BuildContext context, GoRouterState state) =>
     switch (state.extra) {
-      final UserEditArgs args => UserEditScreen(
-        user: args.user,
-        approve: args.approve,
-      ),
+      final PersonEditArgs args => PersonEditScreen(user: args.user),
       _ => _Unpaid(at: state.matchedLocation),
     };
 
@@ -565,8 +577,8 @@ final publicRoutes = <RouteBase>[
     builder: (context, state) => const _PerServer(child: SetupScreen()),
   ),
   GoRoute(
-    path: WaxRoute.signup,
-    builder: (context, state) => const SignupScreen(),
+    path: WaxRoute.join,
+    builder: (context, state) => const _PerServer(child: JoinScreen()),
   ),
 ];
 
@@ -996,19 +1008,19 @@ List<RouteBase> shellRoutes() => <RouteBase>[
                 builder: (context, state) => const EnrichmentScreen(),
               ),
               GoRoute(
-                path: WaxRoute.users,
-                // User input in a URL: a view it does not name opens the
-                // users.
-                builder: (context, state) => UsersScreen(
-                  view: UsersView.fromQuery(
-                    state.uri.queryParameters[WaxRoute.usersViewParam],
+                path: WaxRoute.people,
+                // User input in a URL: a section it does not name opens
+                // them all.
+                builder: (context, state) => PeopleScreen(
+                  show: PeopleShow.fromQuery(
+                    state.uri.queryParameters[WaxRoute.peopleShowParam],
                   ),
                 ),
                 routes: <RouteBase>[
                   GoRoute(
                     path: 'edit',
-                    redirect: _requires<UserEditArgs>(WaxRoute.users),
-                    builder: _userEdit,
+                    redirect: _requires<PersonEditArgs>(WaxRoute.people),
+                    builder: _personEdit,
                   ),
                 ],
               ),

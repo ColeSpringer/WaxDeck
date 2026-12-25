@@ -7,6 +7,7 @@ import '../settings/settings_registry.dart';
 import '../shell/forbidden_page.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
+import 'people_providers.dart';
 
 /// Where a console section sits in the console's own navigation.
 enum AdminGroup {
@@ -49,7 +50,7 @@ enum AdminSection {
     WaxRoute.adminEnrichment,
     AdminGroup.library,
   ),
-  users(WaxIcons.artists, WaxRoute.users, AdminGroup.people),
+  people(WaxIcons.artists, WaxRoute.people, AdminGroup.people),
   shares(WaxIcons.share, WaxRoute.adminShares, AdminGroup.people),
   settings(WaxIcons.settings, WaxRoute.adminSettings, AdminGroup.server),
   notifications(WaxIcons.bell, WaxRoute.adminNotifications, AdminGroup.server),
@@ -80,7 +81,7 @@ enum AdminSection {
     genres => l10n.adminGenreTreeTitle,
     organize => l10n.adminSectionOrganize,
     enrichment => l10n.adminEnrichmentTitle,
-    users => l10n.adminUsersTitle,
+    people => l10n.adminPeopleTitle,
     shares => l10n.adminSectionShares,
     settings => l10n.adminServerTitle,
     notifications => l10n.adminSectionNotifications,
@@ -92,6 +93,14 @@ enum AdminSection {
   };
 
   String get semanticsId => SemanticsIds.adminSection(name);
+
+  /// How many wait behind the section, for the one that has anybody: none
+  /// after a read that failed, as the shell's own entry draws it.
+  int waitingIn(WidgetRef ref) {
+    if (this != people) return 0;
+    final count = ref.watch(waitingPeopleProvider);
+    return count.hasError ? 0 : count.value ?? 0;
+  }
 
   /// The section a console location belongs to: the longest declared
   /// location it sits under.
@@ -251,7 +260,7 @@ class _SectionList extends StatelessWidget {
   }
 }
 
-class _SectionRow extends StatelessWidget {
+class _SectionRow extends ConsumerWidget {
   const _SectionRow({
     required this.section,
     required this.selected,
@@ -267,14 +276,17 @@ class _SectionRow extends StatelessWidget {
   final bool showing;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final colors = WaxColors.of(context);
-    final title = section.titleOf(context.l10n);
+    final l10n = context.l10n;
+    final title = section.titleOf(l10n);
+    final waiting = section.waitingIn(ref);
     final tint = selected ? colors.accent : colors.textSecondary;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: WaxSpace.s8),
       child: WaxInkTappable(
         label: title,
+        value: waiting > 0 ? l10n.shellNavAdminWaiting(waiting) : null,
         semanticsId: section.semanticsId,
         selected: selected,
         color: selected ? colors.accentContainer : Colors.transparent,
@@ -309,6 +321,7 @@ class _SectionRow extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
+              if (waiting > 0) BadgePill.onRow(l10n.formatBadgeCount(waiting)),
             ],
           ),
         ),

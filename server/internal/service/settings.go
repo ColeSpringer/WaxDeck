@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strconv"
 	"sync"
@@ -39,9 +40,14 @@ func (l *Settings) Pacer() *pace.Pacer { return l.pacer }
 
 // AdminSettings are the runtime-editable server settings.
 type AdminSettings struct {
-	SignupEnabled bool
-	ReadOnly      bool
-	SonicAnalysis bool
+	// JoinRequestsEnabled lets people without an invite ask to join, at
+	// most JoinRequestLimit of them at once (0 for any number); SSOApproval
+	// has somebody new to single sign-on wait like them.
+	JoinRequestsEnabled bool
+	JoinRequestLimit    int
+	SSOApproval         bool
+	ReadOnly            bool
+	SonicAnalysis       bool
 	// BackupKeepCount and BackupKeepBytes bound the databases' archives,
 	// BackupAudioKeepCount (each library's) and BackupAudioKeepBytes the
 	// libraries'; 0 keeps every one.
@@ -73,7 +79,9 @@ type AdminSettings struct {
 // AdminSettingsChange is a write of some settings: a nil field keeps its
 // stored value.
 type AdminSettingsChange struct {
-	SignupEnabled        *bool
+	JoinRequestsEnabled  *bool
+	JoinRequestLimit     *int
+	SSOApproval          *bool
 	ReadOnly             *bool
 	SonicAnalysis        *bool
 	BackupKeepCount      *int
@@ -217,7 +225,9 @@ func (l *Settings) currentToggles() *runtimeToggles {
 // AdminSettingsGet reads the runtime settings.
 func (l *Settings) AdminSettingsGet(ctx context.Context) (AdminSettings, error) {
 	out := AdminSettings{
-		SignupEnabled:       l.Identity.SignupEnabled(ctx),
+		JoinRequestsEnabled: l.Identity.JoinRequestsEnabled(ctx),
+		JoinRequestLimit:    l.Identity.JoinRequestLimit(ctx),
+		SSOApproval:         l.Identity.SSOApproval(ctx),
 		ReadOnly:            l.currentToggles().readOnly,
 		SonicAnalysis:       l.SonicAnalysisEnabled(),
 		EnrichmentWriteTags: l.currentToggles().enrichWriteTags,
@@ -365,6 +375,9 @@ func (l *Settings) AdminSettingsPut(ctx context.Context, actor *UserCtx, c Admin
 		}
 		c.BackupPlan = &plan
 	}
+	if n := c.JoinRequestLimit; n != nil && (*n < 0 || *n > maxJoinCount) {
+		return AdminSettings{}, errInvalid(fmt.Sprintf("joinRequestLimit must be between 0 and %d", maxJoinCount))
+	}
 	// Cap well under the point where days*24h overflows time.Duration's
 	// int64 nanoseconds (~106752 days): a wrapped negative would silently
 	// disable the sweep and a wrapped-positive-small could over-purge.
@@ -380,8 +393,14 @@ func (l *Settings) AdminSettingsPut(ctx context.Context, actor *UserCtx, c Admin
 		writes[key] = value
 		detail[field] = shown
 	}
-	if v := c.SignupEnabled; v != nil {
-		set(settingSignupEnabled, "signupEnabled", strconv.FormatBool(*v), *v)
+	if v := c.JoinRequestsEnabled; v != nil {
+		set(settingJoinRequests, "joinRequestsEnabled", strconv.FormatBool(*v), *v)
+	}
+	if v := c.JoinRequestLimit; v != nil {
+		set(settingJoinRequestLimit, "joinRequestLimit", strconv.Itoa(*v), *v)
+	}
+	if v := c.SSOApproval; v != nil {
+		set(settingSSOApproval, "ssoApproval", strconv.FormatBool(*v), *v)
 	}
 	if v := c.ReadOnly; v != nil {
 		set(settingReadOnly, "readOnly", strconv.FormatBool(*v), *v)

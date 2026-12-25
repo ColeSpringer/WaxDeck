@@ -5,6 +5,7 @@ import 'package:connectivity_plus_platform_interface/connectivity_plus_platform_
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override, ProviderBase;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:waxdeck/src/admin/people_providers.dart';
 import 'package:waxdeck/src/admin/admin_providers.dart';
 import 'package:waxdeck/src/connectivity/connectivity_port.dart';
 import 'package:waxdeck/src/health/health_controller.dart';
@@ -139,6 +140,20 @@ class _Server extends FakeRepository {
     if (down) throw _refused;
     taskCountReads++;
     return super.getActiveTaskCount();
+  }
+
+  /// Every read of who waits to join answered.
+  var waitingReads = 0;
+
+  @override
+  Future<JoinRequestPage> listJoinRequests({
+    String? state,
+    String? cursor,
+    int? limit,
+  }) async {
+    if (down) throw _refused;
+    waitingReads++;
+    return super.listJoinRequests(state: state, cursor: cursor, limit: limit);
   }
 
   /// Every read of the caller's playlists answered.
@@ -848,6 +863,18 @@ void main() {
     final before = s.server.taskCountReads;
     await _reconnect(tester, s, const {'unchanged': true});
     expect(s.server.taskCountReads, before + 1);
+    await _end(tester, s);
+  });
+
+  testWidgets('the count of who waits to join that failed during the outage '
+      'is read again, once, at a reconnect whose user pull finds nothing', (
+    tester,
+  ) async {
+    final s = await _offlineSession();
+    await _failWhileAway(tester, s, waitingPeopleProvider);
+    final before = s.server.waitingReads;
+    await _reconnect(tester, s, const {'unchanged': true});
+    expect(s.server.waitingReads, before + 1);
     await _end(tester, s);
   });
 

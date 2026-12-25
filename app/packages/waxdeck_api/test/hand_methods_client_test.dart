@@ -284,6 +284,43 @@ void main() {
       final sent = await requestOf((c) => c.oidcExchange(code: 'c1'));
       expect(sent.json, {'code': 'c1'});
     });
+
+    test('join by an invite holds the token of the session it opens', () async {
+      final adapter = RecordingAdapter(
+        status: 201,
+        body: {'state': 'joined', 'session': _loginAnswer},
+      );
+      final client = clientOn(adapter);
+      final result = await client.join(
+        username: 'sam',
+        password: 'po-ta-toes',
+        inviteToken: 'wxi_1',
+        deviceName: 'Pixel',
+      );
+      final sent = adapter.sent.single;
+      expect(sent.path, '/auth/join');
+      expect(sent.query, isEmpty);
+      expect(sent.json, {
+        'username': 'sam',
+        'password': 'po-ta-toes',
+        'inviteToken': 'wxi_1',
+        'deviceName': 'Pixel',
+      });
+      expect(result.session?.token, 'tok-1');
+      expect(client.authToken, 'tok-1');
+    });
+
+    test('asking to join holds nothing', () async {
+      final adapter = RecordingAdapter(
+        status: 201,
+        body: {'state': 'waiting', 'statusSecret': 'wxr_1'},
+      );
+      final client = clientOn(adapter);
+      final result = await client.join(username: 'sam', password: 'po-ta-toes');
+      expect(result.session, isNull);
+      expect(result.statusSecret, 'wxr_1');
+      expect(client.authToken, isNull);
+    });
   });
 
   group('a facet key', () {

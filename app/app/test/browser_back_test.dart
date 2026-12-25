@@ -5,11 +5,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:waxdeck/src/admin/admin_console.dart';
-import 'package:waxdeck/src/admin/user_edit_screen.dart';
-import 'package:waxdeck/src/admin/users_screen.dart';
+import 'package:waxdeck/src/admin/person_edit_screen.dart';
+import 'package:waxdeck/src/admin/people_screen.dart';
 import 'package:waxdeck/src/auth/auth_controller.dart';
 import 'package:waxdeck/src/auth/login_screen.dart';
-import 'package:waxdeck/src/auth/signup_screen.dart';
+import 'package:waxdeck/src/auth/join_screen.dart';
 import 'package:waxdeck/src/books/book_bucket_screen.dart';
 import 'package:waxdeck/src/books/book_dimension.dart';
 import 'package:waxdeck/src/books/book_screen.dart';
@@ -1359,11 +1359,11 @@ void main() {
       expect(browser.pushesAt(3), <String>[show]);
     });
 
-    // Signed out, the moves are the sign-up screen's.
+    // Signed out, the moves are the Join page's.
     final signedOut = <String, void Function(GoRouter router, BuildContext)>{
-      'a go': (router, _) => router.go(WaxRoute.signup),
-      'a push': (router, _) => unawaited(router.push<void>(WaxRoute.signup)),
-      'a swap': (_, context) => context.swap(WaxRoute.signup),
+      'a go': (router, _) => router.go(WaxRoute.join),
+      'a push': (router, _) => unawaited(router.push<void>(WaxRoute.join)),
+      'a swap': (_, context) => context.swap(WaxRoute.join),
     };
     for (final MapEntry(key: name, value: move) in signedOut.entries) {
       testWidgets('$name while browser back passes the entries a session '
@@ -1390,7 +1390,7 @@ void main() {
             _router(container),
             tester.element(find.byType(LoginScreen)),
           ),
-          shows: SignupScreen,
+          shows: JoinScreen,
           behind: swap ? WaxRoute.radio : WaxRoute.login,
           back: swap ? null : LoginScreen,
         );
@@ -1601,19 +1601,55 @@ void main() {
     var answered = false;
     Object? answer = 'unanswered';
     unawaited(
-      _router(container).push<String>(WaxRoute.signup).then((value) {
+      _router(container).push<String>(WaxRoute.join).then((value) {
         answered = true;
         answer = value;
       }),
     );
     await tester.pumpAndSettle();
-    expect(find.byType(SignupScreen), findsOneWidget);
+    expect(find.byType(JoinScreen), findsOneWidget);
 
     await _browserBack(tester, browser);
 
     expect(answered, isTrue);
     expect(answer, isNull);
     expect(find.byType(LoginScreen), findsOneWidget);
+  });
+
+  testWidgets('the Join page has its own address, which a reload opens, and '
+      'its arrow puts the sign-in form in its place', (tester) async {
+    Finder control(String id) => find.bySemanticsIdentifier(id);
+    final (opened, browser) = await _pumpTab(
+      tester,
+      signedIn: false,
+      at: WaxRoute.musicTracks,
+    );
+    final login = _location(opened);
+    expect(Uri.parse(login).queryParameters, {
+      WaxRoute.fromParam: WaxRoute.musicTracks,
+    });
+    final before = browser.entries.length;
+    await tester.tap(control(SemanticsIds.joinOpen));
+    await tester.pumpAndSettle();
+    expect(Uri.parse(browser.location).path, WaxRoute.join);
+
+    final (container, _) = await _pumpTab(
+      tester,
+      signedIn: false,
+      reloading: browser,
+    );
+    expect(find.byType(JoinScreen), findsOneWidget);
+    expect(browser.entries, hasLength(before + 1));
+
+    await tester.tap(control(SemanticsIds.navBack));
+    await tester.pumpAndSettle();
+    expect(find.byType(LoginScreen), findsOneWidget);
+    expect(_location(container), login, reason: 'where they were headed');
+    expect(browser.entries, hasLength(before + 1), reason: 'in its place');
+
+    // Behind it is the form it was opened from, which back passes.
+    await _browserBack(tester, browser);
+    expect(find.byType(JoinScreen), findsNothing);
   });
 
   testWidgets('a back asked while a pop lands does not step past it', (
@@ -1624,11 +1660,11 @@ void main() {
     final (container, browser) = await _pumpTab(tester, signedIn: false);
     final heard = <Object?>[];
     final router = _router(container);
-    unawaited(router.push<String>(WaxRoute.signup).then(heard.add));
+    unawaited(router.push<String>(WaxRoute.join).then(heard.add));
     await tester.pumpAndSettle();
     var landed = false;
     unawaited(router.leave(result: 'merry').then((_) => landed = true));
-    tester.element(find.byType(SignupScreen)).back(fallback: WaxRoute.login);
+    tester.element(find.byType(JoinScreen)).back(fallback: WaxRoute.login);
     await tester.pumpAndSettle();
 
     expect(landed, isTrue);
@@ -3677,7 +3713,7 @@ void main() {
         ..usersById['us-4'] = _account('us-4', 'pippin')
         ..deleteUserGate = gate;
       await _go(tester, container, WaxRoute.tasks);
-      await _go(tester, container, WaxRoute.users);
+      await _go(tester, container, WaxRoute.people);
       await tester.tap(
         find.bySemanticsIdentifier(SemanticsIds.userRow('us-3')),
       );
@@ -3691,7 +3727,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('user-confirm')));
       await tester.pumpAndSettle();
-      expect(find.byType(UserEditScreen), findsOneWidget);
+      expect(find.byType(PersonEditScreen), findsOneWidget);
       return (container, gate);
     }
 
@@ -3773,8 +3809,8 @@ void main() {
         expect(_location(container), WaxRoute.home);
         await _back(tester, hub: true);
         expect(tester.takeException(), isNull);
-        expect(find.byType(UserEditScreen), findsNothing);
-        expect(find.byType(UsersScreen), findsOneWidget);
+        expect(find.byType(PersonEditScreen), findsNothing);
+        expect(find.byType(PeopleScreen), findsOneWidget);
         expect(find.text('merry'), findsNothing, reason: 'the list is told');
       });
 
@@ -3794,7 +3830,7 @@ void main() {
         ], reason: 'the editor taken out from under it');
         await _back(tester);
         expect(tester.takeException(), isNull);
-        expect(find.byType(UserEditScreen), findsNothing);
+        expect(find.byType(PersonEditScreen), findsNothing);
       });
 
       testWidgets("an account leaves another account's editor $how", (
@@ -3804,7 +3840,7 @@ void main() {
         // that tells the two apart.
         final (container, gate) = await accountHeld(tester, native: native);
         await _back(tester);
-        expect(find.byType(UsersScreen), findsOneWidget);
+        expect(find.byType(PeopleScreen), findsOneWidget);
         await tester.tap(
           find.bySemanticsIdentifier(SemanticsIds.userRow('us-4')),
         );
@@ -3815,9 +3851,12 @@ void main() {
         await tester.pumpAndSettle();
         tester.takeException();
 
-        expect(find.byType(UserEditScreen), findsOneWidget);
+        expect(find.byType(PersonEditScreen), findsOneWidget);
         expect(
-          tester.widget<UserEditScreen>(find.byType(UserEditScreen)).user.id,
+          tester
+              .widget<PersonEditScreen>(find.byType(PersonEditScreen))
+              .user
+              .id,
           'us-4',
         );
       });
@@ -4268,7 +4307,7 @@ void main() {
           ..usersById['us-3'] = _account('us-3', 'merry')
           ..updateUserGate = gate;
         await _go(tester, container, WaxRoute.tasks);
-        await _go(tester, container, WaxRoute.users);
+        await _go(tester, container, WaxRoute.people);
         await tester.tap(
           find.bySemanticsIdentifier(SemanticsIds.userRow('us-3')),
         );
@@ -4283,8 +4322,8 @@ void main() {
         await movedOn(tester, container, gate);
         await _back(tester, hub: true);
         expect(tester.takeException(), isNull);
-        expect(find.byType(UserEditScreen), findsNothing);
-        expect(find.byType(UsersScreen), findsOneWidget);
+        expect(find.byType(PersonEditScreen), findsNothing);
+        expect(find.byType(PeopleScreen), findsOneWidget);
       });
 
       testWidgets('a saved song identified as its sheet leaves, the visitor '
@@ -4451,7 +4490,7 @@ void main() {
           ..usersById['us-3'] = _account('us-3', 'merry')
           ..updateUserGate = gate;
         await _go(tester, container, WaxRoute.tasks);
-        await _go(tester, container, WaxRoute.users);
+        await _go(tester, container, WaxRoute.people);
         await tester.tap(
           find.bySemanticsIdentifier(SemanticsIds.userRow('us-3')),
         );
@@ -4469,9 +4508,9 @@ void main() {
         expect(find.byType(RadioScreen), findsOneWidget);
 
         tester.element(find.byType(WaxScaffold).last).back();
-        await unseen(tester, UserEditScreen);
+        await unseen(tester, PersonEditScreen);
         expect(tester.takeException(), isNull);
-        expect(find.byType(UsersScreen), findsOneWidget);
+        expect(find.byType(PeopleScreen), findsOneWidget);
       });
 
       testWidgets('an album deleted leaves unseen: no frame of the tap on '
@@ -4844,17 +4883,17 @@ void main() {
     final (container, browser) = await _pumpTab(tester);
     _repo(container).usersById['us-3'] = _account('us-3', 'merry');
     await _go(tester, container, WaxRoute.tasks);
-    await _go(tester, container, WaxRoute.users);
+    await _go(tester, container, WaxRoute.people);
     await tester.tap(find.bySemanticsIdentifier(SemanticsIds.userRow('us-3')));
     await tester.pumpAndSettle();
-    expect(find.byType(UserEditScreen), findsOneWidget);
+    expect(find.byType(PersonEditScreen), findsOneWidget);
     _repo(container).usersById['us-4'] = _account('us-4', 'pippin');
     final save = find.bySemanticsIdentifier(SemanticsIds.userSave);
     await tester.ensureVisible(save);
     await tester.pumpAndSettle();
     await tester.tap(save);
     await tester.pumpAndSettle();
-    expect(find.byType(UsersScreen), findsOneWidget);
+    expect(find.byType(PeopleScreen), findsOneWidget);
     expect(
       find.bySemanticsIdentifier(SemanticsIds.userRow('us-4')),
       findsOneWidget,
@@ -4866,7 +4905,7 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(browser.backs, 2);
     expect(find.byType(TasksScreen), findsOneWidget);
-    expect(find.byType(UserEditScreen), findsNothing);
+    expect(find.byType(PersonEditScreen), findsNothing);
   });
 
   testWidgets('the player collapsed is not opened again by the arrow', (
@@ -4910,7 +4949,7 @@ void main() {
     // every later landing.
     final (container, browser) = await _pumpTab(tester);
     _repo(container).usersById['us-3'] = _account('us-3', 'merry');
-    await _go(tester, container, WaxRoute.users);
+    await _go(tester, container, WaxRoute.people);
     await tester.tap(find.bySemanticsIdentifier(SemanticsIds.userRow('us-3')));
     await tester.pumpAndSettle();
     await _go(tester, container, WaxRoute.radio);
@@ -4923,7 +4962,7 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(browser.backs, 1);
     expect(
-      tester.widget<UserEditScreen>(find.byType(UserEditScreen)).user.id,
+      tester.widget<PersonEditScreen>(find.byType(PersonEditScreen)).user.id,
       'us-3',
     );
   });
@@ -4935,7 +4974,7 @@ void main() {
     ) async {
       final (container, browser) = await _pumpTab(tester);
       _repo(container).usersById['us-3'] = _account('us-3', 'merry');
-      await _go(tester, container, WaxRoute.users);
+      await _go(tester, container, WaxRoute.people);
       await tester.tap(
         find.bySemanticsIdentifier(SemanticsIds.userRow('us-3')),
       );
@@ -4945,7 +4984,7 @@ void main() {
     }
 
     UserAccount edited(WidgetTester tester) =>
-        tester.widget<UserEditScreen>(find.byType(UserEditScreen)).user;
+        tester.widget<PersonEditScreen>(find.byType(PersonEditScreen)).user;
 
     testWidgets('is shown with its payload by browser back', (tester) async {
       // The entry dropped it, the visit kept it.
@@ -4979,7 +5018,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
-      expect(find.byType(UsersScreen), findsOneWidget);
+      expect(find.byType(PeopleScreen), findsOneWidget);
       expect(
         find.bySemanticsIdentifier(SemanticsIds.userRow('us-4')),
         findsOneWidget,
@@ -4992,13 +5031,13 @@ void main() {
       final (container, browser) = await _pumpTab(tester);
       _repo(container).usersById['us-3'] = _account('us-3', 'merry');
       await _go(tester, container, WaxRoute.tasks);
-      await _go(tester, container, WaxRoute.users);
+      await _go(tester, container, WaxRoute.people);
       await tester.tap(
         find.bySemanticsIdentifier(SemanticsIds.userRow('us-3')),
       );
       await tester.pumpAndSettle();
       await _go(tester, container, WaxRoute.radio);
-      container.read(waxHistoryProvider)!.forget(WaxRoute.users);
+      container.read(waxHistoryProvider)!.forget(WaxRoute.people);
       browser.framed = true;
 
       await _back(tester, hub: true);
@@ -5102,7 +5141,7 @@ void main() {
     }
 
     const sections = <String>[
-      WaxRoute.users,
+      WaxRoute.people,
       WaxRoute.backups,
       WaxRoute.audit,
       WaxRoute.trash,
@@ -5225,7 +5264,7 @@ void main() {
         await _browserBack(tester, browser);
 
         expect(browser.backs, 5, reason: 'the app passed five');
-        final shown = count == 5 ? WaxRoute.tasks : WaxRoute.users;
+        final shown = count == 5 ? WaxRoute.tasks : WaxRoute.people;
         expect(_location(container), shown);
         expect(browser.location, shown);
         expect(built, <String>[shown], reason: 'nothing built on the way');
@@ -5384,7 +5423,7 @@ void main() {
       // is the list's to step past.
       final (container, browser) = await _pumpTab(tester);
       _repo(container).usersById['us-3'] = _account('us-3', 'merry');
-      await _go(tester, container, WaxRoute.users);
+      await _go(tester, container, WaxRoute.people);
       await tester.tap(
         find.bySemanticsIdentifier(SemanticsIds.userRow('us-3')),
       );
@@ -5393,8 +5432,9 @@ void main() {
       container
           .read(waxHistoryProvider)!
           .forget(
-            WaxRoute.userEdit,
-            where: (extra) => extra is UserEditArgs && extra.user.id == 'us-3',
+            WaxRoute.personEdit,
+            where: (extra) =>
+                extra is PersonEditArgs && extra.user.id == 'us-3',
           );
       browser.framed = true;
 
@@ -5402,8 +5442,8 @@ void main() {
 
       expect(tester.takeException(), isNull);
       expect(browser.backs, 2, reason: 'the editor, then the list');
-      expect(find.byType(UsersScreen), findsOneWidget);
-      expect(find.byType(UserEditScreen), findsNothing);
+      expect(find.byType(PeopleScreen), findsOneWidget);
+      expect(find.byType(PersonEditScreen), findsNothing);
     });
 
     testWidgets('a deleted playlist is passed over by browser back', (
@@ -5997,7 +6037,7 @@ void main() {
       );
       _repo(container).usersById['us-3'] = _account('us-3', 'merry');
       await _go(tester, container, WaxRoute.tasks);
-      await _go(tester, container, WaxRoute.users);
+      await _go(tester, container, WaxRoute.people);
       await tester.tap(
         find.bySemanticsIdentifier(SemanticsIds.userRow('us-3')),
       );
@@ -6011,7 +6051,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('user-confirm')));
       await tester.pumpAndSettle();
-      expect(find.byType(UsersScreen), findsOneWidget);
+      expect(find.byType(PeopleScreen), findsOneWidget);
       final pushes = _pushArrivals(container);
 
       await _browserBack(tester, browser);
@@ -6020,9 +6060,9 @@ void main() {
       await _browserForward(tester, browser);
 
       expect(tester.takeException(), isNull);
-      expect(pushes, isNot(contains(WaxRoute.userEdit)));
-      expect(find.byType(UserEditScreen), findsNothing);
-      expect(find.byType(UsersScreen), findsOneWidget);
+      expect(pushes, isNot(contains(WaxRoute.personEdit)));
+      expect(find.byType(PersonEditScreen), findsNothing);
+      expect(find.byType(PeopleScreen), findsOneWidget);
       expect(browser.pushes, isEmpty, reason: 'not on its entry either');
       expect(container.read(waxHistoryProvider)!.stepping, isFalse);
     });
@@ -6811,14 +6851,14 @@ void main() {
       for (final location in <String>[
         WaxRoute.tasks,
         WaxRoute.notifications,
-        WaxRoute.users,
+        WaxRoute.people,
         WaxRoute.radio,
       ]) {
         await _go(tester, container, location);
       }
       container.read(waxHistoryProvider)!
         ..forget(WaxRoute.notifications)
-        ..forget(WaxRoute.users);
+        ..forget(WaxRoute.people);
       final entries = locations(browser);
       final built = _arrivals(container);
       final late = WaxHistory.unansweredStep - const Duration(milliseconds: 1);
@@ -9443,27 +9483,29 @@ void main() {
 
       // A console page whose query is a view of its own: its row is a
       // move from that view, with a back step to it.
-      testWidgets("from Users' requests, the console's Users row goes to the "
-          'users and $how returns to the requests', (tester) async {
+      testWidgets("from who waits, the console's People row goes to "
+          'everybody and $how returns to who waits', (tester) async {
         final (container, browser) = await open(tester);
         await _tapNav(tester, WaxNavTarget.admin);
-        await section(tester, AdminSection.users);
-        await tester.tap(find.text('Requests'));
+        await section(tester, AdminSection.people);
+        await tester.tap(
+          find.bySemanticsIdentifier(SemanticsIds.peopleShow('requests')),
+        );
         await tester.pumpAndSettle();
         note('requests', container, browser);
-        expect(_location(container), WaxRoute.userRequests);
+        expect(_location(container), WaxRoute.peopleRequests);
         final entries = browser.entries.length;
         final index = browser.index;
 
-        await section(tester, AdminSection.users);
-        note('users', container, browser);
-        expect(_location(container), WaxRoute.users);
+        await section(tester, AdminSection.people);
+        note('everybody', container, browser);
+        expect(_location(container), WaxRoute.people);
         expect(browser.entries, hasLength(entries + 1));
         expect(browser.index, index + 1);
 
         await back(tester, browser);
         note('back', container, browser);
-        expect(_location(container), WaxRoute.userRequests);
+        expect(_location(container), WaxRoute.peopleRequests);
         expect(browser.index, index);
       });
 

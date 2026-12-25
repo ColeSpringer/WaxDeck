@@ -13,7 +13,7 @@ type ServerSyncPage = components['schemas']['ServerSyncPage'];
 test('a server-scope webhook target delivers a test end to end', async ({ app }) => {
   const catalog = (await app.api.get('/notifications/events')).events ?? [];
   expect(
-    catalog.some((e) => e.name === 'signup-requested' && e.scope === 'server'),
+    catalog.some((e) => e.name === 'join-requested' && e.scope === 'server'),
   ).toBeTruthy();
   expect(catalog.some((e) => e.name === 'test')).toBeFalsy();
 

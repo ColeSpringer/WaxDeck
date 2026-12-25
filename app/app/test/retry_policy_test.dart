@@ -2,7 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck/src/admin/admin_providers.dart';
-import 'package:waxdeck/src/admin/users_screen.dart';
+import 'package:waxdeck/src/admin/people_providers.dart';
 import 'package:waxdeck/src/organize/organize_screen.dart';
 import 'package:waxdeck/src/providers.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
@@ -30,8 +30,11 @@ class _ListsRefused extends FakeRepository {
   Future<List<Backup>> listBackups() async => _refuse('backups');
 
   @override
-  Future<UserPage> listSignupRequests({String? cursor, int? limit}) async =>
-      _refuse('signups');
+  Future<JoinRequestPage> listJoinRequests({
+    String? state,
+    String? cursor,
+    int? limit,
+  }) async => _refuse('requests');
 
   @override
   Future<List<Invite>> listInvites() async => _refuse('invites');
@@ -53,9 +56,9 @@ void main() {
     final container = appContainer(repo: repo);
     container
       ..listen(backupsProvider, (_, _) {})
-      ..listen(signupRequestsProvider, (_, _) {})
+      ..listen(joinRequestsProvider, (_, _) {})
       ..listen(invitesProvider, (_, _) {})
-      ..listen(adminUsersProvider, (_, _) {})
+      ..listen(accountsProvider, (_, _) {})
       ..listen(organizeProfilesProvider, (_, _) {});
     await tester.pumpWidget(const SizedBox());
     // Well past the default ladder's first few retries.
@@ -63,7 +66,7 @@ void main() {
 
     expect(repo.asked, {
       'backups': 1,
-      'signups': 1,
+      'requests': 1,
       'invites': 1,
       'users': 1,
       'profiles': 1,

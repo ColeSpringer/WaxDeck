@@ -76,7 +76,7 @@ func TestRemoveLibraryDetachesAndUnmountsTheBridge(t *testing.T) {
 	}
 	configured := libraryAt(t, ctx, svc, filepath.Join(dataDir, "configured")).PID
 	member := memberCtx(t, ctx, svc, "member", configured, lib.PID)
-	invite, err := svc.Identity.CreateInvite(ctx, uc, InviteCreate{AccessMode: "granted", LibraryPIDs: []string{lib.PID}})
+	invite, err := svc.Identity.CreateInvite(ctx, uc, InviteCreate{AccountShape: AccountShape{AccessMode: "granted", LibraryPIDs: []string{lib.PID}}})
 	if err != nil {
 		t.Fatal(err)
 	}

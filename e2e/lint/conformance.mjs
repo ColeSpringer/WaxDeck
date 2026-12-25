@@ -41,6 +41,7 @@ const ADMIN_SHAPES = [
   'artwork',
   'catalog-jobs',
   'driver-smoke',
+  'joining',
   'metadata-workbench',
   'navigation',
   'notifications',
@@ -48,7 +49,6 @@ const ADMIN_SHAPES = [
   'playlist-sync',
   'review-matching',
   'review-queue',
-  'signup-ui',
   'uploads',
 ];
 

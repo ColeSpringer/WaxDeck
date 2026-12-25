@@ -831,6 +831,14 @@ class _ComponentsPageState extends State<ComponentsPage> {
         const SizedBox(height: WaxSpace.s12),
         // A quota at its cap, drawn in the verdict's colour.
         WaxProgressBar(value: 1, tone: colors.error),
+        const SizedBox(height: WaxSpace.s12),
+        // The app makes the modules; these only look the part.
+        WaxQrCode(
+          side: 25,
+          dark: <bool>[for (var i = 0; i < 625; i++) i * i % 7 < 3],
+          label: 'QR code of the link',
+          size: 160,
+        ),
         const SizedBox(height: WaxSpace.s24),
 
         const SectionHeader(overline: 'Content', title: 'Stats'),

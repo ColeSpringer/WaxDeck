@@ -103,6 +103,14 @@
   "@notifImportCompletedTitle": {
     "description": "Switch label for the `import-completed` notification."
   },
+  "notifInviteUsedHelp": "Somebody made an account through your invite link",
+  "@notifInviteUsedHelp": {
+    "description": "What the `invite-used` notification is about. Not drawn in the event checklist, where the title says it; the inbox row's line when the server sends no body."
+  },
+  "notifInviteUsedTitle": "Somebody joined with your invite",
+  "@notifInviteUsedTitle": {
+    "description": "Switch label for the `invite-used` notification, and the heading of its inbox row."
+  },
   "notifJobFailedHelp": "A library job you started failed",
   "@notifJobFailedHelp": {
     "description": "What the `job-failed` notification is about. Not drawn in the event checklist, where the title says it; the inbox row's line when the server sends no body."
@@ -118,6 +126,28 @@
   "notifJobFinishedTitle": "Library job finished",
   "@notifJobFinishedTitle": {
     "description": "Heading of the notification that a library job the reader started finished: a scan, an analysis, an enrichment or organize run, or emptying the trash. The line under it says which and what it did."
+  },
+  "notifJoinRequestedHelp": "Somebody asked for an account and waits for you",
+  "@notifJoinRequestedHelp": {
+    "description": "What the `join-requested` notification is about. Not drawn in the event checklist, where the title says it; the inbox row's line when the server sends no body."
+  },
+  "notifJoinRequestedResolvedTitle": "Nobody is waiting to join",
+  "@notifJoinRequestedResolvedTitle": {
+    "description": "Heading of a `join-requested` inbox row once every request was decided."
+  },
+  "notifJoinRequestedRowTitle": "{count, plural, =1{Somebody asked to join} other{{count} people are waiting to join}}",
+  "@notifJoinRequestedRowTitle": {
+    "description": "Heading of a `join-requested` inbox row. {count} is how many wait.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "notifJoinRequestedTitle": "Requests to join",
+  "@notifJoinRequestedTitle": {
+    "description": "Switch label for the `join-requested` notification."
   },
   "notifPlaylistSyncedHelp": "A synced playlist pulled changes or was suspended",
   "@notifPlaylistSyncedHelp": {
@@ -158,18 +188,6 @@
   "notifReviewReadyTitle": "Waiting for review",
   "@notifReviewReadyTitle": {
     "description": "Switch label for the `review-ready` notification."
-  },
-  "notifSignupRequestedHelp": "A new account request is waiting for approval",
-  "@notifSignupRequestedHelp": {
-    "description": "What the `signup-requested` notification is about. Not drawn in the event checklist, where the title says it; the inbox row's line when the server sends no body."
-  },
-  "notifSignupRequestedResolvedTitle": "Request decided",
-  "@notifSignupRequestedResolvedTitle": {
-    "description": "Heading of a signup-requested inbox row once the account was approved, rejected or deleted."
-  },
-  "notifSignupRequestedTitle": "Account request",
-  "@notifSignupRequestedTitle": {
-    "description": "Switch label for the `signup-requested` notification."
   },
   "notifSubscriptionFailedHelp": "A podcast app's subscription change failed or was refused",
   "@notifSubscriptionFailedHelp": {

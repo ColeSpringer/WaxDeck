@@ -123,7 +123,8 @@ Read by compose itself, not the server. Paths resolve beside
   (the OIDC callback derives from it), and what notification deliveries
   build their links from: without it a delivery says what happened but
   not where, rather than pointing at a host the reader cannot resolve.
-  Harmless to leave empty otherwise.
+  Invite links start with it too, or with the address the administrator
+  has open. Harmless to leave empty otherwise.
 - `WAXDECK_COOKIE_SECURE` (default `false`): set `true` whenever the
   deployed origin is HTTPS so session cookies never ride cleartext.
   See [Reverse proxy](reverse-proxy.md).
@@ -308,6 +309,10 @@ provider.
   manages roles locally).
 - `WAXDECK_OIDC_ADMIN_GROUP`: members of this group (via the claim
   above) get the admin role on every login.
+
+Whoever the provider signs in gets an account the first time. To decide
+about each one yourself, switch on "Approve new single sign-on accounts"
+(see [requests to join](admin-and-ops.md#inviting-people-and-requests-to-join)).
 
 ## Podcasts
 

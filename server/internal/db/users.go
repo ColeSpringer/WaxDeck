@@ -25,9 +25,6 @@ type User struct {
 	// account's live uploads (0 means no per-user cap).
 	UploadEnabled    bool
 	UploadQuotaBytes int64
-	// Pending marks a self-serve registration awaiting an administrator's
-	// decision; pending accounts cannot log in.
-	Pending bool
 	// Granular permission toggles. Administrators implicitly hold every
 	// permission; these govern everyone else.
 	PermDownload      bool
@@ -64,7 +61,7 @@ var ErrNotFound = errors.New("db: not found")
 // insert).
 var ErrConflict = errors.New("db: conflict")
 
-const userCols = "id, username, display_name, password_hash, roles, disabled, library_access, waxbin_user_pid, upload_enabled, upload_quota_bytes, pending, perm_download, perm_delete, perm_explicit, perm_shared_outputs, perm_podcasts, max_transcode_kbps, max_serve_kbps, tag_rules, created_at_ns, updated_at_ns"
+const userCols = "id, username, display_name, password_hash, roles, disabled, library_access, waxbin_user_pid, upload_enabled, upload_quota_bytes, perm_download, perm_delete, perm_explicit, perm_shared_outputs, perm_podcasts, max_transcode_kbps, max_serve_kbps, tag_rules, created_at_ns, updated_at_ns"
 
 func scanUser(row interface{ Scan(...any) error }) (*User, error) {
 	var u User
@@ -72,7 +69,7 @@ func scanUser(row interface{ Scan(...any) error }) (*User, error) {
 	var created, updated int64
 	err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.PasswordHash, &roles,
 		&u.Disabled, &u.LibraryAccess, &u.WaxbinUserPID, &u.UploadEnabled,
-		&u.UploadQuotaBytes, &u.Pending, &u.PermDownload, &u.PermDelete,
+		&u.UploadQuotaBytes, &u.PermDownload, &u.PermDelete,
 		&u.PermExplicit, &u.PermSharedOutputs, &u.PermPodcasts,
 		&u.MaxTranscodeKbps, &u.MaxServeKbps, &u.TagRules, &created, &updated)
 	if err != nil {
@@ -96,41 +93,146 @@ func splitRoles(s string) []string {
 
 func joinRoles(roles []string) string { return strings.Join(roles, ",") }
 
-// CreateUser inserts a new account. A case-insensitively taken username
-// returns ErrConflict. When onlyIfNoAdmin is set (the bootstrap door),
-// the insert carries its own guard and applies only while no enabled
-// administrator exists: two concurrent bootstraps with different
-// usernames would both pass a separate count, but only one guarded
-// insert can succeed; the loser returns ErrConflict.
-func (d *DB) CreateUser(ctx context.Context, u *User, onlyIfNoAdmin bool) error {
+// ErrNameAskedFor reports a name somebody waiting to join has asked for.
+var ErrNameAskedFor = errors.New("db: the name is asked for by a waiting request")
+
+// ErrInviteSpent reports an invite no account can be made by any more.
+var ErrInviteSpent = errors.New("db: the invite is spent")
+
+// ErrRequestDecided reports a request to join that is no longer there to
+// decide.
+var ErrRequestDecided = errors.New("db: the request is decided")
+
+// ErrIdentityLinked reports a single sign-on identity another account has.
+var ErrIdentityLinked = errors.New("db: the identity is linked")
+
+// NewUser is an account to store with what comes with it, all of it or
+// none.
+type NewUser struct {
+	User *User
+	// Grants are the library pids of granted access.
+	Grants []string
+	// Identity is the single sign-on identity it signs in with, whose
+	// UserID is filled in.
+	Identity *Identity
+	// OnlyIfNoAdmin is the bootstrap door: the insert applies only while no
+	// enabled administrator exists, so of two concurrent bootstraps with
+	// different usernames, which would both pass a separate count, one
+	// succeeds and the other is ErrConflict.
+	OnlyIfNoAdmin bool
+	// InviteID is the invite it joins by, which gives up one use.
+	InviteID string
+	// RequestID is the request to join it answers, and DecidedBy who
+	// approved it.
+	RequestID, DecidedBy string
+}
+
+// CreateUser stores a new account. A name another account has is
+// ErrConflict, one somebody else is waiting with ErrNameAskedFor.
+func (d *DB) CreateUser(ctx context.Context, n NewUser) error {
+	u := n.User
 	now := time.Now().UnixNano()
-	stmt := `INSERT INTO users (id, username, username_ci, display_name, password_hash, roles,
-	                            disabled, library_access, waxbin_user_pid, upload_enabled,
-	                            upload_quota_bytes, pending, perm_download, perm_delete,
-	                            perm_explicit, perm_shared_outputs, perm_podcasts,
-	                            max_transcode_kbps, max_serve_kbps, tag_rules, created_at_ns, updated_at_ns)
-	         SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?`
-	if onlyIfNoAdmin {
-		stmt += ` WHERE NOT EXISTS (SELECT 1 FROM users WHERE ` + enabledAdminPredicate + `)`
+	tx, err := d.w.BeginTx(ctx, nil)
+	if err != nil {
+		return err
 	}
-	res, err := d.w.ExecContext(ctx, stmt,
+	defer tx.Rollback()
+	if n.InviteID != "" {
+		res, err := tx.ExecContext(ctx,
+			`UPDATE invites SET used_count = used_count + 1 WHERE id = ? AND `+liveInvite, n.InviteID, now)
+		if err != nil {
+			return err
+		}
+		if requireRow(res) != nil {
+			return ErrInviteSpent
+		}
+	}
+	guard, refused := `NOT EXISTS (SELECT 1 FROM join_requests WHERE state = 'waiting' AND username_ci = ? AND id <> ?)`, ErrNameAskedFor
+	args := []any{
 		u.ID, u.Username, strings.ToLower(u.Username), u.DisplayName, u.PasswordHash,
 		joinRoles(u.Roles), u.Disabled, u.LibraryAccess, u.WaxbinUserPID, u.UploadEnabled,
-		u.UploadQuotaBytes, u.Pending, u.PermDownload, u.PermDelete, u.PermExplicit,
-		u.PermSharedOutputs, u.PermPodcasts, u.MaxTranscodeKbps, u.MaxServeKbps, u.TagRules, now, now)
+		u.UploadQuotaBytes, u.PermDownload, u.PermDelete, u.PermExplicit,
+		u.PermSharedOutputs, u.PermPodcasts, u.MaxTranscodeKbps, u.MaxServeKbps, u.TagRules, now, now,
+	}
+	if n.OnlyIfNoAdmin {
+		guard, refused = `NOT EXISTS (SELECT 1 FROM users WHERE `+enabledAdminPredicate+`)`, ErrConflict
+	} else {
+		args = append(args, strings.ToLower(u.Username), n.RequestID)
+	}
+	res, err := tx.ExecContext(ctx, `
+		INSERT INTO users (id, username, username_ci, display_name, password_hash, roles,
+		                   disabled, library_access, waxbin_user_pid, upload_enabled,
+		                   upload_quota_bytes, perm_download, perm_delete,
+		                   perm_explicit, perm_shared_outputs, perm_podcasts,
+		                   max_transcode_kbps, max_serve_kbps, tag_rules, created_at_ns, updated_at_ns)
+		SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE `+guard, args...)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return ErrConflict
 		}
 		return err
 	}
-	if n, err := res.RowsAffected(); err != nil {
+	if requireRow(res) != nil {
+		return refused
+	}
+	if err := insertGrants(ctx, tx, u.ID, n.Grants); err != nil {
 		return err
-	} else if n == 0 {
-		return ErrConflict
+	}
+	if n.Identity != nil {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO identities (user_id, provider, subject, email, created_at_ns) VALUES (?,?,?,?,?)`,
+			u.ID, n.Identity.Provider, n.Identity.Subject, n.Identity.Email, now); err != nil {
+			if isUniqueViolation(err) {
+				return ErrIdentityLinked
+			}
+			return err
+		}
+	}
+	if n.InviteID != "" {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO invite_redemptions (invite_id, user_id, username, joined_at_ns) VALUES (?,?,?,?)`,
+			n.InviteID, u.ID, u.Username, now); err != nil {
+			return err
+		}
+	}
+	if n.RequestID != "" {
+		res, err := tx.ExecContext(ctx, `
+			UPDATE join_requests SET state = 'approved', username = ?, username_ci = ?, user_id = ?,
+				decided_by = ?, decided_at_ns = ?, reason = '', password_hash = ''
+			WHERE id = ? AND state <> 'approved'`,
+			u.Username, strings.ToLower(u.Username), u.ID, n.DecidedBy, now, n.RequestID)
+		if err != nil {
+			return err
+		}
+		if requireRow(res) != nil {
+			return ErrRequestDecided
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
 	}
 	u.CreatedAt = time.Unix(0, now).UTC()
 	u.UpdatedAt = u.CreatedAt
+	return nil
+}
+
+// NameFree says why a new account cannot have a name: ErrConflict when
+// another account has it, ErrNameAskedFor when a waiting request other than
+// exceptRequest does, nil when it can.
+func (d *DB) NameFree(ctx context.Context, username, exceptRequest string) error {
+	var taken, asked bool
+	if err := d.r.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM users WHERE username_ci = ?1),
+			EXISTS (SELECT 1 FROM join_requests WHERE state = 'waiting' AND username_ci = ?1 AND id <> ?2)`,
+		strings.ToLower(username), exceptRequest).Scan(&taken, &asked); err != nil {
+		return err
+	}
+	switch {
+	case taken:
+		return ErrConflict
+	case asked:
+		return ErrNameAskedFor
+	}
 	return nil
 }
 
@@ -146,10 +248,8 @@ func (d *DB) UserByUsername(ctx context.Context, username string) (*User, error)
 }
 
 // enabledAdminPredicate matches enabled admin rows; the roles column is
-// comma-separated. Pending registrations never count, whatever their
-// roles claim: an account that cannot log in must not hold the
-// bootstrap door shut or satisfy a last-admin guard.
-const enabledAdminPredicate = `disabled = 0 AND pending = 0 AND (','||roles||',') LIKE '%,admin,%'`
+// comma-separated.
+const enabledAdminPredicate = `disabled = 0 AND (','||roles||',') LIKE '%,admin,%'`
 
 // CountEnabledAdmins counts enabled admin accounts.
 func (d *DB) CountEnabledAdmins(ctx context.Context) (int, error) {
@@ -183,7 +283,7 @@ func (d *DB) EnabledAdminIDs(ctx context.Context) ([]string, error) {
 // account reads.
 func (d *DB) EnabledUserIDs(ctx context.Context) ([]string, error) {
 	rows, err := d.r.QueryContext(ctx,
-		`SELECT id FROM users WHERE disabled = 0 AND pending = 0 ORDER BY id`)
+		`SELECT id FROM users WHERE disabled = 0 ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -209,16 +309,16 @@ func (d *DB) UpdateUser(ctx context.Context, u *User, requireOtherAdmin bool) er
 	guard := ""
 	if requireOtherAdmin {
 		guard = ` AND EXISTS (SELECT 1 FROM users other WHERE other.id != users.id AND other.` +
-			`disabled = 0 AND other.pending = 0 AND (','||other.roles||',') LIKE '%,admin,%')`
+			`disabled = 0 AND (','||other.roles||',') LIKE '%,admin,%')`
 	}
 	res, err := d.w.ExecContext(ctx,
 		`UPDATE users SET display_name = ?, password_hash = ?, roles = ?, disabled = ?,
-		        library_access = ?, upload_enabled = ?, upload_quota_bytes = ?, pending = ?,
+		        library_access = ?, upload_enabled = ?, upload_quota_bytes = ?,
 		        perm_download = ?, perm_delete = ?, perm_explicit = ?, perm_shared_outputs = ?,
 		        perm_podcasts = ?, max_transcode_kbps = ?, max_serve_kbps = ?, tag_rules = ?, updated_at_ns = ?
 		 WHERE id = ?`+guard,
 		u.DisplayName, u.PasswordHash, joinRoles(u.Roles), u.Disabled,
-		u.LibraryAccess, u.UploadEnabled, u.UploadQuotaBytes, u.Pending,
+		u.LibraryAccess, u.UploadEnabled, u.UploadQuotaBytes,
 		u.PermDownload, u.PermDelete, u.PermExplicit, u.PermSharedOutputs,
 		u.PermPodcasts, u.MaxTranscodeKbps, u.MaxServeKbps, u.TagRules, time.Now().UnixNano(), u.ID)
 	if err != nil {
@@ -234,7 +334,7 @@ func (d *DB) DeleteUser(ctx context.Context, id string, requireOtherAdmin bool) 
 	guard := ""
 	if requireOtherAdmin {
 		guard = ` AND EXISTS (SELECT 1 FROM users other WHERE other.id != users.id AND other.` +
-			`disabled = 0 AND other.pending = 0 AND (','||other.roles||',') LIKE '%,admin,%')`
+			`disabled = 0 AND (','||other.roles||',') LIKE '%,admin,%')`
 	}
 	res, err := d.w.ExecContext(ctx, `DELETE FROM users WHERE id = ?`+guard, id)
 	if err != nil {
@@ -308,30 +408,6 @@ func (d *DB) EachUser(ctx context.Context, fn func(*User) error) error {
 	}
 }
 
-// ListPendingUsers pages pending registrations oldest first, so the
-// approval queue drains in arrival order. The cursor is the previous
-// page's last (created_at_ns, id); zero values start at the head.
-func (d *DB) ListPendingUsers(ctx context.Context, afterCreatedNS int64, afterID string, limit int) ([]*User, error) {
-	rows, err := d.r.QueryContext(ctx,
-		`SELECT `+userCols+` FROM users
-		 WHERE pending = 1 AND (created_at_ns, id) > (?, ?)
-		 ORDER BY created_at_ns, id LIMIT ?`,
-		afterCreatedNS, afterID, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []*User
-	for rows.Next() {
-		u, err := scanUser(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, u)
-	}
-	return out, rows.Err()
-}
-
 // SetLibraryGrants replaces the account's granted-library set.
 func (d *DB) SetLibraryGrants(ctx context.Context, userID string, libraryPIDs []string) error {
 	tx, err := d.w.BeginTx(ctx, nil)
@@ -342,13 +418,20 @@ func (d *DB) SetLibraryGrants(ctx context.Context, userID string, libraryPIDs []
 	if _, err := tx.ExecContext(ctx, `DELETE FROM library_grants WHERE user_id = ?`, userID); err != nil {
 		return err
 	}
+	if err := insertGrants(ctx, tx, userID, libraryPIDs); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func insertGrants(ctx context.Context, tx *sql.Tx, userID string, libraryPIDs []string) error {
 	for _, pid := range libraryPIDs {
 		if _, err := tx.ExecContext(ctx,
 			`INSERT OR IGNORE INTO library_grants (user_id, library_pid) VALUES (?,?)`, userID, pid); err != nil {
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // LibraryGrants returns the account's granted library PIDs.

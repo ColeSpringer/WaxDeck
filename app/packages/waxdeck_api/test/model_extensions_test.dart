@@ -89,26 +89,6 @@ void main() {
       expect(account.label, 'Ada');
       expect(unnamed.label, 'grace');
     });
-
-    test('expired reads a created invite', () {
-      final stale = InviteCreated(
-        id: 'iv-1',
-        maxUses: 1,
-        expiresAt: DateTime.utc(2000),
-        createdAt: DateTime.utc(1999),
-        token: 'secret',
-      );
-      final fresh = InviteCreated(
-        id: 'iv-2',
-        maxUses: 1,
-        expiresAt: DateTime.now().toUtc().add(const Duration(days: 1)),
-        createdAt: DateTime.utc(1999),
-        token: 'secret',
-      );
-
-      expect(stale.expired, isTrue);
-      expect(fresh.expired, isFalse);
-    });
   });
 
   group('copyWith', () {
@@ -181,7 +161,9 @@ void main() {
 
     test('AdminSettings changes a field and keeps the rest', () {
       const base = AdminSettings(
-        signupEnabled: true,
+        joinRequestsEnabled: true,
+        joinRequestLimit: 5,
+        ssoApproval: true,
         readOnly: false,
         sonicAnalysis: true,
         backupKeepCount: 5,
@@ -195,7 +177,9 @@ void main() {
 
       expect(next.readOnly, isTrue);
       expect(next.trashRetentionDays, 7);
-      expect(next.signupEnabled, isTrue);
+      expect(next.joinRequestsEnabled, isTrue);
+      expect(next.joinRequestLimit, 5);
+      expect(next.ssoApproval, isTrue);
       expect(next.sonicAnalysis, isTrue);
       expect(next.backupKeepCount, 5);
       expect(next.backupKeepBytes, 1024);

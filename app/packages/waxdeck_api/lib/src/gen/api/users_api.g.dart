@@ -13,8 +13,10 @@ abstract interface class UsersApi {
   /// `POST /users`: Create an account.
   ///
   /// Creates a local account. Administrators only. Usernames are unique
-  /// case-insensitively; a taken name answers `conflict`. The account is
-  /// immediately able to log in with the given password.
+  /// case-insensitively; a taken name answers `conflict` with
+  /// `reason: username-taken`, one somebody waiting to join has asked for
+  /// `reason: username-asked-for`. The account is immediately able to log in
+  /// with the given password.
   Future<UserAccount> createUser({
     required String username,
     required String password,
@@ -104,23 +106,30 @@ abstract interface class UsersApi {
   /// Recorded in the audit log as `user.sessions-revoke`.
   Future<void> revokeUserSessions(String userId);
 
-  /// `GET /users/requests`: List pending signup requests.
+  /// `GET /users/requests`: List requests to join.
   ///
-  /// Keyset-paginated pending accounts (self-serve registrations awaiting a
-  /// decision), oldest first so the queue drains in arrival order.
-  /// Administrators only. Pending accounts also carry `pending: true` when they
-  /// appear anywhere else.
-  Future<UserPage> listSignupRequests({String? cursor, int? limit});
+  /// Keyset-paginated requests to join. Waiting ones come oldest first, so the
+  /// queue drains in arrival order; declined ones, kept for thirty days, newest
+  /// first. Administrators only. The `people` marker of the sync stream says
+  /// when they move.
+  Future<JoinRequestPage> listJoinRequests({
+    String? state,
+    String? cursor,
+    int? limit,
+  });
 
-  /// `POST /users/requests/{userId}/approve`: Approve a signup request.
+  /// `POST /users/requests/{requestId}/approve`: Let somebody in who asked to
+  /// join.
   ///
-  /// Approves a pending account so it can log in, assigning its role, library
-  /// access, and permissions in the same step (absent fields keep the
-  /// registration defaults: the `user` role, access to every library, and
-  /// default permissions). Administrators only. A user that is not pending
-  /// answers `conflict`.
-  Future<UserAccount> approveSignupRequest(
-    String userId, {
+  /// Makes the account the request asked for, with the password it was made
+  /// with or the single sign-on identity it came by, and the role, library
+  /// access and permissions given here (absent fields keep the defaults: the
+  /// `user` role, every library, default permissions). A declined request can
+  /// still be approved while it is kept. Administrators only. One already
+  /// approved answers `conflict` with `reason: request-decided`, one whose name
+  /// has gone to somebody else since with `reason: username-taken`.
+  Future<UserAccount> approveJoinRequest(
+    String requestId, {
     List<String>? roles,
     LibraryAccess? libraryAccess,
     Permissions? permissions,
@@ -128,42 +137,68 @@ abstract interface class UsersApi {
     int? uploadQuotaBytes,
   });
 
-  /// `POST /users/requests/{userId}/reject`: Reject a signup request.
+  /// `POST /users/requests/{requestId}/decline`: Decline a request to join.
   ///
-  /// Rejects and deletes a pending account. The username becomes available
-  /// again. Administrators only. A user that is not pending answers `conflict`
-  /// (reject never deletes an active account).
-  Future<void> rejectSignupRequest(String userId);
+  /// Declines a waiting request and frees its name. The person sees that, and
+  /// the reason, where they follow their request and when they sign in with
+  /// what they chose, for thirty days. Administrators only. A request that is
+  /// not waiting answers `conflict` with `reason: request-decided`.
+  Future<void> declineJoinRequest(String requestId, {String? reason});
 
   /// `GET /invites`: List invites.
   ///
-  /// Every invite, newest first, revoked and exhausted ones included (the list
-  /// is the record of who was let in with what). Invite tokens are never
-  /// returned here; a token is shown exactly once, by the create response.
-  /// Administrators only.
+  /// Every invite, newest first, with who joined by it, until it is deleted.
+  /// Their tokens are never here: a token is shown once, by the answer that
+  /// made it. Administrators only.
   Future<List<Invite>> listInvites();
 
   /// `POST /invites`: Create an invite.
   ///
-  /// Creates an invite link token that pre-approves signup with the given role,
-  /// library access, and permissions (absent fields use the registration
-  /// defaults). The response is the only place the token ever appears; the
-  /// server stores a hash. Administrators only.
+  /// Makes an invite whose link lets somebody join with the given role, library
+  /// access and permissions (absent fields use the defaults). The answer is the
+  /// only place the link ever appears; the server stores a hash. Administrators
+  /// only.
   Future<InviteCreated> createInvite({
     String? note,
     List<String>? roles,
     LibraryAccess? libraryAccess,
     Permissions? permissions,
     bool? uploadEnabled,
+    int? uploadQuotaBytes,
     int? maxUses,
-    DateTime? expiresAt,
+    int? expiresInDays,
   });
 
-  /// `DELETE /invites/{inviteId}`: Revoke an invite.
+  /// `PATCH /invites/{inviteId}`: Change how long or how often an invite works.
   ///
-  /// Revokes the invite so its token stops working. Accounts it already
-  /// admitted are unaffected. The invite stays listed as revoked.
+  /// Its link stays the same, so this is what brings an expired or a used-up
+  /// one back. Absent fields are unchanged. Administrators only. A revoked
+  /// invite answers `conflict`.
+  Future<Invite> updateInvite(
+    String inviteId, {
+    int? maxUses,
+    int? expiresInDays,
+  });
+
+  /// `DELETE /invites/{inviteId}`: Delete an invite.
+  ///
+  /// Takes the invite off the list, and with it the record of who joined by it.
+  /// A link that still worked stops. Accounts it made are unaffected.
   /// Administrators only.
+  Future<void> deleteInvite(String inviteId);
+
+  /// `POST /invites/{inviteId}/reissue`: Make a new link for an invite.
+  ///
+  /// For a link that was lost, or went to the wrong person: the old one stops
+  /// working, and the new one works for as long as the invite was made to.
+  /// Administrators only. A revoked or used-up invite answers `conflict`.
+  Future<InviteCreated> reissueInvite(String inviteId);
+
+  /// `POST /invites/{inviteId}/revoke`: Revoke an invite.
+  ///
+  /// Ends the invite for good: its link stops working and no other can be made
+  /// for it. It stays listed with who joined by it. Accounts it made are
+  /// unaffected. Administrators only.
   Future<void> revokeInvite(String inviteId);
 
   /// `GET /users/me/prefs`: Get the caller's preferences.

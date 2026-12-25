@@ -50,28 +50,34 @@ class WaxWordmark extends StatelessWidget {
     final ink = color ?? colors.textPrimary;
     return Semantics(
       label: 'WaxDeck',
+      // A logotype, so where large text would not fit it shrinks whole
+      // rather than breaking or running off the edge.
       child: ExcludeSemantics(
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            if (showMark) ...<Widget>[
-              // No clip: the asset's corners are already keyed
-              // transparent at the chip radius by the brand pipeline,
-              // and a ClipRRect here would be a saveLayer per paint
-              // that cuts nothing.
-              Image(
-                image: markImage,
-                width: size * 1.05,
-                height: size * 1.05,
-                filterQuality: FilterQuality.medium,
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: AlignmentDirectional.centerStart,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              if (showMark) ...<Widget>[
+                // No clip: the asset's corners are already keyed
+                // transparent at the chip radius by the brand pipeline,
+                // and a ClipRRect here would be a saveLayer per paint
+                // that cuts nothing.
+                Image(
+                  image: markImage,
+                  width: size * 1.05,
+                  height: size * 1.05,
+                  filterQuality: FilterQuality.medium,
+                ),
+                SizedBox(width: size * 0.32),
+              ],
+              Text(
+                'WaxDeck',
+                style: WaxType.display.copyWith(fontSize: size, color: ink),
               ),
-              SizedBox(width: size * 0.32),
             ],
-            Text(
-              'WaxDeck',
-              style: WaxType.display.copyWith(fontSize: size, color: ink),
-            ),
-          ],
+          ),
         ),
       ),
     );

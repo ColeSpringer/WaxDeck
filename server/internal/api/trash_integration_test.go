@@ -132,11 +132,11 @@ func TestTrashRetentionAndPurge(t *testing.T) {
 		t.Fatalf("default trashRetentionDays = %v, want 0", st.TrashRetentionDays)
 	}
 	resp = h.putJSON(t, "/api/v1/admin/settings", map[string]any{
-		"signupEnabled":      st.SignupEnabled,
-		"readOnly":           st.ReadOnly,
-		"backupKeepCount":    st.BackupKeepCount,
-		"backupKeepBytes":    st.BackupKeepBytes,
-		"trashRetentionDays": 30,
+		"joinRequestsEnabled": st.JoinRequestsEnabled,
+		"readOnly":            st.ReadOnly,
+		"backupKeepCount":     st.BackupKeepCount,
+		"backupKeepBytes":     st.BackupKeepBytes,
+		"trashRetentionDays":  30,
 	})
 	if resp.StatusCode != 200 {
 		t.Fatalf("put settings status = %d, want 200", resp.StatusCode)
@@ -148,11 +148,11 @@ func TestTrashRetentionAndPurge(t *testing.T) {
 	// A window large enough to overflow the day-to-duration conversion is
 	// rejected, rather than silently disabling (or over-running) the sweep.
 	resp = h.putJSON(t, "/api/v1/admin/settings", map[string]any{
-		"signupEnabled":      st.SignupEnabled,
-		"readOnly":           st.ReadOnly,
-		"backupKeepCount":    st.BackupKeepCount,
-		"backupKeepBytes":    st.BackupKeepBytes,
-		"trashRetentionDays": 200000,
+		"joinRequestsEnabled": st.JoinRequestsEnabled,
+		"readOnly":            st.ReadOnly,
+		"backupKeepCount":     st.BackupKeepCount,
+		"backupKeepBytes":     st.BackupKeepBytes,
+		"trashRetentionDays":  200000,
 	})
 	wantStatus(t, resp, 400, "overflow retention rejected")
 

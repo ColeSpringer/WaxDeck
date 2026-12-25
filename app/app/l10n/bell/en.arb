@@ -97,10 +97,6 @@
       }
     }
   },
-  "bellSurfaceAccounts": "Accounts",
-  "@bellSurfaceAccounts": {
-    "description": "Which surface a bell row is about."
-  },
   "bellSurfaceBackups": "Backups",
   "@bellSurfaceBackups": {
     "description": "Which surface a bell row is about."
@@ -120,6 +116,10 @@
   "bellSurfaceLibraries": "Libraries",
   "@bellSurfaceLibraries": {
     "description": "Overline of a bell row about the libraries an administrator manages: the catalog was recreated."
+  },
+  "bellSurfacePeople": "People",
+  "@bellSurfacePeople": {
+    "description": "What a row about requests to join or a used invite is about, in the bell and on the Notifications screen."
   },
   "bellSurfacePlaylists": "Playlists",
   "@bellSurfacePlaylists": {

@@ -14,7 +14,7 @@ import 'repo_files.dart';
 /// prose is the only machine-readable place the current set is written
 /// down. Sliced rather than hand-copied, so adding an event to the
 /// server without wording it here is this test failing rather than a row
-/// that says `signup-requested` to somebody.
+/// that says `join-requested` to somebody.
 Set<String> _specCatalog() {
   final spec = specProse();
   const opening = 'The current catalog is';
@@ -36,7 +36,7 @@ void main() {
   final catalog = _specCatalog();
 
   test('the spec still names the whole catalog', () {
-    expect(catalog, hasLength(16));
+    expect(catalog, hasLength(17));
   });
 
   for (final MapEntry(key: locale, value: l10n) in <String, AppLocalizations>{

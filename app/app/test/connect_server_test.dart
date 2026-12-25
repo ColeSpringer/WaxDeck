@@ -6,6 +6,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck/src/artwork/artwork_store.dart';
 import 'package:waxdeck/src/auth/auth_controller.dart';
 import 'package:waxdeck/src/auth/connect_server_screen.dart';
+import 'package:waxdeck/src/auth/join_link_provider.dart';
+import 'package:waxdeck/src/auth/join_screen.dart';
+import 'package:waxdeck/src/auth/own_join_request.dart';
 import 'package:waxdeck/src/auth/credential_store.dart';
 import 'package:waxdeck/src/auth/server_address.dart';
 import 'package:waxdeck/src/downloads/downloads_controller.dart';
@@ -14,6 +17,9 @@ import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/l10n/l10n.dart';
 import 'package:waxdeck/src/l10n/off_tree.dart';
 import 'package:waxdeck/src/providers.dart';
+import 'package:waxdeck/src/shell/router.dart';
+import 'package:waxdeck/src/shell/routes.dart';
+import 'package:waxdeck/src/settings/client_settings_providers.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck/src/shell/shell_messages.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
@@ -22,6 +28,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import 'app_host.dart';
 import 'fakes.dart';
+import 'join_support.dart';
 import 'wax_finders.dart';
 
 void main() {
@@ -74,6 +81,117 @@ void main() {
       isNull,
       reason: 'a token minted elsewhere is never presented to this server',
     );
+  });
+
+  group('an invite link in the field', () {
+    Future<ProviderContainer> paste(
+      WidgetTester tester,
+      String text, {
+      required List<String> probed,
+      FakeJoinLinkStore? links,
+      FakeRepository? repo,
+      bool answers = true,
+    }) async {
+      final container = appContainer(
+        repo: repo,
+        extra: [
+          bootServerAddressProvider.overrideWithValue(null),
+          joinLinkStoreProvider.overrideWithValue(links ?? FakeJoinLinkStore()),
+          serverProbeProvider.overrideWithValue((base) async {
+            probed.add(base);
+            if (answers) return health;
+            throw const WaxDeckApiException(
+              code: 'transport',
+              message: 'no route',
+            );
+          }),
+        ],
+      );
+      await pumpWholeApp(tester, container: container);
+      await tester.enterText(
+        find.bySemanticsIdentifier(SemanticsIds.connectServerAddress),
+        text,
+      );
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.connectServerSubmit),
+      );
+      await tester.pumpAndSettle();
+      return container;
+    }
+
+    testWidgets('connects to its address alone and joins', (tester) async {
+      final probed = <String>[];
+      final links = FakeJoinLinkStore();
+      final repo = FakeRepository();
+      final token = (await repo.createInvite()).token;
+      final container = await paste(
+        tester,
+        ' https://example.com/wax/join#$token \n',
+        probed: probed,
+        links: links,
+        repo: repo,
+      );
+      expect(probed, ['https://example.com/wax']);
+      expect(container.read(serverAddressProvider), 'https://example.com/wax');
+      expect(links.kept, token);
+      expect(
+        container.read(routerProvider).state.uri.toString(),
+        WaxRoute.join,
+      );
+      expect(find.byType(JoinScreen), findsOneWidget);
+      expect(
+        find.bySemanticsIdentifier(SemanticsIds.joinSubmit),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('one that answers nothing adopts and keeps nothing', (
+      tester,
+    ) async {
+      final probed = <String>[];
+      final links = FakeJoinLinkStore();
+      final container = await paste(
+        tester,
+        'http://nas.local:4420/join#wxi_abc',
+        probed: probed,
+        links: links,
+        answers: false,
+      );
+      expect(probed, ['http://nas.local:4420']);
+      expect(container.read(serverAddressProvider), isNull);
+      expect(links.kept, isNull);
+      expect(
+        find.text('No WaxDeck server answered at that address'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('one in hand stays with the server it was for', (tester) async {
+      final links = FakeJoinLinkStore('wxi_abc');
+      final container = await paste(
+        tester,
+        'http://nas.local:4420',
+        probed: [],
+        links: links,
+      );
+      expect(container.read(joinLinkProvider), isNull);
+      expect(links.kept, isNull);
+    });
+
+    testWidgets('a code with no address is no server', (tester) async {
+      final probed = <String>[];
+      await paste(tester, 'wxi_abc', probed: probed);
+      expect(probed, isEmpty);
+      expect(
+        find.text('That does not look like a server address'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('the field says it takes one', (tester) async {
+      await paste(tester, '', probed: []);
+      expect(find.text('Server address or invite link'), findsWidgets);
+    });
   });
 
   testWidgets('an unreachable address reports and adopts nothing', (
@@ -189,6 +307,7 @@ void main() {
     );
     addTearDown(downloads.dispose);
     final artwork = FakeArtworkStore();
+    final links = FakeJoinLinkStore('wxi_abc');
     final container = appContainer(
       credentials: store,
       artwork: artwork,
@@ -197,8 +316,12 @@ void main() {
       extra: [
         bootServerAddressProvider.overrideWithValue(address),
         serverProbeProvider.overrideWithValue((_) async => health),
+        joinLinkStoreProvider.overrideWithValue(links),
       ],
     );
+    await container
+        .read(ownJoinRequestProvider.notifier)
+        .keep(address, const OwnJoinRequest(username: 'sam', secret: 'wxr_a'));
     await mountApp(tester, const ConnectServerScreen(), container: container);
     // The app has read the session by the time this screen is reachable,
     // and the stored token is dead: its account's covers went then.
@@ -238,6 +361,13 @@ void main() {
       waxControl<WaxTextField>(SemanticsIds.connectServerAddress),
     );
     expect(field.controller!.text, isEmpty);
+    expect(links.kept, isNull);
+    expect(
+      await container
+          .read(clientSettingsStoreProvider)
+          .read(ClientSettingKeys.joinRequestOf(address)),
+      isNull,
+    );
   });
   group('forgetting', () {
     const address = 'http://wax.example.com';

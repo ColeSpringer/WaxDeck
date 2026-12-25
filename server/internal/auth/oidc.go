@@ -192,14 +192,14 @@ func (o *OIDC) HandleCallback(ctx context.Context, state, code string) (*Complet
 	}, nil
 }
 
-// MintCode stores a one-time completion code for the account, bound to
+// MintCode stores a one-time completion code for what c names, bound to
 // the flow's challenge when one was given.
-func (o *OIDC) MintCode(ctx context.Context, userID, challenge string) (string, error) {
+func (o *OIDC) MintCode(ctx context.Context, c db.OidcCode) (string, error) {
 	code, hash, err := NewOpaqueToken()
 	if err != nil {
 		return "", err
 	}
-	if err := o.store.PutOidcCode(ctx, hash, userID, challenge, time.Now().Add(oidcCodeTTL)); err != nil {
+	if err := o.store.PutOidcCode(ctx, hash, c, time.Now().Add(oidcCodeTTL)); err != nil {
 		return "", fmt.Errorf("auth: storing one-time code: %w", err)
 	}
 	return code, nil
@@ -207,18 +207,18 @@ func (o *OIDC) MintCode(ctx context.Context, userID, challenge string) (string, 
 
 // RedeemCode consumes a one-time code, enforcing the
 // proof-of-possession verifier when the flow was bound to one.
-func (o *OIDC) RedeemCode(ctx context.Context, code, verifier string) (userID string, err error) {
-	userID, challenge, err := o.store.TakeOidcCode(ctx, TokenHash(code))
+func (o *OIDC) RedeemCode(ctx context.Context, code, verifier string) (db.OidcCode, error) {
+	c, err := o.store.TakeOidcCode(ctx, TokenHash(code))
 	if err != nil {
 		if errors.Is(err, db.ErrNotFound) {
-			return "", errors.New("unknown, expired, or already redeemed code")
+			return db.OidcCode{}, errors.New("unknown, expired, or already redeemed code")
 		}
-		return "", err
+		return db.OidcCode{}, err
 	}
-	if challenge != "" && (verifier == "" || s256(verifier) != challenge) {
-		return "", errors.New("missing or wrong verifier")
+	if c.Challenge != "" && (verifier == "" || s256(verifier) != c.Challenge) {
+		return db.OidcCode{}, errors.New("missing or wrong verifier")
 	}
-	return userID, nil
+	return c, nil
 }
 
 func (o *OIDC) oauth2Config(redirectURI string) *oauth2.Config {

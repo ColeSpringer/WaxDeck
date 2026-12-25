@@ -5,8 +5,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck/src/admin/genres_screen.dart';
 import 'package:waxdeck/src/admin/server_settings_screen.dart';
 import 'package:waxdeck/src/admin/trash_screen.dart';
-import 'package:waxdeck/src/admin/user_edit_screen.dart';
-import 'package:waxdeck/src/admin/users_screen.dart';
+import 'package:waxdeck/src/admin/person_edit_screen.dart';
+import 'package:waxdeck/src/admin/people_screen.dart';
+import 'package:waxdeck/src/admin/people_sheet.dart';
 import 'package:waxdeck/src/l10n/explain_error.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/notifications/notifications_controller.dart';
@@ -110,7 +111,7 @@ class _RefusedUsers extends FakeRepository {
   final gate = Completer<void>();
 
   @override
-  Future<void> rejectSignupRequest(String userId) async {
+  Future<void> declineJoinRequest(String requestId, {String? reason}) async {
     await gate.future;
     throw _refusal;
   }
@@ -122,8 +123,9 @@ class _RefusedUsers extends FakeRepository {
     LibraryAccess? libraryAccess,
     Permissions? permissions,
     bool? uploadEnabled,
+    int? uploadQuotaBytes,
     int? maxUses,
-    DateTime? expiresAt,
+    int? expiresInDays,
   }) async {
     await gate.future;
     throw _refusal;
@@ -237,7 +239,7 @@ void main() {
     addTearDown(tester.view.reset);
     final container = await openPushed(
       tester,
-      UserEditScreen(user: user),
+      PersonEditScreen(user: user),
       repo,
     );
 
@@ -249,14 +251,14 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('user-confirm')));
     await tester.pumpAndSettle();
-    await leavePage(tester, UserEditScreen);
+    await leavePage(tester, PersonEditScreen);
     await answer(tester, repo.gate);
 
     final row = bellRows(container).single;
     expect(row.words!(AppLocalizationsEn()), _said);
     // The editor holds its account only as it was opened, so the row
     // leads to the list.
-    expect(row.leadsTo, WaxRoute.users);
+    expect(row.leadsTo, WaxRoute.people);
   });
 
   testWidgets('a server setting', (tester) async {
@@ -271,7 +273,7 @@ void main() {
     );
 
     await tester.tap(
-      find.bySemanticsIdentifier(SemanticsIds.settingSignupEnabled),
+      find.bySemanticsIdentifier(SemanticsIds.settingJoinRequests),
     );
     await tester.pump();
     await leavePage(tester, ServerSettingsScreen);
@@ -358,50 +360,48 @@ void main() {
     expect(bellWords(container), [AppLocalizationsEn().playerRatingFailed]);
   });
 
-  testWidgets('a rejected signup leads to the requests', (tester) async {
-    final repo = _RefusedUsers();
-    repo.usersById['us-9'] = UserAccount(
-      id: 'us-9',
-      username: 'wormtongue',
-      roles: const ['user'],
-      createdAt: DateTime.utc(2026, 7, 1),
-      libraryAccess: const LibraryAccess(mode: 'all'),
-      pending: true,
-    );
+  testWidgets('a refused decline leads to the requests', (tester) async {
+    final repo = _RefusedUsers()..fileJoinRequest('wormtongue');
     final container = await openPushed(
       tester,
-      const UsersScreen(view: UsersView.requests),
+      const PeopleScreen(show: PeopleShow.requests),
       repo,
     );
 
     await tester.tap(
-      find.bySemanticsIdentifier(SemanticsIds.requestReject('us-9')),
+      find.bySemanticsIdentifier(SemanticsIds.requestDecline('jr-FAKE0')),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('request-reject-confirm')));
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.requestDeclineConfirm),
+    );
     await frames(tester);
-    await leavePage(tester, UsersScreen);
+    Navigator.of(tester.element(find.byType(AlertDialog))).pop();
+    await frames(tester);
+    await leavePage(tester, PeopleScreen);
     await answer(tester, repo.gate);
 
-    expect(bellRows(container).single.location, WaxRoute.userRequests);
+    expect(bellRows(container).single.location, WaxRoute.peopleRequests);
   });
 
   testWidgets('a refused invite leads to the invites', (tester) async {
     final repo = _RefusedUsers();
     final container = await openPushed(
       tester,
-      const UsersScreen(view: UsersView.invites),
+      const PeopleScreen(show: PeopleShow.invites),
       repo,
     );
 
-    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.inviteCreate));
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.personAdd));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('invite-create-confirm')));
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.inviteCreate));
     await frames(tester);
-    await leavePage(tester, UsersScreen);
+    Navigator.of(tester.element(find.byType(PeopleSheet))).pop();
+    await frames(tester);
+    await leavePage(tester, PeopleScreen);
     await answer(tester, repo.gate);
 
-    expect(bellRows(container).single.location, WaxRoute.userInvites);
+    expect(bellRows(container).single.location, WaxRoute.peopleInvites);
   });
 
   testWidgets('a refused revoke leads to the invites', (tester) async {
@@ -416,18 +416,26 @@ void main() {
     );
     final container = await openPushed(
       tester,
-      const UsersScreen(view: UsersView.invites),
+      const PeopleScreen(show: PeopleShow.invites),
       repo,
     );
 
-    await tester.tap(find.byKey(const Key('invite-revoke-iv-1')));
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.inviteMenu('iv-1')),
+    );
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('invite-revoke-confirm')));
+    await tester.tap(
+      find.bySemanticsIdentifier(
+        SemanticsIds.inviteMenuAction('revoke', 'iv-1'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.inviteConfirm));
     await frames(tester);
-    await leavePage(tester, UsersScreen);
+    await leavePage(tester, PeopleScreen);
     await answer(tester, repo.gate);
 
-    expect(bellRows(container).single.location, WaxRoute.userInvites);
+    expect(bellRows(container).single.location, WaxRoute.peopleInvites);
   });
 
   testWidgets('a star from the deck bar leads to the player', (tester) async {

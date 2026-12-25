@@ -25,3 +25,24 @@ GET /episodes/{pid} the response property `publishedAt` became optional for the 
 GET /podcasts/episodes the response property `items/items/publishedAt` became optional for the status `200`
 GET /podcasts/{pid}/episodes the response property `items/items/publishedAt` became optional for the status `200`
 GET /sync/catalog the response property `entries/items/episode/publishedAt` became optional for the status `200`
+# Joining replaces signup: an invite signs its holder in, everybody else
+# files a request that is no account until it is approved, so no account is
+# pending any more and a request has an id and a page of its own.
+POST /auth/signup api path removed without deprecation
+POST /users/requests/{userId}/reject api path removed without deprecation
+POST /users/requests/{userId}/approve changed the pattern of the `path` request parameter `userId` from `^us-[0-9A-HJKMNP-TV-Z]{26}$` to `^jr-[0-9A-HJKMNP-TV-Z]{26}$`
+POST /users/requests/{userId}/approve removed the required property `pending` from the response with the `200` status
+GET /users/requests removed the required property `users` from the response with the `200` status
+GET /users removed the required property `users/items/pending` from the response with the `200` status
+POST /users removed the required property `pending` from the response with the `201` status
+GET /users/{userId} removed the required property `pending` from the response with the `200` status
+PATCH /users/{userId} removed the required property `pending` from the response with the `200` status
+GET /admin/settings removed the required property `signupEnabled` from the response with the `200` status
+PUT /admin/settings removed the required property `signupEnabled` from the response with the `200` status
+PUT /admin/settings removed the request property `signupEnabled`
+# An invite says its state in one word, and its life in days, which the
+# server's own clock counts.
+GET /invites removed the required property `invites/items/revoked` from the response with the `200` status
+POST /invites removed the required property `revoked` from the response with the `201` status
+POST /invites removed the request property `expiresAt`
+POST /invites the `maxUses` request property's max was set to `1000000.00`

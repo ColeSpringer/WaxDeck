@@ -17,7 +17,7 @@ import (
 func TestRemapItemsAfterAKindChange(t *testing.T) {
 	d := openTest(t)
 	ctx := context.Background()
-	if err := d.CreateUser(ctx, mkUser("us-1", "u1", nil), false); err != nil {
+	if err := d.CreateUser(ctx, NewUser{User: mkUser("us-1", "u1", nil)}); err != nil {
 		t.Fatal(err)
 	}
 	const book, folded, other = "01AAAAAAAAAAAAAAAAAAAAAAAA", "01BBBBBBBBBBBBBBBBBBBBBBBB", "01CCCCCCCCCCCCCCCCCCCCCCCC"
@@ -155,7 +155,7 @@ func TestRemapItemsAfterAKindChange(t *testing.T) {
 func TestABookFoldedIntoATrackKeepsTheTracksLinks(t *testing.T) {
 	d := openTest(t)
 	ctx := context.Background()
-	if err := d.CreateUser(ctx, mkUser("us-1", "u1", nil), false); err != nil {
+	if err := d.CreateUser(ctx, NewUser{User: mkUser("us-1", "u1", nil)}); err != nil {
 		t.Fatal(err)
 	}
 	const book, loose = "01GGGGGGGGGGGGGGGGGGGGGGGG", "01HHHHHHHHHHHHHHHHHHHHHHHH"
@@ -191,7 +191,7 @@ func TestAKindChangeMovesTasksAuditEntriesAndBookmarks(t *testing.T) {
 	d := openTest(t)
 	ctx := context.Background()
 	for _, id := range []string{"us-1", "us-2"} {
-		if err := d.CreateUser(ctx, mkUser(id, id, nil), false); err != nil {
+		if err := d.CreateUser(ctx, NewUser{User: mkUser(id, id, nil)}); err != nil {
 			t.Fatal(err)
 		}
 	}

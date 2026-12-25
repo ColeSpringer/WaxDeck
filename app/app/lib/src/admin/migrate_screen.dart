@@ -18,7 +18,7 @@ import '../tools/tool_tasks_provider.dart';
 import '../uploads/file_picker_port.dart';
 import 'admin_console.dart';
 import 'admin_providers.dart';
-import 'users_screen.dart';
+import 'people_providers.dart';
 
 /// The importable sources, and what each one needs to be asked for.
 /// Podcast feeds move by OPML, which has no affordance in the podcasts
@@ -222,10 +222,10 @@ class _MigrateScreenState extends ConsumerState<MigrateScreen> {
   /// the order they are offered.
   List<UserAccount> _otherAccounts() {
     final me = ref.read(signedInAccountProvider);
-    final users = ref.read(adminUsersProvider).value?.users ?? const [];
+    final users = ref.read(accountsProvider).value?.rows ?? const [];
     return [
       for (final u in users)
-        if (u.id != me && !u.disabled && !u.pending) u,
+        if (u.id != me && !u.disabled) u,
     ]..sort(
       (a, b) => a.username.toLowerCase().compareTo(b.username.toLowerCase()),
     );
@@ -235,10 +235,10 @@ class _MigrateScreenState extends ConsumerState<MigrateScreen> {
   /// stands.
   ///
   /// The list is refetched, and the account that was picked can leave it
-  /// - disabled, deleted, its approval revoked. The picker falls back to
-  /// the signed-in account when that happens, and sending the id anyway
-  /// would either import onto an account the form had stopped showing or
-  /// be refused naming one nobody can see.
+  /// - disabled, deleted. The picker falls back to the signed-in account
+  /// when that happens, and sending the id anyway would either import onto
+  /// an account the form had stopped showing or be refused naming one
+  /// nobody can see.
   String? _targetAccount() {
     final id = _account;
     if (id == null) return null;
@@ -247,7 +247,7 @@ class _MigrateScreenState extends ConsumerState<MigrateScreen> {
 
   Widget _accountPicker(AppLocalizations l10n) {
     final me = ref.watch(signedInAccountProvider);
-    ref.watch(adminUsersProvider);
+    ref.watch(accountsProvider);
     final others = _otherAccounts();
     if (others.isEmpty) return const SizedBox.shrink();
     final picked = _targetAccount();

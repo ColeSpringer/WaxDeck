@@ -104,7 +104,7 @@ class _Cookie implements HttpClientAdapter {
   static const _public = {
     'POST /auth/login',
     'POST /auth/logout',
-    'POST /auth/signup',
+    'POST /auth/join',
     'POST /auth/bootstrap',
     'POST /auth/oidc/exchange',
   };
@@ -1131,7 +1131,7 @@ void main() {
         'GET /auth/session',
         'POST /auth/login',
         'POST /auth/logout',
-        'POST /auth/signup',
+        'POST /auth/join',
         'POST /auth/refresh',
         'GET /auth/bootstrap',
         'POST /auth/bootstrap',

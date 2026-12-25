@@ -20,6 +20,7 @@ import 'package:waxdeck/src/player/now_playing_slot.dart';
 import 'package:waxdeck/src/queue/queue_controller.dart';
 import 'package:waxdeck/src/queue/queue_item.dart';
 import 'package:waxdeck/src/radio/radio_controller.dart';
+import 'package:waxdeck/src/settings/client_settings_providers.dart';
 import 'package:waxdeck/src/shell/adaptive_shell.dart';
 import 'package:waxdeck/src/shell/router.dart';
 import 'package:waxdeck/src/shell/routes.dart';
@@ -91,6 +92,12 @@ Future<PlayerHarness> _pump(
     extra: [
       if (sync != null) ...[
         mirrorDatabaseProvider.overrideWithValue(sync.db),
+        // Not kept in the mirror, as a device does: the session below is
+        // read on the real clock, and what it reads there would hold the
+        // database from the test's own.
+        clientSettingsStoreProvider.overrideWithValue(
+          MemoryClientSettingsStore(),
+        ),
         downloadManagerProvider.overrideWithValue(downloads!),
         syncEngineProvider.overrideWithValue(sync),
       ],

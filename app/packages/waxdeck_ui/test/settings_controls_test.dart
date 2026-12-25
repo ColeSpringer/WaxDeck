@@ -270,6 +270,33 @@ void main() {
   });
 
   group('WaxChoice', () {
+    testWidgets('a null option can be gone back to, and a dismissal picks '
+        'nothing', (tester) async {
+      final chosen = <String?>[];
+      await tester.pumpWidget(
+        _host(
+          WaxChoice<String?>(
+            value: 'sam',
+            options: const [null, 'sam'],
+            labelFor: (who) => who ?? 'Me',
+            label: 'Account',
+            onChanged: chosen.add,
+          ),
+        ),
+      );
+      await tester.tap(find.text('sam'));
+      await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(790, 590));
+      await tester.pumpAndSettle();
+      expect(chosen, isEmpty);
+
+      await tester.tap(find.text('sam'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Me'));
+      await tester.pumpAndSettle();
+      expect(chosen, [null]);
+    });
+
     Widget choice(List<String> opened, {ValueChanged<int>? onChanged}) =>
         WaxChoice<int>(
           value: 15,

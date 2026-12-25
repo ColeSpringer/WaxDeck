@@ -246,6 +246,13 @@ abstract final class ClientSettingKeys {
   static const discordApplicationId = 'waxdeck.integrations.discordAppId';
   static const discordCovers = 'waxdeck.integrations.discordCovers';
 
+  /// The request to join one server this device follows: the name asked
+  /// for and the secret its status is read by. Filed per server, its
+  /// address behind this prefix (empty in a browser, whose storage is its
+  /// origin's already). The server holds no account for it yet, so there
+  /// is none to file it under.
+  static String joinRequestOf(String server) => 'waxdeck.join.request.$server';
+
   /// The library pid the last upload or acquisition was filed under, so
   /// a server with more than one candidate opens on the same answer
   /// twice running.

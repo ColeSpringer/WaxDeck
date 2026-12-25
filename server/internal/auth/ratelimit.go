@@ -42,10 +42,28 @@ func NewRateLimiter() *RateLimiter {
 	return &RateLimiter{m: make(map[string]*failureState), now: time.Now}
 }
 
-// Allowed reports whether the key may attempt authentication now.
-func (l *RateLimiter) Allowed(key string) bool {
+// Take charges each key one attempt and reports whether it may be made:
+// where one of them is locked out it may not, and none is charged. Asked
+// and charged in one step and ahead of the attempt, so that attempts sent
+// together are counted like ones sent in turn. One that proves itself is
+// a Success; one that came to nothing gets a GiveBack.
+func (l *RateLimiter) Take(keys ...string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	for _, key := range keys {
+		if !l.allowedLocked(key) {
+			return false
+		}
+	}
+	for _, key := range keys {
+		l.chargeLocked(key)
+	}
+	return true
+}
+
+// allowedLocked reports whether the key may attempt authentication now.
+// Caller holds the mutex.
+func (l *RateLimiter) allowedLocked(key string) bool {
 	st, ok := l.m[key]
 	if !ok {
 		return true
@@ -58,10 +76,8 @@ func (l *RateLimiter) Allowed(key string) bool {
 	return !now.Before(st.lockedUntil) || st.lockedUntil.IsZero()
 }
 
-// Failure records a failed attempt against the key.
-func (l *RateLimiter) Failure(key string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+// chargeLocked records an attempt against the key. Caller holds the mutex.
+func (l *RateLimiter) chargeLocked(key string) {
 	now := l.now()
 	st, ok := l.m[key]
 	if !ok || now.Sub(st.windowStart) > failureWindow {
@@ -92,11 +108,27 @@ func (l *RateLimiter) Failure(key string) {
 	}
 }
 
-// Success clears the key's failure state.
-func (l *RateLimiter) Success(key string) {
+// GiveBack undoes the last Take of each key, for an attempt that says
+// nothing about whoever made it. Its lock goes with it: none stood, or it
+// would not have been let through.
+func (l *RateLimiter) GiveBack(keys ...string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	delete(l.m, key)
+	for _, key := range keys {
+		if st, ok := l.m[key]; ok {
+			st.failures--
+			st.lockedUntil = time.Time{}
+		}
+	}
+}
+
+// Success clears each key's failure state.
+func (l *RateLimiter) Success(keys ...string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, key := range keys {
+		delete(l.m, key)
+	}
 }
 
 // sweepLocked drops entries whose window and lockout both lapsed.

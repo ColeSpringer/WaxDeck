@@ -7,6 +7,7 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_data/waxdeck_data.dart';
 
 import '../admin/admin_providers.dart';
+import '../admin/people_providers.dart';
 import '../artwork/artwork_providers.dart';
 import '../auth/auth_controller.dart';
 import '../books/book_screen.dart';
@@ -205,6 +206,18 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
     container: ref.container,
     firstBuilds: firstBuilds,
     providers: [activeTasksCountProvider],
+  );
+
+  // The People screen's lists and the count beside Admin, which the sidebar
+  // holds for an administrator. One marker says a request, an invite or an
+  // account moved, not which, and each can move the others.
+  final peopleFanOut = InvalidationFanOut(
+    container: ref.container,
+    firstBuilds: firstBuilds,
+    pagedProviders: peopleLists,
+    owed: owed,
+    failed: failedRefreshes,
+    providers: peopleReads,
   );
 
   // An artist's or album's star or rating moved. The marker names no
@@ -468,6 +481,10 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
   final writes = ref.read(catalogWritesProvider)..bindPass(catalogOwed);
   ref.onDispose(() => writes.unbindPass(catalogOwed));
 
+  final people = PacedRefresh(
+    fanOut: () => peopleFanOut.sweep(CatalogRefresh.loaded),
+    retry: peopleFanOut.retry,
+  );
   final jobs = PacedRefresh(fanOut: jobsFanOut.sweep, retry: jobsFanOut.retry);
   final health = PacedRefresh(
     fanOut: healthFanOut.sweep,
@@ -545,6 +562,7 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
       positions,
       reviewCount,
       tasksCount,
+      people,
       jobs,
       health,
       tasks,
@@ -572,6 +590,7 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
     userHint();
     reviewCount.hint();
     tasksCount.hint();
+    people.hint();
     listens.hint();
     entities.hint();
     jobs.hint();
@@ -592,6 +611,7 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
       userFanOut,
       reviewCountFanOut,
       tasksCountFanOut,
+      peopleFanOut,
       entityFanOut,
       jobsFanOut,
       healthFanOut,
@@ -715,6 +735,8 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
         listens.hint();
       case 'libraries':
         libraries.hint();
+      case 'people':
+        people.hint();
       case 'server':
         // What /health reports moved: the streaming engine went away or
         // came back. Rare, and read whole, so not paced.

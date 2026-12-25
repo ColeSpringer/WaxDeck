@@ -371,6 +371,11 @@ class ServerSyncEvent {
   /// `libraries` carries no `pid`: a library was added, restored or changed,
   /// from anywhere, so re-read `GET /libraries`.
   ///
+  /// `people` carries no `pid` and reaches administrators: somebody asked to
+  /// join or was answered, an invite was made, changed or used, or an account
+  /// was made, changed or deleted, so re-read `GET /users/requests`,
+  /// `GET /invites` and `GET /users`.
+  ///
   /// `server` carries no `pid`: what `GET /health` reports moved (the streaming
   /// engine went away or came back), so re-read it. It reaches every signed-in
   /// account.
@@ -392,9 +397,9 @@ class ServerSyncEvent {
   ///
   /// `notification` (`pid` is the inbox row that changed; refetch
   /// `GET /users/me/notifications`) fires when a row is added, folds, is
-  /// recounted (`review-ready`'s count moving either way) or resolves, whether
-  /// or not the account has a delivery target for the event; marking rows read
-  /// and deleting them fire nothing.
+  /// recounted (a `review-ready` or `join-requested` count moving either way)
+  /// or resolves, whether or not the account has a delivery target for the
+  /// event; marking rows read and deleting them fire nothing.
   ///
   /// `account` carries no `pid`: the caller's own roles or effective
   /// permissions changed, or the server's read-only mode was turned on or off.
@@ -405,7 +410,8 @@ class ServerSyncEvent {
   final String kind;
 
   /// The item, show, book, playlist, or job the event is about (absent for
-  /// `prefs`, `account`, `health`, `libraries`, `server`, and `listens`).
+  /// `prefs`, `account`, `health`, `libraries`, `people`, `server`, and
+  /// `listens`).
   final String? pid;
 
   final PlayState? playState;

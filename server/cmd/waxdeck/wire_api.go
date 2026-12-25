@@ -218,10 +218,10 @@ func newMetricsRegistry(version string, store *db.DB, svc *service.Library) *met
 			return n
 		}
 	}
-	reg.GaugeFunc("waxdeck_users", "Accounts, pending registrations included.",
+	reg.GaugeFunc("waxdeck_users", "Accounts.",
 		count(`SELECT COUNT(*) FROM users`))
-	reg.GaugeFunc("waxdeck_signup_requests_pending", "Registrations awaiting approval.",
-		count(`SELECT COUNT(*) FROM users WHERE pending = 1`))
+	reg.GaugeFunc("waxdeck_join_requests_waiting", "Requests to join awaiting a decision.",
+		count(`SELECT COUNT(*) FROM join_requests WHERE state = 'waiting'`))
 	reg.GaugeFunc("waxdeck_sessions", "Live login sessions.",
 		count(`SELECT COUNT(*) FROM sessions`))
 	reg.GaugeFunc("waxdeck_listen_sessions_total", "Recorded listen sessions.",

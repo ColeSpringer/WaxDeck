@@ -3,7 +3,9 @@
 /// Runtime-editable server settings.
 class AdminSettings {
   const AdminSettings({
-    required this.signupEnabled,
+    required this.joinRequestsEnabled,
+    this.joinRequestLimit = 20,
+    this.ssoApproval = false,
     required this.readOnly,
     required this.backupKeepCount,
     required this.backupKeepBytes,
@@ -16,9 +18,19 @@ class AdminSettings {
     this.taskRetentionDays = 30,
   });
 
-  /// Whether open self-serve signup is accepted (registrations land pending).
-  /// Invite links work regardless.
-  final bool signupEnabled;
+  /// Whether somebody without an invite can ask to join, for an administrator
+  /// to decide. Invites work regardless.
+  final bool joinRequestsEnabled;
+
+  /// How many requests to join may wait at once, 20 unless set; the next is
+  /// refused until one is decided. 0 is no limit. Single sign-on newcomers are
+  /// not held to it.
+  final int joinRequestLimit;
+
+  /// Whether somebody new who signs in with single sign-on waits for an
+  /// administrator to let them in, off unless set. Without it the provider's
+  /// word is enough. A member of its administrator group never waits.
+  final bool ssoApproval;
 
   /// Server-wide read-only mode: every library behaves read-only (uploads,
   /// organizing, write-back, deletion, and the file tools are refused with code
@@ -98,7 +110,9 @@ class AdminSettings {
 /// keeps its stored value.
 class AdminSettingsChange {
   const AdminSettingsChange({
-    this.signupEnabled,
+    this.joinRequestsEnabled,
+    this.joinRequestLimit,
+    this.ssoApproval,
     this.readOnly,
     this.sonicAnalysis,
     this.radioExternalArt,
@@ -111,9 +125,17 @@ class AdminSettingsChange {
     this.taskRetentionDays,
   });
 
-  /// Whether open self-serve signup is accepted (registrations land pending).
-  /// Invite links work regardless.
-  final bool? signupEnabled;
+  /// Whether somebody without an invite can ask to join. Turning it off leaves
+  /// the requests that wait.
+  final bool? joinRequestsEnabled;
+
+  /// How many requests to join may wait at once; 0 is no limit.
+  final int? joinRequestLimit;
+
+  /// Whether somebody new who signs in with single sign-on waits for an
+  /// administrator to let them in. Turning it off lets in whoever waited at
+  /// their next sign-in.
+  final bool? ssoApproval;
 
   /// Server-wide read-only mode: every library behaves read-only (uploads,
   /// organizing, write-back, deletion, and the file tools are refused with code
@@ -1215,8 +1237,7 @@ class MigrationCreate {
   /// The account the imported state lands on. Defaults to the caller, which is
   /// what a household administrator moving their own library wants; naming
   /// another account is how the rest of the household is moved without knowing
-  /// their passwords. The target must exist, be enabled, and not be a pending
-  /// signup.
+  /// their passwords. The target must exist and be enabled.
   final String? accountId;
 
   /// Login for Subsonic-API sources and Jellyfin; the account name to read for

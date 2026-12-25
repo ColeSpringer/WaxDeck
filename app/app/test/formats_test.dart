@@ -18,6 +18,15 @@ void main() {
     es = await AppLocalizations.delegate.load(const Locale('es'));
   });
 
+  test('a day somebody plans by says its weekday, and one in another year '
+      'its year', () {
+    final day = DateTime(2027, 1, 1, 12);
+    expect(en.formatWeekday(day), 'Friday, January 1');
+    expect(es.formatWeekday(day), 'viernes, 1 de enero');
+    expect(en.formatDay(day, now: DateTime(2027, 6)), 'Jan 1');
+    expect(en.formatDay(day, now: DateTime(2026, 12, 25)), 'Jan 1, 2027');
+  });
+
   group('dates', () {
     final at = DateTime(2026, 8, 12, 15, 4);
 

@@ -2,6 +2,7 @@ export 'controls/focus_ring.dart';
 export 'controls/tappable.dart';
 export 'controls/button.dart';
 export 'controls/pill.dart';
+export 'controls/glyph_badge.dart' show BadgePill;
 export 'controls/icon_button.dart';
 export 'controls/fab.dart';
 export 'controls/track_controls.dart';

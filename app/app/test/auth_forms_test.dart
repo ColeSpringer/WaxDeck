@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck/src/auth/connect_server_screen.dart';
 import 'package:waxdeck/src/auth/login_screen.dart';
 import 'package:waxdeck/src/auth/setup_screen.dart';
-import 'package:waxdeck/src/auth/signup_screen.dart';
+import 'package:waxdeck/src/auth/join_screen.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/l10n/l10n.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
@@ -47,7 +47,8 @@ void main() {
     }) async {
       final container = appContainer(repo: repo);
       await mountApp(tester, screen, container: container);
-      await tester.pump();
+      // The Join page draws its form once it has heard the server.
+      await tester.pumpAndSettle();
       await fill();
       await tester.tap(_id(submit));
       await tester.pump();
@@ -124,27 +125,35 @@ void main() {
         expect(shell, left ? said : isNull);
       });
 
-      testWidgets('to a sign-up $where', (tester) async {
+      testWidgets('to a request to join $where', (tester) async {
+        // Tall enough for the whole form.
+        tester.view.physicalSize = const Size(800, 1600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
         final gate = Completer<void>();
         final repo = FakeRepository()
-          ..signupGate = gate
-          ..signupError = typed;
+          ..joinGate = gate
+          ..joinError = typed;
+        repo.adminSettings = repo.adminSettings.copyWith(
+          joinRequestsEnabled: true,
+        );
         final said = explainRefusal(AppLocalizationsEn(), typed);
         final (under, shell) = await answered(
           tester,
-          const SignupScreen(),
+          const JoinScreen(),
           repo,
           gate,
           left: left,
           fill: () async {
-            await tester.enterText(_id(SemanticsIds.signupUsername), 'sam');
+            await tester.enterText(_id(SemanticsIds.joinUsername), 'sam');
             await tester.enterText(
-              _id(SemanticsIds.signupPassword),
+              _id(SemanticsIds.joinPassword),
               'po-ta-toes',
             );
+            await tester.enterText(_id(SemanticsIds.joinConfirm), 'po-ta-toes');
           },
-          submit: SemanticsIds.signupSubmit,
-          error: SemanticsIds.signupError,
+          submit: SemanticsIds.joinSubmit,
+          error: SemanticsIds.joinError,
         );
         expect(under, left ? isNull : said);
         expect(shell, left ? said : isNull);
@@ -210,41 +219,6 @@ void main() {
       await tester.pump();
       expect(ended(tester).first, isTrue);
     });
-
-    for (final invite in <String?>['inv-token', null]) {
-      testWidgets(
-        'a sign-up the server takes ${invite == null ? 'as pending' : 'as active'} '
-        'offers the account for saving',
-        (tester) async {
-          await mountApp(tester, const SignupScreen(), pushed: true);
-          await tester.pumpAndSettle();
-          await tester.enterText(_id(SemanticsIds.signupUsername), 'sam');
-          await tester.enterText(
-            _id(SemanticsIds.signupPassword),
-            'po-ta-toes',
-          );
-          if (invite != null) {
-            await tester.enterText(_id(SemanticsIds.signupInviteToken), invite);
-          }
-          await tester.tap(_id(SemanticsIds.signupSubmit));
-          await tester.pumpAndSettle();
-          expect(ended(tester), <bool>[true]);
-        },
-      );
-    }
-
-    testWidgets('backing out of sign-up drops what was typed, unsaved', (
-      tester,
-    ) async {
-      await mountApp(tester, const SignupScreen(), pushed: true);
-      await tester.pumpAndSettle();
-      await tester.enterText(_id(SemanticsIds.signupUsername), 'sam');
-      await tester.enterText(_id(SemanticsIds.signupPassword), 'po-ta-toes');
-      await tester.tap(_id(SemanticsIds.navBack));
-      await tester.pumpAndSettle();
-      expect(find.byType(SignupScreen), findsNothing);
-      expect(ended(tester), <bool>[false]);
-    });
   });
 
   testWidgets('the login form is made of Wax controls', (tester) async {
@@ -257,7 +231,7 @@ void main() {
       );
     }
     expect(waxControl<WaxButton>(SemanticsIds.loginSubmit), findsOneWidget);
-    expect(waxControl<WaxButton>(SemanticsIds.signupOpen), findsOneWidget);
+    expect(waxControl<WaxButton>(SemanticsIds.joinOpen), findsOneWidget);
   });
 
   testWidgets('the login button shows busy while signing in', (tester) async {
@@ -311,38 +285,6 @@ void main() {
     expect(find.text('Use at least 8 characters'), findsNothing);
     expect(
       _under(SemanticsIds.setupConfirm, 'Passwords do not match'),
-      findsOneWidget,
-    );
-  });
-
-  testWidgets('the signup form flags each bad field on the field itself', (
-    tester,
-  ) async {
-    await mountApp(tester, const SignupScreen());
-    await tester.pump();
-    expect(waxControl<WaxButton>(SemanticsIds.signupSubmit), findsOneWidget);
-    expect(
-      waxControl<WaxTextField>(SemanticsIds.signupInviteToken),
-      findsOneWidget,
-    );
-
-    await tester.tap(_id(SemanticsIds.signupSubmit));
-    await tester.pump();
-    expect(
-      _under(SemanticsIds.signupUsername, 'Choose a username'),
-      findsOneWidget,
-    );
-    expect(
-      _under(SemanticsIds.signupPassword, 'Choose a password'),
-      findsOneWidget,
-    );
-
-    await tester.enterText(_id(SemanticsIds.signupUsername), 'pippin');
-    await tester.tap(_id(SemanticsIds.signupSubmit));
-    await tester.pump();
-    expect(find.text('Choose a username'), findsNothing);
-    expect(
-      _under(SemanticsIds.signupPassword, 'Choose a password'),
       findsOneWidget,
     );
   });

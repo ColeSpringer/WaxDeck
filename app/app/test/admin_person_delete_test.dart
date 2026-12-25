@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:waxdeck/src/admin/users_screen.dart';
+import 'package:waxdeck/src/admin/people_screen.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
@@ -24,7 +24,7 @@ FakeRepository _repo() {
 }
 
 Future<void> _mount(WidgetTester tester, FakeRepository repo) =>
-    mountApp(tester, const UsersScreen(), container: appContainer(repo: repo));
+    mountApp(tester, const PeopleScreen(), container: appContainer(repo: repo));
 
 Future<void> _openDeleteDialog(
   WidgetTester tester, {

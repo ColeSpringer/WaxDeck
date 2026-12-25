@@ -28,11 +28,11 @@ func TestNotFoundAnswers(t *testing.T) {
 	t.Parallel()
 	h := newPodcastHarness(t)
 	var (
-		tr, al, ar, bk = absentPID("tr"), absentPID("al"), absentPID("ar"), absentPID("bk")
-		pc, ep, lb, jb = absentPID("pc"), absentPID("ep"), absentPID("lb"), absentPID("jb")
-		us, iv, ap, tk = absentPID("us"), absentPID("iv"), absentPID("ap"), absentPID("tk")
-		up, ub, rv, bu = absentPID("up"), absentPID("ub"), absentPID("rv"), absentPID("bu")
-		th, rs, rw     = absentPID("th"), absentPID("rs"), absentPID("rw")
+		tr, al, ar, bk     = absentPID("tr"), absentPID("al"), absentPID("ar"), absentPID("bk")
+		pc, ep, lb, jb     = absentPID("pc"), absentPID("ep"), absentPID("lb"), absentPID("jb")
+		us, iv, jr, ap, tk = absentPID("us"), absentPID("iv"), absentPID("jr"), absentPID("ap"), absentPID("tk")
+		up, ub, rv, bu     = absentPID("up"), absentPID("ub"), absentPID("rv"), absentPID("bu")
+		th, rs, rw         = absentPID("th"), absentPID("rs"), absentPID("rw")
 		// MergeDuplicates names two artists, neither held.
 		ar2 = "ar-01JZX5N8QW3F4V9T2B7KD3M9R7"
 	)
@@ -142,9 +142,12 @@ func TestNotFoundAnswers(t *testing.T) {
 		{"GetLibraryMatching", "GET", "/libraries/" + lb + "/matching", nil, "no such library"},
 		{"SetLibraryMatching", "PUT", "/libraries/" + lb + "/matching", map[string]any{"mode": "auto", "singlesAutoApply": false}, "no such library"},
 
-		{"ApproveSignupRequest", "POST", "/users/requests/" + us + "/approve", nil, "no user with id " + us},
-		{"RejectSignupRequest", "POST", "/users/requests/" + us + "/reject", nil, "no user with id " + us},
-		{"RevokeInvite", "DELETE", "/invites/" + iv, nil, "no invite with id " + iv},
+		{"ApproveJoinRequest", "POST", "/users/requests/" + jr + "/approve", nil, "no request to join with id " + jr},
+		{"DeclineJoinRequest", "POST", "/users/requests/" + jr + "/decline", nil, "no request to join with id " + jr},
+		{"UpdateInvite", "PATCH", "/invites/" + iv, map[string]any{"maxUses": 2}, "no invite with id " + iv},
+		{"ReissueInvite", "POST", "/invites/" + iv + "/reissue", nil, "no invite with id " + iv},
+		{"RevokeInvite", "POST", "/invites/" + iv + "/revoke", nil, "no invite with id " + iv},
+		{"DeleteInvite", "DELETE", "/invites/" + iv, nil, "no invite with id " + iv},
 
 		{"GetDownloadInfo", "GET", "/items/" + tr + "/download-info", nil, "no item with pid " + tr},
 		{"RevokeAppPassword", "DELETE", "/users/me/app-passwords/" + ap, nil, "no app password with id " + ap},

@@ -16,7 +16,7 @@ func TestEachUserVisitsEveryAccountOnce(t *testing.T) {
 	ctx := context.Background()
 	const n = eachUserPage + 1
 	for i := range n {
-		if err := d.CreateUser(ctx, mkUser(fmt.Sprintf("us-%04d", i), fmt.Sprintf("User%04d", n-i), nil), false); err != nil {
+		if err := d.CreateUser(ctx, NewUser{User: mkUser(fmt.Sprintf("us-%04d", i), fmt.Sprintf("User%04d", n-i), nil)}); err != nil {
 			t.Fatal(err)
 		}
 	}

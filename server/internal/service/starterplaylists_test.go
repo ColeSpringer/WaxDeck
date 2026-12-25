@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"testing"
+
+	wdb "github.com/colespringer/waxdeck/server/internal/db"
 )
 
 // starterOf returns the account's seeded Most played playlist, or the
@@ -170,58 +172,41 @@ func TestStarterPlaylistIsOrdinary(t *testing.T) {
 	}
 }
 
-// TestStarterPlaylistFollowsApproval covers the path account creation
-// does not: a signup is pending when it is made, so approval is where
-// its starter lands - and an approval of a row somebody disabled
-// meanwhile is not an account that should hold one.
+// An account made by approving a request to join gets its starter like any
+// other; one that is disabled holds none, at the start of the server either.
 func TestStarterPlaylistFollowsApproval(t *testing.T) {
 	t.Parallel()
 	ctx, svc, admin := newAdminFixture(t)
+	takeRequests(t, ctx, svc, admin)
+	sam, err := svc.Identity.ApproveJoinRequest(ctx, admin, askToJoin(t, ctx, svc, "sam").ID, AccountShape{})
+	if err != nil {
+		t.Fatalf("approving: %v", err)
+	}
+	if pl := starterOf(t, ctx, svc, starterUserCtx(t, ctx, svc, sam.User.ID)); pl.PID == "" {
+		t.Fatal("an approved account holds no starter")
+	}
 
-	if _, err := svc.Settings.AdminSettingsPut(ctx, admin, everySetting(AdminSettings{SignupEnabled: true})); err != nil {
+	catalogUser, err := svc.lib.CreateUser(ctx, "us-kim")
+	if err != nil {
 		t.Fatal(err)
 	}
-	pending, _, err := svc.Identity.Signup(ctx, "sam", "password123", "Sam", "")
-	if err != nil {
-		t.Fatalf("signup: %v", err)
-	}
-	sam := starterUserCtx(t, ctx, svc, pending.User.ID)
-	if pl := starterOf(t, ctx, svc, sam); pl.PID != "" {
-		t.Fatalf("a pending signup holds a starter (%s)", pl.PID)
-	}
-	if _, err := svc.Identity.ApproveSignup(ctx, admin, pending.User.ID, SignupApproval{}); err != nil {
-		t.Fatalf("approving: %v", err)
-	}
-	if pl := starterOf(t, ctx, svc, sam); pl.PID == "" {
-		t.Fatal("an approved signup holds no starter")
-	}
-
-	// Disabled before approval: still not an account anybody signs into,
-	// so it gets no starter, on this path or the boot pass.
-	blocked, _, err := svc.Identity.Signup(ctx, "kim", "password123", "Kim", "")
-	if err != nil {
-		t.Fatalf("signup: %v", err)
-	}
-	disabled := true
-	if _, err := svc.Identity.UpdateAccount(ctx, blocked.User.ID, AccountUpdate{Disabled: &disabled}); err != nil {
-		t.Fatalf("disabling: %v", err)
-	}
-	if _, err := svc.Identity.ApproveSignup(ctx, admin, blocked.User.ID, SignupApproval{}); err != nil {
-		t.Fatalf("approving: %v", err)
+	if err := svc.db.CreateUser(ctx, wdb.NewUser{User: &wdb.User{
+		ID: "us-kim", Username: "kim", Disabled: true, LibraryAccess: "all", WaxbinUserPID: string(catalogUser.PID),
+	}}); err != nil {
+		t.Fatal(err)
 	}
 	if err := svc.Playlists.reconcileStarterPlaylists(ctx); err != nil {
 		t.Fatalf("reconcile: %v", err)
 	}
-	kim := starterUserCtx(t, ctx, svc, blocked.User.ID)
-	if pl := starterOf(t, ctx, svc, kim); pl.PID != "" {
+	if pl := starterOf(t, ctx, svc, starterUserCtx(t, ctx, svc, "us-kim")); pl.PID != "" {
 		t.Fatalf("a disabled account holds a starter (%s)", pl.PID)
 	}
 }
 
 // starterUserCtx is one account's own context, for reading its
 // playlists as itself rather than as the admin that made it. Built from
-// the row, since UserCtxByID refuses the pending and disabled accounts
-// these tests read.
+// the row, since UserCtxByID refuses the disabled accounts these tests
+// read.
 func starterUserCtx(t *testing.T, ctx context.Context, svc *Library, userID string) *UserCtx {
 	t.Helper()
 	u, err := svc.db.UserByID(ctx, userID)

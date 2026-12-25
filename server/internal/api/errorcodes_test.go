@@ -194,6 +194,9 @@ func TestKindAnswersArePinned(t *testing.T) {
 		service.KindTranscodeLimit:    {http.StatusTooManyRequests, "transcode-limited", "the transcode session limit is reached"},
 		service.KindInternal:          {http.StatusInternalServerError, "internal", "internal server error"},
 		service.KindUnauthenticated:   {http.StatusUnauthorized, "unauthenticated", "no valid session or token was presented"},
+		service.KindJoinRefused:       {http.StatusForbidden, "join-refused", "this server does not let you in this way"},
+		service.KindAccountPending:    {http.StatusForbidden, "account-pending", "your request to join is waiting for an administrator"},
+		service.KindRequestDeclined:   {http.StatusForbidden, "request-declined", "your request to join was declined"},
 	}
 	for kind := range kindCodes {
 		if _, pinned := want[kind]; !pinned {

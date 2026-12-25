@@ -7,7 +7,7 @@ import '../l10n/l10n.dart';
 /// The token is the boundary, the way the code is for errors and the rule
 /// name is for health. The catalogue the server sends carries a
 /// description in English and no title at all, which is why the rows drew
-/// the raw wire token - `signup-requested` - as their heading. An event
+/// the raw wire token - `join-requested` - as their heading. An event
 /// this client knows gets a title of its own; one it does not falls back
 /// to the server's own words.
 String notifyEventTitle(AppLocalizations l10n, NotifyEvent event) =>
@@ -42,7 +42,10 @@ String notifyRowTitle(
     resolved
         ? l10n.notifReviewReadyResolvedTitle
         : l10n.notifReviewReadyRowTitle(count),
-  'signup-requested' when resolved => l10n.notifSignupRequestedResolvedTitle,
+  'join-requested' =>
+    resolved
+        ? l10n.notifJoinRequestedResolvedTitle
+        : l10n.notifJoinRequestedRowTitle(count),
   'import-completed' => l10n.notifImportCompletedRowTitle(count),
   'backup-completed' => l10n.notifBackupCompletedRowTitle(count),
   'playlist-synced' => l10n.notifPlaylistSyncedRowTitle(count),
@@ -63,11 +66,12 @@ String? _title(AppLocalizations l, String token) => switch (token) {
   'gpodder-device-removed' => l.notifGpodderDeviceRemovedTitle,
   'health-fix-finished' => l.notifHealthFixFinishedTitle,
   'import-completed' => l.notifImportCompletedTitle,
+  'invite-used' => l.notifInviteUsedTitle,
   'job-failed' => l.notifJobFailedTitle,
   'job-finished' => l.notifJobFinishedTitle,
+  'join-requested' => l.notifJoinRequestedTitle,
   'playlist-synced' => l.notifPlaylistSyncedTitle,
   'review-ready' => l.notifReviewReadyTitle,
-  'signup-requested' => l.notifSignupRequestedTitle,
   'subscription-failed' => l.notifSubscriptionFailedTitle,
   'tool-task-failed' => l.notifToolTaskFailedTitle,
   _ => null,
@@ -86,11 +90,12 @@ _Help? _help(AppLocalizations l, String token) => switch (token) {
   ),
   'health-fix-finished' => _Help(l.notifHealthFixFinishedHelp, drawn: false),
   'import-completed' => _Help(l.notifImportCompletedHelp, drawn: true),
+  'invite-used' => _Help(l.notifInviteUsedHelp, drawn: false),
   'job-failed' => _Help(l.notifJobFailedHelp, drawn: false),
   'job-finished' => _Help(l.notifJobFinishedHelp, drawn: true),
+  'join-requested' => _Help(l.notifJoinRequestedHelp, drawn: false),
   'playlist-synced' => _Help(l.notifPlaylistSyncedHelp, drawn: true),
   'review-ready' => _Help(l.notifReviewReadyHelp, drawn: false),
-  'signup-requested' => _Help(l.notifSignupRequestedHelp, drawn: false),
   'subscription-failed' => _Help(l.notifSubscriptionFailedHelp, drawn: true),
   'tool-task-failed' => _Help(l.notifToolTaskFailedHelp, drawn: true),
   _ => null,

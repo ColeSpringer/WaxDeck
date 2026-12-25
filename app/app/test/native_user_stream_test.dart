@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:waxdeck/src/admin/people_providers.dart';
 import 'package:waxdeck/src/admin/admin_providers.dart';
 import 'package:waxdeck/src/admin/first_run_wizard.dart';
 import 'package:waxdeck/src/health/health_controller.dart';
@@ -198,6 +199,31 @@ class _CountingRepository extends FakeRepository {
   Future<OrganizeProfiles> listOrganizeProfiles() {
     organizeProfileReads++;
     return super.listOrganizeProfiles();
+  }
+
+  /// What the People screen's lists and count asked for, in order.
+  final List<String> peopleReads = [];
+
+  @override
+  Future<JoinRequestPage> listJoinRequests({
+    String? state,
+    String? cursor,
+    int? limit,
+  }) {
+    peopleReads.add(limit == 1 ? 'count' : state!);
+    return super.listJoinRequests(state: state, cursor: cursor, limit: limit);
+  }
+
+  @override
+  Future<List<Invite>> listInvites() {
+    peopleReads.add('invites');
+    return super.listInvites();
+  }
+
+  @override
+  Future<UserPage> listUsers({String? cursor, int? limit}) {
+    peopleReads.add('accounts');
+    return super.listUsers(cursor: cursor, limit: limit);
   }
 
   int entityReads = 0;
@@ -437,6 +463,113 @@ void main() {
 
       expect(repo.resetServerNext, isFalse, reason: 'the walk was reset');
       expect(repo.activeTaskCountReads, count + 1);
+      await _signOut(tester, container);
+    });
+  });
+
+  group('the People screen', () {
+    ServerSyncPage marker(String kind) => ServerSyncPage(
+      userId: 'us-1',
+      events: [ServerSyncEvent(kind: kind)],
+      nextSince: 'scur-2',
+    );
+
+    /// A session with every list and the count held, each read once.
+    Future<(ProviderContainer, SyncEngine, _CountingRepository)> held(
+      List<ServerSyncPage> pages,
+    ) async {
+      final b = await _bind(
+        serverPages: [
+          const ServerSyncPage(userId: 'us-1', nextSince: 'scur-1'),
+          ...pages,
+        ],
+      );
+      final repo = b.repo as _CountingRepository;
+      repo
+        ..fileJoinRequest('pippin')
+        ..fileJoinRequest('merry');
+      for (final read in <ProviderListenable<AsyncValue<Object>>>[
+        joinRequestsProvider,
+        declinedRequestsProvider,
+        invitesProvider,
+        accountsProvider,
+        waitingPeopleProvider,
+      ]) {
+        b.container.listen(read, (_, _) {});
+      }
+      await b.container.read(joinRequestsProvider.future);
+      await b.container.read(declinedRequestsProvider.future);
+      await b.container.read(invitesProvider.future);
+      await b.container.read(accountsProvider.future);
+      await b.container.read(waitingPeopleProvider.future);
+      await b.engine.pullServer();
+      return (b.container, b.engine, repo);
+    }
+
+    testWidgets("takes another administrator's decision off the list and the "
+        'count, with one read of each', (tester) async {
+      final (container, engine, repo) = await held([marker('people')]);
+      expect(container.read(waitingPeopleProvider).value, 2);
+      repo.decideJoinRequest(
+        repo.joinRequestsById['jr-FAKE0']!,
+        JoinRequestState.declined,
+      );
+      repo.peopleReads.clear();
+
+      await engine.pullServer();
+      await tester.pump(kUserRefreshWindow + const Duration(seconds: 1));
+
+      expect(repo.peopleReads..sort(), [
+        'accounts',
+        'count',
+        'declined',
+        'invites',
+        'waiting',
+      ]);
+      expect(
+        container.read(joinRequestsProvider).value!.rows.map((r) => r.username),
+        ['merry'],
+      );
+      expect(
+        container
+            .read(declinedRequestsProvider)
+            .value!
+            .rows
+            .map((r) => r.username),
+        ['pippin'],
+      );
+      expect(container.read(waitingPeopleProvider).value, 1);
+      await _signOut(tester, container);
+    });
+
+    testWidgets('is not read again for a review or a play state', (
+      tester,
+    ) async {
+      final (container, engine, repo) = await held([
+        marker('review'),
+        _reported('scur-3', minute: 1),
+      ]);
+      repo.peopleReads.clear();
+      for (var i = 0; i < 2; i++) {
+        await engine.pullServer();
+        await tester.pump(kUserRefreshWindow + const Duration(seconds: 1));
+      }
+      expect(repo.serverPages, isEmpty, reason: 'both pages were walked');
+      expect(repo.peopleReads, isEmpty);
+      await _signOut(tester, container);
+    });
+
+    testWidgets('is read again once a walk lost its place', (tester) async {
+      final (container, engine, repo) = await held(const []);
+      await engine.pullServer();
+      repo.peopleReads.clear();
+
+      repo.resetServerNext = true;
+      await engine.pullServer();
+      await tester.pump(kUserRefreshWindow + const Duration(seconds: 1));
+
+      expect(repo.resetServerNext, isFalse, reason: 'the walk was reset');
+      expect(repo.peopleReads, hasLength(5));
       await _signOut(tester, container);
     });
   });

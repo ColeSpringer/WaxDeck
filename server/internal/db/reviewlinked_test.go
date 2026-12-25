@@ -11,7 +11,7 @@ import (
 func TestAnEntryStoredWithItsLinksIsAllOrNothing(t *testing.T) {
 	d := openTest(t)
 	ctx := context.Background()
-	if err := d.CreateUser(ctx, mkUser("us-1", "u1", nil), false); err != nil {
+	if err := d.CreateUser(ctx, NewUser{User: mkUser("us-1", "u1", nil)}); err != nil {
 		t.Fatal(err)
 	}
 	for _, u := range []Upload{

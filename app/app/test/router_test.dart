@@ -2,10 +2,13 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:waxdeck/src/app.dart';
 import 'package:waxdeck/src/auth/auth_controller.dart';
-import 'package:waxdeck/src/auth/signup_screen.dart';
+import 'package:waxdeck/src/auth/join_link_provider.dart';
+import 'package:waxdeck/src/auth/join_screen.dart';
 import 'package:waxdeck/src/notifications/notifications_controller.dart';
 import 'package:waxdeck/src/player/now_playing_slot.dart';
+import 'package:waxdeck/src/providers.dart';
 import 'package:waxdeck/src/radio/radio_controller.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck/src/shell/router.dart';
@@ -19,6 +22,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import 'app_host.dart';
 import 'debug_prints.dart';
 import 'fakes.dart';
+import 'join_support.dart';
 
 const _user = WaxDeckUser(id: 'us-1', username: 'admin', roles: ['admin']);
 
@@ -172,29 +176,115 @@ void main() {
   });
 
   testWidgets('a screen opened directly can still leave', (tester) async {
-    final container = appContainer();
+    final repo = FakeRepository();
+    repo.adminSettings = repo.adminSettings.copyWith(joinRequestsEnabled: true);
+    final container = appContainer(repo: repo);
     await pumpWholeApp(tester, container: container);
 
-    // Straight to the signup link with no login screen underneath, the
-    // way a shared invite arrives.
-    container.read(routerProvider).go(WaxRoute.signup);
+    // Straight to the Join page with no login screen underneath, the way
+    // a shared link arrives.
+    container.read(routerProvider).go(WaxRoute.join);
     await tester.pumpAndSettle();
 
-    await tester.enterText(
-      find.bySemanticsIdentifier(SemanticsIds.signupUsername),
-      'pippin',
-    );
-    await tester.enterText(
-      find.bySemanticsIdentifier(SemanticsIds.signupPassword),
-      'second-breakfast',
-    );
-    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.signupSubmit));
+    for (final (id, text) in <(String, String)>[
+      (SemanticsIds.joinUsername, 'pippin'),
+      (SemanticsIds.joinPassword, 'second-breakfast'),
+      (SemanticsIds.joinConfirm, 'second-breakfast'),
+    ]) {
+      await tester.enterText(find.bySemanticsIdentifier(id), text);
+    }
+    final submit = find.bySemanticsIdentifier(SemanticsIds.joinSubmit);
+    await tester.ensureVisible(submit);
+    await tester.pumpAndSettle();
+    await tester.tap(submit);
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Back to sign-in'));
+    final back = find.text('Back to sign-in');
+    await tester.ensureVisible(back);
+    await tester.pumpAndSettle();
+    await tester.tap(back);
     await tester.pumpAndSettle();
 
     expect(_location(container), WaxRoute.login);
+  });
+
+  group('the Join page', () {
+    ProviderContainer over(FakeRepository repo, {String? link}) => appContainer(
+      repo: repo,
+      extra: [joinLinkStoreProvider.overrideWithValue(FakeJoinLinkStore(link))],
+    );
+
+    testWidgets('stands for somebody signed out, link or none', (tester) async {
+      for (final link in <String?>[null, 'wxi_abc']) {
+        final container = over(FakeRepository(), link: link);
+        await pumpWholeApp(tester, container: container);
+        container.read(routerProvider).go(WaxRoute.join);
+        await tester.pumpAndSettle();
+        expect(_location(container), WaxRoute.join, reason: '$link');
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
+    // A page loaded at the link: the address is read before the session.
+    testWidgets('says nothing before the session is read', (tester) async {
+      tester.platformDispatcher.defaultRouteNameTestValue = WaxRoute.join;
+      addTearDown(tester.platformDispatcher.clearDefaultRouteNameTestValue);
+      final repo = _signedIn()..getSessionGate = Completer<void>();
+      final container = over(repo, link: 'wxi_abc');
+      await mountHost(tester, const WaxDeckApp(), container: container);
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.byType(JoinScreen), findsNothing);
+        expect(find.byType(WaxTextField), findsNothing);
+      }
+      repo.getSessionGate!.complete();
+      await tester.pumpAndSettle();
+      expect(_location(container), WaxRoute.join);
+      expect(
+        find.bySemanticsIdentifier(SemanticsIds.joinSignedIn),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('gives way to setup on a server with no accounts', (
+      tester,
+    ) async {
+      final container = over(
+        FakeRepository(bootstrapNeeded: true),
+        link: 'wxi_abc',
+      );
+      await pumpWholeApp(tester, container: container);
+      container.read(routerProvider).go(WaxRoute.join);
+      await tester.pumpAndSettle();
+      expect(_location(container), WaxRoute.setup);
+    });
+
+    // A server adopted by an invite link may be asked for after the last
+    // one's answer sent the visitor to setup.
+    testWidgets('is where setup sends a link on a server that has accounts', (
+      tester,
+    ) async {
+      final container = over(FakeRepository(), link: 'wxi_abc');
+      await pumpWholeApp(tester, container: container);
+      container.read(routerProvider).go(WaxRoute.setup);
+      await tester.pumpAndSettle();
+      expect(_location(container), WaxRoute.join);
+    });
+
+    testWidgets('gives way to the server address on a fresh native build', (
+      tester,
+    ) async {
+      final container = appContainer(
+        extra: [
+          bootServerAddressProvider.overrideWithValue(null),
+          joinLinkStoreProvider.overrideWithValue(FakeJoinLinkStore()),
+        ],
+      );
+      await pumpWholeApp(tester, container: container);
+      container.read(routerProvider).go(WaxRoute.join);
+      await tester.pumpAndSettle();
+      expect(_location(container), WaxRoute.serverConnect);
+    });
   });
 
   testWidgets('a location change animates rather than cuts', (tester) async {
@@ -203,12 +293,12 @@ void main() {
     final container = appContainer();
     await pumpWholeApp(tester, container: container);
 
-    container.read(routerProvider).go(WaxRoute.signup);
+    container.read(routerProvider).go(WaxRoute.join);
     // The location is parsed asynchronously: the page lands a frame on.
     await tester.pump();
     await tester.pump();
 
-    final entering = ModalRoute.of(tester.element(find.byType(SignupScreen)))!;
+    final entering = ModalRoute.of(tester.element(find.byType(JoinScreen)))!;
     expect(entering.animation!.status, AnimationStatus.forward);
     await tester.pumpAndSettle();
     expect(entering.animation!.status, AnimationStatus.completed);

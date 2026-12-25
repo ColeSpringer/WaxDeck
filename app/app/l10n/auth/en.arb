@@ -3,7 +3,7 @@
   "@@x-template": "en.arb",
   "authBackToSignIn": "Back to sign-in",
   "@authBackToSignIn": {
-    "description": "Returns from the sign-up screen to the sign-in screen."
+    "description": "Returns from the Join page to the sign-in screen."
   },
   "authChangeServer": "Change server",
   "@authChangeServer": {
@@ -11,11 +11,11 @@
   },
   "authChoosePassword": "Choose a password",
   "@authChoosePassword": {
-    "description": "Said under the password field on the sign-up screen when it is empty."
+    "description": "Said under the password field on the Join page when it is empty."
   },
   "authChooseUsername": "Choose a username",
   "@authChooseUsername": {
-    "description": "Said under the username field on the sign-up screen when it is empty. Choosing, because the account does not exist yet."
+    "description": "Said under the username field on the Join page when it is empty. Choosing, because the account does not exist yet."
   },
   "authConfirmPassword": "Confirm password",
   "@authConfirmPassword": {
@@ -51,25 +51,299 @@
   "@authFirstAdmin": {
     "description": "What the first-run screen is for: a fresh server has no accounts at all."
   },
-  "authHaveInvite": "Have an invite?",
+  "authHaveInvite": "I have an invite",
   "@authHaveInvite": {
-    "description": "The link to the sign-up screen on a server that only takes invited accounts."
+    "description": "A link that opens the Join page on a server that takes new people by invite only, and on the Join page's request form, opens the field an invite link is pasted into."
   },
-  "authInviteToken": "Invite token (optional)",
-  "@authInviteToken": {
-    "description": "The field for an invite code, which skips the wait for approval."
+  "authJoinAdmin": "You will be an administrator.",
+  "@authJoinAdmin": {
+    "description": "One line of what an invite gives: the account administers the server."
+  },
+  "authJoinAnother": "Ask for another account",
+  "@authJoinAnother": {
+    "description": "On a waiting request: forgets it on this device and opens the request form."
+  },
+  "authJoinApproved": "Sign in as {name} with the password you chose.",
+  "@authJoinApproved": {
+    "description": "Under the heading of an approved request. {name} is the username.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "sam"
+      }
+    }
+  },
+  "authJoinApprovedBy": "Sign in as {name} with {provider}.",
+  "@authJoinApprovedBy": {
+    "description": "Under the heading of an approved request made by single sign-on. {provider} is the identity provider's own name.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "sam"
+      },
+      "provider": {
+        "type": "String",
+        "example": "Authelia"
+      }
+    }
+  },
+  "authJoinApprovedName": "Sign in as {name}.",
+  "@authJoinApprovedName": {
+    "description": "Under the heading of an approved request made by single sign-on, where the provider is not among the ways to sign in. {name} is the username.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "sam"
+      }
+    }
+  },
+  "authJoinApprovedTitle": "You are in",
+  "@authJoinApprovedTitle": {
+    "description": "Heading of an approved request."
+  },
+  "authJoinAskAgain": "Ask again",
+  "@authJoinAskAgain": {
+    "description": "On a declined request: opens the request form again."
+  },
+  "authJoinAskInstead": "Ask to join instead",
+  "@authJoinAskInstead": {
+    "description": "Under an invite that does not work, on a server that takes requests: opens the request form."
+  },
+  "authJoinAskLead": "An administrator decides. The answer shows here.",
+  "@authJoinAskLead": {
+    "description": "Under the heading of the request form."
+  },
+  "authJoinAskOpen": "Ask to join",
+  "@authJoinAskOpen": {
+    "description": "The sign-in screen's link to the Join page on a server that takes requests."
+  },
+  "authJoinAskTitle": "Ask to join {host}.",
+  "@authJoinAskTitle": {
+    "description": "Heading of the request form. {host} is the server's address.",
+    "placeholders": {
+      "host": {
+        "type": "String",
+        "example": "music.example.com"
+      }
+    }
+  },
+  "authJoinCanAdd": "You can add music.",
+  "@authJoinCanAdd": {
+    "description": "One line of what an invite gives: the account may upload audio."
+  },
+  "authJoinClosed": "{host} takes new people by invite only.",
+  "@authJoinClosed": {
+    "description": "Heading of the Join page without a link on a server that takes no requests.",
+    "placeholders": {
+      "host": {
+        "type": "String",
+        "example": "music.example.com"
+      }
+    }
+  },
+  "authJoinClosedLead": "Open the link you were sent, or paste it here.",
+  "@authJoinClosedLead": {
+    "description": "Under the heading of the invite-only page, above the field the link is pasted into."
+  },
+  "authJoinConnect": "Connect to {host}",
+  "@authJoinConnect": {
+    "description": "Native builds: button that switches to the server a pasted invite is for. {host} is its address.",
+    "placeholders": {
+      "host": {
+        "type": "String",
+        "example": "music.example.com"
+      }
+    }
+  },
+  "authJoinContinue": "Continue",
+  "@authJoinContinue": {
+    "description": "Button that looks at the pasted invite link."
+  },
+  "authJoinCopied": "Link copied",
+  "@authJoinCopied": {
+    "description": "Said once the status link is on the clipboard."
+  },
+  "authJoinCopyHelp": "To look from another device.",
+  "@authJoinCopyHelp": {
+    "description": "Under the button that copies a request's status link."
+  },
+  "authJoinCopyLink": "Copy link",
+  "@authJoinCopyLink": {
+    "description": "Button that copies the link a request's status is followed by."
+  },
+  "authJoinDead": "This link was for a new account, and no longer works.",
+  "@authJoinDead": {
+    "description": "Said to somebody signed in who opened an invite that is used up, expired, revoked or gone."
+  },
+  "authJoinDeclinedTitle": "Your request was declined",
+  "@authJoinDeclinedTitle": {
+    "description": "Heading of a declined request."
+  },
+  "authJoinElsewhere": "This invite is for {host}.",
+  "@authJoinElsewhere": {
+    "description": "Said when a pasted invite is not known here and its link names another server. {host} is that server's address.",
+    "placeholders": {
+      "host": {
+        "type": "String",
+        "example": "music.example.com"
+      }
+    }
+  },
+  "authJoinEveryLibrary": "You get every library.",
+  "@authJoinEveryLibrary": {
+    "description": "One line of what an invite gives: the account sees all libraries."
+  },
+  "authJoinGone": "There is no request here any more",
+  "@authJoinGone": {
+    "description": "Said when the server no longer has the request this page was about."
+  },
+  "authJoinInvitedBy": "{name} invited you to {host}.",
+  "@authJoinInvitedBy": {
+    "description": "Heading of an invite that works. {name} is who made it, {host} is the server's address.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Ann"
+      },
+      "host": {
+        "type": "String",
+        "example": "music.example.com"
+      }
+    }
+  },
+  "authJoinLibraries": "You get {names}.",
+  "@authJoinLibraries": {
+    "description": "One line of what an invite gives. {names} is the libraries' names, already joined into a list.",
+    "placeholders": {
+      "names": {
+        "type": "String",
+        "example": "Music and Audiobooks"
+      }
+    }
+  },
+  "authJoinLink": "Invite link",
+  "@authJoinLink": {
+    "description": "Label of the field an invite link is pasted into."
+  },
+  "authJoinNameAsked": "Somebody who asked to join has that name. If that was you, use the password you chose then.",
+  "@authJoinNameAsked": {
+    "description": "Under the form an invite opens, when the username typed is one a waiting request to join asked for and the password is not that request's."
+  },
+  "authJoinNames": "{first} and {last}",
+  "@authJoinNames": {
+    "description": "The end of a list of library names. {first} is the earlier names separated by commas, {last} the final one.",
+    "placeholders": {
+      "first": {
+        "type": "String",
+        "example": "Music, Films"
+      },
+      "last": {
+        "type": "String",
+        "example": "Audiobooks"
+      }
+    }
+  },
+  "authJoinNoLibrary": "You get no library yet.",
+  "@authJoinNoLibrary": {
+    "description": "One line of what an invite gives, where it grants no library."
+  },
+  "authJoinNotALink": "That is not an invite link.",
+  "@authJoinNotALink": {
+    "description": "Under the paste field when what was pasted is neither an invite link nor an invite code."
+  },
+  "authJoinNote": "Tell the administrator who you are",
+  "@authJoinNote": {
+    "description": "Label of the optional message sent with a request to join."
+  },
+  "authJoinOpenLink": "Open the link itself.",
+  "@authJoinOpenLink": {
+    "description": "After saying which server a pasted invite is for, in a browser."
+  },
+  "authJoinSeeRequest": "See your request",
+  "@authJoinSeeRequest": {
+    "description": "The sign-in screen's link while this device follows a request to join."
+  },
+  "authJoinSend": "Send request",
+  "@authJoinSend": {
+    "description": "The request form's confirming button."
+  },
+  "authJoinSent": "Your request was sent.",
+  "@authJoinSent": {
+    "description": "Said when a request to join lands after its page was left."
+  },
+  "authJoinSignIn": "Sign in",
+  "@authJoinSignIn": {
+    "description": "Button on an approved request: opens the sign-in form with the username filled in."
+  },
+  "authJoinSignOut": "Sign out and continue",
+  "@authJoinSignOut": {
+    "description": "Button that signs out and keeps the invite link in hand."
+  },
+  "authJoinSignOutLead": "This link makes a new account. Sign out to use it.",
+  "@authJoinSignOutLead": {
+    "description": "Under that heading for an invite link."
+  },
+  "authJoinSignedIn": "You are signed in as {name}.",
+  "@authJoinSignedIn": {
+    "description": "Heading of the Join page opened by a link while somebody is signed in. {name} is their display name or username.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Ann"
+      }
+    }
+  },
+  "authJoinStay": "Stay signed in",
+  "@authJoinStay": {
+    "description": "Button that drops the link and goes home."
+  },
+  "authJoinSubmit": "Join",
+  "@authJoinSubmit": {
+    "description": "The confirming button of the form an invite opens: makes the account and signs in."
+  },
+  "authJoinTitle": "Join",
+  "@authJoinTitle": {
+    "description": "Title of the Join page, where somebody new comes in by an invite or asks to."
+  },
+  "authJoinWaiting": "You asked to join as {name} {when}. The answer shows here, and when you sign in.",
+  "@authJoinWaiting": {
+    "description": "Under the heading of a waiting request. {name} is the username asked for, {when} how long ago, already worded (such as 2 h ago).",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "sam"
+      },
+      "when": {
+        "type": "String",
+        "example": "2 h ago"
+      }
+    }
+  },
+  "authJoinWaitingTitle": "Waiting for an administrator",
+  "@authJoinWaitingTitle": {
+    "description": "Heading of a request to join nobody has decided."
+  },
+  "authJoinWords": "\"{words}\"",
+  "@authJoinWords": {
+    "description": "The administrator's reason for declining a request, quoted. {words} is their own text.",
+    "placeholders": {
+      "words": {
+        "type": "String",
+        "example": "Ask me in person."
+      }
+    }
   },
   "authLogIn": "Log in",
   "@authLogIn": {
     "description": "The sign-in screen's confirming button."
   },
-  "authLoopbackMessage": "Close this tab and return to WaxDeck.",
+  "authLoopbackMessage": "You can close this tab.",
   "@authLoopbackMessage": {
     "description": "Under the heading of the page the system browser shows once a desktop sign-in is done: the tab has nothing left to do."
   },
-  "authLoopbackTitle": "Signed in",
+  "authLoopbackTitle": "Return to WaxDeck",
   "@authLoopbackTitle": {
-    "description": "Heading of the page the system browser shows once a desktop sign-in has handed its code back to the app."
+    "description": "Heading of the page the system browser shows once a desktop sign-in has handed its code back to the app, which says whether it was let in."
   },
   "authOr": "or",
   "@authOr": {
@@ -81,35 +355,19 @@
   },
   "authPasswordTooShort": "Use at least 8 characters",
   "@authPasswordTooShort": {
-    "description": "Said under the password field on the first-run screen when it is too short."
+    "description": "Said under the password field on the first-run screen and the Join page when it is too short."
   },
   "authPasswordsDiffer": "Passwords do not match",
   "@authPasswordsDiffer": {
     "description": "Said under the confirm-password field when the two do not match."
   },
-  "authRequestAccount": "Request an account",
-  "@authRequestAccount": {
-    "description": "The link to the sign-up screen, and that screen's own title."
-  },
-  "authRequestPending": "An administrator has to approve your account before you can sign in.",
-  "@authRequestPending": {
-    "description": "Shown after a sign-up that needs approving."
-  },
-  "authRequestReceived": "Request received",
-  "@authRequestReceived": {
-    "description": "Shown after a sign-up that needs approving."
-  },
-  "authRequestSubmit": "Request account",
-  "@authRequestSubmit": {
-    "description": "The sign-up screen's confirming button."
-  },
   "authServerAddressHint": "wax.example.com or 192.168.1.20:4420",
   "@authServerAddressHint": {
     "description": "Placeholder inside the server-address field, showing the shapes an address can take. Not translated hostnames; example addresses."
   },
-  "authServerAddressLabel": "Server address",
+  "authServerAddressLabel": "Server address or invite link",
   "@authServerAddressLabel": {
-    "description": "Label on the server-address field of the connect screen."
+    "description": "Label on the field of the connect screen, which takes the server's address or an invite link somebody was sent."
   },
   "authServerConnect": "Connect",
   "@authServerConnect": {
@@ -157,20 +415,6 @@
   "@authSignInRejected": {
     "description": "Under the sign-in form when the server rejected the credentials just typed."
   },
-  "authSignupPendingNotice": "Request received: an administrator has to approve your account before you can sign in.",
-  "@authSignupPendingNotice": {
-    "description": "Said once the screen it was asked from was left, after a sign-up that needs approving."
-  },
-  "authSignupReady": "Your account {username} is ready: sign in with it.",
-  "@authSignupReady": {
-    "description": "Said once the screen it was asked from was left, after a sign-up that is active at once.",
-    "placeholders": {
-      "username": {
-        "type": "String",
-        "example": "sam"
-      }
-    }
-  },
   "authSsoFailed": "Single sign-on did not go through. Try again.",
   "@authSsoFailed": {
     "description": "Under the sign-in form when a single-sign-on round trip came back refused, whether the provider is unconfigured or the code was stale."
@@ -185,6 +429,6 @@
   },
   "authUsername": "Username",
   "@authUsername": {
-    "description": "The account-name field on the sign-in, sign-up and first-run screens."
+    "description": "The account-name field on the sign-in, join and first-run screens."
   }
 }

@@ -106,9 +106,90 @@ class FakeRepositoryState {
   final Map<String, UserAccount> usersById = {};
   int userSeq = 0;
 
+  /// Requests to join by id, in the order they were made, and the id each
+  /// status secret is of.
+  final Map<String, JoinRequest> joinRequestsById = {};
+  final Map<String, String> joinRequestsBySecret = {};
+
+  /// Invites by id, and the id each token is of.
+  final Map<String, Invite> invitesById = {};
+  final Map<String, String> invitesByToken = {};
+
+  /// Files a waiting request to join, as [AuthApi.join] without an invite
+  /// does, and answers its status secret.
+  String fileJoinRequest(
+    String username, {
+    String? displayName,
+    String? note,
+    String? provider,
+    String? email,
+    DateTime? requestedAt,
+  }) {
+    final id = 'jr-FAKE${joinRequestsById.length}';
+    joinRequestsById[id] = JoinRequest(
+      id: id,
+      username: username,
+      displayName: displayName,
+      note: note,
+      provider: provider,
+      email: email,
+      state: JoinRequestState.waiting,
+      requestedAt: requestedAt ?? DateTime.utc(2026, 7, 15),
+    );
+    final secret = 'wxr_fake-$id';
+    joinRequestsBySecret[secret] = id;
+    return secret;
+  }
+
+  /// [request] as [state] says it was decided.
+  JoinRequest decideJoinRequest(
+    JoinRequest request,
+    JoinRequestState state, {
+    String? reason,
+  }) => joinRequestsById[request.id] = JoinRequest(
+    id: request.id,
+    username: request.username,
+    displayName: request.displayName,
+    note: request.note,
+    provider: request.provider,
+    email: request.email,
+    state: state,
+    requestedAt: request.requestedAt,
+    decidedAt: DateTime.utc(2026, 7, 16),
+    decidedBy: 'admin',
+    reason: reason,
+  );
+
+  /// [invite] with the fields given in place of its own, and no end where
+  /// it is [forGood].
+  Invite changeInvite(
+    Invite invite, {
+    InviteState? state,
+    int? maxUses,
+    int? usedCount,
+    List<InviteJoin>? joined,
+    DateTime? expiresAt,
+    bool forGood = false,
+  }) => invitesById[invite.id] = Invite(
+    id: invite.id,
+    note: invite.note,
+    state: state ?? invite.state,
+    roles: invite.roles,
+    libraryAccess: invite.libraryAccess,
+    permissions: invite.permissions,
+    uploadEnabled: invite.uploadEnabled,
+    uploadQuotaBytes: invite.uploadQuotaBytes,
+    maxUses: maxUses ?? invite.maxUses,
+    usedCount: usedCount ?? invite.usedCount,
+    joined: joined ?? invite.joined,
+    expiresAt: forGood ? null : expiresAt ?? invite.expiresAt,
+    createdAt: invite.createdAt,
+    createdBy: invite.createdBy,
+  );
+
   /// Server-wide switches served and replaced by the settings endpoints.
   AdminSettings adminSettings = const AdminSettings(
-    signupEnabled: false,
+    joinRequestsEnabled: false,
     readOnly: false,
     sonicAnalysis: true,
     backupKeepCount: 5,

@@ -1633,5 +1633,11 @@ class ServerNotificationTargetsSection extends ConsumerWidget {
 }
 
 /// User events only an administrator's own work files: nobody else starts
-/// a library job or a health fix, so nobody else is told how one ended.
-const _adminWorkEvents = {'job-finished', 'job-failed', 'health-fix-finished'};
+/// a library job or a health fix or makes an invite, so nobody else is told
+/// how one ended or who joined by it.
+const _adminWorkEvents = {
+  'job-finished',
+  'job-failed',
+  'health-fix-finished',
+  'invite-used',
+};

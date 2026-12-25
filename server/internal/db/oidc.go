@@ -53,27 +53,33 @@ func (d *DB) TakeOAuthState(ctx context.Context, state string) (*OAuthState, err
 	return &s, nil
 }
 
-// PutOidcCode stores a hashed one-time completion code for the account,
-// with its optional proof-of-possession challenge.
-func (d *DB) PutOidcCode(ctx context.Context, codeHash []byte, userID, challenge string, expiresAt time.Time) error {
+// OidcCode is what a one-time completion code stands for: an account, or
+// the request to join of somebody who has none, and the
+// proof-of-possession challenge it is bound to ("" when unbound).
+type OidcCode struct {
+	UserID    string
+	RequestID string
+	Challenge string
+}
+
+// PutOidcCode stores a hashed one-time completion code.
+func (d *DB) PutOidcCode(ctx context.Context, codeHash []byte, c OidcCode, expiresAt time.Time) error {
 	_, err := d.w.ExecContext(ctx,
-		`INSERT INTO oidc_codes (code_hash, user_id, challenge, created_at_ns, expires_at_ns) VALUES (?,?,?,?,?)`,
-		codeHash, userID, challenge, time.Now().UnixNano(), expiresAt.UnixNano())
+		`INSERT INTO oidc_codes (code_hash, user_id, request_id, challenge, created_at_ns, expires_at_ns) VALUES (?,?,?,?,?,?)`,
+		codeHash, nullable(c.UserID), nullable(c.RequestID), c.Challenge, time.Now().UnixNano(), expiresAt.UnixNano())
 	return err
 }
 
-// TakeOidcCode consumes a one-time completion code, returning the
-// account it grants and the challenge it is bound to ("" when
-// unbound). Single use, never after expiry.
-func (d *DB) TakeOidcCode(ctx context.Context, codeHash []byte) (userID, challenge string, err error) {
-	err = d.w.QueryRowContext(ctx,
-		`DELETE FROM oidc_codes WHERE code_hash = ? AND expires_at_ns > ? RETURNING user_id, challenge`,
-		codeHash, time.Now().UnixNano()).Scan(&userID, &challenge)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return "", "", ErrNotFound
-		}
-		return "", "", err
+// TakeOidcCode consumes a one-time completion code. Single use, never
+// after expiry.
+func (d *DB) TakeOidcCode(ctx context.Context, codeHash []byte) (OidcCode, error) {
+	var c OidcCode
+	err := d.w.QueryRowContext(ctx,
+		`DELETE FROM oidc_codes WHERE code_hash = ? AND expires_at_ns > ?
+		 RETURNING COALESCE(user_id, ''), COALESCE(request_id, ''), challenge`,
+		codeHash, time.Now().UnixNano()).Scan(&c.UserID, &c.RequestID, &c.Challenge)
+	if errors.Is(err, sql.ErrNoRows) {
+		return OidcCode{}, ErrNotFound
 	}
-	return userID, challenge, nil
+	return c, err
 }

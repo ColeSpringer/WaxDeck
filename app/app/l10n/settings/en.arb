@@ -25,7 +25,7 @@
   "@settingsAccountSignedIn": {
     "description": "What the account row reads for an account with no display name of its own."
   },
-  "settingsAdminConsoleKeywords": "read-only, signup, libraries, users, backups, schedules, trash, audit, transcoding, genres",
+  "settingsAdminConsoleKeywords": "read-only, people, users, invites, requests to join, single sign-on, libraries, backups, schedules, trash, audit, transcoding, genres",
   "@settingsAdminConsoleKeywords": {
     "description": "Comma-separated search keywords for the \"Admin console\" setting - the words somebody would search by that are not in its name. Translate each word and keep the commas."
   },

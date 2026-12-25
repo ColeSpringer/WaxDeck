@@ -9,6 +9,7 @@ import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/shell_messages.dart';
 import 'forget_server.dart';
+import 'join_link_provider.dart';
 import 'reach_again.dart';
 import 'server_address.dart';
 
@@ -53,7 +54,14 @@ class _ConnectServerScreenState extends ConsumerState<ConnectServerScreen> {
     // answered last.
     if (_probing || _forgetting) return;
     final l10n = context.l10n;
-    final candidates = serverAddressCandidates(_address.text);
+    // An invite link names its server, and that address alone is tried. A
+    // token with no address names none.
+    final invite = readJoinLink(_address.text);
+    final candidates = switch (invite) {
+      (base: final base?, link: _) => [base],
+      null => serverAddressCandidates(_address.text),
+      _ => const <String>[],
+    };
     if (candidates.isEmpty) {
       setState(() => _error = l10n.authServerInvalid);
       return;
@@ -63,6 +71,7 @@ class _ConnectServerScreenState extends ConsumerState<ConnectServerScreen> {
       _error = null;
     });
     final probe = ref.read(serverProbeProvider);
+    final links = ref.read(joinLinkProvider.notifier);
     try {
       for (final candidate in candidates) {
         try {
@@ -78,8 +87,15 @@ class _ConnectServerScreenState extends ConsumerState<ConnectServerScreen> {
         if (!mounted) return;
         await ref.read(serverAddressProvider.notifier).adopt(candidate);
         if (!mounted) return;
-        // Adopting clears any stored token, so sign-in is what comes next.
-        context.go(WaxRoute.login);
+        // Adopting clears any stored token, so sign-in is what comes next,
+        // or joining by the invite. One in hand was for the last server.
+        if (invite == null) {
+          links.drop();
+          context.go(WaxRoute.login);
+        } else {
+          links.hold(invite.link);
+          context.go(WaxRoute.join);
+        }
         return;
       }
       if (!mounted) return;

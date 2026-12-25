@@ -266,7 +266,7 @@ export const DEST = {
   // The console's own sections. Their walk is the console's section
   // list rather than the nav rail, so it goes through /admin first -
   // which is also what a person does.
-  adminUsers: adminSection('users', '/admin/users', SemanticsIds.adminUsers),
+  adminPeople: adminSection('people', '/admin/people', SemanticsIds.adminPeople),
   adminShares: adminSection('shares', '/admin/shares', SemanticsIds.adminShares),
   adminLibraries: adminSection('libraries', '/admin/libraries', SemanticsIds.adminLibraries),
   adminSettings: adminSection('settings', '/admin/settings', SemanticsIds.adminSettingsSection),

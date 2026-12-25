@@ -63,12 +63,12 @@ var starterSeedMu sync.Mutex
 // seedStartersFor gives one account the starters it should hold, if it
 // is an account that should hold any.
 //
-// The whole seeding predicate lives here rather than at the three call
-// sites: an account is seeded when it is created, when a pending signup
-// is approved, and at boot, and those must agree about what a seedable
-// account is or a disabled one gets a starter down whichever path
-// forgot. Never fatal to its caller - an account with no starter is a
-// working account, and the next boot offers it again.
+// The whole seeding predicate lives here rather than at the two call
+// sites: an account is seeded when it is created and at boot, and those
+// must agree about what a seedable account is or a disabled one gets a
+// starter down whichever path forgot. Never fatal to its caller - an
+// account with no starter is a working account, and the next boot offers
+// it again.
 func (l *Playlists) seedStartersFor(ctx context.Context, u *wdb.User) {
 	if !seedableAccount(u) {
 		return
@@ -207,6 +207,5 @@ func (l *Playlists) listUsersRetrying(ctx context.Context, cursor string, limit 
 }
 
 // seedableAccount reports whether an account should hold starters: a
-// disabled or still-pending one gets them when it becomes a real
-// account, not before.
-func seedableAccount(u *wdb.User) bool { return !u.Disabled && !u.Pending }
+// disabled one gets them when it is enabled, not before.
+func seedableAccount(u *wdb.User) bool { return !u.Disabled }

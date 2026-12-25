@@ -40,7 +40,9 @@ const playbackSession = <String, Object?>{
 };
 
 const admin = <String, Object?>{
-  'signupEnabled': false,
+  'joinRequestsEnabled': false,
+  'joinRequestLimit': 20,
+  'ssoApproval': false,
   'readOnly': false,
   'backupKeepCount': 3,
   'backupKeepBytes': 0,

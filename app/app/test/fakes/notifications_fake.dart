@@ -50,9 +50,9 @@ mixin FakeNotifications on FakeRepositoryState implements NotificationsApi {
   /// The notification event catalog, server scope first.
   List<NotifyEvent> notifyEvents = const [
     NotifyEvent(
-      name: 'signup-requested',
+      name: 'join-requested',
       scope: 'server',
-      description: 'A new account request is waiting for approval.',
+      description: 'Somebody asked to join and waits for a decision.',
     ),
     NotifyEvent(
       name: 'backup-completed',

@@ -481,7 +481,7 @@ func (l *Reads) ShareLive(ctx context.Context, shareID string) error {
 		return err
 	}
 	u, err := l.db.UserByID(ctx, row.UserID)
-	if errors.Is(err, wdb.ErrNotFound) || (err == nil && (u.Disabled || u.Pending)) {
+	if errors.Is(err, wdb.ErrNotFound) || (err == nil && u.Disabled) {
 		return errNotFound("no such share")
 	}
 	if err != nil {

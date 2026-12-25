@@ -17,32 +17,34 @@ abstract interface class NotificationsApi {
   /// per-target tests are requested through the target's test endpoint and
   /// bypass event selection.
   ///
-  /// The current catalog is `signup-requested`, `backup-completed`,
+  /// The current catalog is `join-requested`, `backup-completed`,
   /// `backup-failed`, `catalog-reset`, `episode-arrived`, `episode-downloaded`,
   /// `feed-disabled`, `subscription-failed`, `gpodder-device-removed`,
-  /// `review-ready`, `import-completed`, `playlist-synced`, `job-finished`,
-  /// `job-failed`, `tool-task-failed`, and `health-fix-finished`. The last four
-  /// reach the account that started the work: a catalog job (a scan, an
-  /// analysis, an enrichment or organize run, emptying the trash) finished or
-  /// failed, a book merge or split or a CUE split failed or stopped for good
-  /// (parked), a URL download or a file restore failed, or a playlist sync
-  /// asked for with Sync now failed (one whose playlist or binding was removed
-  /// meanwhile files nothing), or a health fix finished. Work the server
-  /// started on its own schedule notifies nobody, backups apart.
-  /// `backup-failed` also says that a backup could not take everything it was
-  /// asked for, naming what it saved and what it missed. `catalog-reset` says
-  /// the server built a new catalog because the old one's schema was another
-  /// release's; its body counts the libraries added from the console, which the
-  /// audit log names. `subscription-failed` says a podcast app syncing over
-  /// gpodder asked for a feed that will not subscribe, or that still could not
-  /// be fetched after a week of tries, or asked to change the subscriptions of
-  /// an account that may not follow or manage podcasts; one sync names at most
-  /// five feeds the inbox has not named in the last thirty days and counts the
-  /// rest in one more, and an account's refusal is said once in thirty days for
-  /// each device. `gpodder-device-removed` says a new podcast app device took
-  /// the slot of the least recently seen of the account's fifty, and that what
-  /// it kept followed stays followed; a day's first three name the device, and
-  /// one more says others went.
+  /// `review-ready`, `import-completed`, `playlist-synced`, `invite-used`,
+  /// `job-finished`, `job-failed`, `tool-task-failed`, and
+  /// `health-fix-finished`. The last four reach the account that started the
+  /// work: a catalog job (a scan, an analysis, an enrichment or organize run,
+  /// emptying the trash) finished or failed, a book merge or split or a CUE
+  /// split failed or stopped for good (parked), a URL download or a file
+  /// restore failed, or a playlist sync asked for with Sync now failed (one
+  /// whose playlist or binding was removed meanwhile files nothing), or a
+  /// health fix finished. Work the server started on its own schedule notifies
+  /// nobody, backups apart. `backup-failed` also says that a backup could not
+  /// take everything it was asked for, naming what it saved and what it missed.
+  /// `invite-used` reaches the administrator who made the invite somebody
+  /// joined by. `catalog-reset` says the server built a new catalog because the
+  /// old one's schema was another release's; its body counts the libraries
+  /// added from the console, which the audit log names. `subscription-failed`
+  /// says a podcast app syncing over gpodder asked for a feed that will not
+  /// subscribe, or that still could not be fetched after a week of tries, or
+  /// asked to change the subscriptions of an account that may not follow or
+  /// manage podcasts; one sync names at most five feeds the inbox has not named
+  /// in the last thirty days and counts the rest in one more, and an account's
+  /// refusal is said once in thirty days for each device.
+  /// `gpodder-device-removed` says a new podcast app device took the slot of
+  /// the least recently seen of the account's fifty, and that what it kept
+  /// followed stays followed; a day's first three name the device, and one more
+  /// says others went.
   Future<List<NotifyEvent>> listNotificationEvents();
 
   /// `GET /users/me/notification-targets`: List the caller's notification
@@ -150,7 +152,7 @@ abstract interface class NotificationsApi {
   /// targets.
   ///
   /// The server-scope notification targets: administrator-managed destinations
-  /// that receive server-operations events (signup requests, backup outcomes).
+  /// that receive server-operations events (requests to join, backup outcomes).
   /// Administrators only. `config` is returned verbatim, service tokens
   /// included, the same documented round-trip decision the admin configuration
   /// surface has always made; it is sealed at rest. Unpaginated: the per-kind
@@ -223,7 +225,7 @@ abstract interface class NotificationsApi {
   ///
   /// Rows are pruned by age, read from `updatedAt`, and by a per-account cap,
   /// so the inbox is recent history rather than an audit log; an unresolved
-  /// `review-ready` or `signup-requested` row is never pruned, since what it
+  /// `review-ready` or `join-requested` row is never pruned, since what it
   /// reports is still open.
   Future<ServerNotificationPage> listMyNotifications({
     String? cursor,

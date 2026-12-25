@@ -36,15 +36,16 @@ func TestAccountUpdateEmitsOnlyForRightsChanges(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading the delta: %v", err)
 	}
-	if len(delta.Events) != 1 || delta.Events[0].Kind != eventAccount {
-		t.Fatalf("events = %+v, want one account marker", delta.Events)
+	// An administrator now, so their People screen hears of it too.
+	if len(delta.Events) != 2 || delta.Events[0].Kind != eventAccount || delta.Events[1].Kind != eventPeople {
+		t.Fatalf("events = %+v, want an account and a people marker", delta.Events)
 	}
 	if delta.Events[0].PID != "" {
 		t.Fatalf("the account marker carried pid %q, want none", delta.Events[0].PID)
 	}
 
 	// A display name is not a right: nothing gates on it, so nothing
-	// re-reads the session for it.
+	// re-reads the session for it. The list of accounts shows it.
 	since = delta.NextSince
 	name := "Listener"
 	if _, err := svc.Identity.UpdateAccount(ctx, acct.User.ID, AccountUpdate{
@@ -56,8 +57,8 @@ func TestAccountUpdateEmitsOnlyForRightsChanges(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading the delta: %v", err)
 	}
-	if len(delta.Events) != 0 {
-		t.Fatalf("a rename emitted %+v, want nothing", delta.Events)
+	if len(delta.Events) != 1 || delta.Events[0].Kind != eventPeople {
+		t.Fatalf("a rename emitted %+v, want a people marker alone", delta.Events)
 	}
 
 	// Writing the same roles back changes nothing either.
@@ -88,14 +89,14 @@ func TestAccountUpdateEmitsOnlyForRightsChanges(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading the delta: %v", err)
 	}
-	if len(delta.Events) != 1 || delta.Events[0].Kind != eventAccount {
-		t.Fatalf("events = %+v, want one account marker", delta.Events)
+	if len(delta.Events) != 2 || delta.Events[0].Kind != eventAccount || delta.Events[1].Kind != eventPeople {
+		t.Fatalf("events = %+v, want an account and a people marker", delta.Events)
 	}
 }
 
 // Every re-resolution that rebuilds a caller from a bare id (queue
 // hydration, player progress, the media-art resolver, a share's owner)
-// refuses a disabled or pending account.
+// refuses a disabled account.
 func TestDisabledUserFailsEveryUserCtxByIDCall(t *testing.T) {
 	t.Parallel()
 	ctx, svc, admin := newCatalogFixture(t)
@@ -133,17 +134,6 @@ func TestDisabledUserFailsEveryUserCtxByIDCall(t *testing.T) {
 	}
 	if _, err := svc.Playback.QueueEntries(ctx, id, []string{track}); err != nil {
 		t.Errorf("QueueEntries after re-enabling: %v", err)
-	}
-
-	pending, err := svc.Identity.CreateAccount(ctx, AccountCreate{Username: "applicant", Password: "correct-horse", Pending: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.Grants.UserCtxByID(ctx, pending.User.ID); KindOf(err) != KindNotFound {
-		t.Errorf("UserCtxByID for a pending account = %v, want not-found", err)
-	}
-	if svc.Grants.UserSharedOutputsAllowed(pending.User.ID) {
-		t.Error("a pending account may drive shared outputs")
 	}
 }
 

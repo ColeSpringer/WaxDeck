@@ -16,12 +16,12 @@ import 'package:waxdeck/src/admin/notifications_screen.dart';
 import 'package:waxdeck/src/admin/schedules_screen.dart';
 import 'package:waxdeck/src/admin/server_settings_screen.dart';
 import 'package:waxdeck/src/admin/trash_screen.dart';
-import 'package:waxdeck/src/admin/user_edit_screen.dart';
-import 'package:waxdeck/src/admin/users_screen.dart';
+import 'package:waxdeck/src/admin/person_edit_screen.dart';
+import 'package:waxdeck/src/admin/people_screen.dart';
 import 'package:waxdeck/src/auth/connect_server_screen.dart';
 import 'package:waxdeck/src/auth/login_screen.dart';
 import 'package:waxdeck/src/auth/setup_screen.dart';
-import 'package:waxdeck/src/auth/signup_screen.dart';
+import 'package:waxdeck/src/auth/join_screen.dart';
 import 'package:waxdeck/src/books/book_bucket_screen.dart';
 import 'package:waxdeck/src/books/book_dimension.dart';
 import 'package:waxdeck/src/books/book_screen.dart';
@@ -215,11 +215,12 @@ final _locations = <String, Type>{
   // opens. A query, so the one route answers both.
   WaxRoute.organizePreviewOwn: OrganizeScreen,
   WaxRoute.adminEnrichment: EnrichmentScreen,
-  WaxRoute.users: UsersScreen,
-  // The same screen on its signup requests, where a signup notification
-  // lands, and on its invites. A query, so the one route answers all three.
-  WaxRoute.userRequests: UsersScreen,
-  WaxRoute.userInvites: UsersScreen,
+  WaxRoute.people: PeopleScreen,
+  // The same screen on one of its sections. A query, so the one route
+  // answers them all.
+  WaxRoute.peopleRequests: PeopleScreen,
+  WaxRoute.peopleInvites: PeopleScreen,
+  WaxRoute.peopleAccounts: PeopleScreen,
   WaxRoute.adminShares: AdminSharesScreen,
   WaxRoute.adminSettings: ServerSettingsScreen,
   WaxRoute.adminNotifications: AdminNotificationsScreen,
@@ -247,7 +248,7 @@ final _payloadRoutes = <String, String>{
   WaxRoute.remote: WaxRoute.home,
   WaxRoute.playlistRules: WaxRoute.playlists,
   WaxRoute.playlistEdit('pl-1'): WaxRoute.playlist('pl-1'),
-  WaxRoute.userEdit: WaxRoute.users,
+  WaxRoute.personEdit: WaxRoute.people,
 };
 
 /// Locations the table declares beneath another one, and so the only
@@ -304,12 +305,12 @@ final _stackedInShell = <String>{
   WaxRoute.healthRule('missing-artwork'),
 };
 
-/// The view the users screen on screen shows, by its segment's name.
-String _usersView(WidgetTester tester) => tester
-    .widget<WaxSegmented>(
+/// What the People screen on screen shows, by its chip's name.
+String _peopleShown(WidgetTester tester) => tester
+    .widget<FilterChipRow>(
       find.descendant(
-        of: find.byType(UsersScreen),
-        matching: find.byType(WaxSegmented),
+        of: find.byType(PeopleScreen),
+        matching: find.byType(FilterChipRow),
       ),
     )
     .selected;
@@ -474,7 +475,7 @@ Future<void> _expectMessageReached(
 /// server with no accounts lands) and whether that is such a server.
 final _publicScreens = <(String?, Type, bool)>[
   (WaxRoute.login, LoginScreen, false),
-  (WaxRoute.signup, SignupScreen, false),
+  (WaxRoute.join, JoinScreen, false),
   (WaxRoute.serverConnect, ConnectServerScreen, false),
   (null, SetupScreen, true),
 ];
@@ -537,9 +538,9 @@ final _pushedScreens = <(String, String, Object?, Type)>[
     RuleEditorScreen,
   ),
   (
-    WaxRoute.userEdit,
-    WaxRoute.users,
-    UserEditArgs(
+    WaxRoute.personEdit,
+    WaxRoute.people,
+    PersonEditArgs(
       user: UserAccount(
         id: 'us-3',
         username: 'merry',
@@ -548,7 +549,7 @@ final _pushedScreens = <(String, String, Object?, Type)>[
         libraryAccess: const LibraryAccess(mode: 'all'),
       ),
     ),
-    UserEditScreen,
+    PersonEditScreen,
   ),
 ];
 
@@ -755,49 +756,55 @@ void main() {
     }
   });
 
-  testWidgets('the users location opens on the view it names', (tester) async {
+  testWidgets('the people location opens on the section it names', (
+    tester,
+  ) async {
     final router = await _pumpApp(tester);
 
-    router.go(WaxRoute.userRequests);
+    router.go(WaxRoute.peopleRequests);
     await tester.pumpAndSettle();
-    expect(_usersView(tester), WaxRoute.usersRequestsView);
-    router.go(WaxRoute.userInvites);
+    expect(_peopleShown(tester), 'requests');
+    router.go(WaxRoute.peopleInvites);
     await tester.pumpAndSettle();
-    expect(_usersView(tester), WaxRoute.usersInvitesView);
+    expect(_peopleShown(tester), 'invites');
 
-    // One page under every query, so the view follows the location.
-    router.go(WaxRoute.users);
+    // One page under every query, so what is shown follows the location.
+    router.go(WaxRoute.people);
     await tester.pumpAndSettle();
-    expect(_usersView(tester), 'users');
-    router.go(WaxRoute.userRequests);
+    expect(_peopleShown(tester), 'all');
+    router.go(WaxRoute.peopleRequests);
     await tester.pumpAndSettle();
-    expect(_usersView(tester), WaxRoute.usersRequestsView);
+    expect(_peopleShown(tester), 'requests');
   });
 
-  testWidgets('a users view chosen by tap is the location, and a reload of '
-      'it opens that view', (tester) async {
-    final router = await _pumpApp(tester);
-    router.go(WaxRoute.users);
-    await tester.pumpAndSettle();
+  testWidgets(
+    'a section of People chosen by tap is the location, and a reload of '
+    'it opens that section',
+    (tester) async {
+      final router = await _pumpApp(tester);
+      router.go(WaxRoute.people);
+      await tester.pumpAndSettle();
 
-    await tester.tap(
-      find.descendant(
-        of: find.byType(WaxSegmented),
-        matching: find.text('Invites'),
-      ),
-    );
-    await tester.pumpAndSettle();
-    final location = router.routerDelegate.currentConfiguration.uri.toString();
-    expect(location, WaxRoute.userInvites);
-    expect(_usersView(tester), WaxRoute.usersInvitesView);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(FilterChipRow),
+          matching: find.text('Invited'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final location = router.routerDelegate.currentConfiguration.uri
+          .toString();
+      expect(location, WaxRoute.peopleInvites);
+      expect(_peopleShown(tester), 'invites');
 
-    // A reload: a fresh app, opened at the location the tap wrote.
-    await tester.pumpWidget(const SizedBox());
-    tester.platformDispatcher.defaultRouteNameTestValue = location;
-    addTearDown(tester.platformDispatcher.clearDefaultRouteNameTestValue);
-    await _pumpApp(tester);
-    expect(_usersView(tester), WaxRoute.usersInvitesView);
-  });
+      // A reload: a fresh app, opened at the location the tap wrote.
+      await tester.pumpWidget(const SizedBox());
+      tester.platformDispatcher.defaultRouteNameTestValue = location;
+      addTearDown(tester.platformDispatcher.clearDefaultRouteNameTestValue);
+      await _pumpApp(tester);
+      expect(_peopleShown(tester), 'invites');
+    },
+  );
 
   testWidgets('a listing reads the scope its location states', (tester) async {
     // A /music listing is music, whatever its handle; a link whose medium
@@ -1010,7 +1017,7 @@ void main() {
     final router = await _pumpApp(tester);
     final table = router.configuration;
     for (final (under, pushed) in <(String, String)>[
-      (WaxRoute.users, WaxRoute.userEdit),
+      (WaxRoute.people, WaxRoute.personEdit),
       (WaxRoute.home, WaxRoute.tracks),
       (WaxRoute.playlists, WaxRoute.playlistRules),
       (WaxRoute.playlist('pl-1'), WaxRoute.playlistEdit('pl-1')),

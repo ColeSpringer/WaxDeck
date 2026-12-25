@@ -88,10 +88,9 @@ const baselineSchema = `
 	-- (waxbin_user_pid) is created at provisioning; WaxDeck is the sole
 	-- identity authority and WaxBin stores no credentials. username_ci
 	-- carries the case-insensitive uniqueness the login path matches
-	-- on. pending marks signup-awaiting-approval accounts; the perm_
-	-- block is the granular permission set; upload rights live on the
-	-- user row (quota use derives from live upload rows); tag_rules is
-	-- a JSON {allow, deny} document read whole, like prefs.
+	-- on. The perm_ block is the granular permission set; upload rights
+	-- live on the user row (quota use derives from live upload rows);
+	-- tag_rules is a JSON {allow, deny} document read whole, like prefs.
 	CREATE TABLE users (
 		id                 TEXT    PRIMARY KEY,
 		username           TEXT    NOT NULL,
@@ -100,7 +99,6 @@ const baselineSchema = `
 		password_hash      TEXT    NOT NULL DEFAULT '',
 		roles              TEXT    NOT NULL DEFAULT 'user',
 		disabled           INTEGER NOT NULL DEFAULT 0,
-		pending            INTEGER NOT NULL DEFAULT 0,
 		library_access     TEXT    NOT NULL DEFAULT 'all',
 		perm_download      INTEGER NOT NULL DEFAULT 1,
 		perm_delete        INTEGER NOT NULL DEFAULT 0,
@@ -191,9 +189,12 @@ const baselineSchema = `
 		created_at_ns INTEGER NOT NULL,
 		expires_at_ns INTEGER NOT NULL
 	);
+	-- A code is for an account, or for the request to join of somebody
+	-- who may not have one yet, which its exchange then says.
 	CREATE TABLE oidc_codes (
 		code_hash     BLOB    PRIMARY KEY,
-		user_id       TEXT    NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		user_id       TEXT    REFERENCES users(id) ON DELETE CASCADE,
+		request_id    TEXT    REFERENCES join_requests(id) ON DELETE CASCADE,
 		challenge     TEXT    NOT NULL DEFAULT '',
 		created_at_ns INTEGER NOT NULL,
 		expires_at_ns INTEGER NOT NULL
@@ -1051,12 +1052,21 @@ const baselineSchema = `
 	CREATE INDEX health_index_worst ON health_index (rule_count DESC, title, item_pid);
 
 	-- The administration surface. Invites store only a token hash (the
-	-- token itself is shown once, at creation) plus the account shape
-	-- they admit. audit_log is the admin-action record: actor and
-	-- target names are denormalized at write time so entries outlive
-	-- renames and deletions, and it is deliberately separate from
-	-- event_log (which is the per-user sync stream; admin actions must
-	-- never leak into client sync deltas). backups catalogs the archive
+	-- token itself is shown once, when it is made) plus the account shape
+	-- they admit; lifetime_days is how long a new link of one works, and
+	-- invite_redemptions who joined by it, under the name they took, which
+	-- outlives their account. join_requests are people without an account:
+	-- one is made only when a request is approved. A waiting request has
+	-- its name to itself, against accounts too, which the account insert
+	-- asks. A declined one keeps its password hash, so its owner is told
+	-- at sign-in, and a decided one goes after a while.
+	-- join_request_secrets are what the person reads the outcome by, one
+	-- for each page a single sign-on landed them on. audit_log is the
+	-- admin-action record: actor and target names are denormalized at
+	-- write time so entries outlive renames and deletions, and it is
+	-- deliberately separate from event_log (which is the per-user sync
+	-- stream; admin actions must never leak into client sync deltas).
+	-- backups catalogs the archive
 	-- files in the backup folder, one row a run ("origin" because
 	-- "trigger" is an SQL keyword); contents is the JSON of what the run
 	-- was asked for and what became of each part, whose file an earlier
@@ -1074,10 +1084,47 @@ const baselineSchema = `
 		max_uses           INTEGER NOT NULL DEFAULT 1,
 		used_count         INTEGER NOT NULL DEFAULT 0,
 		revoked            INTEGER NOT NULL DEFAULT 0,
+		lifetime_days      INTEGER NOT NULL DEFAULT 0,
 		expires_at_ns      INTEGER NOT NULL DEFAULT 0,
+		created_by_id      TEXT    NOT NULL DEFAULT '',
 		created_by         TEXT    NOT NULL DEFAULT '',
 		created_at_ns      INTEGER NOT NULL
 	);
+	CREATE TABLE invite_redemptions (
+		id           INTEGER PRIMARY KEY,
+		invite_id    TEXT    NOT NULL REFERENCES invites(id) ON DELETE CASCADE,
+		user_id      TEXT    NOT NULL,
+		username     TEXT    NOT NULL,
+		joined_at_ns INTEGER NOT NULL
+	);
+	CREATE INDEX invite_redemptions_invite ON invite_redemptions (invite_id, id);
+	CREATE TABLE join_requests (
+		id            TEXT    PRIMARY KEY,
+		username      TEXT    NOT NULL,
+		username_ci   TEXT    NOT NULL,
+		display_name  TEXT    NOT NULL DEFAULT '',
+		password_hash TEXT    NOT NULL DEFAULT '',
+		note          TEXT    NOT NULL DEFAULT '',
+		provider      TEXT    NOT NULL DEFAULT '',
+		subject       TEXT    NOT NULL DEFAULT '',
+		email         TEXT    NOT NULL DEFAULT '',
+		state         TEXT    NOT NULL DEFAULT 'waiting',
+		reason        TEXT    NOT NULL DEFAULT '',
+		user_id       TEXT    REFERENCES users(id) ON DELETE CASCADE,
+		decided_by    TEXT    NOT NULL DEFAULT '',
+		created_at_ns INTEGER NOT NULL,
+		decided_at_ns INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE UNIQUE INDEX join_requests_name ON join_requests (username_ci) WHERE state = 'waiting';
+	CREATE UNIQUE INDEX join_requests_identity ON join_requests (provider, subject) WHERE provider <> '';
+	CREATE INDEX join_requests_state ON join_requests (state, created_at_ns, id);
+	CREATE INDEX join_requests_user ON join_requests (user_id) WHERE user_id IS NOT NULL;
+	CREATE TABLE join_request_secrets (
+		id          INTEGER PRIMARY KEY,
+		request_id  TEXT    NOT NULL REFERENCES join_requests(id) ON DELETE CASCADE,
+		secret_hash BLOB    NOT NULL UNIQUE
+	);
+	CREATE INDEX join_request_secrets_request ON join_request_secrets (request_id, id);
 	CREATE TABLE audit_log (
 		id            INTEGER PRIMARY KEY AUTOINCREMENT,
 		actor_id      TEXT    NOT NULL DEFAULT '',

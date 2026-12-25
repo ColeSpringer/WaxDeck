@@ -2,8 +2,8 @@
 
 Running WaxDeck for a household means letting people in, keeping the
 server healthy, and being able to undo mistakes. This page covers the
-administration surface: accounts and permissions, signup requests and
-invites, the audit log, backups and restore, scheduled jobs, the
+administration surface: accounts and permissions, invites and requests
+to join, the audit log, backups and restore, scheduled jobs, the
 trash, upload oversight, read-only mode, transcoding and transfer
 limits, Prometheus metrics, and moving in from another server.
 
@@ -46,7 +46,7 @@ filter chips and the one on its sidebar row included.
 
 ## Accounts, roles, and permissions
 
-Accounts are managed in the admin console (Users) or over the API. The
+Accounts are managed in the admin console (People) or over the API. The
 editor also carries a **Child account preset**: one press sets no
 explicit content, no deleting, downloading, or uploading, and a deny
 rule for advisory-tagged tracks, and everything it set stays editable.
@@ -174,21 +174,56 @@ of a playlist it left behind, if it did; the request that then finds the
 copy says what became of it, removed or kept, by id. An administrator may
 delete any shared playlist, but only its owner edits it.
 
-## Signup requests and invites
+## Inviting people, and requests to join
 
-Out of the box, accounts are admin-created. Two self-serve doors can
-be opened:
+Accounts, invites and requests are all under Admin > People. **Add
+person** there does one of two things:
 
-- **Open signup** (Settings > Server): registrations land as pending
-  requests. A pending account cannot log in until an administrator
-  approves it - approval assigns the role, library access, and
-  permissions in the same step. Rejection deletes the request and
-  frees the username. New requests raise a `signup-requested`
-  notification.
-- **Invites** (Users > Invites): an invite link token pre-approves
-  signup with a chosen shape. The token is shown exactly once at
-  creation; invites can be single- or multi-use, can expire, and can
-  be revoked. Invites work whether or not open signup is enabled.
+- **Invite link**: a link to send. Whoever opens it picks a name and a
+  password and is signed in at once, with the role, libraries, uploads
+  and permissions the invite was made with. It is for one person and
+  seven days unless you say otherwise. The link is shown once, with a QR
+  code to scan from a phone.
+- **Create account**: a name and a password, typed or made for you, to
+  hand over yourself.
+
+The link starts with `WAXDECK_PUBLIC_BASE` where that is set, else with
+the address you have the app open at, which may only work on your own
+network. What lets somebody in is the part after the `#`. A browser never
+sends that part, so it is in no proxy's log.
+
+An invite says who joined by it, and whoever made it is told. It can be
+given more time or more uses, which brings back one that ran out under
+the same link, or a new link, which stops the old one. Revoking ends it
+for good and deleting takes its record away. The accounts it made stay.
+An invite works for as long as whoever made it is an administrator: it
+stops when their account is disabled, deleted or loses the role.
+
+**Requests to join** are off until you switch on "People can ask to join"
+(Settings, Server). Somebody without an invite can then ask from the
+sign-in screen, with a line that says who they are. A request is not an
+account: its name and password open nothing until an administrator
+approves it under People, and what the account may do is chosen there.
+Declining can carry a message, which the person reads where they follow
+their request and when they try to sign in. A declined request stays
+under **Declined requests** on the same page for thirty days and can be
+approved in that time, though its name is free for somebody else at once.
+Sending an invite to somebody who asked works too: joining with the name
+and password they asked with settles their request. No more than 20
+requests wait at a time (a setting beside the switch, 0 for any number),
+and one address that asks five times within fifteen minutes has to wait
+before it asks again.
+
+**Single sign-on** gives whoever your provider signs in an account the
+first time. With "Approve new single sign-on accounts" on (Settings,
+Server), somebody new becomes a request instead. Members of
+`WAXDECK_OIDC_ADMIN_GROUP` never wait. With `WAXDECK_OIDC_GROUPS_CLAIM`
+set, the provider says at every sign-in who is an administrator, whatever
+was chosen when they were approved.
+
+Every administrator's inbox holds one entry that counts who is waiting,
+and the `join-requested` event sends each request to a phone or a chat
+room (see [notifications](playlists-radio-and-integrations.md#notifications)).
 
 ## The audit log
 
@@ -218,13 +253,14 @@ many were deleted, and how many public links ended with the account; a
 deletion that stopped records what it had done first, with `failed`, the
 reason, and `fixedCopyLeft` when a copy of a playlist could not be taken
 back, and a later one that finds such a copy names it in
-`fixedCopiesRemoved` or `fixedCopiesKept`. An approval (`user.approve`)
-records everything it left the account holding (roles, library access,
-uploads and permissions), a revoked invite
-(`invite.revoke`) is named by its note, and an account that signs up or
-asks to join (`user.signup`, `user.request`) is the actor of its own
-entry; a signup by invite also names the invite and the administrator
-who made it (`invitedBy`). Server notification target
+`fixedCopiesRemoved` or `fixedCopiesKept`. An approved request
+(`user.approve`) records everything the account got (roles, library
+access, uploads and permissions) and a declined one (`join.decline`) the
+message sent with it. Somebody who joins by an invite or asks to join
+(`user.join`, `join.request`) is the actor of their own entry, and the
+first names the invite and the administrator who made it (`invitedBy`).
+An invite's own entries (`invite.create`, `.update`, `.reissue`,
+`.revoke`, `.delete`) name it by its note. Server notification target
 changes (`notification-target.create`, `.update`, `.delete`) name the
 kind and label, never the address or its secrets. The library switches
 (`library.read-only`, `library.folder-fallback`, `library.matching`,
@@ -1116,7 +1152,7 @@ held to any of these.
 Set `WAXDECK_METRICS_TOKEN` to enable `GET /metrics` (Prometheus text
 format), authenticated by that bearer token; without the token the
 endpoint stays disabled. Metrics cover Go runtime health, accounts and
-sessions, pending signup requests, listen sessions, active background
+sessions, requests to join, listen sessions, active background
 tasks, outbox depths, in-flight transcode sessions, and how many of
 those are gapless queues.
 

@@ -5,11 +5,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:waxdeck/src/admin/backups_screen.dart';
-import 'package:waxdeck/src/admin/user_edit_screen.dart';
-import 'package:waxdeck/src/admin/users_screen.dart';
+import 'package:waxdeck/src/admin/person_edit_screen.dart';
+import 'package:waxdeck/src/admin/people_screen.dart';
 import 'package:waxdeck/src/auth/auth_controller.dart';
 import 'package:waxdeck/src/auth/login_screen.dart';
-import 'package:waxdeck/src/auth/signup_screen.dart';
+import 'package:waxdeck/src/auth/join_screen.dart';
 import 'package:waxdeck/src/books/book_screen.dart';
 import 'package:waxdeck/src/books/books_screen.dart';
 import 'package:waxdeck/src/downloads/downloads_screen.dart';
@@ -888,13 +888,13 @@ void main() {
     var answered = false;
     Object? answer = 'unanswered';
     unawaited(
-      _router(container).push<String>(WaxRoute.signup).then((value) {
+      _router(container).push<String>(WaxRoute.join).then((value) {
         answered = true;
         answer = value;
       }),
     );
     await tester.pumpAndSettle();
-    expect(find.byType(SignupScreen), findsOneWidget);
+    expect(find.byType(JoinScreen), findsOneWidget);
 
     await _back(tester);
 
@@ -904,38 +904,37 @@ void main() {
     expect(_location(container), WaxRoute.login);
   });
 
-  testWidgets('back from signup over a login carrying where it was asked for '
-      'keeps that', (tester) async {
-    // Signed out on a deep link: the redirect carries it into the form.
-    tester.platformDispatcher.defaultRouteNameTestValue = WaxRoute.musicTracks;
-    addTearDown(tester.platformDispatcher.clearDefaultRouteNameTestValue);
-    final container = await pumpWholeApp(
-      tester,
-      container: appContainer(),
-      disableAnimations: true,
-    );
-    final login = _location(container);
-    expect(Uri.parse(login).queryParameters[WaxRoute.fromParam], isNotNull);
+  testWidgets(
+    'back from the Join page over a login carrying where it was asked for '
+    'keeps that',
+    (tester) async {
+      // Signed out on a deep link: the redirect carries it into the form.
+      tester.platformDispatcher.defaultRouteNameTestValue =
+          WaxRoute.musicTracks;
+      addTearDown(tester.platformDispatcher.clearDefaultRouteNameTestValue);
+      final container = await pumpWholeApp(
+        tester,
+        container: appContainer(),
+        disableAnimations: true,
+      );
+      final login = _location(container);
+      expect(Uri.parse(login).queryParameters[WaxRoute.fromParam], isNotNull);
+      final username = find.bySemanticsIdentifier(SemanticsIds.loginUsername);
+      await tester.enterText(username, 'sam');
 
-    // The way the login screen opens it.
-    var answered = false;
-    Object? answer = 'unanswered';
-    unawaited(
-      _router(container).push<String>(WaxRoute.signup).then((value) {
-        answered = true;
-        answer = value;
-      }),
-    );
-    await tester.pumpAndSettle();
-    expect(find.byType(SignupScreen), findsOneWidget);
+      // Over the form, not in its place: nothing outside a session is
+      // recorded for back, which would leave the app.
+      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.joinOpen));
+      await tester.pumpAndSettle();
+      expect(find.byType(JoinScreen), findsOneWidget);
 
-    await _back(tester);
+      await _back(tester);
 
-    expect(answered, isTrue, reason: 'the push has to be popped, not dropped');
-    expect(answer, isNull);
-    expect(find.byType(LoginScreen), findsOneWidget);
-    expect(_location(container), login);
-  });
+      expect(find.byType(LoginScreen), findsOneWidget);
+      expect(_location(container), login);
+      expect(find.widgetWithText(WaxTextField, 'sam'), findsOneWidget);
+    },
+  );
 
   testWidgets('a cold link pops through the pages its location declares', (
     tester,
@@ -959,12 +958,12 @@ void main() {
     Future<ProviderContainer> openEditor(WidgetTester tester) async {
       final container = await _pumpApp(tester);
       _repo(container).usersById['us-3'] = _account('us-3', 'merry');
-      await _go(tester, container, WaxRoute.users);
+      await _go(tester, container, WaxRoute.people);
       await tester.tap(
         find.bySemanticsIdentifier(SemanticsIds.userRow('us-3')),
       );
       await tester.pumpAndSettle();
-      expect(find.byType(UserEditScreen), findsOneWidget);
+      expect(find.byType(PersonEditScreen), findsOneWidget);
       return container;
     }
 
@@ -986,11 +985,11 @@ void main() {
       await _go(tester, container, WaxRoute.radio);
 
       await _back(tester, hub: true);
-      expect(find.byType(UserEditScreen), findsOneWidget);
+      expect(find.byType(PersonEditScreen), findsOneWidget);
       await save(tester, container);
 
       expect(tester.takeException(), isNull);
-      expect(find.byType(UsersScreen), findsOneWidget);
+      expect(find.byType(PeopleScreen), findsOneWidget);
       expect(
         find.bySemanticsIdentifier(SemanticsIds.userRow('us-4')),
         findsOneWidget,
@@ -1006,11 +1005,11 @@ void main() {
       await _go(tester, container, WaxRoute.tasks);
 
       await _back(tester);
-      expect(find.byType(UserEditScreen), findsOneWidget);
+      expect(find.byType(PersonEditScreen), findsOneWidget);
       await save(tester, container);
 
       expect(tester.takeException(), isNull);
-      expect(find.byType(UsersScreen), findsOneWidget);
+      expect(find.byType(PeopleScreen), findsOneWidget);
     });
 
     testWidgets('already answered is not answered again', (tester) async {
@@ -1023,11 +1022,11 @@ void main() {
       await tester.pump();
 
       await _back(tester, hub: true);
-      expect(find.byType(UserEditScreen), findsOneWidget);
+      expect(find.byType(PersonEditScreen), findsOneWidget);
       await save(tester, container);
 
       expect(tester.takeException(), isNull);
-      expect(find.byType(UsersScreen), findsOneWidget);
+      expect(find.byType(PeopleScreen), findsOneWidget);
     });
   });
 
@@ -1365,10 +1364,10 @@ void main() {
       ProviderContainer container,
       String id,
     ) async {
-      await _go(tester, container, WaxRoute.users);
+      await _go(tester, container, WaxRoute.people);
       await tester.tap(find.bySemanticsIdentifier(SemanticsIds.userRow(id)));
       await tester.pumpAndSettle();
-      expect(find.byType(UserEditScreen), findsOneWidget);
+      expect(find.byType(PersonEditScreen), findsOneWidget);
     }
 
     Future<void> deleteAccount(WidgetTester tester) async {
@@ -1379,7 +1378,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('user-confirm')));
       await tester.pumpAndSettle();
-      expect(find.byType(UserEditScreen), findsNothing);
+      expect(find.byType(PersonEditScreen), findsNothing);
     }
 
     testWidgets('has its editor skipped on the way back', (tester) async {
@@ -1393,11 +1392,11 @@ void main() {
       expect(_repo(container).deletedUserIds, ['us-3']);
 
       await _back(tester);
-      expect(find.byType(UserEditScreen), findsNothing);
+      expect(find.byType(PersonEditScreen), findsNothing);
       expect(_location(container), WaxRoute.radio);
 
       await _back(tester, hub: true);
-      expect(find.byType(UserEditScreen), findsNothing);
+      expect(find.byType(PersonEditScreen), findsNothing);
     });
 
     testWidgets("leaves another account's editor to back", (tester) async {
@@ -1414,7 +1413,7 @@ void main() {
       expect(_location(container), WaxRoute.radio);
 
       await _back(tester, hub: true);
-      expect(find.byType(UserEditScreen), findsOneWidget);
+      expect(find.byType(PersonEditScreen), findsOneWidget);
     });
   });
 

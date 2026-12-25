@@ -38,14 +38,14 @@ class SessionGateInterceptor extends Interceptor {
   final SessionGate gate;
 
   /// The session's own routes, as `METHOD /path` with the spec's path
-  /// template: the session read, signing in, up and out, the token's
+  /// template: the session read, signing in, joining and out, the token's
   /// refresh, the first account's bootstrap and the OIDC sign-in. Any
   /// other route asks, under `/auth/` too.
   static const sessionRoutes = <String>{
     'GET /auth/session',
     'POST /auth/login',
     'POST /auth/logout',
-    'POST /auth/signup',
+    'POST /auth/join',
     'POST /auth/refresh',
     'GET /auth/bootstrap',
     'POST /auth/bootstrap',

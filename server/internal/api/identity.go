@@ -20,8 +20,8 @@ func (s *Server) GetBootstrapStatus(ctx context.Context, _ GetBootstrapStatusReq
 		return nil, err
 	}
 	return GetBootstrapStatus200JSONResponse{
-		Required:      required,
-		SignupEnabled: new(s.svc.Identity.SignupEnabled(ctx)),
+		Required:            required,
+		JoinRequestsEnabled: new(s.svc.Identity.JoinRequestsEnabled(ctx)),
 	}, nil
 }
 
@@ -300,9 +300,6 @@ func (s *Server) CreateUser(ctx context.Context, req CreateUserRequestObject) (C
 	}
 	acct, err := s.svc.Identity.CreateAccount(ctx, in)
 	if err != nil {
-		if service.KindOf(err) == service.KindConflict {
-			return nil, refuse(http.StatusConflict, "conflict", "username is taken")
-		}
 		return nil, err
 	}
 	s.svc.Audit.Record(ctx, userCtx(ctx), "user.create",
@@ -842,7 +839,6 @@ func userAccountJSON(acct service.Account) UserAccount {
 		Username:      u.Username,
 		Roles:         u.Roles,
 		Disabled:      u.Disabled,
-		Pending:       u.Pending,
 		CreatedAt:     u.CreatedAt,
 		UploadEnabled: u.UploadEnabled,
 		Permissions:   permissionsJSON(u.Permissions()),

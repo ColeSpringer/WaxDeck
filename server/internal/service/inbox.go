@@ -215,7 +215,7 @@ func (l *Integrations) ClearResolvedNotifications(ctx context.Context, uc *UserC
 
 // resolvingEvents are the events whose row stays open until what it
 // reports is settled, which the prune never takes while it is open.
-var resolvingEvents = []string{"review-ready", "signup-requested"}
+var resolvingEvents = []string{"review-ready", "join-requested"}
 
 // PruneNotifications drops inbox rows past the horizon and the cap.
 func (l *Integrations) PruneNotifications(ctx context.Context) {

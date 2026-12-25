@@ -240,10 +240,6 @@ func TestAccountDeletionRefusesWhatCannotTakeThePlaylists(t *testing.T) {
 	if _, err := svc.Identity.UpdateAccount(ctx, away.User.ID, AccountUpdate{Disabled: &off}); err != nil {
 		t.Fatal(err)
 	}
-	pending, err := svc.Identity.CreateAccount(ctx, AccountCreate{Username: "applicant", Password: "correct-horse", Pending: true})
-	if err != nil {
-		t.Fatal(err)
-	}
 	roadTrip := playlistAs(t, ctx, svc, samCtx, "Road trip", "shared", pids)
 
 	for name, opts := range map[string]AccountDeletion{
@@ -252,7 +248,6 @@ func TestAccountDeletionRefusesWhatCannotTakeThePlaylists(t *testing.T) {
 		"an unknown recipient":      {TransferTo: "us-01JZX5N8QW3F4V9T2B7KDNOBODY"},
 		"the account being deleted": {TransferTo: sam.User.ID},
 		"a disabled recipient":      {TransferTo: away.User.ID},
-		"a pending recipient":       {TransferTo: pending.User.ID},
 	} {
 		if _, err := svc.Identity.DeleteAccount(ctx, admin, sam.User.ID, opts); KindOf(err) != KindInvalid {
 			t.Errorf("%s: err = %v (kind %q), want invalid", name, err, KindOf(err))

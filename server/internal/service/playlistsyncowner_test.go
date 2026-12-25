@@ -26,11 +26,11 @@ func (listingSource) PlaylistSnapshot(context.Context, string, syncsource.Snapsh
 	return nil, errors.New("not used")
 }
 
-// syncOwner opens an account, pending or not, and a playlist of its own
-// bound to a source whose interval has run out.
-func syncOwner(t *testing.T, ctx context.Context, svc *Library, name string, pending bool) (userID, apiPlaylistPID string) {
+// syncOwner opens an account and a playlist of its own bound to a source
+// whose interval has run out.
+func syncOwner(t *testing.T, ctx context.Context, svc *Library, name string) (userID, apiPlaylistPID string) {
 	t.Helper()
-	acct, uc := memberAs(t, ctx, svc, AccountCreate{Username: name, Pending: pending})
+	acct, uc := memberAs(t, ctx, svc, AccountCreate{Username: name})
 	apiPlaylistPID = playlistAs(t, ctx, svc, uc, name+"'s tapes", "private", nil)
 	_, bare, _ := parseAPIPID(apiPlaylistPID)
 	now := time.Now().UnixNano()
@@ -47,13 +47,12 @@ func syncOwner(t *testing.T, ctx context.Context, svc *Library, name string, pen
 
 // The sweep queues a due binding's sync under the playlist's owner, and
 // queues nothing for an owner who cannot sign in: the same question every
-// other path that acts for an account asks, pending accounts included.
+// other path that acts for an account asks.
 func TestTheSyncSweepQueuesOnlyForAnOwnerWhoCanSignIn(t *testing.T) {
 	t.Parallel()
 	ctx, svc, _ := newCatalogFixtureWith(t, catalogFixtureOptions{sources: []source.Provider{listingSource{}}})
-	live, livePlaylist := syncOwner(t, ctx, svc, "live", false)
-	disabled, disabledPlaylist := syncOwner(t, ctx, svc, "disabled", false)
-	_, pendingPlaylist := syncOwner(t, ctx, svc, "pending", true)
+	live, livePlaylist := syncOwner(t, ctx, svc, "live")
+	disabled, disabledPlaylist := syncOwner(t, ctx, svc, "disabled")
 	off := true
 	if _, err := svc.Identity.UpdateAccount(ctx, disabled, AccountUpdate{Disabled: &off}); err != nil {
 		t.Fatal(err)
@@ -68,10 +67,8 @@ func TestTheSyncSweepQueuesOnlyForAnOwnerWhoCanSignIn(t *testing.T) {
 	if task.UserID != live {
 		t.Errorf("the sync runs for %q, want its owner %q", task.UserID, live)
 	}
-	for who, playlist := range map[string]string{"disabled": disabledPlaylist, "pending": pendingPlaylist} {
-		if _, err := svc.db.ActiveToolTask(ctx, taskTypePlaylistSync, playlist); !errors.Is(err, wdb.ErrNotFound) {
-			t.Errorf("a %s owner's sync = %v, want none queued", who, err)
-		}
+	if _, err := svc.db.ActiveToolTask(ctx, taskTypePlaylistSync, disabledPlaylist); !errors.Is(err, wdb.ErrNotFound) {
+		t.Errorf("a disabled owner's sync = %v, want none queued", err)
 	}
 }
 
