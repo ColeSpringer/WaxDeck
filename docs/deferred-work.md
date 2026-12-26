@@ -425,6 +425,52 @@ Every entry carries a gate tag saying what actually blocks it:
   owner left it out of the review overhaul as its natural next step, to
   be built when the owner says.
 
+- `[upstream]` **An approved download is filed under the name it came
+  with.** WaxBin lays an import out by the file's own tags, so a song
+  from the channel "Queen Official", approved to Queen's release, lands
+  in the channel's folder, and where the library has that release
+  already it starts a second album there. Waits on "An import is placed
+  by the file's own tags alone" in upstream-requests.md. With it, one
+  pure function builds both the names an approval writes and the names
+  it places the file by, so that the two cannot disagree, and the
+  suggested name and the "Title - Single" album go the same way. For a
+  release the library holds, both take the title, album artist and year
+  of the album there, not the match's, and the song joins it as the
+  approval writes them. Where that album is kept in a folder the layout
+  would not give it, the song starts one beside it, which is then merged
+  into it. "An edit cannot put a track on an album in another folder"
+  would make that one call. Meanwhile an administrator moves the file,
+  with Move into place under Health's path rule or from the Organize
+  screen.
+
+- `[decision]` **Undoing an approval leaves the song in the library.**
+  Undo puts the song's tags and cover back and marks its entry reverted,
+  which is final: the song stays, and the entry does not return to the
+  queue. The owner's decision of 2026-12-26 is that it leaves the
+  library and waits in the queue again, once WaxBin can take an import
+  back ("An import cannot be taken back" in upstream-requests.md). It
+  has turned out since that the WaxBin in use can do it in two steps, a
+  copy back to staging and a permanent delete: importing the copy brings
+  the same song back with its star, plays and playlist places (tried
+  2026-12-26). Nothing holds the file between the two, so a change
+  another program makes to it in that moment is lost. Lifts when the
+  owner says to build it that way, or when WaxBin has the one call. Undo
+  then restores the song, takes its file back to staging, marks the
+  upload staged again and returns the entry to the queue with its
+  candidates. The reverted status goes, and a download kept as delivered
+  can be undone too.
+
+- `[upstream]` **A track's start and end cannot be set.** The talking a
+  music video opens with, or the credits it ends on, stay in the song.
+  The file itself is never to be changed for this (the owner's decision
+  of 2026-12-26), so it waits on "A track cannot be given a start and an
+  end inside its own file" in upstream-requests.md. With it:
+  `PUT /items/{pid}/trim` with a start and an end in milliseconds, taken
+  by every player, stream, download, share and cast that knows a cue
+  track's window, without the refusals a shared rip needs, and a section
+  in the metadata editor with the waveform, typed times, "Use the
+  playing position" and a preview of both ends.
+
 ## Localization
 
 - `[in-repo]` **RTL is uncertified.** It rides the first Arabic or

@@ -140,8 +140,14 @@ release. Decisions:
   discard says how many.
 - **Revert** undoes an approval, or a decision that filed the tracks
   under the suggested name or marked them unofficial: it restores
-  what they read before it, in the files as well, the recording id and
-  the release ids included, and the locks the fields had. It puts back the cover the approval
+  what they read before it, in the files as well, the recording id
+  included, and the locks the fields had. The release ids come back too
+  where the tracks were an album of their own before and no other track
+  has joined it since. Otherwise a file can keep the approved ones: that
+  of a download that had no album, or of a song whose release another
+  was approved to later. A rescan with
+  **Re-read unchanged files** then gives that track the release again.
+  Revert puts back the cover the approval
   replaced, or removes one it added, and takes off an artist id the
   approval gave wherever no other track credits that artist. An artist
   the approval renamed gets back the id it held under its old name,

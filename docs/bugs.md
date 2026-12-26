@@ -14,7 +14,7 @@ List of current bugs or correctness issues. Also an area for me to keep my rambl
 
 [12-21-26] In music over pretty much all sections, there is a "Most First" button. It sorts the relavant objects from high to low based on relavant criteria but the wording doesn't make sense for all sections to have there. I think a general overhaul of those overhead sort buttons is needed for the sections (can even remove them if a sort doesn't really make sense for anything other than A-Z such as genre). (books have this same thing going on. i havent checked podcasts or radio)
 
-[12-21-26] Track metadata editor should show track length. Should be able to edit where track starts and ends.
+[12-21-26] Track metadata editor should show track length.
 
 [12-23-26] Can't open to track or album details from the minimized deck player.
 
@@ -32,4 +32,4 @@ List of current bugs or correctness issues. Also an area for me to keep my rambl
 
 [12-23-26] When adding a playlist from url, the "Make a playlist from it" should appear at the bottom instead of right underneath the text entry box. Putting it right underneath causes the entire popup to shift downward repeatedly depending on what you select. Looks better if everything just appears from the bottom.
 
-[12-25-26] After approving a song match in the review queue, the song was stored in the library under the youtube channel name rather than the artist name. (was ARTISTVEVO instead of just ARTIST)
+[12-26-26] Undoing an approval can leave the release's MusicBrainz ids in a song's file, and a rescan with "Re-read unchanged files" then puts the song back on that release. It happens to a download that had no album of its own, to a song whose release another song was approved to afterwards, and to songs of different albums approved together.
