@@ -223,11 +223,12 @@ jobs:
         run: make dart-format-check
       - name: Analyze (whole workspace)
         run: cd app && flutter analyze --no-pub
-      # The same six packages `make test-app` runs, and for the same
-      # reason the server job enumerates its ratchets: a suite that runs
-      # only on a developer box is not a gate. waxdeck_data and
-      # waxdeck_ui were missing here, so the mirror, the download
-      # manager, and every design-system test were unguarded on a PR.
+      # With flutter-app below, the same six packages `make test-app`
+      # runs, and for the same reason the server job enumerates its
+      # ratchets: a suite that runs only on a developer box is not a gate.
+      # waxdeck_data and waxdeck_ui were missing here, so the mirror, the
+      # download manager, and every design-system test were unguarded on a
+      # PR.
       - name: Test (api repository layer)
         run: cd app/packages/waxdeck_api && dart test
       - name: Test (design system)
@@ -255,8 +256,6 @@ jobs:
         run: cd app/packages/waxdeck_data && flutter test
       - name: Test (player engine, via its testing package)
         run: cd app/packages/waxdeck_player_testing && flutter test
-      - name: Test (app)
-        run: cd app/app && flutter test
       # The web build's per-device settings binding hands over the real
       # `window.localStorage`, and no VM suite can reach it - the store
       # above it is tested against a fake, and the handful of lines
@@ -264,9 +263,9 @@ jobs:
       # keeps these out of the VM sweep, so this is the run that
       # executes them.
       # Bounded on its own: the one time this hung it printed nothing
-      # for twenty minutes and ran the job into its cap. A step that
-      # fails names itself and lets the failure-only uploads run; a
-      # cancelled job does neither. A green run takes under two minutes.
+      # for twenty minutes and ran the job into its cap. A step that times
+      # out fails and is named; a job that hits its cap is only cancelled.
+      # A green run takes about three minutes.
       - name: Test (browser)
         timeout-minutes: 10
         run: cd app/app && flutter test --platform chrome test/*_web_test.dart
@@ -277,6 +276,35 @@ jobs:
           name: web-dist
           path: app/app/build/web
           if-no-files-found: error
+
+  # The app's own suite, its files dealt across runners: inside the
+  # flutter job it outgrew everything else there and ran the job into its
+  # cap, which skipped e2e as well. Not `flutter test --total-shards`,
+  # which loads every file on every shard to run a slice of each: a run
+  # compiles its files one at a time, over two seconds each. To split
+  # further, lengthen the shard list.
+  flutter-app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: Pub get (workspace root)
+        run: cd app && flutter pub get
+      - name: Test (app)
+        run: |
+          cd app/app
+          mapfile -t files < <(find test -name '*_test.dart' | LC_ALL=C sort |
+            awk 'NR % ${{ strategy.job-total }} == ${{ strategy.job-index }}')
+          flutter test "${files[@]}"
 
   # The Android release build, and then assertions about what came out
   # of it. Debug and profile builds cannot catch any of this: the two
