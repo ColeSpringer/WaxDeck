@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:ui' show Color;
 
 import 'package:audio_service/audio_service.dart';
+import 'package:flutter/foundation.dart';
 
 import 'audio_engine_port.dart';
 import 'media_session_port.dart';
@@ -118,6 +120,9 @@ class WaxDeckAudioHandler extends BaseAudioHandler implements MediaSessionPort {
   /// transport may honestly offer.
   bool _live = false;
 
+  /// Follows where playback stands, for [_keepStep].
+  StreamSubscription<Duration>? _places;
+
   /// Which row of the published queue is playing, so a head unit can
   /// highlight it.
   int? _queueIndex;
@@ -135,6 +140,11 @@ class WaxDeckAudioHandler extends BaseAudioHandler implements MediaSessionPort {
   @override
   void publish(MediaSessionItem? item) {
     _live = item?.live ?? false;
+    // Not for a station, which has no place: an engine once asked for its
+    // position tells it many times a second from then on.
+    if (item != null && !_live) {
+      _places ??= engine.positionStream.listen((_) => _keepStep());
+    }
     mediaItem.add(item == null ? null : _asMediaItem(item));
     // The controls follow what is playing - a station has nothing to
     // seek and nothing to step to - so the state is republished with it.
@@ -158,6 +168,19 @@ class WaxDeckAudioHandler extends BaseAudioHandler implements MediaSessionPort {
 
   @override
   void publishPosition() => _publishState(engine.playing);
+
+  /// Publishes the position again once the OS shows another. It counts on by
+  /// itself from the last one published, through a sound output that takes
+  /// its time to open and through a computer's sleep. The Linux plugin does
+  /// not count at all, and answers with that last one.
+  void _keepStep() {
+    if (_live) return;
+    final told = playbackState.value;
+    final counts = kIsWeb || defaultTargetPlatform != TargetPlatform.linux;
+    final apart = (counts ? told.position : told.updatePosition) - _position;
+    // Whole seconds are what it shows.
+    if (apart.abs() > const Duration(seconds: 1)) _publishState(engine.playing);
+  }
 
   @override
   void showExtra(MediaSessionExtra? extra) {

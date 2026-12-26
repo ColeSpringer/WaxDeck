@@ -980,7 +980,7 @@ void main() {
       find.bySemanticsIdentifier(SemanticsIds.listenLogClientFilter),
     );
     await tester.pumpAndSettle();
-    final options = find.byType(PopupMenuItem<String>);
+    final options = find.byWidgetPredicate((w) => w is PopupMenuItem);
     expect(options, findsOneWidget);
     expect(
       find.descendant(of: options, matching: find.text('All clients')),

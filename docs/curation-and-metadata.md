@@ -296,9 +296,10 @@ preference that is off by default). Its entry then takes its top
 candidate without waiting when that candidate is close enough and
 clearly ahead of any candidate naming a different recording; a closer
 candidate on the same recording is only another edition of it. A
-download titled "Artist - Title" under a channel's name is judged on
-the artist and title it splits into, upload and remaster notes dropped
-but anything marking another cut kept (a clean edit, 8D audio, a live
+single file titled "Artist - Title", as a download under a channel's
+name often is, is scored (its percentages included) and judged on the
+artist and title it splits into, upload and remaster notes dropped but
+anything marking another cut kept (a clean edit, 8D audio, a live
 take). The search itself, derived or typed, asks for the song alone (a
 live take is catalogued under the song's own title, and a remix is
 listed with it) and, in the same request, for the title as named,
@@ -338,6 +339,17 @@ identification incomplete: nothing is applied and it is tried again later, up to
 attempts, the last of which keeps what was found for review, with
 accepting the best match withheld as unable to rule another recording
 out.
+
+Entries are identified one at a time: what somebody is waiting on (an
+upload, a download, a rematch, a typed search, a reopened entry) goes
+ahead of what a scan found. An entry's row in the queue reads
+**Waiting to identify**, **Identifying** or **Lookup failed, retrying
+in a few minutes**. An attempt's lookups get five minutes, and a failed
+attempt is tried again after one, two, four and then eight minutes,
+five attempts in all. An entry whose every attempt failed reads
+**Could not identify**, which is not the same as finding no match:
+**Search again** starts it over, and candidates an earlier search found
+stay.
 
 ## Uploads
 

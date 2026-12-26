@@ -46,25 +46,27 @@ filter chips and the one on its sidebar row included.
 
 ## Accounts, roles, and permissions
 
-Accounts are managed in the admin console (People) or over the API. The
-editor also carries a **Child account preset**: one press sets no
-explicit content, no deleting, downloading, or uploading, and a deny
-rule for advisory-tagged tracks, and everything it set stays editable.
-Kids mode is administrator-configured - there is no separate kid-facing
-app. Every account has a role (`admin` or `user`), library
-visibility (every library, or an explicit set), and a set of
-permission toggles:
+Accounts are managed in the admin console (People) or over the API.
+Wherever you say what an account may do (editing one, making one, an
+invite, approving a request), **What they may do** offers **Member**,
+**Child** and **Administrator**. **Child** sets no explicit content, no
+deleting, downloading, or uploading, no shared outputs or podcast
+management, and a deny rule for advisory-tagged tracks, and everything
+it set stays editable. Kids mode is administrator-configured - there is
+no separate kid-facing app. Every account has a role (`admin` or
+`user`), library visibility (every library, or an explicit set), and a
+set of permission toggles:
 
-- **Upload** - bring audio into the library: chunked uploads from
-  any client, and URL acquisitions, both staged for a review
-  decision instead of landing directly. The grant carries
-  item-scoped metadata editing over what the account's uploads
-  bring in, and an optional **pending upload limit** caps how much
-  the account may hold in staging at once (acquired bytes count
-  against it too). It is a limit on the queue, not on what the
-  account has contributed: importing a staged upload into the
-  library frees the room it held, and nothing here bounds how much
-  somebody adds to the library over time.
+- **Upload** (the **May add music** switch) - bring audio into the
+  library: chunked uploads from any client, and URL acquisitions, both
+  staged for a review decision instead of landing directly. The grant
+  carries item-scoped metadata editing over what the account's uploads
+  bring in, and an optional **pending upload limit** caps how much the
+  account may hold in staging at once (acquired bytes count against it
+  too). It is a limit on the queue, not on what the account has
+  contributed: importing a staged upload into the library frees the room
+  it held, and nothing here bounds how much somebody adds to the library
+  over time.
 - **Download** - fetch original files for offline use: the app's
   downloads, the Subsonic `download` verb, and a share link's download
   offer. In the Details sheet of an item that holds copies it also
@@ -199,31 +201,33 @@ for good and deleting takes its record away. The accounts it made stay.
 An invite works for as long as whoever made it is an administrator: it
 stops when their account is disabled, deleted or loses the role.
 
-**Requests to join** are off until you switch on "People can ask to join"
-(Settings, Server). Somebody without an invite can then ask from the
-sign-in screen, with a line that says who they are. A request is not an
-account: its name and password open nothing until an administrator
-approves it under People, and what the account may do is chosen there.
-Declining can carry a message, which the person reads where they follow
-their request and when they try to sign in. A declined request stays
-under **Declined requests** on the same page for thirty days and can be
-approved in that time, though its name is free for somebody else at once.
-Sending an invite to somebody who asked works too: joining with the name
-and password they asked with settles their request. No more than 20
-requests wait at a time (a setting beside the switch, 0 for any number),
-and one address that asks five times within fifteen minutes has to wait
-before it asks again.
+**Requests to join** are off until you switch on "People can ask to
+join" (the console's Server settings). Somebody without an invite can
+then ask from the sign-in screen, with a line that says who they are. A
+request is not an account: its name and password open nothing until an
+administrator approves it under People, and what the account may do is
+chosen there. Declining can carry a message, which the person reads
+where they follow their request and when they try to sign in. A declined
+request stays under **Declined requests** on the same page for thirty
+days and can be approved in that time, though its name is free for
+somebody else at once. Sending an invite to somebody who asked works
+too: joining with the name and password they asked with settles their
+request. No more than 20 requests wait at a time (a setting beside the
+switch, 0 for any number, which never turns a single sign-on newcomer
+away), and one address that asks five times within fifteen minutes has
+to wait before it asks again.
 
 **Single sign-on** gives whoever your provider signs in an account the
-first time. With "Approve new single sign-on accounts" on (Settings,
-Server), somebody new becomes a request instead. Members of
+first time. With "Approve new single sign-on accounts" on (the console's
+Server settings), somebody new becomes a request instead. Members of
 `WAXDECK_OIDC_ADMIN_GROUP` never wait. With `WAXDECK_OIDC_GROUPS_CLAIM`
-set, the provider says at every sign-in who is an administrator, whatever
-was chosen when they were approved.
+set, the provider says at every sign-in who is an administrator,
+whatever was chosen when they were approved.
 
-Every administrator's inbox holds one entry that counts who is waiting,
-and the `join-requested` event sends each request to a phone or a chat
-room (see [notifications](playlists-radio-and-integrations.md#notifications)).
+The Admin console row in the sidebar counts who is waiting, every
+administrator's inbox holds one entry that counts them, and the
+`join-requested` event sends each request to a phone or a chat room (see
+[notifications](playlists-radio-and-integrations.md#notifications)).
 
 ## The audit log
 
@@ -518,33 +522,60 @@ naming it there.
 Things worth knowing before you take the upgrade this note is
 attached to:
 
-- **The catalog baseline moved, and only the catalog resets.** Start
+- **The server database starts over.** The baseline of `waxdeck.db`
+  moved, and it has no reset flag: the server stops with `db: this
+  database was created by a different pre-release schema baseline` until
+  the file is deleted, with its `-wal` and `-shm`. Under compose, with
+  the stack down (`make down`):
+
+  ```sh
+  docker run --rm -v waxdeck_waxdeck-data:/data debian:bookworm-slim \
+    sh -c 'rm -f /data/waxdeck.db*'
+  ```
+
+  Everything the server keeps outside the catalog goes with it: the
+  accounts, settings, sessions, app passwords, Last.fm and ListenBrainz
+  connections, share links, listening history, audiobook bookmarks,
+  podcast subscriptions, radio stations and the songs saved from them,
+  the sources of synced playlists, the review queue, notification
+  targets, organize profiles, the genre tree, and the names given to
+  libraries in the console, which go by their folder's name again.
+  Create the administrator again. What the catalog holds for a person
+  (stars, ratings, play positions, private playlists) stays with the old
+  account and reaches no new one. Media files and `secret.key` are
+  untouched.
+
+  A managed library laid out by a profile of your own falls back to the
+  built-in layout: an import is filed that way, and an organize pass
+  moves what is there to it. Before either, save the profile again
+  (**New profile** on the Organize files screen) and choose it on the
+  Libraries screen.
+- **A catalog from before its own baseline moved resets as well.** Start
   once with `WAXDECK_RESET_CATALOG=true`, as above. Under compose put it
   in `deploy/.env`, run `make up`, remove the line and run `make up`
-  again. Do not run `make reset`, which also drops the accounts.
-  WaxDeck's own `waxdeck.db` is kept. Accounts carry over, each given a
-  user in the new catalog, and so do settings and media files, which the
-  startup scan indexes again. The old catalog is set aside as
-  `<catalog>.stale-<ts>.bak`.
+  again. The flag does nothing to a catalog that is current. The old
+  catalog is set aside as `<catalog>.stale-<ts>.bak`.
 - **Before you upgrade, take out what you want to keep.** Each user
-  exports their playlists, a static one with **Export M3U** and a
-  smart one with **Export as NSP**, which keeps the rules NSP can
-  carry and names the rest first, and their podcast subscriptions
+  exports their playlists, a static one with **Export M3U** and a smart
+  one with **Export as NSP**, which keeps the rules NSP can carry and
+  names the rest first, and their podcast subscriptions
   (**Export OPML**), to bring back through **Import playlist** and
-  **Import OPML** once the new catalog has scanned. Decide every
-  entry waiting in the review queue, and discard the uploads you do
-  not want: an upload or a download not yet imported waits in the
-  data directory's `staging` folder. Empty the trash, or restore what
-  you want from it: a file left there stays in its library's
-  `.waxbin-trash` folder, which the new catalog neither lists nor
-  empties. Clear each device's downloads (**Manage downloads**,
-  **Clear all**): the new catalog numbers every item afresh, so
-  nothing a device downloaded carries over, and the old copies are not
-  reclaimed on their own (afterwards, **Forget this server...** on the
-  app's server address screen drops them).
-- **Every client re-mirrors.** The apps mirror the new catalog from
-  the start, so download again what you want offline. Sessions and app
-  passwords carry over, so nobody signs in again.
+  **Import OPML** once the new catalog has scanned. Note down your
+  organize profiles, and save a genre tree you changed: what
+  `GET /api/v1/admin/genre-tree` answers goes back as it is with a
+  `PUT`. Decide every entry waiting in the review queue, and discard the
+  uploads you do not want: an upload or a download not yet imported
+  waits in the data directory's `staging` folder. Empty the trash, or
+  restore what you want from it: a file left there stays in its
+  library's `.waxbin-trash` folder, which the new catalog neither lists
+  nor empties. Clear each device's downloads (**Manage downloads**,
+  **Clear all**): the new catalog numbers every item afresh, so nothing
+  a device downloaded carries over, and the old copies are not reclaimed
+  on their own (afterwards, **Forget this server...** on the app's
+  server address screen drops them).
+- **Every client starts over.** Sign in again, make new app passwords
+  for Subsonic and gpodder apps, and download again what you want
+  offline.
 - **Analysis starts again.** Loudness and fingerprints come back as
   the analyze schedule passes over the library (or a
   run started with `POST /api/v1/library/analyze`), and the similarity
@@ -1180,7 +1211,8 @@ metadata):
   (a key names nobody, so the username still says whose state to read).
 - **Last.fm** - scrobble history and loved tracks, read from a public
   account with this server's own Last.fm API key. Set that under
-  Settings > Scrobbling first; the import says so when it is missing.
+  Settings > Integrations, Scrobbling, first; the import says so when it
+  is missing.
 - **ListenBrainz** - listens and loved recordings, from
   listenbrainz.org or a compatible server. A user token is optional and
   only widens what the service answers with.
@@ -1333,23 +1365,23 @@ started on its own schedule notifies nobody.
 
 A finished task is a receipt, and receipts pile up on an account that
 never opens this screen. The scheduled prune clears terminal rows past
-`taskRetentionDays` (Settings > Server); the default is 30 days, and 0
-keeps them indefinitely. The same window ends the Organizer's journal,
-so an organize run older than it can no longer be undone. Only terminal
-rows go - a task still running or still waiting to be claimed is work
-in progress whatever its age - and the setting is re-read on every
-pass, so a change takes effect at the next run rather than at the next
-restart. Clearing by hand still works and is unaffected: a row's
-dismiss, or **Clear finished**, which clears your own finished tasks.
-An administrator's list shows every account's, so there the control is
-a menu of two sweeps - your own, or everyone's, which asks first and
-takes the reports other accounts have not read
+`taskRetentionDays` (the console's Server settings); the default is 30
+days, and 0 keeps them indefinitely. The same window ends the
+Organizer's journal, so an organize run older than it can no longer be
+undone. Only terminal rows go - a task still running or still waiting to
+be claimed is work in progress whatever its age - and the setting is
+re-read on every pass, so a change takes effect at the next run rather
+than at the next restart. Clearing by hand still works and is
+unaffected: a row's dismiss, or **Clear finished**, which clears your
+own finished tasks. An administrator's list shows every account's, so
+there the control is a menu of two sweeps - your own, or everyone's,
+which asks first and takes the reports other accounts have not read
 (`POST /api/v1/tools/tasks/clear-finished` with `scope` `mine`, the
 default, or `all`, which is administrators only). Running and queued
 tasks stay either way. On the Tasks screen either sweep makes a second
 call, `POST /api/v1/jobs/clear-finished`, which hides the
 administrator's own finished library jobs, for that administrator only;
-`POST /api/v1/tools/tasks/clear-finished` alone hides no catalog jobs.
-A finished library job's row has its own dismiss too, which hides that
-one job for that administrator only (`POST /api/v1/jobs/{pid}/clear`).
-The jobs themselves stay, and the prune never touches them.
+`POST /api/v1/tools/tasks/clear-finished` alone hides no catalog jobs. A
+finished library job's row has its own dismiss too, which hides that one
+job for that administrator only (`POST /api/v1/jobs/{pid}/clear`). The
+jobs themselves stay, and the prune never touches them.

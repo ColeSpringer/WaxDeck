@@ -213,7 +213,8 @@ a synced playlist: it wears no sync chip, and binding it to a source
 from its sheet, while it fills or after, makes it one. Either way a
 video the source would not deliver is left out, and so is one you
 discard in review, unless somebody else's download already put it in the
-library.
+library. A download takes a list's first 1,000 videos, and a list
+YouTube says holds more is refused with **Keep it in sync** on.
 
 The mode is the intent. **Append** only adds: new source entries join
 the end, your own edits are never touched, and a member you remove by
@@ -370,8 +371,9 @@ slogans, URLs, ads) are dropped rather than guessed at.
 Scrobbling and your own listening stats are separate questions with
 separate answers. Scrobbling needs a parseable song title and can be
 turned off; the listening record only needs the connection, so radio
-time counts toward your totals, your heatmap, and a **Top stations**
-list whatever a station's metadata says - or whether it sends any.
+time counts toward your totals, your heatmap, and the **Stations** list
+under **Top**, whatever a station's metadata says - or whether it sends
+any.
 
 A track scrobbles once it counts as a listen: half of it heard, or four
 minutes of one up to 30 minutes long. Skipping to its end is not enough,
@@ -441,11 +443,12 @@ integration, most notification services), or a UnifiedPush endpoint,
 the URL a distributor hands out, so events push without any Google
 services. Each target selects its own events (a subscribed show's new
 episode, an episode you asked for downloaded, a podcast feed disabled,
-the review queue ready, an upload or acquisition filed without review,
-a synced playlist pulling in changes or being suspended, and for an
-administrator somebody joining by their invite and the end of a library
-job or a health fix they started)
-from the server's event catalog, has
+a podcast app's subscription change refused or its device removed, the
+review queue ready, an upload or acquisition filed without review, a
+synced playlist pulling in changes or being suspended, a failed task
+such as a URL download or a book merge, and for an administrator
+somebody joining by their invite and the end of a library job or a
+health fix they started) from the server's event catalog, has
 a per-target test button that waits for the delivery and says whether
 it landed, and shows its delivery health:
 the last successful delivery, or the standing error while deliveries

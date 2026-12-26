@@ -156,10 +156,11 @@ Read by compose itself, not the server. Paths resolve beside
   `info`. Any other value refuses to start. `debug` adds one line for
   every answer an outside lookup service gives (host, path without its
   query string, status, milliseconds), which is how to see why
-  identification or a cover keeps failing. A 429 or 503 line also
-  carries the Retry-After the service sent, the wait applied before the
-  service is asked again, any X-RateLimit headers and the first 200
-  bytes of the body.
+  identification or a cover keeps failing. The lookups the catalog's
+  enrichment pass makes itself (MusicBrainz and the key-free built-ins)
+  add none. A 429 or 503 line also carries the Retry-After the service
+  sent, the wait applied before the service is asked again, any
+  X-RateLimit headers and the first 200 bytes of the body.
 
 ## Library
 
@@ -258,7 +259,9 @@ Read by compose itself, not the server. Paths resolve beside
   instead of refusing to start. Discards play positions, ratings,
   stars, playlists, curation edits, podcast subscriptions and trash;
   accounts carry over, and media on disk is untouched and re-indexed
-  by the startup scan.
+  by the startup scan. The accounts' own database, `waxdeck.db`, is
+  refused the same way and has no such flag: see
+  [upgrades](admin-and-ops.md#upgrades-that-reset-the-catalog).
 
 ## Streaming engine
 

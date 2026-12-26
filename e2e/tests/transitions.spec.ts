@@ -408,12 +408,13 @@ for (const [from, to] of [
       .poll(async () => (await traffic.sounding()) ?? 0, { timeout: T.nav })
       .toBeGreaterThan(to === 'gapless' ? 11 : 9);
     // The track playing goes on where it stood: none of it twice, and none
-    // of it left out.
-    const [before, ...after] = await traffic.rendered();
-    for (const span of after) {
-      expect(Math.abs(span.from - before.to), JSON.stringify([before, after])).toBeLessThan(1);
-    }
-    expect(before.to, 'before the seam').toBeLessThan(8);
+    // of it left out. Each stream from where the one before it ended, one
+    // that a browser gave up on among them (see [rendered]).
+    const spans = await traffic.rendered();
+    spans.slice(1).forEach((span, i) => {
+      expect(Math.abs(span.from - spans[i].to), JSON.stringify(spans)).toBeLessThan(1);
+    });
+    expect(spans[0].to, 'before the seam').toBeLessThan(8);
     expect(traffic.renderings).toBe(2);
   });
 }

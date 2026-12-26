@@ -263,7 +263,7 @@ note.
   under Health's duplicates, and then the names written into the files,
   by Health's fix for tags out of sync or from the album editor. Wanted:
   an edit that leaves all three as they are leaves the track on its
-  album.
+  album. Shipped workaround: none.
 - **Renaming an artist respells every credit they share.** `RenameEntity`
   writes each credit list that names the artist back joined with "; "
   (`substituteCredit` in `store/sqlite/entityrename.go`), so with Alpha

@@ -816,8 +816,10 @@ func (r *filesRestoreRun) missing(ctx context.Context, zr *zip.Reader, m backupM
 
 // movedSince are those of missing that the library holds under another
 // path: a file with the size and time of one, which the archive does not
-// have at its own path, one for one. held are the archive's files that are
-// there, by their path in small letters.
+// have at its own path, one for one. Where more are missing than moved,
+// such as a picture that lies in several albums' folders, those that went
+// where the rest of their folder did are taken first. held are the
+// archive's files that are there, by their path in small letters.
 func (b *Backups) movedSince(ctx context.Context, target backupSource, missing []archivedEntry, held map[string]string) (map[string]bool, error) {
 	list, err := listLibrary(ctx, target.Path, b.notInBackups(ctx), func() {})
 	if errors.Is(err, errFolderAway) {
@@ -826,20 +828,82 @@ func (b *Backups) movedSince(ctx context.Context, target backupSource, missing [
 	if err != nil {
 		return nil, err
 	}
-	strays := map[archivedStat]int{}
+	strays := map[archivedStat][]string{}
 	for _, f := range list.files {
 		if _, own := held[strings.ToLower(f.path)]; !own && f.size > 0 {
-			strays[archivedStat{uint64(f.size), f.modified}]++
+			st := archivedStat{uint64(f.size), f.modified}
+			strays[st] = append(strays[st], f.path)
+		}
+	}
+	lacking := map[archivedStat][]string{}
+	for _, e := range missing {
+		if st := (archivedStat{e.file.UncompressedSize64, e.file.Modified.Unix()}); len(strays[st]) > 0 {
+			lacking[st] = append(lacking[st], e.path())
+		}
+	}
+	went := folderMoves{}
+	for st, paths := range lacking {
+		if len(paths) == 1 && len(strays[st]) == 1 {
+			went.note(paths[0], strays[st][0])
 		}
 	}
 	moved := map[string]bool{}
-	for _, e := range missing {
-		if st := (archivedStat{e.file.UncompressedSize64, e.file.Modified.Unix()}); strays[st] > 0 {
-			strays[st]--
-			moved[e.path()] = true
+	for st, paths := range lacking {
+		if n := len(strays[st]); len(paths) > n {
+			paths = went.first(paths, strays[st])[:n]
+		}
+		for _, p := range paths {
+			moved[p] = true
 		}
 	}
 	return moved, nil
+}
+
+// folderMoves is where the folders of files that were surely moved went.
+type folderMoves map[string][]string
+
+// note takes a file moved from one path to another: its folder went there,
+// and so did each folder above it for as long as the names below are the
+// same.
+func (m folderMoves) note(from, to string) {
+	for {
+		from, to = path.Dir(from), path.Dir(to)
+		if !slices.Contains(m[from], to) {
+			m[from] = append(m[from], to)
+		}
+		if from == "." || to == "." || path.Base(from) != path.Base(to) {
+			return
+		}
+	}
+}
+
+// first puts those of paths ahead that one of strays is, going by where
+// their folder went.
+func (m folderMoves) first(paths, strays []string) []string {
+	there := make(map[string]bool, len(strays))
+	for _, s := range strays {
+		there[s] = true
+	}
+	followed := func(p string) bool {
+		for dir := path.Dir(p); ; dir = path.Dir(dir) {
+			rest := strings.TrimPrefix(p, dir+"/")
+			if slices.ContainsFunc(m[dir], func(to string) bool { return there[path.Join(to, rest)] }) {
+				return true
+			}
+			if dir == "." {
+				return false
+			}
+		}
+	}
+	var ahead, rest []string
+	for _, p := range paths {
+		if followed(p) {
+			ahead = append(ahead, p)
+		} else {
+			rest = append(rest, p)
+		}
+	}
+	return append(ahead, rest...)
 }
 
 // insideLibrary reports whether rel is the plain path of a file under the

@@ -21,7 +21,8 @@
 
 import { createServer, ServerResponse } from 'node:http';
 import { AddressInfo } from 'node:net';
-import { Page, Request, Route } from '@playwright/test';
+import { Page, Request, Route, expect } from '@playwright/test';
+import { T } from '../driver/budgets';
 
 const STREAM = /\/media\/stream\?/;
 const PLAY_INFO = /\/items\/([^/]+)\/play-info$/;
@@ -272,6 +273,20 @@ export class MediaTraffic {
     return traffic;
   }
 
+  /// Has every element start sounding this late, as one does whose sound
+  /// output opens first: headphones that have to wake up. Call it before the
+  /// app boots, as [watch].
+  async soundLate(ms: number): Promise<void> {
+    await this.page.addInitScript((late) => {
+      const play = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function (this: HTMLMediaElement) {
+        return new Promise<void>((resolve, reject) => {
+          setTimeout(() => play.call(this).then(resolve, reject), late);
+        });
+      };
+    }, ms);
+  }
+
   /// The position the next event will take: everything recorded from now
   /// on has a `seq` above it.
   mark(): number {
@@ -381,6 +396,24 @@ export class MediaTraffic {
   /// in seconds; zero when none has played.
   async furthest(pid: string): Promise<number> {
     return (await this.played(pid))?.to ?? 0;
+  }
+
+  /// Waits until the element has played out what a hold gave it of `pid`
+  /// and stands waiting on the rest, and answers where, in seconds.
+  async standsStill(pid: string): Promise<number> {
+    let last = -1;
+    await expect
+      .poll(
+        async () => {
+          const at = (await this.position(pid)) ?? -1;
+          const still = at > 0 && at === last;
+          last = at;
+          return still;
+        },
+        { message: 'the element should run dry on what it was given', intervals: [300], timeout: T.nav },
+      )
+      .toBe(true);
+    return last;
   }
 
   /// The span the media elements played of `pid`'s streams, on each
@@ -546,23 +579,31 @@ async function answer(route: Route, status: number, body: object): Promise<void>
   }
 }
 
+/// How much of a stream Chromium hands its decoder at a time. What it has
+/// fetched short of a whole block waits there for the rest of it.
+const BLOCK = 32 * 1024;
+
 /// The first fetch of a stream, answered with 70% of the file as a
 /// ranged response that says there is more. Enough for the element to
-/// load and start, not enough to finish; measured on the FLAC fixture,
-/// a quarter of it never got past loading.
+/// load and start, not enough to finish. Filled up to whole blocks: of a
+/// two-second fixture the element would otherwise get one, a fifth of a
+/// second of sound, which is about what it wants before it starts, and now
+/// and then it never did.
 async function cutShort(route: Route): Promise<void> {
   const whole = await route.fetch();
   const body = await whole.body();
   const cut = Math.floor(body.length * 0.7);
+  const sent = Buffer.alloc(Math.ceil(cut / BLOCK) * BLOCK);
+  body.copy(sent, 0, 0, cut);
   await route.fulfill({
     status: 206,
     headers: {
       'content-type': whole.headers()['content-type'] ?? 'application/octet-stream',
       'accept-ranges': 'bytes',
-      'content-range': `bytes 0-${cut - 1}/${body.length}`,
-      'content-length': String(cut),
+      'content-range': `bytes 0-${sent.length - 1}/${sent.length + body.length}`,
+      'content-length': String(sent.length),
     },
-    body: body.subarray(0, cut),
+    body: sent,
   });
 }
 

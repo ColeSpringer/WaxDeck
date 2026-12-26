@@ -248,16 +248,16 @@ test('a tab that was away while another signed out finds it signed out when it i
   // screen before its server has heard it, so this one comes back only
   // once the revoke is answered: a try that beats it is let in.
   await network.off();
+  const away = network.sockets.length;
   const revoked = other.page.waitForResponse((r) => apiPath(r.url()) === '/auth/logout', {
     timeout: T.fetch,
   });
   await other.auth.signOut();
   expect((await revoked).status()).toBe(204);
-  const away = network.sockets.length;
   await network.on();
 
-  // Untouched, it reads its session on the refused try and lands on the
-  // sign-in screen.
+  // Untouched, it reads its session on a refused try, which may be one that
+  // went out just before it was back, and lands on the sign-in screen.
   await expect(app.auth.submit()).toBeVisible({ timeout: T.step });
   const tries = network.sockets.slice(away);
   expect(tries.length).toBeGreaterThan(0);

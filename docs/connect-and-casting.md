@@ -12,12 +12,13 @@ Tap the cast icon on the player screen and pick a target. If you were
 already listening, playback moves there and keeps your position; the
 same picker later moves it back, or anywhere else, mid-track. What a
 shared speaker plays is visible to everyone in the household, and
-anyone can pause, seek, or change its volume from their own device;
-your own phones and laptops are visible only to you.
+anyone whose account has **Shared outputs** can send audio to it, pause,
+seek, or change its volume from their own device; your own phones and
+laptops are visible only to you.
 
 The picker also lists sessions already playing elsewhere. Tapping one
 opens a remote control with live position, play and pause, seek,
-skip, volume where the device supports it, and a "Play here" button
+skip, volume where the device supports it, and a "Transfer here" button
 that pulls the audio onto the device in your hand.
 
 A few rules follow from "a device plays one thing":

@@ -237,13 +237,11 @@ const stopped = async (app: App) => (await app.api.get('/player/sessions/history
 test('an album left part way comes back from continue listening', async ({ app }) => {
   const traffic = await MediaTraffic.watch(app.page);
   const alpha = await playAlbumUpTo(app, traffic, 'Alpha Song');
-  await expect
-    .poll(() => traffic.furthest(alpha), { message: 'the track should be part way through' })
-    .toBeGreaterThan(0.1);
+  const stood = await traffic.standsStill(alpha);
   const left = await leaveWhileOn(app, alpha);
   expect(left.source?.kind).toBe('album');
   expect(left.index).toBe(0);
-  expect(left.positionMs).toBeGreaterThan(100);
+  expect(left.positionMs / 1000, 'left where it stood').toBeCloseTo(stood, 1);
 
   // One card, called by the album and the track it stopped on, and none
   // for the track itself.

@@ -51,7 +51,8 @@ Three more fixtures, all lazy - ask and you pay, otherwise you do not:
   session of its own, and hands back its own `App`. That second login is
   load-bearing: a client endpoint's id comes from the session it
   registered over, so two browsers on one cookie are one device and the
-  picker will not show them each other.
+  picker will not show them each other. `device({ signedOut: true })` is
+  a stranger's browser instead, with no session in it.
 - `tab()` opens a second tab in this test's own browser, on the same
   cookie, so a sign-out or a sign-in there is one here too, set up as
   the `page` fixture's page is. For the scenarios about that shared
@@ -155,7 +156,8 @@ npx playwright test
 `lint/allowlist.json` is **empty**, and every rule is a hard zero
 suite-wide: hand-typed identifiers, `force: true`, hand-aimed secondary
 taps (`button: 'right'`), numeric timeouts, bare sleeps, `/api/v1/`
-literals, and any use of the bootstrap administrator.
+literals, a retry loop that acts inside another, and any use of the
+bootstrap administrator.
 It fails when a count goes **up or down** - "ratchet: lower it to N" is
 as loud as a new violation - so the file stays as the seam for the next
 rule rather than as a tolerance. `--write-baseline` re-seeds it, and is
@@ -185,8 +187,9 @@ setup -> wave -> mutators-playlist-sync -> mutators-uploads -> mutators-admin
 mutator projects hold what per-test accounts cannot divide - the files on
 disk, the trash, the library table, the admin settings row - and uploads
 runs before the console because the read-only switch refuses every upload
-while it is on. `mutators-admin` runs parallel except its backup pair
-(serial by declaration); `mutators-readonly` holds the read-only window
+while it is on. `mutators-admin` runs parallel except three groups that
+are serial by declaration: the backups, the catalog check and repair,
+and the requests to join. `mutators-readonly` holds the read-only window
 alone, so nothing else ever meets a refusing server. `mutators-engine`
 stops the streaming sidecar under the whole stack and continues it, so it
 runs alone too: nothing else may be streaming through the engine while it
@@ -305,7 +308,10 @@ local edit loop will not.
 
 ## Soak
 
-`.github/workflows/e2e-soak.yaml` runs weekly and on demand:
-`E2E_RETRIES=0 --repeat-each=3`, quarantine included. CI's own e2e job
-annotates any test that only passed on a retry and keeps `test-results/`
-- traces and hang evidence - for a flaky run as well as a failed one.
+`.github/workflows/e2e-soak.yaml` runs weekly and on demand: the whole
+suite three times over with `E2E_RETRIES=0`, quarantined tests and the
+WebKit and Firefox projects included. Not `--repeat-each`, which repeats
+only the projects asked for, not the ones they depend on. CI's own e2e
+job annotates any test that only passed on a retry and keeps
+`test-results/` - traces and hang evidence - for a flaky run as well as
+a failed one.

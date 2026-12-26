@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
 import 'package:waxdeck_player/waxdeck_player.dart';
 
@@ -131,6 +132,26 @@ void main() {
     expect(ends, 1);
   });
 
+  test('is timed without a look at its element', () async {
+    JustAudioPlatform.instance = platform = ScriptedPlatform();
+    final looking = _Looking();
+    addTearDown(looking.dispose);
+    await looking.load(
+      'http://x/album.flac',
+      clipStart: start,
+      clipEnd: start + length,
+    );
+    await looking.play();
+    await settle();
+    // It is timed inside just_audio's events, a move's own among them, and
+    // inside one of those just_audio takes no other.
+    looking.looks = 0;
+    platform.player.emit(position: const Duration(seconds: 3));
+    await looking.setSpeed(2);
+    await settle();
+    expect(looking.looks, 0);
+  });
+
   for (final (what, act) in <(String, Future<void> Function())>[
     ('stopped', () => engine.stop()),
     ('let go of', () => engine.dispose()),
@@ -180,5 +201,24 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 300));
       expect(ends, 0);
     });
+  }
+}
+
+/// Counts how often it is asked where it stands: in a browser each time has
+/// just_audio told where the element does, if that is somewhere else.
+class _Looking extends JustAudioEngine {
+  _Looking()
+    : super.withPlayer(
+        AudioPlayer(handleAudioSessionActivation: false),
+        ask: answering(ProbeAnswer.unreachable),
+        isWeb: true,
+      );
+
+  int looks = 0;
+
+  @override
+  Duration get position {
+    looks++;
+    return super.position;
   }
 }

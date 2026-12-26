@@ -723,13 +723,15 @@ func TestARestoreAskedForWhileABackupRuns(t *testing.T) {
 }
 
 // A file that was moved or renamed since the backup is there. One that was
-// deleted comes back, and so does one of two alike when one of them went.
+// deleted comes back, and so does one of several alike when one of them
+// went: that one, not the one that moved.
 func TestARestoreLeavesWhatWasMoved(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc := newCatalogFixture(t)
 	a := withMusic(t, svc.Backups)
 	put(t, a.music, "beatles/Help/1.flac", "help one")
 	put(t, a.music, "beatles/Help/2.flac", "help two!")
+	put(t, a.music, "beatles/Help/cover.jpg", "the same picture")
 	put(t, a.music, "beatles/cover.jpg", "the same picture")
 	put(t, a.music, "Live/cover.jpg", "the same picture")
 	put(t, a.music, "Studio/cover.jpg", "the same picture")
@@ -745,19 +747,22 @@ func TestARestoreLeavesWhatWasMoved(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, want := range []struct{ restored, kept int }{{5, 4}, {0, 9}} {
+	for _, want := range []struct{ restored, kept int }{{5, 5}, {0, 10}} {
 		task := restoreAsked(t, ctx, svc, uc, bk.ID, "music")
 		done, sum := restored(t, ctx, svc, uc, task.ID)
 		if done.State != taskStateDone {
 			t.Fatalf("the task ended %s: %s", done.State, done.Error)
 		}
-		wantCounts(t, sum.Libraries[0], 9, want.restored, want.kept, 0)
+		wantCounts(t, sum.Libraries[0], 10, want.restored, want.kept, 0)
 	}
-	if _, err := os.Stat(filepath.Join(a.music, "beatles", "Help")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(a.music, "beatles")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the renamed folder came back under its old name: %v", err)
 	}
-	if names := filesUnder(t, a.music, ""); len(names) != 10 {
-		t.Errorf("%d files, want the nine there were and the later one", len(names))
+	if _, err := os.Stat(filepath.Join(a.music, "Live", "cover.jpg")); err != nil {
+		t.Errorf("the deleted album came back without its picture: %v", err)
+	}
+	if names := filesUnder(t, a.music, ""); len(names) != 11 {
+		t.Errorf("%d files, want the ten there were and the later one", len(names))
 	}
 }
 

@@ -1,4 +1,6 @@
 import { test, expect } from './fixtures';
+import { T } from './driver';
+import { MediaTraffic } from './support/media';
 
 // Playback end to end over the real stack: the server scans a synthesized
 // fixture library at startup and streams through the WaxFlow sidecar.
@@ -97,6 +99,28 @@ test('the browser tab follows what is playing', async ({ app }) => {
   await app.queue.clear().click();
   await expect(app.queue.text('Nothing queued')).toBeVisible();
   await expect(page).toHaveTitle('WaxDeck');
+});
+
+test('the place saved is the one heard, where the sound comes late', async ({ app }) => {
+  const traffic = await MediaTraffic.watch(app.page);
+  await traffic.soundLate(1_500);
+  const { pid } = await app.seed.item('Long Division');
+  await app.seed.setPosition(pid, 0);
+  // How far past the element each place is that the app saves: one some
+  // seconds in, as it plays, and one at the pause.
+  const past: number[] = [];
+  app.page.on('request', async (request) => {
+    if (request.method() !== 'PUT' || !request.url().endsWith(`/items/${pid}/play-state`)) return;
+    const { positionMs } = request.postDataJSON() as { positionMs: number };
+    // One sent as the test ends finds the page gone.
+    const stands = await traffic.position(pid).catch(() => null);
+    if (stands !== null) past.push(positionMs / 1000 - stands);
+  });
+  await app.music.playAlbumOf(pid);
+  await expect.poll(() => past.length, { timeout: T.nav }).toBeGreaterThan(0);
+  await app.player.pauseDocked();
+  await expect.poll(() => past.length, { timeout: T.nav }).toBeGreaterThan(1);
+  expect(Math.max(...past), `past the element by ${past.join(' and ')} s`).toBeLessThan(0.5);
 });
 
 // A stream URL dies with the session that asked for it: after a sign-out

@@ -65,18 +65,7 @@ test('a stream whose token lapsed during a pause is minted again when play meets
   // Paused only once the element has played out what it was given and
   // stands waiting on the rest, so the play below waits on the network:
   // the refusal must meet a play that is still pending.
-  let last = -1;
-  await expect
-    .poll(
-      async () => {
-        const at = (await traffic.position(pid)) ?? -1;
-        const stalled = at > 0 && at === last;
-        last = at;
-        return stalled;
-      },
-      { message: 'the element should run dry on what it was given', intervals: [300], timeout: T.nav },
-    )
-    .toBe(true);
+  await traffic.standsStill(pid);
   await expect(app.player.deckToggle()).toHaveAccessibleName(/Pause/i);
   await app.player.pause();
   const stoodAt = (await traffic.position(pid)) ?? 0;

@@ -193,12 +193,13 @@ plus two cursorless topics:
   the candidates' covers of the entry (each fetched, known to have none,
   or given up on) so a client refetches that entry alone; upload markers
   go to their owner alone; task markers go to their owner and the
-  administrators when a task is queued, starts or ends, and
-  `task-progress` markers to the same accounts as its progress moves,
-  which is not news; job markers go to the administrators once when a job
-  ends and, for a scan, analysis, enrichment, organize run, organize undo,
-  library removal or emptying the trash, when it is first seen, crosses
-  another five percent of progress or changes its message (at most every
+  administrators when a task is queued, starts, is asked to cancel or
+  ends, and `task-progress` markers to the same accounts as its progress
+  or current activity moves, which is not news; job markers go to the
+  administrators once when a job ends and, for a scan, analysis,
+  enrichment, organize run, organize undo, library removal or emptying
+  the trash, when it is first seen, crosses another five percent of
+  progress or changes its message (at most every
   fifteen seconds); a targeted job's markers go only to whoever started
   it while it runs, and its end to every administrator as well. The
   pid-less `health` marker reaches every account when a sweep is queued,
@@ -206,14 +207,17 @@ plus two cursorless topics:
   `libraries` marker reaches every account when a library is added,
   restored or changed, from anywhere; the pid-less `server` marker
   reaches every signed-in account when what `GET /health` reports moved
-  (the streaming engine went away or came back).
+  (the streaming engine went away or came back); the pid-less `people`
+  marker reaches the administrators when somebody asks to join or is
+  answered, an invite is made, changed or used, or an account is made,
+  changed or deleted.
 - `player` (no cursor): the caller's visible player-endpoint and
   playback-session *lists* changed (an endpoint appeared or went offline,
-  a session started, ended, or moved to another endpoint, or a session's
-  queue was replaced). Pull `/player/endpoints` and `/player/sessions`;
-  both always return current truth, so there is nothing to replay and no
-  cursor to carry. Position movement and play/pause flips do not
-  invalidate this topic; watchers get those as `session` frames.
+  a session started, ended, moved to another endpoint, paused or played
+  on, or a session's queue was replaced). Pull `/player/endpoints` and
+  `/player/sessions`; both always return current truth, so there is
+  nothing to replay and no cursor to carry. Position movement does not
+  invalidate this topic; watchers get it as `session` frames.
 - `radio` (no cursor): artwork the server was fetching for a station's
   announced title landed. The lookup runs on a detached worker seconds
   after the play-info poll that started it, and this is what fills a
@@ -332,6 +336,8 @@ order.
 
 Commands are authorized like the REST session surface: your own sessions
 always; another user's session only when it plays on a shared endpoint.
+Commanding any session on a shared endpoint takes the account's
+`sharedOutputs` permission, and answers `forbidden` without it.
 A `set-queue` on another user's session resolves its `itemPids` for you
 first: one you may not see answers `not-found`, the queue unchanged.
 

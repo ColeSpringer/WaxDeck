@@ -28,7 +28,9 @@ Four things trip generic proxy configs:
    `/s/` and leave it alone elsewhere, where it is what clears a
    client that asks for a download and never reads.
 3. **Upload sizes.** Chunked uploads and backup imports post large
-   bodies; raise the body-size limit.
+   bodies; raise the body-size limit. An import is a whole archive in
+   one request, up to 16 GiB: one over your limit is copied into the
+   backup folder instead.
 4. **App locations are paths.** `/music/albums/al-...` is a screen,
    not a file. WaxDeck answers those itself; a proxy that tries to
    serve or validate them breaks every deep link. See below.
@@ -65,6 +67,10 @@ its own address, so nobody can mint a fresh rate-limit budget by
 sending a header. An unset or empty value keeps today's behaviour
 exactly: the socket address, no header believed. A value that does not
 parse refuses to start, rather than quietly trusting nothing.
+
+A wrong password, at the sign-in form, while joining or when changing it,
+is logged as `msg="auth failure" user=NAME ip=ADDRESS`, for fail2ban and
+the like. The address is the caller's, worked out as above.
 
 Do not add CORS headers at the proxy. The API is same-origin by
 default, and a permissive CORS layer breaks the CSRF model.

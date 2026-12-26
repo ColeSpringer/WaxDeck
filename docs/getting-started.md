@@ -20,12 +20,13 @@ make down    # stop it
 make reset   # stop it and drop the data, for a first-run stack again
 ```
 
-`make down` keeps the catalog, the accounts, the fetched episodes, and
-the engine's cache, so `make up` resumes where you left off. `make reset`
-is the one that does not: it drops those volumes and the next `make up`
-is a first run, asking you to create the administrator again. Your music
-is a bind mount rather than a volume, so neither command touches it -
-nor `deploy/.env`, which holds your keys and settings.
+`make down` keeps the catalog, the accounts, the fetched episodes, the
+backups, and the engine's cache, so `make up` resumes where you left
+off. `make reset` is the one that does not: it drops those volumes and
+the next `make up` is a first run, asking you to create the
+administrator again. Your music is a bind mount rather than a volume, so
+neither command touches it - nor `deploy/.env`, which holds your keys
+and settings, nor a backup folder you named in `WAXDECK_BACKUPS`.
 
 `make up` writes `deploy/.env` with a fresh internal key and this
 machine's timezone on the first run. Set `WAXDECK_MUSIC` and
@@ -159,16 +160,20 @@ WAXDECK_FLOW_API_KEY=devkey \
 A fresh server has no accounts. Open the web UI (or call
 `POST /api/v1/auth/bootstrap`) and create the first administrator;
 the setup door closes permanently once any account exists. Everybody
-else joins by a link you send them: Admin > People, **Add person** (see
+else comes in through Admin > People: **Add person** there makes a link
+to send them, or an account to hand over (see
 [inviting people](admin-and-ops.md#inviting-people-and-requests-to-join)).
 If the server is reached over HTTPS, set `WAXDECK_COOKIE_SECURE=true`.
 
 To enable single sign-on, set `WAXDECK_PUBLIC_BASE` and the
-`WAXDECK_OIDC_*` variables (see `deploy/.env.example`) and register
+`WAXDECK_OIDC_*` variables (see
+[single sign-on](configuration.md#single-sign-on)) and register
 `<public base>/api/v1/auth/oidc/callback` with the identity provider.
-Local accounts keep working alongside; group-based role mapping is
-available via `WAXDECK_OIDC_GROUPS_CLAIM` and
-`WAXDECK_OIDC_ADMIN_GROUP`.
+Somebody the provider signs in for the first time gets an account, or
+waits for an administrator with **Approve new single sign-on accounts**
+on (the console's Server settings). Local accounts keep working
+alongside; group-based role mapping is available via
+`WAXDECK_OIDC_GROUPS_CLAIM` and `WAXDECK_OIDC_ADMIN_GROUP`.
 
 ## Every screen has an address
 

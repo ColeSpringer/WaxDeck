@@ -105,11 +105,14 @@ Every entry carries a gate tag saying what actually blocks it:
   replay, and a load stuck behind a held edit reports the transport, but
   just_audio runs every playlist call in turn under one lock (media_kit
   adds its own on mpv), so one call that never returns holds every later
-  load there for good. Recovering means building a new `AudioPlayer`,
-  which a final `_player`, and the stream subscriptions every consumer
-  holds on it, rule out today. The port's own `seek`, `pause`, `stop`, and `dispose`
-  are still unbounded, so on such a player the seek a session's replay
-  starts with waits forever before the bounded replay is reached.
+  load there for good. The app plays through two such players
+  (`DeckedEngine`), and a load goes to whichever is in use, so the other
+  one is reached only by an item already waiting on it. Recovering means
+  giving the stuck one a new `AudioPlayer`: `JustAudioEngine` keeps its
+  own for life, and `DeckedEngine` builds its two decks once. The port's
+  own `seek`, `pause`, `stop`, and `dispose` are still unbounded, so on
+  such a player the seek a session's replay starts with waits forever
+  before the bounded replay is reached.
 
 - `[in-repo]` **Preferences have no offline copy.** A change made offline
   waits in the outbox and is laid over every read, but a launch with no
@@ -260,14 +263,14 @@ Every entry carries a gate tag saying what actually blocks it:
 
 - `[in-repo]` **How far ahead the artwork precacher warms is a guess.**
   The music listing and the music indexes call it when a scroll stops,
-  naming the two viewports past the one on screen. Two viewports and
-  "when the scroll stops" are the numbers the entry that wired this
-  deliberately left for the web perf gate (`perf-web.spec.ts`) to settle:
-  `_viewportsAhead` in `artwork_precache.dart`, and the
-  `ScrollEndNotification` gate in `music/index_screen.dart` and
-  `music/listing_screen.dart`.
+  naming the two viewports past the one on screen, and it starts once the
+  scroll has rested for 200 ms (`ArtworkPrecacher.settle`), measured
+  2026-12-21, since a mouse wheel ends a scroll at every notch. Two
+  viewports is the number still left for the web perf gate
+  (`perf-web.spec.ts`) to settle: `_viewportsAhead` in
+  `artwork_precache.dart`.
 
-  Settling them should weigh one thing first, about web. A warm is only
+  Settling it should weigh one thing first, about web. A warm is only
   plainly cheap where there is a cache of our own to fill: on web the
   cache is the browser's, the only way to fill it is a real request
   through dio into the Dart heap, and that request shares a connection

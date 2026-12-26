@@ -5,6 +5,7 @@ import 'package:just_audio/just_audio.dart';
 
 import 'audio_engine_port.dart';
 import 'stream_probe/stream_probe.dart';
+import 'web/element_clock.dart';
 
 /// Which half of a failed load a just_audio failure describes.
 ///
@@ -198,7 +199,7 @@ const Duration _defaultStopGrace = Duration(seconds: 2);
 /// One facade drives every platform: the bundled just_audio backends on
 /// mobile and web, and mpv via the media_kit bridge on desktop (see the
 /// bootstrap helper). This class is the only place just_audio types appear,
-/// save the platform bound the web bootstrap installs.
+/// save the web backend and the bound on it that the web bootstrap installs.
 ///
 /// Gapless playback is a sliding two-item window over just_audio's audio
 /// source list: the item playing, plus the one [preloadNext] put behind
@@ -1116,7 +1117,8 @@ class JustAudioEngine implements AudioEnginePort {
         processingState != EngineProcessingState.ready) {
       return;
     }
-    _clipOver = Timer((length - position) * (1 / speed), () {
+    // By just_audio's own count, since this runs inside its events.
+    _clipOver = Timer((length - _player.position) * (1 / speed), () {
       _endedAt = length;
       _endedUnsaid = true;
       unawaited(_run(_player.pause).catchError((Object _) {}));
@@ -1434,16 +1436,20 @@ class JustAudioEngine implements AudioEnginePort {
     await _run(_player.dispose);
   }
 
+  /// Not to be read inside one of just_audio's events: in a browser this can
+  /// have it told of another, which it does not take there.
   @override
-  Duration get position => _standsAt ?? _player.position;
+  Duration get position {
+    lookAtElements();
+    return _standsAt ?? _player.position;
+  }
 
   /// Where an ended item stands, whatever the platform says meanwhile; null
   /// for one that has not ended.
   Duration? get _standsAt => _endedShort ?? _tookBackTo ?? _endedAt;
 
   @override
-  Stream<Duration> get positionStream =>
-      _positions.map((position) => _standsAt ?? position);
+  Stream<Duration> get positionStream => _positions.map((_) => position);
 
   /// One for the life of the player, since just_audio never stops timing one:
   /// its own `positionStream` leaves a timer behind for every listener that

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck_player/waxdeck_player.dart';
 import 'package:waxdeck_player_testing/waxdeck_player_testing.dart';
@@ -252,6 +253,87 @@ void main() {
     });
   });
 
+  group('the clock the OS runs on by itself', () {
+    late WaxDeckAudioHandler playing;
+    late FakeEngine sound;
+    late int published;
+
+    /// Built inside the test, whose clock the state is timed by.
+    Future<void> play(WidgetTester tester, MediaSessionItem what) async {
+      sound = FakeEngine();
+      playing = WaxDeckAudioHandler(
+        engine: sound,
+        onPlayFromMediaId: (_) async {},
+        controlLabels: _labels,
+      )..publish(what);
+      await sound.load('https://example.test/a.flac');
+      await sound.play();
+      await tester.pump();
+      published = 0;
+      playing.playbackState.skip(1).listen((_) => published++);
+    }
+
+    /// [time] passes, and [heard] of the item with it.
+    Future<void> pass(
+      WidgetTester tester,
+      Duration time, {
+      Duration heard = Duration.zero,
+    }) async {
+      await tester.pump(time);
+      sound.advance(heard);
+      await tester.pump();
+    }
+
+    testWidgets('is put right where the sound comes late', (tester) async {
+      await play(tester, item('tr-1'));
+      await pass(tester, const Duration(milliseconds: 900));
+      expect(published, 0);
+      await pass(tester, const Duration(milliseconds: 200));
+      expect(published, 1);
+      expect(playing.playbackState.value.updatePosition, Duration.zero);
+    });
+
+    testWidgets('is left alone while it is right', (tester) async {
+      await play(tester, item('tr-1'));
+      const passed = Duration(seconds: 40);
+      await pass(tester, passed, heard: passed);
+      expect(published, 0);
+    });
+
+    testWidgets('is told every second on Linux, which runs none', (
+      tester,
+    ) async {
+      await play(tester, item('tr-1'));
+      const passed = Duration(milliseconds: 1100);
+      for (var told = 1; told <= 3; told++) {
+        await pass(tester, passed, heard: passed);
+        expect(published, told);
+      }
+      expect(playing.playbackState.value.updatePosition, passed * 3);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('is not looked at for a station after an item', (tester) async {
+      await play(tester, item('tr-1'));
+      playing.publish(item('station', live: true));
+      await tester.pump();
+      published = 0;
+      await pass(tester, const Duration(hours: 1));
+      expect(published, 0);
+    });
+
+    test('a station alone is not asked where it stands', () {
+      final asked = _Asked();
+      WaxDeckAudioHandler(
+          engine: asked,
+          onPlayFromMediaId: (_) async {},
+          controlLabels: _labels,
+        )
+        ..publish(item('station', live: true))
+        ..publish(null);
+      expect(asked.times, 0);
+    });
+  });
+
   test('a task removed with no app behind it still stops the sound', () async {
     // The fallback the whole handler is written around: a build with no
     // session layer has nobody to route to, and silence is still the
@@ -271,3 +353,14 @@ const _labels = MediaControlLabels(
   back: 'Back 10 seconds',
   forward: 'Forward 30 seconds',
 );
+
+/// Counts how often its positions are asked for.
+class _Asked extends FakeEngine {
+  int times = 0;
+
+  @override
+  Stream<Duration> get positionStream {
+    times++;
+    return super.positionStream;
+  }
+}
