@@ -1,14 +1,16 @@
 // Package sourcenoise reads the noise video platforms add to titles and
-// uploader names: YouTube's " - Topic" channel suffix, "(Official Video)"
+// uploader names: YouTube's " - Topic" and VEVO channels, "(Official Video)"
 // style upload notes, "Artist - Track" descriptive titles and version tails.
 // Words are matched whole, never as substrings, so "(Prodigal)" is not a
 // producer note.
 package sourcenoise
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // StripTopicSuffix removes YouTube's auto-generated " - Topic" channel suffix
@@ -23,6 +25,112 @@ func StripTopicSuffix(artist string) string {
 		return strings.TrimSpace(a[:len(a)-len(suffix)])
 	}
 	return artist
+}
+
+// vevoSuffix ends the name of a channel VEVO runs for an artist.
+const vevoSuffix = "vevo"
+
+// IsVevo reports whether an uploader is a VEVO channel, which is named for
+// its artist in one word ("TaylorSwiftVEVO") and never the artist itself.
+func IsVevo(uploader string) bool {
+	return strings.HasSuffix(strings.ToLower(uploader), vevoSuffix)
+}
+
+// VevoCredit is who a VEVO channel's video is by, and what it is called: the
+// artist as the title spells the channel's name out where it opens with that,
+// else the channel's name less its suffix. A title that opens with the artist
+// alone ("Adele - Hello") loses the name, unless what is left reads as one of
+// another artist's ("Party In The U.S.A. - Official Music Video"). Any other
+// stays whole.
+func VevoCredit(channel, title string) (artist, track string) {
+	name := channel[:len(channel)-len(vevoSuffix)]
+	if strings.TrimSpace(name) == "" {
+		return channel, title
+	}
+	credited, rest, ok := SplitArtistTitle(title)
+	if !ok {
+		return name, title
+	}
+	artist = spelledOut(credited, name)
+	if artist == credited {
+		if _, _, again := SplitArtistTitle(StripVersionTail(rest)); !again {
+			return artist, rest
+		}
+	}
+	return cmp.Or(artist, name), title
+}
+
+// spelledOut is the start of credited that reads as name does without case,
+// accents, spaces and punctuation, "" where it opens with another name.
+func spelledOut(credited, name string) string {
+	want := letters(name)
+	for i, r := range credited {
+		l := letters(string(r))
+		if l == "" {
+			continue
+		}
+		if want == "" {
+			return strings.TrimRightFunc(credited[:i], func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+		}
+		if !strings.HasPrefix(want, l) {
+			return ""
+		}
+		if want = want[len(l):]; want == "" {
+			if next, _ := utf8.DecodeRuneInString(credited[i+utf8.RuneLen(r):]); letters(string(next)) != "" {
+				return "" // the word goes on
+			}
+		}
+	}
+	if want != "" {
+		return ""
+	}
+	return credited
+}
+
+// letters is s in lower case, its accents folded, with nothing but its
+// letters and digits.
+func letters(s string) string {
+	return strings.Map(func(r rune) rune {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			return -1
+		}
+		return Fold(r)
+	}, strings.ToLower(s))
+}
+
+// Fold is a lower-case letter without its diacritic, any other rune itself.
+func Fold(r rune) rune {
+	if folded, ok := diacritics[r]; ok {
+		return folded
+	}
+	return r
+}
+
+// diacritics folds the Latin accented range to base letters. Scripts
+// outside it (CJK, Cyrillic, Greek) pass through untouched and compare
+// against themselves, which is the correct behavior: transliteration
+// would fabricate similarity that is not there.
+var diacritics = map[rune]rune{
+	'à': 'a', 'á': 'a', 'â': 'a', 'ã': 'a', 'ä': 'a', 'å': 'a', 'ā': 'a', 'ă': 'a', 'ą': 'a',
+	'ç': 'c', 'ć': 'c', 'č': 'c', 'ĉ': 'c', 'ċ': 'c',
+	'ď': 'd', 'đ': 'd', 'ð': 'd',
+	'è': 'e', 'é': 'e', 'ê': 'e', 'ë': 'e', 'ē': 'e', 'ĕ': 'e', 'ė': 'e', 'ę': 'e', 'ě': 'e',
+	'ĝ': 'g', 'ğ': 'g', 'ġ': 'g', 'ģ': 'g',
+	'ĥ': 'h', 'ħ': 'h',
+	'ì': 'i', 'í': 'i', 'î': 'i', 'ï': 'i', 'ĩ': 'i', 'ī': 'i', 'ĭ': 'i', 'į': 'i', 'ı': 'i',
+	'ĵ': 'j',
+	'ķ': 'k',
+	'ĺ': 'l', 'ļ': 'l', 'ľ': 'l', 'ŀ': 'l', 'ł': 'l',
+	'ñ': 'n', 'ń': 'n', 'ņ': 'n', 'ň': 'n',
+	'ò': 'o', 'ó': 'o', 'ô': 'o', 'õ': 'o', 'ö': 'o', 'ø': 'o', 'ō': 'o', 'ŏ': 'o', 'ő': 'o',
+	'ŕ': 'r', 'ŗ': 'r', 'ř': 'r',
+	'ś': 's', 'ŝ': 's', 'ş': 's', 'š': 's', 'ß': 's',
+	'ţ': 't', 'ť': 't', 'ŧ': 't',
+	'ù': 'u', 'ú': 'u', 'û': 'u', 'ü': 'u', 'ũ': 'u', 'ū': 'u', 'ŭ': 'u', 'ů': 'u', 'ű': 'u', 'ų': 'u',
+	'ŵ': 'w',
+	'ý': 'y', 'ÿ': 'y', 'ŷ': 'y',
+	'ź': 'z', 'ż': 'z', 'ž': 'z',
+	'æ': 'a', 'œ': 'o', 'þ': 't',
 }
 
 // artistTrackSeparators split a descriptive "Artist - Track" title, in

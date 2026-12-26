@@ -362,7 +362,6 @@ class QueueTimeline {
     required this.envelopeRate,
     required this.members,
     this.pid,
-    this.crossfadeSeconds,
     this.gainDb,
     this.format,
   });
@@ -392,9 +391,6 @@ class QueueTimeline {
   /// rate).
   final int envelopeRate;
 
-  /// The crossfade the timeline is rendered with, when nonzero.
-  final double? crossfadeSeconds;
-
   /// The gain the whole stream is rendered at for the account's `replayGain`, 0
   /// when it needs none. Absent while that is off, or while none of the items
   /// has been measured.
@@ -411,9 +407,10 @@ class QueueTimeline {
 }
 
 /// One queue item's place on the combined timeline. Offsets and durations are
-/// in samples at the timeline's `envelopeRate`. Without crossfade, members tile
-/// exactly; with crossfade, consecutive members overlap, so map positions by
-/// offset, never by summing durations.
+/// in samples at the timeline's `envelopeRate`. How long a member fades into
+/// the next is its offset plus its duration, less the next member's offset: 0
+/// where the two join. Members that fade overlap, so map positions by offset,
+/// never by summing durations.
 class QueueTimelineMember {
   const QueueTimelineMember({
     required this.pid,
@@ -443,12 +440,11 @@ class TimelineCreate {
   /// The queue, in play order.
   final List<String> itemPids;
 
-  /// Equal-power crossfade applied at every seam, in seconds, 0 to 12. Omit or
-  /// 0 for a gapless butt join. The value shapes the returned boundaries; the
-  /// served stream applies the same value by construction. A fade longer than
-  /// the engine can blend at the queue's highest sample rate and channel count
-  /// (10.9 seconds of 192 kHz stereo) is shortened to that, and the answer's
-  /// `crossfadeSeconds` says so.
+  /// How long one track fades into the next, at equal power, in seconds, 0 to
+  /// 12. Omit or 0 to join them all. A track and the next one of the same album
+  /// are joined all the same, the first of the next disc included, and any
+  /// other fade is at most a third of either track. The answer's `boundaries`
+  /// say what each seam got, which the streaming engine can shorten further.
   final double? crossfadeSeconds;
 
   /// The `gainDb` another timeline of the same queue was answered with, for

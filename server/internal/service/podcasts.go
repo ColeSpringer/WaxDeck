@@ -118,8 +118,10 @@ type PodcastShow struct {
 	SourceType      string
 	EpisodeCount    int
 	LastPublishedNS int64
-	RefreshDisabled bool
-	Explicit        bool
+	// LastPublishedPrecision is EpisodeSummary.PublishedPrecision for it.
+	LastPublishedPrecision string
+	RefreshDisabled        bool
+	Explicit               bool
 	// Podcasting 2.0 channel extras. FundingURL/FundingMessage and Medium
 	// come back on every read; Persons is populated on the detail read only.
 	FundingURL     string
@@ -321,9 +323,10 @@ type EpisodeSummary struct {
 	// known.
 	Container string
 	MimeType  string
-	// PublishedBeforeNS is the latest an undated video can be from, in its
-	// show's listing (undatedBounds); 0 where nothing says.
-	PublishedBeforeNS int64
+	// PublishedPrecision is the unit PublishedNS is known to within, for a
+	// YouTube video dated by the age its list says (syncsource.DatePrecision);
+	// "" for one known as it stands.
+	PublishedPrecision string
 
 	// notes is the feed's own description, unsanitized, read only through
 	// DescriptionText: reduced when asked, since most surfaces never ask.

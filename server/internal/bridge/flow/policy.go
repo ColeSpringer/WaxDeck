@@ -30,14 +30,18 @@ type Source struct {
 	// bitrate cap reads it to leave a lossy direct play already inside
 	// the cap alone.
 	BitrateKbps int
-	// Channels is how many the source has, zero where the scan did not say.
-	Channels int
 	// SampleRate is the source's sample rate in Hz, zero where the scan
 	// read none.
 	SampleRate int
 	// DurationMS is the item's duration (the span's for virtual tracks,
 	// the resolved part's for multi-file books).
 	DurationMS int64
+	// AlbumPID is the album a music track is on, a bare pid, and DiscNo and
+	// TrackNo its place there, zero where nothing says: how a rendered queue
+	// tells the next track of one album from another song.
+	AlbumPID string
+	DiscNo   int
+	TrackNo  int
 	// SpokenWord marks podcast episodes and audiobooks: the content
 	// voice boost is for.
 	SpokenWord bool

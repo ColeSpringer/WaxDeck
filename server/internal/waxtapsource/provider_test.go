@@ -70,6 +70,13 @@ type fakeTap struct {
 	pageAt  int
 	// enumURLs is the link each listing was asked for.
 	enumURLs []string
+	// ages, when set, has a listing say how old each video is, counted from
+	// made or else from the date its lookup gives.
+	ages *ages
+	made map[string]time.Time
+	// followedAt is the clock's time as the list is followed, zero for
+	// pendingProvider's.
+	followedAt time.Time
 }
 
 var _ tap = (*fakeTap)(nil)
@@ -95,6 +102,9 @@ func (f *fakeTap) Enumerate(ctx context.Context, url string, opts waxtap.Enumera
 			out.Errors = append(out.Errors, f.pageErr)
 			out.Continuation = "next-page"
 			break
+		}
+		if f.ages != nil && !liveEntry(e) {
+			e.PublishDate, e.PublishPrecision = f.ages.of(f.madeAt(e.VideoID), len(out.Entries))
 		}
 		out.Entries = append(out.Entries, e)
 		if opts.MaxItems > 0 && len(out.Entries) >= opts.MaxItems {
@@ -135,6 +145,9 @@ func (f *fakeTap) Enumerate(ctx context.Context, url string, opts waxtap.Enumera
 		out.Entries[i].Title = cmp.Or(v.Title, out.Entries[i].Title)
 		out.Entries[i].Author = cmp.Or(v.Author, out.Entries[i].Author)
 		out.Entries[i].Duration = cmp.Or(v.Duration, out.Entries[i].Duration)
+		if !v.PublishDate.IsZero() {
+			out.Entries[i].PublishDate, out.Entries[i].PublishPrecision = v.PublishDate, waxtap.PrecisionSecond
+		}
 	}
 	return out, nil
 }
@@ -206,8 +219,9 @@ func webLadder(id string) []waxtap.Thumbnail {
 	}
 }
 
-// plainRung is the JPEG of webLadder(id)'s rung, the cover WaxDeck keeps.
-func plainRung(id string) string { return "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg" }
+// coverOf is the cover WaxDeck keeps of a video with webLadder(id): the
+// widescreen JPEG each has, where the ladder's own letterboxes the picture.
+func coverOf(id string) string { return "https://i.ytimg.com/vi/" + id + "/mqdefault.jpg" }
 
 // channelFake builds a fake with n uploads, newest first (entry ids vid(n) down
 // to vid(1)), each with enrichable metadata.
@@ -285,7 +299,7 @@ func TestEnumerateFirstSync(t *testing.T) {
 	}
 	// The plain JPEG, not the signed resize the WEB ladder lists, which
 	// can answer AVIF.
-	if want := plainRung(vid(30)); feed.ImageURL != want {
+	if want := coverOf(vid(30)); feed.ImageURL != want {
 		t.Errorf("feed image = %q, want %q", feed.ImageURL, want)
 	}
 	if len(feed.Episodes) != 30 {
@@ -304,7 +318,7 @@ func TestEnumerateFirstSync(t *testing.T) {
 	if newest.Description == "" || newest.PubDateNS == 0 {
 		t.Errorf("newest entry not enriched: %+v", newest)
 	}
-	if want := plainRung(vid(30)); newest.ImageURL != want {
+	if want := coverOf(vid(30)); newest.ImageURL != want {
 		t.Errorf("newest image = %q, want %q", newest.ImageURL, want)
 	}
 	if newest.Title != "full title "+vid(30) {
@@ -695,7 +709,7 @@ func TestEnumerateTakesTheImagePastALiveEntry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Enumerate: %v", err)
 	}
-	if want := plainRung(vid(2)); enum.Feed.ImageURL != want {
+	if want := coverOf(vid(2)); enum.Feed.ImageURL != want {
 		t.Errorf("feed image = %q, want %q", enum.Feed.ImageURL, want)
 	}
 }
@@ -798,7 +812,7 @@ func TestEnumerateCatalogsAPassedOverPremiereOnceItAirs(t *testing.T) {
 	if aired.Feed.Title != "Example Uploads" || aired.Feed.Author != "Example" {
 		t.Errorf("feed title/author = %q/%q", aired.Feed.Title, aired.Feed.Author)
 	}
-	if want := plainRung(vid(2)); aired.Feed.ImageURL != want {
+	if want := coverOf(vid(2)); aired.Feed.ImageURL != want {
 		t.Errorf("feed image = %q, want %q", aired.Feed.ImageURL, want)
 	}
 
@@ -1969,6 +1983,9 @@ func TestFetchStampsProvenanceOnRealContainer(t *testing.T) {
 			want: want{artist: []string{"Some Channel"}, title: "Song"}},
 		{name: "an audio note goes", author: "Some Channel", title: "Song (Audio)", music: true,
 			want: want{artist: []string{"Some Channel"}, title: "Song"}},
+		{name: "a Music card's artist stands over the channel's name", author: "Queen Official", title: "Queen - Innuendo (Official Video)", music: true,
+			stated: &waxtap.Music{Title: "Innuendo", Artists: []string{"Queen"}, Source: waxtap.MusicFromWatchPage},
+			want:   want{artist: []string{"Queen"}, title: "Queen - Innuendo"}},
 		{name: "a podcast fetch keeps its title and ignores the description", author: "Pod Channel - Topic", title: "Episode 5 (Official Video)",
 			stated: underPressure(true),
 			want:   want{artist: []string{"Pod Channel"}, title: "Episode 5 (Official Video)"}},

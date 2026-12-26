@@ -39,8 +39,7 @@ class TimelineSlot {
 
   /// For how much of its head the member before it is still heard, fading
   /// out: what the stream's own crossing is to sound like, and a start is not.
-  int get fadesInMs =>
-      member == 0 ? 0 : ((media.crossfadeSeconds ?? 0) * 1000).round();
+  int get fadesInMs => media.fadesInMs(member);
 }
 
 /// How an item came to be over, for the layer that moves the queue.

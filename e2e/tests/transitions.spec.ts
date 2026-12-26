@@ -1,3 +1,5 @@
+import type { Page, Response } from '@playwright/test';
+
 import { test, expect } from './fixtures';
 import { App, T, clickThrough, clickUntil } from './driver';
 import { clickOnceThrough } from './driver/gestures';
@@ -117,29 +119,65 @@ async function measured(app: App, itemPids: string[], crossfadeSeconds: number):
   expect(probed).toBe(201);
 }
 
-test('Crossfade plays the queue as one stream with that fade in it', async ({ app, page }) => {
-  const traffic = await MediaTraffic.watch(app.page);
-  const { first, second } = await lectures(app);
-  const fade = 2;
-  await measured(app, [first, second], fade);
-
-  const asked: { itemPids?: string[]; crossfadeSeconds?: number; status: number }[] = [];
+/// The renderings the app asks the server for from here on.
+function mintsOf(page: Page): Response[] {
+  const mints: Response[] = [];
   page.on('response', (response) => {
     const request = response.request();
     if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/player/timeline')) {
-      asked.push({ ...JSON.parse(request.postData() ?? '{}'), status: response.status() });
+      mints.push(response);
     }
   });
-  await app.seed.prefs({ musicTransition: 'crossfade', crossfadeSeconds: fade });
-  await app.music.playAlbumOf(first);
+  return mints;
+}
 
-  // The deck names the first and then the second, inside one stream.
-  await expect(app.queue.deckBar()).toHaveAccessibleName(new RegExp(FIRST), { timeout: T.nav });
-  await expect(app.queue.deckBar()).toHaveAccessibleName(new RegExp(SECOND), { timeout: T.nav });
-  expect(asked[0]).toMatchObject({ crossfadeSeconds: fade, status: 201 });
-  expect(asked[0].itemPids?.slice(0, 2)).toEqual([first, second]);
+/// What a rendering was asked for, and for how long each of its tracks fades
+/// into the next, in seconds.
+async function minted(
+  mint: Response,
+): Promise<{ itemPids: string[]; crossfadeSeconds: number; fades: number[] }> {
+  expect(mint.status()).toBe(201);
+  const { envelopeRate, boundaries } = (await mint.json()) as {
+    envelopeRate: number;
+    boundaries: { offsetSamples: number; durationSamples: number }[];
+  };
+  const fades = boundaries
+    .slice(1)
+    .map(
+      (next, i) =>
+        (boundaries[i].offsetSamples + boundaries[i].durationSamples - next.offsetSamples) /
+        envelopeRate,
+    );
+  return { ...mint.request().postDataJSON(), fades };
+}
+
+test('Crossfade plays the queue as one stream, an album joined in it and another song faded into', async ({
+  app,
+}) => {
+  const traffic = await MediaTraffic.watch(app.page);
+  const { first, second } = await lectures(app);
+  const other = await app.seed.item('Long Division');
+  const queue = [first, second, other.pid];
+  const fade = 1.5;
+  await measured(app, queue, fade);
+
+  const mints = mintsOf(app.page);
+  await app.seed.prefs({ musicTransition: 'crossfade', crossfadeSeconds: fade });
+  const list = await app.seed.createPlaylist('An album and another song', queue);
+  await app.nav.enter('playlists');
+  await app.playlists.openShowing(list, app.playlists.entry(0));
+  await clickThrough(app.playlists.entry(0), app.queue.deckBar());
+
+  // The deck names each in turn, inside one stream.
+  for (const title of [FIRST, SECOND, 'Long Division']) {
+    await expect(app.queue.deckBar()).toHaveAccessibleName(new RegExp(title), { timeout: T.nav });
+  }
+  const asked = await minted(mints[0]);
+  expect(asked.itemPids.slice(0, 3)).toEqual(queue);
+  expect(asked.crossfadeSeconds).toBe(fade);
+  expect(asked.fades.slice(0, 2)).toEqual([0, fade]);
   expect(
-    traffic.fetches().filter((f) => f.pid === first || f.pid === second),
+    traffic.fetches().filter((f) => f.pid !== undefined && queue.includes(f.pid)),
     'no track should be fetched on its own',
   ).toEqual([]);
 });
@@ -416,6 +454,69 @@ for (const [from, to] of [
     });
     expect(spans[0].to, 'before the seam').toBeLessThan(8);
     expect(traffic.renderings).toBe(2);
+  });
+}
+
+for (const joins of [false, true]) {
+  test(`a track taken out of the queue under Crossfade leaves the one before it to ${
+    joins ? 'join the next of its album' : 'its end, and another song to begin'
+  }`, async ({ app }) => {
+    const traffic = await MediaTraffic.watch(app.page);
+    const { first, second } = await lectures(app);
+    const other = await app.seed.item('Long Division');
+    const queue = joins ? [first, other.pid, second] : [first, second, other.pid];
+    const fade = 1.5;
+    await measured(app, queue, fade);
+    await app.seed.prefs({ musicTransition: 'crossfade', crossfadeSeconds: fade });
+    const mints = mintsOf(app.page);
+    const list = await app.seed.createPlaylist(`Edited ${joins}`, queue);
+    await app.nav.enter('playlists');
+    await app.playlists.openShowing(list, app.playlists.entry(0));
+    await clickThrough(app.playlists.entry(0), app.queue.deckBar());
+    await app.player.pauseDocked();
+    expect((await minted(mints[0])).fades[0], 'as the queue stood').toBe(joins ? fade : 0);
+
+    await app.queue.openPanel();
+    const middle = await app.queue.firstUpNextId();
+    await app.queue.pick(middle);
+    await app.queue.selectionRemove().click();
+    await expect(app.queue.entry(middle)).toHaveCount(0);
+    await expect
+      .poll(() => mints.length, { timeout: T.nav, message: 'the queue should be rendered anew' })
+      .toBe(2);
+    const anew = await minted(mints[1]);
+    // What joined is played to its end where it is. What was to fade out goes on
+    // in a stream that ends it otherwise.
+    expect(anew.itemPids.slice(0, 2)).toEqual(joins ? [first, second] : [other.pid]);
+    if (joins) {
+      expect(anew.fades[0]).toBe(0);
+      await expect.poll(() => traffic.renderings, { timeout: T.nav }).toBe(2);
+    }
+    await clickThrough(
+      app.player.deckToggle(),
+      app.player.deckToggle().and(app.page.getByRole('button', { name: 'Pause' })),
+    );
+
+    await expect(app.queue.deckBar()).toHaveAccessibleName(
+      new RegExp(joins ? SECOND : 'Long Division'),
+      { timeout: T.nav },
+    );
+    await expect
+      .poll(async () => (await traffic.sounding()) ?? 0, { timeout: T.nav })
+      .toBeGreaterThan(joins ? 6 : 1);
+    expect(traffic.renderings).toBe(2);
+    const spans = await traffic.rendered();
+    // Where the first stream was left, which the pause can have come before.
+    const left = spans.at(-2)?.to ?? 0;
+    const from = spans.at(-1)!.from;
+    if (joins) {
+      // None of the track twice, and none of it left out.
+      expect(Math.abs(from - left), JSON.stringify(spans)).toBeLessThan(1);
+    } else {
+      expect(left, 'the first is heard to its end').toBeGreaterThan(4.7);
+      expect(left, 'and the one taken out is not').toBeLessThan(6);
+      expect(from, 'the next is heard from its head').toBeLessThan(0.3);
+    }
   });
 }
 

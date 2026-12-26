@@ -564,21 +564,25 @@ playlist is one book and stops at the first part it cannot get. With
 here, as a one-time copy or, with **Keep it in sync**, one that follows
 its source. See "Synced from a source" in the playlists guide.
 
-The download runs as a background task through the acquisition
-bridge, with SponsorBlock cuts and embedded source metadata (title,
-channel, thumbnail) plus provenance tags recording where the audio
-came from. A YouTube "<Artist> - Topic" channel loses its suffix, and
-a music download also loses upload notes such as "(Official Video)"
-from its title and takes its artists, album and release date from an
-auto-generated Art Track description; the "Artist - Title" a video
-title may spell is only offered in review, never written unasked. The
-files then stage exactly like uploads and flow through the same
-identify and review pipeline, grouped into album units. A playlist or
-channel reaches the queue as it downloads rather than at its end: a
+The download runs as a background task through the acquisition bridge,
+with SponsorBlock cuts and embedded source metadata (title, channel,
+thumbnail) plus provenance tags recording where the audio came from. A
+YouTube "<Artist> - Topic" channel loses its suffix, and a music
+download also loses upload notes such as "(Official Video)" from its
+title and takes its artists, album and release date from an
+auto-generated Art Track description. A video whose page names the song
+it plays is credited to that song's artist. A VEVO channel is named for
+its artist in one word ("OliviaRodrigoVEVO"), so its videos are tagged
+with the artist as their titles write the name, and a title that opens
+with the artist alone loses it. On any other channel the "Artist -
+Title" a video title may spell is only offered in review, never written
+unasked. The files then stage exactly like uploads and flow through the
+same identify and review pipeline, grouped into album units. A playlist
+or channel reaches the queue as it downloads rather than at its end: a
 track that names no album opens its entry as soon as it is staged, the
-tracks naming one album open theirs together once an item that does
-not name that album (another album, or none) is staged, or the
-download ends, and an audiobook's parts wait for the download to end.
+tracks naming one album open theirs together once an item that does not
+name that album (another album, or none) is staged, or the download
+ends, and an audiobook's parts wait for the download to end.
 
 Downloads and playlist syncs run one at a time, in the order they were
 asked for, but a new one need not wait out a long one. Once a run has

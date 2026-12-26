@@ -1,13 +1,14 @@
 package mp3join
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/colespringer/waxflow/container"
 )
 
 // copyPart copies src as one part of a joined response to r and says
@@ -24,7 +25,7 @@ func copyPart(r *http.Request, src []byte, lengthMS int64) (rec *httptest.Respon
 				aborted = true
 			}
 		}()
-		out.CopyPart("p1", bytes.NewReader(src), lengthMS)
+		out.CopyPart("p1", container.BytesSource(src), lengthMS)
 	}()
 	return rec, aborted, lost
 }
@@ -70,7 +71,7 @@ func TestResponseTearsDownACancelledRequest(t *testing.T) {
 				t.Errorf("a listener gone = %v, want the transfer torn down", v)
 			}
 		}()
-		gone.CopyPart("p1", bytes.NewReader(part), 1000)
+		gone.CopyPart("p1", container.BytesSource(part), 1000)
 	}()
 }
 

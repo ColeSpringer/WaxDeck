@@ -1,7 +1,9 @@
 package flow
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -144,37 +146,81 @@ func TestTheEngineTakesHighRateMusic(t *testing.T) {
 	}
 }
 
-// A fade longer than the engine can blend is shortened to what it can, or the
-// whole queue would be refused and left with a gap at every seam.
-func TestTheEngineTakesALongFade(t *testing.T) {
+// Each seam of a crossfaded queue is as long as its two tracks want it, which
+// is what the engine renders and its boundaries say.
+func TestTheEngineFadesEachSeamForItself(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	stereo := generated(t, root, fixtures.Spec{Name: "stereo", Codec: fixtures.CodecFLAC, Duration: fixtures.MaxDuration})
-	surround := generated(t, root, fixtures.Spec{Name: "surround", Codec: fixtures.CodecFLAC, SampleRate: 96_000, Channels: 6, Duration: fixtures.MaxDuration})
-	surround.Channels = 6
-	b := newRealEngineBridge(t, root, staticResolver{stereo})
-	for _, c := range []struct {
-		name  string
-		queue []Source
-		want  float64
-	}{
-		{"stereo", []Source{stereo, stereo}, 8},
-		{"with one in surround", []Source{stereo, surround}, 7.2},
-	} {
-		var queue []TimelineMember
-		for _, src := range c.queue {
-			queue = append(queue, TimelineMember{PID: "tr-1", Src: src})
-		}
-		res, err := b.TimelineFor(t.Context(), "us-1", queue, TimelineOptions{CrossfadeSeconds: 8})
+	long := func(name string, place Source) Source {
+		path, err := fixtures.GenerateLong(root, name, time.Minute)
 		if err != nil {
-			t.Errorf("%s: %v", c.name, err)
-			continue
+			t.Fatal(err)
 		}
-		if res.CrossfadeSeconds != c.want {
-			t.Errorf("%s: fades for %v s, want %v", c.name, res.CrossfadeSeconds, c.want)
+		place.Path, place.Codec, place.Container = path, "pcm", "wav"
+		place.SampleRate, place.DurationMS = 8000, time.Minute.Milliseconds()
+		return place
+	}
+	short := generated(t, root, fixtures.Spec{Name: "interlude", Codec: fixtures.CodecFLAC, Duration: 1500 * time.Millisecond})
+	queue := []TimelineMember{
+		{PID: "tr-1", Src: long("first of the album", Source{AlbumPID: "ALBUM1", TrackNo: 1})},
+		{PID: "tr-2", Src: long("second of the album", Source{AlbumPID: "ALBUM1", TrackNo: 2})},
+		{PID: "tr-3", Src: long("another song", Source{AlbumPID: "ALBUM2", TrackNo: 3})},
+		{PID: "tr-4", Src: short},
+		{PID: "tr-5", Src: long("the last", Source{})},
+	}
+	b := newRealEngineBridge(t, root, staticResolver{short})
+	res, err := b.TimelineFor(t.Context(), "us-1", queue, TimelineOptions{CrossfadeSeconds: 8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Boundaries) != len(queue) {
+		t.Fatalf("%d boundaries for %d tracks", len(res.Boundaries), len(queue))
+	}
+	for i, want := range []float64{0, 8, 0.5, 0.5} {
+		here, next := res.Boundaries[i], res.Boundaries[i+1]
+		fade := float64(here.OffsetSamples+here.DurationSamples-next.OffsetSamples) / float64(res.EnvelopeRate)
+		if fade != want {
+			t.Errorf("%s fades into %s for %v s, want %v", here.PID, next.PID, fade, want)
 		}
-		if code, body := fetchFirst(t, b, res.URL); code != http.StatusOK {
-			t.Errorf("%s: answers %d %s", c.name, code, body)
-		}
+	}
+	if code, body := fetchFirst(t, b, res.URL); code != http.StatusOK {
+		t.Errorf("answers %d %s", code, body)
+	}
+}
+
+// Tracks laid out for other speakers mint, and are refused as the format to
+// render them in is named. That is about the queue, not this server being
+// unwell: a player goes on item by item.
+func TestTheEngineRefusesAQueueOfOtherLayouts(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	surround := generated(t, root, fixtures.Spec{Name: "surround", Codec: fixtures.CodecFLAC, Channels: 6})
+	// Three speakers in front and one behind, which flac names in a tag where
+	// it is not the layout it has for the count. The fixtures write only that
+	// one, so the tag is given its name after.
+	front := generated(t, root, fixtures.Spec{Name: "front", Codec: fixtures.CodecFLAC, Channels: 4,
+		Tags: map[string]string{"WAVEFORMATEXTENSIBLE_CHANNEL_MASX": "0x0107"}})
+	raw, err := os.ReadFile(front.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	named := bytes.Replace(raw, []byte("CHANNEL_MASX="), []byte("CHANNEL_MASK="), 1)
+	if bytes.Equal(named, raw) {
+		t.Fatal("the fixture holds no tag to name the speakers by")
+	}
+	if err := os.WriteFile(front.Path, named, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b := newRealEngineBridge(t, root, staticResolver{surround})
+	queue := []TimelineMember{{PID: "tr-1", Src: front}, {PID: "tr-2", Src: surround}}
+	if _, err := b.TimelineFor(t.Context(), "us-1", queue, TimelineOptions{Formats: []string{"flac"}}); !errors.Is(err, ErrTimelineUnrenderable) {
+		t.Errorf("in FLAC: %v, want the queue refused", err)
+	}
+	res, err := b.TimelineFor(t.Context(), "us-1", queue, TimelineOptions{Formats: []string{"aac"}})
+	if err != nil {
+		t.Fatalf("in AAC: %v", err)
+	}
+	if code, body := fetchFirst(t, b, res.URL); code != http.StatusOK {
+		t.Errorf("in AAC: answers %d %s", code, body)
 	}
 }

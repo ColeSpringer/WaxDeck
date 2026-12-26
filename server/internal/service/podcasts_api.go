@@ -1,7 +1,6 @@
 package service
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"hash/fnv"
@@ -663,7 +662,7 @@ func (l *Podcasts) countShow(
 	if err != nil {
 		return err
 	}
-	sub.Show.LastPublishedNS = newest
+	sub.Show.LastPublishedNS, sub.Show.LastPublishedPrecision = newest, publishedPrecision(newest, pod.SourceType)
 	return nil
 }
 
@@ -816,8 +815,8 @@ func (l *Podcasts) PutSubscriptionSettings(ctx context.Context, uc *UserCtx, api
 }
 
 // Episodes lists one show's episodes newest first, keyset-paged on
-// (ordering time, pid): publication, first-seen where the feed declares
-// none, and undatedAt for a YouTube show's undated videos.
+// (ordering time, pid): publication, or first-seen where the feed declares
+// none. A YouTube show's videos with no date come last (listedBefore).
 func (l *Podcasts) Episodes(ctx context.Context, uc *UserCtx, apiShowPID, cursor string, limit int) ([]EpisodeSummary, string, error) {
 	pod, err := l.getShow(ctx, apiShowPID)
 	if err != nil {
@@ -840,8 +839,7 @@ func (l *Podcasts) Episodes(ctx context.Context, uc *UserCtx, apiShowPID, cursor
 		}
 		kept = append(kept, ep)
 	}
-	undated := undatedAt(kept)
-	at := func(ep *model.Episode) int64 { return cmp.Or(episodePublishedNS(ep, pod.SourceType), undated) }
+	at := func(ep *model.Episode) int64 { return episodePublishedNS(ep, pod.SourceType) }
 	// Ordered and cut before a row is built: a row costs reads beyond the
 	// catalog's episode, and only the page's rows go back.
 	sort.Slice(kept, func(i, j int) bool {
@@ -860,12 +858,9 @@ func (l *Podcasts) Episodes(ctx context.Context, uc *UserCtx, apiShowPID, cursor
 	}
 	end := min(start+limit, len(kept))
 	facts := l.readEpisodeFacts(ctx, kept[start:end], nil)
-	bounds := undatedBounds(pod, eps)
 	page := make([]EpisodeSummary, 0, end-start)
 	for _, ep := range kept[start:end] {
-		row := l.episodeSummary(ctx, ep, facts)
-		row.PublishedBeforeNS = bounds[ep.PID]
-		page = append(page, row)
+		page = append(page, l.episodeSummary(ctx, ep, facts))
 	}
 	next := ""
 	if end < len(kept) && len(page) > 0 {

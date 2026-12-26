@@ -81,7 +81,7 @@
   "errorSourceAgeRestricted": "Ese vídeo tiene restricción de edad, así que no se puede descargar.",
   "errorSourceBroken": "El enlace con esa fuente necesita mantenimiento. Pregunta a quien administra este servidor.",
   "errorSourceLive": "Es un vídeo en directo. Inténtalo de nuevo cuando termine.",
-  "errorSourceMembersOnly": "Ese vídeo es solo para miembros del canal.",
+  "errorSourceMembersOnly": "Ese vídeo es solo para miembros de su canal o de YouTube Premium.",
   "errorSourceNoAudio": "Ese enlace no tiene audio que descargar.",
   "errorSourceNotStarted": "Ese vídeo aún no ha empezado. Inténtalo de nuevo cuando se emita.",
   "errorSourcePlaylistEmpty": "Esa lista de reproducción no tiene vídeos.",

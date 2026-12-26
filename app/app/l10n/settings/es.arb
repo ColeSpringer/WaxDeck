@@ -154,7 +154,6 @@
   "settingsListenBrainzTokenHelp": "De la página de tu perfil de ListenBrainz",
   "settingsMatchTheSystem": "Igual que el sistema",
   "settingsMusicCrossfadeAlbumsHelp": "Las pistas se funden. Las de un mismo álbum se unen sin fundido",
-  "settingsMusicCrossfadeHelp": "Cada pista se funde con la siguiente",
   "settingsMusicGaplessHelp": "Cada pista empieza cuando termina la anterior",
   "settingsMusicStandardHelp": "Un segundo de silencio entre pistas",
   "settingsMusicTransitionKeywords": "gapless, sin pausas, crossfade, fundido, encadenado, hueco, pausa entre canciones, silencio, unión",

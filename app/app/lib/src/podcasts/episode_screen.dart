@@ -19,6 +19,7 @@ import '../shell/semantics_ids.dart';
 import '../shell/shell_messages.dart';
 import 'credits.dart';
 import 'episode_actions.dart';
+import 'episode_date.dart';
 import 'episode_fetch.dart';
 import 'podcasts_controller.dart';
 import 'show_screen.dart';
@@ -461,7 +462,7 @@ class _CueRow extends StatelessWidget {
 
 String formatEpisodeMeta(AppLocalizations l10n, EpisodeSummary episode) {
   return <String>[
-    if (episode.publishedAt case final at?) l10n.formatDate(at),
+    ?episodeDate(l10n, episode, l10n.formatDate),
     if (episode.durationMs > 0) l10n.formatListenTime(episode.durationMs),
     if (episode.season != null && episode.episodeNumber != null)
       l10n.podcastSeasonEpisode(episode.season!, episode.episodeNumber!)

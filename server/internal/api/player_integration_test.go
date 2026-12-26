@@ -960,6 +960,24 @@ func TestQueueTimelineEndpoint(t *testing.T) {
 		t.Fatalf("boundaries %+v", tl.Boundaries)
 	}
 
+	// A crossfade longer than its tracks can carry is a shorter one, which
+	// where the next begins says: the first lasts two seconds and fades for a
+	// third of that.
+	var faded struct {
+		EnvelopeRate int
+		Boundaries   []TimelineBoundary
+	}
+	pPost(t, h, "/api/v1/player/timeline", h.token, map[string]any{
+		"itemPids": []string{pidA, pidB}, "crossfadeSeconds": 12,
+	}, http.StatusCreated, &faded)
+	at := faded.Boundaries
+	if ms := (at[0].DurationSamples - at[1].OffsetSamples) * 1000 / int64(faded.EnvelopeRate); ms != 666 {
+		t.Errorf("fades for %d ms, want 666", ms)
+	}
+	pPost(t, h, "/api/v1/player/timeline", h.token, map[string]any{
+		"itemPids": []string{pidA, pidB}, "crossfadeSeconds": 12.5,
+	}, http.StatusBadRequest, nil)
+
 	// The minted URL serves the master playlist with stamped children.
 	resp, err := http.Get(h.ts.URL + tl.Url)
 	if err != nil {

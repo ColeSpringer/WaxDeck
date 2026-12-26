@@ -87,6 +87,9 @@ func (l *Playback) streamItem(ctx context.Context, apiItemPID, filePID string) (
 		DurationMS: it.DurationMS,
 		SpokenWord: it.Kind == model.KindEpisode || it.Kind == model.KindBook,
 	}
+	if !src.SpokenWord {
+		src.AlbumPID, src.DiscNo, src.TrackNo = string(it.AlbumPID), it.DiscNo, it.TrackNo
+	}
 
 	var f *model.File
 	if it.Kind == model.KindBook && filePID != "" {
@@ -151,7 +154,6 @@ func fileFacts(src *flow.Source, f *model.File) {
 	src.EssenceHash = f.EssenceHash
 	src.BitrateKbps = f.Bitrate
 	src.SampleRate = f.SampleRate
-	src.Channels = f.Channels
 }
 
 // fileFormat answers a file's own codec and container where the scan read

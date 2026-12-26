@@ -52,6 +52,12 @@ func followUpTo(t *testing.T, f *fakeTap, maxItems int) *followed {
 	return followWith(t, f, maxItems, true)
 }
 
+// followAt is follow with the clock at at.
+func followAt(t *testing.T, f *fakeTap, at time.Time) *followed {
+	f.followedAt = at
+	return follow(t, f)
+}
+
 func followWith(t *testing.T, f *fakeTap, maxItems int, asks bool) *followed {
 	t.Helper()
 	// No pictures, so the catalog has none to fetch.
@@ -60,6 +66,12 @@ func followWith(t *testing.T, f *fakeTap, maxItems int, asks bool) *followed {
 	}
 	p, store, clock := pendingProvider(t, f, nil)
 	p.cfg.MaxItems = maxItems
+	if at := f.followedAt; !at.IsZero() {
+		*clock = at
+	}
+	if f.ages != nil {
+		f.ages.youtube, f.ages.server = func() time.Time { return *clock }, func() time.Time { return p.now() }
+	}
 	dir := t.TempDir()
 	lib, err := waxbin.Open(context.Background(), waxbin.Options{
 		DBPath:          filepath.Join(dir, "waxbin.db"),
@@ -109,6 +121,12 @@ func followBefore(t *testing.T, f *fakeTap) *followed {
 	s.p.cfg.MaxItems = syncsource.MaxListed
 	s.p.AskCatalog(s.held)
 	return s
+}
+
+// restart forgets what the provider only keeps for as long as the server runs.
+func (s *followed) restart() {
+	s.p.asked.Clear()
+	s.p.ageless.Clear()
 }
 
 func (s *followed) add(url string) {
@@ -399,8 +417,8 @@ func TestAPlaylistsPictureIsItsNewestVideos(t *testing.T) {
 		held[vid(n+1)] = syncsource.HeldEpisode{Published: f.infos[vid(n+1)].PublishDate}
 	}
 	arrange(numbers(1, 8)...)
-	if got := poll(); len(got.Episodes) != 5 || got.ImageURL != plainRung(vid(8)) {
-		t.Errorf("five new ones lend %q, %d episodes; want the newest's, %q", got.ImageURL, len(got.Episodes), plainRung(vid(8)))
+	if got := poll(); len(got.Episodes) != 5 || got.ImageURL != coverOf(vid(8)) {
+		t.Errorf("five new ones lend %q, %d episodes; want the newest's, %q", got.ImageURL, len(got.Episodes), coverOf(vid(8)))
 	}
 	f.infos[vid(9)].PublishDate = time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 	arrange(numbers(1, 9)...)
@@ -1508,13 +1526,13 @@ func TestADateByPlaceMovesOnlyOutOfIt(t *testing.T) {
 	s.p.AskCatalog(func(ctx context.Context, identityKey string) (*syncsource.HeldShow, error) {
 		show, err := s.held(ctx, identityKey)
 		for id, ep := range show.Episodes {
-			ep.ImageURL, ep.Duration = plainRung(id), time.Second // its file's, cut
+			ep.ImageURL, ep.Duration = coverOf(id), time.Second // its file's, cut
 			show.Episodes[id] = ep
 		}
 		return show, err
 	})
 	if feed := s.pollInVain().Feed; !slices.ContainsFunc(feed.Episodes, func(ep model.FeedEpisode) bool {
-		return ep.GUID == vid(12) && ep.ImageURL == plainRung(vid(12)) && ep.DurationMS == (12*time.Minute).Milliseconds()
+		return ep.GUID == vid(12) && ep.ImageURL == coverOf(vid(12)) && ep.DurationMS == (12*time.Minute).Milliseconds()
 	}) {
 		t.Errorf("out of its place, it is not in the feed with its picture and the length listed: %+v", feed.Episodes)
 	}
@@ -1652,7 +1670,7 @@ func TestAVideoTakenDownKeepsTheOrder(t *testing.T) {
 		arrange(descending(11, 1, 9)...)
 		s.poll()
 		s.checkPlaces("answered")
-		if at := s.published(8); !guessed(at) {
+		if at := s.published(8); !approximate(at) {
 			t.Errorf("one without a date is dated %v, which reads as YouTube's", at)
 		}
 	})
@@ -1788,7 +1806,7 @@ func TestAClockBehindKeepsTheOrder(t *testing.T) {
 				s.poll()
 				s.checkOrder(fmt.Sprintf("poll %d", i+1), descending(p.newest, 1, p.held)...)
 				for _, n := range tc.undated {
-					if at := s.published(n); !at.IsZero() && !guessed(at) {
+					if at := s.published(n); !at.IsZero() && !approximate(at) {
 						t.Errorf("poll %d: %s is dated %v, which reads as YouTube's", i+1, vid(n), at)
 					}
 				}

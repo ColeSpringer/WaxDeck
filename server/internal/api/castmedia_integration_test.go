@@ -442,9 +442,20 @@ func setPrefs(t *testing.T, h *harness, userID string, p service.Prefs) {
 	}
 }
 
+// fadesMS is how long each track of a rendered queue fades into the next, read
+// off where they stand.
+func fadesMS(tm *connect.TimelineMedia) []int64 {
+	var fades []int64
+	for i := range len(tm.Boundaries) - 1 {
+		here, next := tm.Boundaries[i], tm.Boundaries[i+1]
+		fades = append(fades, (here.OffsetSamples+here.DurationSamples-next.OffsetSamples)*1000/int64(tm.EnvelopeRate))
+	}
+	return fades
+}
+
 // A cast queue is one rendered stream only where its owner's music joins
 // or fades between tracks: standard is the device's own break, and spoken
-// word is never rendered into a queue, whose one fade covers every seam.
+// word is never rendered into a queue.
 func TestCastTimelineFollowsTheMusicTransition(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
@@ -463,16 +474,16 @@ func TestCastTimelineFollowsTheMusicTransition(t *testing.T) {
 		prefs   service.Prefs
 		entries []connect.QueueEntry
 		renders bool
-		fade    string
+		fadeMS  int64
 	}{
-		{"nothing chosen", service.Prefs{}, music, false, ""},
-		{"standard", service.Prefs{MusicTransition: service.TransitionStandard, CrossfadeSeconds: 8}, music, false, ""},
-		{"gapless, a length left over", service.Prefs{MusicTransition: service.TransitionGapless, CrossfadeSeconds: 8}, music, true, ""},
-		// The shorter of the two lasts two seconds, and half of it is all
-		// the fade it can carry.
-		{"crossfade", service.Prefs{MusicTransition: service.TransitionCrossfade, CrossfadeSeconds: 2}, music, true, "0.9"},
-		{"crossfade of no named length", service.Prefs{MusicTransition: service.TransitionCrossfade}, music, true, "0.9"},
-		{"a book among the music", service.Prefs{MusicTransition: service.TransitionGapless}, append(slices.Clone(music), connect.QueueEntry{PID: book.Pid}), false, ""},
+		{"nothing chosen", service.Prefs{}, music, false, 0},
+		{"standard", service.Prefs{MusicTransition: service.TransitionStandard, CrossfadeSeconds: 8}, music, false, 0},
+		{"gapless, a length left over", service.Prefs{MusicTransition: service.TransitionGapless, CrossfadeSeconds: 8}, music, true, 0},
+		{"crossfade", service.Prefs{MusicTransition: service.TransitionCrossfade, CrossfadeSeconds: 0.5}, music, true, 500},
+		// The shorter of the two lasts two seconds, and fades for a third of
+		// that at most.
+		{"crossfade of no named length", service.Prefs{MusicTransition: service.TransitionCrossfade}, music, true, 666},
+		{"a book among the music", service.Prefs{MusicTransition: service.TransitionGapless}, append(slices.Clone(music), connect.QueueEntry{PID: book.Pid}), false, 0},
 	} {
 		setPrefs(t, h, owner, c.prefs)
 		tm, err := r.Timeline(ctx, owner, c.entries, 0, 0, h.ts.URL)
@@ -485,17 +496,8 @@ func TestCastTimelineFollowsTheMusicTransition(t *testing.T) {
 		if tm == nil {
 			continue
 		}
-		u, err := url.Parse(tm.Item.URL)
-		if err != nil {
-			t.Fatal(err)
-		}
-		// The rendering key is format, gain, and fade.
-		key := strings.Split(u.Query().Get("rk"), "~")
-		if len(key) != 3 || key[2] != c.fade && (c.fade != "" || key[2] != "0") {
-			t.Fatalf("%s: rendering key %q, want a fade of %q", c.name, key, c.fade)
-		}
-		if fade, _ := strconv.ParseFloat(key[2], 64); float64(tm.FadeMS) != fade*1000 {
-			t.Errorf("%s: says it fades for %d ms, want %s s", c.name, tm.FadeMS, key[2])
+		if got := fadesMS(tm); !slices.Equal(got, []int64{c.fadeMS}) {
+			t.Errorf("%s: fades for %d ms, want %d", c.name, got, c.fadeMS)
 		}
 	}
 }
@@ -558,27 +560,39 @@ func TestStreamItemsSendsAChromecastWhatItDecodes(t *testing.T) {
 	}
 }
 
-// A crossfaded queue started part way in is rendered from there, and one
-// started past the fade, or without one, whole.
+// A crossfaded queue started where the track before is still fading out is
+// rendered from there. One started past the fade, or at a track that has none
+// into it because the queue joins or the two are neighbours on one album, is
+// rendered whole.
 func TestCastTimelineBeginsWhereAStartWouldSoundTheTrackBefore(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
+	var sides []fixtures.Spec
+	for i, title := range []string{"Side One", "Side Two"} {
+		sides = append(sides, fixtures.Spec{Name: title, Codec: fixtures.CodecFLAC, Duration: 3 * time.Second, Tags: map[string]string{
+			"TITLE": title, "ARTIST": "Ora Vance", "ALBUM": "The Record", "TRACKNUMBER": strconv.Itoa(i + 1)}})
+	}
+	if _, err := fixtures.Generate(h.library, sides...); err != nil {
+		t.Fatal(err)
+	}
+	h.rescanAndWait(t)
 	owner := adminUserID(t, h)
-	music := castEntries(t, h, "Alpha Song", "Bravo Song")
+	music := castEntries(t, h, "Side One", "Side Two", "Bravo Song")
 	r := castResolver(h)
-	fade := service.Prefs{MusicTransition: service.TransitionCrossfade, CrossfadeSeconds: 2}
+	fade := service.Prefs{MusicTransition: service.TransitionCrossfade, CrossfadeSeconds: 0.5}
 	for _, c := range []struct {
 		name       string
 		prefs      service.Prefs
 		index      int
 		positionMS int64
 		first      int
-		fades      bool
+		fades      []int64
 	}{
-		{"the head of the queue", fade, 0, 0, 0, true},
-		{"the second track", fade, 1, 0, 1, true},
-		{"the second track, past its fade", fade, 1, 1_500, 0, true},
-		{"the second track, joined", service.Prefs{MusicTransition: service.TransitionGapless}, 1, 0, 0, false},
+		{"the head of the queue", fade, 0, 0, 0, []int64{0, 500}},
+		{"the next track of the album", fade, 1, 0, 0, []int64{0, 500}},
+		{"another song", fade, 2, 0, 2, nil},
+		{"another song, past its fade", fade, 2, 500, 0, []int64{0, 500}},
+		{"another song, joined", service.Prefs{MusicTransition: service.TransitionGapless}, 2, 0, 0, []int64{0, 0}},
 	} {
 		setPrefs(t, h, owner, c.prefs)
 		tm, err := r.Timeline(t.Context(), owner, music, c.index, c.positionMS, h.ts.URL)
@@ -591,10 +605,8 @@ func TestCastTimelineBeginsWhereAStartWouldSoundTheTrackBefore(t *testing.T) {
 		if tm.Item.Title != music[c.first].Title {
 			t.Errorf("%s: called %q, want what it begins with", c.name, tm.Item.Title)
 		}
-		// What a seek reads to tell where a start would still sound the
-		// track before.
-		if (tm.FadeMS > 0) != c.fades {
-			t.Errorf("%s: says it fades for %d ms", c.name, tm.FadeMS)
+		if got := fadesMS(tm); !slices.Equal(got, c.fades) {
+			t.Errorf("%s: fades for %d ms, want %d", c.name, got, c.fades)
 		}
 	}
 }
@@ -699,29 +711,5 @@ func TestAChromecastIsNotRefusedWhatNobodyKnows(t *testing.T) {
 	}
 	if why := r.castRefusal("tr-1", flow.Source{Container: "mp4", Codec: "alac"}); why == nil {
 		t.Error("an ALAC is sent as it is")
-	}
-}
-
-func TestFadeAcrossFitsTheShortestTrack(t *testing.T) {
-	t.Parallel()
-	for _, c := range []struct {
-		name  string
-		asked float64
-		ms    []int64
-		want  float64
-	}{
-		{"room for it everywhere", 12, []int64{180_000, 24_200, 240_000}, 12},
-		{"an interlude", 12, []int64{180_000, 10_000, 240_000}, 4.9},
-		{"a sting too short to fade", 6, []int64{180_000, 900, 240_000}, 0},
-		{"a length nobody knows", 6, []int64{180_000, 0}, 6},
-		{"no fade asked for", 0, []int64{180_000, 10_000}, 0},
-	} {
-		members := make([]flow.TimelineMember, len(c.ms))
-		for i, ms := range c.ms {
-			members[i].Src.DurationMS = ms
-		}
-		if got := fadeAcross(c.asked, members); got != c.want {
-			t.Errorf("%s: %v, want %v", c.name, got, c.want)
-		}
 	}
 }

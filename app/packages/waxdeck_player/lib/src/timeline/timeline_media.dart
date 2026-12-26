@@ -59,6 +59,19 @@ mixin TimelineMap {
       ? offsetMs(i + 1)
       : offsetMs(i) + memberDurationMs(i);
 
+  /// For how much of member [i]'s head the one before it is still heard,
+  /// fading out: none where the two join, nor for the first. Rounded, so
+  /// that a fade of whole milliseconds reads the same at any sample rate.
+  int fadesInMs(int i) {
+    if (i <= 0 || i >= members.length || envelopeRate <= 0) return 0;
+    final before = members[i - 1];
+    final overlap =
+        before.offsetSamples +
+        before.durationSamples -
+        members[i].offsetSamples;
+    return (overlap * 1000 / envelopeRate).round();
+  }
+
   /// The member holding an absolute timeline position: the last one
   /// that has begun by then. Clamped at both ends, so a position before
   /// the first offset or past the last seam still names a member.
@@ -97,7 +110,6 @@ class TimelineMedia with TimelineMap {
     required this.envelopeRate,
     required this.members,
     required this.expiresAt,
-    this.crossfadeSeconds,
     this.format,
   });
 
@@ -119,9 +131,6 @@ class TimelineMedia with TimelineMap {
   /// playing across this instant fails its next fetch, which is one of
   /// the ways a timeline is lost.
   final DateTime expiresAt;
-
-  /// The crossfade the timeline was minted with, when nonzero.
-  final double? crossfadeSeconds;
 
   /// The audio format it was rendered in, when the server said.
   final String? format;

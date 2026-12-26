@@ -73,7 +73,7 @@ func splitTags(t Track) (artist, title string, tails []string) {
 	head, dropped := sourcenoise.VersionTails(title)
 	if a, tr, split := sourcenoise.SplitArtistTitle(head); split {
 		artist, title, tails = a, tr, dropped
-	} else if a, tr, split := sourcenoise.SplitArtistTitle(title); split && isVevo(artist) {
+	} else if a, tr, split := sourcenoise.SplitArtistTitle(title); split && sourcenoise.IsVevo(artist) {
 		artist, title = a, tr
 	} else {
 		title, tails = head, dropped
@@ -81,11 +81,6 @@ func splitTags(t Track) (artist, title string, tails []string) {
 	artist = sourcenoise.StripTopicSuffix(artist)
 	artist = sourcenoise.StripTrailingParenthetical(artist)
 	return artist, title, tails
-}
-
-// isVevo reports whether an artist tag is a VEVO channel ("AdeleVEVO").
-func isVevo(artist string) bool {
-	return strings.HasSuffix(strings.ToLower(artist), "vevo")
 }
 
 // judgedQuery is the artist and title accept-best judges a track as: the

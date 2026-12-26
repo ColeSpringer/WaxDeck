@@ -22,6 +22,7 @@ import '../shell/server_health.dart';
 import '../shell/shell_messages.dart';
 import 'credits.dart';
 import 'episode_actions.dart';
+import 'episode_date.dart';
 import 'episode_fetch.dart';
 import 'episode_row.dart';
 import 'podcast_shelves.dart';
@@ -368,10 +369,13 @@ class _ShowScreenState extends ConsumerState<ShowScreen> {
           return EpisodeRow(
             key: episodeRowKey(episode),
             showPid: widget.pid,
-            leadingText: switch (episode.publishedAt) {
-              final at? => context.l10n.formatMonthDay(at),
-              null => '',
-            },
+            leadingText:
+                episodeDate(
+                  context.l10n,
+                  episode,
+                  context.l10n.formatMonthDay,
+                ) ??
+                '',
             viaGo: true,
             episode: episode,
             progress: progress[episode.pid],
@@ -605,9 +609,14 @@ class _ShowHeader extends ConsumerWidget {
           domain: WaxDomain.podcasts,
           metadata: <String>[
             if (count != null) l10n.podcastEpisodeCount(count),
-            if (show.lastPublishedAt != null)
+            if (show.lastPublishedAt case final at?)
               l10n.podcastLatestPublished(
-                l10n.formatDate(show.lastPublishedAt!),
+                dateWithin(
+                  l10n,
+                  at,
+                  show.lastPublishedPrecision,
+                  l10n.formatDate,
+                ),
               ),
             if (show.explicit) l10n.podcastExplicit,
           ].join(' · '),

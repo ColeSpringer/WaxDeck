@@ -100,10 +100,10 @@ class _MarkOlderPlayedDialogState extends ConsumerState<MarkOlderPlayedDialog> {
         // A feed that declared no duration leaves no position that means
         // finished, so there is nothing to write for it.
         if (episode.durationMs <= 0) continue;
-        final latest = episode.publishedAt ?? episode.publishedBefore;
-        if (cutoff == null || (latest?.isBefore(cutoff) ?? false)) {
+        final at = episode.publishedAt;
+        if (cutoff == null || (at?.isBefore(cutoff) ?? false)) {
           episodes.add(episode);
-        } else if (episode.publishedAt == null) {
+        } else if (at == null) {
           undated++;
         }
       }

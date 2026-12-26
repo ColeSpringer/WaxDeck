@@ -289,21 +289,31 @@ func (timelineResolver) Timeline(_ context.Context, _ string, entries []QueueEnt
 // asStream has every queue cast as one stream.
 func asStream(cfg *Config) { cfg.Resolver = timelineResolver{cfg.Resolver.(*fakeResolver)} }
 
-// fadingResolver is timelineResolver with six seconds of fade at every seam,
-// rendering from the entry a load begins in where the fade would sound there.
-type fadingResolver struct{ *fakeResolver }
+// fadingResolver is timelineResolver with six seconds of fade into every entry
+// but the one that follows the entry before it on an album, rendering from the
+// entry a load begins in where the fade would sound there.
+type fadingResolver struct {
+	*fakeResolver
+	follows string
+}
 
 const testFade = 6_000
 
-func (fadingResolver) Timeline(_ context.Context, _ string, entries []QueueEntry, index int, positionMS int64, base string) (*TimelineMedia, error) {
-	tm := &TimelineMedia{EnvelopeRate: 1000, FadeMS: testFade}
-	if positionMS < testFade {
+func (r fadingResolver) Timeline(_ context.Context, _ string, entries []QueueEntry, index int, positionMS int64, base string) (*TimelineMedia, error) {
+	tm := &TimelineMedia{EnvelopeRate: 1000}
+	fade := func(i int) int64 {
+		if i == 0 || i == len(entries) || entries[i].PID == r.follows {
+			return 0
+		}
+		return testFade
+	}
+	if positionMS < fade(index) {
 		tm.First = index
 	}
 	tm.Item.URL = fmt.Sprintf("%s/timeline/%d", base, tm.First)
-	for _, e := range entries[tm.First:] {
-		tm.Boundaries = append(tm.Boundaries, TimelineBoundary{PID: e.PID, OffsetSamples: tm.DurationMS, DurationSamples: e.DurationMS})
-		tm.DurationMS += e.DurationMS - testFade
+	for i := tm.First; i < len(entries); i++ {
+		tm.Boundaries = append(tm.Boundaries, TimelineBoundary{PID: entries[i].PID, OffsetSamples: tm.DurationMS, DurationSamples: entries[i].DurationMS})
+		tm.DurationMS += entries[i].DurationMS - fade(i+1)
 	}
 	return tm, nil
 }
@@ -314,7 +324,7 @@ func (fadingResolver) Timeline(_ context.Context, _ string, entries []QueueEntry
 // as the queue's. Past the fade the stream holding it will do.
 func TestASkipUnderACrossfadeIsRenderedFromItsEntry(t *testing.T) {
 	t.Parallel()
-	sp := newSpeakerWith(t, func(cfg *Config) { cfg.Resolver = fadingResolver{cfg.Resolver.(*fakeResolver)} }, nil, 0, "tr-one", "tr-set", "tr-two")
+	sp := newSpeakerWith(t, func(cfg *Config) { cfg.Resolver = fadingResolver{fakeResolver: cfg.Resolver.(*fakeResolver)} }, nil, 0, "tr-one", "tr-set", "tr-two")
 	from := func(want string, positionMS int64) {
 		t.Helper()
 		load := sp.driver.lastLoad(t)
@@ -352,6 +362,24 @@ func TestASkipUnderACrossfadeIsRenderedFromItsEntry(t *testing.T) {
 	}
 }
 
+// The next track of the album is joined under a crossfade too, so nothing
+// fades out where it begins and a skip onto it stays in the stream loaded.
+func TestASkipOntoTheNextTrackOfTheAlbumSeeks(t *testing.T) {
+	t.Parallel()
+	sp := newSpeakerWith(t, func(cfg *Config) {
+		cfg.Resolver = fadingResolver{fakeResolver: cfg.Resolver.(*fakeResolver), follows: "tr-set"}
+	}, nil, 0, "tr-one", "tr-set", "tr-two")
+	sp.does("next", CommandArgs{})
+	if s := sp.session(); sp.loads() != 1 || !slices.Equal(sp.seeks(), []int64{60_000}) || s.Index != 1 {
+		t.Fatalf("on entry %d after %d loads, seeks %v, want the second sought in the first load", s.Index, sp.loads(), sp.seeks())
+	}
+	// Its own next is another song, which fades in there.
+	sp.does("next", CommandArgs{})
+	if load := sp.driver.lastLoad(t); sp.loads() != 2 || !strings.HasSuffix(load.items[0].URL, "/timeline/2") {
+		t.Fatalf("%d loads, the last %s, want the third loaded as the first of its own stream", sp.loads(), load.items[0].URL)
+	}
+}
+
 // A queue cast as one stream answers zero when it is over too, which is
 // the start of its first entry. The session stays on the entry it was on,
 // and a skip after that loads the stream again.
@@ -386,7 +414,7 @@ func TestAStoppedStreamStaysOnItsEntry(t *testing.T) {
 // before, on which that place is another entry's.
 func TestAReportWhileASeekLoadsIsNotRead(t *testing.T) {
 	t.Parallel()
-	sp := newSpeakerWith(t, func(cfg *Config) { cfg.Resolver = fadingResolver{cfg.Resolver.(*fakeResolver)} }, nil, 0, "tr-one", "tr-set", "tr-two")
+	sp := newSpeakerWith(t, func(cfg *Config) { cfg.Resolver = fadingResolver{fakeResolver: cfg.Resolver.(*fakeResolver)} }, nil, 0, "tr-one", "tr-set", "tr-two")
 	sp.plays(0, 60_000-testFade+20_000)
 	sp.driver.mu.Lock()
 	sp.driver.onLoad = func() { sp.reports(DriverEvent{Playing: true, PositionMS: 2_000}) }

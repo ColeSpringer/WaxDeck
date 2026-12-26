@@ -4,9 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
+
+	"github.com/colespringer/waxflow/container"
 )
 
 // A book's parts joined into one response, as a server without the
@@ -57,12 +58,12 @@ func (j *Response) Open() bool {
 	return !j.head
 }
 
-// CopyPart copies one part, src read to its end, lengthMS its length as
+// CopyPart copies one part, src its whole file, lengthMS its length as
 // known elsewhere (zero when unknown). The stream is broken off at a part
 // that broke, held no frame, or ended short of its length
 // (Stream.Shortfall). A listener gone, or a request cancelled under it (a
 // server shutting down), tears the transfer down as well.
-func (j *Response) CopyPart(part string, src io.Reader, lengthMS int64) {
+func (j *Response) CopyPart(part string, src container.Source, lengthMS int64) {
 	got, readErr, writeErr := Copy(j.w, src, j.shape, j.flush)
 	if writeErr != nil || j.ctx.Err() != nil {
 		panic(http.ErrAbortHandler)

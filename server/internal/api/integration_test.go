@@ -342,6 +342,15 @@ func newFakeFlowBridge(t *testing.T, ctx context.Context, h *harness, cfg servic
 	if cfg.PodcastDir != "" {
 		flowRoots = append(flowRoots, flow.Root{Name: "podcasts", Path: cfg.PodcastDir})
 	}
+	// onDisk is the file a source reference names, "" under no root.
+	onDisk := func(src string) string {
+		name, rel, _ := strings.Cut(src, "/")
+		i := slices.IndexFunc(flowRoots, func(r flow.Root) bool { return r.Name == name })
+		if i < 0 {
+			return ""
+		}
+		return filepath.Join(flowRoots[i].Path, filepath.FromSlash(rel))
+	}
 	fakeFlow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if h.engineAway.Load() {
 			if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
@@ -362,15 +371,21 @@ func newFakeFlowBridge(t *testing.T, ctx context.Context, h *harness, cfg servic
 					{"name":"aac","live":true},{"name":"alac","live":true}
 				],
 				"delivery": {"progressive":true,"hls":true,"hlsFormats":["opus","flac","aac","alac"],
-					"cutFormats":["opus","aac"],"pid":true,"timelines":true,"timelineStream":true,"jobs":true},
+					"cutFormats":["opus","aac"],"pid":true,"timelines":true,"timelineStream":true,
+					"timelineMemberCrossfades":true,"jobs":true},
 				"dsp": {"gainModes":["off","track","album"],"gainMaxDb":12,"gainMaxVoiceDb":24,
 					"dynamics":["off","voice"]}
 			}`)
 		case "/hls/timeline":
 			var req struct {
-				Srcs []struct{ Src string } `json:"srcs"`
+				Srcs []struct {
+					Src              string  `json:"src"`
+					CrossfadeSeconds float64 `json:"crossfadeSeconds"`
+				} `json:"srcs"`
 			}
-			json.NewDecoder(r.Body).Decode(&req)
+			if !readKnown(w, r, &req) {
+				return
+			}
 			if h.dropTimeline.Load() {
 				if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
 					conn.Close()
@@ -400,29 +415,34 @@ func newFakeFlowBridge(t *testing.T, ctx context.Context, h *harness, cfg servic
 				io.WriteString(w, `{"code":"unsupported-source","error":"this queue will not render"}`)
 				return
 			}
-			var srcs []string
+			var srcs, paths []string
+			var fades []float64
 			for _, m := range req.Srcs {
-				srcs = append(srcs, m.Src)
+				srcs, fades = append(srcs, m.Src), append(fades, m.CrossfadeSeconds)
+				paths = append(paths, onDisk(m.Src))
+			}
+			minted, err := mintedOver(r.Context(), paths, fades)
+			if err != nil {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				fmt.Fprintf(w, `{"code":"unsupported-source","error":%q}`, err)
+				return
 			}
 			h.mints.add(r.Method, url.Values{"src": srcs})
 			w.WriteHeader(http.StatusCreated)
-			boundaries := make([]map[string]int64, 0, len(req.Srcs))
-			var off int64
-			for range req.Srcs {
-				boundaries = append(boundaries, map[string]int64{"offsetSamples": off, "durationSamples": 44100})
-				off += 44100
-			}
-			json.NewEncoder(w).Encode(map[string]any{
-				"schemaVersion": 1, "tl": "tl-fake-digest", "members": len(req.Srcs),
-				"durationSeconds": float64(len(req.Srcs)), "envelopeRate": 44100,
-				"boundaries": boundaries,
-			})
+			json.NewEncoder(w).Encode(minted)
 		case "/sign":
 			var req struct {
-				Path   string            `json:"path"`
-				Params map[string]string `json:"params"`
+				Path       string            `json:"path"`
+				Params     map[string]string `json:"params"`
+				TTLSeconds int64             `json:"ttlSeconds"`
 			}
-			json.NewDecoder(r.Body).Decode(&req)
+			if !readKnown(w, r, &req) {
+				return
+			}
+			if _, named := req.Params["crossfadeSeconds"]; named {
+				http.Error(w, `{"error":"unknown parameter \"crossfadeSeconds\"","code":"invalid-request"}`, http.StatusBadRequest)
+				return
+			}
 			if req.Params["tl"] != "" && req.Params["gain"] == "" {
 				// Mirrors the real daemon: tag-driven gain modes are
 				// refused on timelines, explicit values only.
@@ -496,14 +516,12 @@ func newFakeFlowBridge(t *testing.T, ctx context.Context, h *harness, cfg servic
 				http.Error(w, "missing id", http.StatusBadRequest)
 				return
 			}
-			name, rel, _ := strings.Cut(src, "/")
-			i := slices.IndexFunc(flowRoots, func(r flow.Root) bool { return r.Name == name })
-			if i < 0 {
+			path := onDisk(src)
+			if path == "" {
 				http.Error(w, "bad src", http.StatusBadRequest)
 				return
 			}
-			path := filepath.Join(flowRoots[i].Path, filepath.FromSlash(rel))
-			if name != "podcasts" && h.engineMP3.Load() && r.URL.Query().Get("format") == "mp3" {
+			if !strings.HasPrefix(src, "podcasts/") && h.engineMP3.Load() && r.URL.Query().Get("format") == "mp3" {
 				encodeMP3(w, r, path)
 				return
 			}

@@ -59,7 +59,7 @@ func TestPlaylistSnapshotKeepsOrderAndFlagsUnavailable(t *testing.T) {
 		t.Fatalf("unavailable entry lost its listing title: %+v", b)
 	}
 	a := snap.Entries[0]
-	if a.Unavailable || !a.AvailabilityKnown || a.Title != "Track A" || a.ThumbnailURL != plainRung(idA) {
+	if a.Unavailable || !a.AvailabilityKnown || a.Title != "Track A" || a.ThumbnailURL != coverOf(idA) {
 		t.Fatalf("enriched entry: %+v", a)
 	}
 	if snap.Truncated {
@@ -184,8 +184,8 @@ func TestPlaylistSnapshotCoverIsFirstAvailableThumbnail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snap.CoverURL != plainRung(idA) || snap.CoverUnknown {
-		t.Fatalf("cover = %q (unknown %v), want the first available entry's JPEG %q", snap.CoverURL, snap.CoverUnknown, plainRung(idA))
+	if snap.CoverURL != coverOf(idA) || snap.CoverUnknown {
+		t.Fatalf("cover = %q (unknown %v), want the first available entry's JPEG %q", snap.CoverURL, snap.CoverUnknown, coverOf(idA))
 	}
 }
 
@@ -292,7 +292,7 @@ func TestPlaylistSnapshotHonorsProbeOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snap.IdentityKey != "youtube:PL1" || snap.CoverURL != plainRung(vid(1)) || snap.VideoCount != 3000 {
+	if snap.IdentityKey != "youtube:PL1" || snap.CoverURL != coverOf(vid(1)) || snap.VideoCount != 3000 {
 		t.Fatalf("probe identity/cover/count: %+v", snap)
 	}
 	if len(snap.Entries) != 2 || len(f.infoCalls) != 1 {

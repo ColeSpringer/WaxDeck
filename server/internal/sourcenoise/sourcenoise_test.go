@@ -412,3 +412,42 @@ func TestCoreTitle(t *testing.T) {
 		}
 	}
 }
+
+// A VEVO channel is named for its artist in one word, and its titles open with
+// the name as it is written, which is what settles who a video is by. Where
+// one credits others too, or does not open with the name, the title stays
+// whole.
+func TestVevoCredit(t *testing.T) {
+	for _, c := range []struct{ channel, title, artist, track string }{
+		{"AdeleVEVO", "Adele - Hello", "Adele", "Hello"},
+		{"OliviaRodrigoVEVO", "Olivia Rodrigo - stupid song", "Olivia Rodrigo", "stupid song"},
+		{"42DuggVEVO", "42 Dugg - SpinDatBac", "42 Dugg", "SpinDatBac"},
+		{"beyonceVEVO", "Beyonc\u00e9 - Halo", "Beyonc\u00e9", "Halo"},
+		{"acdcVEVO", "AC/DC - Back In Black", "AC/DC", "Back In Black"},
+		{"WhamVEVO", "Wham! - Last Christmas", "Wham!", "Last Christmas"},
+		{"GunsNRosesVEVO", "Guns N' Roses - November Rain", "Guns N' Roses", "November Rain"},
+		{"AdeleVEVO", "Adele \u2013 Hello", "Adele", "Hello"},
+		{"AdeleVEVO", "Adele - Hello - Live at the BBC", "Adele", "Hello - Live at the BBC"},
+		{"QueenVEVO", "Queen - Live at Wembley Stadium", "Queen", "Live at Wembley Stadium"},
+		// What is left would read as another artist's song.
+		{"MileyCyrusVEVO", "Miley Cyrus - Party In The U.S.A. - Official Music Video", "Miley Cyrus", "Miley Cyrus - Party In The U.S.A. - Official Music Video"},
+		{"LadyGagaVEVO", "Lady Gaga, Bruno Mars - Die With A Smile", "Lady Gaga", "Lady Gaga, Bruno Mars - Die With A Smile"},
+		{"IamdoechiiVEVO", "Doechii, SZA - girl, get up.", "Iamdoechii", "Doechii, SZA - girl, get up."},
+		{"SiaVEVO", "Siames - The Wolf", "Sia", "Siames - The Wolf"},
+		{"ShakiraVEVO", "Waka Waka (This Time for Africa)", "Shakira", "Waka Waka (This Time for Africa)"},
+		// The platform's own channel plays nobody's songs but everybody's.
+		{"Vevo", "Sabrina Carpenter - Espresso", "Vevo", "Sabrina Carpenter - Espresso"},
+	} {
+		if !IsVevo(c.channel) {
+			t.Errorf("%q does not read as a VEVO channel", c.channel)
+		}
+		if artist, track := VevoCredit(c.channel, c.title); artist != c.artist || track != c.track {
+			t.Errorf("VevoCredit(%q, %q) = %q, %q; want %q, %q", c.channel, c.title, artist, track, c.artist, c.track)
+		}
+	}
+	for _, channel := range []string{"Adele", "Adele - Topic", "Vevo Lifts Fan Club", ""} {
+		if IsVevo(channel) {
+			t.Errorf("%q reads as a VEVO channel", channel)
+		}
+	}
+}

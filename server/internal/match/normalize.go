@@ -5,6 +5,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/colespringer/waxdeck/server/internal/sourcenoise"
 )
 
 // normalize lowercases, folds common Latin diacritics to ASCII, replaces
@@ -14,7 +16,7 @@ func normalize(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
 	for _, r := range strings.ToLower(s) {
-		if folded, ok := diacritics[r]; ok {
+		if folded := sourcenoise.Fold(r); folded != r {
 			b.WriteRune(folded)
 			continue
 		}
@@ -28,33 +30,6 @@ func normalize(s string) string {
 		}
 	}
 	return strings.Join(strings.Fields(b.String()), " ")
-}
-
-// diacritics folds the Latin accented range to base letters. Scripts
-// outside it (CJK, Cyrillic, Greek) pass through untouched and compare
-// against themselves, which is the correct behavior: transliteration
-// would fabricate similarity that is not there.
-var diacritics = map[rune]rune{
-	'à': 'a', 'á': 'a', 'â': 'a', 'ã': 'a', 'ä': 'a', 'å': 'a', 'ā': 'a', 'ă': 'a', 'ą': 'a',
-	'ç': 'c', 'ć': 'c', 'č': 'c', 'ĉ': 'c', 'ċ': 'c',
-	'ď': 'd', 'đ': 'd', 'ð': 'd',
-	'è': 'e', 'é': 'e', 'ê': 'e', 'ë': 'e', 'ē': 'e', 'ĕ': 'e', 'ė': 'e', 'ę': 'e', 'ě': 'e',
-	'ĝ': 'g', 'ğ': 'g', 'ġ': 'g', 'ģ': 'g',
-	'ĥ': 'h', 'ħ': 'h',
-	'ì': 'i', 'í': 'i', 'î': 'i', 'ï': 'i', 'ĩ': 'i', 'ī': 'i', 'ĭ': 'i', 'į': 'i', 'ı': 'i',
-	'ĵ': 'j',
-	'ķ': 'k',
-	'ĺ': 'l', 'ļ': 'l', 'ľ': 'l', 'ŀ': 'l', 'ł': 'l',
-	'ñ': 'n', 'ń': 'n', 'ņ': 'n', 'ň': 'n',
-	'ò': 'o', 'ó': 'o', 'ô': 'o', 'õ': 'o', 'ö': 'o', 'ø': 'o', 'ō': 'o', 'ŏ': 'o', 'ő': 'o',
-	'ŕ': 'r', 'ŗ': 'r', 'ř': 'r',
-	'ś': 's', 'ŝ': 's', 'ş': 's', 'š': 's', 'ß': 's',
-	'ţ': 't', 'ť': 't', 'ŧ': 't',
-	'ù': 'u', 'ú': 'u', 'û': 'u', 'ü': 'u', 'ũ': 'u', 'ū': 'u', 'ŭ': 'u', 'ů': 'u', 'ű': 'u', 'ų': 'u',
-	'ŵ': 'w',
-	'ý': 'y', 'ÿ': 'y', 'ŷ': 'y',
-	'ź': 'z', 'ż': 'z', 'ž': 'z',
-	'æ': 'a', 'œ': 'o', 'þ': 't',
 }
 
 // stripFeat removes the featured artist clauses from a raw title or artist

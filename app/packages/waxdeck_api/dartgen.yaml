@@ -504,6 +504,8 @@ hand:
     ignores: [csrfToken]
 
 enums:
+  # A unit this build does not know claims the least.
+  DatePrecision: {fallback: year}
   DeviceSession.kind: {as: SessionKind, fallback: device}
   DiscoveryList: {}
   # A reason this build has not heard of leaves its group out, as the

@@ -133,8 +133,8 @@ test('a music queue plays as one stream and crosses inside it', async ({ app, pa
   await expect
     .poll(() => segments.length, { timeout: T.fetch, message: 'segments should be fetched' })
     .toBeGreaterThan(0);
-  // The rendering pins no depth: its key is format, gain and crossfade alone.
-  expect(new URL(master[0]).searchParams.get('rk')?.split('~')).toHaveLength(3);
+  // The rendering pins no depth: its key is format and gain alone.
+  expect(new URL(master[0]).searchParams.get('rk')?.split('~')).toHaveLength(2);
 
   // The crossing, seen where a listener sees it: the deck names the
   // first member, then the second, with nothing loaded in between.

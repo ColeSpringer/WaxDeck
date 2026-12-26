@@ -245,13 +245,39 @@ void main() {
     );
   });
 
-  testWidgets('an episode listed without its date keeps the column empty', (
+  testWidgets('the header says its latest no closer than it is known', (
     tester,
   ) async {
+    final repo = FakeRepository()
+      ..addSubscription(
+        testShow(
+          showPid,
+          lastPublishedAt: DateTime.utc(2024, 3, 3, 12),
+          lastPublishedPrecision: DatePrecision.year,
+        ),
+      );
+    await _pump(tester, repo);
+
+    expect(find.textContaining('Latest 2024'), findsOneWidget);
+  });
+
+  testWidgets('a row says its date no closer than it is known', (tester) async {
     final repo = _repo();
-    repo.episodesByShow[showPid]!.add(
+    repo.episodesByShow[showPid]!.addAll([
+      testEpisode(
+        'tr-month',
+        title: 'Some Month',
+        publishedAt: DateTime.utc(2025, 10, 9, 12),
+        precision: DatePrecision.month,
+      ),
+      testEpisode(
+        'tr-year',
+        title: 'Some Year',
+        publishedAt: DateTime.utc(2024, 3, 3, 12),
+        precision: DatePrecision.year,
+      ),
       testEpisode('tr-undated', title: 'Undated Episode', dated: false),
-    );
+    ]);
     await _pump(tester, repo);
 
     String? leadingOf(String title) => tester
@@ -263,6 +289,8 @@ void main() {
         )
         .leadingText;
     expect(leadingOf('Fetched Episode'), 'Jul 10');
+    expect(leadingOf('Some Month'), 'Oct 2025');
+    expect(leadingOf('Some Year'), '2024');
     expect(leadingOf('Undated Episode'), '');
   });
 

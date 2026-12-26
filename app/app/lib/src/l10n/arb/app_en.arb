@@ -7312,9 +7312,9 @@
   "@errorSourceLive": {
     "description": "Error sentence for the spec code `source-refused` when the params' reason is live: the link is a live broadcast that has not ended."
   },
-  "errorSourceMembersOnly": "That video is for channel members only.",
+  "errorSourceMembersOnly": "That video is only for members of its channel or of YouTube Premium.",
   "@errorSourceMembersOnly": {
-    "description": "Error sentence for the spec code `source-refused` when the params' reason is members-only: the video is limited to members of its channel."
+    "description": "Error sentence for the spec code `source-refused` when the params' reason is members-only: the video is limited to paying members, of its channel or of YouTube Premium, and which is not known."
   },
   "errorSourceNoAudio": "That link has no audio to download.",
   "@errorSourceNoAudio": {
@@ -17148,11 +17148,7 @@
   },
   "settingsMusicCrossfadeAlbumsHelp": "Tracks crossfade. One album's tracks join without a fade",
   "@settingsMusicCrossfadeAlbumsHelp": {
-    "description": "The line under the music transition while Crossfade is chosen, in the apps."
-  },
-  "settingsMusicCrossfadeHelp": "Each track fades into the next",
-  "@settingsMusicCrossfadeHelp": {
-    "description": "The line under the music transition while Crossfade is chosen, in a browser."
+    "description": "The line under the music transition while Crossfade is chosen."
   },
   "settingsMusicGaplessHelp": "Each track starts as the last one ends",
   "@settingsMusicGaplessHelp": {

@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -2281,14 +2282,51 @@ func TestSubscribedEpisodesAndUnplayedCount(t *testing.T) {
 	}
 }
 
-// A video without a date goes out without one, and with what its channel says
-// it is no newer than.
-func TestAnUndatedVideosDatesOnTheWire(t *testing.T) {
+// A video dated by its age says to within what on the wire, and one with a date
+// of its own, or none, says nothing of it.
+func TestHowCloselyAVideoIsDatedOnTheWire(t *testing.T) {
 	t.Parallel()
-	before := time.Date(2026, 1, 19, 0, 0, 0, 0, time.UTC)
-	got := episodeSummaryJSON(service.EpisodeSummary{PublishedBeforeNS: before.UnixNano()})
-	if got.PublishedAt != nil || got.PublishedBefore == nil || !got.PublishedBefore.Equal(before) {
-		t.Errorf("published at %v, before %v; want no date and %v", got.PublishedAt, got.PublishedBefore, before)
+	at := time.Date(2025, 10, 9, 6, 0, 0, 0, time.UTC)
+	got := episodeSummaryJSON(service.EpisodeSummary{PublishedNS: at.UnixNano(), PublishedPrecision: "month"})
+	if got.PublishedAt == nil || !got.PublishedAt.Equal(at) || got.PublishedPrecision == nil || *got.PublishedPrecision != DatePrecisionMonth {
+		t.Errorf("published at %v to within %v, want %v to within a month", got.PublishedAt, got.PublishedPrecision, at)
+	}
+	for name, ep := range map[string]service.EpisodeSummary{"its own date": {PublishedNS: at.UnixNano()}, "no date": {}} {
+		if got := episodeSummaryJSON(ep); got.PublishedPrecision != nil || (got.PublishedAt == nil) != (ep.PublishedNS == 0) {
+			t.Errorf("%s: published at %v to within %v", name, got.PublishedAt, *got.PublishedPrecision)
+		}
+	}
+}
+
+// An episode's own page says all that its row in a list does.
+func TestAnEpisodesPageSaysAllItsRowDoes(t *testing.T) {
+	t.Parallel()
+	var full service.EpisodeSummary
+	for _, f := range reflect.ValueOf(&full).Elem().Fields() {
+		switch {
+		case !f.CanSet():
+		case f.CanInt():
+			f.SetInt(1)
+		case f.Kind() == reflect.String:
+			f.SetString("x")
+		case f.Kind() == reflect.Bool:
+			f.SetBool(true)
+		}
+	}
+	sum := episodeSummaryJSON(full)
+	page := reflect.ValueOf(episodeJSON(sum))
+	said := 0
+	for f, v := range reflect.ValueOf(sum).Fields() {
+		if v.IsZero() {
+			continue
+		}
+		said++
+		if on := page.FieldByName(f.Name); !on.IsValid() || !reflect.DeepEqual(on.Interface(), v.Interface()) {
+			t.Errorf("an episode's page leaves out its %s", f.Name)
+		}
+	}
+	if said == 0 {
+		t.Error("a full row says nothing of its episode")
 	}
 }
 

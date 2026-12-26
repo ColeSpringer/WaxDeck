@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"os"
 
+	"github.com/colespringer/waxflow/container"
+
 	"github.com/colespringer/waxdeck/server/internal/auth"
 	"github.com/colespringer/waxdeck/server/internal/mp3join"
 	"github.com/colespringer/waxdeck/server/internal/service"
@@ -66,7 +68,11 @@ func (s *Server) serveJoinedMP3(w http.ResponseWriter, r *http.Request, pid, mt 
 		// only sign.
 		func() {
 			defer f.Close()
-			out.CopyPart(p.FilePID, f, p.Src.DurationMS)
+			src, err := container.FileSource(f)
+			if err != nil {
+				out.BreakOff(p.FilePID, err)
+			}
+			out.CopyPart(p.FilePID, src, p.Src.DurationMS)
 		}()
 	}
 }

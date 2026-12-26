@@ -107,9 +107,10 @@ func (bk *book) mintTimeline(w http.ResponseWriter, r *http.Request) {
 		Srcs []struct {
 			Src string `json:"src"`
 		} `json:"srcs"`
-		CrossfadeSeconds float64 `json:"crossfadeSeconds"`
 	}
-	json.NewDecoder(r.Body).Decode(&req)
+	if !readKnown(w, r, &req) {
+		return
+	}
 	var srcs []string
 	for _, s := range req.Srcs {
 		srcs = append(srcs, s.Src)
@@ -121,9 +122,6 @@ func (bk *book) mintTimeline(w http.ResponseWriter, r *http.Request) {
 	bk.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	switch {
-	case req.CrossfadeSeconds != 0:
-		w.WriteHeader(http.StatusBadRequest)
-		io.WriteString(w, `{"code":"invalid-request","error":"a book has no crossfade"}`)
 	case mint == "pending" || mint == "measured":
 		w.WriteHeader(http.StatusAccepted)
 		io.WriteString(w, `{"schemaVersion":2,"id":"measure1","state":"queued"}`)

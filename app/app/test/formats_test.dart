@@ -77,6 +77,13 @@ void main() {
       expect(es.formatMonthDay(at), '12 ago');
       expect(es.formatMonthDayNumeric(at), '12/8');
     });
+
+    test('a date known no closer is said as its month or its year', () {
+      expect(en.formatMonthYear(at), 'Aug 2026');
+      expect(es.formatMonthYear(at), 'ago 2026');
+      expect(en.formatYear(at), '2026');
+      expect(es.formatYear(at), '2026');
+    });
   });
 
   group('relative phrases', () {

@@ -84,6 +84,31 @@ void main() {
     expect(tl.seamMs(1), 18000);
   });
 
+  test('each member says how long the one before it fades out under it', () {
+    final tl = build([(0, 10000), (8000, 6000), (14000, 3000), (16000, 9000)]);
+    expect([for (var i = 0; i < 4; i++) tl.fadesInMs(i)], [0, 2000, 0, 1000]);
+    expect(tl.fadesInMs(4), 0, reason: 'nothing follows the last');
+
+    // A third of a track as the nearest sample at 44.1 kHz, which is short of
+    // the millisecond it was asked for in.
+    final third = TimelineMedia(
+      url: '/media/hls/master.m3u8?tl=t',
+      mimeType: 'application/vnd.apple.mpegurl',
+      durationMs: 16667,
+      envelopeRate: 44100,
+      expiresAt: DateTime.utc(2030),
+      members: const <TimelineMember>[
+        TimelineMember(pid: 'tr-0', offsetSamples: 0, durationSamples: 441000),
+        TimelineMember(
+          pid: 'tr-1',
+          offsetSamples: 441000 - 146985,
+          durationSamples: 441000,
+        ),
+      ],
+    );
+    expect(third.fadesInMs(1), 3333);
+  });
+
   test('samples convert to milliseconds the way the server converts them', () {
     // 44100 does not divide evenly, which is exactly where two
     // implementations drift apart if either rounds instead of truncating.

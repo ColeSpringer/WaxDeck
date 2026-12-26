@@ -1,6 +1,9 @@
 import 'dart:async';
 
+import 'package:waxdeck/src/player/seam_policy.dart';
+import 'package:waxdeck/src/settings/transitions.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
+import 'package:waxdeck_player/waxdeck_player.dart';
 
 import 'state.dart';
 
@@ -47,17 +50,18 @@ mixin FakePlayer on FakeRepositoryState implements PlayerApi {
     final made = timelines?.call(pids);
     if (made != null) return made;
     // One member per pid at 48 kHz, tiling exactly or overlapping by the
-    // fade: the shape a queue of whole tracks mints, so a test that only
-    // cares that a timeline exists does not have to build one.
-    final fade = ((crossfadeSeconds ?? 0) * 48000).round();
+    // fade the server gives each seam, which is the one the app's own
+    // players give it: the shape a queue of whole tracks mints, so a test
+    // that only cares that a timeline exists does not have to build one.
+    final items = [
+      for (final pid in pids)
+        libraryItems.where((i) => i.pid == pid).firstOrNull,
+    ];
     var offset = 0;
+    var end = 0;
     final members = <QueueTimelineMember>[];
-    for (final pid in pids) {
-      final ms = libraryItems
-          .where((i) => i.pid == pid)
-          .map((i) => i.durationMs)
-          .firstOrNull;
-      final samples = ((ms ?? 214000) * 48000) ~/ 1000;
+    for (final (i, pid) in pids.indexed) {
+      final samples = ((items[i]?.durationMs ?? 214000) * 48000) ~/ 1000;
       members.add(
         QueueTimelineMember(
           pid: pid,
@@ -65,7 +69,10 @@ mixin FakePlayer on FakeRepositoryState implements PlayerApi {
           durationSamples: samples,
         ),
       );
-      offset += samples - fade;
+      end = offset + samples;
+      if (i + 1 < pids.length) {
+        offset = end - _fade(items[i], items[i + 1], crossfadeSeconds ?? 0);
+      }
     }
     return QueueTimeline(
       // One pid per rendering, so a test can tell which mint a release
@@ -79,15 +86,39 @@ mixin FakePlayer on FakeRepositoryState implements PlayerApi {
           '/media/hls/master.m3u8?tl=${pids.join('.')}'
           '&rk=${formats?.firstOrNull ?? 'aac'}&mt=test-token-${timelineCalls.length}',
       mimeType: 'application/vnd.apple.mpegurl',
-      durationMs: (offset + fade) * 1000 ~/ 48000,
+      durationMs: end * 1000 ~/ 48000,
       expiresAt: DateTime.now().toUtc().add(const Duration(minutes: 30)),
       envelopeRate: 48000,
-      crossfadeSeconds: crossfadeSeconds,
       // Worked out anew for each queue, as the server does.
       gainDb: timelineGain?.call(gainDb) ?? gainDb ?? -pids.length.toDouble(),
       format: formats?.firstOrNull ?? 'aac',
       members: members,
     );
+  }
+
+  /// How long, in samples, one track fades into the next where the queue is
+  /// asked to fade for [seconds].
+  int _fade(ItemSummary? from, ItemSummary? into, double seconds) {
+    if (from == null || into == null) return (seconds * 48000).round();
+    final seam = seamBetween(
+      from,
+      into,
+      transitions: Transitions(
+        music: MusicTransition.crossfade,
+        crossfadeSeconds: seconds,
+      ),
+      stopArmed: false,
+      supports: (_) => true,
+    );
+    if (seam is! CrossfadeSeam) return 0;
+    Duration? length(ItemSummary item) =>
+        item.durationMs > 0 ? Duration(milliseconds: item.durationMs) : null;
+    return crossfadeBetween(
+          seam.length,
+          from: length(from),
+          into: length(into),
+        ).inMilliseconds *
+        48;
   }
 
   /// Every timeline mint, in order.

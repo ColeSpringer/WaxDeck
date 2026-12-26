@@ -687,7 +687,7 @@ func (l *Ingest) ownFrontPicture(ctx context.Context, ref model.EntityRef, path 
 	if path == "" {
 		return own, nil, false
 	}
-	doc, err := waxlabel.ParseFile(ctx, path)
+	doc, err := waxlabel.ParseFile(ctx, path, waxlabel.WithUnmeasuredAudio())
 	if err != nil {
 		l.log.Warn("reading the front an approval replaces", "item", ref.PID, "err", err)
 		return own, nil, false

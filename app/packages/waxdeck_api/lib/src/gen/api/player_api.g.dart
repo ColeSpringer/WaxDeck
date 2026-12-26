@@ -165,41 +165,38 @@ abstract interface class PlayerApi {
   /// the streaming engine: sample-exact seams, no discontinuities, with
   /// optional equal-power crossfade. The response's single HLS URL plays the
   /// whole queue; `boundaries` map each item onto the combined timeline
-  /// (offsets in samples at `envelopeRate`; under a crossfade consecutive
-  /// members overlap), so a client can render per-track position and seek
-  /// across members without probing. Timelines are immutable: editing the queue
-  /// means minting a new timeline and switching URLs. The URL is media-token
-  /// authenticated, and the token lives at least the timeline's duration plus
-  /// margin (`expiresAt` reflects it), so a queue never expires mid-listen; a
-  /// member file changing on disk surfaces as `stream-stale`, and a timeline
-  /// aged out of the engine's store answers `not-found` on fetch. Re-request
-  /// this endpoint in either case. The URL dies with the session that minted
-  /// it, and a change to the account's library grants or content rules ends it
-  /// too: its fetches answer `unauthenticated`, and a re-request mints one
-  /// under the new rules. Minting may first need to measure member lengths (MP3
-  /// sources are scanned); the server absorbs short measurements into this
-  /// request, and when one outlasts the request budget it answers 202 with a
-  /// job to poll, after which re-requesting answers 201 immediately. A
-  /// rendering counts against the concurrent transcode limits like a stream
-  /// does: one slot a listener, however many timelines they hold live at once
-  /// (and the HLS streams `getPlayInfo` serves them share it), taken at the
-  /// mint unless they hold it already and given back once every one of those
-  /// has gone unfetched for a minute - so a mint over the cap answers
-  /// `transcode-limited` before anything plays, and a fetch resuming a listen
-  /// whose slot was released can answer it too. A client that stops playing
-  /// releases the rendering it holds (`releaseQueueTimeline`) rather than
-  /// waiting the minute out; the sweep stays the backstop for the client that
-  /// cannot, a closed browser tab being the case. A caller that can only decode
-  /// some formats says so in `formats`; the rendering format is part of a
-  /// timeline's identity, so the same queue asked for in two formats is two
-  /// streams. Requires the streaming engine with timeline support
-  /// (`feature-unavailable` otherwise). Items whose delivery cannot join a
-  /// timeline (unfetched podcast episodes, unsupported sources) answer
-  /// `conflict` naming the pid, and a `crossfadeSeconds` longer than the
-  /// shortest queue member can carry answers `invalid-request` naming it. While
-  /// a configured engine is not reachable it answers 503 `feature-unavailable`
-  /// with `params.feature` `streaming-engine`; the queue plays per item
-  /// meanwhile.
+  /// (offsets in samples at `envelopeRate`; two members that fade overlap), so
+  /// a client can render per-track position and seek across members without
+  /// probing. Timelines are immutable: editing the queue means minting a new
+  /// timeline and switching URLs. The URL is media-token authenticated, and the
+  /// token lives at least the timeline's duration plus margin (`expiresAt`
+  /// reflects it), so a queue never expires mid-listen; a member file changing
+  /// on disk surfaces as `stream-stale`, and a timeline aged out of the
+  /// engine's store answers `not-found` on fetch. Re-request this endpoint in
+  /// either case. The URL dies with the session that minted it, and a change to
+  /// the account's library grants or content rules ends it too: its fetches
+  /// answer `unauthenticated`, and a re-request mints one under the new rules.
+  /// Minting may first need to measure member lengths (MP3 sources are
+  /// scanned); the server absorbs short measurements into this request, and
+  /// when one outlasts the request budget it answers 202 with a job to poll,
+  /// after which re-requesting answers 201 immediately. A rendering counts
+  /// against the concurrent transcode limits like a stream does: one slot a
+  /// listener, however many timelines they hold live at once (and the HLS
+  /// streams `getPlayInfo` serves them share it), taken at the mint unless they
+  /// hold it already and given back once every one of those has gone unfetched
+  /// for a minute - so a mint over the cap answers `transcode-limited` before
+  /// anything plays, and a fetch resuming a listen whose slot was released can
+  /// answer it too. A client that stops playing releases the rendering it holds
+  /// (`releaseQueueTimeline`) rather than waiting the minute out; the sweep
+  /// stays the backstop for the client that cannot, a closed browser tab being
+  /// the case. A caller that can only decode some formats says so in `formats`;
+  /// the rendering format is part of a timeline's identity, so the same queue
+  /// asked for in two formats is two streams. Requires the streaming engine
+  /// with timeline support (`feature-unavailable` otherwise). Items whose
+  /// delivery cannot join a timeline (unfetched podcast episodes, unsupported
+  /// sources) answer `conflict` naming the pid. While a configured engine is
+  /// not reachable it answers 503 `feature-unavailable` with `params.feature`
+  /// `streaming-engine`; the queue plays per item meanwhile.
   Future<QueueTimeline> createQueueTimeline(
     List<String> pids, {
     double? crossfadeSeconds,

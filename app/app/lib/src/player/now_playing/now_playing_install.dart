@@ -108,13 +108,7 @@ mixin _NowPlayingInstall
       // gets rendered, and the queue is this layer's. Null everywhere
       // the ordinary per-item path applies, which is everywhere but a
       // browser playing music gaplessly or crossfaded.
-      slot = ordinary
-          ? null
-          : await _feeder.slotFor(
-              entry,
-              item,
-              ref.read(queueControllerProvider),
-            );
+      slot = ordinary ? null : await _feeder.slotFor(entry, item);
       if (_superseded(token)) return;
       final farewell = _farewellFor(entry, positionMs: positionMs);
       final session = _build(
@@ -477,11 +471,7 @@ mixin _NowPlayingInstall
     ItemSummary item,
     Future<void> Function(TimelineSlot slot) load,
   ) async {
-    final slot = await _feeder.slotFor(
-      entry,
-      item,
-      ref.read(queueControllerProvider),
-    );
+    final slot = await _feeder.slotFor(entry, item);
     if (slot == null) return false;
     try {
       await load(slot);

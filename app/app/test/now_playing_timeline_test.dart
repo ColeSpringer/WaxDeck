@@ -805,7 +805,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 900));
       await pumpEventQueue();
       expect(h.repo.timelineCalls, hasLength(2));
-      expect(h.repo.timelineCalls.last.pids, [_b, _c]);
+      expect(h.repo.timelineCalls.last.pids, [_c]);
       expect(h.engine.loadedTimeline!.url, first, reason: 'still waiting');
 
       // And it takes over as this one runs out.
@@ -1032,7 +1032,7 @@ void main() {
         await _settleRemint();
         expect(h.repo.timelineCalls.map((c) => c.crossfadeSeconds), [0, 6]);
         expect(h.engine.loadedUrl, isNot(outgoing));
-        expect(h.engine.loadedTimeline?.crossfadeSeconds, 6);
+        expect(h.engine.loadedTimeline?.fadesInMs(1), 6000);
         expect(h.engine.currentMember, 0);
         expect(h.engine.position.inMilliseconds, closeTo(60000, 500));
         expect(h.engine.playing, !paused);
@@ -1077,7 +1077,7 @@ void main() {
       expect(h.engine.loadedUrl, outgoing, reason: 'the seam it was to have');
       await _settleRemint();
       expect(h.repo.timelineCalls.last.pids, [_b, _c]);
-      expect(h.engine.loadedTimeline?.crossfadeSeconds, 6);
+      expect(h.engine.loadedTimeline?.fadesInMs(1), 6000);
       expect(h.engine.currentMember, 0);
       expect(h.engine.position.inMilliseconds, closeTo(2000, 500));
       expect(h.engine.playing, isTrue);
@@ -1123,7 +1123,7 @@ void main() {
         [(3, 0), (2, 6)],
       );
       expect(h.container.queueState.currentPid, _b);
-      expect(h.engine.loadedTimeline?.crossfadeSeconds, 6);
+      expect(h.engine.loadedTimeline?.fadesInMs(1), 6000);
     });
 
     test('with nothing to pass into interrupts nothing', () async {
@@ -1148,7 +1148,7 @@ void main() {
       h.engine.loseTimeline();
       await _settleRemint();
       expect(h.repo.timelineCalls.map((c) => c.crossfadeSeconds), [0, 6]);
-      expect(h.engine.loadedTimeline?.crossfadeSeconds, 6);
+      expect(h.engine.loadedTimeline?.fadesInMs(1), 6000);
       expect(h.engine.playing, isTrue);
     });
 
@@ -1163,7 +1163,8 @@ void main() {
       await _settleRemint();
       expect(h.engine.loadedUrl, outgoing, reason: 'the last track is heard');
 
-      await _play(h.engine, 700, stepMs: 700);
+      await _play(h.engine, 1400, stepMs: 700);
+      await _settleRemint();
       await _settleRemint();
       expect(h.engine.loadedUrl, isNot(outgoing));
       expect(h.repo.timelineCalls.last.pids, [_b, _c]);
@@ -1190,7 +1191,7 @@ void main() {
       await _settleRemint();
       await _settleRemint();
       expect(h.repo.timelineCalls.last.pids, [_b, _c]);
-      expect(h.engine.loadedTimeline?.crossfadeSeconds, 6);
+      expect(h.engine.loadedTimeline?.fadesInMs(1), 6000);
       expect(h.engine.currentMember, 0);
       expect(h.engine.playing, isTrue);
       expect(h.container.queueState.currentPid, _b);
@@ -1277,6 +1278,58 @@ void main() {
       expect(h.repo.timelineReleases, ['tl-fake1']);
     });
 
+    for (final (what, next) in [
+      ('an episode', testEpisode(_episode, showPid: 'pc-1')),
+      ('the first of the queue again', null),
+      ('a track nothing can say anything of', testItem(_c)),
+    ]) {
+      test('with $what next is asked for once', () async {
+        final h = _harness(
+          items: [testItem(_a), testItem(_b), ?(next?.pid == _c ? null : next)],
+          transitions: const Transitions(),
+        );
+        h.container.playback.play([testItem(_a), testItem(_b)], source: _album);
+        await pumpEventQueue();
+        if (next == null) {
+          h.container.queue.setRepeat(QueueRepeat.all);
+          h.container.queue.jumpTo(1);
+        } else {
+          h.container.queue.insertAt([next.pid], 1);
+        }
+        await pumpEventQueue();
+        await _play(h.engine, 60000);
+        expect(h.engine.loadedTimeline, isNull);
+
+        h.container.choose(faded);
+        for (var i = 0; i < 4; i++) {
+          await _settleRemint();
+        }
+        expect(h.repo.timelineCalls, hasLength(1));
+        expect(h.repo.timelineReleases, ['tl-fake1']);
+        expect(h.engine.loadedTimeline, isNull);
+        expect(h.engine.playing, isTrue);
+      });
+    }
+
+    test('is of the queue as it stands by then', () async {
+      final h = await playing();
+      final gate = h.repo.mintGate = Completer<void>();
+      h.container.choose(faded);
+      await _settleRemint();
+      h.repo.mintGate = null;
+      h.container.playback.enqueueAt([testItem(_c)], 1);
+      await pumpEventQueue();
+      gate.complete();
+      await _settleRemint();
+      expect(h.repo.timelineCalls.map((c) => c.pids), [
+        [_a, _b],
+        [_a, _c, _b],
+      ]);
+      expect(h.engine.loadedTimeline?.members, hasLength(3));
+      expect(h.engine.loadedTimeline?.fadesInMs(1), 6000);
+      expect(h.engine.position.inMilliseconds, closeTo(60000, 500));
+    });
+
     test('and taken back as the rendering loads ends on its own', () async {
       final h = await playing();
       final loading = h.engine.loadGate = Completer<void>();
@@ -1304,7 +1357,7 @@ void main() {
       await pumpEventQueue();
       loading.complete();
       await _settleRemint();
-      expect(h.engine.loadedTimeline?.crossfadeSeconds, 6);
+      expect(h.engine.loadedTimeline?.fadesInMs(1), 6000);
       expect(h.engine.playing, isTrue);
     });
 
@@ -1341,7 +1394,7 @@ void main() {
       expect(h.engine.loadedTimeline, isNull);
       await Future<void>.delayed(const Duration(milliseconds: 3100));
       await pumpEventQueue();
-      expect(h.engine.loadedTimeline?.crossfadeSeconds, 6);
+      expect(h.engine.loadedTimeline?.fadesInMs(1), 6000);
       expect(h.engine.position.inMilliseconds, closeTo(60000, 500));
     });
   });
@@ -1390,7 +1443,7 @@ void main() {
       h.container.playback.enqueueAt([testItem(_c)], 1);
       await _settleRemint();
       await _play(h.engine, 2000);
-      expect(h.repo.timelineCalls.last.pids, [_a, _c, _b]);
+      expect(h.repo.timelineCalls.last.pids, [_c, _b]);
 
       if (!back) h.repo.timelineError = _busy;
       h.container.choose(const Transitions(music: MusicTransition.crossfade));
@@ -1456,7 +1509,7 @@ void main() {
     expect(h.container.queueState.currentPid, _b);
     expect(h.repo.timelineCalls.last.pids, [_b, _c]);
     expect(h.repo.timelineCalls.last.crossfadeSeconds, 6);
-    expect(h.engine.loadedTimeline?.crossfadeSeconds, 6);
+    expect(h.engine.loadedTimeline?.fadesInMs(1), 6000);
     expect(h.engine.currentMember, 0);
   });
 
@@ -1906,46 +1959,379 @@ void main() {
     });
   });
 
-  group('a track too short for the fades beside it', () {
-    const fade = Transitions(music: MusicTransition.crossfade);
+  test('a short track in a crossfaded queue is a member like any other, faded '
+      'for a third of it', () async {
+    final items = [testItem(_a), testItem(_b, durationMs: 6000), testItem(_c)];
+    final h = _harness(
+      items: items,
+      transitions: const Transitions(music: MusicTransition.crossfade),
+    );
+    h.container.playback.play(items, source: _album);
+    await pumpEventQueue();
+    expect(h.repo.timelineCalls.single.pids, [_a, _b, _c]);
+    final timeline = h.engine.loadedTimeline!;
+    expect(
+      [for (var i = 0; i < 3; i++) timeline.fadesInMs(i)],
+      [0, 2000, 2000],
+    );
 
-    Future<List<List<String>>> runs(
-      Transitions transitions, {
-      required int bMs,
-    }) async {
-      final items = [testItem(_a), testItem(_b, durationMs: bMs), testItem(_c)];
-      final h = _harness(items: items, transitions: transitions);
-      h.container.playback.play(items, source: _album);
+    while (h.container.queueState.currentPid != _c) {
+      await _play(h.engine, 1000, stepMs: 1000);
+      expect(h.engine.playing, isTrue);
+    }
+    expect(h.repo.timelineCalls, hasLength(1));
+    expect(h.engine.loadedTimeline, same(timeline));
+  });
+
+  group('the queue edited under a crossfade', () {
+    const fade = Transitions(music: MusicTransition.crossfade);
+    const d = 'tr-01JZX5N8QW3F4V9T2B7KDTRACKD';
+    const e = 'tr-01JZX5N8QW3F4V9T2B7KDTRACKE';
+    const f = 'tr-01JZX5N8QW3F4V9T2B7KDTRACKF';
+    const g = 'tr-01JZX5N8QW3F4V9T2B7KDTRACKG';
+    final episode = testEpisode(
+      'ep-01JZX5N8QW3F4V9T2B7KDEP0001',
+      showPid: 'pc-01JZX5N8QW3F4V9T2B7KDSHOW01',
+    );
+    final first = testItem(_a, albumPid: 'al-1', trackNumber: 1);
+    final second = testItem(_b, albumPid: 'al-1', trackNumber: 2);
+    final other = testItem(_c);
+    final short = testItem(f, durationMs: 9000); // fades for 3 s
+    final skit = testItem(g, durationMs: 3000); // and for 1 s
+
+    /// [items] playing for a minute, on the one stream they were minted as.
+    Future<
+      ({ProviderContainer container, _TimingRepository repo, FakeEngine engine})
+    >
+    playing(List<ItemSummary> items, {Transitions transitions = fade}) async {
+      final h = _harness(
+        items: {
+          for (final item in [
+            first,
+            second,
+            other,
+            testItem(d),
+            testItem(e),
+            short,
+            skit,
+            episode,
+            ...items,
+          ])
+            item.pid: item,
+        }.values.toList(),
+        transitions: transitions,
+      );
+      h.container.playback.play(items, source: _playlist);
       await pumpEventQueue();
-      while (h.container.queueState.currentPid != _c) {
-        await _play(h.engine, 2000);
-        expect(h.engine.playing, isTrue);
-      }
-      return [for (final call in h.repo.timelineCalls) call.pids];
+      await _play(h.engine, 60000);
+      expect(h.repo.timelineCalls, hasLength(1));
+      return h;
     }
 
-    test('ends the run it can still end', () async {
-      expect(await runs(fade, bMs: 11000), [
-        [_a, _b],
-        [_c],
-      ]);
+    /// Plays on until [pid] is heard, a tick at a time.
+    Future<void> until(
+      FakeEngine engine,
+      ProviderContainer container,
+      String pid,
+    ) async {
+      for (var ms = 0; ms < 2 * _trackMs; ms += 500) {
+        if (container.queueState.currentPid == pid) return;
+        await _play(engine, 500, stepMs: 500);
+      }
+      fail('$pid never came');
+    }
+
+    test('a song put into an album is heard from its head, after all of the '
+        'track before it', () async {
+      final h = await playing([first, second]);
+      final outgoing = h.engine.loadedUrl;
+      expect(h.engine.loadedTimeline?.fadesInMs(1), 0);
+
+      h.container.playback.enqueueAt([other], 1);
+      await _settleRemint();
+      expect(h.repo.timelineCalls.last.pids, [_c, _b]);
+      expect(h.engine.loadedUrl, outgoing, reason: 'nothing is interrupted');
+
+      await until(h.engine, h.container, _c);
+      expect(h.repo.reportedSessions.single.msPlayed, _wholeTrack);
+      expect(h.engine.loadedUrl, isNot(outgoing));
+      expect(h.engine.currentMember, 0);
+      expect(h.engine.position, lessThan(const Duration(milliseconds: 500)));
+      expect(h.engine.playing, isTrue);
+      expect(h.repo.timelineCalls, hasLength(2));
+
+      // Out of the song it fades again, inside its own stream.
+      await until(h.engine, h.container, _b);
+      expect(h.engine.loadedTimeline?.fadesInMs(1), 6000);
+      expect(h.engine.currentMember, 1);
+      expect(h.repo.timelineCalls, hasLength(2));
     });
 
-    test('plays on its own where it can carry none', () async {
-      expect(await runs(fade, bMs: 5000), [
-        [_a],
-        [_c],
-      ]);
+    test('the next of the album put after a track that was to fade out joins '
+        'it, from where it stands', () async {
+      final h = await playing([first, other]);
+      final outgoing = h.engine.loadedUrl;
+      expect(h.engine.loadedTimeline?.fadesInMs(1), 6000);
+
+      h.container.playback.enqueueAt([second], 1);
+      await _settleRemint();
+      expect(h.repo.timelineCalls.last.pids, [_a, _b, _c]);
+      expect(
+        h.engine.loadedUrl,
+        isNot(outgoing),
+        reason:
+            'at the seam it '
+            'would be too late',
+      );
+      expect(h.engine.loadedTimeline?.fadesInMs(1), 0);
+      expect(h.engine.currentMember, 0);
+      expect(h.engine.position.inMilliseconds, closeTo(60000, 500));
+      expect(h.engine.playing, isTrue);
+      expect(h.repo.timelineReleases, ['tl-fake1']);
+      expect(h.repo.releasedWhileLoading, isEmpty);
+
+      await until(h.engine, h.container, _b);
+      expect(h.repo.reportedSessions.single.msPlayed, _wholeTrack);
+      expect(h.engine.currentMember, 1);
+      expect(h.repo.timelineCalls, hasLength(2));
     });
 
-    test('is a member like any other where nothing fades', () async {
-      expect(await runs(kGaplessMusic, bMs: 5000), [
-        [_a, _b, _c],
-      ]);
+    test('a song in the place of another is faded into as that was, at the '
+        'seam', () async {
+      final h = await playing([first, other]);
+      final outgoing = h.engine.loadedUrl;
+      h.container.playback.enqueueAt([testItem(d)], 1);
+      await _settleRemint();
+      expect(h.repo.timelineCalls.last.pids, [_a, d, _c]);
+      expect(h.engine.loadedUrl, outgoing);
+
+      await until(h.engine, h.container, d);
+      expect(h.engine.loadedUrl, isNot(outgoing));
+      expect(h.engine.currentMember, 1);
+      expect(h.repo.timelineCalls, hasLength(2));
     });
 
-    test('is left to the server where its length is not known', () async {
-      expect((await runs(fade, bMs: 0)).first, [_a, _b, _c]);
+    test('one taken back leaves the stream to run on', () async {
+      final h = await playing([first, second]);
+      final timeline = h.engine.loadedTimeline;
+      h.container.playback.enqueueAt([other], 1);
+      await _settleRemint();
+      h.container.queue.removeAt(1);
+      await pumpEventQueue();
+      await until(h.engine, h.container, _b);
+      expect(h.engine.loadedTimeline, same(timeline));
+      expect(h.engine.currentMember, 1);
+    });
+
+    for (final (at, landed) in [
+      ('before it is rendered', false),
+      ('while it is rendered', true),
+    ]) {
+      /// [edit] made and taken back, once the server is at it where [landed].
+      Future<void> takenBack(
+        _TimingRepository repo,
+        void Function() edit,
+        void Function() back,
+      ) async {
+        final gate = repo.mintGate = Completer<void>();
+        edit();
+        landed ? await _settleRemint() : await pumpEventQueue();
+        back();
+        await pumpEventQueue();
+        gate.complete();
+        repo.mintGate = null;
+        await _settleRemint();
+        await _settleRemint();
+      }
+
+      test('a song put next and taken back $at leaves what another edit '
+          'had made', () async {
+        final h = await playing([other, testItem(d), testItem(e)]);
+        h.container.queue.removeAt(1);
+        await _settleRemint();
+        expect(h.repo.timelineCalls.last.pids, [_c, e]);
+        await takenBack(
+          h.repo,
+          () => h.container.playback.enqueueAt([first], 1),
+          () => h.container.queue.removeAt(1),
+        );
+        await until(h.engine, h.container, e);
+        final timeline = h.engine.loadedTimeline!;
+        expect(
+          [for (final member in timeline.members) member.pid],
+          [_c, e],
+          reason: 'what fades out under it is what was heard',
+        );
+        expect(h.engine.currentMember, 1);
+      });
+
+      test('a song that fades otherwise put next and taken back $at '
+          'interrupts nothing', () async {
+        final h = await playing([other, testItem(d)]);
+        final timeline = h.engine.loadedTimeline;
+        await takenBack(
+          h.repo,
+          () => h.container.playback.enqueueAt([short], 1),
+          () => h.container.queue.removeAt(1),
+        );
+        expect(h.engine.loadedTimeline, same(timeline));
+        expect(h.repo.timelineReleases, landed ? ['tl-fake2'] : isEmpty);
+        await until(h.engine, h.container, d);
+        expect(h.engine.loadedTimeline, same(timeline));
+        expect(h.repo.timelineCalls, hasLength(landed ? 2 : 1));
+      });
+    }
+
+    test('a track moved and moved back leaves the stream for a skip to go on '
+        'in', () async {
+      final third = testItem(_c, albumPid: 'al-1', trackNumber: 3);
+      final h = await playing([first, second, third]);
+      final timeline = h.engine.loadedTimeline;
+      h.container.queue.reorder(2, 1);
+      await _settleRemint();
+      expect(h.repo.timelineCalls.last.pids, [_c, _b]);
+      h.container.queue.reorder(2, 1);
+      await pumpEventQueue();
+      expect(h.repo.timelineReleases, ['tl-fake2']);
+
+      h.container.queue.jumpTo(2);
+      await pumpEventQueue();
+      await _settleRemint();
+      expect(h.container.queueState.currentPid, _c);
+      expect(h.engine.loadedTimeline, same(timeline));
+      expect(h.engine.currentMember, 2);
+      expect(h.repo.timelineCalls, hasLength(2));
+    });
+
+    test('a track of seconds, the one after it changed, waits for the last to '
+        'fade out', () async {
+      final h = await playing([other, skit, testItem(d), testItem(e)]);
+      h.container.queue.removeAt(2);
+      await _settleRemint();
+      final outgoing = h.engine.loadedUrl;
+      while (h.container.queueState.currentPid != g) {
+        await _play(h.engine, 200, stepMs: 200);
+      }
+      expect(h.engine.position, lessThan(const Duration(milliseconds: 400)));
+      await _play(h.engine, 400, stepMs: 200);
+      expect(h.engine.loadedUrl, outgoing, reason: 'the last one is heard');
+      await _play(h.engine, 600, stepMs: 200);
+      expect(h.engine.loadedUrl, isNot(outgoing));
+      expect(h.container.queueState.currentPid, g);
+      expect(h.engine.position.inMilliseconds, closeTo(1200, 400));
+    });
+
+    test('an edit made while paused in a fade leaves the rest of it to be '
+        'heard', () async {
+      final h = await playing(
+        [other, testItem(d), testItem(e)],
+        transitions: const Transitions(
+          music: MusicTransition.crossfade,
+          crossfadeSeconds: 2,
+        ),
+      );
+      await until(h.engine, h.container, d);
+      await _play(h.engine, 1000, stepMs: 200);
+      await h.container.read(nowPlayingProvider).session!.pause();
+      final outgoing = h.engine.loadedUrl;
+      h.container.playback.enqueueAt([skit], 2);
+      for (var i = 0; i < 3; i++) {
+        await _settleRemint();
+      }
+      expect(h.engine.loadedUrl, outgoing);
+
+      await h.container.read(nowPlayingProvider).session!.play();
+      await _play(h.engine, 1200, stepMs: 200);
+      await _settleRemint();
+      await _settleRemint();
+      expect(h.engine.loadedUrl, isNot(outgoing));
+      expect(h.engine.loadedTimeline?.fadesInMs(1), 1000);
+      expect(h.container.queueState.currentPid, d);
+    });
+
+    test('a second song put next while the first is rendered is the one '
+        'heard', () async {
+      final h = await playing([first, second]);
+      final gate = h.repo.mintGate = Completer<void>();
+      h.container.playback.enqueueAt([other], 1);
+      await _settleRemint();
+      h.repo.mintGate = null;
+      h.container.playback.enqueueAt([testItem(d)], 1);
+      await _settleRemint();
+      gate.complete();
+      await pumpEventQueue();
+      await _settleRemint();
+      expect(h.repo.timelineCalls.map((c) => c.pids).skip(1), [
+        [_c, _b],
+        [d, _c, _b],
+      ]);
+      await until(h.engine, h.container, d);
+      expect(h.engine.currentMember, 0);
+      expect(h.engine.loadedTimeline?.members, hasLength(3));
+      expect(h.repo.reportedSessions.single.msPlayed, _wholeTrack);
+      expect(h.repo.timelineCalls, hasLength(3));
+    });
+
+    test('a song in the place of the episode a run ended at begins the next '
+        'run', () async {
+      final h = await playing([first, episode]);
+      expect(h.repo.timelineCalls.single.pids, [_a]);
+      final outgoing = h.engine.loadedUrl;
+      h.container.playback.enqueueAt([other], 1);
+      await _settleRemint();
+      expect(h.repo.timelineCalls.last.pids, [_c]);
+      expect(h.engine.loadedUrl, outgoing);
+      await until(h.engine, h.container, _c);
+      expect(h.repo.reportedSessions.single.msPlayed, _wholeTrack);
+      expect(h.engine.currentMember, 0);
+      expect(h.engine.playing, isTrue);
+      expect(h.repo.timelineCalls, hasLength(2), reason: 'it was waiting');
+    });
+
+    test('an episode put into an album is heard after all of the track before '
+        'it', () async {
+      final h = await playing([first, second]);
+      h.container.playback.enqueueAt([episode], 1);
+      await _settleRemint();
+      final gate = h.repo.playInfoGate = Completer<void>();
+      await until(h.engine, h.container, episode.pid);
+      // The stream ran on into the track the queue has later, which is not to
+      // sound while the episode is asked for.
+      expect(h.engine.currentMember, 1);
+      expect(h.engine.playing, isFalse);
+      gate.complete();
+      await pumpEventQueue();
+      expect(h.engine.playing, isTrue);
+      expect(h.repo.timelineCalls, hasLength(1));
+      expect(h.repo.reportedSessions.single.msPlayed, _wholeTrack);
+      expect(h.engine.loadedUrl, contains(episode.pid));
+    });
+
+    test('a skip to the next track of the album stays in the stream', () async {
+      final h = await playing([first, second, other]);
+      await h.container.playback.next();
+      await pumpEventQueue();
+      expect(h.container.queueState.currentPid, _b);
+      expect(h.engine.currentMember, 1);
+      expect(h.repo.timelineCalls, hasLength(1));
+    });
+
+    test('another length chosen while an album plays interrupts nothing, '
+        'since it fades nowhere', () async {
+      final h = await playing([first, second]);
+      final timeline = h.engine.loadedTimeline;
+      h.container.choose(
+        const Transitions(
+          music: MusicTransition.crossfade,
+          crossfadeSeconds: 12,
+        ),
+      );
+      await _settleRemint();
+      await until(h.engine, h.container, _b);
+      await _settleRemint();
+      expect(h.engine.loadedTimeline, same(timeline));
+      expect(h.repo.timelineCalls.map((c) => c.crossfadeSeconds), [6, 12]);
+      expect(h.repo.timelineReleases, ['tl-fake2']);
     });
   });
 
@@ -1997,7 +2383,7 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 900));
     await pumpEventQueue();
     expect(h.repo.timelineCalls, hasLength(2));
-    expect(h.repo.timelineCalls.last.pids, [_a, _b]);
+    expect(h.repo.timelineCalls.last.pids, [_b]);
     expect(h.repo.timelineReleases, isEmpty);
   });
 

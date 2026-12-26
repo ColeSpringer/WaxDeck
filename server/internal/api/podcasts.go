@@ -192,28 +192,7 @@ func (s *Server) GetEpisode(ctx context.Context, req GetEpisodeRequestObject) (G
 	if err != nil {
 		return nil, err
 	}
-	sum := episodeSummaryJSON(det.EpisodeSummary)
-	out := Episode{
-		Album:         sum.Album,
-		ArtUrl:        sum.ArtUrl,
-		Artist:        sum.Artist,
-		Downloaded:    sum.Downloaded,
-		DurationMs:    sum.DurationMs,
-		EpisodeNumber: sum.EpisodeNumber,
-		EpisodeType:   sum.EpisodeType,
-		Explicit:      sum.Explicit,
-		FetchError:    sum.FetchError,
-		FetchState:    sum.FetchState,
-		HasEnclosure:  sum.HasEnclosure,
-		HasTranscript: sum.HasTranscript,
-		MediaType:     sum.MediaType,
-		Pid:           sum.Pid,
-		PublishedAt:   sum.PublishedAt,
-		Season:        sum.Season,
-		ShowPid:       sum.ShowPid,
-		SortKey:       sum.SortKey,
-		Title:         sum.Title,
-	}
+	out := episodeJSON(episodeSummaryJSON(det.EpisodeSummary))
 	if det.DescriptionHTML != "" {
 		out.DescriptionHtml = &det.DescriptionHTML
 	}
@@ -234,6 +213,32 @@ func (s *Server) GetEpisode(ctx context.Context, req GetEpisodeRequestObject) (G
 		out.Soundbites = &soundbites
 	}
 	return GetEpisode200JSONResponse(out), nil
+}
+
+// episodeJSON is the part of an episode's page that its row has.
+func episodeJSON(sum EpisodeSummary) Episode {
+	return Episode{
+		Album:              sum.Album,
+		ArtUrl:             sum.ArtUrl,
+		Artist:             sum.Artist,
+		Downloaded:         sum.Downloaded,
+		DurationMs:         sum.DurationMs,
+		EpisodeNumber:      sum.EpisodeNumber,
+		EpisodeType:        sum.EpisodeType,
+		Explicit:           sum.Explicit,
+		FetchError:         sum.FetchError,
+		FetchState:         sum.FetchState,
+		HasEnclosure:       sum.HasEnclosure,
+		HasTranscript:      sum.HasTranscript,
+		MediaType:          sum.MediaType,
+		Pid:                sum.Pid,
+		PublishedAt:        sum.PublishedAt,
+		PublishedPrecision: sum.PublishedPrecision,
+		Season:             sum.Season,
+		ShowPid:            sum.ShowPid,
+		SortKey:            sum.SortKey,
+		Title:              sum.Title,
+	}
 }
 
 func (s *Server) GetEpisodeTranscript(ctx context.Context, req GetEpisodeTranscriptRequestObject) (GetEpisodeTranscriptResponseObject, error) {
@@ -726,6 +731,9 @@ func showJSON(show service.PodcastShow) PodcastShow {
 		t := time.Unix(0, show.LastPublishedNS).UTC()
 		out.LastPublishedAt = &t
 	}
+	if show.LastPublishedPrecision != "" {
+		out.LastPublishedPrecision = new(DatePrecision(show.LastPublishedPrecision))
+	}
 	if show.RefreshDisabled {
 		v := true
 		out.RefreshDisabled = &v
@@ -889,8 +897,8 @@ func episodeSummaryJSON(ep service.EpisodeSummary) EpisodeSummary {
 		at := time.Unix(0, ep.PublishedNS).UTC()
 		out.PublishedAt = &at
 	}
-	if ep.PublishedBeforeNS != 0 {
-		out.PublishedBefore = new(time.Unix(0, ep.PublishedBeforeNS).UTC())
+	if ep.PublishedPrecision != "" {
+		out.PublishedPrecision = new(DatePrecision(ep.PublishedPrecision))
 	}
 	setOpt(&out.Artist, ep.Artist)
 	setOpt(&out.Album, ep.Album)

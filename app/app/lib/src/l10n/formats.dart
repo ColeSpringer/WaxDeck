@@ -66,6 +66,14 @@ extension WaxFormats on AppLocalizations {
       ? formatMonthDay(at)
       : formatDate(at);
 
+  /// A month of a year: "Aug 2026", for a date known no closer.
+  String formatMonthYear(DateTime at) =>
+      _monthYearFormat(localeName).format(at.toLocal());
+
+  /// A year alone: "2026", for a date known no closer.
+  String formatYear(DateTime at) =>
+      _yearFormat(localeName).format(at.toLocal());
+
   /// A day without its year, in digits: "8/12".
   ///
   /// For a chart axis, which has a few characters and no room for a
@@ -267,6 +275,8 @@ extension WaxFormats on AppLocalizations {
 final Map<String, DateFormat> _dateCache = <String, DateFormat>{};
 final Map<String, DateFormat> _stampCache = <String, DateFormat>{};
 final Map<String, DateFormat> _monthDayCache = <String, DateFormat>{};
+final Map<String, DateFormat> _monthYearCache = <String, DateFormat>{};
+final Map<String, DateFormat> _yearCache = <String, DateFormat>{};
 final Map<String, DateFormat> _weekdayCache = <String, DateFormat>{};
 final Map<String, DateFormat> _numericCache = <String, DateFormat>{};
 final Map<String, DateFormat> _monthInitialCache = <String, DateFormat>{};
@@ -321,6 +331,12 @@ DateFormat _stampFormat(String locale) =>
 
 DateFormat _monthDayFormat(String locale) =>
     _monthDayCache.putIfAbsent(locale, () => DateFormat.MMMd(locale));
+
+DateFormat _monthYearFormat(String locale) =>
+    _monthYearCache.putIfAbsent(locale, () => DateFormat.yMMM(locale));
+
+DateFormat _yearFormat(String locale) =>
+    _yearCache.putIfAbsent(locale, () => DateFormat.y(locale));
 
 DateFormat _weekdayFormat(String locale) =>
     _weekdayCache.putIfAbsent(locale, () => DateFormat.MMMMEEEEd(locale));

@@ -662,11 +662,7 @@
   },
   "settingsMusicCrossfadeAlbumsHelp": "Tracks crossfade. One album's tracks join without a fade",
   "@settingsMusicCrossfadeAlbumsHelp": {
-    "description": "The line under the music transition while Crossfade is chosen, in the apps."
-  },
-  "settingsMusicCrossfadeHelp": "Each track fades into the next",
-  "@settingsMusicCrossfadeHelp": {
-    "description": "The line under the music transition while Crossfade is chosen, in a browser."
+    "description": "The line under the music transition while Crossfade is chosen."
   },
   "settingsMusicGaplessHelp": "Each track starts as the last one ends",
   "@settingsMusicGaplessHelp": {

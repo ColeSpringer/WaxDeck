@@ -7,10 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/rand/v2"
 	"os"
 	"testing"
-	"testing/iotest"
 	"time"
 
 	"github.com/colespringer/waxflow"
@@ -55,6 +55,12 @@ func frames(t *testing.T, b []byte) [][]byte {
 	return out
 }
 
+// untagged is a rendered stream past its ID3v2 tag.
+func untagged(stream []byte) []byte {
+	size := int(stream[6])<<21 | int(stream[7])<<14 | int(stream[8])<<7 | int(stream[9])
+	return stream[10+size:]
+}
+
 // audio is a rendered stream's audio frames: past its tag and its Info
 // frame.
 func audio(t *testing.T, stream []byte) [][]byte {
@@ -62,8 +68,7 @@ func audio(t *testing.T, stream []byte) [][]byte {
 	if string(stream[:3]) != "ID3" {
 		t.Fatal("the rendered stream carries no ID3v2 tag")
 	}
-	size := int(stream[6])<<21 | int(stream[7])<<14 | int(stream[8])<<7 | int(stream[9])
-	all := frames(t, stream[10+size:])
+	all := frames(t, untagged(stream))
 	h, _ := mp3.ParseHeader(all[0])
 	at := mp3.HeaderLen + h.SideInfoLen()
 	if string(all[0][at:at+4]) != "Info" {
@@ -86,26 +91,16 @@ func decodedSeconds(t *testing.T, b []byte) float64 {
 func noFlush() {}
 
 // Ahead of a stream's audio sit its tag and the Info frame stating its
-// own length. Both go, and every frame of audio comes through whole,
-// however the bytes arrive, but the last: three seconds end 1427 samples
-// of padding into it, a whole frame of nothing else.
+// own length. Both go, and every frame of audio comes through whole but
+// the last: three seconds end 1427 samples of padding into it, a whole
+// frame of nothing else.
 func TestCopyKeepsTheAudioAndDropsTheStreamsOwnLength(t *testing.T) {
 	stream := rendered(t, "part", 3*time.Second, 44100, 2)
 	all := audio(t, stream)
 	want := bytes.Join(all[:len(all)-1], nil)
-	for name, src := range map[string]io.Reader{
-		"whole":            bytes.NewReader(stream),
-		"a byte at a time": iotest.OneByteReader(bytes.NewReader(stream)),
-	} {
-		var out bytes.Buffer
-		if _, readErr, writeErr := Copy(&out, src, Shape{}, noFlush); readErr != nil || writeErr != nil {
-			t.Fatalf("%s: read %v, write %v", name, readErr, writeErr)
-		}
-		if !bytes.Equal(out.Bytes(), want) {
-			got := out.Bytes()
-			t.Fatalf("%s: copied %d bytes opening %q, want the stream's %d bytes of audio frames",
-				name, len(got), got[:min(4, len(got))], len(want))
-		}
+	if _, got := copyOf(t, stream); !bytes.Equal(got, want) {
+		t.Fatalf("copied %d bytes opening %q, want the stream's %d bytes of audio frames",
+			len(got), got[:min(4, len(got))], len(want))
 	}
 }
 
@@ -117,7 +112,7 @@ func TestCopiedStreamsDecodeAsOne(t *testing.T) {
 		name string
 		d    time.Duration
 	}{{"one", 3 * time.Second}, {"two", 4 * time.Second}} {
-		if _, readErr, writeErr := Copy(&joined, bytes.NewReader(rendered(t, p.name, p.d, 44100, 2)), Shape{}, noFlush); readErr != nil || writeErr != nil {
+		if _, readErr, writeErr := Copy(&joined, container.BytesSource(rendered(t, p.name, p.d, 44100, 2)), Shape{}, noFlush); readErr != nil || writeErr != nil {
 			t.Fatalf("%s: read %v, write %v", p.name, readErr, writeErr)
 		}
 	}
@@ -142,7 +137,7 @@ func TestCopyLeavesWhatIsNotAFrame(t *testing.T) {
 			bytes.Join(frames[:len(frames)-1], nil)},
 	} {
 		var out bytes.Buffer
-		if _, readErr, writeErr := Copy(&out, bytes.NewReader(c.in), Shape{}, noFlush); readErr != nil || writeErr != nil {
+		if _, readErr, writeErr := Copy(&out, container.BytesSource(c.in), Shape{}, noFlush); readErr != nil || writeErr != nil {
 			t.Fatalf("%s: read %v, write %v", name, readErr, writeErr)
 		}
 		if !bytes.Equal(out.Bytes(), c.want) {
@@ -154,21 +149,41 @@ func TestCopyLeavesWhatIsNotAFrame(t *testing.T) {
 // A broken source and a gone reader are told apart: the one is the
 // stream's failure, the other the listener's leaving.
 func TestCopySaysWhichSideFailed(t *testing.T) {
-	stream := rendered(t, "part", 2*time.Second, 44100, 2)
-	broke := errors.New("the engine went away")
-	src := io.MultiReader(bytes.NewReader(stream[:len(stream)/2]), iotest.ErrReader(broke))
+	stream := rendered(t, "part", 10*time.Second, 44100, 2)
+	broke := errors.New("the disk went away")
 	var out bytes.Buffer
+	src := breakingSource{container.BytesSource(stream), func() error {
+		if out.Len() > 0 {
+			return broke
+		}
+		return nil
+	}}
 	_, readErr, writeErr := Copy(&out, src, Shape{}, noFlush)
 	if !errors.Is(readErr, broke) || writeErr != nil {
 		t.Fatalf("a broken source = read %v, write %v; want the read error alone", readErr, writeErr)
 	}
-	frames(t, out.Bytes()) // whole frames only, up to the break
+	if len(frames(t, out.Bytes())) == 0 { // whole frames only, up to the break
+		t.Fatal("nothing was copied ahead of the break")
+	}
 
 	gone := errors.New("the listener hung up")
-	_, readErr, writeErr = Copy(failingWriter{gone}, bytes.NewReader(stream), Shape{}, noFlush)
+	_, readErr, writeErr = Copy(failingWriter{gone}, container.BytesSource(stream), Shape{}, noFlush)
 	if readErr != nil || !errors.Is(writeErr, gone) {
 		t.Fatalf("a gone reader = read %v, write %v; want the write error alone", readErr, writeErr)
 	}
+}
+
+// breakingSource fails its reads once broken answers an error.
+type breakingSource struct {
+	container.Source
+	broken func() error
+}
+
+func (s breakingSource) ReadAt(p []byte, off int64) (int, error) {
+	if err := s.broken(); err != nil {
+		return 0, err
+	}
+	return s.Source.ReadAt(p, off)
 }
 
 type failingWriter struct{ err error }
@@ -176,26 +191,24 @@ type failingWriter struct{ err error }
 func (w failingWriter) Write([]byte) (int, error) { return 0, w.err }
 
 // What was read is reported, so a caller can tell a stream that ended
-// early from one that ended whole: the audio frames read against the
-// count the stream's own Info frame states, and the frames' shape.
+// early from one that ended whole: the audio frames read, how long they
+// play, and how much of the length the stream's own Info frame states they
+// leave out.
 func TestCopyReportsWhatItRead(t *testing.T) {
-	// Two seconds end 1751 samples of padding into their last frame at
-	// 44.1 kHz, one whole frame of it; at 22.05 kHz only 347, no frame.
-	for _, shape := range []struct{ rate, channels, spf, trimmed int }{{44100, 2, 1152, 1}, {22050, 1, 576, 0}} {
+	for _, shape := range []struct{ rate, channels, spf int }{{44100, 2, 1152}, {22050, 1, 576}} {
 		stream := rendered(t, fmt.Sprintf("p%d", shape.rate), 2*time.Second, shape.rate, shape.channels)
 		n := len(audio(t, stream))
-		got, readErr, writeErr := Copy(io.Discard, bytes.NewReader(stream), Shape{}, noFlush)
-		if readErr != nil || writeErr != nil {
-			t.Fatal(readErr, writeErr)
-		}
-		want := Stream{Frames: n, Stated: n, Trimmed: shape.trimmed, Rate: shape.rate, Channels: shape.channels, SamplesPerFrame: shape.spf}
+		got, _ := copyOf(t, stream)
+		want := Stream{Frames: n, Samples: int64(n * shape.spf), Rate: shape.rate, Stated: true}
 		if got != want {
 			t.Errorf("%d Hz: read %+v, want %+v", shape.rate, got, want)
 		}
-		// Half of it read is half the frames, against the whole count.
-		got, _, _ = Copy(io.Discard, bytes.NewReader(stream[:len(stream)/2]), Shape{}, noFlush)
-		if got.Stated != n || got.Frames >= n*2/3 || got.Frames == 0 {
-			t.Errorf("%d Hz, cut in half: read %+v, want about half of %d frames against %d stated", shape.rate, got, n, n)
+		// Half of it read is half the frames, and the rest of its two
+		// seconds missing.
+		got, _ = copyOf(t, stream[:len(stream)/2])
+		whole := float64(got.Samples+got.Missing) / float64(shape.rate)
+		if !got.Stated || got.Frames == 0 || got.Frames >= n*2/3 || math.Abs(whole-2) > 0.05 {
+			t.Errorf("%d Hz, cut in half: read %+v, want about half of %d frames and the rest of 2 s missing", shape.rate, got, n)
 		}
 	}
 }
@@ -226,10 +239,10 @@ func TestCopyDropsTrailingFramesOfPaddingAlone(t *testing.T) {
 	stream := rendered(t, "part", time.Second, 44100, 2)
 	n := len(audio(t, stream))
 	var out bytes.Buffer
-	got, readErr, writeErr := Copy(&out, bytes.NewReader(stream), Shape{}, noFlush)
-	if readErr != nil || writeErr != nil || got.Trimmed != 1 || len(frames(t, out.Bytes())) != n-1 {
-		t.Fatalf("copied %d of %d frames (%+v, %v, %v), want all but the last, which is padding alone",
-			len(frames(t, out.Bytes())), n, got, readErr, writeErr)
+	_, readErr, writeErr := Copy(&out, container.BytesSource(stream), Shape{}, noFlush)
+	if readErr != nil || writeErr != nil || len(frames(t, out.Bytes())) != n-1 {
+		t.Fatalf("copied %d of %d frames (%v, %v), want all but the last, which is padding alone",
+			len(frames(t, out.Bytes())), n, readErr, writeErr)
 	}
 	own := decodedPCM(t, stream) // gapless: the stream's own samples
 	joined := decodedPCM(t, out.Bytes())
@@ -241,7 +254,7 @@ func TestCopyDropsTrailingFramesOfPaddingAlone(t *testing.T) {
 	// Six one-second streams: the seams carry a frame less each.
 	var six bytes.Buffer
 	for range 6 {
-		Copy(&six, bytes.NewReader(stream), Shape{}, noFlush)
+		Copy(&six, container.BytesSource(stream), Shape{}, noFlush)
 	}
 	if secs := decodedSeconds(t, six.Bytes()); secs > 6.3 {
 		t.Fatalf("six one-second streams joined decode to %.3f s, want under 6.3 (6.426 untrimmed)", secs)
@@ -250,9 +263,9 @@ func TestCopyDropsTrailingFramesOfPaddingAlone(t *testing.T) {
 	// A stream that ended short of its stated count has no known padding,
 	// so nothing goes.
 	cut := stream[:len(stream)*3/4]
-	got, _, _ = Copy(io.Discard, bytes.NewReader(cut), Shape{}, noFlush)
-	if got.Trimmed != 0 || got.Frames >= got.Stated {
-		t.Fatalf("a stream ending early: %+v, want nothing trimmed", got)
+	got, short := copyOf(t, cut)
+	if len(frames(t, short)) != got.Frames || got.Missing <= 0 {
+		t.Fatalf("a stream ending early: %d frames out of %+v, want every one", len(frames(t, short)), got)
 	}
 }
 
@@ -299,7 +312,7 @@ func id3v2Tag(body []byte) []byte {
 func copyOf(t *testing.T, b []byte) (Stream, []byte) {
 	t.Helper()
 	var out bytes.Buffer
-	got, readErr, writeErr := Copy(&out, bytes.NewReader(b), Shape{}, noFlush)
+	got, readErr, writeErr := Copy(&out, container.BytesSource(b), Shape{}, noFlush)
 	if readErr != nil || writeErr != nil {
 		t.Fatal(readErr, writeErr)
 	}
@@ -339,10 +352,7 @@ func TestCopyCarriesOnThroughFilesEndToEnd(t *testing.T) {
 	b := rendered(t, "b", 3*time.Second, 44100, 2)
 	wantA, cleanA := copyOf(t, a)
 	wantB, cleanB := copyOf(t, b)
-	want := Stream{
-		Frames: wantA.Frames + wantB.Frames, Stated: wantA.Stated + wantB.Stated, Trimmed: wantA.Trimmed + wantB.Trimmed,
-		Rate: 44100, Channels: 2, SamplesPerFrame: 1152,
-	}
+	want := Stream{Frames: wantA.Frames + wantB.Frames, Samples: wantA.Samples + wantB.Samples, Rate: 44100, Stated: true}
 	clean := append(append([]byte(nil), cleanA...), cleanB...)
 	id3v1 := append([]byte("TAG"), noise(6, 125)...)
 	for name, between := range map[string][]byte{
@@ -365,6 +375,47 @@ func TestCopyCarriesOnThroughFilesEndToEnd(t *testing.T) {
 	got, _ := copyOf(t, append(append([]byte(nil), a...), b[:len(b)/2]...))
 	if short := got.Shortfall(5000); short < 1 {
 		t.Fatalf("the second file cut in half reads %+v, short by %.2f s; want about 1.5 s short", got, short)
+	}
+}
+
+// The files joined end to end can carry no tag at all, each opening with
+// its Info frame right behind the last one's audio. The copy is still every
+// file's audio as each one copies alone: no Info frame of a later file in
+// it, and at half the rate, where a file's encoder delay is longer than a
+// frame, no frame of its opening missing either.
+func TestCopyCarriesOnThroughUntaggedFilesEndToEnd(t *testing.T) {
+	for _, shape := range []Shape{{44100, 2}, {24000, 1}} {
+		var joined, clean []byte
+		var want Stream
+		for i := range 3 {
+			stream := rendered(t, fmt.Sprintf("p%d", i), time.Duration(2+i)*time.Second, shape.Rate, shape.Channels)
+			bare := untagged(stream)
+			got, out := copyOf(t, bare)
+			joined, clean = append(joined, bare...), append(clean, out...)
+			want.Frames += got.Frames
+		}
+		got, out := copyOf(t, joined)
+		if got.Frames != want.Frames || !bytes.Equal(out, clean) {
+			t.Errorf("%+v: copied %d bytes in %d frames, want the three files' %d in %d",
+				shape, len(out), got.Frames, len(clean), want.Frames)
+		}
+	}
+}
+
+// The first of the files joined end to end can be one cut short, whose
+// Info frame counts on into the file behind it. All of that file is copied.
+func TestCopyCarriesOnPastAFirstFileCutShort(t *testing.T) {
+	a := rendered(t, "a", 4*time.Second, 44100, 2)
+	b := rendered(t, "b", 3*time.Second, 44100, 2)
+	a = a[:len(a)/2]
+	_, cutA := copyOf(t, a)
+	_, cleanB := copyOf(t, b)
+	// The frame the cut runs through and the last one's padding may come
+	// with them.
+	_, out := copyOf(t, append(a, b...))
+	extra := len(frames(t, out)) - len(frames(t, cutA)) - len(frames(t, cleanB))
+	if !bytes.HasPrefix(out, cutA) || !bytes.Contains(out[len(cutA):], cleanB) || extra > 2 {
+		t.Fatalf("copied %d bytes, want the %d left of the first file, then the second's %d", len(out), len(cutA), len(cleanB))
 	}
 }
 
@@ -404,13 +455,13 @@ func TestCopyKeepsToTheFirstFramesShape(t *testing.T) {
 func TestCopyRefusesAStreamOfAnotherShape(t *testing.T) {
 	stream := rendered(t, "part", time.Second, 44100, 2)
 	var out bytes.Buffer
-	_, readErr, writeErr := Copy(&out, bytes.NewReader(stream), Shape{Rate: 22050, Channels: 1}, noFlush)
+	_, readErr, writeErr := Copy(&out, container.BytesSource(stream), Shape{Rate: 22050, Channels: 1}, noFlush)
 	if !errors.Is(readErr, ErrShape) || writeErr != nil || out.Len() != 0 {
 		t.Fatalf("copied as 22050 Hz mono: read %v, write %v, %d bytes; want ErrShape and nothing", readErr, writeErr, out.Len())
 	}
 	for _, shape := range []Shape{{Rate: 44100, Channels: 2}, {}} {
 		out.Reset()
-		if _, readErr, writeErr := Copy(&out, bytes.NewReader(stream), shape, noFlush); readErr != nil || writeErr != nil || out.Len() == 0 {
+		if _, readErr, writeErr := Copy(&out, container.BytesSource(stream), shape, noFlush); readErr != nil || writeErr != nil || out.Len() == 0 {
 			t.Errorf("copied as %+v: read %v, write %v, %d bytes; want it whole", shape, readErr, writeErr, out.Len())
 		}
 	}

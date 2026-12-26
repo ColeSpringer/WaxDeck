@@ -414,9 +414,10 @@ func TestAListGoesOnPastWhatTheSourceWillNotDeliver(t *testing.T) {
 	}
 }
 
-// A sign-in wall is what a bot check answers as well as an age gate, so at
-// the listing it is no verdict: the video is asked for. Met by one video
-// among others that download it is that video's own, which is skipped.
+// A sign-in wall is what a bot check answers as well as a warning about one
+// video's content, so at the listing it is no verdict: the video is asked
+// for. Met by one video among others that download it is that video's own,
+// which is skipped.
 func TestAListAsksForWhatASignInWallHeldBackAtTheListing(t *testing.T) {
 	t.Parallel()
 	for name, walled := range map[string]bool{"the lookup's alone": false, "the video's own": true} {

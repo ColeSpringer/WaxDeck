@@ -98,9 +98,7 @@ mixin _NowPlayingPreload on _NowPlayingCore, _NowPlayingPark {
     // bytes. Ahead of the window check because a timeline engine has no
     // window - crossing is the server's arrangement, not a caller's.
     if (_feeder.holds(session)) {
-      final armed = session.stopsAtEnd
-          ? null
-          : await _feeder.armNext(ref.read(queueControllerProvider));
+      final armed = session.stopsAtEnd ? null : await _feeder.armNext();
       if (!ref.mounted || !identical(_session, session)) return;
       if (armed == null) return _playOut(session);
       final item = _known[armed.entry.pid] ?? await _resolve(armed.entry.pid);
@@ -239,10 +237,14 @@ mixin _NowPlayingPreload on _NowPlayingCore, _NowPlayingPark {
   /// that begins before the end, a stop at the end is never come to, and on
   /// repeat one every round would let a moment of it be heard. The item that
   /// follows starts by loading. One that cannot be had so is cut where the
-  /// stream goes on.
+  /// stream goes on. A track of seconds waits for the one before it to be over.
   Future<void> _playOut(PlaybackSession session) async {
     final seam = _feeder.seamAhead;
-    if (seam == null || seam.left > kPlayOutLead) return;
+    if (seam == null ||
+        seam.left > kPlayOutLead ||
+        _feeder.fadeLeft > Duration.zero) {
+      return;
+    }
     if (!seam.fades &&
         !session.stopsAtEnd &&
         ref.read(queueControllerProvider).repeat != QueueRepeat.one) {
@@ -386,11 +388,7 @@ mixin _NowPlayingPreload on _NowPlayingCore, _NowPlayingPark {
   Future<void> _transitionsChanged({required bool seams}) async {
     await settled;
     if (!ref.mounted || _radioOwnsEngine) return;
-    if (seams &&
-        _session != null &&
-        _feeder.reshape(ref.read(queueControllerProvider))) {
-      _spoiled = _preload;
-    }
+    if (seams && _session != null && _feeder.reshape()) _spoiled = _preload;
     await _leaveRendering();
     if (ref.mounted) unawaited(_syncPreload());
   }
@@ -453,7 +451,7 @@ mixin _NowPlayingPreload on _NowPlayingCore, _NowPlayingPark {
     final spent = session != null && !session.mayRecover;
     if (spent) _feeder.clear();
     final recovered =
-        !spent && await _feeder.onLost(session, queue, resume: wasPlaying);
+        !spent && await _feeder.onLost(session, resume: wasPlaying);
     // A station took the engine, or something else started or stopped,
     // while the mint was out: that owns the engine now, park included.
     if (recovered || _superseded(began) || _radioOwnsEngine) return;

@@ -278,70 +278,48 @@ note.
   (`metadata/rename_section.dart` in the app). One changed in the catalog
   alone goes into the files through Health's fix for tags out of sync,
   which writes each file its own credit.
+- **An import is placed by the file's own tags alone.** `AcquiredFile`
+  takes no names to lay a file out by, so a download approved to a match
+  lands in the folder its delivered tags give, and the match's artist,
+  album and title are written once it is there. Real use: a video from
+  the channel "Queen Official", approved to the release by Queen, is
+  filed under "Queen Official" until somebody runs the Organizer. Wanted:
+  the artist, album artist, album, title and numbers to place a file by,
+  on `AcquiredFile`, its tags left as they are. Shipped workaround: none.
+  A VEVO channel's videos alone are tagged with their artist as they are
+  downloaded (`sourcenoise.VevoCredit`), and so are filed under it.
+- **An episode's date does not say how closely it is known.**
+  `FeedEpisode` carries `PubDateNS` alone, and a provider can know a date
+  only roughly. Real use: following a YouTube channel lists up to 1,000
+  videos and looks up 25, and the list says the age of the rest in words
+  ("8 months ago"), so 975 episodes have a date that is right to within a
+  month or a year. An app has to show no more of it than that. Wanted: the
+  unit beside the date, on the feed's episode and the stored one. Shipped
+  workaround: YouTube's own dates are whole seconds, so
+  `syncsource.Approximate` marks an estimate in the microseconds of
+  `PubDateNS`, and `syncsource.PrecisionOf` reads the mark back.
 
 ## WaxTap
 
-- **A widescreen video's cover URL keeps its letterbox.** For a video
-  with no HD render, `Video.CoverURL` names a 4:3 render
-  (`hqdefault.jpg` on the WEB client, which WaxDeck forces with
-  WaxSeal) that letterboxes a widescreen picture, as its doc says. Real
-  use: `eNKRaMMqm_Q`, one of a playlist acquired on 2026-12-19, whose
-  `hqdefault.jpg` is 480x360 with 56 black rows at its top and bottom.
-  A synced YouTube playlist whose first available entry is such a
-  video takes it as its cover (`waxtapsource/snapshot.go`), a YouTube
-  podcast takes its newest upload's as the show's image, and each such
-  episode takes its own as the episode's art
-  (`waxtapsource/provider.go`). A square tile draws each with a black
-  band across its top and bottom. The WEB ladder's own URL, a 16:9 crop
-  that leaves the letterbox off, answers WebP or AVIF. Wanted: a JPEG
-  cover URL without the letterbox (the 16:9 `mqdefault.jpg` is one, at
-  320x180), which serves all three, or the embed path's shaping
-  (`internal/coverart` `Square`) exported, which serves the playlist
-  cover alone: WaxBin fetches a show's and an episode's image by its
-  URL. Shipped workaround: none.
-- **An age-restricted video reads as a sign-in wall.** YouTube answers
-  one with status `LOGIN_REQUIRED` and the reason "Sign in to confirm
-  your age", which `ClassifyPlayability` gives `ErrLoginRequired`, what a
-  bot check ("Sign in to confirm you're not a bot") answers too. So
-  `ErrAgeRestricted` never comes. Real use: `HtVdAasjOgU` and
-  `6kLq3WMV1nU`, looked up on 2026-12-22. A bot check passes and an age
-  gate does not, so WaxDeck tries an age-restricted song's link three
-  more times before it refuses it, and then says the video is private or
-  needs a sign-in, where `age-restricted` is a refusal it gives at once
-  (`acquireReason` in `service/acquire_failures.go`). One in a followed
-  channel or playlist is looked up again on later checks for 90 days
-  (`secondLook` in `waxtapsource/provider.go`). Wanted:
-  `ErrAgeRestricted` where the reason asks for an age, as the one that
-  says "private" already gives `ErrVideoRestricted`. Shipped workaround:
-  a list skips a video the wall held back while others download.
-- **A listing says how old each video is, and its entry does not.** The
-  pages `Enumerate` reads give every video's age in words ("8 months
-  ago", beside the view count in each `lockupViewModel`), and
-  `PlaylistEntry` has no field for it. Real use: following a channel
-  lists up to 1,000 videos and looks up 25 of them, since a lookup is two
-  fetches, so the other 975 have no date. They are left out of Latest and
-  Unplayed, and a show's page says no date for them. Wanted: the age on
-  the entry as a time and its precision (a day, a month, a year).
-  Shipped workaround: `undatedAt` and `listedBefore` in
-  `service/podcasts_reads.go` place them where the list has them, and
-  `dating` in `waxtapsource/provider.go` dates the new ones a poll finds
-  past its 25 by the ones around them.
+- **An entry that is looked up loses the channel its list credits.** A
+  list credits a music video to the artist's own channel ("Doechii"), and
+  the video names the VEVO channel that uploaded it ("IamdoechiiVEVO").
+  `Enumerate` with `Enrich` puts the second over the first in
+  `PlaylistEntry.Author`, and `Video` holds it too, so the list's credit is
+  gone for the entries looked up. Real use: downloading a playlist of music
+  videos. Wanted: the list's credit kept on the entry beside `Video`'s.
+  Shipped workaround: `sourcenoise.VevoCredit` reads the artist off the
+  title where that opens with the channel's name written out, and otherwise
+  drops the suffix, so that song is filed under "Iamdoechii".
 
 ## WaxFlow
 
-- **A timeline takes one fade for every seam.** `crossfadeSeconds` is a
-  single number on `POST /hls/timeline` and on the signed render
-  (`ConcatOptions.Crossfade`), so a queue fades at every seam or at
-  none. Real use: an account with Crossfade set casts a live album, or
-  plays it in a browser, and tracks that run into each other are faded
-  at every join. A short track costs more: a fade it cannot carry on
-  both sides refuses the whole timeline (`checkCrossfade`).
-  Wanted: a fade per seam, zero for a butt join, in the mint's
-  boundaries and the render alike, so WaxDeck can join album neighbours
-  and shorten or drop the fade beside a short track. The render reads
-  its fade from the signed URL rather than from the timeline, so the
-  values have to reach it there for a queue of hundreds. Shipped
-  workaround: `fadeAcross` in `internal/api/player.go` shortens every
-  fade of a cast queue to half its shortest track, and `_holds` in
-  `timeline_feeder.dart` ends a browser's run at a track shorter than
-  the fade. Album neighbours fade.
+- **A joined MP3 loses what lies behind a first file that was cut short.**
+  The engine plays joined files to the length the first one's Xing or Info
+  frame states. Where that file broke off, the count runs on into the next
+  one and ends there: 4 s of an 8 s file with a 6 s file behind it play for
+  8 s of their 10. Real use: an audiobook somebody made with `cat` or
+  `copy /b` out of downloads, one of which broke off. Wanted: the files
+  behind it played whole, as they are behind a whole one. Shipped
+  workaround: none where the engine plays the book. Where the server joins
+  the parts itself (`internal/mp3join`), all of it goes out.

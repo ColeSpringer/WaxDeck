@@ -287,150 +287,102 @@ func (f showArtFixture) pageOf(t *testing.T, limit int) []EpisodeSummary {
 	}
 }
 
-// A show's page is newest first, the videos listed without a date with it:
-// below the dated ones of a list newest first, above them in one oldest
-// first, and in either as the list has them. They show no date, where the
-// server's own first sight of them would say today.
-func TestAShowsPageKeepsUndatedVideosInTheirPlace(t *testing.T) {
+// A show's page is newest first by what is known of each video's date, and
+// says how closely that is. One with no date at all comes last, in its list's
+// order, and shows none, where the server's first sight of it would say today.
+func TestAShowsPageSaysHowCloselyItsVideosAreDated(t *testing.T) {
 	t.Parallel()
-	const list = "youtube:PLlist"
-	for _, c := range []struct {
-		name  string
-		first []string // as followed, the first two looked up
-		dates []int    // of those two, in January
-		older []string // brought by a later poll
-		added string   // new, looked up, by the same poll
-		want  []string
-	}{
-		{"newest first", []string{"six", "five", "four", "three"}, []int{20, 19}, []string{"two", "one"}, "seven",
-			[]string{"seven", "six", "five", "four", "three", "two", "one"}},
-		{"oldest first", []string{"one", "two", "three", "four"}, []int{1, 2}, []string{"five", "six"}, "seven",
-			[]string{"seven", "six", "five", "four", "three", "two", "one"}},
-	} {
-		for _, limit := range []int{50, 2, 1} {
-			f, src := openListed(t, list, c.first, c.dates)
-			src.change(func(l *listedSource) { l.added, l.older = c.added, c.older })
-			if _, err := f.svc.Podcasts.syncShow(f.ctx, f.ref.PID, syncOwn); err != nil {
-				t.Fatal(err)
+	at := func(year int, month time.Month, day int, p syncsource.DatePrecision) time.Time {
+		return syncsource.Approximate(time.Date(year, month, day, 6, 0, 0, 0, time.UTC), p)
+	}
+	listed := []listedVideo{
+		{"today's", at(2026, time.January, 20, syncsource.DateExact), ""},
+		{"a day's", at(2026, time.January, 19, syncsource.DateToDay), "day"},
+		{"undated, first", time.Time{}, ""},
+		{"a week's", at(2026, time.January, 2, syncsource.DateToWeek), "week"},
+		{"undated, second", time.Time{}, ""},
+		{"a month's", at(2025, time.October, 9, syncsource.DateToMonth), "month"},
+		{"a year's", at(2024, time.March, 3, syncsource.DateToYear), "year"},
+	}
+	want := []string{"today's", "a day's", "a week's", "a month's", "a year's", "undated, first", "undated, second"}
+	f := openListed(t, listed)
+	for _, limit := range []int{50, 2, 1} {
+		var got []string
+		for _, ep := range f.pageOf(t, limit) {
+			got = append(got, ep.Title)
+			v := listed[slices.IndexFunc(listed, func(v listedVideo) bool { return v.title == ep.Title })]
+			published := time.Time{}
+			if ep.PublishedNS != 0 {
+				published = time.Unix(0, ep.PublishedNS)
 			}
-			var got []string
-			for _, ep := range f.pageOf(t, limit) {
-				got = append(got, ep.Title)
-				if dated := slices.Contains(c.first[:2], ep.Title) || ep.Title == c.added; dated != (ep.PublishedNS != 0) {
-					t.Errorf("%s: %s is dated %v, want %v", c.name, ep.Title, ep.PublishedNS != 0, dated)
-				}
+			if !published.Equal(v.at) || ep.PublishedPrecision != v.says {
+				t.Errorf("%s is dated %v to within %q, want %v and %q", ep.Title, published, ep.PublishedPrecision, v.at, v.says)
 			}
-			if !slices.Equal(got, c.want) {
-				t.Errorf("%s, %d a page: %v, want %v", c.name, limit, got, c.want)
-			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%d a page: %v, want %v", limit, got, want)
+		}
+	}
+
+	// The show's own latest says it too, on its page and among the shows
+	// followed: here a playlist of old videos.
+	old := openListed(t, []listedVideo{{"a year's", at(2024, time.March, 3, syncsource.DateToYear), "year"}, {"undated", time.Time{}, ""}})
+	detail, err := old.svc.Podcasts.DetailFor(old.ctx, old.uc, old.show)
+	if err != nil {
+		t.Fatal(err)
+	}
+	subs, _, err := old.svc.Podcasts.Subscriptions(old.ctx, old.uc, "", 50, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, show := range map[string]PodcastShow{"its page": detail.Show, "the list": subs[0].Show} {
+		if show.LastPublishedNS == 0 || show.LastPublishedPrecision != "year" {
+			t.Errorf("%s: latest %v to within %q, want one to within a year", name, time.Unix(0, show.LastPublishedNS), show.LastPublishedPrecision)
 		}
 	}
 }
 
-// A channel's videos listed without a date are no newer than the dated one
-// over them, which its listing says. A playlist's can be from any time.
-func TestAChannelsUndatedVideosSayWhatTheyAreNoNewerThan(t *testing.T) {
-	t.Parallel()
-	const day = "Jan 2"
-	first := []string{"six", "five", "four", "three"}
-	for _, c := range []struct {
-		name     string
-		identity string
-		dates    []int // of the first ones, in January
-		want     map[string]string
-	}{
-		{"a channel", "youtube:UUlist", []int{20, 19}, map[string]string{"four": "Jan 19", "three": "Jan 19", "two": "Jan 19", "one": "Jan 19"}},
-		{"a channel followed with no date", "youtube:UUlist", nil, map[string]string{"two": "Jan 30", "one": "Jan 30"}},
-		{"a playlist", "youtube:PLlist", []int{20, 19}, nil},
-	} {
-		f, src := openListed(t, c.identity, first, c.dates)
-		// Its new video, and in a later poll the rest of the list.
-		src.change(func(l *listedSource) { l.added = "seven" })
-		for range 2 {
-			if _, err := f.svc.Podcasts.syncShow(f.ctx, f.ref.PID, syncOwn); err != nil {
-				t.Fatal(err)
-			}
-			src.change(func(l *listedSource) { l.added, l.older = "", []string{"two", "one"} })
-		}
-		got := map[string]string{}
-		for _, ep := range f.pageOf(t, 3) {
-			if ep.PublishedBeforeNS != 0 {
-				got[ep.Title] = time.Unix(0, ep.PublishedBeforeNS).UTC().Format(day)
-			}
-		}
-		if !maps.Equal(got, c.want) {
-			t.Errorf("%s says %v, want %v", c.name, got, c.want)
-		}
-	}
+// listedVideo is a video as a provider dates it, and what its row says of how
+// closely.
+type listedVideo struct {
+	title string
+	at    time.Time
+	says  string
 }
 
-// listedSource is a YouTube list of which the first two entries are looked
-// up. Its next poll brings one new video, looked up, and older ones, bare.
-type listedSource struct {
-	identity string
+// listedSource is a YouTube list of videos.
+type listedSource []listedVideo
 
-	mu    sync.Mutex
-	first []string
-	dates []int
-	added string
-	older []string
+func (l listedSource) SourceType() model.SourceType { return model.SourceYouTube }
+
+func (l listedSource) Resolve(context.Context, source.Request) (*source.Resolved, error) {
+	return &source.Resolved{IdentityKey: "youtube:PLlist", SourceID: "PLlist", SourceType: model.SourceYouTube, Title: "List"}, nil
 }
 
-func (l *listedSource) change(with func(*listedSource)) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	with(l)
-}
-
-func (l *listedSource) SourceType() model.SourceType { return model.SourceYouTube }
-
-func (l *listedSource) Resolve(context.Context, source.Request) (*source.Resolved, error) {
-	return &source.Resolved{IdentityKey: l.identity, SourceID: "list", SourceType: model.SourceYouTube, Title: "List"}, nil
-}
-
-func (l *listedSource) Enumerate(ctx context.Context, req source.Request) (*source.Enumeration, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	entry := func(id string, day int) model.FeedEpisode {
-		ep := model.FeedEpisode{GUID: id, Title: id, EnclosureURL: "https://www.youtube.com/watch?v=" + id, EnclosureType: "audio/mp4"}
-		if day != 0 {
-			ep.PubDateNS = time.Date(2026, 1, day, 0, 0, 0, 0, time.UTC).UnixNano()
-		}
-		return ep
-	}
+func (l listedSource) Enumerate(context.Context, source.Request) (*source.Enumeration, error) {
 	feed := &model.Feed{Title: "List"}
-	if req.ETag == "" {
-		for i, id := range l.first {
-			day := 0
-			if i < len(l.dates) {
-				day = l.dates[i]
-			}
-			feed.Episodes = append(feed.Episodes, entry(id, day))
+	for _, v := range l {
+		ep := model.FeedEpisode{GUID: v.title, Title: v.title, EnclosureURL: "https://www.youtube.com/watch?v=" + v.title, EnclosureType: "audio/mp4"}
+		if !v.at.IsZero() {
+			ep.PubDateNS = v.at.UnixNano()
 		}
-		return &source.Enumeration{Feed: feed, ETag: "one", IdentityKey: l.identity}, nil
+		feed.Episodes = append(feed.Episodes, ep)
 	}
-	if l.added != "" {
-		feed.Episodes = append(feed.Episodes, entry(l.added, 30))
-	}
-	for _, id := range l.older {
-		feed.Episodes = append(feed.Episodes, entry(id, 0))
-		syncsource.TellBacklog(ctx, id)
-	}
-	return &source.Enumeration{Feed: feed, ETag: "two", IdentityKey: l.identity}, nil
+	return &source.Enumeration{Feed: feed, ETag: "one", IdentityKey: "youtube:PLlist"}, nil
 }
 
-func (l *listedSource) Fetch(context.Context, source.FetchRequest, io.Writer) (*source.FetchResult, error) {
+func (listedSource) Fetch(context.Context, source.FetchRequest, io.Writer) (*source.FetchResult, error) {
 	return nil, errors.New("no media")
 }
 
-func openListed(t *testing.T, identity string, first []string, dates []int) (showArtFixture, *listedSource) {
+// openListed is a show of videos, followed.
+func openListed(t *testing.T, videos []listedVideo) showArtFixture {
 	t.Helper()
 	dir := t.TempDir()
-	src := &listedSource{identity: identity, first: first, dates: dates}
 	ctx, svc, uc, _ := openServiceAt(t, dir, func(cfg *Config) {
 		cfg.PodcastDir, cfg.PodcastRootName = filepath.Join(dir, "podcasts"), "podcasts"
-		cfg.SourceProviders = []source.Provider{src}
+		cfg.SourceProviders = []source.Provider{listedSource(videos)}
 	})
 	show := apiPID(PrefixPodcast, model.PID(followShow(t, ctx, svc, uc, SubscribeRequest{URL: "https://www.youtube.com/playlist?list=PLlist", SourceType: "youtube"})))
-	return showArtFixture{ctx: ctx, svc: svc, uc: uc, show: show, ref: apiRef(t, show)}, src
+	return showArtFixture{ctx: ctx, svc: svc, uc: uc, show: show, ref: apiRef(t, show)}
 }

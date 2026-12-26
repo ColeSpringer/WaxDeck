@@ -127,7 +127,9 @@ func (s *itemSidecar) handler(caps string) http.HandlerFunc {
 			fmt.Fprint(w, caps)
 		case r.URL.Path == "/sign":
 			var req itemSign
-			json.NewDecoder(r.Body).Decode(&req)
+			if !readSign(w, r, &req) {
+				return
+			}
 			s.signs = append(s.signs, req)
 			if s.signStatus != 0 {
 				w.WriteHeader(s.signStatus)
@@ -796,7 +798,7 @@ func TestItemRenderingTokensOpenOnlyTheirRendering(t *testing.T) {
 	highMT := mustQuery(t, high.URL).Get("mt")
 	underThisToken := strings.Replace(highChild, url.QueryEscape(highMT), url.QueryEscape(mt), 1)
 
-	timelineTok, _ := b.tokens.MintFor(auth.MediaClaims{User: "us-1", Purpose: auth.PurposeHLS, PID: "tl-digest123/aac~off~0"}, 0)
+	timelineTok, _ := b.tokens.MintFor(auth.MediaClaims{User: "us-1", Purpose: auth.PurposeHLS, PID: "tl-digest123/aac~off"}, 0)
 	streamTok, _ := b.tokens.MintFor(auth.MediaClaims{User: "us-1", Purpose: auth.PurposeStream, PID: "tr-X", Shape: "it=" + it}, 0)
 	// An item-shaped token naming a timeline would pass the per-item check
 	// as one, so it opens nothing.
@@ -808,7 +810,7 @@ func TestItemRenderingTokensOpenOnlyTheirRendering(t *testing.T) {
 		"another rendering's child in the clear with this one's it": "/media/hls/seg/0.m4s?v=" + highV + "&sig=seg0&it=" + url.QueryEscape(it) + "&mt=" + url.QueryEscape(mt),
 		"another item's segment":                                    seg(itemDescriptor{Src: "lib/other.flac", ID: "5-1", Format: "opus", Bitrate: 96}.encode(), mt),
 		"a timeline's segment":                                      seg(childDescriptor("digest123"), mt),
-		"a timeline's master":                                       "/media/hls/master.m3u8?tl=digest123&rk=aac~off~0&mt=" + url.QueryEscape(mt),
+		"a timeline's master":                                       "/media/hls/master.m3u8?tl=digest123&rk=aac~off&mt=" + url.QueryEscape(mt),
 		"a segment naming nothing":                                  sealedChild("seg/0.m4s", "sig=seg0", mt),
 		"a garbled descriptor":                                      sealedChild("media.m3u8", "v=%%%&sig=child", mt),
 		"a timeline token":                                          seg(ownV, timelineTok),

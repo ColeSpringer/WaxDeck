@@ -55,16 +55,21 @@ func timelineSidecarMux(t *testing.T) *http.ServeMux {
 			"delivery": map[string]any{
 				"progressive": true, "hls": true, "timelines": true,
 				"hlsFormats": []string{"aac", "flac"}, "jobs": true,
+				"timelineMemberCrossfades": true,
 			},
 			"outputs": []map[string]any{{"name": "aac", "live": true}, {"name": "mp3", "live": true}, {"name": "wav", "live": true}},
 		})
 	})
 	mux.HandleFunc("/hls/timeline", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Srcs             []struct{ Src string } `json:"srcs"`
-			CrossfadeSeconds float64                `json:"crossfadeSeconds"`
+			Srcs []struct {
+				Src              string  `json:"src"`
+				CrossfadeSeconds float64 `json:"crossfadeSeconds"`
+			} `json:"srcs"`
 		}
-		json.NewDecoder(r.Body).Decode(&req)
+		if !readKnown(w, r, &req) {
+			return
+		}
 		w.WriteHeader(http.StatusCreated)
 		json.NewEncoder(w).Encode(map[string]any{
 			"schemaVersion": 1, "tl": "digest123", "members": len(req.Srcs),
@@ -76,11 +81,10 @@ func timelineSidecarMux(t *testing.T) *http.ServeMux {
 		})
 	})
 	mux.HandleFunc("/sign", func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			Path   string            `json:"path"`
-			Params map[string]string `json:"params"`
+		var req itemSign
+		if !readSign(w, r, &req) {
+			return
 		}
-		json.NewDecoder(r.Body).Decode(&req)
 		if req.Params["tl"] != "" && req.Params["gain"] == "" {
 			// The real daemon refuses tag-driven gain on timelines; the
 			// fake enforces the same so the suite keeps it honest.
@@ -163,7 +167,7 @@ func TestTimelineForMintsProxiedURL(t *testing.T) {
 	if res.JobPID != "" {
 		t.Fatal("unexpected job")
 	}
-	if !strings.HasPrefix(res.URL, "/media/hls/master.m3u8?tl=digest123&rk=aac~off~0&mt=") {
+	if !strings.HasPrefix(res.URL, "/media/hls/master.m3u8?tl=digest123&rk=aac~off&mt=") {
 		t.Fatalf("url %q", res.URL)
 	}
 	if res.Format != "aac" {
@@ -205,7 +209,7 @@ func TestTimelineForHonoursRequestedFormats(t *testing.T) {
 	// The sidecar offers aac and flac. A browser that cannot decode aac
 	// asks for flac and gets it, on its own URL.
 	flac := mint("flac")
-	if flac.Format != "flac" || !strings.Contains(flac.URL, "rk=flac~off~0") {
+	if flac.Format != "flac" || !strings.Contains(flac.URL, "rk=flac~off") {
 		t.Fatalf("flac mint: format %q url %q", flac.Format, flac.URL)
 	}
 
@@ -257,7 +261,7 @@ func TestTimelineForLeavesFLACDepthToTheEncoder(t *testing.T) {
 		}
 	}
 	b.tl.mu.Unlock()
-	if !strings.Contains(flac.URL, "rk=flac~off~0&") {
+	if !strings.Contains(flac.URL, "rk=flac~off&") {
 		t.Fatalf("flac render key: %s", flac.URL)
 	}
 }
@@ -415,7 +419,9 @@ func TestTimelineForVirtualMemberWindows(t *testing.T) {
 				To   int64  `json:"to"`
 			} `json:"srcs"`
 		}
-		json.NewDecoder(r.Body).Decode(&req)
+		if !readKnown(w, r, &req) {
+			return
+		}
 		gotSrcs = req.Srcs
 		w.WriteHeader(http.StatusCreated)
 		json.NewEncoder(w).Encode(map[string]any{
@@ -425,11 +431,10 @@ func TestTimelineForVirtualMemberWindows(t *testing.T) {
 		})
 	})
 	mux.HandleFunc("/sign", func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			Path   string            `json:"path"`
-			Params map[string]string `json:"params"`
+		var req itemSign
+		if !readSign(w, r, &req) {
+			return
 		}
-		json.NewDecoder(r.Body).Decode(&req)
 		q := url.Values{}
 		for k, v := range req.Params {
 			q.Set(k, v)
@@ -545,25 +550,25 @@ func TestServeHLSRewritesPlaylistsAndProxiesSegments(t *testing.T) {
 	}
 
 	// A missing or foreign token is refused.
-	rec = get("/media/hls/master.m3u8?tl=digest123&rk=aac~off~0")
+	rec = get("/media/hls/master.m3u8?tl=digest123&rk=aac~off")
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("tokenless master status %d", rec.Code)
 	}
 	otherTokens := auth.NewMediaTokens([]byte("other-secret"), 0)
-	tok, _ := otherTokens.MintFor(auth.MediaClaims{User: "us-alice", Purpose: auth.PurposeHLS, PID: "tl-digest123/aac~off~0"}, 0)
-	rec = get("/media/hls/master.m3u8?tl=digest123&rk=aac~off~0&mt=" + url.QueryEscape(tok))
+	tok, _ := otherTokens.MintFor(auth.MediaClaims{User: "us-alice", Purpose: auth.PurposeHLS, PID: "tl-digest123/aac~off"}, 0)
+	rec = get("/media/hls/master.m3u8?tl=digest123&rk=aac~off&mt=" + url.QueryEscape(tok))
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("forged token status %d", rec.Code)
 	}
 	// A stream token does not open the HLS surface, and neither does an
 	// hls token that names no timeline.
 	itemTok, _ := b.tokens.MintFor(auth.MediaClaims{User: "us-alice", Purpose: auth.PurposeStream, PID: "tr-one"}, 0)
-	rec = get("/media/hls/master.m3u8?tl=digest123&rk=aac~off~0&mt=" + url.QueryEscape(itemTok))
+	rec = get("/media/hls/master.m3u8?tl=digest123&rk=aac~off&mt=" + url.QueryEscape(itemTok))
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("stream token accepted on HLS: %d", rec.Code)
 	}
 	itemTok, _ = b.tokens.MintFor(auth.MediaClaims{User: "us-alice", Purpose: auth.PurposeHLS, PID: "tr-one"}, 0)
-	rec = get("/media/hls/master.m3u8?tl=digest123&rk=aac~off~0&mt=" + url.QueryEscape(itemTok))
+	rec = get("/media/hls/master.m3u8?tl=digest123&rk=aac~off&mt=" + url.QueryEscape(itemTok))
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("item token accepted on HLS: %d", rec.Code)
 	}
@@ -688,10 +693,11 @@ func TestTimelineStashSurvivesRestart(t *testing.T) {
 
 	// The other half of persisting: a restored row the sidecar will not
 	// serve must fail the way an absent stash does, not by relaying the
-	// upstream status. Both refusals count. 403 is the one a signature
+	// upstream status. Every refusal counts. 403 is the one a signature
 	// failure produces, which is what a sidecar whose auto-generated
 	// signing secret was recreated answers for every restored row.
-	for _, dead := range []int{http.StatusNotFound, http.StatusForbidden} {
+	// 400 is an engine updated since, which no longer reads what it signed.
+	for _, dead := range []int{http.StatusNotFound, http.StatusForbidden, http.StatusBadRequest} {
 		// Each pass re-mints, since the previous one evicted the row.
 		res, err := second.TimelineFor(context.Background(), "us-alice",
 			[]TimelineMember{{PID: "tr-one", Src: Source{Path: path, DurationMS: 60000}}}, TimelineOptions{})
@@ -727,7 +733,8 @@ func TestTimelineStashSurvivesRestart(t *testing.T) {
 // makes the master fetch fail the way a restarted one does. The status
 // is settable because there is more than one such answer: 404 for a
 // digest the sidecar no longer holds, 403 for a signature its
-// regenerated signing secret no longer verifies.
+// regenerated signing secret no longer verifies, 400 for a rendering it
+// no longer reads.
 func restartableTimelineSidecar(t *testing.T, deadStatus *atomic.Int32) *httptest.Server {
 	t.Helper()
 	inner := timelineSidecarMux(t)
@@ -769,12 +776,74 @@ func TestRewritePlaylist(t *testing.T) {
 	}
 }
 
-// TestTimelineForCarriesCrossfadeAndGain pins the two listener
-// preferences onto the render the signed master actually names. Both
-// have to reach the URL: a mint whose boundaries describe a crossfade
-// the stream does not apply reports positions nothing can seek by, and a
-// leveling preference that stops at the mint levels nothing.
-func TestTimelineForCarriesCrossfadeAndGain(t *testing.T) {
+// The fade into the next track goes with each member of the mint, whose digest
+// is what names it: the signed master says nothing of one. An engine that takes
+// none is sent none, and joins them all.
+func TestTimelineForSendsEachMembersFade(t *testing.T) {
+	inner := timelineSidecarMux(t)
+	for name, c := range map[string]struct {
+		takes bool
+		want  []float64
+	}{
+		"an engine that takes them": {true, []float64{0, 4.5, 2, 0}},
+		"one too old to":            {false, []float64{0, 0, 0, 0}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var asked []float64
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/caps" && !c.takes:
+					fmt.Fprint(w, `{"schemaVersion":1,"outputs":[{"name":"aac","live":true}],
+						"delivery":{"progressive":true,"hls":true,"timelines":true,"hlsFormats":["aac"],"jobs":true}}`)
+				case r.URL.Path == "/hls/timeline":
+					body, _ := io.ReadAll(r.Body)
+					var req struct {
+						Srcs []struct{ CrossfadeSeconds float64 }
+					}
+					json.Unmarshal(body, &req)
+					for _, src := range req.Srcs {
+						asked = append(asked, src.CrossfadeSeconds)
+					}
+					r.Body = io.NopCloser(bytes.NewReader(body))
+					inner.ServeHTTP(w, r)
+				default:
+					inner.ServeHTTP(w, r)
+				}
+			}))
+			t.Cleanup(srv.Close)
+			dir := t.TempDir()
+			path := filepath.Join(dir, "one.flac")
+			if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			b, err := New(context.Background(), Config{
+				BaseURL: srv.URL, APIKey: "key", Roots: []Root{{Name: "lib", Path: dir}},
+				Tokens: auth.NewMediaTokens([]byte("test-secret"), 0),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			connect(t, b)
+			_, err = b.TimelineFor(context.Background(), "us-alice", []TimelineMember{
+				{PID: "tr-one", Src: Source{Path: path, DurationMS: 60_000, AlbumPID: "ALBUM1", TrackNo: 1}},
+				{PID: "tr-two", Src: Source{Path: path, DurationMS: 60_000, AlbumPID: "ALBUM1", TrackNo: 2}},
+				{PID: "tr-other", Src: Source{Path: path, DurationMS: 60_000, AlbumPID: "ALBUM2", TrackNo: 3}},
+				{PID: "tr-short", Src: Source{Path: path, DurationMS: 6_000}},
+			}, TimelineOptions{CrossfadeSeconds: 4.5})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(asked, c.want) {
+				t.Errorf("asked for fades of %v, want %v", asked, c.want)
+			}
+		})
+	}
+}
+
+// TestTimelineForCarriesGain pins the listener's leveling onto the render
+// the signed master actually names: a preference that stops at the mint
+// levels nothing.
+func TestTimelineForCarriesGain(t *testing.T) {
 	b, path := newTimelineBridge(t)
 	quiet, peak := -24.0, -12.0
 	members := []TimelineMember{
@@ -793,7 +862,7 @@ func TestTimelineForCarriesCrossfadeAndGain(t *testing.T) {
 		}
 		b.tl.mu.Lock()
 		defer b.tl.mu.Unlock()
-		st, ok := b.tl.stash[timelineKey("digest123", renderKey("aac", gain, opts.CrossfadeSeconds, 0))]
+		st, ok := b.tl.stash[timelineKey("digest123", renderKey("aac", gain, 0))]
 		if !ok {
 			t.Fatalf("nothing stashed for the minted rendering (%+v)", b.tl.stash)
 		}
@@ -801,18 +870,15 @@ func TestTimelineForCarriesCrossfadeAndGain(t *testing.T) {
 	}
 
 	off := signedFor(TimelineOptions{}, "off")
-	if !strings.Contains(off, "gain=off") || strings.Contains(off, "crossfadeSeconds") {
+	if !strings.Contains(off, "gain=off") {
 		t.Fatalf("plain mint: %s", off)
 	}
 
 	// -24 LUFS against the -18 target is a 6 dB lift, and -12 dBTP has
 	// room for it.
-	on := signedFor(TimelineOptions{CrossfadeSeconds: 4.5, ReplayGain: true}, "6")
+	on := signedFor(TimelineOptions{ReplayGain: true}, "6")
 	if !strings.Contains(on, "gain=6") {
 		t.Fatalf("levelled mint did not carry the derived gain: %s", on)
-	}
-	if !strings.Contains(on, "crossfadeSeconds=4.5") {
-		t.Fatalf("levelled mint did not carry the crossfade: %s", on)
 	}
 
 	// The level a queue already has is kept, but for what would clip one of
@@ -851,7 +917,7 @@ func TestTimelineForCarriesCrossfadeAndGain(t *testing.T) {
 		t.Fatalf("says it is levelled at %v, which would be kept once it is measured", *res.GainDB)
 	}
 	b.tl.mu.Lock()
-	st := b.tl.stash[timelineKey("digest123", renderKey("aac", "off", 0, 0))]
+	st := b.tl.stash[timelineKey("digest123", renderKey("aac", "off", 0))]
 	b.tl.mu.Unlock()
 	if !strings.Contains(st.signedMaster, "gain=off") {
 		t.Fatalf("unmeasured queue levelled anyway: %s", st.signedMaster)

@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"math"
@@ -125,27 +126,10 @@ func (h *harness) streamTimeline(w http.ResponseWriter, r *http.Request) {
 func encodeTimelineMP3(w http.ResponseWriter, r *http.Request, paths []string) {
 	q := r.URL.Query()
 	eng := waxflow.New()
-	members := make([]waxflow.ConcatSource, len(paths))
-	for i, path := range paths {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusNotFound)
-			return
-		}
-		hint := strings.TrimPrefix(filepath.Ext(path), ".")
-		open := func() (format.Media, error) { return eng.OpenStream(container.BytesSource(data), hint) }
-		med, err := open()
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
-			return
-		}
-		track, err := waxflow.MeasureLength(r.Context(), med)
-		med.Close()
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
-			return
-		}
-		members[i] = waxflow.ConcatSource{Track: track, Open: open}
+	members, err := measureMembers(r.Context(), eng, paths)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+		return
 	}
 	med, err := waxflow.Concat(members, waxflow.ConcatOptions{})
 	if err != nil {
@@ -164,6 +148,69 @@ func encodeTimelineMP3(w http.ResponseWriter, r *http.Request, paths []string) {
 	eng.TranscodeMedia(r.Context(), med, w, waxflow.TranscodeOptions{
 		Format: "mp3", Bitrate: atoi("bitrate") * 1000, Rate: atoi("rate"), Channels: atoi("ch"),
 	})
+}
+
+// measureMembers opens a timeline's members and measures them, as a mint does.
+func measureMembers(ctx context.Context, eng *waxflow.Engine, paths []string) ([]waxflow.ConcatSource, error) {
+	members := make([]waxflow.ConcatSource, len(paths))
+	for i, path := range paths {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		hint := strings.TrimPrefix(filepath.Ext(path), ".")
+		open := func() (format.Media, error) { return eng.OpenStream(container.BytesSource(data), hint) }
+		med, err := open()
+		if err != nil {
+			return nil, err
+		}
+		track, err := waxflow.MeasureLength(ctx, med)
+		med.Close()
+		if err != nil {
+			return nil, err
+		}
+		members[i] = waxflow.ConcatSource{Track: track, Open: open}
+	}
+	return members, nil
+}
+
+// mintedOver is the engine's answer to a mint over paths, each fading into the
+// next for as long as fades asks and the two can carry.
+func mintedOver(ctx context.Context, paths []string, fades []float64) (map[string]any, error) {
+	members, err := measureMembers(ctx, waxflow.New(), paths)
+	if err != nil {
+		return nil, err
+	}
+	tracks := make([]container.Track, len(members))
+	for i, m := range members {
+		tracks[i] = m.Track
+	}
+	fitted, err := waxflow.FitCrossfades(tracks, fades[:len(fades)-1])
+	if err != nil {
+		return nil, err
+	}
+	bounds, env, err := waxflow.ConcatBoundaries(tracks, waxflow.ConcatOptions{Crossfades: fitted})
+	if err != nil {
+		return nil, err
+	}
+	last := bounds[len(bounds)-1]
+	return map[string]any{
+		"schemaVersion": 1, "tl": "tl-fake-digest", "members": len(members),
+		"durationSeconds": float64(last.OffsetSamples+last.DurationSamples) / float64(env.Rate),
+		"envelopeRate":    env.Rate, "boundaries": bounds,
+	}, nil
+}
+
+// readKnown reads a request into v, and refuses one that says more than v has
+// fields for, as the engine does.
+func readKnown(w http.ResponseWriter, r *http.Request, v any) bool {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		http.Error(w, fmt.Sprintf(`{"code":"invalid-request","error":%q}`, err), http.StatusBadRequest)
+		return false
+	}
+	return true
 }
 
 // mp3Seconds is how long the engine's own decoder reads an MP3 stream to be.
@@ -750,13 +797,12 @@ func joinedFetch(t *testing.T, h *harness, loc string) ([]byte, bool) {
 // mp3Copy is a file's frames as the join passes them.
 func mp3Copy(t *testing.T, path string) []byte {
 	t.Helper()
-	f, err := os.Open(path)
+	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
 	var out bytes.Buffer
-	if _, readErr, writeErr := mp3join.Copy(&out, f, mp3join.Shape{}, func() {}); readErr != nil || writeErr != nil {
+	if _, readErr, writeErr := mp3join.Copy(&out, container.BytesSource(b), mp3join.Shape{}, func() {}); readErr != nil || writeErr != nil {
 		t.Fatal(readErr, writeErr)
 	}
 	return out.Bytes()

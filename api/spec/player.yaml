@@ -294,7 +294,7 @@ paths:
         discontinuities, with optional equal-power crossfade. The
         response's single HLS URL plays the whole queue; `boundaries`
         map each item onto the combined timeline (offsets in samples at
-        `envelopeRate`; under a crossfade consecutive members overlap),
+        `envelopeRate`; two members that fade overlap),
         so a client can render per-track position and seek across
         members without probing. Timelines are immutable: editing the
         queue means minting a new timeline and switching URLs. The URL
@@ -330,9 +330,7 @@ paths:
         the streaming engine with timeline support
         (`feature-unavailable` otherwise). Items whose delivery cannot
         join a timeline (unfetched podcast episodes, unsupported
-        sources) answer `conflict` naming the pid, and a
-        `crossfadeSeconds` longer than the shortest queue member can
-        carry answers `invalid-request` naming it. While a configured
+        sources) answer `conflict` naming the pid. While a configured
         engine is not reachable it answers 503 `feature-unavailable`
         with `params.feature` `streaming-engine`; the queue plays per
         item meanwhile.
@@ -982,13 +980,13 @@ components:
           type: number
           format: double
           description: >
-            Equal-power crossfade applied at every seam, in seconds, 0
-            to 12. Omit or 0 for a gapless butt join. The value shapes
-            the returned boundaries; the served stream applies the
-            same value by construction. A fade longer than the engine
-            can blend at the queue's highest sample rate and channel
-            count (10.9 seconds of 192 kHz stereo) is shortened to
-            that, and the answer's `crossfadeSeconds` says so.
+            How long one track fades into the next, at equal power, in
+            seconds, 0 to 12. Omit or 0 to join them all. A track and
+            the next one of the same album are joined all the same,
+            the first of the next disc included, and any other fade is
+            at most a third of either track. The answer's `boundaries`
+            say what each seam got, which the streaming engine can
+            shorten further.
           minimum: 0
           maximum: 12
         gainDb:
@@ -1031,8 +1029,9 @@ components:
       description: >
         One queue item's place on the combined timeline. Offsets and
         durations are in samples at the timeline's `envelopeRate`.
-        Without crossfade, members tile exactly; with crossfade,
-        consecutive members overlap, so map positions by offset, never
+        How long a member fades into the next is its offset plus its
+        duration, less the next member's offset: 0 where the two join.
+        Members that fade overlap, so map positions by offset, never
         by summing durations.
       required: [pid, offsetSamples, durationSamples]
       properties:
@@ -1095,10 +1094,6 @@ components:
           description: >
             Sample rate the boundary offsets are measured at (the
             maximum member rate).
-        crossfadeSeconds:
-          type: number
-          format: double
-          description: The crossfade the timeline is rendered with, when nonzero.
         gainDb:
           type: number
           format: double

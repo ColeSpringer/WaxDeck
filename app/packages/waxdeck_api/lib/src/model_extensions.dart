@@ -109,7 +109,7 @@ extension EpisodeSummaryX on EpisodeSummary {
     String? Function()? artUrl,
     String? showPid,
     DateTime? Function()? publishedAt,
-    DateTime? Function()? publishedBefore,
+    DatePrecision? Function()? publishedPrecision,
     bool? downloaded,
     int? Function()? season,
     int? Function()? episodeNumber,
@@ -136,9 +136,9 @@ extension EpisodeSummaryX on EpisodeSummary {
     artUrl: artUrl == null ? this.artUrl : artUrl(),
     showPid: showPid ?? this.showPid,
     publishedAt: publishedAt == null ? this.publishedAt : publishedAt(),
-    publishedBefore: publishedBefore == null
-        ? this.publishedBefore
-        : publishedBefore(),
+    publishedPrecision: publishedPrecision == null
+        ? this.publishedPrecision
+        : publishedPrecision(),
     downloaded: downloaded ?? this.downloaded,
     season: season == null ? this.season : season(),
     episodeNumber: episodeNumber == null ? this.episodeNumber : episodeNumber(),

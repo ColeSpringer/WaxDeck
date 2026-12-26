@@ -66,7 +66,8 @@ Seam _wanted(ItemSummary from, ItemSummary into, Transitions transitions) {
 }
 
 /// Whether [into] is the track after [from] on the same album, the first of
-/// the next disc included. A disc nobody numbered is the first.
+/// the next disc included. A disc nobody numbered is the first. The server
+/// joins the same ones in a queue it renders (`seam.go`).
 bool _neighbours(ItemSummary from, ItemSummary into) {
   final album = from.albumPid;
   final track = from.trackNumber;

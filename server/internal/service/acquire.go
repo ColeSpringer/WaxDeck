@@ -666,10 +666,10 @@ func (l *Ingest) fetchAcquireBatch(ctx context.Context, t *wdb.ToolTask, p toolT
 		// The item tried before this one failed in passing.
 		lastPassing bool
 		// The item tried before this one, where it met a sign-in wall, and
-		// the wall. YouTube answers an age gate and a bot check alike: one
-		// video's among others that download is its own, two in a row are
-		// the address's, which passes. So it is recorded once what follows
-		// tells which.
+		// the wall. YouTube answers a warning about a video's content and a
+		// bot check alike: one video's among others that download is its own,
+		// two in a row are the address's, which passes. So it is recorded once
+		// what follows tells which.
 		walled  *acquireItem
 		wallErr error
 	)

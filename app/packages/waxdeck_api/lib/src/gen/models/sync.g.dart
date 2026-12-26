@@ -230,9 +230,8 @@ class Prefs {
   final MusicTransition? musicTransition;
 
   /// How long a crossfade lasts, in seconds, read only while `musicTransition`
-  /// is `crossfade`. Zero or absent is six. A cast queue rendered as one stream
-  /// fades alike at every seam, for at most half its shortest track, and joins
-  /// its tracks where that is under half a second.
+  /// is `crossfade`. Zero or absent is six. It is at most a third of either
+  /// track, and a track and the next one of the same album are joined instead.
   final double? crossfadeSeconds;
 
   /// How one podcast episode or audiobook passes into the next item of a queue,

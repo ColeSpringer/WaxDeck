@@ -54,7 +54,7 @@ var sourceReasons = map[string]struct {
 	reasonVideoUnavailable:    {"The video is no longer available.", true},
 	reasonAgeRestricted:       {"The video is age-restricted.", true},
 	reasonRegionBlocked:       {"The video is not available in this server's region.", true},
-	reasonMembersOnly:         {"The video is for channel members only.", true},
+	reasonMembersOnly:         {"The video is for members only, of its channel or of YouTube Premium.", true},
 	reasonLive:                {"The video is a live stream; it can be downloaded once it ends.", true},
 	reasonNotStarted:          {"The video is a premiere or a stream that has not started.", true},
 	reasonNoAudio:             {"The video has no audio to download.", true},
@@ -94,8 +94,8 @@ func acquireReason(err error) (reason string, permanent bool) {
 		return reasonRateLimited, false
 	case is(waxtap.ErrLoginRequired):
 		// A sign-in wall is also what a bot check or a content check
-		// answers, so it waits; the private form WaxTap tells apart is
-		// the restricted one below.
+		// answers, so it waits; the private form and the age gate WaxTap
+		// tells apart are verdicts below.
 		return reasonVideoPrivate, false
 	}
 	reason = acquireVerdictOf(err, is)
@@ -136,8 +136,8 @@ func sourceTrouble(err error) bool {
 	return false
 }
 
-// signInWalled reports a source asking for a sign-in, which is an age gate's
-// answer and a bot check's alike.
+// signInWalled reports a source asking for a sign-in, which is the answer of
+// a warning about one video's content and of a bot check alike.
 func signInWalled(err error) bool {
 	reason, verdict := acquireReason(err)
 	return reason == reasonVideoPrivate && !verdict

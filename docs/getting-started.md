@@ -111,7 +111,8 @@ give up is transcoding for constrained networks and picky clients,
 gapless and crossfaded music in browsers and on cast speakers, and
 voice boost; on the web, playable formats are whatever the browser
 decodes. To add all of that, run the bundled engine and point the
-server at it, with the same root names on both sides:
+server at it, with the same root names on both sides. Build it again
+whenever you update the server:
 
 ```sh
 cd server && go build -o waxflow github.com/colespringer/waxflow/cli/cmd/waxflow
@@ -210,9 +211,8 @@ you to every device.
   tracks of one album included.
 - **Gapless**: each track starts as the last one ends.
 - **Crossfade**: one track fades into the next over 2, 4, 6, 8 or 12
-  seconds (6 until you pick). In the Android and desktop apps a fade
-  takes at most a third of either track, and neighbouring tracks of one
-  album join without one.
+  seconds (6 until you pick). A fade takes at most a third of either
+  track, and neighbouring tracks of one album join without one.
 
 **Podcast and book transition** is Standard or Gapless. Spoken word is
 never faded, and neither is a track next to it. The parts of one

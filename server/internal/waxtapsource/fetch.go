@@ -121,7 +121,8 @@ func (p *Provider) fetch(ctx context.Context, req source.FetchRequest, w io.Writ
 	p.log.Info("youtube download delivered", "video", videoID,
 		"client", res.Client, "via_watch_page", res.ViaWatchPage)
 	p.stampSourceTags(ctx, path, sourcetags.Source{
-		URL: req.URL, ID: videoID, Author: v.Author, Title: v.Title, ArtTrack: artTrackOf(v.Music), Music: opts.Music,
+		URL: req.URL, ID: videoID, Author: v.Author, Title: v.Title,
+		ArtTrack: artTrackOf(v.Music), CardArtists: cardArtists(v.Music), Music: opts.Music,
 	})
 
 	f, err := os.Open(path)
@@ -231,7 +232,7 @@ func fetchEventOf(e waxtap.Event) (syncsource.FetchEvent, bool) {
 func (p *Provider) stampSourceTags(ctx context.Context, path string, src sourcetags.Source) {
 	if !p.cfg.EmbedMetadata {
 		// Nothing was embedded, so there is nothing to clean.
-		src.Author, src.Title, src.ArtTrack = "", "", nil
+		src.Author, src.Title, src.ArtTrack, src.CardArtists = "", "", nil, nil
 	}
 	err := sourcetags.Stamp(ctx, path, src)
 	switch {
@@ -254,6 +255,15 @@ func artTrackOf(m *waxtap.Music) *sourcetags.ArtTrack {
 		at.Released = m.ReleaseDate.Format(time.DateOnly)
 	}
 	return at
+}
+
+// cardArtists is who the Music card on a video's page credits its song to, nil
+// for any other statement or none.
+func cardArtists(m *waxtap.Music) []string {
+	if m == nil || m.Source != waxtap.MusicFromWatchPage {
+		return nil
+	}
+	return m.Artists
 }
 
 // transcodeFor maps a caller's format preference to the WaxTap transcode spec

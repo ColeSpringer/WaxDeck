@@ -76,8 +76,8 @@ type TimelineOptions struct {
 	// items are fixed when it is minted, so a change to what the account
 	// may see has to end it.
 	Cred string
-	// CrossfadeSeconds is the equal-power fade at every seam, 0 to 12, or
-	// as much of it as the engine renders (longestFade).
+	// CrossfadeSeconds is the equal-power fade asked for between two tracks,
+	// 0 to 12. What each seam gets of it is seamFade's to say.
 	CrossfadeSeconds float64
 	// ReplayGain asks for the stream to be levelled. What that costs is
 	// decided at the mint: with nothing measured, the render is asked
@@ -106,13 +106,12 @@ type TimelineBoundary struct {
 type TimelineResult struct {
 	// PID addresses this rendering for release. Minted with the stash
 	// row and stable across a re-mint of the same rendering.
-	PID              string
-	URL              string
-	MimeType         string
-	DurationMS       int64
-	ExpiresAt        time.Time
-	EnvelopeRate     int
-	CrossfadeSeconds float64
+	PID          string
+	URL          string
+	MimeType     string
+	DurationMS   int64
+	ExpiresAt    time.Time
+	EnvelopeRate int
 	// GainDB is the level it renders at, nil where none was asked for or
 	// nothing was there to work one out from.
 	GainDB     *float64
@@ -143,10 +142,10 @@ type stashedTimeline struct {
 	//
 	// A map rather than one owner, because the key is a content digest
 	// and a rendering: two accounts playing the same album with the same
-	// gain and crossfade share the row, which is the point - one render
-	// serves both. With one owner the second mint took the row over, and
-	// the first listener's fetches then counted for nobody, so the sweep
-	// took her slot back mid-track while she was still fetching.
+	// fades and gain share the row, which is the point - one render serves
+	// both. With one owner the second mint took the row over, and the
+	// first listener's fetches then counted for nobody, so the sweep took
+	// her slot back mid-track while she was still fetching.
 	listeners map[string]time.Time
 }
 
@@ -165,21 +164,21 @@ const timelineIdle = 60 * time.Second
 
 // timelineKey identifies one rendering of one queue. The sidecar's
 // digest names the sources and the seams; everything else that shapes
-// what comes out of the encoder - the format, the gain, the crossfade -
-// lives inside the signed master URL and nowhere in that digest. Keying
-// the stash by the digest alone therefore let a second mint of the same
-// queue in another format overwrite the first, and the browser that
-// minted FLAC because it cannot decode AAC would then be handed AAC by
-// a cast mint that happened afterwards. Both renderings are live at
-// once here instead.
+// what comes out of the encoder - the format and the gain - lives inside
+// the signed master URL and nowhere in that digest. Keying the stash by
+// the digest alone therefore let a second mint of the same queue in
+// another format overwrite the first, and the browser that minted FLAC
+// because it cannot decode AAC would then be handed AAC by a cast mint
+// that happened afterwards. Both renderings are live at once here
+// instead.
 func timelineKey(digest, render string) string { return digest + "/" + render }
 
 // renderKey names one rendering's encoder settings. Readable rather
 // than hashed: it rides the client's URL, and a support answer about a
 // timeline is easier when the URL says which one it is. A rate rides only
 // where a ceiling set one.
-func renderKey(format, gain string, crossfadeSeconds float64, bitrate int) string {
-	key := format + "~" + gain + "~" + trimFloat(crossfadeSeconds)
+func renderKey(format, gain string, bitrate int) string {
+	key := format + "~" + gain
 	if bitrate > 0 {
 		key += "~" + strconv.Itoa(bitrate)
 	}
@@ -295,7 +294,8 @@ func (b *Bridge) loadTimelineStash(ctx context.Context) error {
 func deadTimelineStatus(status int) bool {
 	switch status {
 	case http.StatusNotFound, http.StatusGone,
-		http.StatusUnauthorized, http.StatusForbidden:
+		http.StatusUnauthorized, http.StatusForbidden,
+		http.StatusBadRequest:
 		return true
 	}
 	return false
@@ -639,10 +639,9 @@ func (b *Bridge) TimelineFor(ctx context.Context, user string, members []Timelin
 	if err != nil {
 		return nil, err
 	}
-	fade := min(opts.CrossfadeSeconds, longestFade(members))
-	req := client.TimelineRequest{CrossfadeSeconds: fade}
+	var req client.TimelineRequest
 	var totalMS int64
-	for _, m := range members {
+	for i, m := range members {
 		if m.Src.Virtual && !caps.Delivery.TimelineMemberWindows {
 			return nil, fmt.Errorf("%w: %s is a virtual track", ErrTimelineUnrenderable, m.PID)
 		}
@@ -658,6 +657,9 @@ func (b *Bridge) TimelineFor(ctx context.Context, user string, members []Timelin
 			// its backing file, the same span semantics /stream honors.
 			src.From = m.Src.FromSample
 			src.To = m.Src.ToSample
+		}
+		if i+1 < len(members) {
+			src.CrossfadeSeconds = seamFade(caps, m.Src, members[i+1].Src, opts.CrossfadeSeconds)
 		}
 		req.Srcs = append(req.Srcs, src)
 		totalMS += m.Src.DurationMS
@@ -718,11 +720,6 @@ func (b *Bridge) TimelineFor(ctx context.Context, user string, members []Timelin
 		"format": format,
 		"gain":   gain,
 	}
-	if fade > 0 {
-		// The identical value must ride the render, or the minted
-		// boundaries describe a different presentation.
-		params["crossfadeSeconds"] = trimFloat(fade)
-	}
 	if bitrate > 0 {
 		params["bitrate"] = strconv.Itoa(bitrate)
 	}
@@ -737,11 +734,16 @@ func (b *Bridge) TimelineFor(ctx context.Context, user string, members []Timelin
 	if b.engineGone(ctx, err) {
 		return nil, ErrEngineDown
 	}
+	if PermanentJobErr(err) {
+		// Members laid out for other speakers mint, and are refused only as
+		// the format they are to be rendered in is named.
+		return nil, fmt.Errorf("%w (%s)", ErrTimelineUnrenderable, waxerr.CodeOf(err))
+	}
 	if err != nil {
 		return nil, fmt.Errorf("flow: signing timeline master: %w", err)
 	}
 
-	render := renderKey(format, gain, fade, bitrate)
+	render := renderKey(format, gain, bitrate)
 	key := timelineKey(tl.Tl, render)
 	token, exp := b.tokens.MintFor(auth.MediaClaims{
 		User: user, Cred: opts.Cred, Purpose: auth.PurposeHLS, PID: TimelinePIDPrefix + key,
@@ -753,13 +755,12 @@ func (b *Bridge) TimelineFor(ctx context.Context, user string, members []Timelin
 		PID: TimelinePIDPrefix + id,
 		URL: "/media/hls/master.m3u8?tl=" + url.QueryEscape(tl.Tl) +
 			"&rk=" + url.QueryEscape(render) + "&mt=" + url.QueryEscape(token),
-		MimeType:         hlsMimeType,
-		DurationMS:       int64(tl.DurationSeconds * 1000),
-		ExpiresAt:        exp,
-		EnvelopeRate:     tl.EnvelopeRate,
-		CrossfadeSeconds: fade,
-		GainDB:           level,
-		Format:           format,
+		MimeType:     hlsMimeType,
+		DurationMS:   int64(tl.DurationSeconds * 1000),
+		ExpiresAt:    exp,
+		EnvelopeRate: tl.EnvelopeRate,
+		GainDB:       level,
+		Format:       format,
 	}
 	for i, bd := range tl.Boundaries {
 		pid := ""
@@ -773,23 +774,6 @@ func (b *Bridge) TimelineFor(ctx context.Context, user string, members []Timelin
 		})
 	}
 	return out, nil
-}
-
-// maxBlendSamples is as much of a seam as WaxFlow blends, counted over every
-// channel. It refuses a timeline whose fade takes more.
-const maxBlendSamples = 4 << 20
-
-// longestFade is the longest fade, in seconds, the engine renders between
-// members: it blends them at the highest rate and the most channels of any.
-func longestFade(members []TimelineMember) float64 {
-	rate, channels := 0, 2
-	for _, m := range members {
-		rate, channels = max(rate, m.Src.SampleRate), max(channels, m.Src.Channels)
-	}
-	if rate == 0 {
-		return math.Inf(1)
-	}
-	return math.Floor(10*maxBlendSamples/float64(rate*channels)) / 10
 }
 
 // renderingTTL is how long an HLS rendering's token and signature live:
@@ -1015,9 +999,9 @@ func (b *Bridge) ServeHLS(w http.ResponseWriter, r *http.Request) {
 	var upstreamURL string
 	if stashedMaster {
 		// The master fetch names the rendering; the stashed signed URL is
-		// where the format, gain and crossfade the mint chose actually
-		// live. A URL with no rendering on it is one this server never
-		// minted, and misses the stash like any other.
+		// where the format and gain the mint chose actually live. A URL
+		// with no rendering on it is one this server never minted, and
+		// misses the stash like any other.
 		if !item && pid != TimelinePIDPrefix+timelineKey(q.Get("tl"), q.Get("rk")) {
 			writeJSONError(w, http.StatusUnauthorized, "unauthenticated", "token does not match this timeline")
 			return
@@ -1075,10 +1059,12 @@ func (b *Bridge) ServeHLS(w http.ResponseWriter, r *http.Request) {
 	// that cannot be served fails the same clean way an unrestored one
 	// does.
 	//
-	// Three ways it dies, and the signature ones are why this is not just
-	// 404. The sidecar no longer holds the digest (404). The files moved
+	// Four ways it dies, and the last two are why this is not just 404.
+	// The sidecar no longer holds the digest (404). The files moved
 	// underneath a live one (410, which keeps its own code because it
-	// means something different). Or the stashed signature no longer
+	// means something different). The sidecar was updated and no longer
+	// reads what the one before it signed (400), which it would answer
+	// until the row expired. Or the stashed signature no longer
 	// verifies (401 unauthorized, 403 signature-invalid or
 	// signature-expired), which is what a sidecar whose signing secret
 	// was regenerated answers -- it is auto-generated into its data dir,

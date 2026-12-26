@@ -75,22 +75,22 @@ What the three music transitions and the two for podcasts and books do
 is in [Getting started](getting-started.md#between-one-item-and-the-next).
 Speakers and browsers get Gapless and Crossfade from a queue the server
 renders as one continuous stream with sample-exact seams, which needs
-the streaming engine.
+the streaming engine. One older than the server may take no fade for
+each track, and joins them all.
 
 A Chromecast plays such a rendering under Gapless or Crossfade, when
 the queue is all music. Under Standard it plays item by item, with the
 speaker's own break between items, and so does any queue holding a
 podcast or a book. DLNA renderers and the jukebox always play item by
-item. Every seam of a rendering fades alike, tracks of one album
-included, and for no longer than half the queue's shortest track: a
-short interlude shortens the fade for the whole queue, or leaves it
-joined without one. The server renders a cast queue again whenever you
-edit it, from the choice stored on the session owner's account, so a
-choice made while a speaker plays is heard once the queue is edited or
-sent again. Under Crossfade a skip, to a track or back to its start,
-takes a moment to load: the speaker is sent a stream that begins there,
-so nothing of the track before it is heard. So does turning on repeat
-one, which leaves the speaker holding that track alone.
+item. A rendering fades as the apps do: neighbours on one album are
+joined, and a short track shortens only the fades beside it. The server
+renders a cast queue again whenever you edit it, from the choice stored
+on the session owner's account, so a choice made while a speaker plays
+is heard once the queue is edited or sent again. A skip to a track that
+fades in, or back to its start, takes a moment to load: the speaker is
+sent a stream that begins there, so nothing of the track before it is
+heard. So does turning on repeat one, which leaves the speaker holding
+that track alone.
 
 Item by item, a Chromecast is sent the file itself where it can decode
 it, and a converted stream where it cannot, which takes a transcode
@@ -101,20 +101,24 @@ tracks are refused where you start one, saying why, and a queue passes
 over them.
 
 A browser renders the run of music ahead in the queue the same way. A
-podcast or a book ends that run and plays on its own, and so does a
-track too short for the fade. Editing the queue rarely interrupts what
-is playing: a replacement is rendered behind it and swapped in at the
-next seam. Choosing another music transition does interrupt it, for a
-moment: the track goes on where it stood, in a stream that ends the new
-way, or the next one does where this one is about to end. A track on
-repeat one, and under Crossfade one with nothing left to fade into,
-moves to a stream of its own three seconds before the next would be
-heard, which is a short break, and plays to its end. Without the
-streaming engine, or when the browser cannot play what it renders, a
-browser leaves the shortest gap it can and fades nothing, and Settings
-says so under the choice. The parts of a book join in a browser too,
-except where the stream is converted as it plays (voice boost, or a
-quality cap), which cannot be fetched ahead.
+podcast or a book ends that run and plays on its own. Editing the queue
+rarely interrupts what is playing: a replacement is rendered behind it
+and swapped in at the next seam. Choosing another music transition does
+interrupt it, for a moment, unless nothing ahead would pass otherwise:
+the track goes on where it stood, in a stream that ends the new way, or
+the next one does where this one is about to end. So does an edit under
+Crossfade that changes how the track playing fades out, such as putting
+the next track of its album after it. A track that was to join the next
+one plays on as it is, so a song put after it starts as it ends, without
+the fade the apps give the two. A track on repeat one, and under
+Crossfade one with nothing left to fade into, moves to a stream of its
+own three seconds before the next would be heard, which is a short
+break, and plays to its end. Without the streaming engine, or when the
+browser cannot play what it renders, a browser leaves the shortest gap
+it can and fades nothing, and Settings says so under the choice. The
+parts of a book join in a browser too, except where the stream is
+converted as it plays (voice boost, or a quality cap), which cannot be
+fetched ahead.
 
 A rendering counts against the server's transcode limits, as one slot
 per listener. When the server is full the browser says so rather than

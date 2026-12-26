@@ -309,12 +309,8 @@ class _PlaybackBody extends ConsumerWidget {
                       MusicTransition.standard =>
                         l10n.settingsMusicStandardHelp,
                       MusicTransition.gapless => l10n.settingsMusicGaplessHelp,
-                      // The apps join an album's tracks; a rendered
-                      // stream fades every seam.
                       MusicTransition.crossfade =>
-                        kIsWeb
-                            ? l10n.settingsMusicCrossfadeHelp
-                            : l10n.settingsMusicCrossfadeAlbumsHelp,
+                        l10n.settingsMusicCrossfadeAlbumsHelp,
                     },
                 control: WaxChoice<MusicTransition>(
                   value: transitions.music,

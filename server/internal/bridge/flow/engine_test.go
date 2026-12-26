@@ -550,9 +550,9 @@ func TestServeStreamRefusesAnEngineShapeWhileDown(t *testing.T) {
 func TestTheEngineSurfacesRefuseWhileDown(t *testing.T) {
 	e := newSwitchedEngine(t)
 	b := connectedBridge(t, e, flacSource(t))
-	key := timelineKey("tl-digest", renderKey("aac", "off", 0, 0))
+	key := timelineKey("tl-digest", renderKey("aac", "off", 0))
 	token, _ := b.tokens.MintFor(auth.MediaClaims{User: "us-1", Purpose: auth.PurposeHLS, PID: TimelinePIDPrefix + key}, 0)
-	master := "/media/hls/master.m3u8?tl=tl-digest&rk=" + url.QueryEscape(renderKey("aac", "off", 0, 0)) + "&mt=" + url.QueryEscape(token)
+	master := "/media/hls/master.m3u8?tl=tl-digest&rk=" + url.QueryEscape(renderKey("aac", "off", 0)) + "&mt=" + url.QueryEscape(token)
 
 	// Up, the stash holds nothing for it: the refusal below is the
 	// engine's state, not the rendering's.

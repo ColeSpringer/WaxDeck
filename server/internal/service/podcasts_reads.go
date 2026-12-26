@@ -1,13 +1,13 @@
 package service
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"net/url"
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/query"
@@ -278,7 +278,7 @@ func (l *Podcasts) showDTO(ctx context.Context, uc *UserCtx, pod *model.Podcast,
 			out.EpisodeCount = n
 		}
 		if newest, err := l.newestVisibleEpisodeNS(ctx, uc, pod); err == nil {
-			out.LastPublishedNS = newest
+			out.LastPublishedNS, out.LastPublishedPrecision = newest, publishedPrecision(newest, pod.SourceType)
 		}
 		out.ArtSource = l.Reads.artSourceForRef(ctx, model.EntityRef{Type: model.ArtPodcast, PID: pod.PID}, "")
 	}
@@ -619,8 +619,8 @@ func (l *Podcasts) readEpisodeFacts(ctx context.Context, eps []*model.Episode, v
 
 // episodePublishedNS is when an episode of a show from source was
 // published: its publication date, or first-seen when the feed declared
-// none. A YouTube video listed without a date answers 0, since most were
-// years old when the show was followed; undatedAt says where it goes.
+// none. A YouTube video whose list said nothing of its age answers 0, since
+// most were years old when the show was followed.
 func episodePublishedNS(ep *model.Episode, source model.SourceType) int64 {
 	if ep.PubDateNS != 0 || source == model.SourceYouTube {
 		return ep.PubDateNS
@@ -628,59 +628,18 @@ func episodePublishedNS(ep *model.Episode, source model.SourceType) int64 {
 	return ep.CreatedAt
 }
 
-// undatedAt is the ordering time of a YouTube show's undated videos: 0,
-// after all its dated ones, for a list newest first, and the last date of
-// its first listing for one oldest first, whose undated videos came after
-// the dated. The catalog mints pids in listing order.
-func undatedAt(eps []*model.Episode) int64 {
-	var followed int64
-	for _, ep := range eps {
-		if followed == 0 || ep.CreatedAt < followed {
-			followed = ep.CreatedAt
-		}
+// publishedPrecision is how closely the date of an episode from source is
+// known, "" for as it stands: only a YouTube video's is ever told from its
+// age.
+func publishedPrecision(pubNS int64, source model.SourceType) string {
+	if source != model.SourceYouTube || pubNS == 0 {
+		return ""
 	}
-	var first, last *model.Episode
-	for _, ep := range eps {
-		if ep.CreatedAt != followed || ep.PubDateNS == 0 {
-			continue
-		}
-		if first == nil || ep.PID < first.PID {
-			first = ep
-		}
-		if last == nil || ep.PID > last.PID {
-			last = ep
-		}
-	}
-	if first == nil || first.PubDateNS >= last.PubDateNS {
-		return 0
-	}
-	return last.PubDateNS
+	return syncsource.PrecisionOf(time.Unix(0, pubNS)).String()
 }
 
-// undatedBounds is the latest each undated video of a channel's show can be
-// from, by pid: when the oldest of the dated ones its list has over it was.
-// The catalog mints pids in listing order, and what a later listing brought
-// undated is from further down. A playlist's place says nothing of a date.
-func undatedBounds(pod *model.Podcast, eps []*model.Episode) map[model.PID]int64 {
-	if !syncsource.IsChannel(pod.IdentityKey) {
-		return nil
-	}
-	listed := slices.SortedFunc(slices.Values(eps), func(a, b *model.Episode) int { return cmp.Compare(a.PID, b.PID) })
-	bounds := map[model.PID]int64{}
-	var oldest int64
-	for _, ep := range listed {
-		switch {
-		case ep.PubDateNS == 0 && oldest != 0:
-			bounds[ep.PID] = oldest
-		case ep.PubDateNS != 0 && (oldest == 0 || ep.PubDateNS < oldest):
-			oldest = ep.PubDateNS
-		}
-	}
-	return bounds
-}
-
-// listedBefore is the order of a show's page: newest first, and among
-// undated videos put last the order of their list.
+// listedBefore is the order of a show's page: newest first, those with no
+// date last in the order of their list, which the catalog mints pids in.
 func listedBefore(aNS int64, aPID string, bNS int64, bPID string) bool {
 	switch {
 	case aNS != bNS:
@@ -746,6 +705,8 @@ func (l *Podcasts) episodeSummary(ctx context.Context, ep *model.Episode, facts 
 		Explicit:    ep.Explicit,
 		HasTx:       ep.TranscriptURL != "",
 		notes:       ep.Description,
+
+		PublishedPrecision: publishedPrecision(ep.PubDateNS, source),
 	}
 	// A show whose source cannot be read relays nothing, here as at the
 	// relay, so no row promises audio the relay would then refuse.

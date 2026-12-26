@@ -32,6 +32,9 @@ type Source struct {
 	// Music cleans the title and takes ArtTrack; a podcast episode or an
 	// audiobook keeps its title as delivered.
 	Music bool
+	// CardArtists is who the Music card on a video's page credits its song to,
+	// nil where it has none.
+	CardArtists []string
 }
 
 // ArtTrack is the label's own metadata for an Art Track upload: its whole
@@ -50,10 +53,11 @@ var ErrPostCommit = errors.New("source tags written; a step after the write fail
 // Stamp writes the provenance tags and, from src, ARTIST without YouTube's
 // " - Topic" suffix; for music also the title without upload notes and,
 // for an Art Track, its title, artists, album and release date (no date
-// when it states none). A music video carrying a Music card's album loses
-// the embed's date, its upload's. The
-// "Artist - Track" split is never written. A tag already holding what it
-// would get is left alone.
+// when it states none). A music video with a Music card is by the card's
+// artists, and one carrying the card's album loses the embed's date, its
+// upload's. A VEVO channel's is by the artist it is named for
+// (sourcenoise.VevoCredit); any other title's "Artist - Track" split is never
+// written. A tag already holding what it would get is left alone.
 func Stamp(ctx context.Context, path string, src Source) error {
 	doc, err := waxlabel.ParseFile(ctx, path)
 	if err != nil {
@@ -126,6 +130,12 @@ func clean(src Source) cleaned {
 		return c
 	}
 	c.title = sourcenoise.CleanUploadNotes(src.Title)
+	if len(c.artists) > 0 && sourcenoise.IsVevo(c.artists[0]) {
+		c.artists[0], c.title = sourcenoise.VevoCredit(c.artists[0], c.title)
+	}
+	if len(src.CardArtists) > 0 {
+		c.artists = src.CardArtists
+	}
 	// The label's own metadata wins whole: its title, and its release date
 	// or none.
 	if at := src.ArtTrack; at != nil && at.Title != "" && len(at.Artists) > 0 {

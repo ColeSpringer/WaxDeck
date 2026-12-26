@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -318,14 +317,13 @@ func (r *ConnectResolver) downloadURL(userID, pid, etag, filePID string, d deliv
 // Standard means it: the device's own break between items is the second
 // of silence that setting asks for, and a rendering has no way to carry
 // one. So does a podcast or a book in the queue: spoken word is never
-// faded, one length covers every seam of a rendering, and a book in parts
-// has a reading order the boundary table cannot hold. The music around it
-// loads item by item until it leaves.
+// faded, its own setting can ask for that silence beside it, and a book in
+// parts has a reading order the boundary table cannot hold. The music
+// around it loads item by item until it leaves.
 //
-// It is to be started at positionMS into entry index. An entry's own place
-// in a crossfaded rendering has the entry before it fading out there, which
-// a start is not to sound, so one that begins inside the fade is rendered
-// from that entry on.
+// It is to be started at positionMS into entry index. An entry that fades
+// in has the one before it fading out there, which a start is not to sound,
+// so one that begins inside the fade is rendered from that entry on.
 func (r *ConnectResolver) Timeline(ctx context.Context, userID string, entries []connect.QueueEntry, index int, positionMS int64, base string) (*connect.TimelineMedia, error) {
 	if !r.Bridge.Up() || !r.Bridge.TimelinesSupported() {
 		return nil, nil
@@ -378,15 +376,14 @@ func (r *ConnectResolver) Timeline(ctx context.Context, userID string, entries [
 		}
 		members = append(members, flow.TimelineMember{PID: e.PID, Src: src})
 	}
-	asked, first := opts.CrossfadeSeconds, 0
-	opts.CrossfadeSeconds = fadeAcross(asked, members)
-	if index > 0 && index < len(members) && float64(positionMS) < opts.CrossfadeSeconds*1000 {
+	first := 0
+	if index > 0 && index < len(members) &&
+		float64(positionMS) < 1000*r.Bridge.SeamFade(members[index-1].Src, members[index].Src, opts.CrossfadeSeconds) {
 		// The level stays the whole queue's, or a skip would make a track
 		// louder or quieter.
 		level, _ := flow.TimelineGainDB(members)
 		opts.GainDB = &level
 		first, members = index, members[index:]
-		opts.CrossfadeSeconds = fadeAcross(asked, members)
 	}
 	res, err := r.Bridge.TimelineFor(ctx, userID, members, opts)
 	if errors.Is(err, flow.ErrEngineDown) {
@@ -410,7 +407,6 @@ func (r *ConnectResolver) Timeline(ctx context.Context, userID string, entries [
 		EnvelopeRate: res.EnvelopeRate,
 		DurationMS:   res.DurationMS,
 		First:        first,
-		FadeMS:       int64(res.CrossfadeSeconds * 1000),
 	}
 	if first < len(entries) {
 		tm.Item.Title = entries[first].Title
@@ -420,27 +416,6 @@ func (r *ConnectResolver) Timeline(ctx context.Context, userID string, entries [
 		tm.Boundaries = append(tm.Boundaries, connect.TimelineBoundary(b))
 	}
 	return tm, nil
-}
-
-// fadeAcross is the crossfade a rendering of members takes: the one asked
-// for, or half the shortest of them where that is less. A rendering has
-// one fade for every seam and the engine refuses it whole over a member too
-// short for the fades on both its sides, which would leave the device's own
-// gap at every seam of the queue; one interlude shortens the fades instead.
-// Under half a second it is no fade.
-func fadeAcross(asked float64, members []flow.TimelineMember) float64 {
-	fade := asked
-	for _, m := range members {
-		// A tick under half: the catalog's length and the engine's own
-		// measure of it part by milliseconds.
-		if half := math.Floor(float64(m.Src.DurationMS)/200-0.5) / 10; m.Src.DurationMS > 0 && half < fade {
-			fade = half
-		}
-	}
-	if fade < 0.5 {
-		return 0
-	}
-	return fade
 }
 
 // ConnectSink implements connect.ProgressSink over the service layer.
@@ -874,17 +849,13 @@ func (s *Server) CreateQueueTimeline(ctx context.Context, req CreateQueueTimelin
 		if errors.Is(err, flow.ErrTranscodeLimited) {
 			return nil, refuse(http.StatusTooManyRequests, "transcode-limited", "the server's transcode session limit is reached; retry when a session ends")
 		}
-		msg := ownWords(err)
-		if strings.Contains(msg, "crossfade") {
-			return nil, refuse(http.StatusBadRequest, "invalid-request", msg)
-		}
 		// The engine would not render this queue. Every member was
 		// visible and resolvable, so this is not an internal fault: it
 		// is the same "these items cannot join a timeline" the checks
 		// above answer, discovered by the renderer rather than by us,
 		// and a caller's move is the same either way - play per item.
 		if errors.Is(err, flow.ErrTimelineUnrenderable) {
-			return nil, refuse(http.StatusConflict, "conflict", msg)
+			return nil, refuse(http.StatusConflict, "conflict", ownWords(err))
 		}
 		// Everything else is the server being broken - the sidecar down,
 		// a signature that would not sign - and belongs in the error
@@ -911,10 +882,6 @@ func (s *Server) CreateQueueTimeline(ctx context.Context, req CreateQueueTimelin
 	if res.Format != "" {
 		format := res.Format
 		out.Format = &format
-	}
-	if res.CrossfadeSeconds > 0 {
-		cf := res.CrossfadeSeconds
-		out.CrossfadeSeconds = &cf
 	}
 	out.GainDb = res.GainDB
 	for _, b := range res.Boundaries {

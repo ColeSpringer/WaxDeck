@@ -123,6 +123,7 @@ type Provider struct {
 	categories []waxtap.Category       // SponsorBlock cut categories; empty = no cut
 	held       syncsource.HeldEpisodes // nil until AskCatalog
 	asked      sync.Map                // the listedVideo keys a lookup refused, which beyond passes over
+	ageless    sync.Map                // when each channel's list was last read whole and told no ages
 	now        func() time.Time
 }
 
@@ -275,7 +276,7 @@ func (p *Provider) AskCatalog(held syncsource.HeldEpisodes) { p.held = held }
 // said. So is a bare one below an entry it holds, which an earlier listing
 // passed over, and any that has come to a playlist, which beyond looks up.
 //
-// What it lists without a date is dated as dating says.
+// What was not looked up is dated by the age the list says, as dating has it.
 //
 // The LastModified is what the show's last listing had of its list (mark), for
 // beyond to tell what is new from what was there and out of reach.
@@ -297,8 +298,12 @@ func (p *Provider) enumerate(ctx context.Context, req source.Request, pending Pe
 	lastSeen, receipt := splitETag(req.ETag)
 	opts := enrichedOptions(pastCap(p.cfg.MaxItems), enrichLimit)
 	opts.OnProgress, opts.OnEnrichProgress = eo.Progress.OnPage, eo.Progress.OnLookup
+	stopped := false // at the last entry seen, with all below it unread
 	if lastSeen != "" {
-		opts.Stop = func(id string) bool { return id == lastSeen }
+		opts.Stop = func(id string) bool {
+			stopped = stopped || id == lastSeen
+			return stopped
+		}
 	}
 	pl, err := p.tap.Enumerate(ctx, req.URL, opts)
 	if err != nil {
@@ -333,9 +338,12 @@ func (p *Provider) enumerate(ctx context.Context, req source.Request, pending Pe
 		p.log.Warn("every youtube entry the budget reached was refused; keeping the pass unenriched", "refused", len(failures))
 	}
 	// A playlist is in whatever order its owner keeps, so a poll looks for new
-	// videos in all of it.
+	// videos in all of it. A channel's is read whole where listings go further
+	// than its last did, and where that told no ages.
 	poll, playlist := lastSeen != "", !syncsource.IsChannel(identityKey(pl.ID))
-	whole := poll && (playlist || req.LastModified != p.markFor(pl, cut).String())
+	now := p.now()
+	was := markOf(req.LastModified)
+	whole := poll && (playlist || was.reach != p.cfg.MaxItems || !was.ages && p.wantsAges(pl.ID, now))
 	bare := func(e waxtap.PlaylistEntry) bool { return e.Video == nil }
 	var known map[string]syncsource.HeldEpisode
 	read := req.LastModified
@@ -356,7 +364,6 @@ func (p *Provider) enumerate(ctx context.Context, req source.Request, pending Pe
 	}
 	follow := !poll && len(known) == 0
 	deferred, old := false, false
-	now := p.now()
 	listed := make(listings, len(pl.Entries))
 	for i := range pl.Entries {
 		entry := pl.Entries[i]
@@ -441,6 +448,7 @@ func (p *Provider) enumerate(ctx context.Context, req source.Request, pending Pe
 	lastModified := read
 	var found []airedEntry
 	var older []waxtap.PlaylistEntry
+	list := pl.Entries         // as far as the poll reads it
 	quiet := map[string]bool{} // what the poll brings that is no news
 	tell := func(id string) {
 		quiet[id] = true
@@ -458,8 +466,13 @@ func (p *Provider) enumerate(ctx context.Context, req source.Request, pending Pe
 			// not end at the last video the show saw.
 			_, turned := markOf(read).since(pl.Entries)
 			more = rest{reached: read, turned: turned && len(pl.Entries) >= p.cfg.MaxItems}
+		} else if !playlist && !markOf(more.reached).ages {
+			p.ageless.Store(pl.ID, now)
 		}
 		found, older, lastModified = more.found, more.older, more.reached
+		if more.entries != nil {
+			list, stopped = more.entries, false
+		}
 		if more.turned {
 			for _, ep := range feed.Episodes {
 				tell(ep.GUID)
@@ -507,10 +520,21 @@ func (p *Provider) enumerate(ctx context.Context, req source.Request, pending Pe
 			lend(a.video)
 		}
 	}
+	for _, e := range older {
+		if slices.ContainsFunc(found, func(a airedEntry) bool { return a.id == e.VideoID }) {
+			continue
+		}
+		feed.Episodes = append(feed.Episodes, episodeOf(e.VideoID, e.Title, e.Duration, nil))
+		tell(e.VideoID)
+	}
 	if held != nil {
 		d := newDating(feed, known, now, follow)
 		if !playlist {
-			entries, unplaced, err := p.around(ctx, req.URL, pl.Entries, d)
+			var floor time.Time
+			if stopped {
+				floor = known[lastSeen].Published
+			}
+			entries, floor, unplaced, err := p.around(ctx, req.URL, list, floor, stopped && floor.IsZero(), d)
 			if err != nil {
 				p.log.Warn("reading where new youtube entries belong", "playlist", pl.ID, "err", err)
 			}
@@ -523,16 +547,11 @@ func (p *Provider) enumerate(ctx context.Context, req source.Request, pending Pe
 				feed.Episodes = slices.DeleteFunc(feed.Episodes, func(ep model.FeedEpisode) bool { return unplaced[ep.GUID] })
 				d = newDating(feed, known, now, follow)
 			}
-			d.byPlace(entries)
+			d.byList(entries, true, floor)
+		} else {
+			d.byList(list, false, time.Time{})
 		}
 		d.byPoll(quiet)
-	}
-	for _, e := range older {
-		if slices.ContainsFunc(found, func(a airedEntry) bool { return a.id == e.VideoID }) {
-			continue
-		}
-		feed.Episodes = append(feed.Episodes, episodeOf(e.VideoID, e.Title, e.Duration, nil))
-		tell(e.VideoID)
 	}
 	if lastSeen != "" && etag == lastSeen && lastModified == req.LastModified && len(feed.Episodes) == 0 {
 		// Nothing new, or nothing but live entries: the feed has not changed.
@@ -592,9 +611,11 @@ func episodeOf(id, title string, duration time.Duration, v *waxtap.Video) model.
 	return ep
 }
 
-// dating gives a date to what a subscription's feed has none for: past its
-// lookups, put off, or looked up in vain. What a show is followed with past
-// the lookups stays undated.
+// dating dates what a subscription's feed has without a date of YouTube's
+// own: past the lookups, put off, or looked up in vain. The list says how old
+// each is in one unit ("8 months ago"), so a date given here is known to
+// within that (syncsource.Approximate). Where the list says nothing, what a
+// show is followed with stays undated.
 type dating struct {
 	feed   *model.Feed
 	at     map[string]int                    // a video's episode in feed
@@ -626,89 +647,261 @@ func newDating(feed *model.Feed, known map[string]syncsource.HeldEpisode, now ti
 	return d
 }
 
-// step is how far from another date, or from the poll, dating puts one it
-// gives. YouTube dates to the second, so guessed tells the two apart.
+// agesEvery is how often a channel whose list tells no ages, as YouTube words
+// them anew, is read whole for them.
+const agesEvery = 7 * 24 * time.Hour
+
+// wantsAges reports whether a channel with no ages read yet is to be read whole
+// for them, which dates all it was followed with and not looked up.
+func (p *Provider) wantsAges(id string, now time.Time) bool {
+	last, read := p.ageless.Load(id)
+	return !read || now.Sub(last.(time.Time)) >= agesEvery
+}
+
+// tellsAges reports whether a listing says how old its videos are, or has none
+// but what was looked up.
+func tellsAges(entries []waxtap.PlaylistEntry) bool {
+	bare := slices.DeleteFunc(slices.Clone(entries), func(e waxtap.PlaylistEntry) bool { return e.Video != nil || liveEntry(e) })
+	return len(bare) == 0 || slices.ContainsFunc(bare, func(e waxtap.PlaylistEntry) bool { return ageOf(e).said() })
+}
+
+// step is the least two dates given here are apart.
 const step = time.Millisecond
 
-func guessed(at time.Time) bool { return at.Nanosecond() != 0 }
+func approximate(at time.Time) bool { return syncsource.PrecisionOf(at) != syncsource.DateExact }
 
 // own is the date YouTube gave a video, zero where none is known.
 func (d *dating) own(id string) time.Time {
 	if i, ok := d.at[id]; ok && d.feed.Episodes[i].PubDateNS != 0 {
 		return time.Unix(0, d.feed.Episodes[i].PubDateNS)
 	}
-	if t := d.known[id].Published; !guessed(t) {
+	if t := d.known[id].Published; !approximate(t) {
 		return t
 	}
 	return time.Time{}
 }
 
-// byPlace dates by its place in entries, a channel's list, newest first: just
-// before the last above it with a date, which over a new one on top is the
-// poll, or just after the first below it with one of its own, a step for each
-// place between, so those still to come find room. A new one with neither goes
-// by the poll. A date given so stands while it is in its place. Once the ones
-// around it have dates that put it out of it, the feed has the episode again,
-// as the catalog holds it, dated anew.
-func (d *dating) byPlace(entries []waxtap.PlaylistEntry) {
-	if len(entries) == 0 {
-		return
-	}
-	below := make([]time.Time, len(entries)) // what each comes after
-	var under time.Time
-	for i, e := range slices.Backward(entries) {
-		below[i] = under
-		if t := d.own(e.VideoID); !t.IsZero() {
-			under = t
-		} else if !under.IsZero() {
-			under = under.Add(step)
-		}
-	}
-	above, over := time.Time{}, -1 // the last date, and its place
-	if _, have := d.known[entries[0].VideoID]; !have && !d.follow {
-		above = d.now
-	}
-	var again []model.FeedEpisode
-	for i, e := range entries {
-		if t := d.own(e.VideoID); !t.IsZero() {
-			above, over = t, i
-			continue
-		}
-		n, fed := d.at[e.VideoID]
-		held, have := d.known[e.VideoID]
-		if !fed && held.Published.IsZero() || fed && d.follow && e.Video == nil {
-			continue
-		}
-		t, down := held.Published, time.Duration(i-over)*step
-		switch {
-		case !t.IsZero() && t.After(below[i]) && (above.IsZero() || t.Before(above)):
-		case !above.IsZero():
-			t = above.Add(-down)
-		case !below[i].IsZero():
-			t = below[i].Add(step)
-		case have || d.follow:
-			continue
-		default:
-			t = d.now.Add(-down)
-		}
-		if !guessed(t) {
-			t = t.Add(step / 2)
-		}
-		above, over = t, i
-		switch {
-		case fed:
-			d.feed.Episodes[n].PubDateNS = t.UnixNano()
-		case !t.Equal(held.Published):
-			ep := episodeOf(e.VideoID, held.Title, cmp.Or(e.Duration, held.Duration), nil)
-			ep.Description, ep.ImageURL, ep.PubDateNS = held.Description, held.ImageURL, t.UnixNano()
-			again = append(again, ep)
-		}
-	}
-	d.feed.Episodes = append(d.feed.Episodes, again...)
+// age is when an entry came out as its list says: by to, and after from.
+type age struct {
+	from, to  time.Time
+	precision syncsource.DatePrecision
 }
 
-// byPoll dates what is new to the show and has no place to go by as of the
-// poll that found it, but for what is quiet, no news and dated by nothing.
+// ageOf is what its list says of e, the zero age where that is nothing or a
+// lookup said better.
+func ageOf(e waxtap.PlaylistEntry) age {
+	if e.PublishDate.IsZero() || e.Video != nil && !e.Video.PublishDate.IsZero() {
+		return age{}
+	}
+	to := e.PublishDate
+	switch e.PublishPrecision {
+	case waxtap.PrecisionYear:
+		return age{to.AddDate(-1, 0, 0), to, syncsource.DateToYear}
+	case waxtap.PrecisionMonth:
+		return age{to.AddDate(0, -1, 0), to, syncsource.DateToMonth}
+	case waxtap.PrecisionWeek:
+		return age{to.AddDate(0, 0, -7), to, syncsource.DateToWeek}
+	case waxtap.PrecisionDay:
+		return age{to.AddDate(0, 0, -1), to, syncsource.DateToDay}
+	case waxtap.PrecisionHour:
+		return age{to.Add(-time.Hour), to, syncsource.DateToDay}
+	}
+	return age{to.Add(-time.Minute), to, syncsource.DateToDay}
+}
+
+func (a age) said() bool { return !a.to.IsZero() }
+
+// same reports whether two entries say one age, read off pages a little apart.
+func (a age) same(b age) bool {
+	near := min(a.to.Sub(a.from), b.to.Sub(b.from)) / 2
+	return a.said() == b.said() && a.to.Sub(b.to).Abs() <= near && a.from.Sub(b.from).Abs() <= near
+}
+
+// row is a video of a list being dated.
+type row struct {
+	id        string
+	place     int       // in the list, where a stream still on or one held back has one too
+	at        time.Time // zero for none yet
+	own       bool      // YouTube's
+	age       age       // what its list says, where it has no date
+	precision syncsource.DatePrecision
+	duration  time.Duration
+}
+
+// rows is what byList is to date of entries and to go by: what has a date, and
+// what the feed or the show has without one. A video followed that was not
+// looked up and has no age stays without.
+func (d *dating) rows(entries []waxtap.PlaylistEntry) []row {
+	out := make([]row, 0, len(entries))
+	for i, e := range entries {
+		r := row{id: e.VideoID, place: i, at: d.own(e.VideoID), duration: e.Duration}
+		held, have := d.known[e.VideoID]
+		_, fed := d.at[e.VideoID]
+		switch {
+		case !r.at.IsZero():
+			r.own = true
+		case !held.Published.IsZero():
+			// Its age was closer when that was given.
+			r.at, r.precision = held.Published, syncsource.PrecisionOf(held.Published)
+		default:
+			if r.age = ageOf(e); !r.age.said() && (!fed || e.Video == nil && d.follow) || !fed && !have {
+				continue
+			}
+			r.precision = cmp.Or(r.age.precision, syncsource.DateToDay)
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// byList dates by entries, the list as read. A video dated before keeps its
+// date, and those of one age one after another are spread over the time it
+// leaves, the way the list runs. A channel's list is newest first whatever its
+// ages say, and so is its show: there a date given here gives way to the
+// order (settle), and a video without an age goes by its place alone. One the
+// show holds that has another date by then is in the feed again, as the
+// catalog holds it. floor is the date below the last of a channel's entries,
+// zero for none known.
+func (d *dating) byList(entries []waxtap.PlaylistEntry, channel bool, floor time.Time) {
+	entries = firsts(entries)
+	if !channel && oldestFirst(entries) {
+		slices.Reverse(entries)
+	}
+	rows := d.rows(entries)
+	if len(rows) == 0 {
+		return
+	}
+	over, under := row{place: -1}, row{place: len(entries), at: floor}
+	if _, have := d.known[rows[0].id]; !have && !d.follow {
+		over.at = d.now
+	}
+	all := make([]*row, 0, len(rows))
+	for i := range rows {
+		all = append(all, &rows[i])
+	}
+	if channel {
+		dated := slices.DeleteFunc(slices.Clone(all), func(r *row) bool { return r.at.IsZero() })
+		settle(dated, over, under)
+	}
+	spread(rows, channel, floor)
+	if channel {
+		settle(all, over, under)
+	}
+	for _, r := range rows {
+		held := d.known[r.id]
+		if r.own || r.at.IsZero() {
+			continue
+		}
+		if n, fed := d.at[r.id]; fed {
+			d.feed.Episodes[n].PubDateNS = r.at.UnixNano()
+		} else if !r.at.Equal(held.Published) {
+			ep := episodeOf(r.id, held.Title, cmp.Or(r.duration, held.Duration), nil)
+			ep.Description, ep.ImageURL, ep.PubDateNS = held.Description, held.ImageURL, r.at.UnixNano()
+			d.feed.Episodes = append(d.feed.Episodes, ep)
+		}
+	}
+}
+
+// spread dates the rows that have an age and no date: those of one age one
+// after another evenly over the time it leaves between the dates around them.
+// In a channel's list, where those hold whatever the ages say, one the two do
+// not agree on goes next to the date that rules its age out.
+func spread(rows []row, channel bool, floor time.Time) {
+	below := make([]time.Time, len(rows)) // the next date under each
+	for i := len(rows) - 1; i >= 0; i-- {
+		if below[i] = floor; !rows[i].at.IsZero() {
+			floor = rows[i].at
+		}
+	}
+	var above time.Time
+	for i := 0; i < len(rows); i++ {
+		of := rows[i].age
+		if !rows[i].at.IsZero() {
+			above = rows[i].at
+			continue
+		}
+		if !of.said() {
+			continue
+		}
+		n := 1
+		for i+n < len(rows) && rows[i+n].at.IsZero() && of.same(rows[i+n].age) {
+			n++
+		}
+		top, bottom, under := of.to, of.from, below[i+n-1]
+		if !above.IsZero() && above.Before(top) && (channel || above.After(bottom)) {
+			top = above
+		}
+		if under.After(bottom) && (channel || under.Before(top)) {
+			bottom = under
+		}
+		apart := top.Sub(bottom) / time.Duration(n+1)
+		switch {
+		case apart >= step:
+		case !channel:
+			top, apart = of.to, of.to.Sub(of.from)/time.Duration(n+1)
+		case above.IsZero() || !under.Before(of.to):
+			top, apart = under.Add(step*time.Duration(n+1)), step
+		default:
+			top, apart = above, step
+		}
+		for k := range n {
+			r := &rows[i+k]
+			r.at = syncsource.Approximate(top.Add(-apart*time.Duration(k+1)), r.precision)
+		}
+		i += n - 1
+		above = rows[i].at
+	}
+}
+
+// settle puts a channel's rows in the order they are listed, newest first,
+// between over and under where those have a date. YouTube's own dates stand.
+// Any other moves as little as leaves room for what the list has between, and
+// one without a date goes right under the row over it, or else right over the
+// one under it.
+func settle(rows []*row, over, under row) {
+	for _, r := range rows {
+		if !r.own && !over.at.IsZero() && (r.at.IsZero() || !r.at.Before(over.at)) {
+			r.at = syncsource.Approximate(over.at.Add(-step*time.Duration(r.place-over.place)), r.precision)
+		}
+		if !r.at.IsZero() {
+			over = *r
+		}
+	}
+	for _, r := range slices.Backward(rows) {
+		if !r.own && !under.at.IsZero() && !r.at.After(under.at) {
+			r.at = syncsource.Approximate(under.at.Add(step*time.Duration(under.place-r.place)), r.precision)
+		}
+		if !r.at.IsZero() {
+			under = *r
+		}
+	}
+}
+
+// oldestFirst reports whether a playlist runs from its oldest video to its
+// newest, going by which way its dates and ages turn more often.
+func oldestFirst(entries []waxtap.PlaylistEntry) bool {
+	var last time.Time
+	turns := 0
+	for _, e := range entries {
+		if e.PublishDate.IsZero() {
+			continue
+		}
+		if !last.IsZero() {
+			switch by := e.PublishDate.Sub(last); {
+			case by > time.Minute:
+				turns++
+			case by < -time.Minute:
+				turns--
+			}
+		}
+		last = e.PublishDate
+	}
+	return turns > 0
+}
+
+// byPoll dates what is new to the show and has no age and no place to go by
+// as of the poll that found it, but for what is quiet, no news and dated by
+// nothing.
 func (d *dating) byPoll(quiet map[string]bool) {
 	for i := range d.feed.Episodes {
 		ep := &d.feed.Episodes[i]
@@ -718,27 +911,29 @@ func (d *dating) byPoll(quiet map[string]bool) {
 		case !held.Published.IsZero():
 			ep.PubDateNS = held.Published.UnixNano()
 		case !have && !d.follow && !quiet[ep.GUID]:
-			ep.PubDateNS = d.now.Add(-step).UnixNano()
+			ep.PubDateNS = syncsource.Approximate(d.now.Add(-step), syncsource.DateToDay).UnixNano()
 		}
 	}
 }
 
-// around is the list byPlace goes by: entries, what a channel's poll listed,
-// or more of it where that does not do. What is listed is newer than all past
-// entries, so it is out of order only with a later one there that was dated by
-// its place. A video past them goes by the list wherever the show has any dated
-// so, and without a date of its own always. With an error it is entries, and
-// unplaced are those that need more, without one those that have neither a
-// date nor a place in the list.
-func (p *Provider) around(ctx context.Context, url string, entries []waxtap.PlaylistEntry, d *dating) (list []waxtap.PlaylistEntry, unplaced map[string]bool, err error) {
+// around is the list a channel's show is dated by, and the date below its
+// last: entries, what a poll listed, with floor, or more of it where that does
+// not do. What is listed is newer than all past entries, so it is out of order
+// only with a later one there whose date was given here. A video past them
+// goes by the list wherever the show has any such date, and without a date of
+// its own always. So does one listed where the list is open, down to a video
+// the show has no date for. With an error it is entries, and unplaced are those
+// that need more, without one those that have neither a date nor a place in the
+// list.
+func (p *Provider) around(ctx context.Context, url string, entries []waxtap.PlaylistEntry, floor time.Time, open bool, d *dating) (list []waxtap.PlaylistEntry, below time.Time, unplaced map[string]bool, err error) {
 	listed := make(map[string]bool, len(entries))
 	for _, e := range entries {
 		listed[e.VideoID] = true
 	}
-	var some bool        // whether any is dated by its place
+	var some bool        // whether any date was given here
 	var latest time.Time // of those past entries
 	for id, h := range d.known {
-		if !guessed(h.Published) {
+		if !approximate(h.Published) {
 			continue
 		}
 		some = true
@@ -748,20 +943,21 @@ func (p *Provider) around(ctx context.Context, url string, entries []waxtap.Play
 	}
 	unplaced = map[string]bool{}
 	for id := range d.at {
-		t := d.own(id)
-		if !listed[id] && (some || t.IsZero()) || listed[id] && !t.IsZero() && t.Before(latest) {
+		switch t := d.own(id); {
+		case !listed[id] && (some || t.IsZero()), listed[id] && !t.IsZero() && t.Before(latest), open && t.IsZero():
 			unplaced[id] = true
 		}
 	}
 	if len(unplaced) == 0 {
-		return entries, nil, nil
+		return entries, floor, nil, nil
 	}
 	left := maps.Clone(unplaced)
 	pl, err := p.tap.Enumerate(ctx, url, waxtap.EnumerateOptions{
 		MaxItems: pastCap(p.cfg.MaxItems),
 		Stop: func(id string) bool {
 			// Past entries, under a date of its own the rest is in its place.
-			if t := d.known[id].Published; len(left) == 0 && !listed[id] && !t.IsZero() && !guessed(t) {
+			if t := d.known[id].Published; len(left) == 0 && !listed[id] && !t.IsZero() && !approximate(t) {
+				below = t
 				return true
 			}
 			delete(left, id)
@@ -772,10 +968,10 @@ func (p *Provider) around(ctx context.Context, url string, entries []waxtap.Play
 		err = pageFailed(pl, keepCap(pl, p.cfg.MaxItems))
 	}
 	if err != nil {
-		return entries, unplaced, err
+		return entries, floor, unplaced, err
 	}
 	maps.DeleteFunc(left, func(id string, _ bool) bool { return !d.own(id).IsZero() })
-	return pl.Entries, left, nil
+	return pl.Entries, below, left, nil
 }
 
 // holdBack holds videos of a poll for the second look, not handing them over.
@@ -816,20 +1012,27 @@ const firstReach = 200
 
 // mark is what a show's LastModified says of its list: how far its last listing
 // went, and of a playlist that goes on past that the videos it had, in order. A
-// channel's never has those: its polls read only what is new once the
-// LastModified is the cap.
+// channel's never has those, but whether it told how old its videos are: once
+// it goes as far as listings do and told that, its polls read only what is new.
 type mark struct {
 	reach  int
+	ages   bool
 	videos []string
 }
 
-// markSep parts the two. A video id never holds it, nor a comma.
-const markSep = "+"
+// agesMark follows the reach of a channel's that did, and markSep parts it from
+// the videos. A video id never holds that, nor a comma.
+const (
+	agesMark = "a"
+	markSep  = "+"
+)
 
 // markFor is the mark of a listing.
 func (p *Provider) markFor(pl *waxtap.Playlist, cut bool) mark {
 	m := mark{reach: p.cfg.MaxItems}
-	if cut && !syncsource.IsChannel(identityKey(pl.ID)) {
+	if syncsource.IsChannel(identityKey(pl.ID)) {
+		m.ages = tellsAges(pl.Entries)
+	} else if cut {
 		for _, e := range firsts(pl.Entries) {
 			m.videos = append(m.videos, e.VideoID)
 		}
@@ -838,21 +1041,26 @@ func (p *Provider) markFor(pl *waxtap.Playlist, cut bool) mark {
 }
 
 func (m mark) String() string {
-	if len(m.videos) == 0 {
-		return strconv.Itoa(m.reach)
+	s := strconv.Itoa(m.reach)
+	if m.ages {
+		s += agesMark
 	}
-	return strconv.Itoa(m.reach) + markSep + strings.Join(m.videos, ",")
+	if len(m.videos) > 0 {
+		s += markSep + strings.Join(m.videos, ",")
+	}
+	return s
 }
 
 // markOf reads a LastModified. One from before they said anything is of a
 // listing that went firstReach far.
 func markOf(lastModified string) mark {
 	far, videos, cut := strings.Cut(lastModified, markSep)
+	far, ages := strings.CutSuffix(far, agesMark)
 	reach, err := strconv.Atoi(far)
 	if err != nil {
 		return mark{reach: firstReach}
 	}
-	m := mark{reach: reach}
+	m := mark{reach: reach, ages: ages}
 	if cut {
 		m.videos = strings.Split(videos, ",")
 	}
@@ -920,6 +1128,8 @@ type rest struct {
 	turned bool
 	// reached is the show's LastModified after it.
 	reached string
+	// entries is the list, read whole.
+	entries []waxtap.PlaylistEntry
 }
 
 // beyond is what a show's list has past what a poll's own listing reached.
@@ -975,7 +1185,7 @@ func (p *Provider) beyond(ctx context.Context, url string, known map[string]sync
 		}
 	}
 	further := len(pl.Entries) > was.reach
-	var more rest
+	more := rest{entries: entries}
 	old := map[string]bool{} // of among, what was there before
 	switch {
 	case syncsource.IsChannel(identityKey(pl.ID)):

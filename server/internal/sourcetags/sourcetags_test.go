@@ -142,3 +142,51 @@ func TestAnUploadDateNeverStandsBesideACardAlbum(t *testing.T) {
 		})
 	}
 }
+
+// A VEVO channel is never the artist, so its video's file is tagged with the
+// one it is named for, a name the library is then filed by. A Music card's
+// artists stand over any channel's name, and a podcast keeps its channel.
+func TestAVevoUploadIsItsArtists(t *testing.T) {
+	t.Parallel()
+	const title = "Olivia Rodrigo - stupid song (Official Music Video)"
+	for name, tc := range map[string]struct {
+		tags   map[string]string // as WaxTap's embed wrote them
+		src    Source
+		artist []string
+		title  string
+	}{
+		"a music video": {
+			map[string]string{"TITLE": title, "ARTIST": "OliviaRodrigoVEVO"},
+			Source{Author: "OliviaRodrigoVEVO", Title: title, Music: true},
+			[]string{"Olivia Rodrigo"}, "stupid song"},
+		"one with a guest": {
+			map[string]string{"TITLE": "Lady Gaga, Bruno Mars - Die With A Smile", "ARTIST": "LadyGagaVEVO"},
+			Source{Author: "LadyGagaVEVO", Title: "Lady Gaga, Bruno Mars - Die With A Smile", Music: true},
+			[]string{"Lady Gaga"}, "Lady Gaga, Bruno Mars - Die With A Smile"},
+		"one with a Music card": {
+			map[string]string{"TITLE": "Doechii, SZA - girl, get up.", "ARTIST": "Doechii, SZA"},
+			Source{Author: "IamdoechiiVEVO", Title: "Doechii, SZA - girl, get up.", CardArtists: []string{"Doechii, SZA"}, Music: true},
+			[]string{"Doechii, SZA"}, "Doechii, SZA - girl, get up."},
+		"an episode": {
+			map[string]string{"TITLE": title, "ARTIST": "OliviaRodrigoVEVO"},
+			Source{Author: "OliviaRodrigoVEVO", Title: title},
+			[]string{"OliviaRodrigoVEVO"}, title},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			path := embedded(t, tc.tags)
+			if err := Stamp(context.Background(), path, tc.src); err != nil {
+				t.Fatalf("Stamp: %v", err)
+			}
+			doc, err := waxlabel.ParseFile(context.Background(), path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for k, want := range map[tag.Key][]string{tag.Artist: tc.artist, tag.Title: {tc.title}} {
+				if got, _ := doc.Get(k); !slices.Equal(got, want) {
+					t.Errorf("%s = %q, want %q", k, got, want)
+				}
+			}
+		})
+	}
+}

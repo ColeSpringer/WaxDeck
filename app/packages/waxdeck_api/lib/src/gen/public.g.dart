@@ -2,6 +2,7 @@
 
 export 'enums.g.dart'
     show
+        DatePrecision,
         DiscoveryList,
         DuplicateReason,
         EntityCardKind,

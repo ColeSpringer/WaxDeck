@@ -82,10 +82,8 @@ void main() {
     expect(find.text(en.settingsMusicStandardHelp), findsOneWidget);
   });
 
-  testWidgets('with the engine up the row reads as the choice, fading every '
-      'seam', (tester) async {
+  testWidgets('with the engine up the row reads as the choice', (tester) async {
     await pumpPlayback(tester, MusicTransition.crossfade, up);
-    expect(find.text(en.settingsMusicCrossfadeHelp), findsOneWidget);
-    expect(find.text(en.settingsMusicCrossfadeAlbumsHelp), findsNothing);
+    expect(find.text(en.settingsMusicCrossfadeAlbumsHelp), findsOneWidget);
   });
 }

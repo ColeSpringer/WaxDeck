@@ -95,12 +95,20 @@ void main() {
     });
   });
 
-  test('an undated episode says no date', () {
+  test('an episode says its date no closer than it is known', () {
     final en = AppLocalizationsEn();
-    expect(
-      formatEpisodeMeta(en, testEpisode('tr-1')),
-      'Jul 10, 2026 \u00b7 3m',
-    );
+    for (final (precision, date) in const [
+      (null, 'Jul 10, 2026'),
+      (DatePrecision.day, 'Jul 10, 2026'),
+      (DatePrecision.week, 'Jul 2026'),
+      (DatePrecision.month, 'Jul 2026'),
+      (DatePrecision.year, '2026'),
+    ]) {
+      expect(
+        formatEpisodeMeta(en, testEpisode('tr-1', precision: precision)),
+        '$date \u00b7 3m',
+      );
+    }
     expect(formatEpisodeMeta(en, testEpisode('tr-1', dated: false)), '3m');
   });
 

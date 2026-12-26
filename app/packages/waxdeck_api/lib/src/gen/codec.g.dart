@@ -3427,7 +3427,12 @@ EpisodeDetail decodeEpisodeDetail(Map<String, Object?> json, WireContext ctx) {
     episodeNumber: readOptional(json, 'episodeNumber', type, wireInt),
     episodeType: readOptional(json, 'episodeType', type, wireString),
     publishedAt: readOptional(json, 'publishedAt', type, wireDateTime),
-    publishedBefore: readOptional(json, 'publishedBefore', type, wireDateTime),
+    publishedPrecision: readOptional(
+      json,
+      'publishedPrecision',
+      type,
+      (v, at) => wireEnum(v, at, DatePrecision.fromWire),
+    ),
     downloaded: readRequired(json, 'downloaded', type, wireBool),
     fetchState: readOptional(json, 'fetchState', type, wireString),
     fetchError: readOptional(json, 'fetchError', type, wireString),
@@ -3496,8 +3501,7 @@ Map<String, Object?> encodeEpisodeDetail(EpisodeDetail value) => {
   'episodeType': ?value.episodeType,
   if (value.publishedAt case final v?)
     'publishedAt': v.toUtc().toIso8601String(),
-  if (value.publishedBefore case final v?)
-    'publishedBefore': v.toUtc().toIso8601String(),
+  if (value.publishedPrecision case final v?) 'publishedPrecision': v.wireName,
   'downloaded': value.downloaded,
   'fetchState': ?value.fetchState,
   'fetchError': ?value.fetchError,
@@ -3595,7 +3599,12 @@ EpisodeSummary decodeEpisodeSummary(
     episodeNumber: readOptional(json, 'episodeNumber', type, wireInt),
     episodeType: readOptional(json, 'episodeType', type, wireString),
     publishedAt: readOptional(json, 'publishedAt', type, wireDateTime),
-    publishedBefore: readOptional(json, 'publishedBefore', type, wireDateTime),
+    publishedPrecision: readOptional(
+      json,
+      'publishedPrecision',
+      type,
+      (v, at) => wireEnum(v, at, DatePrecision.fromWire),
+    ),
     downloaded: readRequired(json, 'downloaded', type, wireBool),
     fetchState: readOptional(json, 'fetchState', type, wireString),
     fetchError: readOptional(json, 'fetchError', type, wireString),
@@ -3626,8 +3635,7 @@ Map<String, Object?> encodeEpisodeSummary(EpisodeSummary value) => {
   'episodeType': ?value.episodeType,
   if (value.publishedAt case final v?)
     'publishedAt': v.toUtc().toIso8601String(),
-  if (value.publishedBefore case final v?)
-    'publishedBefore': v.toUtc().toIso8601String(),
+  if (value.publishedPrecision case final v?) 'publishedPrecision': v.wireName,
   'downloaded': value.downloaded,
   'fetchState': ?value.fetchState,
   'fetchError': ?value.fetchError,
@@ -8022,6 +8030,12 @@ PodcastShow decodePodcastShow(Map<String, Object?> json, WireContext ctx) {
     ),
     episodeCount: readOptional(json, 'episodeCount', type, wireInt),
     lastPublishedAt: readOptional(json, 'lastPublishedAt', type, wireDateTime),
+    lastPublishedPrecision: readOptional(
+      json,
+      'lastPublishedPrecision',
+      type,
+      (v, at) => wireEnum(v, at, DatePrecision.fromWire),
+    ),
     refreshDisabled:
         readOptional(json, 'refreshDisabled', type, wireBool) ?? false,
     explicit: readOptional(json, 'explicit', type, wireBool) ?? false,
@@ -8060,6 +8074,8 @@ Map<String, Object?> encodePodcastShow(PodcastShow value) => {
   'episodeCount': ?value.episodeCount,
   if (value.lastPublishedAt case final v?)
     'lastPublishedAt': v.toUtc().toIso8601String(),
+  if (value.lastPublishedPrecision case final v?)
+    'lastPublishedPrecision': v.wireName,
   'refreshDisabled': value.refreshDisabled,
   'explicit': value.explicit,
   if (value.funding case final v?) 'funding': encodePodcastFunding(v),
@@ -8283,7 +8299,6 @@ QueueTimeline decodeQueueTimeline(Map<String, Object?> json, WireContext ctx) {
     durationMs: readRequired(json, 'durationMs', type, wireInt),
     expiresAt: readRequired(json, 'expiresAt', type, wireDateTime),
     envelopeRate: readRequired(json, 'envelopeRate', type, wireInt),
-    crossfadeSeconds: readOptional(json, 'crossfadeSeconds', type, wireDouble),
     gainDb: readOptional(json, 'gainDb', type, wireDouble),
     format: readOptional(json, 'format', type, wireString),
     members: readRequired(
@@ -8306,7 +8321,6 @@ Map<String, Object?> encodeQueueTimeline(QueueTimeline value) => {
   'durationMs': value.durationMs,
   'expiresAt': value.expiresAt.toUtc().toIso8601String(),
   'envelopeRate': value.envelopeRate,
-  'crossfadeSeconds': ?value.crossfadeSeconds,
   'gainDb': ?value.gainDb,
   'format': ?value.format,
   'boundaries': [for (final e in value.members) encodeQueueTimelineMember(e)],

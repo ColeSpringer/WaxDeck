@@ -333,11 +333,12 @@ mixin _NowPlayingFailure on _NowPlayingCore, _NowPlayingTransport {
       // record of it.
       debugPrint('playback: crossed into an item the queue had let go');
       // Inside a timeline the stream did not stop, it ran on into the
-      // member after this one - which on repeat one is the head of a
-      // track the listener did not ask for, playing under the restart
-      // that is about to happen.
+      // member after this one, which the listener did not ask for: it would
+      // play under the start that is about to happen.
       if (ref.read(queueControllerProvider).repeat == QueueRepeat.one) {
         _feeder.rewindMember();
+      } else {
+        _feeder.silenceStray();
       }
       unawaited(_release(_session, _Farewell.boundary));
       _setSession(null);

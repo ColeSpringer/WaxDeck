@@ -99,11 +99,6 @@ const Duration kPreloadLead = Duration(seconds: 30);
 /// device, and its stream's token lapsed.
 const Duration kPreparedKeeps = Duration(minutes: 2);
 
-/// How long before a rendered queue would run on into what is not to be heard
-/// the item playing is given a stream of its own. Long enough for that to
-/// load, short enough for a queue just edited to have been rendered anew.
-const Duration kPlayOutLead = Duration(seconds: 3);
-
 /// How long after a next item could not be prepared it is asked for again,
 /// where the server or the network may answer yet.
 const Duration kPrepareAgain = Duration(seconds: 5);
@@ -499,6 +494,7 @@ class NowPlayingController extends _NowPlayingCore
       // Per mint, not here: a native install's media session builds this
       // before the install has a server.
       repository: () => ref.read(repositoryProvider),
+      queue: () => ref.read(queueControllerProvider),
       engine: _engine,
       enabled: () => _transitions.music != MusicTransition.standard,
       crossfadeSeconds: () => switch (_transitions) {

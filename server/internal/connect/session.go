@@ -40,15 +40,25 @@ type TimelineMedia struct {
 	// First is the queue entry the rendering begins at, whose boundary is
 	// the first.
 	First int
-	// FadeMS is how long one entry fades into the next, zero for not.
-	FadeMS int64
 }
 
 // plays reports whether the rendering can be started at positionMS into
 // entry index: it holds the entry, and the one before it is not still
 // fading out there, which only the stream's own crossing should sound.
 func (tm *TimelineMedia) plays(index int, positionMS int64) bool {
-	return index == tm.First || index > tm.First && positionMS >= tm.FadeMS
+	at := index - tm.First
+	if at < 0 || at >= len(tm.Boundaries) {
+		return false
+	}
+	return at == 0 || positionMS >= tm.fadeMS(at)
+}
+
+// fadeMS is how long the member before member at is still heard there, fading
+// out, zero where the two join.
+func (tm *TimelineMedia) fadeMS(at int) int64 {
+	before := tm.Boundaries[at-1]
+	fade := before.OffsetSamples + before.DurationSamples - tm.Boundaries[at].OffsetSamples
+	return fade * 1000 / int64(max(tm.EnvelopeRate, 1))
 }
 
 // mediaSlot is one loaded media item's place in the queue: the entry

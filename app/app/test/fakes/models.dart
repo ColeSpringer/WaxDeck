@@ -23,6 +23,7 @@ ItemSummary testItem(
   String title = 'Prancing Pony Blues',
   String? artist = 'The Bree Trio',
   int durationMs = 214000,
+  String? albumPid,
   int? trackNumber,
   int? discNumber,
   String? sortKey,
@@ -34,6 +35,7 @@ ItemSummary testItem(
   title: title,
   artist: artist,
   durationMs: durationMs,
+  albumPid: albumPid,
   trackNumber: trackNumber,
   discNumber: discNumber,
   sortKey: sortKey,
@@ -51,6 +53,8 @@ PodcastShow testShow(
   bool explicit = false,
   int? episodeCount,
   PodcastFunding? funding,
+  DateTime? lastPublishedAt,
+  DatePrecision? lastPublishedPrecision,
 }) => PodcastShow(
   pid: pid,
   funding: funding,
@@ -61,6 +65,8 @@ PodcastShow testShow(
   sourceType: 'rss',
   explicit: explicit,
   episodeCount: episodeCount,
+  lastPublishedAt: lastPublishedAt,
+  lastPublishedPrecision: lastPublishedPrecision,
 );
 
 /// Handy episode factory for tests.
@@ -69,7 +75,8 @@ PodcastShow testShow(
 /// episode whose feed named audio, which this server can relay whether or
 /// not it has fetched it. The false case is the one episode that cannot
 /// play at all, and a test about it says so. [dated] false is a YouTube
-/// video listed without its date.
+/// video whose list said nothing of its age, and [precision] what one dated
+/// by that is known to within.
 EpisodeSummary testEpisode(
   String pid, {
   String showPid = 'pc-01JZX5N8QW3F4V9T2B7KDSHOW01',
@@ -78,7 +85,7 @@ EpisodeSummary testEpisode(
   int durationMs = 214000,
   DateTime? publishedAt,
   bool dated = true,
-  DateTime? publishedBefore,
+  DatePrecision? precision,
   bool downloaded = true,
   String? fetchState,
   String? fetchError,
@@ -99,7 +106,7 @@ EpisodeSummary testEpisode(
   season: season,
   episodeNumber: episodeNumber,
   publishedAt: dated ? publishedAt ?? DateTime.utc(2026, 7, 10, 6) : null,
-  publishedBefore: publishedBefore,
+  publishedPrecision: precision,
   downloaded: downloaded,
   fetchState: fetchState,
   fetchError: fetchError,

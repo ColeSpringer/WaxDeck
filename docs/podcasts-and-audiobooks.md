@@ -346,18 +346,20 @@ and non-music sections by default; `WAXDECK_YOUTUBE_SPONSORBLOCK` changes
 the categories, and empty turns it off.
 
 Following one lists its first 1,000 videos: the first 25 with their
-date, description and picture, and the rest by title and length, placed
-where the list has them. After that a channel is checked from its newest
-video down to the last one seen. A playlist is in whatever order its
-owner keeps, so all of those 1,000 are checked, and new ones arrive about
-25 per check. In a longer one, a video that comes into the 1,000 as
-others are taken out, or as the owner puts the list in another order or
-has it sorted another way, was there before: it joins the show as an older
-one, not as new. The check that finds the new order brings nothing as new.
-A new video whose own date is not known, as a channel's
-past 25 at once, is dated by the ones around it, or by the check that
-found it. On a channel that date follows theirs as they become known, so
-its episodes stay in the channel's order.
+date, description and picture, and the rest by title, length and age.
+YouTube's list gives an age in words ("8 months ago"), so those episodes
+show a month or a year where the first ones show a day, and stand among
+others of the same month or year where the list has them. After that a
+channel is checked from its newest video down to the last one seen. A
+playlist is in whatever order its owner keeps, so all of those 1,000 are
+checked, and new ones arrive about 25 per check. In a longer one, a
+video that comes into the 1,000 as others are taken out, or as the owner
+puts the list in another order or has it sorted another way, was there
+before: it joins the show as an older one, not as new. The check that
+finds the new order brings nothing as new. A new video that was not
+looked up, as a channel's past 25 at once, is dated by its age too. A
+channel's episodes stay in the channel's order whatever their dates come
+from.
 
 A YouTube episode plays once the server has fetched it. What the
 channel lists is a video page rather than audio, so unlike a feed's
@@ -370,10 +372,10 @@ later checks, a few at a time, and it arrives as an episode usually
 within a few checks of its end, fetched like any new episode when
 automatic download is on. A video YouTube refuses for now waits the same
 way: a recording it is still processing, or one it asks the server to
-sign in for, as it does for an age-restricted one. One that turns out
-members-only, blocked in the server's region or private is let go at
-once, and one that never becomes downloadable 90 days after a check last
-passed it over.
+sign in for, as it does of a server it takes for a bot. One that turns
+out age-restricted, members-only, blocked in the server's region or
+private is let go at once, and one that never becomes downloadable 90
+days after a check last passed it over.
 
 ## Audiobooks
 

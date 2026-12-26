@@ -1197,10 +1197,11 @@ class MediaListRow extends StatelessWidget {
         if (leading != null)
           SizedBox(
             width: slot,
-            // Shrunk rather than cut where the row leaves the slot less
-            // than it holds: part of a date is no date. Centred at its own
-            // height, which a bare fit would grow to the slot's width.
-            child: slot < slotWidth
+            // Shrunk rather than cut where the slot is too narrow for it
+            // ("sept 2026" is nine columns): part of a date is no date.
+            // Centred at its own height, which a bare fit would grow to the
+            // slot's width.
+            child: slot < slotWidth || (leadingText?.length ?? 0) > 8
                 ? Center(
                     heightFactor: 1,
                     child: FittedBox(fit: BoxFit.scaleDown, child: leading),

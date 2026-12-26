@@ -1417,6 +1417,7 @@ void main() {
       ('Jul 12', const MediaListRow(data: ranked, leadingText: 'Jul 12')),
       ('1:23:45', const MediaListRow(data: ranked, leadingText: '1:23:45')),
       ('12:34:56', const MediaListRow(data: ranked, leadingText: '12:34:56')),
+      ('sept 2026', const MediaListRow(data: ranked, leadingText: 'sept 2026')),
       ('12', const MediaListRow(data: ranked, leadingIndex: 12)),
     ]) {
       for (final scaler in <TextScaler>[
