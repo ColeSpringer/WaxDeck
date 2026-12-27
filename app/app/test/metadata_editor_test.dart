@@ -509,6 +509,58 @@ void main() {
     }
   });
 
+  testWidgets('a screen reader hears what the item is in one stop', (
+    tester,
+  ) async {
+    for (final (pid, mediaType, by) in [
+      ('tr-1', MediaType.music, 'artist'),
+      ('bk-1', MediaType.audiobook, 'author'),
+    ]) {
+      final repo = FakeRepository(
+        items: [testItem(pid, mediaType: mediaType, durationMs: 214000)],
+      );
+      repo.itemFieldsByPid[pid] = {'title': 'A Title', by: 'Its Maker'};
+      await _pump(tester, _container(repo), pid: pid);
+
+      expect(
+        tester.getSemantics(find.text('Length · 3:34')),
+        isSemantics(label: 'A Title\nIts Maker\nLength · 3:34'),
+        reason: pid,
+      );
+    }
+  });
+
+  testWidgets('a header with nothing more to say leaves no gap for it', (
+    tester,
+  ) async {
+    await _pump(tester, _container(_repo(admin: true)));
+    final length = tester.getRect(find.textContaining('Length'));
+    final origin = tester.getRect(find.textContaining('Origin:'));
+    expect(origin.top - length.bottom, lessThan(WaxSpace.s16));
+  });
+
+  testWidgets('a source chip says its field, and that it is unsaved', (
+    tester,
+  ) async {
+    await _pump(tester, _container(_repo()));
+    final chip = find.descendant(
+      of: find.byWidgetPredicate(
+        (w) => w is MetadataFieldRow && w.field.name == 'title',
+      ),
+      matching: find.byType(CodecChip),
+    );
+    expect(
+      tester.getSemantics(chip),
+      isSemantics(label: 'Title, the file\'s tags'),
+    );
+    await tester.enterText(_field('title'), 'New Title');
+    await tester.pump();
+    expect(
+      tester.getSemantics(chip),
+      isSemantics(label: 'Title, the file\'s tags, Unsaved'),
+    );
+  });
+
   testWidgets('a field read from the file says so', (tester) async {
     // No provenance row is the scan's own value: title, artist, album and
     // year are all filled and untouched.
@@ -2570,6 +2622,23 @@ void main() {
       expect(chips(tester).skip(2), ['MusicBrainz', 'Unsaved']);
     });
 
+    testWidgets('and a screen reader hears it with its role', (tester) async {
+      await pumpCredits(tester);
+      Finder chip(String label) => find.descendant(
+        of: find.byType(MetadataCreditsSection),
+        matching: find.text(label),
+      );
+      // A role the kind does not edit is one line, names and all.
+      expect(
+        tester.getSemantics(chip('a hand edit')),
+        isSemantics(label: 'Artist\nThe Bree Trio\na hand edit'),
+      );
+      expect(
+        tester.getSemantics(chip('MusicBrainz')),
+        isSemantics(label: 'Producer\nMusicBrainz'),
+      );
+    });
+
     testWidgets('a phone draws them on the roles it edits', (tester) async {
       await pumpCredits(tester, width: 360);
       expect(tester.takeException(), isNull);
@@ -2706,6 +2775,10 @@ void main() {
     await tester.pumpAndSettle();
     // Staged, not deleted - and reversible before the save.
     expect(repo.tagsByPid['tr-1'], containsPair('MOOD', ['calm']));
+    expect(
+      tester.getSemantics(find.text('calm')),
+      isSemantics(label: 'MOOD\ncalm\nRemoved when you save'),
+    );
     expect(
       find.bySemanticsIdentifier(SemanticsIds.tagRestore('MOOD')),
       findsOneWidget,

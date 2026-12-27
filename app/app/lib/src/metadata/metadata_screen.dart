@@ -1006,52 +1006,64 @@ class _Header extends ConsumerWidget {
     final l10n = context.l10n;
     final metadata = state.metadata;
     final title = metadata.fields['title'] ?? l10n.metadataUntitled;
-    final artist = metadata.fields['artist'];
+    // A book has an author where a track has an artist.
+    final artist = metadata.fields['artist'] ?? metadata.fields['author'];
+    final kindPinned = metadata.provenance.any((p) => p.isKind && p.locked);
     final origin = originLine(l10n, metadata);
     final lyrics = lyricsSource(l10n, metadata);
     final mayEditOrigin = metadata.mayCurate ?? false;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Text(
-          title,
-          style: WaxType.titleEntity.copyWith(color: colors.textPrimary),
-        ),
-        if (artist != null && artist.isNotEmpty)
-          Text(
-            artist,
-            style: WaxType.body.copyWith(color: colors.textSecondary),
-          ),
-        if (metadata.durationMs > 0)
-          Text(
-            l10n.metadataLength(
-              formatTimecode(Duration(milliseconds: metadata.durationMs)),
-            ),
-            style: WaxType.caption.copyWith(color: colors.textTertiary),
-          ),
-        const SizedBox(height: WaxSpace.s8),
-        WaxProse.block(
+        // One stop for a screen reader: what the item is.
+        MergeSemantics(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              if (lyrics != null)
+              Text(
+                title,
+                style: WaxType.titleEntity.copyWith(color: colors.textPrimary),
+              ),
+              if (artist != null && artist.isNotEmpty)
                 Text(
-                  lyrics,
-                  style: WaxType.caption.copyWith(color: colors.textTertiary),
+                  artist,
+                  style: WaxType.body.copyWith(color: colors.textSecondary),
                 ),
-              if (metadata.provenance.any((p) => p.isKind && p.locked))
+              if (metadata.durationMs > 0)
                 Text(
-                  l10n.metadataKindPinned(
-                    DomainBadge.defaultLabel(
-                      context.waxL10n,
-                      waxDomainOf(metadata.mediaType),
-                    ),
+                  l10n.metadataLength(
+                    formatTimecode(Duration(milliseconds: metadata.durationMs)),
                   ),
                   style: WaxType.caption.copyWith(color: colors.textTertiary),
                 ),
             ],
           ),
         ),
+        if (lyrics != null || kindPinned) ...<Widget>[
+          const SizedBox(height: WaxSpace.s8),
+          WaxProse.block(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                if (lyrics != null)
+                  Text(
+                    lyrics,
+                    style: WaxType.caption.copyWith(color: colors.textTertiary),
+                  ),
+                if (kindPinned)
+                  Text(
+                    l10n.metadataKindPinned(
+                      DomainBadge.defaultLabel(
+                        context.waxL10n,
+                        waxDomainOf(metadata.mediaType),
+                      ),
+                    ),
+                    style: WaxType.caption.copyWith(color: colors.textTertiary),
+                  ),
+              ],
+            ),
+          ),
+        ],
         if (origin != null || mayEditOrigin) ...<Widget>[
           const SizedBox(height: WaxSpace.s8),
           // An item with no recorded origin still offers the row to a

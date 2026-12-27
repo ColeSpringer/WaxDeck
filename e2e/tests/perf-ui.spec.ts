@@ -40,7 +40,7 @@ test.skip(({ browserName }) => browserName === 'webkit', 'Safari runs the JavaSc
 // after the editor has been scrolled end to end (the two agreed). They may
 // only go down: lowering one is the point of a change that does, and a higher
 // number is a regression to fix, not a ceiling to raise.
-const EDITOR_CEILINGS = { platformViews: 1, semanticsNodes: 160 };
+const EDITOR_CEILINGS = { platformViews: 1, semanticsNodes: 158 };
 
 // A fixture track nothing else in the suite edits or sets art on.
 const TRACK = 'Bravo Song';
@@ -78,12 +78,13 @@ test.describe('a visitor\'s page', () => {
     expect(new URL(page.url()).pathname, 'the signed-in editor, not the login form').toBe(
       `/metadata/${pid}`,
     );
-    // The header's prose view mounts a little after the network goes quiet
-    // on a slow machine, so wait for the editor to have drawn before reading.
+    // The empty lyrics preview's prose view mounts a little after the network
+    // goes quiet on a slow machine, so wait for the editor to have drawn
+    // before reading.
     await expect
       .poll(async () => (await readCounts(page)).platformViews, {
         timeout: T.nav,
-        message: 'the editor drew its header prose',
+        message: 'the editor drew its lyrics preview',
       })
       .toBeGreaterThan(0);
     const counts = await readCounts(page);

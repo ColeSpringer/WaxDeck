@@ -621,35 +621,44 @@ class _AlbumSummary extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Text(
-            album.title,
-            style: WaxType.titleEntity.copyWith(color: colors.textPrimary),
-          ),
-          const SizedBox(height: WaxSpace.s4),
-          Text(
-            // Joined here rather than in one ICU string, the way the
-            // album header's own caption is: a release with no year and
-            // no stored running time should read as a track count, not
-            // as two empty separators.
-            <String>[
-              if (album.year != null) '${album.year}',
-              l10n.musicTrackCount(album.itemCount ?? tracks.length),
-              if (duration != null && duration > 0)
-                formatRunningTime(wax, Duration(milliseconds: duration)),
-            ].join(' · '),
-            style: WaxType.caption.copyWith(color: colors.textSecondary),
-          ),
-          // The mark under the cover the release actually resolves. The
-          // grid below reports each slot's own; this is the one the
-          // album shows, borrow note included.
-          if (artSourceLabelWithBorrow(l10n, album.artSource)
-              case final source?) ...<Widget>[
-            const SizedBox(height: WaxSpace.s4),
-            Text(
-              source,
-              style: WaxType.caption.copyWith(color: colors.textTertiary),
+          MergeSemantics(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  album.title,
+                  style: WaxType.titleEntity.copyWith(
+                    color: colors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: WaxSpace.s4),
+                Text(
+                  // Joined here rather than in one ICU string, the way the
+                  // album header's own caption is: a release with no year and
+                  // no stored running time should read as a track count, not
+                  // as two empty separators.
+                  <String>[
+                    if (album.year != null) '${album.year}',
+                    l10n.musicTrackCount(album.itemCount ?? tracks.length),
+                    if (duration != null && duration > 0)
+                      formatRunningTime(wax, Duration(milliseconds: duration)),
+                  ].join(' · '),
+                  style: WaxType.caption.copyWith(color: colors.textSecondary),
+                ),
+                // The mark under the cover the release actually resolves. The
+                // grid below reports each slot's own; this is the one the
+                // album shows, borrow note included.
+                if (artSourceLabelWithBorrow(l10n, album.artSource)
+                    case final source?) ...<Widget>[
+                  const SizedBox(height: WaxSpace.s4),
+                  Text(
+                    source,
+                    style: WaxType.caption.copyWith(color: colors.textTertiary),
+                  ),
+                ],
+              ],
             ),
-          ],
+          ),
           if (tracks.isNotEmpty) ...<Widget>[
             const SizedBox(height: WaxSpace.s16),
             SectionHeader(title: l10n.musicAlbumEditorTracksTitle),
@@ -705,20 +714,22 @@ class _DerivedTotalTracks extends ConsumerWidget {
       container: true,
       explicitChildNodes: true,
       identifier: SemanticsIds.albumEditorTotalTracks,
-      child: WaxSettingRow(
-        title: l10n.musicAlbumEditorTotalTracks,
-        control: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Text(
-              '$count',
-              style: WaxType.monoData.copyWith(
-                color: WaxColors.of(context).textPrimary,
+      child: MergeSemantics(
+        child: WaxSettingRow(
+          title: l10n.musicAlbumEditorTotalTracks,
+          control: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Text(
+                '$count',
+                style: WaxType.monoData.copyWith(
+                  color: WaxColors.of(context).textPrimary,
+                ),
               ),
-            ),
-            const SizedBox(width: WaxSpace.s8),
-            CodecChip(l10n.metadataDerivedChip),
-          ],
+              const SizedBox(width: WaxSpace.s8),
+              CodecChip(l10n.metadataDerivedChip),
+            ],
+          ),
         ),
       ),
     );
@@ -811,7 +822,8 @@ class _FieldRow extends StatelessWidget {
       beside: Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          if (source != null) FieldSourceChip(source, dirty: dirty),
+          if (source != null)
+            FieldSourceChip(source, field: label, dirty: dirty),
           // Read-only: the lock is set by the save below (through "Lock
           // edited fields") and cleared by Force.
           if (row?.locked ?? false)

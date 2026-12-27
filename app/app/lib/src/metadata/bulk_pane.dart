@@ -358,7 +358,11 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
       padding: const EdgeInsets.only(bottom: WaxSpace.s8),
       child: chip == null
           ? null
-          : FieldSourceChip(chip, dirty: staged.containsKey(field)),
+          : FieldSourceChip(
+              chip,
+              field: metadataFieldLabel(l10n, field),
+              dirty: staged.containsKey(field),
+            ),
     );
     final control = switch (metadataFieldType(field)) {
       MetadataFieldType.text => WaxTextField(

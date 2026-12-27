@@ -74,6 +74,7 @@ String metadataFieldLabel(AppLocalizations l10n, String name) => switch (name) {
 /// [metadataFieldLabel]: the server owns the vocabulary, and an unknown
 /// role draws its wire name rather than nothing.
 String metadataRoleLabel(AppLocalizations l10n, String role) => switch (role) {
+  'artist' => l10n.metadataFieldArtist,
   'composer' => l10n.metadataRoleComposer,
   'lyricist' => l10n.metadataRoleLyricist,
   'conductor' => l10n.metadataRoleConductor,
@@ -1153,7 +1154,8 @@ class MetadataFieldRow extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: WaxSpace.s8),
       child: Row(
         children: <Widget>[
-          if (source != null) FieldSourceChip(source, dirty: dirty),
+          if (source != null)
+            FieldSourceChip(source, field: fieldLabel, dirty: dirty),
           WaxIconButton(
             glyph: locked ? WaxIcons.lock : WaxIcons.lockOpen,
             label: locked
@@ -1742,16 +1744,20 @@ class _MetadataCreditsSectionState extends State<MetadataCreditsSection> {
       value: credit.names.join(', '),
     );
     final source = _sourceOf(l10n, credit.role, credit.names);
-    if (source == null) return row;
-    return LayoutBuilder(
-      builder: (context, box) => box.maxWidth < _chippedRowWidth
+    // Merged, so the source is heard with the names it is about.
+    return MergeSemantics(
+      child: source == null
           ? row
-          : Row(
-              children: <Widget>[
-                Expanded(child: row),
-                const SizedBox(width: WaxSpace.s8),
-                CodecChip(source),
-              ],
+          : LayoutBuilder(
+              builder: (context, box) => box.maxWidth < _chippedRowWidth
+                  ? row
+                  : Row(
+                      children: <Widget>[
+                        Expanded(child: row),
+                        const SizedBox(width: WaxSpace.s8),
+                        CodecChip(source),
+                      ],
+                    ),
             ),
     );
   }
@@ -1772,18 +1778,20 @@ class _MetadataCreditsSectionState extends State<MetadataCreditsSection> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Wrap(
-            spacing: WaxSpace.s8,
-            runSpacing: WaxSpace.s4,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: <Widget>[
-              Text(
-                metadataRoleLabel(l10n, role),
-                style: WaxType.label.copyWith(color: colors.textSecondary),
-              ),
-              if (source != null) CodecChip(source),
-              if (dirty) CodecChip(l10n.metadataPendingChip, emphasis: true),
-            ],
+          MergeSemantics(
+            child: Wrap(
+              spacing: WaxSpace.s8,
+              runSpacing: WaxSpace.s4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: <Widget>[
+                Text(
+                  metadataRoleLabel(l10n, role),
+                  style: WaxType.label.copyWith(color: colors.textSecondary),
+                ),
+                if (source != null) CodecChip(source),
+                if (dirty) CodecChip(l10n.metadataPendingChip, emphasis: true),
+              ],
+            ),
           ),
           const SizedBox(height: WaxSpace.s4),
           Wrap(
@@ -1982,10 +1990,21 @@ class _MetadataTagsSectionState extends State<MetadataTagsSection> {
       child: Row(
         children: <Widget>[
           Expanded(
-            child: MonoDetailRow(label: key, value: values.join(', ')),
+            child: MergeSemantics(
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: MonoDetailRow(label: key, value: values.join(', ')),
+                  ),
+                  if (removalStaged)
+                    CodecChip(l10n.metadataTagStagedRemove, emphasis: true)
+                  else if (staged)
+                    CodecChip(l10n.metadataPendingChip, emphasis: true),
+                ],
+              ),
+            ),
           ),
-          if (removalStaged) ...<Widget>[
-            CodecChip(l10n.metadataTagStagedRemove, emphasis: true),
+          if (removalStaged)
             WaxIconButton(
               glyph: WaxIcons.refresh,
               label: l10n.metadataRestoreTag(key),
@@ -1994,9 +2013,8 @@ class _MetadataTagsSectionState extends State<MetadataTagsSection> {
               onPressed: widget.busy
                   ? null
                   : () => widget.draft.unstageTagRemove(key),
-            ),
-          ] else ...<Widget>[
-            if (staged) CodecChip(l10n.metadataPendingChip, emphasis: true),
+            )
+          else
             WaxIconButton(
               glyph: WaxIcons.close,
               label: l10n.metadataRemoveTag(key),
@@ -2006,7 +2024,6 @@ class _MetadataTagsSectionState extends State<MetadataTagsSection> {
                   ? null
                   : () => widget.draft.stageTagRemove(key, stored: stored),
             ),
-          ],
         ],
       ),
     );

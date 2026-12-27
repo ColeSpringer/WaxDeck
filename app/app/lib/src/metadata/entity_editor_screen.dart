@@ -675,7 +675,8 @@ class _EntityFieldRow extends StatelessWidget {
       beside: Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          if (source case final source?) FieldSourceChip(source, dirty: dirty),
+          if (source case final source?)
+            FieldSourceChip(source, field: label, dirty: dirty),
           if (locked)
             Padding(
               padding: const EdgeInsetsDirectional.only(start: WaxSpace.s4),

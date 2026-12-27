@@ -125,6 +125,10 @@ void main() {
     expect(find.text('a hand edit'), findsOneWidget);
     expect(find.text('user'), findsNothing);
     expect(find.text('tag'), findsNothing);
+    expect(
+      tester.getSemantics(find.text('a hand edit')),
+      isSemantics(label: 'Label, a hand edit'),
+    );
     // Barcode and country hold values read from the files.
     expect(find.text('the file\'s tags'), findsNWidgets(2));
     // The catalog number holds nothing, so its row draws no chip.
@@ -410,6 +414,12 @@ void main() {
       find.descendant(of: summary, matching: find.text('Nightjar')),
       findsOneWidget,
     );
+    expect(
+      tester.getSemantics(
+        find.descendant(of: summary, matching: find.text('Long Exposure')),
+      ),
+      isSemantics(label: 'Long Exposure\n1975 · 2 tracks · 41 min'),
+    );
     // The cover grid, in entity mode: the front slot is what an album
     // holds, and the pin is what explains one refusing every cover.
     expect(_byId(SemanticsIds.artSlot('front')), findsOneWidget);
@@ -445,6 +455,10 @@ void main() {
     expect(
       find.descendant(of: row, matching: find.text('Derived')),
       findsOneWidget,
+    );
+    expect(
+      tester.getSemantics(find.descendant(of: row, matching: find.text('9'))),
+      isSemantics(label: 'Total tracks\n9\nDerived'),
     );
     // Read-only: no text box to type a different count into.
     expect(
