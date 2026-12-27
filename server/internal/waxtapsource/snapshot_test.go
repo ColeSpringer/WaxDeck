@@ -108,6 +108,44 @@ func TestPlaylistSnapshotLeavesDeferredEntriesUnknown(t *testing.T) {
 	}
 }
 
+// A bot check at a lookup is about the server's address and settles nothing
+// of the video: the entry stays for a download to ask about. A wall with
+// other words may be the video's own, which is flagged as before and holds
+// up no cover behind it.
+func TestPlaylistSnapshotLeavesABotCheckedEntryUnknown(t *testing.T) {
+	warned := &waxtap.PlayabilityError{Status: "CONTENT_CHECK_REQUIRED", Reason: "The following content may contain suicide or self-harm topics.", Sentinel: waxtap.ErrLoginRequired}
+	botCheck := &waxtap.PlayabilityError{Status: "LOGIN_REQUIRED", Reason: "Sign in to confirm you\u2019re not a bot", Sentinel: waxtap.ErrLoginRequired}
+	idA, idB, idC := vid(1), vid(2), vid(3)
+	f := &fakeTap{
+		playlist: waxtap.Playlist{
+			ID: "PL1",
+			Entries: []waxtap.PlaylistEntry{
+				{VideoID: idA, Title: "a", Index: 0},
+				{VideoID: idB, Title: "b", Index: 1},
+				{VideoID: idC, Title: "c", Index: 2},
+			},
+		},
+		infos:    map[string]*waxtap.Video{idB: {ID: idB, Title: "Track B", Thumbnails: webLadder(idB)}},
+		infoErrs: map[string]error{idA: warned, idC: botCheck},
+	}
+	snap, err := snapshotProvider(f, 0).PlaylistSnapshot(context.Background(), "https://youtube.example/pl", syncsource.SnapshotOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Entries) != 3 {
+		t.Fatalf("entries = %d, want all three", len(snap.Entries))
+	}
+	if a := snap.Entries[0]; !a.Unavailable || !a.AvailabilityKnown {
+		t.Errorf("the entry behind a content warning is not flagged: %+v", a)
+	}
+	if c := snap.Entries[2]; c.Unavailable || c.AvailabilityKnown {
+		t.Errorf("the bot-checked entry reads as settled: %+v", c)
+	}
+	if snap.CoverURL != coverOf(idB) || snap.CoverUnknown {
+		t.Errorf("cover = %q (unknown %v), want the first available entry's %q", snap.CoverURL, snap.CoverUnknown, coverOf(idB))
+	}
+}
+
 // TestPlaylistSnapshotLeavesAWhollyRefusedPassUnknown: a mirror that
 // believed a flagged address would drop every track in the playlist.
 func TestPlaylistSnapshotLeavesAWhollyRefusedPassUnknown(t *testing.T) {

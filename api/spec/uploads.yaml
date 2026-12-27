@@ -426,9 +426,9 @@ paths:
         check that gets no verdict queues the task anyway, and its run
         checks again: one that cannot finish in time, and one that
         meets the source's trouble at the time (`rate-limited`,
-        `source-broken`, `timed-out`, `unreachable`, or `video-private`
-        for a sign-in wall). The queued task carries the title the
-        check read as `itemTitle`, and `summary.url` and
+        `bot-check`, `source-broken`, `timed-out`, `unreachable`, or
+        `video-private` for a sign-in wall). The queued task carries the
+        title the check read as `itemTitle`, and `summary.url` and
         `summary.source` from the start.
 
 

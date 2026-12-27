@@ -994,6 +994,29 @@ func TestTheEndOfACutPlaylistIsLookedUp(t *testing.T) {
 	s.check("after a restart", want...)
 }
 
+// A bot check at such a lookup is about the server's address and says
+// nothing of the video, so that one is not passed over: it comes as it is
+// listed, as one a throttled lookup put off does.
+func TestTheEndOfACutPlaylistOutlastsABotCheck(t *testing.T) {
+	f, arrange := playlistFake(40)
+	arrange(numbers(1, 30)...)
+	s := followUpTo(t, f, 20)
+	f.infoErrs = map[string]error{vid(22): &waxtap.PlayabilityError{
+		Status: "LOGIN_REQUIRED", Reason: "Sign in to confirm you\u2019re not a bot", Sentinel: waxtap.ErrLoginRequired}}
+	arrange(numbers(1, 30, 2, 3, 4, 5)...)
+	s.poll()
+	var want []string
+	for _, n := range numbers(1, 24) {
+		want = append(want, vid(n))
+	}
+	got := s.guids()
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("episodes %v, want %v with the bot-checked one among them", got, want)
+	}
+}
+
 // What comes into view of a cut playlist comes at once, looked up or not, so
 // that what is added next is new.
 func TestTheEndOfACutPlaylistComesAtOnce(t *testing.T) {

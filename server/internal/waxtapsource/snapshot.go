@@ -11,15 +11,21 @@ import (
 
 var _ syncsource.Snapshotter = (*Provider)(nil)
 
+// botChecked reports YouTube's bot check in a lookup's refusal.
+func botChecked(err error) bool {
+	wall, ok := errors.AsType[*waxtap.PlayabilityError](err)
+	return ok && syncsource.BotCheck(wall.Reason)
+}
+
 // PlaylistSnapshot enumerates one playlist in playlist order, no
 // newest-first stop cursor, unavailable entries flagged rather than
 // dropped - the shape a mutable playlist's mirror needs, where
 // Enumerate's feed shape fits only an append-only subscription. The
 // first opts.EnrichLimit entries (default enrichLimit) get a per-video
 // lookup that settles their availability and thumbnail; later entries
-// keep the listing fields with availability unknown, so a long
-// playlist's snapshot stays one listing plus a bounded number of
-// lookups. CoverURL is the first available entry's thumbnail: WaxTap
+// keep the listing fields with availability unknown, as does one whose
+// lookup met YouTube's bot check, so a long playlist's snapshot stays
+// one listing plus a bounded number of lookups. CoverURL is the first available entry's thumbnail: WaxTap
 // surfaces no playlist-level image, and that entry is also what the
 // platform shows for a playlist without a hand-set cover. An entry
 // ahead of it whose availability stays unknown leaves the cover
@@ -76,9 +82,10 @@ func (p *Provider) PlaylistSnapshot(ctx context.Context, url string, opts syncso
 				e.AvailabilityKnown = true
 				e.ThumbnailURL = entry.Video.CoverURL()
 			}
-		case wholesale || errors.Is(ferr, waxtap.ErrTemporarilyUnavailable):
+		case wholesale || errors.Is(ferr, waxtap.ErrTemporarilyUnavailable) || botChecked(ferr):
 			// Or the whole pass was refused, which is the same silence
-			// about every video in it.
+			// about every video in it, or the lookup met a bot check,
+			// which is about the server's address: a download asks.
 			// Enrichment ran out of budget before a fresh identity could
 			// settle this entry, so it says nothing about the video: the
 			// entry keeps AvailabilityKnown false rather than being marked

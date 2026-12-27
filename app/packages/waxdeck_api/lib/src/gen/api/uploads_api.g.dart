@@ -204,10 +204,10 @@ abstract interface class UploadsApi {
   /// `source-refused`, with `params.reason` naming the verdict, and nothing is
   /// queued. A check that gets no verdict queues the task anyway, and its run
   /// checks again: one that cannot finish in time, and one that meets the
-  /// source's trouble at the time (`rate-limited`, `source-broken`,
-  /// `timed-out`, `unreachable`, or `video-private` for a sign-in wall). The
-  /// queued task carries the title the check read as `itemTitle`, and
-  /// `summary.url` and `summary.source` from the start.
+  /// source's trouble at the time (`rate-limited`, `bot-check`,
+  /// `source-broken`, `timed-out`, `unreachable`, or `video-private` for a
+  /// sign-in wall). The queued task carries the title the check read as
+  /// `itemTitle`, and `summary.url` and `summary.source` from the start.
   ///
   /// Downloaded files stage exactly like uploads, appear as upload sessions,
   /// and flow through the same identify and review pipeline, grouped into album

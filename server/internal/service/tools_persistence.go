@@ -453,9 +453,53 @@ func (l *Tools) notifyDownloadIncomplete(ctx context.Context, t *wdb.ToolTask) {
 		t.ID, []string{t.UserID}, notifyOnce())
 }
 
+// keepListing keeps what a task's run read of its source's list, lookups
+// included, for the task's later runs: one that waited on its source, or
+// let other downloads go first, asks the source for no list again. It is
+// kept in this process until the task ends, so a run after a restart reads
+// the list anew.
+func (l *Tools) keepListing(taskID string, listing any) {
+	if taskID == "" {
+		return
+	}
+	l.listingsMu.Lock()
+	defer l.listingsMu.Unlock()
+	if l.listings == nil {
+		l.listings = map[string]any{}
+	}
+	l.listings[taskID] = listing
+}
+
+// keptListing is what a run of the task kept of its list, nil for nothing
+// and where the source is to be read again (listAgain).
+func (l *Tools) keptListing(taskID string) any {
+	l.listingsMu.Lock()
+	defer l.listingsMu.Unlock()
+	if l.relist[taskID] {
+		delete(l.relist, taskID)
+		delete(l.listings, taskID)
+	}
+	return l.listings[taskID]
+}
+
+// listAgain has the task's next run read its source, whatever a run of it
+// kept or, reading as this is asked, is about to keep.
+func (l *Tools) listAgain(taskID string) {
+	l.listingsMu.Lock()
+	defer l.listingsMu.Unlock()
+	if l.relist == nil {
+		l.relist = map[string]bool{}
+	}
+	l.relist[taskID] = true
+}
+
 // taskEnded is what a task's end tells beyond its own marker, once
 // the end is recorded.
 func (l *Tools) taskEnded(ctx context.Context, t *wdb.ToolTask) {
+	l.listingsMu.Lock()
+	delete(l.listings, t.ID)
+	delete(l.relist, t.ID)
+	l.listingsMu.Unlock()
 	switch t.Type {
 	case taskTypeHealthFix:
 		l.Health.fixTaskEnded(ctx, t)

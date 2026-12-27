@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -115,9 +116,14 @@ func TestReconcileOfAnEmptiedLibraryMarksEverythingAndListsItReachable(t *testin
 	held := emptyFolder(t, dir)
 	scanAndSettle(t, ctx, svc, uc)
 	waitFor(t, func() bool { return libraryAt(t, ctx, svc, dir).UnreachableReason == "empty" }, "the library to list empty")
+	// The line is written after the listing changes.
+	own := func(line string) bool {
+		return strings.Contains(line, "library root is not reachable") && strings.Contains(line, "library=lib")
+	}
+	waitFor(t, func() bool { return slices.ContainsFunc(strings.Split(logged.String(), "\n"), own) }, "the server's own warning for the empty library")
 	said := false
 	for line := range strings.SplitSeq(logged.String(), "\n") {
-		if strings.Contains(line, "library root is not reachable") && strings.Contains(line, "library=lib") {
+		if own(line) {
 			said = strings.Contains(line, "Mark gone files missing") && strings.Contains(line, "libraries screen") &&
 				strings.Contains(line, "restart the container")
 		}

@@ -265,6 +265,8 @@ info:
       `not-started` (a premiere or a scheduled stream), `no-audio`,
       `unsupported-url` (not a video, playlist or channel the source can
       read, a Shorts shelf or a mix included), `rate-limited`,
+      `bot-check` (the source takes the server for a bot and holds it
+      back for a while),
       `source-broken` (the bridge to the source needs maintenance),
       `timed-out` (the source did not answer in time, or a download
       sent nothing for too long) or `unreachable` (the source could
@@ -10086,9 +10088,9 @@ paths:
         is bound: a verdict on the link (a private, deleted or empty
         playlist, a link the source cannot read), which only another
         link changes, or the source's trouble at the time
-        (`rate-limited`, `source-broken`, `timed-out`, `unreachable`,
-        or `video-private` for a sign-in wall), which the same link can
-        pass later. A link to a single video answers 400
+        (`rate-limited`, `bot-check`, `source-broken`, `timed-out`,
+        `unreachable`, or `video-private` for a sign-in wall), which the
+        same link can pass later. A link to a single video answers 400
         `invalid-request`, since a synced playlist needs a playlist or
         channel link, and nothing is bound either. Binding does not sync by itself: the first
         scheduled run comes one interval after the bind, and the sync
@@ -14371,9 +14373,9 @@ paths:
         check that gets no verdict queues the task anyway, and its run
         checks again: one that cannot finish in time, and one that
         meets the source's trouble at the time (`rate-limited`,
-        `source-broken`, `timed-out`, `unreachable`, or `video-private`
-        for a sign-in wall). The queued task carries the title the
-        check read as `itemTitle`, and `summary.url` and
+        `bot-check`, `source-broken`, `timed-out`, `unreachable`, or
+        `video-private` for a sign-in wall). The queued task carries the
+        title the check read as `itemTitle`, and `summary.url` and
         `summary.source` from the start.
 
 

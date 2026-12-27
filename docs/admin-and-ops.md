@@ -29,9 +29,9 @@ reopens; refused by YouTube, with when it tries again, which is what a
 datacenter or flagged address meets, or a sidecar whose timezone
 (`WAXDECK_SEAL_TZ`) is far from where the address appears to be (when
 the refusals keep coming, its log names the zone its browser runs in),
-and while it lasts downloads fall back to lower quality or fail (it
-lasts until a session holds, and past any wait the next download tries
-again);
+and while it lasts downloads take the key-free path, where such an
+address may be refused as well (it lasts until a session holds, and
+past any wait the next download tries again);
 recovering, when its own check found a dead session or a wedged
 browser and replaced it, which needs nothing from you unless the next
 check fails too and the tile asks you to look at its container and

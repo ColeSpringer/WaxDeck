@@ -404,6 +404,10 @@
   "@errorSourceAgeRestricted": {
     "description": "Error sentence for the spec code `source-refused` when the params' reason is age-restricted: the video is age-restricted."
   },
+  "errorSourceBotCheck": "The source takes this server for a bot and is holding it back for a while. Try again later.",
+  "@errorSourceBotCheck": {
+    "description": "Error sentence for the spec code `source-refused` when the params' reason is bot-check: the source, YouTube, answers this server's address with its check for bots, which passes after a while and says nothing about the video."
+  },
   "errorSourceBroken": "The bridge to that source needs maintenance. Ask whoever runs this server.",
   "@errorSourceBroken": {
     "description": "Error sentence for the spec code `source-refused` when the params' reason is source-broken: the bridge to the source needs maintenance."

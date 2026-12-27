@@ -39,14 +39,18 @@ type mixSource struct {
 	// leaves one out; both under mu.
 	fails map[string]error
 	out   map[string]error
-	// snapErr fails the look a bind takes; snaps counts every snapshot.
+	// snapErr fails the look a bind takes; snaps counts every snapshot,
+	// and lists every listing a download asked for.
 	snapErr error
 	snaps   atomic.Int32
+	lists   atomic.Int32
 	cover   string
 	// identity is the list's own in a snapshot, the mix's when blank.
 	identity string
 	// before runs first in every fetch.
 	before func(ctx context.Context, id string)
+	// listed runs once a snapshot is read, before it is answered.
+	listed func()
 }
 
 func newMix(t *testing.T, ids ...string) *mixSource {
@@ -72,6 +76,7 @@ func (s *mixSource) Probe(_ context.Context, rawURL string, wantPlaylist bool) (
 }
 
 func (s *mixSource) EnumerateOnce(_ context.Context, _ source.Request, opts syncsource.EnumerateOptions) (*source.Enumeration, error) {
+	s.lists.Add(1)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	feed := &model.Feed{Title: s.title, Link: mixLink}
@@ -113,10 +118,14 @@ func (s *mixSource) PlaylistSnapshot(_ context.Context, _ string, _ syncsource.S
 		return nil, s.snapErr
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	snap := &syncsource.PlaylistSnapshot{ID: "PLmix", IdentityKey: cmp.Or(s.identity, "youtube:PLmix"), Title: s.title, CoverURL: s.cover, VideoCount: s.count}
 	for i, id := range s.list {
 		snap.Entries = append(snap.Entries, syncsource.PlaylistSnapshotEntry{ID: id, Index: i, URL: "https://tube.example/watch?v=" + id, Title: id, Unavailable: s.out[id] != nil})
+	}
+	listed := s.listed
+	s.mu.Unlock()
+	if listed != nil {
+		listed()
 	}
 	return snap, nil
 }
@@ -254,6 +263,11 @@ func verdict(err error) error { return catalogerr.Wrap(catalogerr.CodeIO, "fetch
 
 // signInWall is YouTube asking for a sign-in, as WaxTap reports it.
 var signInWall = verdict(&waxtap.PlayabilityError{Status: "LOGIN_REQUIRED", Sentinel: waxtap.ErrLoginRequired})
+
+// botCheck is YouTube taking the server's address for a bot, in its own
+// words, as WaxTap reports it once every client met it.
+var botCheck = verdict(fmt.Errorf("%w (tried web_context, profile:0)",
+	&waxtap.PlayabilityError{Status: "LOGIN_REQUIRED", Reason: "Sign in to confirm you\u2019re not a bot", Sentinel: waxtap.ErrLoginRequired}))
 
 // A list leaves out what the caller holds: an item they can see, or a
 // download of their own waiting in review. What is in the trash, hidden
@@ -399,6 +413,66 @@ func TestAnAudiobooksListTakesEveryPartAndStopsAtAGap(t *testing.T) {
 	}
 }
 
+// A part the listing left out over a bot check, which is about the
+// server's address, is asked for all the same: the book does not end
+// without it, on the run that listed it or on one that goes by that list.
+// One left out over a wall that may be its own is passed over as before.
+func TestAnAudiobookAsksForAPartABotCheckHeldBackAtTheListing(t *testing.T) {
+	t.Parallel()
+	src := newMix(t, "one", "two", "three", "four")
+	src.out["two"], src.fails["one"], src.out["four"] = botCheck, botCheck, signInWall
+	ctx, svc, uc := mixFixture(t, src)
+	id := acquireMix(t, ctx, svc, uc, "audiobook", "", nil)
+	if row := storedTask(t, ctx, svc, id); row.State != taskStateRunning || row.ErrorParams != `{"reason":"bot-check"}` {
+		t.Fatalf("task = %s, %s (error %q), want it waiting out the bot check", row.State, row.ErrorParams, row.Error)
+	}
+	src.set(func() { src.fails = map[string]error{} })
+	drainTaskAt(t, ctx, svc, time.Now().Add(24*time.Hour))
+	if row := storedTask(t, ctx, svc, id); row.State != taskStateDone {
+		t.Fatalf("task = %s (error %q), want it done", row.State, row.Error)
+	}
+	if got, want := src.fetched(), map[string]int{"one": 2, "two": 1, "three": 1}; !maps.Equal(got, want) {
+		t.Errorf("fetched %v, want every part but the one behind its own wall: %v", got, want)
+	}
+	if n := src.lists.Load(); n != 1 {
+		t.Errorf("the source was asked for its list %d times, want once", n)
+	}
+}
+
+// A part asked for over a bot check at its lookup that the source then
+// refuses is passed over as the listing would have left it out: the rest
+// of the book downloads, the part unnamed, and the book lands with its
+// parts.
+func TestAnAudiobookPassesOverAPartItsLookupWouldHaveLeftOut(t *testing.T) {
+	t.Parallel()
+	for name, refusal := range map[string]error{"on a verdict": verdict(waxtap.ErrMembersOnly), "at a wall of its own": signInWall} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			src := newMix(t, "one", "two", "three")
+			src.out["two"], src.fails["two"] = botCheck, refusal
+			ctx, svc, uc := mixFixture(t, src)
+			id := acquireMix(t, ctx, svc, uc, "audiobook", "", nil)
+			row := storedTask(t, ctx, svc, id)
+			entries := taskParamsOf(&row).Entries
+			if row.State != taskStateDone || len(entries) != 1 {
+				t.Fatalf("task = %s with entries %v (error %q), want it done with the book's one entry", row.State, entries, row.Error)
+			}
+			if _, sum := summaryOf(t, ctx, svc, id); sum.Skipped != nil {
+				t.Errorf("the book names %v as skipped, want nothing named", sum.Skipped)
+			}
+			if got, want := src.fetched(), map[string]int{"one": 1, "two": 1, "three": 1}; !maps.Equal(got, want) {
+				t.Errorf("fetched %v, want each part asked for once: %v", got, want)
+			}
+			if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, entries[0], "as-is", "", "", nil); err != nil {
+				t.Fatalf("taking the book as it is: %v", err)
+			}
+			if got := bookRates(t, ctx, svc, landedBook(t, ctx, svc, entries[0]).PID); len(got) != 2 {
+				t.Errorf("the book holds files at %v, want its two parts", got)
+			}
+		})
+	}
+}
+
 // A video the source will not deliver is skipped and named, in list order
 // with those the listing left out, and the rest download.
 func TestAListGoesOnPastWhatTheSourceWillNotDeliver(t *testing.T) {
@@ -480,10 +554,10 @@ func TestADownloadsNoticeBoundsTheVideosItNames(t *testing.T) {
 	}
 }
 
-// A sign-in wall is what a bot check answers as well as a warning about one
-// video's content, so at the listing it is no verdict: the video is asked
-// for. Met by one video among others that download it is that video's own,
-// which is skipped.
+// A sign-in wall that does not say why may be a bot check as well as a
+// warning about one video's content, so at the listing it is no verdict:
+// the video is asked for. Met by one video among others that download it is
+// that video's own, which is skipped.
 func TestAListAsksForWhatASignInWallHeldBackAtTheListing(t *testing.T) {
 	t.Parallel()
 	for name, walled := range map[string]bool{"the lookup's alone": false, "the video's own": true} {
@@ -584,6 +658,82 @@ func TestAListWaitsOutASignInWallTwoInARowMeet(t *testing.T) {
 	}
 }
 
+// A bot check is about the server's address, whichever video meets it and
+// however many download around it: the list waits at the first, saying so
+// and not that a video is private. One that stays fails the list as held
+// back, with what staged.
+func TestAListWaitsOutABotCheck(t *testing.T) {
+	t.Parallel()
+	for name, lifts := range map[string]bool{"it lifts": true, "it stays": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			src := newMix(t, "one", "two", "three")
+			src.fails["two"] = botCheck
+			ctx, svc, uc := mixFixture(t, src)
+			id := acquireMix(t, ctx, svc, uc, "music", "", nil)
+			at := time.Now()
+			for wait := 1; wait <= toolSourceWaits; wait++ {
+				row := storedTask(t, ctx, svc, id)
+				if row.State != taskStateRunning || row.WaitReason != "source-retry" || row.ErrorParams != `{"reason":"bot-check"}` {
+					t.Fatalf("run %d: task = %s waiting on %q, %s (error %q), want it waiting out the bot check",
+						wait, row.State, row.WaitReason, row.ErrorParams, row.Error)
+				}
+				if got := src.fetched(); got["one"] != 1 || got["three"] != 0 {
+					t.Fatalf("run %d fetched %v, want it stopped at the check", wait, got)
+				}
+				if lifts {
+					src.set(func() { src.fails = map[string]error{} })
+				}
+				at = at.Add(24 * time.Hour)
+				drainTaskAt(t, ctx, svc, at)
+				if lifts {
+					wantLeftOut(t, ctx, svc, id, 0)
+					return
+				}
+			}
+			row := storedTask(t, ctx, svc, id)
+			if row.State != taskStateFailed || row.ErrorParams != `{"reason":"bot-check"}` ||
+				!strings.Contains(row.Error, "1 of 3 items staged before: "+sourceReasons[reasonBotCheck].sentence) {
+				t.Errorf("task = %s, %s (error %q), want it failed as held back, saying what staged", row.State, row.ErrorParams, row.Error)
+			}
+			if got := src.fetched(); got["three"] != 0 {
+				t.Errorf("fetched %v past the check", got)
+			}
+		})
+	}
+}
+
+// A download reads its list once: a run that waited on the source goes by
+// what the first one listed and looked up, and the end of the download lets
+// that go.
+func TestALaterRunGoesByTheListTheFirstRead(t *testing.T) {
+	t.Parallel()
+	src := newMix(t, "one", "two", "three")
+	src.out["three"] = waxtap.ErrMembersOnly
+	src.fails["two"] = verdict(&url.Error{Op: "Get", URL: "https://rr1.example/videoplayback", Err: tapStall{}})
+	ctx, svc, uc := mixFixture(t, src)
+	id := acquireMix(t, ctx, svc, uc, "music", "", nil)
+	if row := storedTask(t, ctx, svc, id); row.State != taskStateRunning || row.WaitReason != "source-retry" {
+		t.Fatalf("task = %s waiting on %q (error %q), want it waiting", row.State, row.WaitReason, row.Error)
+	}
+	if svc.Tools.keptListing(id) == nil {
+		t.Fatal("nothing is kept of the list while its download waits")
+	}
+	// What the source would say now is not asked.
+	src.set(func() { src.fails, src.out = map[string]error{}, map[string]error{} })
+	drainTaskAt(t, ctx, svc, time.Now().Add(24*time.Hour))
+	wantLeftOut(t, ctx, svc, id, 0, "three")
+	if n := src.lists.Load(); n != 1 {
+		t.Errorf("the source was asked for its list %d times, want once", n)
+	}
+	if got := src.fetched(); got["one"] != 1 || got["two"] != 2 || got["three"] != 0 {
+		t.Errorf("fetched %v, want only what was left of the first list", got)
+	}
+	if svc.Tools.keptListing(id) != nil {
+		t.Error("the list is still kept after its download ended")
+	}
+}
+
 // A video past its own time bound is the video's trouble: skipped too.
 func TestAListSkipsAVideoThatRunsOutItsBound(t *testing.T) {
 	t.Parallel()
@@ -671,14 +821,15 @@ func TestAListWaitsOutPassingTroubleAndSkipsItOnlyAtTheEnd(t *testing.T) {
 	}
 }
 
-// On that last run two passing failures in a row, or a throttle, still
-// stop the list, which fails saying what staged.
+// On that last run two passing failures in a row, a throttle or a bot
+// check still stop the list, which fails saying what staged.
 func TestALastRunStopsAtTroubleThatIsNotOneVideos(t *testing.T) {
 	t.Parallel()
 	stall := verdict(&url.Error{Op: "Get", URL: "https://rr1.example/videoplayback", Err: tapStall{}})
 	for reason, fails := range map[string]map[string]error{
 		reasonTimedOut:    {"two": stall, "three": stall},
 		reasonRateLimited: {"two": verdict(waxtap.ErrRateLimited)},
+		reasonBotCheck:    {"two": botCheck},
 	} {
 		t.Run(reason, func(t *testing.T) {
 			t.Parallel()

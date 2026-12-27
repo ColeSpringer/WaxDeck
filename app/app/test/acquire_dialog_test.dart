@@ -431,6 +431,7 @@ void main() {
           'no-audio': l10n.errorSourceNoAudio,
           'unsupported-url': l10n.errorSourceUnsupportedUrl,
           'rate-limited': l10n.errorSourceRateLimited,
+          'bot-check': l10n.errorSourceBotCheck,
           'source-broken': l10n.errorSourceBroken,
           'timed-out': l10n.errorSourceTimedOut,
         };

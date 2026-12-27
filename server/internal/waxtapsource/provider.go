@@ -47,9 +47,10 @@ type Config struct {
 	WorkDir string
 
 	// SealBaseURL, when set, points at a WaxSeal-style sidecar that mints PO
-	// tokens and attested player contexts. The provider then forces WaxTap's
-	// "web" client so streams run under the attested session. SealAPIKey is the
-	// optional X-API-Key header value for that sidecar.
+	// tokens and attested player contexts. WaxTap then asks it first for a
+	// download's stream and goes on to its own clients where it fails; a
+	// lookup, the one before each download included, asks those clients.
+	// SealAPIKey is the optional X-API-Key header value for that sidecar.
 	SealBaseURL string
 	SealAPIKey  string
 
@@ -161,32 +162,40 @@ func New(cfg Config) (*Provider, error) {
 		log = slog.New(slog.DiscardHandler)
 	}
 
-	opts := waxtap.Options{
-		HTTPClient: tapClient(cfg.Pacer, http.DefaultTransport),
-		Logger:     log,
-		TempDir:    cfg.WorkDir,
-		Timeouts:   tapTimeouts,
-	}
-	if cfg.SealBaseURL != "" {
-		pot, err := waxtap.NewSidecarPOTokenProvider(cfg.SealBaseURL, waxtap.WithSidecarAPIKey(cfg.SealAPIKey))
-		if err != nil {
-			return nil, fmt.Errorf("waxtapsource: PO-token sidecar: %w", err)
-		}
-		pcp, err := waxtap.NewSidecarPlayerContextProvider(cfg.SealBaseURL, waxtap.WithSidecarAPIKey(cfg.SealAPIKey))
-		if err != nil {
-			return nil, fmt.Errorf("waxtapsource: player-context sidecar: %w", err)
-		}
-		opts.POTokenProvider = pot
-		opts.PlayerContextProvider = pcp
-		// The attested context and its tokens are minted for the WEB client, so
-		// force a uniform web chain.
-		opts.Client = "web"
+	opts, err := tapOptions(cfg, log)
+	if err != nil {
+		return nil, err
 	}
 	client, err := waxtap.New(opts)
 	if err != nil {
 		return nil, fmt.Errorf("waxtapsource: waxtap client: %w", err)
 	}
 	return newProvider(client, cfg, log, categories), nil
+}
+
+// tapOptions is the WaxTap client cfg asks for. No client is forced beside
+// a sidecar: WaxTap asks it for a download's context first, and its own
+// clients, which need no sidecar, deliver where that fails.
+func tapOptions(cfg Config, log *slog.Logger) (waxtap.Options, error) {
+	opts := waxtap.Options{
+		HTTPClient: tapClient(cfg.Pacer, http.DefaultTransport),
+		Logger:     log,
+		TempDir:    cfg.WorkDir,
+		Timeouts:   tapTimeouts,
+	}
+	if cfg.SealBaseURL == "" {
+		return opts, nil
+	}
+	pot, err := waxtap.NewSidecarPOTokenProvider(cfg.SealBaseURL, waxtap.WithSidecarAPIKey(cfg.SealAPIKey))
+	if err != nil {
+		return opts, fmt.Errorf("waxtapsource: PO-token sidecar: %w", err)
+	}
+	pcp, err := waxtap.NewSidecarPlayerContextProvider(cfg.SealBaseURL, waxtap.WithSidecarAPIKey(cfg.SealAPIKey))
+	if err != nil {
+		return opts, fmt.Errorf("waxtapsource: player-context sidecar: %w", err)
+	}
+	opts.POTokenProvider, opts.PlayerContextProvider = pot, pcp
+	return opts, nil
 }
 
 // tapClient is WaxTap's default client, a cookie jar over base, with the audio
@@ -1240,8 +1249,8 @@ func (p *Provider) beyond(ctx context.Context, url string, known map[string]sync
 				more.found = append(more.found, airedEntry{id: e.VideoID, video: e.Video, older: old[e.VideoID]})
 				listed.note(e.VideoID, listedCataloged)
 				continue
-			case errors.Is(ferr, waxtap.ErrTemporarilyUnavailable):
-				putOff(e) // the pass was, which says nothing of the video
+			case errors.Is(ferr, waxtap.ErrTemporarilyUnavailable), botChecked(ferr):
+				putOff(e) // the pass was, or the address is, which says nothing of the video
 				continue
 			case settledVerdict(ferr):
 				listed.note(e.VideoID, listedSettled)

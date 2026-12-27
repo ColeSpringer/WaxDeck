@@ -42,6 +42,13 @@ type failingLister struct {
 	fail   string
 	err    error
 	healed atomic.Bool
+	// snaps counts the listings asked of it.
+	snaps atomic.Int32
+}
+
+func (s *failingLister) PlaylistSnapshot(ctx context.Context, id string, opts syncsource.SnapshotOptions) (*syncsource.PlaylistSnapshot, error) {
+	s.snaps.Add(1)
+	return s.stallingLister.PlaylistSnapshot(ctx, id, opts)
 }
 
 func (s *failingLister) FetchWith(ctx context.Context, req source.FetchRequest, w io.Writer, opts syncsource.FetchOptions) (*source.FetchResult, error) {
@@ -69,8 +76,8 @@ func syncSummary(t *testing.T, ctx context.Context, svc *Library, id string) map
 
 // Two items in a row the link or the bridge failed on mid-sync stop the
 // batch and the sync waits to try again, neither given up on; a throttle
-// stops it at once; a lone item that failed in passing is skipped and
-// counted unavailable, and the batch goes on.
+// or a bot check stops it at once; a lone item that failed in passing is
+// skipped and counted unavailable, and the batch goes on.
 func TestASyncWaitsOutTheLinkAndSkipsWhatTheSourceRefuses(t *testing.T) {
 	t.Parallel()
 	stall := catalogerr.Wrap(catalogerr.CodeIO, "fetch", &url.Error{Op: "Get", URL: "https://rr1.example/videoplayback", Err: tapStall{}})
@@ -82,6 +89,7 @@ func TestASyncWaitsOutTheLinkAndSkipsWhatTheSourceRefuses(t *testing.T) {
 		"timed out twice":      {stall, "one,two", "source-retry", reasonTimedOut},
 		"unreachable twice":    {&url.Error{Op: "Get", URL: "https://rr1.example/videoplayback", Err: io.ErrUnexpectedEOF}, "one,two", "source-retry", reasonUnreachable},
 		"rate limited at once": {waxtap.ErrRateLimited, "two", "rate-limited", reasonRateLimited},
+		"bot checked at once":  {botCheck, "two", "source-retry", reasonBotCheck},
 		// YouTube refusing the bridge's streams, and WaxSeal refusing its
 		// tokens, as WaxTap reports each.
 		"stream refused twice": {&waxtap.HTTPStatusError{StatusCode: 403, Status: "403 Forbidden",
@@ -115,6 +123,10 @@ func TestASyncWaitsOutTheLinkAndSkipsWhatTheSourceRefuses(t *testing.T) {
 			if sum := syncSummary(t, ctx, svc, task.ID); sum["unavailable"] != 0 {
 				t.Errorf("the retried sync reads %v, want nothing unavailable", sum)
 			}
+			// The run after the wait goes by the list the first one read.
+			if n := src.snaps.Load(); n != 1 {
+				t.Errorf("the source was asked for its list %d times, want once", n)
+			}
 		})
 	}
 	t.Run("one bad video between good ones", func(t *testing.T) {
@@ -145,6 +157,77 @@ func TestASyncWaitsOutTheLinkAndSkipsWhatTheSourceRefuses(t *testing.T) {
 			t.Errorf("the sync reads %v, want the refused item skipped as unavailable and the rest queued", sum)
 		}
 	})
+}
+
+// Sync now asks the source again, of a sync waiting to try again too: a
+// video added since its last run listed comes with that press, made while
+// the sync waits or as its run was reading the list.
+func TestSyncNowReadsTheSourceAgainForAWaitingSync(t *testing.T) {
+	t.Parallel()
+	for name, reading := range map[string]bool{"pressed while it waits": false, "pressed as a run reads the list": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			src := newMix(t, "one", "two", "three")
+			src.list = []string{"one", "two"}
+			src.fails["two"] = verdict(waxtap.ErrRateLimited)
+			ctx, svc, uc := mixFixture(t, src)
+			pid := bindMix(t, ctx, svc, uc)
+			task, err := svc.Playlists.SyncPlaylistSourceNow(ctx, uc, pid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			press := func() {
+				src.set(func() { src.list, src.listed = []string{"one", "two", "three"}, nil })
+				again, err := svc.Playlists.SyncPlaylistSourceNow(ctx, uc, pid)
+				if err != nil || again.ID != task.ID {
+					t.Errorf("the press answered %q, %v; want the sync %q", again.ID, err, task.ID)
+				}
+			}
+			if reading {
+				src.set(func() { src.listed = press })
+			}
+			drainOnce(t, ctx, svc)
+			if row := storedTask(t, ctx, svc, task.ID); row.State != taskStateRunning || row.WaitReason != "rate-limited" {
+				t.Fatalf("sync = %s waiting on %q (error %q), want it waiting", row.State, row.WaitReason, row.Error)
+			}
+			if !reading {
+				press()
+			}
+			src.set(func() { src.fails = map[string]error{} })
+			drainTaskAt(t, ctx, svc, time.Now().Add(24*time.Hour))
+			syncSummary(t, ctx, svc, task.ID)
+			if got := src.fetched(); got["three"] != 1 {
+				t.Errorf("fetched %v, want the video added since the first listing", got)
+			}
+		})
+	}
+}
+
+// An empty answer refuses a mirror's run and is not what the next try goes
+// by: that one reads the source again, and goes on when it answers in full.
+func TestAnEmptyAnswerIsAskedForAgain(t *testing.T) {
+	t.Parallel()
+	src := newMix(t, "one", "two")
+	ctx, svc, uc := mixFixture(t, src)
+	pid := playlistAs(t, ctx, svc, uc, "Mirrored", "private", nil)
+	if _, err := svc.Playlists.SetPlaylistSource(ctx, uc, pid, PlaylistSourceUpdateDTO{URL: mixLink, Mode: "mirror", IntervalHours: 1, NamesSource: true}); err != nil {
+		t.Fatal(err)
+	}
+	syncMix(t, ctx, svc, uc, pid)
+	src.set(func() { src.list = nil })
+	task, err := svc.Playlists.SyncPlaylistSourceNow(ctx, uc, pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drainOnce(t, ctx, svc)
+	if row := storedTask(t, ctx, svc, task.ID); row.State != taskStateRunning || !strings.Contains(row.Error, "listed no entries") {
+		t.Fatalf("sync = %s (error %q), want it waiting to try again over the empty answer", row.State, row.Error)
+	}
+	src.set(func() { src.list = []string{"one", "two"} })
+	drainTaskAt(t, ctx, svc, time.Now().Add(24*time.Hour))
+	if row := storedTask(t, ctx, svc, task.ID); row.State != taskStateDone {
+		t.Errorf("sync = %s (error %q), want it done once the source answers in full", row.State, row.Error)
+	}
 }
 
 // droppingLister lists without "one" once drop is set.

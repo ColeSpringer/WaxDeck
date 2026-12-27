@@ -57,6 +57,9 @@ type fakeTap struct {
 	// lastReq is the request the provider built, for the tests that are
 	// about the spec rather than about the bytes.
 	lastReq waxtap.Request
+	// cards is what a download's own read of a video's page states of its
+	// music, which a lookup does not bring.
+	cards map[string]*waxtap.Music
 	// lastEnum is the options the provider asked enumeration with.
 	lastEnum waxtap.EnumerateOptions
 	// enumErr, when set, fails every listing, and listErr those that look
@@ -196,20 +199,29 @@ func (f *fakeTap) Download(_ context.Context, req waxtap.Request) (*waxtap.Resul
 		return nil, err
 	}
 	id := strings.TrimPrefix(req.URL, "https://www.youtube.com/watch?v=")
-	return &waxtap.Result{
+	res := &waxtap.Result{
 		VideoID:      id,
 		Title:        "video " + id,
 		OutputPath:   path,
 		OutputFormat: waxtap.Format{Extension: strings.TrimPrefix(filepath.Ext(path), ".")},
 		Warnings:     f.warnings,
-	}, nil
+	}
+	// The real client attaches what it read of the video when asked, the
+	// page's Music card only where the request has it read the page.
+	if req.IncludeMetadata {
+		res.Metadata = &waxtap.VideoMetadata{}
+		if req.FullMetadata {
+			res.Metadata.Music = f.cards[id]
+		}
+	}
+	return res, nil
 }
 
 // vid returns a deterministic 11-character video id for entry n.
 func vid(n int) string { return fmt.Sprintf("vid%08d", n) }
 
-// webLadder is the thumbnail ladder the WEB client, which WaxDeck runs with
-// WaxSeal, lists for a video with no HD render: hqdefault at signed resizes,
+// webLadder is the thumbnail ladder the WEB client lists for a video with
+// no HD render: hqdefault at signed resizes,
 // largest first, which i.ytimg.com answers as WebP or AVIF.
 func webLadder(id string) []waxtap.Thumbnail {
 	signed := "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg?sqp=-oaymwEcCNACELwBSFXyq4qpAw4IARUAAIhCGAFwAcABBg==&rs=AOn4CLD"
@@ -1939,6 +1951,7 @@ func TestFetchStampsProvenanceOnRealContainer(t *testing.T) {
 		author   string
 		title    string
 		stated   *waxtap.Music // what WaxTap read from the description
+		card     *waxtap.Music // what the download read off the video's page
 		music    bool          // FetchWith{Music: true}; otherwise plain Fetch
 		embedOff bool
 		want     want
@@ -1986,6 +1999,10 @@ func TestFetchStampsProvenanceOnRealContainer(t *testing.T) {
 		{name: "a Music card's artist stands over the channel's name", author: "Queen Official", title: "Queen - Innuendo (Official Video)", music: true,
 			stated: &waxtap.Music{Title: "Innuendo", Artists: []string{"Queen"}, Source: waxtap.MusicFromWatchPage},
 			want:   want{artist: []string{"Queen"}, title: "Queen - Innuendo"}},
+		// No lookup brings the card: the download reads the page for it.
+		{name: "a Music card only the download read stands too", author: "Queen Official", title: "Queen - Innuendo (Official Video)", music: true,
+			card: &waxtap.Music{Title: "Innuendo", Artists: []string{"Queen"}, Source: waxtap.MusicFromWatchPage},
+			want: want{artist: []string{"Queen"}, title: "Queen - Innuendo"}},
 		{name: "a podcast fetch keeps its title and ignores the description", author: "Pod Channel - Topic", title: "Episode 5 (Official Video)",
 			stated: underPressure(true),
 			want:   want{artist: []string{"Pod Channel"}, title: "Episode 5 (Official Video)"}},
@@ -2013,7 +2030,7 @@ func TestFetchStampsProvenanceOnRealContainer(t *testing.T) {
 			v := f.infos[vid(1)]
 			v.Formats = audioFormats()
 			v.Author, v.Title, v.Music = tc.author, tc.title, tc.stated
-			f.payload = payload
+			f.payload, f.cards = payload, map[string]*waxtap.Music{vid(1): tc.card}
 			p := testProviderWith(t, f, nil, func(c *Config) { c.EmbedMetadata = !tc.embedOff })
 
 			var sink bytes.Buffer
@@ -2029,6 +2046,11 @@ func TestFetchStampsProvenanceOnRealContainer(t *testing.T) {
 			}
 			if res.Bytes != int64(sink.Len()) {
 				t.Errorf("Bytes = %d, sink has %d", res.Bytes, sink.Len())
+			}
+			// The page is read for what the embed writes, whichever client
+			// delivers, and not where nothing is embedded.
+			if got := f.lastReq.FullMetadata; got == tc.embedOff {
+				t.Errorf("FullMetadata = %v with the embed off: %v", got, tc.embedOff)
 			}
 			doc, err := waxlabel.Parse(context.Background(), waxlabel.BytesSource(sink.Bytes()))
 			if err != nil {

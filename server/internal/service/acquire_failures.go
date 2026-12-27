@@ -36,6 +36,7 @@ const (
 	reasonUnsupportedURL      = syncsource.ReasonUnsupportedURL
 
 	reasonRateLimited  = "rate-limited"
+	reasonBotCheck     = "bot-check"
 	reasonSourceBroken = "source-broken"
 	reasonTimedOut     = "timed-out"
 )
@@ -60,6 +61,7 @@ var sourceReasons = map[string]struct {
 	reasonNoAudio:             {"The video has no audio to download.", true},
 	reasonUnsupportedURL:      {"The link is not a video, playlist or channel the source can read.", true},
 	reasonRateLimited:         {"The source is limiting requests; try again later.", false},
+	reasonBotCheck:            {"The source takes this server for a bot and is holding it back for a while; try again later.", false},
 	reasonSourceBroken:        {"The bridge to the source needs maintenance.", false},
 	reasonTimedOut:            {"The source did not answer in time.", false},
 	reasonUnreachable:         {"The source could not be reached, or the connection broke off.", false},
@@ -93,9 +95,13 @@ func acquireReason(err error) (reason string, permanent bool) {
 		// availability sentinel the throttle answered with.
 		return reasonRateLimited, false
 	case is(waxtap.ErrLoginRequired):
-		// A sign-in wall is also what a bot check or a content check
-		// answers, so it waits; the private form and the age gate WaxTap
-		// tells apart are verdicts below.
+		// The bot check is about the server's address. Any other sign-in
+		// wall is also what a content check answers, so it waits; the
+		// private form and the age gate WaxTap tells apart are verdicts
+		// below.
+		if botChecked(err) {
+			return reasonBotCheck, false
+		}
 		return reasonVideoPrivate, false
 	}
 	reason = acquireVerdictOf(err, is)
@@ -124,20 +130,27 @@ func acquireReason(err error) (reason string, permanent bool) {
 	return reason, sourceReasons[reason].permanent
 }
 
+// botChecked reports YouTube's bot check in a sign-in wall.
+func botChecked(err error) bool {
+	wall, ok := errors.AsType[*waxtap.PlayabilityError](err)
+	return ok && syncsource.BotCheck(wall.Reason)
+}
+
 // sourceTrouble reports a failure that is the link's, the source's or the
 // bridge's passing trouble rather than the item's: what a run waits out.
 // A broken bridge is WaxTap's maintenance signal or YouTube refusing the
-// bridge, which fails every item alike.
+// bridge, which fails every item alike, as a bot check does.
 func sourceTrouble(err error) bool {
 	switch reason, _ := acquireReason(err); reason {
-	case reasonTimedOut, reasonUnreachable, reasonRateLimited, reasonSourceBroken:
+	case reasonTimedOut, reasonUnreachable, reasonRateLimited, reasonBotCheck, reasonSourceBroken:
 		return true
 	}
 	return false
 }
 
-// signInWalled reports a source asking for a sign-in, which is the answer of
-// a warning about one video's content and of a bot check alike.
+// signInWalled reports a source asking for a sign-in in words that do not
+// say why: the answer of a warning about one video's content, and of a bot
+// check worded another way.
 func signInWalled(err error) bool {
 	reason, verdict := acquireReason(err)
 	return reason == reasonVideoPrivate && !verdict
@@ -149,10 +162,11 @@ func refusedForGood(err error) bool {
 	return verdict
 }
 
-// sourceThrottled reports a source asking to be left alone for a while.
+// sourceThrottled reports a source asking to be left alone for a while, or
+// holding the server back as a bot.
 func sourceThrottled(err error) bool {
 	reason, _ := acquireReason(err)
-	return reason == reasonRateLimited
+	return reason == reasonRateLimited || reason == reasonBotCheck
 }
 
 // sourceUnreachable reports a source that could not be reached or broke

@@ -79,6 +79,7 @@
   "errorReviewDecided": "Esta entrada ya estaba decidida.",
   "errorServiceUnreachable": "Un servicio externo necesario no ha respondido. Inténtalo más tarde.",
   "errorSourceAgeRestricted": "Ese vídeo tiene restricción de edad, así que no se puede descargar.",
+  "errorSourceBotCheck": "La fuente toma este servidor por un bot y lo retiene durante un tiempo. Inténtalo más tarde.",
   "errorSourceBroken": "El enlace con esa fuente necesita mantenimiento. Pregunta a quien administra este servidor.",
   "errorSourceLive": "Es un vídeo en directo. Inténtalo de nuevo cuando termine.",
   "errorSourceMembersOnly": "Ese vídeo es solo para miembros de su canal o de YouTube Premium.",

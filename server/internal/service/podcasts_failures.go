@@ -272,7 +272,8 @@ func sourceReason(err error) (string, bool) {
 // can say (a throttle, a page shape its parser does not know) is the
 // host's trouble and left to pass, and so is a status other than gone:
 // YouTube refusing the bridge's requests, a stream most often, which no
-// login mends.
+// login mends. Nor does one mend its bot check, which asks for a sign-in
+// and is about the server's address.
 func tapReason(err error) (string, bool) {
 	var status *waxtap.HTTPStatusError
 	switch {
@@ -287,6 +288,8 @@ func tapReason(err error) (string, bool) {
 		errors.Is(err, waxtap.ErrInvalidVideoID), errors.Is(err, waxtap.ErrVideoIDTooShort),
 		errors.Is(err, waxtap.ErrVideoIDTooLong), errors.Is(err, waxtap.ErrPlaylistEmpty):
 		return reasonNotAFeed, true
+	case botChecked(err):
+		return reasonHostError, true
 	case errors.Is(err, waxtap.ErrLoginRequired), errors.Is(err, waxtap.ErrMembersOnly),
 		errors.Is(err, waxtap.ErrAgeRestricted), errors.Is(err, waxtap.ErrGeoBlocked),
 		errors.Is(err, waxtap.ErrVideoRestricted):

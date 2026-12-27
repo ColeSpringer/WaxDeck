@@ -3463,7 +3463,7 @@
   },
   "adminSidecarRefused": "Refused by YouTube",
   "@adminSidecarRefused": {
-    "description": "YouTube sidecar tile value: YouTube keeps refusing the sidecar's sessions, so downloads fall back to lower quality or fail."
+    "description": "YouTube sidecar tile value: YouTube keeps refusing the sidecar's sessions, so downloads go through YouTube without it, where the same address may be refused as well."
   },
   "adminSidecarRefusedNextDownload": "Tries again on the next download",
   "@adminSidecarRefusedNextDownload": {

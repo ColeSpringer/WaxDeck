@@ -12,6 +12,25 @@ import (
 	"github.com/colespringer/waxdeck/server/internal/pace"
 )
 
+// A sidecar is asked first and not alone: with a client forced beside it, a
+// video the sidecar refuses fails where WaxTap's own clients deliver it.
+func TestASidecarForcesNoClient(t *testing.T) {
+	t.Parallel()
+	opts, err := tapOptions(Config{WorkDir: t.TempDir(), SealBaseURL: "http://127.0.0.1:4416", SealAPIKey: "key"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.Client != "" {
+		t.Errorf("client forced to %q beside the sidecar, want WaxTap's own chain behind it", opts.Client)
+	}
+	if opts.POTokenProvider == nil || opts.PlayerContextProvider == nil {
+		t.Error("the sidecar is not asked for tokens and contexts")
+	}
+	if opts, err = tapOptions(Config{WorkDir: t.TempDir()}, nil); err != nil || opts.POTokenProvider != nil || opts.PlayerContextProvider != nil {
+		t.Errorf("options without a sidecar = %+v, %v; want none asked", opts, err)
+	}
+}
+
 // answers sends every request 100 KB.
 type answers struct{}
 

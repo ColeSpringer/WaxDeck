@@ -41,6 +41,12 @@ type Tools struct {
 	// retire pass leaves whatever their leases say, and what each is doing.
 	toolRunsMu sync.Mutex
 	toolRuns   map[string]*taskRun
+	// listings are what the runs of acquisitions and syncs read of their
+	// sources' lists, by task, for their later runs (keepListing), and
+	// relist the tasks whose next run reads its source again (listAgain).
+	listingsMu sync.Mutex
+	listings   map[string]any
+	relist     map[string]bool
 	// settleLocks keep two settles of one ended task (its cancel or
 	// retire, the startup pass, a clear) from running side by side, one
 	// lock a task, so no settle waits on another task's.

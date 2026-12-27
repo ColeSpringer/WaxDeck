@@ -302,6 +302,38 @@ func queuedTasks(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx) [
 	return tasks
 }
 
+// YouTube asks for a sign-in over several things. Its bot check says so, in
+// words about the server's address and with either apostrophe, and is not
+// a video that needs a sign-in; a wall that says another thing, or nothing,
+// may be the video's own. Neither is a verdict.
+func TestABotCheckIsToldFromAnotherSignInWall(t *testing.T) {
+	t.Parallel()
+	wall := func(status, reason string) error {
+		return &waxtap.PlayabilityError{Status: status, Reason: reason, Sentinel: waxtap.ErrLoginRequired}
+	}
+	for name, tc := range map[string]struct {
+		err    error
+		reason string
+	}{
+		"the bot check":           {wall("LOGIN_REQUIRED", "Sign in to confirm you\u2019re not a bot"), reasonBotCheck},
+		"typed with a plain mark": {wall("LOGIN_REQUIRED", "Sign in to confirm you're not a bot"), reasonBotCheck},
+		"as a download ends on it": {fmt.Errorf("%w (tried web_context, profile:0)",
+			wall("LOGIN_REQUIRED", "Sign in to confirm you\u2019re not a bot")), reasonBotCheck},
+		"through the catalog":  {catalogerr.Wrap(catalogerr.CodeIO, "fetch", wall("LOGIN_REQUIRED", "Sign in to confirm you\u2019re not a bot")), reasonBotCheck},
+		"a warning on content": {wall("CONTENT_CHECK_REQUIRED", "The following content may contain suicide or self-harm topics."), reasonVideoPrivate},
+		"a wall with no words": {wall("LOGIN_REQUIRED", ""), reasonVideoPrivate},
+		"the bare sentinel":    {waxtap.ErrLoginRequired, reasonVideoPrivate},
+	} {
+		reason, verdict := acquireReason(tc.err)
+		if reason != tc.reason || verdict {
+			t.Errorf("%s: reason %q, verdict %v; want %q and no verdict", name, reason, verdict, tc.reason)
+		}
+		if got := sourceThrottled(tc.err); got != (tc.reason == reasonBotCheck) {
+			t.Errorf("%s: read as holding the server back: %v", name, got)
+		}
+	}
+}
+
 // Each verdict the source can give about a link refuses it at once, with
 // the reason a client words, and queues nothing.
 func TestEachSourceVerdictRefusesTheAcquisition(t *testing.T) {

@@ -699,34 +699,6 @@ Every entry carries a gate tag saying what actually blocks it:
   timing is measured beside whatever else the runner is doing. Wanted:
   a budget for each, set from the spread a run of green CI builds shows.
   Unblocked by enough CI runs to see that spread.
-- `[upstream]` **A stalled WaxSeal takes YouTube downloads down with
-  it.** `waxtapsource.New` sets `opts.Client = "web"` whenever a WaxSeal
-  is configured, which leaves WaxTap's fallback the WEB client alone, and
-  that one needs a stream token WaxSeal gets by playing the same video.
-  WaxTap tries WaxSeal's context first with no client forced too, and
-  then has clients that need no WaxSeal. Tried on 2026-12-27 with
-  WaxTap's command line and a context that always failed: with none
-  forced, a song came through VISIONOS in 2 s. Waits, by the owner's
-  call, for the WaxSeal fix (upstream-requests.md, "A video that seems to
-  open on an ad is refused as unconfirmed"). Then: drop the forced client
-  and its two comments, and download a playlist through WaxDeck with
-  WaxSeal up and with it failing. Check first what lookups lose, since
-  `Info` would then answer from VISIONOS: a WEB one brought the publish
-  date and the Music card the artist tags read, and a VISIONOS one, of
-  another video, brought no publish date. Meanwhile: a server can run
-  without WaxSeal (`WAXDECK_SEAL=0` and an empty `WAXDECK_SEAL_URL`).
-- `[in-repo]` **YouTube's bot check reads as a private video, and a
-  failing playlist asks for more of them.** `acquireReason` answers
-  `video-private` for every `waxtap.ErrLoginRequired`, so "Sign in to
-  confirm you're not a bot", which is about the server's address and
-  passes, tells the person that a public video needs a sign-in. The
-  `PlayabilityError` carries YouTube's sentence, which tells the two
-  apart. A playlist download whose first video fails in passing also
-  waits and starts over up to three times, and each run looks up as many
-  as 25 of its videos again before it downloads one. Wanted: a reason of
-  its own for the bot check, worded as YouTube holding the server back
-  for a while, and later runs that keep what the first one looked up. To
-  be picked up with the entry above.
 
 ## Discovery and stats
 

@@ -266,6 +266,8 @@ info:
       `not-started` (a premiere or a scheduled stream), `no-audio`,
       `unsupported-url` (not a video, playlist or channel the source can
       read, a Shorts shelf or a mix included), `rate-limited`,
+      `bot-check` (the source takes the server for a bot and holds it
+      back for a while),
       `source-broken` (the bridge to the source needs maintenance),
       `timed-out` (the source did not answer in time, or a download
       sent nothing for too long) or `unreachable` (the source could

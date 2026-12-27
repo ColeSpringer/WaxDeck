@@ -37,7 +37,7 @@ func TestAYouTubeAddressThatNamesNoChannelIsRefused(t *testing.T) {
 // What only YouTube itself can answer, wrapped as the provider and the
 // catalog wrap it: a playlist that is private or gone will not come back,
 // a sign-in wall is a refusal, and only the host's own trouble can pass,
-// its refusing the bridge's requests included.
+// its refusing the bridge's requests and its bot check included.
 func TestFeedFailureReasonOfAYouTubeSource(t *testing.T) {
 	t.Parallel()
 	tap := func(err error) error {
@@ -55,6 +55,7 @@ func TestFeedFailureReasonOfAYouTubeSource(t *testing.T) {
 		{"a Shorts shelf", tap(waxtap.ErrShortsPlaylist), reasonNotAFeed},
 		{"a malformed playlist id", tap(waxtap.ErrInvalidPlaylistID), reasonNotAFeed},
 		{"a sign-in wall", tap(waxtap.ErrLoginRequired), reasonHostRefused},
+		{"a bot check", tap(&waxtap.PlayabilityError{Status: "LOGIN_REQUIRED", Reason: "Sign in to confirm you\u2019re not a bot", Sentinel: waxtap.ErrLoginRequired}), reasonHostError},
 		{"a page YouTube says is gone", tap(&waxtap.HTTPStatusError{StatusCode: 404}), reasonHostMissing},
 		{"YouTube having trouble", tap(&waxtap.HTTPStatusError{StatusCode: 503}), reasonHostError},
 		{"a stream YouTube refused the bridge", tap(&waxtap.HTTPStatusError{StatusCode: 403}), reasonHostError},

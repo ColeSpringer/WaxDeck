@@ -3550,7 +3550,7 @@
   },
   "adminSidecarRefused": "Refused by YouTube",
   "@adminSidecarRefused": {
-    "description": "YouTube sidecar tile value: YouTube keeps refusing the sidecar's sessions, so downloads fall back to lower quality or fail."
+    "description": "YouTube sidecar tile value: YouTube keeps refusing the sidecar's sessions, so downloads go through YouTube without it, where the same address may be refused as well."
   },
   "adminSidecarRefusedNextDownload": "Tries again on the next download",
   "@adminSidecarRefusedNextDownload": {
@@ -7311,6 +7311,10 @@
   "errorSourceAgeRestricted": "That video is age-restricted, so it cannot be downloaded.",
   "@errorSourceAgeRestricted": {
     "description": "Error sentence for the spec code `source-refused` when the params' reason is age-restricted: the video is age-restricted."
+  },
+  "errorSourceBotCheck": "The source takes this server for a bot and is holding it back for a while. Try again later.",
+  "@errorSourceBotCheck": {
+    "description": "Error sentence for the spec code `source-refused` when the params' reason is bot-check: the source, YouTube, answers this server's address with its check for bots, which passes after a while and says nothing about the video."
   },
   "errorSourceBroken": "The bridge to that source needs maintenance. Ask whoever runs this server.",
   "@errorSourceBroken": {

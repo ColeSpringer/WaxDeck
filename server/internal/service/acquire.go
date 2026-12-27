@@ -329,12 +329,12 @@ func normalizeAcquireFormat(format string) (string, bool) {
 // the item after its last track stages or the batch ends, a track with
 // no album as it stages.
 // What staged keeps its entries whatever stops the run, and is recorded,
-// so a later run fetches only what is left. A source's verdict fails the
-// task, but one on a video of a music list, which is skipped and named, as
-// is a sign-in wall one of its videos alone meets; its other failures wait,
-// at most toolSourceWaits times. A run that lets others go first waits for
-// them. A music list also leaves out what the caller holds already
-// (planMusicList).
+// so a later run fetches only what is left, of the list as the first run
+// read it. A source's verdict fails the task, but one on a video of a
+// music list, which is skipped and named, as is a sign-in wall one of its
+// videos alone meets; its other failures wait, at most toolSourceWaits
+// times. A run that lets others go first waits for them. A music list also
+// leaves out what the caller holds already (planMusicList).
 func (l *Ingest) runAcquire(ctx context.Context, t *wdb.ToolTask, p toolTaskParams) ([]string, error) {
 	// However the run ends, its summary names what it opened.
 	defer func() { t.Summary = l.acquireSummary(ctx, t) }()
@@ -621,16 +621,17 @@ func (l *Ingest) acquireFailure(ctx context.Context, t *wdb.ToolTask, err error)
 type batchSkips int
 
 const (
-	// skipNone stops the batch at the first failure.
+	// skipNone stops the batch at the first failure, but for a part the
+	// listing asked for over a bot check and the source then refuses.
 	skipNone batchSkips = iota
 	// skipVerdicts goes on past a video the source will not deliver, one
 	// that ran out its own time and one a sign-in wall held back, unless
 	// the one before it met the wall too.
 	skipVerdicts
 	// skipFailures goes on past every single failure, so an undeliverable
-	// video never starves the entries behind it. A throttle still stops the
-	// batch, and so does a passing failure right after another: two in a
-	// row read as the link's or the bridge's trouble.
+	// video never starves the entries behind it. A throttle or a bot check
+	// still stops the batch, and so does a passing failure right after
+	// another: two in a row read as the link's or the bridge's trouble.
 	skipFailures
 )
 
@@ -665,11 +666,11 @@ func (l *Ingest) fetchAcquireBatch(ctx context.Context, t *wdb.ToolTask, p toolT
 		tried      bool
 		// The item tried before this one failed in passing.
 		lastPassing bool
-		// The item tried before this one, where it met a sign-in wall, and
-		// the wall. YouTube answers a warning about a video's content and a
-		// bot check alike: one video's among others that download is its own,
-		// two in a row are the address's, which passes. So it is recorded once
-		// what follows tells which.
+		// The item tried before this one, where it met a sign-in wall that
+		// does not say why, and the wall. A warning about a video's content
+		// answers so, and a bot check may: one video's among others that
+		// download is its own, two in a row are the address's, which passes.
+		// So it is recorded once what follows tells which.
 		walled  *acquireItem
 		wallErr error
 	)
@@ -755,6 +756,11 @@ func (l *Ingest) fetchAcquireBatch(ctx context.Context, t *wdb.ToolTask, p toolT
 			wall := skips == skipVerdicts && signInWalled(err)
 			goOn := false
 			switch skips {
+			case skipNone:
+				// A part asked for though its lookup met a bot check,
+				// refused now as that lookup would have refused it: left
+				// out, unnamed, as the listing leaves such a part out.
+				goOn = item.leftOut != nil && (verdict || signInWalled(err))
 			case skipVerdicts:
 				goOn = outOfBound || verdict || wall && walled == nil
 			case skipFailures:
@@ -768,7 +774,7 @@ func (l *Ingest) fetchAcquireBatch(ctx context.Context, t *wdb.ToolTask, p toolT
 				skipped++
 				lastPassing = passing
 				l.log.Warn("skipping undeliverable acquisition item", "item", item.URL, "err", err)
-				if acquiring {
+				if acquiring && skips != skipNone {
 					settleWall()
 					if wall {
 						walled, wallErr = &item, err
@@ -1100,12 +1106,23 @@ type acquireListing struct {
 	music          bool
 }
 
+// acquireListed is a list as an acquisition's run read it, which the
+// task's later runs go by (Tools.keepListing).
+type acquireListed struct {
+	items []acquireItem
+	list  acquireListing
+	cut   bool
+}
+
 // acquireList resolves the task's link to the source that reads it, its
 // download list, the list itself and whether the source stopped listing
 // at its own cap. A video is one item; a playlist or channel enumerates
 // within the enumeration bound, reporting as it reads, and a failed
-// listing is the answer. A music list's items include, in place, those the
-// listing left out. A source failure comes back as a sourceFault.
+// listing is the answer. A list an earlier run of the task read is the
+// answer as that run had it, the source not asked again. The items
+// include, in place, those the listing left out: all of a music list's,
+// and of a book's those the source's own trouble held back. A source
+// failure comes back as a sourceFault.
 func (l *Ingest) acquireList(ctx context.Context, taskID string, p toolTaskParams) (provider source.Provider, items []acquireItem, list acquireListing, cut bool, err error) {
 	provider, _, link, err := l.acquireOwner(p.URL, p.Playlist)
 	if err != nil {
@@ -1113,6 +1130,9 @@ func (l *Ingest) acquireList(ctx context.Context, taskID string, p toolTaskParam
 	}
 	if cmp.Or(p.Shape, link.Shape) == syncsource.ShapeVideo {
 		return provider, []acquireItem{{URL: p.URL, GUID: link.VideoID, alone: true}}, list, false, nil
+	}
+	if kept, ok := l.Tools.keptListing(taskID).(*acquireListed); ok {
+		return provider, slices.Clone(kept.items), kept.list, kept.cut, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, toolRunTimeout)
 	defer cancel()
@@ -1122,8 +1142,13 @@ func (l *Ingest) acquireList(ctx context.Context, taskID string, p toolTaskParam
 	enumerate := provider.Enumerate
 	if o, ok := provider.(onceEnumerator); ok {
 		opts := syncsource.EnumerateOptions{Progress: progress, OnCut: func() { cut = true }}
-		if list.music {
-			opts.OnLeftOut = func(e syncsource.LeftOut) { leftOut = append(leftOut, e) }
+		// A book names nothing it leaves out. A part the source's own
+		// trouble held back at the listing, a bot check, is asked for all
+		// the same, or the book would end without it.
+		opts.OnLeftOut = func(e syncsource.LeftOut) {
+			if list.music || sourceTrouble(e.Err) {
+				leftOut = append(leftOut, e)
+			}
 		}
 		enumerate = func(ctx context.Context, req source.Request) (*source.Enumeration, error) {
 			return o.EnumerateOnce(ctx, req, opts)
@@ -1153,6 +1178,7 @@ func (l *Ingest) acquireList(ctx context.Context, taskID string, p toolTaskParam
 	}
 	takeLeftOut(len(en.Feed.Episodes))
 	list.title, list.url, list.id = strings.TrimSpace(en.Feed.Title), en.Feed.Link, en.SourceID
+	l.Tools.keepListing(taskID, &acquireListed{items: slices.Clone(items), list: list, cut: cut})
 	return provider, items, list, cut, nil
 }
 

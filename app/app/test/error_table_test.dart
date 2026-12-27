@@ -349,6 +349,7 @@ void main() {
           es.errorSourceUnsupportedUrl,
         ),
         'rate-limited': (en.errorSourceRateLimited, es.errorSourceRateLimited),
+        'bot-check': (en.errorSourceBotCheck, es.errorSourceBotCheck),
         'source-broken': (en.errorSourceBroken, es.errorSourceBroken),
         'timed-out': (en.errorSourceTimedOut, es.errorSourceTimedOut),
         'unreachable': (en.errorSourceUnreachable, es.errorSourceUnreachable),

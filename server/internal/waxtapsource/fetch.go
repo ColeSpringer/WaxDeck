@@ -93,7 +93,10 @@ func (p *Provider) fetch(ctx context.Context, req source.FetchRequest, w io.Writ
 		// square, and waxtap embeds the unshaped image when it cannot.
 		spec.CoverArt = waxtap.CoverArtSquare
 	}
-	res, err := p.tap.Download(ctx, waxtap.Request{URL: req.URL, ProcessSpec: spec})
+	// Whichever client delivers, the tags are the same: only the WEB one
+	// dates a video by itself, and none reads the page's Music card.
+	spec.IncludeMetadata = true
+	res, err := p.tap.Download(ctx, waxtap.Request{URL: req.URL, FullMetadata: p.cfg.EmbedMetadata, ProcessSpec: spec})
 	if err != nil {
 		return nil, err
 	}
@@ -120,9 +123,15 @@ func (p *Provider) fetch(ctx context.Context, req source.FetchRequest, w io.Writ
 	// why it is logged here and not on the Info path.
 	p.log.Info("youtube download delivered", "video", videoID,
 		"client", res.Client, "via_watch_page", res.ViaWatchPage)
+	// What the download read of the video, its page included, over what the
+	// lookup did.
+	music := v.Music
+	if res.Metadata != nil && res.Metadata.Music != nil {
+		music = res.Metadata.Music
+	}
 	p.stampSourceTags(ctx, path, sourcetags.Source{
 		URL: req.URL, ID: videoID, Author: v.Author, Title: v.Title,
-		ArtTrack: artTrackOf(v.Music), CardArtists: cardArtists(v.Music), Music: opts.Music,
+		ArtTrack: artTrackOf(music), CardArtists: cardArtists(music), Music: opts.Music,
 	})
 
 	f, err := os.Open(path)

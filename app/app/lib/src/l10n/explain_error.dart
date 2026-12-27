@@ -458,6 +458,7 @@ String _sourceRefused(AppLocalizations l, WaxDeckApiException e) =>
       'no-audio' => l.errorSourceNoAudio,
       'unsupported-url' => l.errorSourceUnsupportedUrl,
       'rate-limited' => l.errorSourceRateLimited,
+      'bot-check' => l.errorSourceBotCheck,
       'source-broken' => l.errorSourceBroken,
       'timed-out' => l.errorSourceTimedOut,
       'unreachable' => l.errorSourceUnreachable,

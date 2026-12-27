@@ -24,6 +24,14 @@ const MaxListed = 1000
 // where a playlist is in whatever order its owner keeps.
 func IsChannel(identityKey string) bool { return strings.HasPrefix(identityKey, "youtube:UU") }
 
+// BotCheck reports whether the words of a sign-in wall are YouTube's bot
+// check ("Sign in to confirm you're not a bot"), the words WaxSeal knows
+// it by. It is about the server's address and passes, where a wall with
+// other words may be the video's own.
+func BotCheck(reason string) bool {
+	return strings.Contains(strings.ToLower(reason), "not a bot")
+}
+
 // WithBacklog has a listing made under ctx tell older the GUID of each
 // entry it adds that is no news: it was in the list before, out of reach of
 // the show's listings. One that goes further than those brings such entries,

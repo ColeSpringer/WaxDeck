@@ -549,6 +549,9 @@ func (l *Playlists) SyncPlaylistSourceNow(ctx context.Context, uc *UserCtx, apiP
 		return ToolTaskDTO{}, &Error{Kind: KindUnsupported, Msg: "no acquisition source is running; start the server with WAXDECK_YOUTUBE=true to sync from URLs"}
 	}
 	if t, err := l.db.ActiveToolTask(ctx, taskTypePlaylistSync, apiPlaylistPID); err == nil {
+		// The press asks for what the source has now: a sync waiting to try
+		// again reads it anew, not the list its last run kept.
+		l.Tools.listAgain(t.ID)
 		if p := taskParamsOf(&t); !p.Asked {
 			// A scheduled run still waiting to start is the one this press
 			// asks for: its run reads the mark once leased. A running one
@@ -1171,15 +1174,20 @@ func (l *Playlists) reconcilePlaylistSource(ctx context.Context, t *wdb.ToolTask
 		}
 	case b.Live:
 		var snap *syncsource.PlaylistSnapshot
-		listCtx, cancel := context.WithTimeout(ctx, toolRunTimeout)
-		opts := syncsource.SnapshotOptions{MaxEntries: syncsource.MaxListed}
-		if t != nil {
-			opts.Progress = l.Tools.listingActivity(listCtx, t.ID)
-		}
-		provider, snap, err = l.snapshotFor(listCtx, b.URL, opts)
-		cancel()
-		if err != nil {
-			return out, err
+		kept, reused := l.keptSnapshot(t, b.URL)
+		if reused {
+			provider, snap = kept.provider, kept.snap
+		} else {
+			listCtx, cancel := context.WithTimeout(ctx, toolRunTimeout)
+			opts := syncsource.SnapshotOptions{MaxEntries: syncsource.MaxListed}
+			if t != nil {
+				opts.Progress = l.Tools.listingActivity(listCtx, t.ID)
+			}
+			provider, snap, err = l.snapshotFor(listCtx, b.URL, opts)
+			cancel()
+			if err != nil {
+				return out, err
+			}
 		}
 		if t != nil {
 			// Working out what changed, until a download begins.
@@ -1204,6 +1212,11 @@ func (l *Playlists) reconcilePlaylistSource(ctx context.Context, t *wdb.ToolTask
 		// is one deliberate action, where this path runs unattended.
 		if len(snap.Entries) == 0 && len(states) > 0 && b.Mode != playlistSyncModeAppend {
 			return out, errors.New("the source listed no entries; refusing to empty a synced playlist on an empty answer")
+		}
+		// Kept once the run goes by it: one refused above is asked for
+		// again by the next run.
+		if t != nil && !reused {
+			l.Tools.keepListing(t.ID, &syncListed{url: b.URL, provider: provider, snap: snap})
 		}
 		sourceTitle, sourceCover, coverUnknown = snap.Title, snap.CoverURL, snap.CoverUnknown
 		// The map is read for the snapshot's entries plus every entry
@@ -1640,9 +1653,9 @@ func (l *Playlists) reconcilePlaylistSource(ctx context.Context, t *wdb.ToolTask
 		// Per-item fetch failures skip rather than fail the run: one
 		// age-gated video past the enrichment budget must not starve
 		// the entries behind it forever. A skipped entry has no map
-		// row, so the next run simply tries it again. A throttle, or a
-		// dropped link or a broken bridge failing two in a row, stops the
-		// batch instead, and the run waits it out.
+		// row, so the next run simply tries it again. A throttle or a bot
+		// check, or a dropped link or a broken bridge failing two in a
+		// row, stops the batch instead, and the run waits it out.
 		entryIDs, staged, skipped, fetchErr, entriesErr := l.Ingest.fetchAcquireBatch(ctx, t, dp, provider, downloads, "", owner, 95, skipFailures)
 		out.entryIDs = entryIDs
 		out.counts.Queued = staged
@@ -1659,6 +1672,24 @@ func (l *Playlists) reconcilePlaylistSource(ctx context.Context, t *wdb.ToolTask
 		}
 	}
 	return out, nil
+}
+
+// syncListed is a source's list as a sync's run read it, which the task's
+// later runs go by (Tools.keepListing).
+type syncListed struct {
+	url      string
+	provider source.Provider
+	snap     *syncsource.PlaylistSnapshot
+}
+
+// keptSnapshot is the list an earlier run of t read at url, false for a
+// preview, a first run and a binding moved to another link since.
+func (l *Playlists) keptSnapshot(t *wdb.ToolTask, url string) (*syncListed, bool) {
+	if t == nil {
+		return nil, false
+	}
+	kept, ok := l.Tools.keptListing(t.ID).(*syncListed)
+	return kept, ok && kept.url == url
 }
 
 // downloadsCutShort is a sync's download batch a failure stopped, with

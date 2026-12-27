@@ -489,7 +489,9 @@ root).
   which compose gives to the daemon as its only tenant key (in
   `WAXSEAL_TENANT_KEYS`, so `ps` does not show it) and to WaxDeck as
   the key it sends, so the two cannot drift apart. Without
-  the URL acquisitions stay on the key-free path. The container's
+  the URL acquisitions stay on the key-free path, which a download
+  takes too where the sidecar fails it, with a `web-context-fallback`
+  warning in the server's log. The container's
   health is the image's own probe, which since WaxSeal v1.3.0 needs no
   key: it
   checks the shared browser and relaunches a dead one. An image cached
@@ -517,11 +519,12 @@ root).
   it, and after a few in a row waits before the next; the dashboard's
   tile reads refused until a session holds.
   Compose runs `waxseal:latest`, which `make up` pulls each time; this
-  release was run against WaxSeal 1.7.2. Under an image from before
+  release was run against WaxSeal 1.7.3. Under an image from before
   1.7.0, YouTube refuses a download's stream past its first minute,
   before 1.7.1 the tile reads refused sessions only while their wait is
-  open, and 1.7.1 warns that an older zone name such as `US/Central`
-  runs the browser in UTC, which it does not:
+  open, 1.7.1 warns that an older zone name such as `US/Central`
+  runs the browser in UTC, which it does not, and before 1.7.3 the
+  sidecar refuses a video that opens on an ad, as most music videos do:
   `docker compose pull waxseal`.
 - `WAXDECK_SOURCE_STUB_URL`: base URL of a `sourceserv` fixture host to
   use as the acquisition source. Test stacks only - the end-to-end

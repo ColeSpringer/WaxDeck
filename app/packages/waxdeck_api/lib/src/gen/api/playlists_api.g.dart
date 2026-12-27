@@ -411,14 +411,14 @@ abstract interface class PlaylistsApi {
   /// 422 `source-refused`, with `params.reason` saying why, and nothing is
   /// bound: a verdict on the link (a private, deleted or empty playlist, a link
   /// the source cannot read), which only another link changes, or the source's
-  /// trouble at the time (`rate-limited`, `source-broken`, `timed-out`,
-  /// `unreachable`, or `video-private` for a sign-in wall), which the same link
-  /// can pass later. A link to a single video answers 400 `invalid-request`,
-  /// since a synced playlist needs a playlist or channel link, and nothing is
-  /// bound either. Binding does not sync by itself: the first scheduled run
-  /// comes one interval after the bind, and the sync endpoint runs one now. A
-  /// playlist made with a download (`AcquisitionRequest.playlistCopy`) syncs
-  /// first as that download ends.
+  /// trouble at the time (`rate-limited`, `bot-check`, `source-broken`,
+  /// `timed-out`, `unreachable`, or `video-private` for a sign-in wall), which
+  /// the same link can pass later. A link to a single video answers 400
+  /// `invalid-request`, since a synced playlist needs a playlist or channel
+  /// link, and nothing is bound either. Binding does not sync by itself: the
+  /// first scheduled run comes one interval after the bind, and the sync
+  /// endpoint runs one now. A playlist made with a download
+  /// (`AcquisitionRequest.playlistCopy`) syncs first as that download ends.
   Future<PlaylistSource> setPlaylistSource(
     String pid, {
     required String mode,
